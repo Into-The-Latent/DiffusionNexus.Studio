@@ -1319,7 +1319,8 @@ html, body {
 
 /* What SFW mode hid: always said, with a count. */
 .mock-page .hidden-note,
-.dataset-page .hidden-note {
+.dataset-page .hidden-note,
+.gallery-page .hidden-note {
     margin: 10px 14px 0;
     color: var(--muted);
     font-size: 12px;
