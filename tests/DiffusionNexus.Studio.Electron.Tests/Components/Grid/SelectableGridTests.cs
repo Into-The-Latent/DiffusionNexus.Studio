@@ -205,4 +205,23 @@ public class SelectableGridTests : BunitContext
         cut.FindAll(".sgrid-tile")[0].GetAttribute("role").Should().Be("option");
         cut.FindAll(".sgrid-tile")[0].GetAttribute("aria-label").Should().Be("Item a");
     }
+
+    // Review round 1 of #12: the page hears about selection changes through the grid, so its bar
+    // can never go stale.
+    [Fact]
+    public void Grid_reports_selection_changes_to_its_page()
+    {
+        var changes = 0;
+        var cut = Render<SelectableGrid<string>>(p => p
+            .Add(g => g.Items, Items)
+            .Add(g => g.Selection, _selection)
+            .Add(g => g.Tile, PlainTile)
+            .Add(g => g.Title, x => x)
+            .Add(g => g.SelectionChanged, () => changes++));
+
+        cut.FindAll(".sgrid-tile")[0].Click();
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        cut.WaitForAssertion(() => changes.Should().Be(2));
+    }
 }

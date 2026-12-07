@@ -178,4 +178,18 @@ public class SelectionBarTests : BunitContext
         Destinations.ImageEditor.Should().Be(new Destination("image-editor", "Image Editor", 1, 1));
         Destinations.Comparer.MinItems.Should().Be(2);
     }
+
+    // Review round 1 of #12: an emptied selection closes the menu; it never reopens by itself.
+    [Fact]
+    public void Menu_closes_when_the_selection_empties_and_stays_closed()
+    {
+        var cut = RenderMenu(1);
+        cut.Find("button.dest-btn").Click();
+        cut.FindAll(".dest-menu").Should().HaveCount(1);
+
+        cut.Render(p => p.Add(m => m.Count, 0));
+        cut.Render(p => p.Add(m => m.Count, 1));
+
+        cut.FindAll(".dest-menu").Should().BeEmpty();
+    }
 }

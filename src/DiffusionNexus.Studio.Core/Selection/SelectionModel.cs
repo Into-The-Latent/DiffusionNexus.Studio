@@ -7,12 +7,16 @@ namespace DiffusionNexus.Studio.Core.Selection;
 /// layout or tiles: a Shift range follows list order, whatever the grid draws.
 /// </summary>
 /// <param name="comparer">Item identity; by default reference identity for classes (the module's own objects).</param>
+/// <remarks>The items must be distinct under the comparer: a grid keys its tiles by item.</remarks>
 public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) where T : notnull
 {
     private readonly IEqualityComparer<T> _comparer = comparer ?? DefaultComparer();
     private IReadOnlyList<T> _items = [];
     private Dictionary<T, int> _index = new(DefaultComparer());
     private HashSet<T>? _selected;
+
+    // Not "Anchor is null": a value type has no null, so 0 could pass for "no anchor".
+    private bool _hasAnchor;
 
     private HashSet<T> SelectedSet => _selected ??= new HashSet<T>(_comparer);
 
@@ -27,7 +31,9 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) whe
     public int Count => SelectedSet.Count;
 
     /// <summary>Where a Shift range starts; set by a click, a Ctrl click or a checkbox.</summary>
-    public T? Anchor { get; private set; }
+    public T? Anchor => _hasAnchor ? _anchor : default;
+
+    private T? _anchor;
 
     /// <summary>Raised only when the set of selected items really changed.</summary>
     public event Action? Changed;
@@ -42,11 +48,12 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) whe
     {
         ArgumentNullException.ThrowIfNull(items);
 
-        _items = items;
+        // A copy: the caller's list may be sorted or edited in place before the next render.
+        _items = items.ToArray();
         _index = new Dictionary<T, int>(_comparer);
-        for (var i = 0; i < items.Count; i++) _index.TryAdd(items[i], i);
+        for (var i = 0; i < _items.Count; i++) _index.TryAdd(_items[i], i);
 
-        if (Anchor is not null && !_index.ContainsKey(Anchor)) Anchor = default;
+        if (_hasAnchor && !_index.ContainsKey(_anchor!)) ClearAnchor();
 
         var removed = SelectedSet.RemoveWhere(item => !_index.ContainsKey(item));
         if (removed > 0) Changed?.Invoke();
@@ -57,7 +64,7 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) whe
     {
         if (!_index.ContainsKey(item)) return;
 
-        Anchor = item;
+        SetAnchor(item);
         Replace([item]);
     }
 
@@ -66,7 +73,7 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) whe
     {
         if (!_index.ContainsKey(item)) return;
 
-        Anchor = item;
+        SetAnchor(item);
         if (!SelectedSet.Remove(item)) SelectedSet.Add(item);
         Changed?.Invoke();
     }
@@ -78,19 +85,19 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) whe
     public void ShiftClick(T item)
     {
         if (!_index.ContainsKey(item)) return;
-        if (Anchor is null) { Click(item); return; }
+        if (!_hasAnchor) { Click(item); return; }
 
-        Replace(Range(Anchor, item));
+        Replace(Range(_anchor!, item));
     }
 
     /// <summary>Ctrl+Shift+click: the range from the anchor is added to the selection.</summary>
     public void CtrlShiftClick(T item)
     {
         if (!_index.ContainsKey(item)) return;
-        if (Anchor is null) { CtrlClick(item); return; }
+        if (!_hasAnchor) { CtrlClick(item); return; }
 
         var before = SelectedSet.Count;
-        SelectedSet.UnionWith(Range(Anchor, item));
+        SelectedSet.UnionWith(Range(_anchor!, item));
         if (SelectedSet.Count != before) Changed?.Invoke();
     }
 
@@ -98,6 +105,18 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) whe
     public void SelectAll() => Replace(_items);
 
     public void Clear() => Replace([]);
+
+    private void SetAnchor(T item)
+    {
+        _anchor = item;
+        _hasAnchor = true;
+    }
+
+    private void ClearAnchor()
+    {
+        _anchor = default;
+        _hasAnchor = false;
+    }
 
     private IEnumerable<T> Range(T from, T to)
     {

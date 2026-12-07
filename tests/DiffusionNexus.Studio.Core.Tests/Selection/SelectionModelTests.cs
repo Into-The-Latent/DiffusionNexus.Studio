@@ -209,5 +209,43 @@ public class SelectionModelTests
         model.IsSelected(twin).Should().BeTrue();
     }
 
+    // Review round 1 of #12: value types have no null, so "no anchor" needs its own flag.
+    [Fact]
+    public void Value_types_shift_click_without_an_anchor_is_a_click()
+    {
+        var model = new SelectionModel<int>();
+        model.SetItems([10, 11, 12, 13]);
+
+        model.ShiftClick(12);
+
+        model.SelectedInOrder.Should().Equal(12);
+    }
+
+    [Fact]
+    public void Value_types_lose_a_hidden_anchor()
+    {
+        var model = new SelectionModel<int>();
+        model.SetItems([0, 1, 2, 3]);
+        model.Click(1);
+
+        model.SetItems([0, 2, 3]);
+        model.ShiftClick(3);
+
+        model.SelectedInOrder.Should().Equal(3);
+    }
+
+    // Review round 1 of #12: the model keeps its own copy of the visible list.
+    [Fact]
+    public void SetItems_keeps_a_copy_not_the_callers_list()
+    {
+        var list = new List<string> { "a", "b", "c" };
+        var model = new SelectionModel<string>();
+        model.SetItems(list);
+
+        list.Reverse();
+
+        model.Items.Should().Equal("a", "b", "c");
+    }
+
     private sealed record Box(int Value);
 }

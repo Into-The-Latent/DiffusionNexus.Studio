@@ -38,6 +38,7 @@
     </SelectionBar>
 
     <SelectableGrid TItem="MockGalleryImage" Items="visible.Items" Selection="_selection" Layout="_layout"
+                    SelectionChanged="() => { }"
                     Title="i => i.Name" AspectRatio="i => i.AspectRatio"
                     OnOpen='_ => _notes.Show("open the image viewer")'
                     OnCopy='() => _notes.Show($"copy {Images(_selection.Count)}")'>
@@ -62,17 +63,10 @@
 
     private bool AllFavorite => _selection.Count > 0 && _selection.Selected.All(i => i.Favorite);
 
-    protected override void OnInitialized()
-    {
-        _selection.Changed += OnChanged;
-        ContentModes.Changed += OnChanged;
-    }
+    // The grid's SelectionChanged re-renders the page on selection changes; the mode needs its own.
+    protected override void OnInitialized() => ContentModes.Changed += OnChanged;
 
-    public void Dispose()
-    {
-        _selection.Changed -= OnChanged;
-        ContentModes.Changed -= OnChanged;
-    }
+    public void Dispose() => ContentModes.Changed -= OnChanged;
 
     private void OnChanged() => _ = InvokeAsync(StateHasChanged);
 

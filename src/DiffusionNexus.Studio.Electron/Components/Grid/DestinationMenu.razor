@@ -32,6 +32,12 @@
 
     private bool _open;
 
+    // An emptied selection closes the menu, so it never reopens by itself on the next pick.
+    protected override void OnParametersSet()
+    {
+        if (Count == 0) _open = false;
+    }
+
     private async Task PickAsync(Destination destination)
     {
         _open = false;

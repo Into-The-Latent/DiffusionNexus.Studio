@@ -31,7 +31,7 @@
 @code {
     private const int ShowcaseRowHeight = 180;
 
-    /// <summary>The visible items, already filtered through ContentRules by the page.</summary>
+    /// <summary>The visible items, already filtered through ContentRules by the page. Distinct: tiles are keyed by item.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<TItem> Items { get; set; } = [];
 
     [Parameter, EditorRequired] public SelectionModel<TItem> Selection { get; set; } = default!;
@@ -52,6 +52,12 @@
 
     /// <summary>Ctrl+C with something selected.</summary>
     [Parameter] public EventCallback OnCopy { get; set; }
+
+    /// <summary>
+    /// Raised after every change of the selection, so the page re-renders (its bar, its side panel)
+    /// without subscribing to the model itself.
+    /// </summary>
+    [Parameter] public EventCallback SelectionChanged { get; set; }
 
     /// <summary>Drawn before the items (e.g. "Add images"); never selectable.</summary>
     [Parameter] public RenderFragment? Leading { get; set; }
@@ -79,7 +85,11 @@
         if (_subscribed is not null) _subscribed.Changed -= OnSelectionChanged;
     }
 
-    private void OnSelectionChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnSelectionChanged() => _ = InvokeAsync(async () =>
+    {
+        StateHasChanged();
+        await SelectionChanged.InvokeAsync();
+    });
 
     private string? TileStyle(TItem item)
     {
@@ -102,6 +112,8 @@
         await _root.FocusAsync();
     }
 
+    // A tile has no text box today. If one ever gets one, these keys must skip it (and so must the
+    // Ctrl+A rule in shell.js, which already does).
     private async Task OnKeyDownAsync(KeyboardEventArgs e)
     {
         var ctrl = e.CtrlKey || e.MetaKey;

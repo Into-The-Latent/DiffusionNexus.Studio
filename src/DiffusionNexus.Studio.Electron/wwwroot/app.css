@@ -706,6 +706,14 @@ html, body {
     gap: 8px;
     align-content: start;
     outline: none;
+    /* Shift+click and double-click must not paint the browser's text selection over the tiles. */
+    user-select: none;
+}
+
+/* Keyboard focus is visible, but quiet: the selection outline is the strong signal. */
+.sgrid:focus-visible {
+    outline: 1px dashed #4a4a4a;
+    outline-offset: -4px;
 }
 
 .sgrid-grid {

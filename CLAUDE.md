@@ -65,6 +65,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - The grid gets the visible items (already through `ContentRules`) and calls `SetItems`, so hidden
     items leave the selection. Layouts: Grid, Showcase (masonry comes in slice 7).
   - Buttons inside a tile go in `TileTool`, so they never select the tile.
+  - A page re-renders on selection changes through the grid's `SelectionChanged` (pass
+    `SelectionChanged="() => { }"`), never by subscribing to the model itself. Items must be distinct.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`), `RatingBar`, `FavoriteToggle`.
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows

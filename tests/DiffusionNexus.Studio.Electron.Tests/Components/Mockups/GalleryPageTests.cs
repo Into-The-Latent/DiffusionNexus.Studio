@@ -171,4 +171,18 @@ public class GalleryPageTests : BunitContext
         store.All.Select(i => i.AspectRatio).Distinct().Should().HaveCount(6);
         store.All[0].Name.Should().Be("ComfyUI_00001_.png");
     }
+
+    // Review round 1 of #12: after an SFW switch, a tool acts only on what is left.
+    [Fact]
+    public async Task After_an_sfw_switch_tools_act_only_on_what_is_left()
+    {
+        var cut = RenderGallery();
+        Tile(cut, 5).Click();
+        Tile(cut, 6).Click(new MouseEventArgs { CtrlKey = true });
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        Pick(cut, "Add To", "Dataset");
+
+        cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would add 1 image to Dataset"));
+    }
 }

@@ -18,7 +18,9 @@ window.dnShell = (() => {
                     e.preventDefault();
                     dotNetRef.invokeMethodAsync('OpenSearch');
                 } else if (!e.shiftKey && key === 'a') {
-                    if (e.target && e.target.closest && e.target.closest('.sgrid')) e.preventDefault();
+                    const t = e.target;
+                    const editable = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+                    if (!editable && t && t.closest && t.closest('.sgrid')) e.preventDefault();
                 } else if (e.shiftKey && key === 'n') {
                     e.preventDefault();
                     if (e.repeat) return;

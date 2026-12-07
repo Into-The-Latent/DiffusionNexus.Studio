@@ -1,4 +1,3 @@
-@implements IDisposable
 @inject NavigationManager Navigation
 
 @* Step 1: gather the images and fix what would spoil the training. Built on the shared grid, bar and
@@ -15,7 +14,7 @@
         </SelectionBar>
 
         <SelectableGrid TItem="MockImage" Items="Version.Images" Selection="_selection" Layout="GridLayout.Grid"
-                        Title="i => i.Name" OnOpen='_ => Notes.Show("open the image viewer")'
+                        Title="i => i.Name" SelectionChanged="() => { }" OnOpen='_ => Notes.Show("open the image viewer")'
                         OnCopy='() => Notes.Show($"copy {Images(_selection.Count)}")'>
             <Leading>
                 <div class="add" @onclick='() => Notes.Show("add images")'>
@@ -67,13 +66,8 @@
     [Parameter, EditorRequired] public MockNotes Notes { get; set; } = default!;
 
     // One per step instance; DatasetPage keys this component by version, so a version gets a fresh one.
+    // The grid's SelectionChanged re-renders this step (bar, side panel) on every change.
     private readonly SelectionModel<MockImage> _selection = new();
-
-    protected override void OnInitialized() => _selection.Changed += OnSelectionChanged;
-
-    public void Dispose() => _selection.Changed -= OnSelectionChanged;
-
-    private void OnSelectionChanged() => _ = InvokeAsync(StateHasChanged);
 
     private string SelectionSummary => _selection.Count switch
     {
