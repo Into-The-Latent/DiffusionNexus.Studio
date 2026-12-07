@@ -699,6 +699,89 @@ html, body {
     font-family: Consolas, "Courier New", monospace;
 }
 
+/* ---------- Selectable grid (slice 4): every selectable list uses it ---------- */
+
+.sgrid {
+    padding: 12px 14px;
+    gap: 8px;
+    align-content: start;
+    outline: none;
+}
+
+.sgrid-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+
+.sgrid-grid .sgrid-tile,
+.sgrid-grid .sgrid-leading {
+    aspect-ratio: 1;
+}
+
+.sgrid-showcase {
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.sgrid-showcase .sgrid-leading {
+    width: 180px;
+    height: 180px;
+}
+
+.sgrid-tile {
+    position: relative;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.sgrid-tile.sel {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.sgrid-body {
+    width: 100%;
+    height: 100%;
+}
+
+/* The hover checkbox; always shown while anything is selected, so a second pick needs no hover. */
+.sgrid-check {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 2;
+    width: 18px;
+    height: 18px;
+    box-sizing: border-box;
+    border: 1.5px solid #ddd;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, .45);
+    opacity: 0;
+    transition: opacity .1s;
+}
+
+.sgrid-tile:hover .sgrid-check,
+.sgrid.has-selection .sgrid-check {
+    opacity: 1;
+}
+
+.sgrid-check.on {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.sgrid-check.on::after {
+    content: "✓";
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #05221f;
+    font-size: 12px;
+    font-weight: 700;
+}
+
 /* ---------- Search palette (Ctrl K) ---------- */
 
 .palette-backdrop {

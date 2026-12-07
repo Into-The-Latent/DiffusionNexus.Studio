@@ -1,0 +1,122 @@
+@typeparam TItem where TItem : notnull
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core.Selection
+
+@* The one grid every selectable list in Studio uses. It turns clicks and keys into SelectionModel
+   calls, draws the checkbox and outline around the module's tile, and lays the tiles out. A module
+   never handles selection clicks or keys itself. *@
+<div class="sgrid @LayoutClass @(Selection.Count > 0 ? "has-selection" : null)"
+     role="listbox" aria-multiselectable="true" tabindex="0"
+     @ref="_root" @onkeydown="OnKeyDownAsync">
+    @if (Leading is not null)
+    {
+        <div class="sgrid-leading">@Leading</div>
+    }
+
+    @foreach (var item in Items)
+    {
+        var selected = Selection.IsSelected(item);
+        <div @key="item" class="sgrid-tile @(selected ? "sel" : null)" style="@TileStyle(item)"
+             role="option" aria-selected="@(selected ? "true" : "false")" aria-label="@Title(item)"
+             @onclick="e => OnTileClickAsync(item, e)" @ondblclick="() => OnOpen.InvokeAsync(item)">
+            <span class="sgrid-check @(selected ? "on" : null)" aria-hidden="true"
+                  @onclick="() => Selection.Toggle(item)" @onclick:stopPropagation="true"
+                  @ondblclick:stopPropagation="true"></span>
+            <div class="sgrid-body">@Tile(item)</div>
+        </div>
+    }
+</div>
+
+@code {
+    private const int ShowcaseRowHeight = 180;
+
+    /// <summary>The visible items, already filtered through ContentRules by the page.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<TItem> Items { get; set; } = [];
+
+    [Parameter, EditorRequired] public SelectionModel<TItem> Selection { get; set; } = default!;
+
+    [Parameter] public GridLayout Layout { get; set; } = GridLayout.Grid;
+
+    /// <summary>The module's tile: what one item looks like. The grid adds the checkbox and outline.</summary>
+    [Parameter, EditorRequired] public RenderFragment<TItem> Tile { get; set; } = default!;
+
+    /// <summary>The item's name for assistive tools.</summary>
+    [Parameter, EditorRequired] public Func<TItem, string> Title { get; set; } = default!;
+
+    /// <summary>Width / height, for Showcase. Null: square.</summary>
+    [Parameter] public Func<TItem, double>? AspectRatio { get; set; }
+
+    /// <summary>A double-click on a tile.</summary>
+    [Parameter] public EventCallback<TItem> OnOpen { get; set; }
+
+    /// <summary>Ctrl+C with something selected.</summary>
+    [Parameter] public EventCallback OnCopy { get; set; }
+
+    /// <summary>Drawn before the items (e.g. "Add images"); never selectable.</summary>
+    [Parameter] public RenderFragment? Leading { get; set; }
+
+    private ElementReference _root;
+    private SelectionModel<TItem>? _subscribed;
+
+    private string LayoutClass => Layout == GridLayout.Showcase ? "sgrid-showcase" : "sgrid-grid";
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_subscribed, Selection))
+        {
+            if (_subscribed is not null) _subscribed.Changed -= OnSelectionChanged;
+            Selection.Changed += OnSelectionChanged;
+            _subscribed = Selection;
+        }
+
+        // The page decides what is visible; the selection follows (hidden items leave it).
+        Selection.SetItems(Items);
+    }
+
+    public void Dispose()
+    {
+        if (_subscribed is not null) _subscribed.Changed -= OnSelectionChanged;
+    }
+
+    private void OnSelectionChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private string? TileStyle(TItem item)
+    {
+        if (Layout != GridLayout.Showcase) return null;
+
+        var ratio = AspectRatio?.Invoke(item) ?? 1.0;
+        var width = (int)Math.Round(ShowcaseRowHeight * (ratio > 0 ? ratio : 1.0));
+        return string.Create(CultureInfo.InvariantCulture, $"width:{width}px;height:{ShowcaseRowHeight}px");
+    }
+
+    private async Task OnTileClickAsync(TItem item, MouseEventArgs e)
+    {
+        var ctrl = e.CtrlKey || e.MetaKey;
+        if (ctrl && e.ShiftKey) Selection.CtrlShiftClick(item);
+        else if (e.ShiftKey) Selection.ShiftClick(item);
+        else if (ctrl) Selection.CtrlClick(item);
+        else Selection.Click(item);
+
+        // So Ctrl+A, Esc and Ctrl+C work right after a click.
+        await _root.FocusAsync();
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        var ctrl = e.CtrlKey || e.MetaKey;
+        switch (e.Key)
+        {
+            // shell.js stops the browser from also selecting the page's text.
+            case "a" or "A" when ctrl && !e.ShiftKey:
+                Selection.SelectAll();
+                break;
+            case "Escape":
+                Selection.Clear();
+                break;
+            case "c" or "C" when ctrl && Selection.Count > 0:
+                await OnCopy.InvokeAsync();
+                break;
+        }
+    }
+}
