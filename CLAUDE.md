@@ -62,7 +62,11 @@ Copied from the installer on 2026-12-07 (`DiffusionNexus.Installer.Electron/Serv
 - the channel comes from `IUpdateChannelService` (`%LocalAppData%\DiffusionNexus.Studio\settings.json`,
   env override `DIFFUSIONNEXUS_CATALOG_CHANNEL`), not from the catalog;
 - `autoInstallOnAppQuit` is turned off on every check: an update installs only on "Restart and install";
-- a channel switch forgets an update downloaded on the old channel (`UpdaterLog.ForgetDownload`).
+- a channel switch forgets an update downloaded on the old channel (`UpdaterLog.ForgetDownload`),
+  also when its download finishes later;
+- no check is sent without `app-update.yml` (dotnet run, a test build): the page says "not installed"
+  instead of showing electron-updater's ENOENT failure. The installer sends the check anyway; do not
+  "restore" that when syncing.
 
 Rules: no update deadlock (a check never blocks startup or the page), no downgrade.
 

@@ -105,7 +105,9 @@ public sealed class UpdaterLog
     /// </summary>
     public void ForgetDownload()
     {
-        if (Status is not (AppUpdateStatus.Downloading or AppUpdateStatus.Ready)) return;
+        // Whenever an update was found, not only while Downloading or Ready: an overlapping check that
+        // failed sets Failed while the download runs on, and MarkProgress would bring it back.
+        if (Version is null) return;
 
         _droppedVersion = Version;
         Status = AppUpdateStatus.NotChecked;

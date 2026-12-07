@@ -79,7 +79,10 @@ function Resolve-LicenseFromUrl([string]$Url, [hashtable]$Map) {
 
 # The status of one inventory row, and its violation text or $null. $Problem is set when the licence
 # could not be read as an expression (a licence file, no licence declared); an owner exception still
-# applies then, so a decision about such a package can take effect without a code change.
+# applies then. That is enough for a package that does not ship, and for a shipped package whose licence
+# is a file (its bundledNotices entry carries the text). A SHIPPED package with no licence at all also
+# needs its licence text in THIRD-PARTY-NOTICES.txt, which the generator cannot print without one: it
+# stops with an error, and that case needs a bundledNotices entry or a code change.
 function Get-LicenseStatus([string]$Name, [string]$Version, [string]$License, [string]$Problem, [string[]]$Allowed, [object[]]$Exceptions) {
     if (-not $Problem -and (Test-LicenseExpression $License $Allowed)) {
         return [pscustomobject]@{ Status = 'allowed'; Violation = $null }

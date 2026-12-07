@@ -457,4 +457,23 @@ public class UpdaterLogTests
         _log.UpdateReady.Should().BeTrue();
         _log.Version.Should().Be("0.4.1");
     }
+
+    // Review round 2: an overlapping check that fails sets Failed while the download keeps running.
+    // A channel switch then must still drop it, or its progress brings it back as Ready on Stable.
+    [Fact]
+    public void A_switch_after_a_failed_overlapping_check_still_drops_the_running_download()
+    {
+        _log.MarkAvailable("1.1.0");
+        _log.MarkProgress(10);
+        _log.MarkFailed("503 from GitHub");
+
+        _log.ForgetDownload();
+        _log.MarkChecking();
+        _log.MarkUpToDate();
+        _log.MarkProgress(50);
+        _log.MarkUpdateReady("1.1.0");
+
+        _log.UpdateReady.Should().BeFalse();
+        _log.UpdateAvailable.Should().BeFalse();
+    }
 }
