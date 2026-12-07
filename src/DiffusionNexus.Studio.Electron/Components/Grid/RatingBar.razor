@@ -1,0 +1,15 @@
+@using DiffusionNexus.Studio.Core.Selection
+
+@* Ready / Trash / Clear rating. Acts on the selection in a grid's bar, and (slice 5) on the picture
+   shown in the image viewer: the module decides what the rating applies to. *@
+<span class="rating-bar">
+    <button class="rate-ready" disabled="@Disabled" @onclick="() => OnRate.InvokeAsync(ImageRating.Ready)">Ready</button>
+    <button class="rate-trash" disabled="@Disabled" @onclick="() => OnRate.InvokeAsync(ImageRating.Trash)">Trash</button>
+    <button class="rate-clear" disabled="@Disabled" @onclick="() => OnRate.InvokeAsync(ImageRating.None)">Clear rating</button>
+</span>
+
+@code {
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter] public EventCallback<ImageRating> OnRate { get; set; }
+}
