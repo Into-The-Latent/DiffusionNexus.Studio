@@ -45,6 +45,9 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) : I
     /// <summary>Raised only when the set of selected items really changed.</summary>
     public event Action? Changed;
 
+    /// <summary>Raised when the visible list itself changed (other items or another order), e.g. for an open viewer.</summary>
+    public event Action? ItemsChanged;
+
     public bool IsSelected(T item) => SelectedSet.Contains(item);
 
     /// <summary>
@@ -55,6 +58,8 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) : I
     {
         ArgumentNullException.ThrowIfNull(items);
 
+        var sameItems = items.Count == _items.Count && items.Select((item, i) => _comparer.Equals(item, _items[i])).All(x => x);
+
         // A copy: the caller's list may be sorted or edited in place before the next render.
         _items = items.ToArray();
         _index = new Dictionary<T, int>(_comparer);
@@ -64,6 +69,7 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) : I
 
         var removed = SelectedSet.RemoveWhere(item => !_index.ContainsKey(item));
         if (removed > 0) Changed?.Invoke();
+        if (!sameItems) ItemsChanged?.Invoke();
     }
 
     /// <summary>A plain click: only this item.</summary>

@@ -1,0 +1,191 @@
+using DiffusionNexus.Studio.Electron.Components.Grid;
+
+namespace DiffusionNexus.Studio.Electron.Services.Viewer;
+
+/// <summary>
+/// One open viewer: the visible pictures (already filtered by the content mode), the current one, and
+/// the requests the owning page handles. Shared by the main window and an undocked window, which are
+/// different Blazor sessions: every change runs under one lock, and events are raised after it, so
+/// each subscriber can marshal to its own session with InvokeAsync.
+/// </summary>
+public sealed class ViewerSession
+{
+    private readonly object _gate = new();
+    private IReadOnlyList<IViewerItem> _items;
+    private int _index;
+    private string? _hiddenNote;
+    private bool _closed;
+
+    public ViewerSession(IReadOnlyList<IViewerItem> items, IViewerItem current, IReadOnlyList<Destination> destinations)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(destinations);
+
+        _items = items.ToArray();
+        _index = IndexOf(_items, current);
+        if (_index < 0 && _items.Count > 0) _index = 0;
+        Destinations = destinations;
+    }
+
+    public Guid Id { get; } = Guid.NewGuid();
+
+    public IReadOnlyList<IViewerItem> Items { get { lock (_gate) return _items; } }
+
+    /// <summary>-1 when there is nothing to show.</summary>
+    public int Index { get { lock (_gate) return _index; } }
+
+    public IViewerItem? Current { get { lock (_gate) return _index >= 0 ? _items[_index] : null; } }
+
+    public IReadOnlyList<Destination> Destinations { get; }
+
+    public ViewerPlacement Placement { get; set; } = ViewerPlacement.Docked;
+
+    /// <summary>Why the viewer moved on by itself: "img_014.png is hidden by SFW mode".</summary>
+    public string? HiddenNote { get { lock (_gate) return _hiddenNote; } }
+
+    public bool IsClosed { get { lock (_gate) return _closed; } }
+
+    /// <summary>The current picture, the list or the note changed: both windows re-render.</summary>
+    public event Action? Changed;
+
+    public event Action<Destination, IViewerItem>? SendRequested;
+
+    public event Action? DockRequested;
+
+    public event Action? UndockRequested;
+
+    /// <summary>A panel changed the picture (caption, rating, favourite): the grid re-renders its badges.</summary>
+    public event Action<IViewerItem>? ItemEdited;
+
+    public event Action? Closed;
+
+    /// <summary>False when the item is not in the visible list.</summary>
+    public bool Show(IViewerItem item)
+    {
+        bool changed;
+        lock (_gate)
+        {
+            if (_closed) return false;
+            var index = IndexOf(_items, item);
+            if (index < 0) return false;
+
+            changed = index != _index || _hiddenNote is not null;
+            _index = index;
+            _hiddenNote = null;
+        }
+
+        if (changed) Changed?.Invoke();
+        return true;
+    }
+
+    public void Next() => MoveTo(i => i + 1);
+
+    public void Previous() => MoveTo(i => i - 1);
+
+    public void First() => MoveTo(_ => 0);
+
+    public void Last() => MoveTo(_ => int.MaxValue);
+
+    /// <summary>
+    /// The visible list changed (an SFW switch, a filter). The current picture stays if it is still
+    /// visible; otherwise the picture that took its place is shown, and the viewer says why.
+    /// </summary>
+    public void SetItems(IReadOnlyList<IViewerItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        lock (_gate)
+        {
+            if (_closed) return;
+
+            var copy = items.ToArray();
+            var current = _index >= 0 ? _items[_index] : null;
+            _items = copy;
+
+            if (copy.Length == 0)
+            {
+                _index = -1;
+            }
+            else if (current is null)
+            {
+                _index = 0;
+            }
+            else
+            {
+                var index = IndexOf(copy, current);
+                if (index >= 0)
+                {
+                    _index = index;
+                }
+                else
+                {
+                    _index = Math.Min(_index, copy.Length - 1);
+                    _hiddenNote = $"{current.Title} is hidden by SFW mode";
+                }
+            }
+        }
+
+        Changed?.Invoke();
+    }
+
+    public void RequestSend(Destination destination)
+    {
+        var current = Current;
+        if (current is null || IsClosed) return;
+        SendRequested?.Invoke(destination, current);
+    }
+
+    public void RequestDock()
+    {
+        if (!IsClosed) DockRequested?.Invoke();
+    }
+
+    public void RequestUndock()
+    {
+        if (!IsClosed) UndockRequested?.Invoke();
+    }
+
+    public void NotifyEdited(IViewerItem item)
+    {
+        if (IsClosed) return;
+        ItemEdited?.Invoke(item);
+        Changed?.Invoke();
+    }
+
+    public void Close()
+    {
+        lock (_gate)
+        {
+            if (_closed) return;
+            _closed = true;
+        }
+
+        Closed?.Invoke();
+    }
+
+    private void MoveTo(Func<int, int> target)
+    {
+        lock (_gate)
+        {
+            if (_closed || _items.Count == 0) return;
+
+            var index = Math.Clamp(target(_index), 0, _items.Count - 1);
+            if (index == _index && _hiddenNote is null) return;
+            _index = index;
+            _hiddenNote = null;
+        }
+
+        Changed?.Invoke();
+    }
+
+    private static int IndexOf(IReadOnlyList<IViewerItem> items, IViewerItem? item)
+    {
+        if (item is null) return -1;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (ReferenceEquals(items[i], item)) return i;
+        }
+
+        return -1;
+    }
+}

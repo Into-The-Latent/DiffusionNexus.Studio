@@ -1,0 +1,230 @@
+using DiffusionNexus.Studio.Electron.Components.Grid;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Services.Viewer;
+
+/// <summary>One open viewer: the visible pictures, the current one, and the requests the page handles.</summary>
+public class ViewerSessionTests
+{
+    internal sealed class Item(string key) : IViewerItem
+    {
+        public string Key { get; } = key;
+        public string Title => Key;
+        public double AspectRatio => 1.0;
+        public ViewerPicture Picture { get; } = new(null, 120);
+        public override string ToString() => Key;
+    }
+
+    private static readonly Item A = new("a"), B = new("b"), C = new("c"), D = new("d"), E = new("e");
+    private static readonly IReadOnlyList<IViewerItem> All = [A, B, C, D, E];
+
+    private static ViewerSession Create(IViewerItem current) => new(All, current, Destinations.SendTo);
+
+    [Fact]
+    public void Starts_on_the_given_item()
+    {
+        var session = Create(C);
+
+        session.Current.Should().BeSameAs(C);
+        session.Index.Should().Be(2);
+        session.HiddenNote.Should().BeNull();
+        session.Placement.Should().Be(ViewerPlacement.Docked);
+    }
+
+    [Fact]
+    public void Next_and_previous_stop_at_the_ends()
+    {
+        var session = Create(D);
+
+        session.Next();
+        session.Current.Should().BeSameAs(E);
+        session.Next();
+        session.Current.Should().BeSameAs(E);
+
+        var start = Create(A);
+        start.Previous();
+        start.Current.Should().BeSameAs(A);
+        start.Next();
+        start.Current.Should().BeSameAs(B);
+    }
+
+    [Fact]
+    public void First_and_last()
+    {
+        var session = Create(C);
+
+        session.Last();
+        session.Current.Should().BeSameAs(E);
+        session.First();
+        session.Current.Should().BeSameAs(A);
+    }
+
+    [Fact]
+    public void Show_moves_and_clears_the_note()
+    {
+        var session = Create(C);
+        session.SetItems([A, B, D, E]);
+        session.HiddenNote.Should().NotBeNull();
+
+        session.Show(A).Should().BeTrue();
+
+        session.Current.Should().BeSameAs(A);
+        session.HiddenNote.Should().BeNull();
+        session.Show(new Item("zz")).Should().BeFalse();
+        session.Current.Should().BeSameAs(A);
+    }
+
+    [Fact]
+    public void SetItems_keeps_the_current_when_still_visible()
+    {
+        var session = Create(C);
+
+        session.SetItems([C, D]);
+
+        session.Current.Should().BeSameAs(C);
+        session.Index.Should().Be(0);
+        session.HiddenNote.Should().BeNull();
+    }
+
+    [Fact]
+    public void SetItems_replaces_a_hidden_current_and_says_so()
+    {
+        var session = Create(C);
+
+        session.SetItems([A, B, D, E]);
+
+        session.Current.Should().BeSameAs(D);
+        session.HiddenNote.Should().Be("c is hidden by SFW mode");
+    }
+
+    [Fact]
+    public void SetItems_at_the_end_takes_the_last()
+    {
+        var session = Create(E);
+
+        session.SetItems([A, B]);
+
+        session.Current.Should().BeSameAs(B);
+    }
+
+    [Fact]
+    public void SetItems_empty_leaves_nothing_current()
+    {
+        var session = Create(C);
+
+        session.SetItems([]);
+
+        session.Current.Should().BeNull();
+        session.Index.Should().Be(-1);
+        session.Items.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SetItems_copies_the_list()
+    {
+        var list = new List<IViewerItem> { A, B, C };
+        var session = Create(A);
+        session.SetItems(list);
+
+        list.Clear();
+
+        session.Items.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public void Changed_on_every_move_and_not_on_a_no_op()
+    {
+        var session = Create(D);
+        var changed = 0;
+        session.Changed += () => changed++;
+
+        session.Next();
+        session.Next();
+
+        changed.Should().Be(1);
+    }
+
+    [Fact]
+    public void RequestSend_raises_with_the_current_item()
+    {
+        var session = Create(B);
+        (Destination, IViewerItem)? sent = null;
+        session.SendRequested += (d, i) => sent = (d, i);
+
+        session.RequestSend(Destinations.Captioning);
+
+        sent.Should().Be((Destinations.Captioning, (IViewerItem)B));
+    }
+
+    [Fact]
+    public void Dock_undock_and_edit_requests_are_raised()
+    {
+        var session = Create(B);
+        var docks = 0;
+        var undocks = 0;
+        IViewerItem? edited = null;
+        session.DockRequested += () => docks++;
+        session.UndockRequested += () => undocks++;
+        session.ItemEdited += i => edited = i;
+
+        session.RequestDock();
+        session.RequestUndock();
+        session.NotifyEdited(B);
+
+        (docks, undocks).Should().Be((1, 1));
+        edited.Should().BeSameAs(B);
+    }
+
+    [Fact]
+    public void Close_raises_closed_once_and_ignores_later_calls()
+    {
+        var session = Create(B);
+        var closed = 0;
+        var changed = 0;
+        session.Closed += () => closed++;
+        session.Changed += () => changed++;
+
+        session.Close();
+        session.Close();
+        session.Next();
+        session.SetItems([A]);
+
+        closed.Should().Be(1);
+        changed.Should().Be(0);
+        session.IsClosed.Should().BeTrue();
+        session.Current.Should().BeSameAs(B);
+    }
+
+    [Fact]
+    public async Task Parallel_moves_and_set_items_do_not_throw()
+    {
+        var session = Create(C);
+
+        var mover = Task.Run(() =>
+        {
+            for (var i = 0; i < 1000; i++) { session.Next(); session.Previous(); }
+        });
+        var filter = Task.Run(() =>
+        {
+            for (var i = 0; i < 1000; i++) session.SetItems(i % 2 == 0 ? [A, B] : All);
+        });
+
+        var act = () => Task.WhenAll(mover, filter);
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public void Registry_creates_finds_and_removes_on_close()
+    {
+        var sessions = new ViewerSessions();
+
+        var session = sessions.Create(All, B, Destinations.SendTo);
+        sessions.Find(session.Id).Should().BeSameAs(session);
+
+        session.Close();
+        sessions.Find(session.Id).Should().BeNull();
+        sessions.Find(Guid.NewGuid()).Should().BeNull();
+    }
+}
