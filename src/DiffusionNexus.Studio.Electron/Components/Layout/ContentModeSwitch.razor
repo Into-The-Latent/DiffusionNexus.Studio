@@ -6,7 +6,7 @@
    mode through ContentRules. The start setting lives in this menu, not on a Settings page. *@
 <div class="mode-wrap">
     <button class="content-pill @(IsSfw ? "sfw" : "nsfw")" title="SFW hides NSFW content everywhere in Studio"
-            aria-haspopup="menu" @onclick="() => _open = !_open">
+            aria-haspopup="menu" aria-expanded="@(_open ? "true" : "false")" @onclick="() => _open = !_open">
         @(IsSfw ? "SFW" : "NSFW")
     </button>
 

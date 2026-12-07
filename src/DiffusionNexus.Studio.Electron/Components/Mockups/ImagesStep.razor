@@ -10,7 +10,7 @@
 
         @foreach (var image in Version.Images)
         {
-            <div class="thumb @MarkClass(image.Flag) @(image == _selected ? "sel" : null)"
+            <div @key="image" class="thumb @MarkClass(image.Flag) @(image == _selected ? "sel" : null)"
                  style="--hue:@image.Hue" title="@image.Name" @onclick="() => _selected = image"></div>
         }
     </div>

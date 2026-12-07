@@ -44,9 +44,15 @@ public sealed class MockDataset(string id, string name)
     public string Name { get; } = name;
 
     public List<MockVersion> Versions { get; } = [];
+
+    /// <summary>
+    /// The whole dataset counts as NSFW when none of its versions is safe: SFW mode then hides it in
+    /// the list and in search alike. The one definition both use.
+    /// </summary>
+    public bool IsNsfw => Versions.All(v => v.Nsfw);
 }
 
-/// <summary>Three sample datasets. Registered as a singleton: changes last until the app closes.</summary>
+/// <summary>Four sample datasets, one of them NSFW only. Registered as a singleton: changes last until the app closes.</summary>
 public sealed class MockDatasetStore
 {
     private static readonly string[] Hair = ["silver", "black", "pink", "blue"];

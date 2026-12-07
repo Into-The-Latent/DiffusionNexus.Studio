@@ -1,4 +1,6 @@
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -73,5 +75,11 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapRazorComponents<BlazorApp>()
     .AddInteractiveServerRenderMode();
+
+// Read the remembered settings before anything renders. The prerender would otherwise draw the
+// first page with the defaults (SFW, sidebar open) while the file is still being read, and flip after
+// the circuit connects. Neither load throws for a bad file.
+await app.Services.GetRequiredService<IShellSettings>().LoadAsync();
+await app.Services.GetRequiredService<IContentModeService>().LoadAsync();
 
 app.Run();

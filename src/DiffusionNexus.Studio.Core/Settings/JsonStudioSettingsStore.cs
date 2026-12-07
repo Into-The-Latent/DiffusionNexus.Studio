@@ -56,8 +56,10 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         var settings = new StudioSettings(
             channel ?? UpdateChannel.Stable,
             ReadSidebarCollapsed(settingsObject),
-            ReadEnum(settingsObject, ContentModeKey, ContentMode.Sfw),
-            ReadEnum(settingsObject, StartModeKey, StartMode.AsLeft));
+            ReadEnum(settingsObject, ContentModeKey, missing: ContentMode.Sfw, unusable: ContentMode.Sfw),
+            // Missing (older files): as it was left. There but unusable (a newer build's value, a
+            // damaged file): SFW, so an unreadable start setting never starts in NSFW by surprise.
+            ReadEnum(settingsObject, StartModeKey, missing: StartMode.AsLeft, unusable: StartMode.Sfw));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -119,11 +121,16 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         return Enum.TryParse<UpdateChannel>(text, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed) ? parsed : null;
     }
 
-    private static T ReadEnum<T>(JsonObject document, string key, T fallback) where T : struct, Enum =>
-        document[key] is JsonValue value && value.TryGetValue<string>(out var text)
-            && Enum.TryParse<T>(text, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed)
-            ? parsed
-            : fallback;
+    // Exact names only: Enum.TryParse would also take "1" or "Sfw, Nsfw" and turn them into a mode.
+    private static T ReadEnum<T>(JsonObject document, string key, T missing, T unusable) where T : struct, Enum
+    {
+        if (!document.ContainsKey(key)) return missing;
+
+        return document[key] is JsonValue value && value.TryGetValue<string>(out var text)
+            && Enum.GetNames<T>().Contains(text, StringComparer.Ordinal)
+            ? Enum.Parse<T>(text)
+            : unusable;
+    }
 
     private static bool ReadSidebarCollapsed(JsonObject document) =>
         document[SidebarCollapsedKey] is JsonValue value && value.TryGetValue<bool>(out var collapsed) && collapsed;

@@ -8,9 +8,8 @@
 <PageHeader Title="Datasets" />
 
 @{
-    // A dataset is NSFW when none of its versions is safe (the same rule as its search entry).
     var mode = ContentModes.Mode;
-    var datasets = ContentRules.Filter(Store.All, d => d.Versions.All(v => v.Nsfw), mode);
+    var datasets = ContentRules.Filter(Store.All, d => d.IsNsfw, mode);
 }
 
 <div class="mock-page wide">

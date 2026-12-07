@@ -40,6 +40,7 @@ public sealed class ContentModeService(IStudioSettingsStore store) : IContentMod
     {
         if (_loaded) return;
 
+        var changed = false;
         await _loadGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -54,11 +55,15 @@ public sealed class ContentModeService(IStudioSettingsStore store) : IContentMod
                 _ => settings.ContentMode
             };
             _loaded = true;
+            changed = Mode != ContentMode.Sfw || StartMode != StartMode.AsLeft;
         }
         finally
         {
             _loadGate.Release();
         }
+
+        // Anything rendered with the defaults before the load finished hears about the real values.
+        if (changed) Changed?.Invoke();
     }
 
     public async Task SetModeAsync(ContentMode mode, CancellationToken ct = default)

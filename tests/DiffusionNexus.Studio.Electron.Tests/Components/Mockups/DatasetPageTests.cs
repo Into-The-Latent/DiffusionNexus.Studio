@@ -324,6 +324,8 @@ public class DatasetPageTests : BunitContext
         var cut = RenderPage(id: "studio-portraits");
 
         cut.Find("h1").TextContent.Should().Be("This dataset is hidden by SFW mode");
+        // Review round 1 of #10: SFW hides the name everywhere else, so the hidden page must too.
+        cut.Markup.Should().NotContain("Studio Portraits");
         cut.Find("a[href='datasets']").TextContent.Should().Be("Back to datasets");
         cut.FindAll("button.ver").Should().BeEmpty();
 

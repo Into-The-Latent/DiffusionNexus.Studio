@@ -107,4 +107,15 @@ public class ContentModeSwitchTests : BunitContext
 
         cut.FindAll(".mode-menu .mi").Should().HaveCount(5).And.OnlyContain(e => e.GetAttribute("role") == "menuitem");
     }
+
+    [Fact]
+    public void Pill_says_whether_its_menu_is_open()
+    {
+        var cut = Render<ContentModeSwitch>();
+        cut.Find("button.content-pill").GetAttribute("aria-expanded").Should().Be("false");
+
+        cut.Find("button.content-pill").Click();
+
+        cut.Find("button.content-pill").GetAttribute("aria-expanded").Should().Be("true");
+    }
 }

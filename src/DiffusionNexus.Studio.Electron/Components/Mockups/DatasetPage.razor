@@ -23,7 +23,8 @@ else if (_version is null)
     <div class="mock-page">
         <MockupBanner />
         <h1>This dataset is hidden by SFW mode</h1>
-        <p>@_dataset.Name has no version that SFW mode shows.</p>
+        @* Not the dataset's name: SFW mode hides that everywhere else, and real names can be explicit. *@
+        <p>This dataset has no version that SFW mode shows.</p>
         <p class="hidden-actions">
             <a href="datasets">Back to datasets</a>
             @* The same app-wide switch as the header pill, not a control of this page. *@

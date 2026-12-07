@@ -100,4 +100,14 @@ public class MockDatasetStoreTests
         store.AddVersion("anime-girl", fromNumber: 1).Nsfw.Should().BeTrue();
         store.AddVersion("anime-girl", fromNumber: 3).Nsfw.Should().BeFalse();
     }
+
+    // Review round 1 of #10: one definition of "the whole dataset is NSFW", used by list and search.
+    [Fact]
+    public void A_dataset_is_nsfw_when_none_of_its_versions_is_safe()
+    {
+        var store = new MockDatasetStore();
+
+        store.Find("studio-portraits")!.IsNsfw.Should().BeTrue();
+        store.Find("anime-girl")!.IsNsfw.Should().BeFalse();
+    }
 }

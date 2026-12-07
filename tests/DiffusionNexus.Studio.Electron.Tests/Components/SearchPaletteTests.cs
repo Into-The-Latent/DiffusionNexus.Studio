@@ -197,4 +197,22 @@ public class SearchPaletteTests : BunitContext
             cut.FindAll("li.hidden-note").Should().BeEmpty();
         });
     }
+
+    // Review round 1 of #10: the hiding direction, with the selection on the row that goes away.
+    [Fact]
+    public async Task Switching_to_sfw_while_open_hides_the_result_and_says_so()
+    {
+        _mode.Mode = ContentMode.Nsfw;
+        var cut = RenderOpen();
+        cut.Find("input.palette-input").Input("portraits");
+        cut.FindAll("li.result").Should().HaveCount(1);
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll("li.result").Should().BeEmpty();
+            cut.Find("li.hidden-note").TextContent.Should().Be("1 hidden by SFW mode");
+        });
+    }
 }

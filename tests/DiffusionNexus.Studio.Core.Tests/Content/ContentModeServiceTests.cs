@@ -134,4 +134,30 @@ public class ContentModeServiceTests : IDisposable
 
         (await LoadedAsync()).Mode.Should().Be(ContentMode.Nsfw);
     }
+
+    // Review round 1 of #10: a page rendered before the load finished must hear about the real mode.
+    [Fact]
+    public async Task Load_raises_changed_when_the_mode_is_not_the_default()
+    {
+        WriteFile("{\"contentMode\":\"Nsfw\"}");
+        var service = Create();
+        var changed = 0;
+        service.Changed += () => changed++;
+
+        await service.LoadAsync();
+
+        changed.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Load_of_the_defaults_raises_nothing()
+    {
+        var service = Create();
+        var changed = 0;
+        service.Changed += () => changed++;
+
+        await service.LoadAsync();
+
+        changed.Should().Be(0);
+    }
 }

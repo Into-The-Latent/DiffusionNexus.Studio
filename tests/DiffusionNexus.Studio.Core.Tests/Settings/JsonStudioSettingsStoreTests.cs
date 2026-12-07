@@ -317,7 +317,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
     [Theory]
     [InlineData("{}")]
-    [InlineData("{\"contentMode\":\"Nope\",\"startMode\":7}")]
+    [InlineData("{\"contentMode\":\"Nope\"}")]
     [InlineData("{\"contentMode\":null}")]
     public async Task Missing_or_invalid_modes_load_as_sfw_and_as_left_without_reset(string content)
     {
@@ -362,5 +362,40 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         await store.SaveStartModeAsync(StartMode.AsLeft);
         (await store.LoadAsync()).Settings.Should().Be(new StudioSettings(UpdateChannel.Stable, false, ContentMode.Sfw, StartMode.AsLeft));
+    }
+
+    // Review round 1 of #10: an unusable start setting must never start NSFW by surprise.
+    [Theory]
+    [InlineData("\"Bogus\"")]
+    [InlineData("\"1\"")]
+    [InlineData("\"Sfw, Nsfw\"")]
+    [InlineData("7")]
+    public async Task Unusable_start_mode_loads_as_sfw(string value)
+    {
+        WriteFile("{\"startMode\":" + value + ",\"contentMode\":\"Nsfw\"}");
+
+        (await Store().LoadAsync()).Settings.StartMode.Should().Be(StartMode.Sfw);
+    }
+
+    [Theory]
+    [InlineData("\"1\"")]
+    [InlineData("\"Sfw, Nsfw\"")]
+    public async Task Numeric_or_combined_content_mode_loads_as_sfw(string value)
+    {
+        WriteFile("{\"contentMode\":" + value + "}");
+
+        (await Store().LoadAsync()).Settings.ContentMode.Should().Be(ContentMode.Sfw);
+    }
+
+    [Fact]
+    public async Task Channel_save_keeps_a_broken_content_mode_as_it_is()
+    {
+        WriteFile("{\"startMode\":\"AsLeft\",\"contentMode\":\"Nope\"}");
+
+        await Store().SaveChannelAsync(UpdateChannel.Preview);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["contentMode"]!.GetValue<string>().Should().Be("Nope");
+        saved["startMode"]!.GetValue<string>().Should().Be("AsLeft");
     }
 }

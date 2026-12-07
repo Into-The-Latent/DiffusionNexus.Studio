@@ -68,7 +68,8 @@
         Navigation.LocationChanged += OnLocationChanged;
         ShellSettings.Changed += OnShellSettingsChanged;
 
-        // Both before the first render: nothing NSFW may show before the mode is known.
+        // Program.cs loads both before the first request, so these complete at once. Kept for safety: if
+        // a load ever finishes later, its Changed event re-renders every part that shows the mode.
         return Task.WhenAll(ShellSettings.LoadAsync(), ContentModes.LoadAsync());
     }
 
