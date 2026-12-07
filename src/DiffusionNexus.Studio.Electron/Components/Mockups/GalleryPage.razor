@@ -29,7 +29,7 @@
         <p class="hidden-note">@visible.HiddenCount hidden by SFW mode</p>
     }
 
-    <SelectionBar Count="_selection.Count" Total="visible.Items.Count" OnSelectAll="_selection.SelectAll" OnClear="_selection.Clear">
+    <SelectionBar Selection="_selection">
         <FavoriteToggle AllFavorite="AllFavorite" Disabled="_selection.Count == 0" OnToggle="ToggleFavorite" />
         <DestinationMenu Label="Add To…" Destinations="Destinations.AddTo" Count="_selection.Count" OnPick="AddTo" />
         <DestinationMenu Label="Send To…" Destinations="Destinations.SendTo" Count="_selection.Count" OnPick="SendTo" />

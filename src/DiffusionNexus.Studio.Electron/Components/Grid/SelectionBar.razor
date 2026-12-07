@@ -1,23 +1,41 @@
+@implements IDisposable
+
 @* The selection bar: a fixed frame that is always visible (so "Select all" is never hidden), then the
-   module's own tools. The frame is the same in every module. *@
+   module's own tools. It reads the selection model itself, so its numbers are always the grid's. *@
 <div class="sbar">
     <span class="sbar-count @(Count == 0 ? "muted" : null)">@(Count == 0 ? "Nothing selected" : $"{Count} selected")</span>
-    <button class="sbar-all" disabled="@(Total == 0 || Count == Total)" @onclick="OnSelectAll">Select all @Total</button>
-    <button class="sbar-clear" disabled="@(Count == 0)" @onclick="OnClear">Clear</button>
+    <button class="sbar-all" disabled="@(Total == 0 || Count == Total)" @onclick="Selection.SelectAll">Select all @Total</button>
+    <button class="sbar-clear" disabled="@(Count == 0)" @onclick="Selection.Clear">Clear</button>
     <span class="sbar-sep"></span>
     <div class="sbar-tools">@ChildContent</div>
 </div>
 
 @code {
-    [Parameter] public int Count { get; set; }
-
-    /// <summary>How many items are visible: what "Select all" takes.</summary>
-    [Parameter] public int Total { get; set; }
-
-    [Parameter] public EventCallback OnSelectAll { get; set; }
-
-    [Parameter] public EventCallback OnClear { get; set; }
+    /// <summary>The same model the page gives its grid.</summary>
+    [Parameter, EditorRequired] public ISelectionState Selection { get; set; } = default!;
 
     /// <summary>The module's tools: destination menus, rating, favourite, delete, …</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ISelectionState? _subscribed;
+
+    private int Count => Selection.Count;
+
+    private int Total => Selection.Total;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_subscribed, Selection)) return;
+
+        if (_subscribed is not null) _subscribed.Changed -= OnChanged;
+        Selection.Changed += OnChanged;
+        _subscribed = Selection;
+    }
+
+    public void Dispose()
+    {
+        if (_subscribed is not null) _subscribed.Changed -= OnChanged;
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
 }

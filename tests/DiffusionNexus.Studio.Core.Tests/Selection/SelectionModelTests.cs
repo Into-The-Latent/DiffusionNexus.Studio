@@ -247,5 +247,31 @@ public class SelectionModelTests
         model.Items.Should().Equal("a", "b", "c");
     }
 
+    // Review round 2 of #12: Ctrl+Shift only ever adds, also without an anchor (after Ctrl+A).
+    [Fact]
+    public void CtrlShiftClick_without_an_anchor_only_adds()
+    {
+        var model = Create("a", "b", "c", "d");
+        model.SelectAll();
+
+        model.CtrlShiftClick("c");
+
+        model.SelectedInOrder.Should().Equal("a", "b", "c", "d");
+        model.Anchor.Should().Be("c");
+    }
+
+    [Fact]
+    public void Selection_state_exposes_count_total_and_commands()
+    {
+        var model = Create("a", "b", "c");
+        ISelectionState state = model;
+
+        state.SelectAll();
+        state.Count.Should().Be(3);
+        state.Total.Should().Be(3);
+        state.Clear();
+        state.Count.Should().Be(0);
+    }
+
     private sealed record Box(int Value);
 }

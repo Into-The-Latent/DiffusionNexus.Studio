@@ -54,10 +54,11 @@
     [Parameter] public EventCallback OnCopy { get; set; }
 
     /// <summary>
-    /// Raised after every change of the selection, so the page re-renders (its bar, its side panel)
-    /// without subscribing to the model itself.
+    /// Raised after every change of the selection, so the page re-renders (its tools, its side panel)
+    /// without subscribing to the model itself. Required: a page that forgot it would show tools that
+    /// judge a stale count; leaving it out is a build warning (RZ2012).
     /// </summary>
-    [Parameter] public EventCallback SelectionChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback SelectionChanged { get; set; }
 
     /// <summary>Drawn before the items (e.g. "Add images"); never selectable.</summary>
     [Parameter] public RenderFragment? Leading { get; set; }
@@ -88,7 +89,15 @@
     private void OnSelectionChanged() => _ = InvokeAsync(async () =>
     {
         StateHasChanged();
-        await SelectionChanged.InvokeAsync();
+        try
+        {
+            await SelectionChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            // Not lost in a discarded task: the circuit handles it like any other component error.
+            await DispatchExceptionAsync(ex);
+        }
     });
 
     private string? TileStyle(TItem item)

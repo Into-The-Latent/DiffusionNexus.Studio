@@ -7,8 +7,12 @@ namespace DiffusionNexus.Studio.Core.Selection;
 /// layout or tiles: a Shift range follows list order, whatever the grid draws.
 /// </summary>
 /// <param name="comparer">Item identity; by default reference identity for classes (the module's own objects).</param>
-/// <remarks>The items must be distinct under the comparer: a grid keys its tiles by item.</remarks>
-public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) where T : notnull
+/// <remarks>
+/// The items must be distinct both under the comparer and under <c>Equals</c> (a grid keys its tiles
+/// by item), and a page must pass the same instances from render to render: rebuilt wrappers would
+/// count as new items, and the selection would empty on every render.
+/// </remarks>
+public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) : ISelectionState where T : notnull
 {
     private readonly IEqualityComparer<T> _comparer = comparer ?? DefaultComparer();
     private IReadOnlyList<T> _items = [];
@@ -29,6 +33,9 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) whe
     public IReadOnlyList<T> SelectedInOrder => _items.Where(SelectedSet.Contains).ToList();
 
     public int Count => SelectedSet.Count;
+
+    /// <inheritdoc />
+    public int Total => _items.Count;
 
     /// <summary>Where a Shift range starts; set by a click, a Ctrl click or a checkbox.</summary>
     public T? Anchor => _hasAnchor ? _anchor : default;
@@ -94,7 +101,13 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) whe
     public void CtrlShiftClick(T item)
     {
         if (!_index.ContainsKey(item)) return;
-        if (!_hasAnchor) { CtrlClick(item); return; }
+        if (!_hasAnchor)
+        {
+            // Ctrl+Shift only ever adds: never toggle an item off (e.g. right after Ctrl+A).
+            SetAnchor(item);
+            if (SelectedSet.Add(item)) Changed?.Invoke();
+            return;
+        }
 
         var before = SelectedSet.Count;
         SelectedSet.UnionWith(Range(_anchor!, item));

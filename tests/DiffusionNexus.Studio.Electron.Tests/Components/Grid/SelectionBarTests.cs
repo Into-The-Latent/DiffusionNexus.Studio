@@ -9,12 +9,18 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Grid;
 /// <summary>The selection bar's fixed frame and the reusable tools a module puts in it.</summary>
 public class SelectionBarTests : BunitContext
 {
+    // The bar reads the selection model itself: its numbers can never differ from the grid's.
+    private static SelectionModel<string> Model(int total, int selected)
+    {
+        var model = new SelectionModel<string>();
+        var items = Enumerable.Range(1, total).Select(i => "item " + i).ToArray();
+        model.SetItems(items);
+        for (var i = 0; i < selected; i++) model.CtrlClick(items[i]);
+        return model;
+    }
+
     private IRenderedComponent<SelectionBar> RenderBar(int count, int total = 48) =>
-        Render<SelectionBar>(p => p
-            .Add(b => b.Count, count)
-            .Add(b => b.Total, total)
-            .Add(b => b.OnSelectAll, () => { })
-            .Add(b => b.OnClear, () => { }));
+        Render<SelectionBar>(p => p.Add(b => b.Selection, Model(total, count)));
 
     [Fact]
     public void Bar_frame_when_nothing_is_selected()
@@ -49,22 +55,31 @@ public class SelectionBarTests : BunitContext
     }
 
     [Fact]
-    public void Bar_buttons_raise_their_callbacks()
+    public void Bar_buttons_drive_the_model()
     {
-        var all = 0;
-        var clear = 0;
+        var model = Model(48, 2);
         var cut = Render<SelectionBar>(p => p
-            .Add(b => b.Count, 2).Add(b => b.Total, 48)
-            .Add(b => b.OnSelectAll, () => all++)
-            .Add(b => b.OnClear, () => clear++)
+            .Add(b => b.Selection, model)
             .AddChildContent("<span class=\"mine\">tool</span>"));
 
         cut.Find("button.sbar-all").Click();
-        cut.Find("button.sbar-clear").Click();
+        model.Count.Should().Be(48);
 
-        all.Should().Be(1);
-        clear.Should().Be(1);
+        cut.Find("button.sbar-clear").Click();
+        model.Count.Should().Be(0);
         cut.Find(".sbar-tools .mine").TextContent.Should().Be("tool");
+    }
+
+    // Review round 2 of #12: no page can leave the bar stale; it follows the model by itself.
+    [Fact]
+    public void Bar_follows_the_model_without_the_page()
+    {
+        var model = Model(10, 0);
+        var cut = Render<SelectionBar>(p => p.Add(b => b.Selection, model));
+
+        cut.InvokeAsync(() => model.SelectAll());
+
+        cut.WaitForAssertion(() => cut.Find(".sbar-count").TextContent.Should().Be("10 selected"));
     }
 
     private Destination? _picked;

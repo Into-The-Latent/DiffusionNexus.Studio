@@ -5,8 +5,7 @@
 
 <div class="stage">
     <div class="stage-main">
-        <SelectionBar Count="_selection.Count" Total="Version.Images.Count"
-                      OnSelectAll="_selection.SelectAll" OnClear="_selection.Clear">
+        <SelectionBar Selection="_selection">
             <RatingBar Disabled="_selection.Count == 0" OnRate="Rate" />
             <DestinationMenu Label="Send To…" Destinations="Destinations.SendTo" Count="_selection.Count" OnPick="SendAsync" />
             <button class="delete-selected" disabled="@(_selection.Count == 0)" title="Delete"
