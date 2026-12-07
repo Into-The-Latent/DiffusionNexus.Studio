@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <!--
+      There is no release version in the repository. The release workflow passes
+      -p:Version=X.Y.Z (always plain, never a suffix: see docs/superpowers/specs and
+      Scripts/Resolve-ReleasePlan.ps1), and the tag vX.Y.Z is the only record of it. A local
+      build is 0.0.0-dev and says so on the Updates page. AssemblyVersion and FileVersion are
+      left to the SDK, which derives them from Version without the suffix.
+    -->
+    <Version>0.0.0-dev</Version>
+    <!-- Without this the SDK appends "+<commit-sha>", which the UI then shows to users. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Authors>Into The Latent</Authors>
+    <Company>Into The Latent</Company>
+    <Copyright>Copyright © Into The Latent</Copyright>
+    <PackageProjectUrl>https://github.com/Into-The-Latent/DiffusionNexus.Studio</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Into-The-Latent/DiffusionNexus.Studio</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+</Project>

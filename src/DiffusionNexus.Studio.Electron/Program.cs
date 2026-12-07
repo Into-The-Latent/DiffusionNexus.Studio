@@ -1,0 +1,79 @@
+using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Electron.Services;
+using ElectronNET.API;
+using ElectronNET.API.Entities;
+
+// NOTE: DiffusionNexus.Studio.Electron.Components is deliberately NOT imported: its `App`
+// component collides with ElectronNET.API.App. The Blazor root is fully qualified below instead.
+using BlazorApp = DiffusionNexus.Studio.Electron.Components.App;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Static web assets -- app.css, the scoped-CSS bundle, and blazor.web.js itself -- live in the
+// build manifest, not physically under wwwroot. ASP.NET loads that manifest automatically ONLY in
+// the Development environment, and this project sets NoDefaultLaunchSettingsFile, so there is no
+// launchSettings.json to set ASPNETCORE_ENVIRONMENT and the app always starts in Production.
+// Without this call every static asset 404s when running from build output: the UI renders
+// unstyled AND blazor.web.js never loads, so not a single button works. Safe to call
+// unconditionally -- it is a no-op when the manifest is absent, which is the published case.
+builder.WebHost.UseStaticWebAssets();
+
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents();
+builder.Services.AddElectron();
+
+builder.Services.AddStudioCore();
+
+// The host-owned services. In an extension method rather than loose statements here, because
+// nothing in this file is reachable from a test: it is top-level statements in an executable with
+// its own generated Main. DependencyInjectionTests covers exactly what the app runs.
+builder.Services.AddStudioHostServices();
+
+// The Electron shell is only spun up when the app is launched through Electron; running the
+// project directly still serves the Blazor UI in a browser, which keeps plain `dotnet run`
+// useful for UI work without paying Electron startup on every iteration.
+builder.UseElectron(args, async (IServiceProvider services) =>
+{
+    var options = new BrowserWindowOptions
+    {
+        Title = "DiffusionNexus Studio",
+        Icon = AppBranding.WindowIconPath,
+        Width = 1100,
+        Height = 800,
+        MinWidth = 900,
+        MinHeight = 650,
+        Center = true,
+
+        // Blazor negotiates its own SignalR circuit after first paint; without this the window
+        // is shown before the circuit is live and the user sees a blank frame.
+        IsRunningBlazor = true,
+
+        // Shown from OnReadyToShow instead, so the window never appears unpainted.
+        Show = false
+    };
+
+    // The app is Windows-only; the guard is what the platform analyzer needs to see.
+    if (OperatingSystem.IsWindows())
+    {
+        options.AutoHideMenuBar = true;
+    }
+
+    var window = await Electron.WindowManager.CreateWindowAsync(options);
+    window.OnReadyToShow += () => window.Show();
+});
+
+var app = builder.Build();
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/Error", createScopeForErrors: true);
+}
+
+app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+app.UseAntiforgery();
+
+app.MapStaticAssets();
+app.MapRazorComponents<BlazorApp>()
+    .AddInteractiveServerRenderMode();
+
+app.Run();

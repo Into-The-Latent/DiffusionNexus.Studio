@@ -1,0 +1,21 @@
+@inherits LayoutComponentBase
+@using DiffusionNexus.Studio.Electron.Services
+
+<header class="top-bar">
+    <span class="top-bar-title">DiffusionNexus Studio</span>
+    <span class="top-bar-version">v@(AppVersion.Display)</span>
+    <nav class="top-bar-nav">
+        <NavLink href="" Match="NavLinkMatch.All">Updates</NavLink>
+        <NavLink href="licenses">Licences</NavLink>
+    </nav>
+</header>
+
+<main class="page">
+    @Body
+</main>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>

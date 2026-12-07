@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src\DiffusionNexus.Studio.Core\DiffusionNexus.Studio.Core.csproj" />
+    <Project Path="src\DiffusionNexus.Studio.Electron\DiffusionNexus.Studio.Electron.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests\DiffusionNexus.Studio.Core.Tests\DiffusionNexus.Studio.Core.Tests.csproj" />
+    <Project Path="tests\DiffusionNexus.Studio.Electron.Tests\DiffusionNexus.Studio.Electron.Tests.csproj" />
+  </Folder>
+</Solution>
