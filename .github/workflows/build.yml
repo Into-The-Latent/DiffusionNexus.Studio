@@ -1,0 +1,51 @@
+name: build
+
+on:
+  push:
+    branches: [main, 'feature/**', 'bugfix/**', 'hotfix/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      # Full history and tags: the release-script tests build their own git repos, and nothing here
+      # should behave differently from the release run.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # global.json pins the SDK exactly, so the runtime packs (and their notices) match a local build.
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Script tests
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($test in Get-ChildItem Scripts/Tests -Filter *.Tests.ps1) {
+            Write-Host "== $($test.Name)"
+            pwsh -NoProfile -File $test.FullName
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          exit $failed
+
+      - name: Restore
+        run: dotnet restore DiffusionNexus.Studio.slnx
+
+      # Every package must have a licence that is free for commercial use, and the committed notices
+      # and inventory must be current. See docs/third-party-licenses.md.
+      - name: Licence gate
+        shell: pwsh
+        run: pwsh -NoProfile -File Scripts/Generate-ThirdPartyNotices.ps1 -Check
+
+      - name: Build
+        run: dotnet build DiffusionNexus.Studio.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test DiffusionNexus.Studio.slnx -c Release --no-build

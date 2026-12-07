@@ -1,0 +1,160 @@
+# The release button: Actions -> Release -> Run workflow. The form only appears once this file is on
+# the default branch (main). From a terminal: gh workflow run release.yml --ref main -f kind=preview
+#
+# Nothing is tagged or published before every check has passed: the branch and version rules
+# (Scripts/Resolve-ReleasePlan.ps1), the script tests, the licence gate, the build and the tests.
+# The tag and the release are then created in ONE call, so there is never a tag without a release.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version X.Y.Z. Empty = next patch after the last tag (after the last Stable tag on a hotfix/ branch).'
+        required: false
+        default: ''
+        type: string
+      kind:
+        description: 'test = setup.exe to download, no tag · preview = GitHub pre-release, the Preview channel gets it · stable = full release, everyone gets it'
+        required: true
+        default: test
+        type: choice
+        options:
+          - test
+          - preview
+          - stable
+
+# Two runs at once could pick the same next version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ github.sha }}
+    steps:
+      # Tags are needed for the version rules.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # The form's values reach the script through env, never pasted into the script text.
+      - name: Release plan
+        id: plan
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ inputs.kind }}
+          VERSION_INPUT: ${{ inputs.version }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          $releases = gh release list --repo $env:GITHUB_REPOSITORY --limit 200 --json tagName,isPrerelease,isDraft | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { Write-Host '::error::The release list could not be read.'; exit 1 }
+          $stable = @($releases | Where-Object { -not $_.isPrerelease -and -not $_.isDraft } | ForEach-Object { $_.tagName }) -join ','
+          pwsh -NoProfile -File Scripts/Resolve-ReleasePlan.ps1 -Kind $env:KIND -Branch $env:BRANCH -Version "$env:VERSION_INPUT" -StableTags $stable
+          exit $LASTEXITCODE
+
+      - name: Script tests
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($test in Get-ChildItem Scripts/Tests -Filter *.Tests.ps1) {
+            Write-Host "== $($test.Name)"
+            pwsh -NoProfile -File $test.FullName
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          exit $failed
+
+      - name: Restore
+        run: dotnet restore DiffusionNexus.Studio.slnx
+
+      - name: Licence gate
+        shell: pwsh
+        run: pwsh -NoProfile -File Scripts/Generate-ThirdPartyNotices.ps1 -Check
+
+      - name: Build
+        run: dotnet build DiffusionNexus.Studio.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test DiffusionNexus.Studio.slnx -c Release --no-build
+
+      - name: Package
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          PACKAGE_KIND: ${{ inputs.kind == 'test' && 'test' || 'release' }}
+        run: pwsh -NoProfile -File Scripts/Build-Package.ps1 -Version $env:VERSION -Kind $env:PACKAGE_KIND -OutDir out
+
+      - name: Upload the test build
+        if: inputs.kind == 'test'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiffusionNexus-Studio-Setup-${{ steps.plan.outputs.version }}-test
+          path: out/*.exe
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload the release files
+        if: inputs.kind != 'test'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            out/*.exe
+            out/*.blockmap
+            out/latest.yml
+          retention-days: 7
+          if-no-files-found: error
+
+      # Only when the packaged npm packages changed the notices: commit these files afterwards.
+      - name: Upload the refreshed licence inventory
+        if: hashFiles('out/licence-inventory/*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: licence-inventory
+          path: out/licence-inventory/
+
+  release:
+    needs: build
+    if: inputs.kind != 'test'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: out
+
+      # --prerelease: only the Preview channel gets it. --latest: set explicitly, so a hotfix that is
+      # lower than an open Preview still becomes GitHub's "latest", which the Stable channel reads.
+      - name: Create the tag and the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA: ${{ needs.build.outputs.sha }}
+          KIND: ${{ inputs.kind }}
+        run: |
+          $setup = "out/DiffusionNexus-Studio-Setup-$env:VERSION.exe"
+          $ghArgs = @('release', 'create', $env:TAG, $setup, "$setup.blockmap", 'out/latest.yml',
+                      '--repo', $env:GITHUB_REPOSITORY, '--target', $env:SHA, '--title', $env:VERSION, '--generate-notes')
+          if ($env:KIND -eq 'preview') { $ghArgs += '--prerelease' } else { $ghArgs += '--latest' }
+          gh @ghArgs
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::gh release create failed. Check whether $env:TAG exists before running again: gh may have created it and then failed on an upload."
+            exit 1
+          }
+          Write-Host "Released $env:VERSION ($env:KIND)."
