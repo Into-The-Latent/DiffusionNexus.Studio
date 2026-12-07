@@ -121,7 +121,9 @@ This slice only writes the rule down; its first real use is in the modules that 
   as the channel and the sidebar do.
   - Like the sidebar save, neither may replace an unusable file. Only a channel save may.
 - **Loading:**
-  - a missing or invalid `startMode` loads as `AsLeft`;
+  - a missing `startMode` loads as `AsLeft`; a `startMode` that is there but unusable loads as `Sfw`
+    (changed in review: an unreadable start setting must never start NSFW by surprise);
+  - only exact names count (`"1"` or `"Sfw, Nsfw"` are unusable);
   - a missing or invalid `contentMode` loads as `Sfw`;
   - neither counts as a reset.
 - **The mode at start:**
