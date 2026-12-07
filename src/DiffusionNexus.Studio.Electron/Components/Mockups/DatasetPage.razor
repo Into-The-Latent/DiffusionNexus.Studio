@@ -1,0 +1,89 @@
+@page "/datasets/{Id}"
+@inject MockDatasetStore Store
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+@if (_dataset is null || _version is null)
+{
+    <PageHeader Title="Datasets" />
+    <div class="mock-page">
+        <MockupBanner />
+        <h1>Dataset not found</h1>
+        <p>There is no dataset called "@Id".</p>
+        <p><a href="datasets">Back to datasets</a></p>
+    </div>
+}
+else
+{
+    @* The dataset's name, the version menu and the step switch sit in the header row, not on the page. *@
+    <SectionContent SectionName="@MainLayout.HeaderSection">
+        <DatasetHeader Dataset="_dataset" Version="_version" Step="@StepName"
+                       OnVersion="OpenVersion" OnNewVersion="NewVersion" OnToggleNsfw="ToggleNsfw" />
+    </SectionContent>
+
+    <div class="dataset-page">
+        <MockupBanner />
+        @if (_restartNote is not null)
+        {
+            <p class="restart-note">@_restartNote</p>
+        }
+
+        @switch (StepName)
+        {
+            case "captions":
+                <CaptionsStep Version="_version" Notes="_notes" />
+                break;
+            case "train":
+                <TrainStep Dataset="_dataset" Version="_version" Notes="_notes" />
+                break;
+            default:
+                <ImagesStep Dataset="_dataset" Version="_version" Notes="_notes" />
+                break;
+        }
+
+        <MockNote Notes="_notes" />
+    </div>
+}
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+
+    /// <summary>In the URL so the back button steps back through the steps. Anything unknown is Images.</summary>
+    [SupplyParameterFromQuery(Name = "step")] public string? Step { get; set; }
+
+    private readonly MockNotes _notes = new();
+    private MockDataset? _dataset;
+    private MockVersion? _version;
+    private string? _restartNote;
+
+    private string StepName => Step?.ToLowerInvariant() switch
+    {
+        "captions" => "captions",
+        "train" => "train",
+        _ => "images"
+    };
+
+    protected override void OnParametersSet()
+    {
+        // A step change keeps the version; another dataset opens on its highest version.
+        if (_dataset?.Id == Id) return;
+
+        _dataset = Store.Find(Id);
+        _version = _dataset?.Versions.MaxBy(v => v.Number);
+        _restartNote = null;
+    }
+
+    private void OpenVersion(int number)
+    {
+        _version = _dataset!.Versions.Single(v => v.Number == number);
+        _restartNote = null;
+    }
+
+    private void NewVersion()
+    {
+        _version = Store.AddVersion(_dataset!.Id, _version!.Number);
+        _restartNote = $"V{_version.Number} exists until Studio closes (mockup).";
+    }
+
+    private void ToggleNsfw() => Store.ToggleNsfw(_dataset!.Id, _version!.Number);
+}

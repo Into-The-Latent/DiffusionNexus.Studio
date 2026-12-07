@@ -1,0 +1,37 @@
+@* Step 2: a caption per image. Edits stay in memory until the app closes. *@
+
+<div class="stage">
+    <div class="captions">
+        @foreach (var image in Version.Images)
+        {
+            <div class="caption-row">
+                <div class="cap-thumb" style="--hue:@image.Hue"></div>
+                <div class="caption-body">
+                    <div class="caption-name">@image.Name</div>
+                    <textarea rows="2" placeholder="No caption yet" value="@image.Caption"
+                              @onchange="e => image.Caption = e.Value?.ToString() ?? string.Empty"></textarea>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="side">
+        <div>
+            <h5>Captions</h5>
+            <div class="row"><span>Captioned</span><span class="n">@Captioned of @Version.Images.Count</span></div>
+        </div>
+        <div>
+            <h5>All images</h5>
+            <button class="btn primary" @onclick='() => Notes.Show("caption every image without one")'>Auto-caption all</button>
+            <button class="btn" @onclick='() => Notes.Show("find and replace a word in every caption")'>Find and replace</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public MockVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public MockNotes Notes { get; set; } = default!;
+
+    private int Captioned => Version.Images.Count(i => !string.IsNullOrWhiteSpace(i.Caption));
+}

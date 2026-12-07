@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
 using ElectronNET.API;
@@ -29,6 +30,10 @@ builder.Services.AddStudioCore();
 // nothing in this file is reachable from a test: it is top-level statements in an executable with
 // its own generated Main. DependencyInjectionTests covers exactly what the app runs.
 builder.Services.AddStudioHostServices();
+
+// MOCKUP (slice 2): sample data behind the module pages that are not built yet. Taking the mockups
+// out is deleting this line and the two Mockups folders.
+builder.Services.AddStudioMockups();
 
 // The Electron shell is only spun up when the app is launched through Electron; running the
 // project directly still serves the Blazor UI in a browser, which keeps plain `dotnet run`

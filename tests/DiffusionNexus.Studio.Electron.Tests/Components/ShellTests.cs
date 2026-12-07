@@ -165,6 +165,28 @@ public class ShellTests : BunitContext
     }
 
     [Fact]
+    public void Every_sidebar_entry_has_a_page()
+    {
+        var routes = typeof(MainLayout).Assembly.GetTypes()
+            .SelectMany(t => t.GetCustomAttributes(typeof(RouteAttribute), inherit: false).Cast<RouteAttribute>())
+            .Select(r => r.Template)
+            .ToList();
+
+        var expected = NavItems.All.Where(i => !i.Planned).Select(i => "/" + i.Href)
+            .Append("/licenses")
+            .Append("/datasets/{Id}");
+        routes.Should().Contain(expected);
+    }
+
+    [Fact]
+    public void Training_has_no_page()
+    {
+        typeof(MainLayout).Assembly.GetTypes()
+            .SelectMany(t => t.GetCustomAttributes(typeof(RouteAttribute), inherit: false).Cast<RouteAttribute>())
+            .Should().NotContain(r => r.Template.Contains("training", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void Root_redirects_to_datasets()
     {
         Render<IndexPage>();
