@@ -15,12 +15,12 @@ jobs:
     steps:
       # Full history and tags: the release-script tests build their own git repos, and nothing here
       # should behave differently from the release run.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       # global.json pins the SDK exactly, so the runtime packs (and their notices) match a local build.
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
 

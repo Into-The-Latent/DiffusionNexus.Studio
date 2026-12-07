@@ -41,11 +41,11 @@ jobs:
       sha: ${{ github.sha }}
     steps:
       # Tags are needed for the version rules.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
 
@@ -98,7 +98,7 @@ jobs:
 
       - name: Upload the test build
         if: inputs.kind == 'test'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: DiffusionNexus-Studio-Setup-${{ steps.plan.outputs.version }}-test
           path: out/*.exe
@@ -107,7 +107,7 @@ jobs:
 
       - name: Upload the release files
         if: inputs.kind != 'test'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-files
           path: |
@@ -120,7 +120,7 @@ jobs:
       # Only when the packaged npm packages changed the notices: commit these files afterwards.
       - name: Upload the refreshed licence inventory
         if: hashFiles('out/licence-inventory/*') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: licence-inventory
           path: out/licence-inventory/
@@ -132,7 +132,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-files
           path: out
