@@ -48,7 +48,9 @@ public sealed class ShellSettings(IStudioSettingsStore store) : IShellSettings
 
     public async Task SetSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default)
     {
-        // A choice made before the load finished wins over the file's value.
+        // A choice made before the load finished wins over the file's value. Not under _loadGate: a load
+        // already past its check can still overwrite this toggle. It cannot happen in the app, where
+        // the prerender loads before anything can be clicked.
         _loaded = true;
         if (SidebarCollapsed != collapsed)
         {
@@ -58,7 +60,7 @@ public sealed class ShellSettings(IStudioSettingsStore store) : IShellSettings
 
         try
         {
-            await store.UpdateAsync(s => s with { SidebarCollapsed = collapsed }, ct).ConfigureAwait(false);
+            await store.SaveSidebarCollapsedAsync(collapsed, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

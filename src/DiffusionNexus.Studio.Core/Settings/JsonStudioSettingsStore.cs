@@ -16,7 +16,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
-    // One writer at a time: UpdateAsync is a read-change-write, and the store is a singleton shared by
+    // One writer at a time: a save is a read-change-write, and the store is a singleton shared by
     // every service that keeps a field in this file.
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -39,26 +39,38 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             return new SettingsLoad(Defaults, WasReset: true);
         }
 
+        // Not an object at all is not the shape we wrote: start on Stable and say so.
+        if (document is not JsonObject settingsObject) return new SettingsLoad(Defaults, WasReset: true);
+
         // The fields are read independently: a broken channel does not cost the sidebar state, and
         // a missing or odd sidebar value is just "open", never a reset (slice 1 files have none).
-        var channel = ReadChannel(document);
-        var settings = new StudioSettings(channel ?? UpdateChannel.Stable, ReadSidebarCollapsed(document));
-        return new SettingsLoad(settings, WasReset: channel is null);
+        // A missing channel is Stable without a reset too: each save writes only its own field, so a
+        // fresh install whose first save is the sidebar has no channel yet. Only a channel value
+        // that is there and unusable counts as a reset.
+        var hasChannel = settingsObject.ContainsKey(ChannelKey);
+        var channel = ReadChannel(settingsObject);
+        var settings = new StudioSettings(channel ?? UpdateChannel.Stable, ReadSidebarCollapsed(settingsObject));
+        return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
-    public async Task UpdateAsync(Func<StudioSettings, StudioSettings> change, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(change);
+    public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default) =>
+        SaveKeyAsync(ChannelKey, channel.ToString(), ct);
 
+    public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) =>
+        SaveKeyAsync(SidebarCollapsedKey, collapsed, ct);
+
+    // Writes one key and keeps every other key as it is in the file, whatever its value: a channel
+    // this build cannot read survives a sidebar save. The file is read once, inside the lock, and a
+    // file that cannot be read fails the save instead of being written over from defaults.
+    private async Task SaveKeyAsync(string key, JsonNode value, CancellationToken ct)
+    {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var settings = change((await LoadAsync(ct).ConfigureAwait(false)).Settings);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
             var document = await ReadExistingObjectAsync(ct).ConfigureAwait(false);
-            document[ChannelKey] = settings.Channel.ToString();
-            document[SidebarCollapsedKey] = settings.SidebarCollapsed;
+            document[key] = value;
 
             var temp = path + ".tmp";
             await File.WriteAllTextAsync(temp, document.ToJsonString(Indented), ct).ConfigureAwait(false);
@@ -70,9 +82,9 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         }
     }
 
-    private static UpdateChannel? ReadChannel(JsonNode? document)
+    private static UpdateChannel? ReadChannel(JsonObject document)
     {
-        if (document is not JsonObject o || o[ChannelKey] is not JsonValue value || !value.TryGetValue<string>(out var text))
+        if (document[ChannelKey] is not JsonValue value || !value.TryGetValue<string>(out var text))
         {
             return null;
         }
@@ -80,8 +92,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         return Enum.TryParse<UpdateChannel>(text, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed) ? parsed : null;
     }
 
-    private static bool ReadSidebarCollapsed(JsonNode? document) =>
-        document is JsonObject o && o[SidebarCollapsedKey] is JsonValue value && value.TryGetValue<bool>(out var collapsed) && collapsed;
+    private static bool ReadSidebarCollapsed(JsonObject document) =>
+        document[SidebarCollapsedKey] is JsonValue value && value.TryGetValue<bool>(out var collapsed) && collapsed;
 
     private static StudioSettings Defaults => new(UpdateChannel.Stable);
 

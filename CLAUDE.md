@@ -43,13 +43,16 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   (`SearchIndex` over every registered `ISearchSource`) both read it. A planned entry is shown
   dimmed, is not a link and is not in search.
 - **Ctrl K** comes from `wwwroot/shell.js`, the only JavaScript.
-- **The sidebar's collapsed state** is in the settings file. The store has one write path,
-  `UpdateAsync(change)`, under a lock, so the channel and the sidebar state never overwrite each other.
+- **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
+  (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
+  the channel and the sidebar state never overwrite each other, not even a channel value this build
+  cannot read. A file without a channel key is Stable without a reset.
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
   "Mockup: sample data", and every mock button says "Mockup: this would …".
   - Nothing outside those folders may use them, except the `AddStudioMockups()` call in
     `Program.cs` and `DependencyInjectionTests`.
-  - A real module replaces its mock page; when none are left, delete both folders and that call.
+  - A real module replaces its mock page; when none are left, delete both folders, that call, and
+    the "MOCKUP pages" block at the end of `wwwroot/app.css`.
 
 ## Releasing: the release button
 

@@ -182,12 +182,15 @@ public class UpdateChannelServiceTests
             return Task.FromResult(new SettingsLoad(Saved, Reset));
         }
 
-        public Task UpdateAsync(Func<StudioSettings, StudioSettings> change, CancellationToken ct = default)
+        public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default)
         {
             Saves++;
             if (SaveFailure is not null) throw SaveFailure;
-            Saved = change(Saved);
+            Saved = Saved with { Channel = channel };
             return Task.CompletedTask;
         }
+
+        public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the sidebar state.");
     }
 }

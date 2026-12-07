@@ -35,7 +35,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     [Fact]
     public async Task Update_then_load_round_trips_preview()
     {
-        await Store().UpdateAsync(_ => new StudioSettings(UpdateChannel.Preview));
+        await Store().SaveChannelAsync(UpdateChannel.Preview);
 
         var load = await Store().LoadAsync();
 
@@ -89,7 +89,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     {
         WriteFile("{\"channel\":\"Stable\",\"futureKey\":42}");
 
-        await Store().UpdateAsync(_ => new StudioSettings(UpdateChannel.Preview));
+        await Store().SaveChannelAsync(UpdateChannel.Preview);
 
         var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
         saved["futureKey"]!.GetValue<int>().Should().Be(42);
@@ -101,7 +101,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     {
         WriteFile("{\"channel\":");
 
-        await Store().UpdateAsync(_ => new StudioSettings(UpdateChannel.Preview));
+        await Store().SaveChannelAsync(UpdateChannel.Preview);
 
         (await Store().LoadAsync()).Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Preview), WasReset: false));
     }
@@ -111,7 +111,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     {
         Directory.Exists(_dir).Should().BeFalse();
 
-        await Store().UpdateAsync(_ => new StudioSettings(UpdateChannel.Stable));
+        await Store().SaveChannelAsync(UpdateChannel.Stable);
 
         File.Exists(SettingsPath).Should().BeTrue();
     }
@@ -119,7 +119,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     [Fact]
     public async Task Update_leaves_no_tmp_file()
     {
-        await Store().UpdateAsync(_ => new StudioSettings(UpdateChannel.Preview));
+        await Store().SaveChannelAsync(UpdateChannel.Preview);
 
         Directory.GetFiles(_dir).Should().Equal(SettingsPath);
     }
@@ -140,7 +140,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     {
         WriteFile("{\"channel\":\"Preview\",\"channel\":\"Stable\"}");
 
-        await Store().UpdateAsync(_ => new StudioSettings(UpdateChannel.Preview));
+        await Store().SaveChannelAsync(UpdateChannel.Preview);
 
         (await Store().LoadAsync()).Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Preview), WasReset: false));
     }
@@ -159,7 +159,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     [Fact]
     public async Task Sidebar_value_round_trips()
     {
-        await Store().UpdateAsync(s => s with { SidebarCollapsed = true });
+        await Store().SaveSidebarCollapsedAsync(true);
 
         (await Store().LoadAsync()).Settings.SidebarCollapsed.Should().BeTrue();
         File.ReadAllText(SettingsPath).Should().Contain("\"sidebarCollapsed\": true");
@@ -170,7 +170,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     {
         WriteFile("{\"channel\":\"Preview\"}");
 
-        await Store().UpdateAsync(s => s with { SidebarCollapsed = true });
+        await Store().SaveSidebarCollapsedAsync(true);
 
         (await Store().LoadAsync()).Settings.Should().Be(new StudioSettings(UpdateChannel.Preview, SidebarCollapsed: true));
     }
@@ -180,7 +180,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     {
         WriteFile("{\"channel\":\"Stable\",\"sidebarCollapsed\":true}");
 
-        await Store().UpdateAsync(s => s with { Channel = UpdateChannel.Preview });
+        await Store().SaveChannelAsync(UpdateChannel.Preview);
 
         (await Store().LoadAsync()).Settings.Should().Be(new StudioSettings(UpdateChannel.Preview, SidebarCollapsed: true));
     }
@@ -217,12 +217,69 @@ public class JsonStudioSettingsStoreTests : IDisposable
         for (var i = 0; i < 20; i++)
         {
             await Task.WhenAll(
-                Task.Run(() => store.UpdateAsync(s => s with { Channel = i % 2 == 0 ? UpdateChannel.Preview : UpdateChannel.Stable })),
-                Task.Run(() => store.UpdateAsync(s => s with { SidebarCollapsed = i % 2 == 0 })));
+                Task.Run(() => store.SaveChannelAsync(i % 2 == 0 ? UpdateChannel.Preview : UpdateChannel.Stable)),
+                Task.Run(() => store.SaveSidebarCollapsedAsync(i % 2 == 0)));
 
             (await store.LoadAsync()).Settings.Should().Be(new StudioSettings(
                 i % 2 == 0 ? UpdateChannel.Preview : UpdateChannel.Stable,
                 SidebarCollapsed: i % 2 == 0));
         }
+    }
+
+    // Review of PR #9: a sidebar save rewrote the channel ("Nope" became "Stable").
+    [Fact]
+    public async Task Sidebar_save_keeps_a_channel_value_this_build_does_not_know()
+    {
+        WriteFile("{\"channel\":\"Nope\"}");
+
+        await Store().SaveSidebarCollapsedAsync(true);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+        saved["sidebarCollapsed"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Sidebar_save_on_a_file_that_cannot_be_read_fails_and_leaves_the_channel()
+    {
+        WriteFile("{\"channel\":\"Preview\"}");
+        var store = Store();
+
+        using (new FileStream(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var act = () => store.SaveSidebarCollapsedAsync(true);
+            await act.Should().ThrowAsync<IOException>();
+        }
+
+        (await store.LoadAsync()).Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Preview), WasReset: false));
+    }
+
+    [Fact]
+    public async Task Channel_save_over_a_broken_channel_writes_it_and_keeps_the_sidebar()
+    {
+        WriteFile("{\"channel\":\"Nope\",\"sidebarCollapsed\":true}");
+
+        await Store().SaveChannelAsync(UpdateChannel.Stable);
+
+        (await Store().LoadAsync()).Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable, SidebarCollapsed: true), WasReset: false));
+    }
+
+    // With one field per save, a fresh install can hold the sidebar state and no channel yet.
+    [Fact]
+    public async Task Load_of_a_file_without_a_channel_is_stable_without_reset()
+    {
+        WriteFile("{\"sidebarCollapsed\":true}");
+
+        var load = await Store().LoadAsync();
+
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable, SidebarCollapsed: true), WasReset: false));
+    }
+
+    [Fact]
+    public async Task Sidebar_save_on_a_fresh_install_does_not_cause_a_reset()
+    {
+        await Store().SaveSidebarCollapsedAsync(true);
+
+        (await Store().LoadAsync()).WasReset.Should().BeFalse();
     }
 }

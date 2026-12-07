@@ -124,6 +124,33 @@ public class ShellTests : BunitContext
         _shell.Loads.Should().Be(1);
     }
 
+    // Review of PR #9: the layout ignored IShellSettings.Changed.
+    [Fact]
+    public async Task Layout_follows_a_sidebar_change_made_elsewhere()
+    {
+        var cut = RenderLayout();
+
+        await cut.InvokeAsync(() => _shell.SetSidebarCollapsedAsync(true));
+
+        cut.WaitForAssertion(() => cut.Find(".app").ClassList.Should().Contain("collapsed"));
+    }
+
+    // Review of PR #9: an unknown route left the header's middle empty.
+    [Fact]
+    public void Not_found_page_names_itself_in_the_header()
+    {
+        var cut = Render(b =>
+        {
+            b.OpenComponent<Microsoft.AspNetCore.Components.Sections.SectionOutlet>(0);
+            b.AddAttribute(1, "SectionName", MainLayout.HeaderSection);
+            b.CloseComponent();
+            b.OpenComponent<DiffusionNexus.Studio.Electron.Components.Pages.NotFound>(2);
+            b.CloseComponent();
+        });
+
+        cut.Find(".crumb").TextContent.Should().Be("Not found");
+    }
+
     [Fact]
     public void Header_has_the_burger_name_and_search_box()
     {

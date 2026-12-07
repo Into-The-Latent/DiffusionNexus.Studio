@@ -56,12 +56,17 @@
     private const string BurgerIcon = """<path d="M4 6h16M4 12h16M4 18h16"/>""";
     private const string SearchIcon = """<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>""";
 
-    // Awaited before the first render, prerender included, so a collapsed sidebar never flashes open.
+    // No flash of an open sidebar: the prerender awaits this load before it writes any HTML, and the
+    // settings service is a singleton, so in the interactive render that follows the load is already
+    // done and completes at once. (ComponentBase would render before an unfinished load.)
     protected override Task OnInitializedAsync()
     {
         Navigation.LocationChanged += OnLocationChanged;
+        ShellSettings.Changed += OnShellSettingsChanged;
         return ShellSettings.LoadAsync();
     }
+
+    private void OnShellSettingsChanged() => _ = InvokeAsync(StateHasChanged);
 
     // A new page closes the palette: a sidebar link, Back, or a result it opened itself.
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
@@ -103,6 +108,11 @@
     public async ValueTask DisposeAsync()
     {
         Navigation.LocationChanged -= OnLocationChanged;
+        ShellSettings.Changed -= OnShellSettingsChanged;
+
+        // The prerendered instance never got a circuit (no first OnAfterRender), and calling JS there
+        // throws InvalidOperationException, not JSDisconnectedException.
+        if (_self is null) return;
 
         try
         {

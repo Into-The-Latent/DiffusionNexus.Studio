@@ -616,7 +616,8 @@ html, body {
     position: fixed;
     inset: 38px 0 0 0;
     background: rgba(0, 0, 0, .35);
-    z-index: 20;
+    /* Above the dataset version menu (29/30), which can still be open when Ctrl K is pressed. */
+    z-index: 40;
 }
 
 .palette {
@@ -630,7 +631,7 @@ html, body {
     border: 1px solid #3d3d3d;
     border-radius: 10px;
     box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
-    z-index: 21;
+    z-index: 41;
     overflow: hidden;
 }
 

@@ -5,7 +5,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="SidebarCollapsed">Whether the sidebar shows only its icons (slice 2). Absent in slice 1 files: open.</param>
 public sealed record StudioSettings(UpdateChannel Channel, bool SidebarCollapsed = false);
 
-/// <summary>A load result. <paramref name="WasReset"/>: the channel in the file could not be used, so Stable applies.</summary>
+/// <summary>A load result. <paramref name="WasReset"/>: the file, or the channel in it, could not be used, so Stable applies.</summary>
 public sealed record SettingsLoad(StudioSettings Settings, bool WasReset);
 
 public interface IStudioSettingsStore
@@ -13,13 +13,14 @@ public interface IStudioSettingsStore
     /// <summary>Never throws for a missing, unreadable or invalid file: those load as defaults.</summary>
     Task<SettingsLoad> LoadAsync(CancellationToken ct = default);
 
-    /// <summary>
-    /// Loads the file, applies <paramref name="change"/> and writes the result, all under one lock. The
-    /// only way to write: each caller changes just its own field, so the update channel and the sidebar
-    /// state, saved by different services, never overwrite each other. Throws when the file cannot be
-    /// written; the caller decides what that means.
-    /// </summary>
-    Task UpdateAsync(Func<StudioSettings, StudioSettings> change, CancellationToken ct = default);
+    // One save per field, each writing only its own key under one lock: the update channel and the
+    // sidebar state are saved by different services and must never overwrite each other, also not
+    // when a field holds a value this build cannot read. Both throw when the file cannot be read or
+    // written; the caller decides what that means.
+
+    Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default);
+
+    Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default);
 }
 
 public static class StudioPaths
