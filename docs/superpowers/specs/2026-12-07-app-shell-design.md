@@ -120,13 +120,17 @@ One header row (38 px), sidebar left, content right, a footer of 22 px.
   - Then a bottom block: Installer Manager, Updates, Settings, community icons.
   - Entries: Train → Datasets, Training (dimmed, "planned" tag: the AI Toolkit integration);
     Library → LoRA Viewer, Gallery, Image Comparer; Create → Image Editor, Workflows.
-  - The selected entry has a teal tint and a 3 px teal bar on its left. "Training" is not
-    clickable.
+  - The selected entry has a teal tint and a 3 px teal bar on its left.
+  - "Training" is shown but not reachable (my call): it is not a link, search does not list it, and
+    there is no `/training` page. `NavItems` marks it as planned. The AI Toolkit slice gives it a
+    real page.
 - **The collapsed state is remembered** in the settings file. `StudioSettings` gets
   `SidebarCollapsed` (default `false`); a settings file from slice 1 without it loads as `false`,
   not as a reset.
 - **Updates badge:** the Updates entry shows a teal "1" while `UpdaterLog.UpdateAvailable` is
-  true. The sidebar listens to `UpdaterLog.Changed`.
+  true. The sidebar listens to `UpdaterLog.Changed`. Collapsed, the badge becomes a teal dot on
+  the Updates icon (my call). The mockup hid it, but with Updates no longer the start page the
+  badge is the only sign of a waiting update, and the collapsed state is remembered.
 - **Community icons:** four placeholders (video, coffee, chat, more), not clickable, tooltip
   "Community links come in a later slice". Hidden when collapsed.
 - **Footer:** a status line. This slice fills in only the left text "Ready" and the app version
@@ -164,7 +168,7 @@ The header's middle part belongs to the page. The layout has a Blazor `SectionOu
 | `/` | redirect to `/datasets` | real |
 | `/datasets` | dataset list: cards with name, version count, image count, "+ New dataset" | mock |
 | `/datasets/{id}` | dataset page, steps Images / Captions / Train, version menu | mock |
-| `/training`, `/lora-viewer`, `/gallery`, `/image-comparer`, `/image-editor`, `/workflows`, `/installer-manager`, `/settings` | placeholder: title, two or three lines on what the module will hold, "Mockup: comes in a later slice" | mock |
+| `/lora-viewer`, `/gallery`, `/image-comparer`, `/image-editor`, `/workflows`, `/installer-manager`, `/settings` | placeholder: title, two or three lines on what the module will hold, "Mockup: comes in a later slice" | mock |
 | `/updates` | slice 1's Updates page, moved from `/` | real |
 | `/licenses` | slice 1's Licences page | real |
 
@@ -205,6 +209,11 @@ The header's middle part belongs to the page. The layout has a Blazor `SectionOu
   `MockDatasetStore`, registered as a singleton). Namespace `DiffusionNexus.Studio.Electron.Mockups`.
   The mock pages share one `MockupBanner` component (the marker) and one `MockAction` helper (the
   note).
+- The mock services are registered by one `AddStudioMockups()` call from `Program.cs`, and
+  `DependencyInjectionTests` builds the container with it too.
+- The mockup HTML is git-ignored; its absolute path is
+  `E:\Repos\DiffusionNexus.Studio\.superpowers\brainstorm\2044-1796649258\content\shell-v4.html`.
+  This document is the authority; the mockup only shows the look.
 - **Settings:** `StudioSettings` gains `SidebarCollapsed`. `IUpdateChannelService` is not the place
   for it, so a small `IShellSettings` service (Core, beside the channel service) loads and saves
   it through the same `IStudioSettingsStore`. A save failure keeps the in-memory state and is
@@ -212,13 +221,18 @@ The header's middle part belongs to the page. The layout has a Blazor `SectionOu
   - The channel service and the shell settings service write the same file. They must not
     overwrite each other's field: each loads, changes its own field and saves under one shared
     lock.
+  - A missing or invalid `sidebarCollapsed` value loads as `false` and does not count as a reset
+    (no "settings were reset" message).
+  - The collapsed state is read before the first render, so the sidebar does not flash open and
+    then collapse.
 
 ### Tests
 
 - **bunit:**
   - the sidebar renders the groups and entries in the decided order, with Training dimmed and not
-    a link, the Updates badge following `UpdaterLog`, and collapse toggling and saving;
-  - the search palette: filtering, keys and navigation;
+    a link, the Updates badge (a dot when collapsed) following `UpdaterLog`, and collapse toggling
+    and saving;
+  - the search palette: filtering, keys and navigation, and no Training entry;
   - the dataset page: version switch, new version, NSFW toggle, step switch from the query string;
   - every mock page shows the mockup marker;
   - `/` redirects to `/datasets`.
