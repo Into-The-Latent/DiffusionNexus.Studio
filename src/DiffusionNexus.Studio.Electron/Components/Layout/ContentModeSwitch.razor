@@ -16,7 +16,7 @@
         <div class="mode-menu" role="menu">
             @foreach (var (mode, label) in Modes)
             {
-                <div class="mi mode" @onclick="() => SetModeAsync(mode)">
+                <div class="mi mode" role="menuitem" @onclick="() => SetModeAsync(mode)">
                     <span class="lbl">@label</span>
                     @if (mode == ContentModes.Mode)
                     {
@@ -28,7 +28,7 @@
             <div class="mi-head">When Studio starts</div>
             @foreach (var (start, label) in Starts)
             {
-                <div class="mi start" @onclick="() => ContentModes.SetStartModeAsync(start)">
+                <div class="mi start" role="menuitem" @onclick="() => ContentModes.SetStartModeAsync(start)">
                     <span class="lbl">@label</span>
                     @if (start == ContentModes.StartMode)
                     {

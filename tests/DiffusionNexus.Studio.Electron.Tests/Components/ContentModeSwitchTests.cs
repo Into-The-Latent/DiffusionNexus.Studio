@@ -97,4 +97,14 @@ public class ContentModeSwitchTests : BunitContext
 
         cut.WaitForAssertion(() => cut.Find("button.content-pill").TextContent.Trim().Should().Be("NSFW"));
     }
+
+    [Fact]
+    public void Menu_entries_are_menu_items_for_assistive_tools()
+    {
+        var cut = Render<ContentModeSwitch>();
+
+        cut.Find("button.content-pill").Click();
+
+        cut.FindAll(".mode-menu .mi").Should().HaveCount(5).And.OnlyContain(e => e.GetAttribute("role") == "menuitem");
+    }
 }
