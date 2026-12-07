@@ -23,6 +23,9 @@ public class MockPagesTests : BunitContext
         Services.AddSingleton(new MockDatasetStore());
         Services.AddSingleton(new MockGalleryStore());
         Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>();
+        Services.AddSingleton(new DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions());
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost>(new DiffusionNexus.Studio.Electron.Services.Viewer.NullViewerWindowHost());
     }
 
     private const string MockNamespace = "DiffusionNexus.Studio.Electron.Components.Mockups";

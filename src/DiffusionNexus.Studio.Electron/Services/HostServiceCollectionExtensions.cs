@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Updates;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -31,6 +32,14 @@ public static class HostServiceCollectionExtensions
         // here, the datasets' comes with whatever provides datasets.
         services.AddSingleton<ISearchSource, PageSearchSource>();
         services.AddSingleton<SearchIndex>();
+
+        // Open image viewers, found by id from an undocked viewer window.
+        services.AddSingleton<ViewerSessions>();
+        services.AddScoped<DockedViewerHost>();
+        services.AddSingleton<IViewerWindowHost>(sp => ElectronDetection.IsActive
+            ? new ElectronViewerWindowHost(sp.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>())
+            : new NullViewerWindowHost());
+        services.AddSingleton<IClipboard>(_ => ElectronDetection.IsActive ? new ElectronClipboard() : new NullClipboard());
 
         return services;
     }

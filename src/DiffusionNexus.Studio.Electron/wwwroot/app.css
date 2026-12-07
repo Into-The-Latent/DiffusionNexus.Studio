@@ -412,7 +412,8 @@ html, body {
 .mode-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 29;
+    /* Above the docked viewer (35): the SFW switch stays usable while it is open. */
+    z-index: 36;
     -webkit-app-region: no-drag;
 }
 
@@ -426,7 +427,7 @@ html, body {
     border-radius: 8px;
     padding: 4px;
     box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
-    z-index: 30;
+    z-index: 37;
     font-size: 12.5px;
     -webkit-app-region: no-drag;
 }
@@ -904,6 +905,228 @@ html, body {
     cursor: default;
 }
 
+/* ---------- Image viewer (slice 5): one viewer, docked or undocked ---------- */
+
+.viewer {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: #141415;
+    outline: none;
+}
+
+.viewer-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.viewer-top button {
+    font: inherit;
+    font-size: 12px;
+    color: #ddd;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 2px 10px;
+    cursor: pointer;
+}
+
+.viewer-title {
+    color: #fff;
+    font-weight: 600;
+}
+
+.viewer-count {
+    color: var(--muted);
+}
+
+.viewer-note {
+    color: #e8d68a;
+    font-size: 12px;
+}
+
+.viewer-main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.viewer-stage-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+/* A size container: the picture's width is a multiple of the fitted size (cqw / cqh). */
+.viewer-stage {
+    position: absolute;
+    inset: 0;
+    container-type: size;
+    overflow: auto;
+    display: grid;
+    place-items: center;
+}
+
+.viewer-pic {
+    border-radius: 4px;
+}
+
+.viewer-empty {
+    color: var(--muted);
+}
+
+.viewer-prev,
+.viewer-next {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 36px;
+    height: 56px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, .35);
+    color: #ddd;
+    font-size: 24px;
+    cursor: pointer;
+}
+
+.viewer-prev { left: 8px; }
+.viewer-next { right: 8px; }
+
+.viewer-prev:disabled,
+.viewer-next:disabled {
+    opacity: .2;
+    cursor: default;
+}
+
+.viewer-side {
+    width: 300px;
+    flex: none;
+    box-sizing: border-box;
+    border-left: 1px solid var(--border);
+    padding: 12px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 12.5px;
+}
+
+.viewer-panel h6 {
+    margin: 0 0 4px;
+    font-size: 10px;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.viewer-caption {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    background: #1d1d1e;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    padding: 6px 8px;
+}
+
+.gen-row {
+    margin-bottom: 10px;
+}
+
+.gen-value {
+    background: #1d1d1e;
+    border: 1px solid #333;
+    border-radius: 5px;
+    padding: 5px 7px;
+    color: #ddd;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.gen-row .copy {
+    margin-top: 4px;
+    font: inherit;
+    font-size: 11px;
+    color: #ccc;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 5px;
+    padding: 1px 8px;
+    cursor: pointer;
+}
+
+.viewer-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.viewer-bar button {
+    font: inherit;
+    font-size: 12px;
+    color: #ddd;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 3px 10px;
+    cursor: pointer;
+}
+
+.viewer-bar .rate-ready { border-color: #2f7a48; color: #9fe3b0; }
+
+/* The viewer's bar is its last row: its "Send To…" menu opens upward, inside the window. */
+.viewer-bar .dest-menu {
+    top: auto;
+    bottom: 30px;
+}
+.viewer-bar .rate-trash { border-color: #7a2f2f; color: #ffb0b0; }
+
+/* The docked viewer covers the page and the sidebar; only the header's app-wide controls (the SFW
+   pill, the Windows buttons) stay usable while it is open. */
+.viewer-overlay {
+    position: fixed;
+    top: 38px;
+    left: 0;
+    right: 0;
+    bottom: 22px;
+    z-index: 35;
+}
+
+.app.viewer-open .bar .center,
+.app.viewer-open .bar .search-box,
+.app.viewer-open .bar .burger {
+    pointer-events: none;
+    opacity: .35;
+}
+
+/* The undocked viewer's window. */
+.viewer-app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+}
+
+.viewer-window {
+    flex: 1;
+    min-height: 0;
+}
+
+.viewer-gone {
+    padding: 2rem;
+    color: var(--muted);
+}
+
 /* ---------- Search palette (Ctrl K) ---------- */
 
 .palette-backdrop {
@@ -1014,7 +1237,8 @@ html, body {
     box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
     color: #e8d68a;
     font-size: 12.5px;
-    z-index: 15;
+    /* Above the docked viewer (35): a note raised from the viewer must be seen. */
+    z-index: 38;
 }
 
 .mock-page {

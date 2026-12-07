@@ -273,5 +273,23 @@ public class SelectionModelTests
         state.Count.Should().Be(0);
     }
 
+    // Slice 5: the viewer link follows list changes through ItemsChanged.
+    [Fact]
+    public void ItemsChanged_only_when_the_sequence_changes()
+    {
+        var model = Create("a", "b", "c");
+        var changes = 0;
+        model.ItemsChanged += () => changes++;
+
+        model.SetItems(new[] { "a", "b", "c" });
+        changes.Should().Be(0);
+
+        model.SetItems(["a", "c"]);
+        changes.Should().Be(1);
+
+        model.SetItems(["c", "a"]);
+        changes.Should().Be(2);
+    }
+
     private sealed record Box(int Value);
 }

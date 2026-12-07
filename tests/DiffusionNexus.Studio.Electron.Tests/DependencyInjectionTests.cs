@@ -26,6 +26,10 @@ public class DependencyInjectionTests
         typeof(IShellSettings),
         typeof(IContentModeService),
         typeof(SearchIndex),
+        typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IClipboard),
+        typeof(DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions),
+        typeof(DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost),
+        typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost),
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };
@@ -53,6 +57,8 @@ public class DependencyInjectionTests
     {
         using var provider = BuildAppContainer();
 
-        provider.GetService(service).Should().NotBeNull();
+        // In a scope, as a page resolves them (some, like DockedViewerHost, are per Blazor session).
+        using var scope = provider.CreateScope();
+        scope.ServiceProvider.GetService(service).Should().NotBeNull();
     }
 }

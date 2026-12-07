@@ -55,4 +55,16 @@ public static class MainWindowOptions
 
         return options;
     }
+
+    /// <summary>The undocked image viewer's window: the same title-bar overlay, its own size and title.</summary>
+    public static BrowserWindowOptions ForViewer()
+    {
+        var options = Create();
+        options.Title = "DiffusionNexus Studio · Viewer";
+        options.Width = 1100;
+        options.Height = 800;
+        options.MinWidth = 700;
+        options.MinHeight = 500;
+        return options;
+    }
 }

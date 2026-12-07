@@ -1,9 +1,12 @@
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+
 namespace DiffusionNexus.Studio.Electron.Mockups;
 
 // MOCKUP (slice 4). Sample generated images for the mock Gallery, in memory only. The real Gallery
 // replaces this; nothing outside the Mockups folders may depend on it.
 
 public sealed class MockGalleryImage(string name, DateOnly date, string prompt, double aspectRatio, int hue)
+    : IViewerItem, IGenerationInfoItem, IFavoriteItem
 {
     public string Name { get; } = name;
 
@@ -20,6 +23,15 @@ public sealed class MockGalleryImage(string name, DateOnly date, string prompt, 
     public bool Favorite { get; set; }
 
     public bool Nsfw { get; set; }
+
+    /// <summary>How it was made (slice 5): shown in the image viewer's generation panel.</summary>
+    public GenerationInfo Info { get; init; } = new(prompt, null, null, [], null, null, null);
+
+    string IViewerItem.Key => Name;
+
+    string IViewerItem.Title => Name;
+
+    ViewerPicture IViewerItem.Picture => new(null, Hue);
 }
 
 /// <summary>60 sample images in mixed proportions: some favourites, five NSFW (so SFW mode visibly hides some).</summary>
@@ -51,9 +63,24 @@ public sealed class MockGalleryStore
             {
                 Favorite = i % 7 == 0,
                 Nsfw = i % 12 == 5,
+                Info = SampleInfo(i, Prompts[i % Prompts.Length], Ratios[i % Ratios.Length]),
             })
             .ToList();
     }
 
     public IReadOnlyList<MockGalleryImage> All { get; }
+
+    // Made-up generation data: two models in turn, a LoRA on every third picture, 1328 px long side.
+    private static GenerationInfo SampleInfo(int i, string prompt, double ratio)
+    {
+        var (width, height) = ratio >= 1 ? (1328, (int)Math.Round(1328 / ratio)) : ((int)Math.Round(1328 * ratio), 1328);
+        return new GenerationInfo(
+            prompt,
+            "blurry, low quality, watermark",
+            i % 2 == 0 ? "Qwen-Image 2512" : "Flux.2 Dev",
+            i % 3 == 0 ? ["CyberCity v2 (0.8)"] : [],
+            48213 + i,
+            width,
+            height);
+    }
 }

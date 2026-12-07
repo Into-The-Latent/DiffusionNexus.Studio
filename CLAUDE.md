@@ -71,6 +71,18 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     from render to render.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`), `RatingBar`, `FavoriteToggle`.
+- **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every
+  `SelectableGrid` of pictures opens `ImageViewer` through a `ViewerLink<TItem>` (`Services/Viewer/`);
+  **no module draws its own viewer.**
+  - Panels come from what an item implements: `ICaptionedItem`, `IGenerationInfoItem`, `IRateableItem`,
+    `IFavoriteItem` (with `IViewerItem` as the base).
+  - Docked by default (`DockedViewerHost`, an overlay in `MainLayout`; only the SFW pill and the Windows
+    buttons stay usable). Undocked through `IViewerWindowHost`: its own Electron window on
+    `/viewer/{id}` (`ViewerLayout`).
+  - Grid and viewer follow each other. A different list (another dataset version) closes the viewer: the
+    link lives in the component that owns the grid.
+  - `ViewerSession` is shared by two Blazor sessions; events are marshalled with `InvokeAsync` (the link's
+    dispatcher). `ElectronDetection.IsActive` is the safe Electron check (the library's throws in tests).
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
   "Mockup: sample data", and every mock button says "Mockup: this would …".
   - Nothing outside those folders may use them, except the `AddStudioMockups()` call in

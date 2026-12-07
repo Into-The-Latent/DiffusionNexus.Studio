@@ -1,0 +1,47 @@
+@inject IClipboard Clipboard
+
+@* How the picture was made, read-only. Prompt, negative prompt and seed can be copied. *@
+<div class="viewer-panel">
+    <div class="gen-row" data-gen="prompt">
+        <h6>Prompt</h6>
+        <div class="gen-value">@Info.Prompt</div>
+        <button class="copy" title="Copy the prompt" @onclick="() => Clipboard.SetTextAsync(Info.Prompt)">Copy</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Info.NegativePrompt))
+    {
+        <div class="gen-row" data-gen="negative">
+            <h6>Negative prompt</h6>
+            <div class="gen-value">@Info.NegativePrompt</div>
+            <button class="copy" title="Copy the negative prompt" @onclick="() => Clipboard.SetTextAsync(Info.NegativePrompt!)">Copy</button>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Info.Model))
+    {
+        <div class="gen-row" data-gen="model"><h6>Model</h6><div class="gen-value">@Info.Model</div></div>
+    }
+
+    @if (Info.Loras.Count > 0)
+    {
+        <div class="gen-row" data-gen="loras"><h6>LoRAs</h6><div class="gen-value">@string.Join(", ", Info.Loras)</div></div>
+    }
+
+    @if (Info.Seed is { } seed)
+    {
+        <div class="gen-row" data-gen="seed">
+            <h6>Seed</h6>
+            <div class="gen-value">@seed</div>
+            <button class="copy" title="Copy the seed" @onclick='() => Clipboard.SetTextAsync(seed.ToString(System.Globalization.CultureInfo.InvariantCulture))'>Copy</button>
+        </div>
+    }
+
+    @if (Info.Width is { } width && Info.Height is { } height)
+    {
+        <div class="gen-row" data-gen="size"><h6>Size</h6><div class="gen-value">@width × @height</div></div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GenerationInfo Info { get; set; } = default!;
+}

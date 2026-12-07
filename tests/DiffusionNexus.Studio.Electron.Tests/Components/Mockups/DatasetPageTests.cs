@@ -30,6 +30,9 @@ public class DatasetPageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(_store);
         Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>();
+        Services.AddSingleton(new DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions());
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost>(new DiffusionNexus.Studio.Electron.Services.Viewer.NullViewerWindowHost());
     }
 
     private IRenderedComponent<IComponent> RenderPage(string id = "anime-girl", string? query = null)
@@ -494,5 +497,50 @@ public class DatasetPageTests : BunitContext
         PickSendTo(cut, "Batch Upscale");
 
         cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would send 2 images to Batch Upscale"));
+    }
+
+    // Slice 5: the dataset grid opens the viewer; edits show on the tiles; another version closes it.
+    private DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost Docked =>
+        Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>();
+
+    [Fact]
+    public async Task Rating_in_the_viewer_marks_the_tile()
+    {
+        var cut = RenderPage();
+        Tile(cut, 10).DoubleClick();
+        var session = Docked.Session!;
+
+        await cut.InvokeAsync(() =>
+        {
+            ((DiffusionNexus.Studio.Electron.Services.Viewer.IRateableItem)session.Current!).Rating = DiffusionNexus.Studio.Core.Selection.ImageRating.Trash;
+            session.NotifyEdited(session.Current!);
+        });
+
+        cut.WaitForAssertion(() => Tile(cut, 10).QuerySelector(".rating-badge.trash").Should().NotBeNull());
+    }
+
+    [Fact]
+    public void Another_version_closes_the_viewer()
+    {
+        var cut = RenderPage();
+        Tile(cut, 0).DoubleClick();
+        var session = Docked.Session!;
+
+        cut.Find("button.ver").Click();
+        cut.FindAll(".menu .mi.version")[1].Click();
+
+        session.IsClosed.Should().BeTrue();
+        Docked.Session.Should().BeNull();
+    }
+
+    [Fact]
+    public void Viewer_opens_on_the_dataset_picture_with_its_caption()
+    {
+        var cut = RenderPage();
+
+        Tile(cut, 3).DoubleClick();
+
+        Docked.Session!.Current!.Title.Should().Be("img_004.png");
+        Docked.Session.Current.Should().BeAssignableTo<DiffusionNexus.Studio.Electron.Services.Viewer.ICaptionedItem>();
     }
 }

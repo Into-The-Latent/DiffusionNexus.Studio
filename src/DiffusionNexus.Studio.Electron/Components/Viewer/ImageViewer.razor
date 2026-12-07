@@ -1,0 +1,196 @@
+@implements IDisposable
+@using System.Globalization
+
+@* The one image viewer, docked or undocked. It draws a ViewerSession; what the current picture can do
+   (caption, generation info, rating, favourite) decides the panels and tools, never the module. *@
+<div class="viewer" tabindex="0" @ref="_root" @onkeydown="OnKeyAsync">
+    <div class="viewer-top">
+        <button class="viewer-close" title="Close" @onclick="Session.Close">✕</button>
+        <span class="viewer-title">@Current?.Title</span>
+        @if (Current is not null)
+        {
+            <span class="viewer-count">@(Session.Index + 1) / @Session.Items.Count</span>
+        }
+        @if (Undocked)
+        {
+            <button class="viewer-dock" title="Back into the main window" @onclick="Session.RequestDock">⧉ Dock</button>
+        }
+        else if (CanUndock)
+        {
+            <button class="viewer-undock" title="Open in a window of its own" @onclick="Session.RequestUndock">⧉ Undock</button>
+        }
+        @if (Session.HiddenNote is { } note)
+        {
+            <span class="viewer-note">@note</span>
+        }
+    </div>
+
+    <div class="viewer-main">
+        <div class="viewer-stage-wrap">
+            <div class="viewer-stage" @onwheel="OnWheel">
+                @if (Current is { } item)
+                {
+                    <div class="viewer-pic" style="@PictureStyle(item)" title="@item.Title" @ondblclick="ToggleZoom"></div>
+                }
+                else
+                {
+                    <p class="viewer-empty">Nothing to show in SFW mode</p>
+                }
+            </div>
+            <button class="viewer-prev" title="Previous" disabled="@(Session.Index <= 0)" @onclick="Session.Previous">‹</button>
+            <button class="viewer-next" title="Next" disabled="@(Session.Index >= Session.Items.Count - 1)" @onclick="Session.Next">›</button>
+        </div>
+
+        <div class="viewer-side">
+            @if (Current is ICaptionedItem captioned)
+            {
+                @* Keyed per picture: a late change event for the previous picture's box is dropped, never
+                   written onto the next picture. *@
+                <CaptionPanel @key="captioned" Item="captioned" OnEdited="() => Session.NotifyEdited(Current!)" />
+            }
+            @if (Current is IGenerationInfoItem generated)
+            {
+                <GenerationPanel Info="generated.Info" />
+            }
+        </div>
+    </div>
+
+    <div class="viewer-bar">
+        @if (Current is IRateableItem)
+        {
+            <RatingBar OnRate="Rate" />
+        }
+        @if (Current is IFavoriteItem favorite)
+        {
+            <FavoriteToggle AllFavorite="favorite.Favorite" OnToggle="ToggleFavorite" />
+        }
+        @if (Current is not null && Session.Destinations.Count > 0)
+        {
+            <DestinationMenu Label="Send To…" Destinations="Session.Destinations" Count="1" OnPick="Session.RequestSend" />
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly double[] ZoomSteps = [1, 1.5, 2, 3, 4];
+
+    [Parameter, EditorRequired] public ViewerSession Session { get; set; } = default!;
+
+    /// <summary>Shown in its own window: Esc and "⧉ Dock" bring it back instead of closing it.</summary>
+    [Parameter] public bool Undocked { get; set; }
+
+    /// <summary>False outside Electron: there is no window to undock into.</summary>
+    [Parameter] public bool CanUndock { get; set; }
+
+    private ElementReference _root;
+    private ViewerSession? _subscribed;
+    private IViewerItem? _zoomedItem;
+    private IViewerItem? _shownItem;
+    private int _zoom;
+    private bool _focusPending = true;
+
+    private IViewerItem? Current => Session.Current;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_subscribed, Session)) return;
+
+        if (_subscribed is not null) _subscribed.Changed -= OnSessionChanged;
+        Session.Changed += OnSessionChanged;
+        _subscribed = Session;
+        _focusPending = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Keys must work at once, and again after each picture change made by a click.
+        if (!_focusPending) return;
+        _focusPending = false;
+        await _root.FocusAsync();
+    }
+
+    public void Dispose()
+    {
+        if (_subscribed is not null) _subscribed.Changed -= OnSessionChanged;
+    }
+
+    // Changes come from either window's Blazor session. A new picture takes the keyboard focus back
+    // (a click on › that reached the end disabled the button that had it).
+    private void OnSessionChanged() => _ = InvokeAsync(() =>
+    {
+        if (!ReferenceEquals(_shownItem, Session.Current))
+        {
+            _shownItem = Session.Current;
+            _focusPending = true;
+        }
+
+        StateHasChanged();
+    });
+
+    private string PictureStyle(IViewerItem item)
+    {
+        // A new picture starts at Fit.
+        if (!ReferenceEquals(_zoomedItem, item))
+        {
+            _zoomedItem = item;
+            _zoom = 0;
+        }
+
+        var ratio = item.AspectRatio > 0 ? item.AspectRatio : 1.0;
+        var fill = item.Picture.Url is { } url
+            ? $"background:url('{url}') center/contain no-repeat"
+            : $"background:linear-gradient(135deg, hsl({item.Picture.PlaceholderHue ?? 0} 32% 40%), hsl({item.Picture.PlaceholderHue ?? 0} 24% 18%))";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"aspect-ratio:{ratio};width:calc({ZoomSteps[_zoom]} * min(100cqw, 100cqh * {ratio}));{fill}");
+    }
+
+    private void Zoom(int delta) => _zoom = Math.Clamp(_zoom + delta, 0, ZoomSteps.Length - 1);
+
+    private void ToggleZoom() => _zoom = _zoom == 0 ? Array.IndexOf(ZoomSteps, 2.0) : 0;
+
+    // Plain wheel scrolls a zoomed picture; Ctrl+wheel zooms.
+    private void OnWheel(WheelEventArgs e)
+    {
+        if (!e.CtrlKey) return;
+        Zoom(e.DeltaY < 0 ? 1 : -1);
+    }
+
+    private void Rate(ImageRating rating)
+    {
+        if (Current is not IRateableItem rateable) return;
+        rateable.Rating = rating;
+        Session.NotifyEdited(Current);
+    }
+
+    private void ToggleFavorite()
+    {
+        if (Current is not IFavoriteItem favorite) return;
+        favorite.Favorite = !favorite.Favorite;
+        Session.NotifyEdited(Current);
+    }
+
+    private void OnKeyAsync(KeyboardEventArgs e)
+    {
+        // Ctrl / Alt / Meta combinations belong to the window (Electron's own zoom keys, menus).
+        if (e.CtrlKey || e.AltKey || e.MetaKey) return;
+
+        switch (e.Key)
+        {
+            case "ArrowRight": Session.Next(); break;
+            case "ArrowLeft": Session.Previous(); break;
+            case "Home": Session.First(); break;
+            case "End": Session.Last(); break;
+            case "Escape":
+                if (Undocked) Session.RequestDock();
+                else Session.Close();
+                break;
+            case "+" or "=": Zoom(1); break;
+            case "-": Zoom(-1); break;
+            case "0": _zoom = 0; break;
+            case "1": Rate(ImageRating.Ready); break;
+            case "2": Rate(ImageRating.Trash); break;
+            case "3": Rate(ImageRating.None); break;
+            case "s" or "S": ToggleFavorite(); break;
+        }
+    }
+}
