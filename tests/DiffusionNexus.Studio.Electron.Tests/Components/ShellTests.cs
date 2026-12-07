@@ -1,0 +1,153 @@
+using Bunit;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Components.Layout;
+using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Electron.Updates;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+using IndexPage = DiffusionNexus.Studio.Electron.Components.Pages.Index;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components;
+
+/// <summary>The shell: one header row, the hamburger sidebar, the footer, and the start route.</summary>
+public class ShellTests : BunitContext
+{
+    private readonly FakeShellSettings _shell = new();
+    private readonly UpdaterLog _log = new();
+
+    public ShellTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddSingleton<IShellSettings>(_shell);
+        Services.AddSingleton(_log);
+        Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
+    }
+
+    private IRenderedComponent<MainLayout> RenderLayout() =>
+        Render<MainLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => { })));
+
+    [Fact]
+    public void Sidebar_lists_groups_and_entries_in_order()
+    {
+        var cut = Render<Sidebar>();
+
+        cut.FindAll(".grp").Select(e => e.TextContent.Trim()).Should().Equal("Train", "Library", "Create");
+        cut.Find(".grp").ClassList.Should().Contain("first");
+        cut.FindAll(".mod .lbl").Select(e => e.TextContent.Trim()).Should().Equal(
+            "Datasets", "Training", "LoRA Viewer", "Gallery", "Image Comparer",
+            "Image Editor", "Workflows", "Installer Manager", "Updates", "Settings");
+    }
+
+    [Fact]
+    public void Entries_link_to_their_pages_with_the_name_as_tooltip()
+    {
+        var cut = Render<Sidebar>();
+
+        var gallery = cut.Find("a.mod[href='gallery']");
+        gallery.GetAttribute("title").Should().Be("Gallery");
+        cut.FindAll("a.mod").Should().HaveCount(9);
+    }
+
+    [Fact]
+    public void Training_is_dimmed_and_not_a_link()
+    {
+        var cut = Render<Sidebar>();
+
+        var planned = cut.Find(".mod.planned");
+        planned.TextContent.Should().Contain("Training").And.Contain("planned");
+        planned.TagName.Should().NotBe("A");
+        cut.FindAll("a.mod").Should().NotContain(a => a.TextContent.Contains("Training"));
+    }
+
+    [Fact]
+    public void Updates_badge_follows_the_updater_log()
+    {
+        var cut = Render<Sidebar>();
+        cut.FindAll(".badge").Should().BeEmpty();
+
+        _log.MarkAvailable("0.2.0");
+
+        cut.WaitForAssertion(() => cut.Find("a.mod[href='updates'] .badge").TextContent.Should().Be("1"));
+    }
+
+    [Fact]
+    public void Collapsed_sidebar_shows_a_dot_not_the_number()
+    {
+        _log.MarkAvailable("0.2.0");
+
+        var cut = Render<Sidebar>(p => p.Add(s => s.Collapsed, true));
+
+        cut.FindAll("a.mod[href='updates'] .badge-dot").Should().HaveCount(1);
+        cut.FindAll(".badge").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Community_icons_are_placeholders()
+    {
+        var cut = Render<Sidebar>();
+
+        var icons = cut.FindAll(".social span");
+        icons.Should().HaveCount(4);
+        icons.Should().OnlyContain(i => i.GetAttribute("title") == "Community links come in a later slice");
+        cut.FindAll(".social a").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Burger_toggles_collapse_and_saves_it()
+    {
+        var cut = RenderLayout();
+        cut.Find(".app").ClassList.Should().NotContain("collapsed");
+
+        cut.Find("button.burger").Click();
+
+        cut.Find(".app").ClassList.Should().Contain("collapsed");
+        _shell.SidebarCollapsed.Should().BeTrue();
+        _shell.Saves.Should().Be(1);
+
+        cut.Find("button.burger").Click();
+
+        cut.Find(".app").ClassList.Should().NotContain("collapsed");
+        _shell.SidebarCollapsed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Layout_starts_collapsed_when_saved_so()
+    {
+        _shell.SidebarCollapsed = true;
+
+        var cut = RenderLayout();
+
+        cut.Find(".app").ClassList.Should().Contain("collapsed");
+        _shell.Loads.Should().Be(1);
+    }
+
+    [Fact]
+    public void Header_has_the_burger_name_and_search_box()
+    {
+        var cut = RenderLayout();
+
+        cut.Find("header.bar button.burger").GetAttribute("aria-label").Should().Be("Toggle sidebar");
+        cut.Find("header.bar .name").TextContent.Should().Be("DiffusionNexus Studio");
+        cut.Find("header.bar button.search-box").TextContent.Should().Contain("Search").And.Contain("Ctrl K");
+    }
+
+    [Fact]
+    public void Root_redirects_to_datasets()
+    {
+        Render<IndexPage>();
+
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/datasets");
+    }
+
+    [Fact]
+    public void Footer_shows_the_status_and_version()
+    {
+        var cut = Render<ShellFooter>();
+
+        cut.Markup.Should().Contain("Ready");
+        cut.Markup.Should().Contain("v" + AppVersion.Display);
+    }
+}

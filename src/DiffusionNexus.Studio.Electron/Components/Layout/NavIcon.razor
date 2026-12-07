@@ -1,0 +1,6 @@
+@* A 24×24 line icon. The markup is a constant from NavItems or the page itself, never user input. *@
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">@((MarkupString)Svg)</svg>
+
+@code {
+    [Parameter, EditorRequired] public string Svg { get; set; } = "";
+}

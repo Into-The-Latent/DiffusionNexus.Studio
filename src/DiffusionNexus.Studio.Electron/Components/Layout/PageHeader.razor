@@ -1,0 +1,11 @@
+@using Microsoft.AspNetCore.Components.Sections
+
+@* The page's part of the header row: the crumb in the middle. A page with more to say there (the
+   dataset page: version menu, step switch) fills the same section itself instead. *@
+<SectionContent SectionName="@MainLayout.HeaderSection">
+    <span class="crumb"><b>@Title</b></span>
+</SectionContent>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+}

@@ -1,21 +1,61 @@
 @inherits LayoutComponentBase
-@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Core.Settings
+@using Microsoft.AspNetCore.Components.Sections
+@inject IShellSettings ShellSettings
 
-<header class="top-bar">
-    <span class="top-bar-title">DiffusionNexus Studio</span>
-    <span class="top-bar-version">v@(AppVersion.Display)</span>
-    <nav class="top-bar-nav">
-        <NavLink href="" Match="NavLinkMatch.All">Updates</NavLink>
-        <NavLink href="licenses">Licences</NavLink>
-    </nav>
-</header>
+@* One header row: the window's own title bar is hidden (MainWindowOptions) and Windows draws its
+   caption buttons over the right end of this header, which stays draggable in CSS. *@
+<div class="app @(ShellSettings.SidebarCollapsed ? "collapsed" : null)">
+    <header class="bar">
+        <div class="lead">
+            <button class="burger" aria-label="Toggle sidebar" title="Toggle sidebar" @onclick="ToggleSidebarAsync">
+                <NavIcon Svg="@BurgerIcon" />
+            </button>
+            <span class="name">DiffusionNexus Studio</span>
+        </div>
 
-<main class="page">
-    @Body
-</main>
+        <div class="center">
+            <SectionOutlet SectionName="@HeaderSection" />
+        </div>
+
+        <button class="search-box" @onclick="OpenSearch">
+            <NavIcon Svg="@SearchIcon" />
+            <span>Search…</span>
+            <span class="kbd">Ctrl K</span>
+        </button>
+
+        @* Keeps the search box clear of the caption buttons Windows draws on top. *@
+        <div class="caption-space"></div>
+    </header>
+
+    <div class="body">
+        <Sidebar Collapsed="ShellSettings.SidebarCollapsed" />
+        <main class="content">
+            @Body
+        </main>
+    </div>
+
+    <ShellFooter />
+</div>
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
+
+@code {
+    /// <summary>The header's middle part; pages fill it through PageHeader or their own SectionContent.</summary>
+    public const string HeaderSection = "header-center";
+
+    private const string BurgerIcon = """<path d="M4 6h16M4 12h16M4 18h16"/>""";
+    private const string SearchIcon = """<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>""";
+
+    // Awaited before the first render, prerender included, so a collapsed sidebar never flashes open.
+    protected override Task OnInitializedAsync() => ShellSettings.LoadAsync();
+
+    private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);
+
+    /// <summary>Opens the search palette (the header's search box and Ctrl K).</summary>
+    public Task OpenSearch() => Task.CompletedTask;
+}

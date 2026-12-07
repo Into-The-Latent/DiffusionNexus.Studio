@@ -43,11 +43,13 @@ h1:focus {
    --------------------------------------------------------------------------- */
 
 :root {
-    --bg: #12161a;
-    --panel: #1a2026;
-    --border: #27313a;
-    --text: #e6edf3;
-    --muted: #8b98a5;
+    /* Slice 2: the shell's neutral greys (close to the old app's #1E1E1E / #252526) with the
+       installer's teal accent. --bg is the content area, --panel the header, sidebar and footer. */
+    --bg: #232324;
+    --panel: #181818;
+    --border: #333;
+    --text: #e6e6e6;
+    --muted: #9a9a9a;
     --accent: #1fb8a6;
     --accent-hover: #26d4bf;
 }
@@ -57,7 +59,10 @@ html, body {
     background: var(--bg);
     color: var(--text);
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-    /* The Electron window is not resizable below 900x650, so no small breakpoint is needed. */
+    /* The Electron window is not resizable below 1000x650, so no small breakpoint is needed.
+       The shell scrolls its content area, never the page. */
+    height: 100%;
+    overflow: hidden;
 }
 
 .shell {
@@ -194,19 +199,6 @@ html, body {
     margin: 1rem 0 .25rem;
 }
 
-/* MainLayout wraps @Body in this. Without a wrapper every page rendered flush
-   against the window edge, because body's own margin is zeroed above. */
-.page {
-    max-width: 980px;
-    margin: 0 auto;
-    padding: 2rem 2rem 3rem;
-}
-
-/* The updates page brings its own width and padding; don't apply them twice. */
-.page .shell {
-    padding: 0;
-}
-
 .panel-hint {
     margin: 0 0 .75rem;
     color: var(--muted);
@@ -253,49 +245,356 @@ html, body {
 }
 
 
-/* ---------- Top bar ---------- */
-
-.top-bar {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    padding: 10px 16px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--border);
-}
-
-.top-bar-version {
-    font-family: Consolas, "Courier New", monospace;
-    font-size: 12px;
-    color: var(--muted);
-    margin-right: auto;
-}
-
-.top-bar-title {
-    font-weight: 600;
-}
-
-.top-bar-nav {
-    display: flex;
-    gap: 8px;
-}
-
-.top-bar-nav a {
-    padding: 6px 12px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    color: var(--text);
-    font-size: 12.5px;
-    text-decoration: none;
-}
-
-.top-bar-nav a:hover,
-.top-bar-nav a.active {
-    border-color: var(--accent);
-}
-
 .channel-error {
     color: #f0a35e;
     font-size: .85rem;
+}
+
+
+/* ---------------------------------------------------------------------------
+   The shell (slice 2): one 38 px header row, the hamburger sidebar, the footer.
+   Global rather than scoped: the header's middle part is filled by the pages
+   (SectionContent), and NavLink renders its own <a>; neither would carry the
+   layout's scope attribute. Values from the approved mockup (shell-v4).
+   --------------------------------------------------------------------------- */
+
+.icon {
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+}
+
+.app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+}
+
+/* The header is the window's title bar: it drags the window. Everything you can click in it
+   must opt out, or the click moves the window instead. */
+.bar {
+    height: 38px;
+    flex: none;
+    display: flex;
+    align-items: stretch;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    -webkit-app-region: drag;
+    user-select: none;
+}
+
+.bar button,
+.bar a,
+.bar input,
+.bar .ver,
+.bar .seg {
+    -webkit-app-region: no-drag;
+}
+
+.bar .lead {
+    width: 220px;
+    flex: none;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 10px 0 12px;
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+    transition: width .18s;
+}
+
+.app.collapsed .bar .lead {
+    width: 56px;
+}
+
+.app.collapsed .bar .name {
+    display: none;
+}
+
+.bar .burger {
+    background: none;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+    padding: 5px;
+    border-radius: 6px;
+    display: flex;
+}
+
+.bar .burger:hover {
+    background: #2a2a2a;
+}
+
+.bar .name {
+    font-weight: 600;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.bar .center {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+}
+
+.crumb {
+    display: flex;
+    align-items: center;
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.crumb b {
+    color: #fff;
+    font-weight: 600;
+    margin-left: 6px;
+}
+
+.crumb b:first-child {
+    margin-left: 0;
+}
+
+.bar .search-box {
+    align-self: center;
+    flex: none;
+    width: 250px;
+    height: 26px;
+    margin-left: 12px;
+    border-radius: 6px;
+    background: #1f1f1f;
+    border: 1px solid #3a3a3a;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 9px;
+    cursor: pointer;
+}
+
+.bar .search-box .icon {
+    width: 14px;
+    height: 14px;
+}
+
+.bar .search-box:hover {
+    border-color: #4a4a4a;
+}
+
+.kbd {
+    margin-left: auto;
+    border: 1px solid #444;
+    border-radius: 4px;
+    padding: 0 5px;
+    font-size: 10px;
+}
+
+/* Windows draws minimise / maximise / close over the header's right end (title-bar overlay).
+   env(titlebar-area-width) is the free part of the header; outside Electron it is undefined and
+   the 138 px fallback (three 46 px buttons) applies. */
+.bar .caption-space {
+    flex: none;
+    width: calc(100vw - env(titlebar-area-width, calc(100vw - 138px)));
+    min-width: 12px;
+}
+
+.body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.content {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    background: var(--bg);
+}
+
+/* ---------- Sidebar ---------- */
+
+.pane {
+    width: 220px;
+    flex: none;
+    box-sizing: border-box;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding-top: 4px;
+    overflow: hidden;
+    transition: width .18s;
+}
+
+.pane.collapsed {
+    width: 56px;
+}
+
+.pane .grp {
+    font-size: 10.5px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 10px 18px 4px;
+    white-space: nowrap;
+}
+
+.pane .grp.first {
+    color: var(--accent);
+}
+
+.pane .mod {
+    position: relative;
+    height: 34px;
+    margin: 1px 8px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    color: #cfcfcf;
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.pane .mod:hover {
+    background: #262626;
+}
+
+.pane .mod.on {
+    background: rgba(31, 184, 166, .14);
+    color: #fff;
+}
+
+.pane .mod.on::before {
+    content: "";
+    position: absolute;
+    left: -8px;
+    top: 8px;
+    bottom: 8px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+}
+
+.pane .mod.planned {
+    opacity: .45;
+    cursor: default;
+}
+
+.pane .mod.planned:hover {
+    background: none;
+}
+
+.pane .mod .tag {
+    margin-left: auto;
+    font-size: 9.5px;
+    border: 1px solid #555;
+    border-radius: 8px;
+    padding: 0 6px;
+    color: #aaa;
+}
+
+.pane .mod .badge {
+    margin-left: auto;
+    background: var(--accent);
+    color: #05221f;
+    font-size: 10px;
+    font-weight: 700;
+    border-radius: 9px;
+    padding: 1px 7px;
+}
+
+/* Collapsed: the badge shrinks to a dot on the icon's corner. */
+.pane .mod .badge-dot {
+    position: absolute;
+    top: 6px;
+    left: 26px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--panel);
+}
+
+.pane .bottom {
+    margin-top: auto;
+    border-top: 1px solid var(--border);
+    padding: 6px 0;
+}
+
+.pane .social {
+    display: flex;
+    gap: 6px;
+    padding: 6px 16px 4px;
+}
+
+.pane .social span {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: #262626;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: #bbb;
+    cursor: default;
+}
+
+.pane.collapsed .grp {
+    visibility: hidden;
+    height: 6px;
+    padding: 0;
+}
+
+.pane.collapsed .lbl,
+.pane.collapsed .tag {
+    display: none;
+}
+
+.pane.collapsed .mod {
+    justify-content: center;
+    padding: 0;
+}
+
+/* ---------- Footer ---------- */
+
+.footer {
+    height: 22px;
+    flex: none;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 12px;
+}
+
+.footer .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    display: inline-block;
+    margin-right: 5px;
+}
+
+.footer-version {
+    margin-left: auto;
+    font-family: Consolas, "Courier New", monospace;
 }
