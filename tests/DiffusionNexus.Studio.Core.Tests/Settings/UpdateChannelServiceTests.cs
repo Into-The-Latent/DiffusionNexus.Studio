@@ -192,5 +192,11 @@ public class UpdateChannelServiceTests
 
         public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the sidebar state.");
+
+        public Task SaveContentModeAsync(DiffusionNexus.Studio.Core.Content.ContentMode mode, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the content mode.");
+
+        public Task SaveStartModeAsync(DiffusionNexus.Studio.Core.Content.StartMode start, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the start mode.");
     }
 }

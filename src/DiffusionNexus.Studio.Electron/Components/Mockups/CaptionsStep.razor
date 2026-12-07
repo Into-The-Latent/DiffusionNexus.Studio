@@ -4,7 +4,8 @@
     <div class="captions">
         @foreach (var image in Version.Images)
         {
-            <div class="caption-row">
+            @* Keyed: a version change must never reuse another version's text boxes (typed text would move with them). *@
+            <div class="caption-row" @key="image">
                 <div class="cap-thumb" style="--hue:@image.Hue"></div>
                 <div class="caption-body">
                     <div class="caption-name">@image.Name</div>

@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -15,6 +16,7 @@ public static class CoreServiceCollectionExtensions
             sp.GetRequiredService<IStudioSettingsStore>(),
             () => Environment.GetEnvironmentVariable(UpdateChannelService.EnvironmentVariable)));
         services.AddSingleton<IShellSettings, ShellSettings>();
+        services.AddSingleton<IContentModeService, ContentModeService>();
 
         return services;
     }

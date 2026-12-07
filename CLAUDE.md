@@ -47,6 +47,15 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
   the channel and the sidebar state never overwrite each other, not even a channel value this build
   cannot read. A file without a channel key is Stable without a reset.
+- **Content mode (SFW / NSFW)** (slice 3, design `docs/superpowers/specs/2026-12-07-content-mode-switch-design.md`):
+  **one switch for the whole app, no per-module toggles or overrides, ever** (owner decision).
+  - `IContentModeService` (Core) holds the mode and the start setting (`contentMode` / `startMode` in
+    the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it.
+  - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
+    means for its items. SFW **hides** (never blurs), so hidden items cannot be selected or sent.
+  - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
+  - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
+  - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally.
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
   "Mockup: sample data", and every mock button says "Mockup: this would …".
   - Nothing outside those folders may use them, except the `AddStudioMockups()` call in

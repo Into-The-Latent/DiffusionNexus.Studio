@@ -1,20 +1,29 @@
 @page "/datasets"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
 @inject MockDatasetStore Store
+@inject IContentModeService ContentModes
 
 <PageTitle>DiffusionNexus Studio</PageTitle>
 <PageHeader Title="Datasets" />
+
+@{
+    var mode = ContentModes.Mode;
+    var datasets = ContentRules.Filter(Store.All, d => d.IsNsfw, mode);
+}
 
 <div class="mock-page wide">
     <MockupBanner />
 
     <div class="dataset-cards">
-        @foreach (var dataset in Store.All)
+        @foreach (var dataset in datasets.Items)
         {
-            var latest = dataset.Versions.MaxBy(v => v.Number)!;
+            var versions = ContentRules.Filter(dataset.Versions, v => v.Nsfw, mode);
+            var latest = versions.Items.MaxBy(v => v.Number)!;
             <a class="dataset-card" href="datasets/@dataset.Id">
                 <div class="cover" style="--hue:@latest.Images[0].Hue"></div>
                 <div class="dc-name">@dataset.Name</div>
-                <div class="dc-meta">@Plural(dataset.Versions.Count, "version") · @Plural(latest.Images.Count, "image")</div>
+                <div class="dc-meta">@Meta(versions.Items.Count, latest.Images.Count, versions.HiddenCount)</div>
             </a>
         }
 
@@ -24,11 +33,26 @@
         </button>
     </div>
 
+    @if (datasets.HiddenCount > 0)
+    {
+        <p class="hidden-note">@Plural(datasets.HiddenCount, "dataset") hidden by SFW mode</p>
+    }
+
     <MockNote Notes="_notes" />
 </div>
 
 @code {
     private readonly MockNotes _notes = new();
+
+    protected override void OnInitialized() => ContentModes.Changed += OnContentModeChanged;
+
+    public void Dispose() => ContentModes.Changed -= OnContentModeChanged;
+
+    private void OnContentModeChanged() => _ = InvokeAsync(StateHasChanged);
+
+    // A card that lost versions to SFW mode says so: nothing disappears without a trace.
+    private static string Meta(int versions, int images, int hidden) =>
+        $"{Plural(versions, "version")} · {Plural(images, "image")}" + (hidden > 0 ? $" · {hidden} hidden" : "");
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 }

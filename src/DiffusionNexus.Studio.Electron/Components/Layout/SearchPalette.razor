@@ -1,6 +1,9 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Electron.Services
 @inject SearchIndex Index
 @inject NavigationManager Navigation
+@inject IContentModeService ContentModes
 
 @if (IsOpen)
 {
@@ -24,6 +27,11 @@
                     </li>
                 }
             }
+            @if (_hidden > 0)
+            {
+                @* Nothing disappears silently: SFW mode says how much it hid. *@
+                <li class="hidden-note">@_hidden hidden by SFW mode</li>
+            }
         </ul>
     </div>
 }
@@ -37,6 +45,7 @@
     private ElementReference _input;
     private string _query = "";
     private IReadOnlyList<SearchEntry> _results = [];
+    private int _hidden;
     private int _selected;
     private bool _wasOpen;
     private bool _focusPending;
@@ -47,7 +56,7 @@
         if (IsOpen && !_wasOpen)
         {
             _query = "";
-            _results = Index.Find(_query);
+            Search();
             _selected = 0;
             _focusPending = true;
         }
@@ -67,7 +76,7 @@
     private void OnInput(ChangeEventArgs e)
     {
         _query = e.Value?.ToString() ?? "";
-        _results = Index.Find(_query);
+        Search();
         _selected = 0;
     }
 
@@ -97,4 +106,23 @@
     }
 
     private Task CloseAsync() => OnClose.InvokeAsync();
+
+    protected override void OnInitialized() => ContentModes.Changed += OnContentModeChanged;
+
+    public void Dispose() => ContentModes.Changed -= OnContentModeChanged;
+
+    // A switch while the palette is open (Ctrl+Shift+N) must not leave hidden results on screen.
+    private void OnContentModeChanged() => _ = InvokeAsync(() =>
+    {
+        Search();
+        _selected = Math.Min(_selected, Math.Max(0, _results.Count - 1));
+        StateHasChanged();
+    });
+
+    private void Search()
+    {
+        var found = Index.Find(_query, ContentModes.Mode);
+        _results = found.Entries;
+        _hidden = found.HiddenCount;
+    }
 }

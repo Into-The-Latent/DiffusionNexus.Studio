@@ -1,9 +1,17 @@
+using DiffusionNexus.Studio.Core.Content;
+
 namespace DiffusionNexus.Studio.Core.Settings;
 
 /// <summary>What Studio keeps in its settings file.</summary>
 /// <param name="Channel">The update channel the user picked.</param>
 /// <param name="SidebarCollapsed">Whether the sidebar shows only its icons (slice 2). Absent in slice 1 files: open.</param>
-public sealed record StudioSettings(UpdateChannel Channel, bool SidebarCollapsed = false);
+/// <param name="ContentMode">The SFW / NSFW mode it was left in (slice 3). Missing or unusable: SFW.</param>
+/// <param name="StartMode">The mode Studio starts in (slice 3). Missing: as it was left. There but unusable: SFW.</param>
+public sealed record StudioSettings(
+    UpdateChannel Channel,
+    bool SidebarCollapsed = false,
+    ContentMode ContentMode = ContentMode.Sfw,
+    StartMode StartMode = StartMode.AsLeft);
 
 /// <summary>A load result. <paramref name="WasReset"/>: the file, or the channel in it, could not be used, so Stable applies.</summary>
 public sealed record SettingsLoad(StudioSettings Settings, bool WasReset);
@@ -22,6 +30,10 @@ public interface IStudioSettingsStore
     Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default);
 
     Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default);
+
+    Task SaveContentModeAsync(ContentMode mode, CancellationToken ct = default);
+
+    Task SaveStartModeAsync(StartMode start, CancellationToken ct = default);
 }
 
 public static class StudioPaths

@@ -1,4 +1,7 @@
-// The shell's only JavaScript: Ctrl K (Cmd K) opens the search palette from anywhere in the app.
+// The shell's only JavaScript, keys that work from anywhere in the app:
+//   Ctrl K (Cmd K)               opens the search palette;
+//   Ctrl Shift N (Cmd Shift N)   flips the SFW / NSFW mode, also inside a text box (no "N" is typed).
+//                                Held down, it flips once, not at key-repeat rate.
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
 window.dnShell = (() => {
     let handler = null;
@@ -7,9 +10,23 @@ window.dnShell = (() => {
         registerHotkeys(dotNetRef) {
             if (handler) document.removeEventListener('keydown', handler);
             handler = e => {
-                if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+                if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+                const key = e.key.toLowerCase();
+                if (!e.shiftKey && key === 'k') {
                     e.preventDefault();
                     dotNetRef.invokeMethodAsync('OpenSearch');
+                } else if (e.shiftKey && key === 'n') {
+                    e.preventDefault();
+                    if (e.repeat) return;
+                    // Commit an edit in progress first: blur fires 'change', which Blazor sends before
+                    // this call, so a caption typed for an NSFW version is saved to that version and
+                    // the box is not carried over to the version the page moves to.
+                    const active = document.activeElement;
+                    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')
+                        && !active.classList.contains('palette-input')) {
+                        active.blur();
+                    }
+                    dotNetRef.invokeMethodAsync('ToggleContentMode');
                 }
             };
             document.addEventListener('keydown', handler);

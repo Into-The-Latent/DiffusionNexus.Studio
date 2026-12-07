@@ -2,6 +2,8 @@ using Bunit;
 using DiffusionNexus.Studio.Electron.Components.Mockups;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,10 +14,14 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Mockups;
 /// <summary>Every mockup page says so, and the placeholders say what they will hold.</summary>
 public class MockPagesTests : BunitContext
 {
+    // NSFW for the tests written before slice 3, where nothing is hidden; the SFW tests set it.
+    private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
+
     public MockPagesTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(new MockDatasetStore());
+        Services.AddSingleton<IContentModeService>(_mode);
     }
 
     private const string MockNamespace = "DiffusionNexus.Studio.Electron.Components.Mockups";
@@ -105,7 +111,7 @@ public class MockPagesTests : BunitContext
         var cut = Render<DatasetList>();
 
         var cards = cut.FindAll("a.dataset-card");
-        cards.Should().HaveCount(3);
+        cards.Should().HaveCount(4);
         cut.Find("a.dataset-card[href='datasets/anime-girl']").TextContent.Should()
             .Contain("Anime Girl").And.Contain("3 versions").And.Contain("48 images");
     }
@@ -125,7 +131,13 @@ public class MockPagesTests : BunitContext
     {
         var index = new SearchIndex([new PageSearchSource(), new MockDatasetSearchSource(new MockDatasetStore())]);
 
-        index.Find("anime").Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
+        index.Find("anime", ContentMode.Nsfw).Entries.Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
+        index.Find("anime", ContentMode.Sfw).Entries.Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
+
+        var portraits = index.Find("portraits", ContentMode.Sfw);
+        portraits.Entries.Should().BeEmpty();
+        portraits.HiddenCount.Should().Be(1);
+        index.Find("portraits", ContentMode.Nsfw).Entries.Should().ContainSingle(e => e.Title == "Studio Portraits");
     }
 
     [Fact]
@@ -152,5 +164,73 @@ public class MockPagesTests : BunitContext
 
         // The first note's timer has run out, but it must not hide the second.
         notes.Text.Should().Be("Mockup: this would second");
+    }
+
+    // Slice 3: the dataset list follows the content mode and says what it hid.
+    [Fact]
+    public void Sfw_hides_the_nsfw_only_dataset_and_says_so()
+    {
+        _mode.Mode = ContentMode.Sfw;
+
+        var cut = Render<DatasetList>();
+
+        cut.FindAll("a.dataset-card[href='datasets/studio-portraits']").Should().BeEmpty();
+        cut.FindAll("a.dataset-card").Should().HaveCount(3);
+        cut.Find("p.hidden-note").TextContent.Should().Be("1 dataset hidden by SFW mode");
+    }
+
+    [Fact]
+    public void Sfw_card_says_how_many_versions_it_hides()
+    {
+        _mode.Mode = ContentMode.Sfw;
+
+        var card = Render<DatasetList>().Find("a.dataset-card[href='datasets/anime-girl'] .dc-meta");
+
+        card.TextContent.Should().Be("2 versions · 48 images · 1 hidden");
+    }
+
+    [Fact]
+    public void Nsfw_shows_every_dataset()
+    {
+        var cut = Render<DatasetList>();
+
+        cut.FindAll("a.dataset-card").Should().HaveCount(4);
+        cut.FindAll(".hidden-note").Should().BeEmpty();
+        cut.Find("a.dataset-card[href='datasets/anime-girl'] .dc-meta").TextContent.Should().Be("3 versions · 48 images");
+    }
+
+    [Fact]
+    public async Task The_list_follows_a_switch()
+    {
+        var cut = Render<DatasetList>();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.FindAll("a.dataset-card").Should().HaveCount(3));
+    }
+
+    // Review round 2 of #10: the editor hand-off follows the mode like every other page.
+    [Fact]
+    public void Image_editor_hides_an_nsfw_image_in_sfw_mode()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Services.GetRequiredService<NavigationManager>().NavigateTo("image-editor?from=Studio%20Portraits%2Fimg_001.png&nsfw=1");
+
+        var cut = Render<ImageEditorPage>();
+
+        cut.Markup.Should().NotContain("Studio Portraits");
+        cut.Find(".from").TextContent.Should().Be("The image to open is hidden by SFW mode.");
+    }
+
+    [Fact]
+    public async Task Image_editor_follows_a_switch()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo("image-editor?from=Studio%20Portraits%2Fimg_001.png&nsfw=1");
+        var cut = Render<ImageEditorPage>();
+        cut.Find(".from").TextContent.Should().Be("Would open Studio Portraits/img_001.png");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.Markup.Should().NotContain("Studio Portraits"));
     }
 }

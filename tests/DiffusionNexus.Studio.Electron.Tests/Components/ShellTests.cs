@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Electron.Updates;
+using DiffusionNexus.Studio.Core.Content;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,12 +17,14 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components;
 public class ShellTests : BunitContext
 {
     private readonly FakeShellSettings _shell = new();
+    private readonly FakeContentModeService _mode = new();
     private readonly UpdaterLog _log = new();
 
     public ShellTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IShellSettings>(_shell);
+        Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton(_log);
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
     }
@@ -223,6 +226,38 @@ public class ShellTests : BunitContext
         typeof(MainLayout).Assembly.GetTypes()
             .SelectMany(t => t.GetCustomAttributes(typeof(RouteAttribute), inherit: false).Cast<RouteAttribute>())
             .Should().NotContain(r => r.Template.Contains("training", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Slice 3: the one SFW / NSFW switch.
+    [Fact]
+    public async Task ToggleContentMode_flips_the_mode()
+    {
+        var cut = RenderLayout();
+
+        await cut.InvokeAsync(() => cut.Instance.ToggleContentMode());
+        _mode.Mode.Should().Be(ContentMode.Nsfw);
+
+        await cut.InvokeAsync(() => cut.Instance.ToggleContentMode());
+        _mode.Mode.Should().Be(ContentMode.Sfw);
+    }
+
+    [Fact]
+    public void Layout_loads_the_content_mode()
+    {
+        RenderLayout();
+
+        _mode.Loads.Should().Be(1);
+    }
+
+    [Fact]
+    public void Header_has_the_content_switch_before_the_search_box()
+    {
+        var buttons = RenderLayout().FindAll("header.bar button").ToList();
+
+        var pill = buttons.FindIndex(b => b.ClassList.Contains("content-pill"));
+        var search = buttons.FindIndex(b => b.ClassList.Contains("search-box"));
+        pill.Should().BeGreaterThan(-1);
+        pill.Should().BeLessThan(search);
     }
 
     [Fact]

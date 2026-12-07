@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
+using DiffusionNexus.Studio.Core.Content;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -23,6 +24,7 @@ public class DependencyInjectionTests
         typeof(UpdaterLog),
         typeof(AppUpdateChecker),
         typeof(IShellSettings),
+        typeof(IContentModeService),
         typeof(SearchIndex),
         typeof(MockDatasetStore),
     };
@@ -41,7 +43,7 @@ public class DependencyInjectionTests
     {
         using var provider = BuildAppContainer();
 
-        provider.GetRequiredService<SearchIndex>().Find("anime").Should().ContainSingle(e => e.Kind == "Dataset");
+        provider.GetRequiredService<SearchIndex>().Find("anime", ContentMode.Nsfw).Entries.Should().ContainSingle(e => e.Kind == "Dataset");
     }
 
     [Theory]

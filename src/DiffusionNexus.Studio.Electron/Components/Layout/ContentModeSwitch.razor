@@ -1,0 +1,65 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@inject IContentModeService ContentModes
+
+@* The one SFW / NSFW switch for the whole app. There are no module toggles: every list follows this
+   mode through ContentRules. The start setting lives in this menu, not on a Settings page. *@
+<div class="mode-wrap">
+    <button class="content-pill @(IsSfw ? "sfw" : "nsfw")" title="SFW hides NSFW content everywhere in Studio"
+            aria-haspopup="menu" aria-expanded="@(_open ? "true" : "false")" @onclick="() => _open = !_open">
+        @(IsSfw ? "SFW" : "NSFW")
+    </button>
+
+    @if (_open)
+    {
+        <div class="mode-backdrop" @onclick="() => _open = false"></div>
+        <div class="mode-menu" role="menu">
+            @foreach (var (mode, label) in Modes)
+            {
+                <div class="mi mode" role="menuitem" @onclick="() => SetModeAsync(mode)">
+                    <span class="lbl">@label</span>
+                    @if (mode == ContentModes.Mode)
+                    {
+                        <span class="chk">✓</span>
+                    }
+                </div>
+            }
+            <div class="sep"></div>
+            <div class="mi-head">When Studio starts</div>
+            @foreach (var (start, label) in Starts)
+            {
+                <div class="mi start" role="menuitem" @onclick="() => ContentModes.SetStartModeAsync(start)">
+                    <span class="lbl">@label</span>
+                    @if (start == ContentModes.StartMode)
+                    {
+                        <span class="chk">✓</span>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly (ContentMode Mode, string Label)[] Modes = [(ContentMode.Sfw, "SFW"), (ContentMode.Nsfw, "NSFW")];
+
+    private static readonly (StartMode Start, string Label)[] Starts =
+        [(StartMode.Sfw, "SFW"), (StartMode.Nsfw, "NSFW"), (StartMode.AsLeft, "As I left it")];
+
+    private bool _open;
+
+    private bool IsSfw => ContentModes.Mode == ContentMode.Sfw;
+
+    protected override void OnInitialized() => ContentModes.Changed += OnChanged;
+
+    public void Dispose() => ContentModes.Changed -= OnChanged;
+
+    // Ctrl+Shift+N and the dataset page's "Switch to NSFW" change the mode from elsewhere.
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task SetModeAsync(ContentMode mode)
+    {
+        _open = false;
+        await ContentModes.SetModeAsync(mode);
+    }
+}

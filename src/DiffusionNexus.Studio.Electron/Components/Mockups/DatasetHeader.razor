@@ -9,7 +9,8 @@
     {
         <div class="menu-backdrop" @onclick="() => _open = false"></div>
         <div class="menu">
-            @foreach (var version in Dataset.Versions.OrderByDescending(v => v.Number))
+            @* Only the versions the content mode shows; the page filters them through ContentRules. *@
+            @foreach (var version in Versions.OrderByDescending(v => v.Number))
             {
                 <div class="mi version" @onclick="() => PickAsync(version.Number)">
                     <span class="v">V@(version.Number)</span>
@@ -23,6 +24,10 @@
                         <span class="chk">✓</span>
                     }
                 </div>
+            }
+            @if (HiddenVersions > 0)
+            {
+                <div class="hidden-note">@(HiddenVersions == 1 ? "1 version" : $"{HiddenVersions} versions") hidden by SFW mode</div>
             }
             <div class="sep"></div>
             <div class="mi act new" @onclick="NewAsync">+ New version from V@(Version.Number)</div>
@@ -46,6 +51,12 @@
     [Parameter, EditorRequired] public MockVersion Version { get; set; } = default!;
 
     [Parameter, EditorRequired] public string Step { get; set; } = "images";
+
+    /// <summary>The versions the content mode shows; the menu lists only these.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<MockVersion> Versions { get; set; } = [];
+
+    /// <summary>How many versions the content mode hid, for the menu's note.</summary>
+    [Parameter] public int HiddenVersions { get; set; }
 
     [Parameter] public EventCallback<int> OnVersion { get; set; }
 

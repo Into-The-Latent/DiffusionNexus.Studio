@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DiffusionNexus.Studio.Core.Content;
 
 namespace DiffusionNexus.Studio.Core.Settings;
 
@@ -13,6 +14,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 {
     private const string ChannelKey = "channel";
     private const string SidebarCollapsedKey = "sidebarCollapsed";
+    private const string ContentModeKey = "contentMode";
+    private const string StartModeKey = "startMode";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -49,7 +52,14 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         // that is there and unusable counts as a reset.
         var hasChannel = settingsObject.ContainsKey(ChannelKey);
         var channel = ReadChannel(settingsObject);
-        var settings = new StudioSettings(channel ?? UpdateChannel.Stable, ReadSidebarCollapsed(settingsObject));
+        // The modes, like the sidebar, never count as a reset: unusable means the safe default.
+        var settings = new StudioSettings(
+            channel ?? UpdateChannel.Stable,
+            ReadSidebarCollapsed(settingsObject),
+            ReadEnum(settingsObject, ContentModeKey, missing: ContentMode.Sfw, unusable: ContentMode.Sfw),
+            // Missing (older files): as it was left. There but unusable (a newer build's value, a
+            // damaged file): SFW, so an unreadable start setting never starts in NSFW by surprise.
+            ReadEnum(settingsObject, StartModeKey, missing: StartMode.AsLeft, unusable: StartMode.Sfw));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -61,6 +71,12 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) =>
         SaveKeyAsync(SidebarCollapsedKey, collapsed, replaceUnusableFile: false, ct);
+
+    public Task SaveContentModeAsync(ContentMode mode, CancellationToken ct = default) =>
+        SaveKeyAsync(ContentModeKey, mode.ToString(), replaceUnusableFile: false, ct);
+
+    public Task SaveStartModeAsync(StartMode start, CancellationToken ct = default) =>
+        SaveKeyAsync(StartModeKey, start.ToString(), replaceUnusableFile: false, ct);
 
     // Writes one key and keeps every other key as it is in the file, whatever its value: a channel
     // this build cannot read survives a sidebar save. The file is read once, inside the lock, and a
@@ -103,6 +119,17 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         }
 
         return Enum.TryParse<UpdateChannel>(text, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed) ? parsed : null;
+    }
+
+    // Exact names only: Enum.TryParse would also take "1" or "Sfw, Nsfw" and turn them into a mode.
+    private static T ReadEnum<T>(JsonObject document, string key, T missing, T unusable) where T : struct, Enum
+    {
+        if (!document.ContainsKey(key)) return missing;
+
+        return document[key] is JsonValue value && value.TryGetValue<string>(out var text)
+            && Enum.GetNames<T>().Contains(text, StringComparer.Ordinal)
+            ? Enum.Parse<T>(text)
+            : unusable;
     }
 
     private static bool ReadSidebarCollapsed(JsonObject document) =>
