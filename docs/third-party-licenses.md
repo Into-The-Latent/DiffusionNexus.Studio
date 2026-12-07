@@ -70,6 +70,15 @@ Commit `THIRD-PARTY-NOTICES.txt`, `PACKAGE-INVENTORY.md` and `Scripts/license-da
 CI (`build.yml`) runs `pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check` on every push. It fails on
 a disallowed licence, or when a committed file is out of date.
 
+**Dependabot PRs** (#16): Dependabot changes package versions but not these files, so
+`.github/workflows/dependabot-inventory.yml` regenerates `THIRD-PARTY-NOTICES.txt` and
+`PACKAGE-INVENTORY.md` on every PR Dependabot opens, commits them, and starts `build.yml` on that commit.
+A disallowed licence still fails it: the script stops before it writes, so nothing is committed and the
+owner decides. It does not refresh the npm inventory: an Electron.NET update (`.github/dependabot.yml`
+group `electron-net`) needs `-RefreshNpm` after a Release publish, by hand, before it is merged.
+Dependabot sends one PR per group (`electron-net`, `test-packages`, `packages`) and skips majors of
+`Microsoft.Extensions.*` / `Microsoft.AspNetCore.*`, which follow the .NET version.
+
 ElectronNET installs its npm packages fresh on every build, by version range, so the packed versions
 can move without any change in this repo. That is why the npm part is checked differently:
 - `-Check` alone compares against the committed npm inventory;

@@ -142,6 +142,8 @@ the details.
   `Scripts/license-data/allowed-licenses.json`.
 - A licence URL may be mapped in `license-urls.json` when it serves an allowed licence.
 - **Any exception (`exceptions.json`) is the owner's decision: stop and ask.**
+- Dependabot PRs get their inventory regenerated and committed by `dependabot-inventory.yml` (#16);
+  an Electron.NET update still needs `-RefreshNpm` and an on-screen check by hand.
 
 ## Rules that must not be broken
 

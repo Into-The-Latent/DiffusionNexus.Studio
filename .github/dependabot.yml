@@ -1,16 +1,37 @@
 version: 2
 updates:
-  # A package update can change a licence: the licence gate in build.yml runs on every Dependabot PR.
-  # FluentAssertions stays on 7.x (8.x has a commercial licence).
+  # A package update can change a licence: the licence gate in build.yml runs on every Dependabot PR,
+  # and dependabot-inventory.yml regenerates the committed inventory on it first (#16).
+  # Grouped, so one week's updates come as one PR per group, not one PR per package.
   - package-ecosystem: nuget
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # ElectronNET.Core and ElectronNET.Core.AspNet only work at the same version. An Electron.NET
+      # update also changes the npm packages in app.asar: refresh the npm inventory (-RefreshNpm after a
+      # Release publish) and check the app on screen before merging it.
+      electron-net:
+        patterns: ['ElectronNET.*']
+      test-packages:
+        patterns: ['bunit*', 'xunit*', 'Microsoft.NET.Test.Sdk', 'Moq', 'FluentAssertions', 'coverlet*']
+      packages:
+        patterns: ['*']
     ignore:
+      # FluentAssertions stays on 7.x (8.x has a commercial licence).
       - dependency-name: FluentAssertions
         versions: ['>=8.0.0']
+      # These follow the .NET version: a new major belongs to the next .NET, which is a change of its own
+      # (global.json, TargetFramework), not a package bump (#6 offered 11.0.0 to this .NET 10 app).
+      - dependency-name: 'Microsoft.Extensions.*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'Microsoft.AspNetCore.*'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

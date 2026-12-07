@@ -1,0 +1,62 @@
+name: dependabot inventory
+
+# Dependabot changes package versions but not the committed THIRD-PARTY-NOTICES.txt and
+# PACKAGE-INVENTORY.md, so the licence gate in build.yml failed on every Dependabot PR (#16). This
+# regenerates both on the PR's branch, commits them, and starts build.yml on that commit.
+#
+# - A disallowed licence still fails: the script stops before it writes anything, so this job goes red
+#   with the licence error and nothing is committed. An exception stays the owner's decision.
+# - It runs with a write token, so it runs only on PRs Dependabot opened and pushes it made, and it
+#   runs no package code: a restore executes nothing from the packages, and nothing is built here.
+# - The npm inventory is not refreshed (that needs a Release publish): an Electron.NET update still needs
+#   -RefreshNpm by hand, see .github/dependabot.yml.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write   # push the regenerated files to the PR branch
+  actions: write    # start build.yml on the new commit
+
+concurrency:
+  group: dependabot-inventory-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore DiffusionNexus.Studio.slnx
+
+      - name: Regenerate the inventory
+        shell: pwsh
+        run: pwsh -NoProfile -File Scripts/Generate-ThirdPartyNotices.ps1
+
+      - name: Commit and build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          git add THIRD-PARTY-NOTICES.txt PACKAGE-INVENTORY.md
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'The inventory is already current.'
+            exit 0
+          }
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'chore: regenerate the package inventory (#16)'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git push origin "HEAD:$env:BRANCH"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh workflow run build.yml --ref $env:BRANCH
