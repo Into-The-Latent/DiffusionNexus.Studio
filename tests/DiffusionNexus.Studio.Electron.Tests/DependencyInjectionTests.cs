@@ -27,6 +27,7 @@ public class DependencyInjectionTests
         typeof(IContentModeService),
         typeof(SearchIndex),
         typeof(MockDatasetStore),
+        typeof(MockGalleryStore),
     };
 
     private static ServiceProvider BuildAppContainer()
