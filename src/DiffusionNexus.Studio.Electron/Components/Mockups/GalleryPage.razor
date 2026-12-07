@@ -4,6 +4,9 @@
 @inject MockGalleryStore Store
 @inject IContentModeService ContentModes
 @inject NavigationManager Navigation
+@inject ViewerSessions ViewerSessions
+@inject DockedViewerHost DockedViewer
+@inject IViewerWindowHost ViewerWindows
 
 @* MOCKUP (slice 4): the Gallery on the shared grid, selection and bar. The second place that uses
    them, to prove they are reusable. *@
@@ -40,7 +43,7 @@
     <SelectableGrid TItem="MockGalleryImage" Items="visible.Items" Selection="_selection" Layout="_layout"
                     SelectionChanged="() => { }"
                     Title="i => i.Name" AspectRatio="i => i.AspectRatio"
-                    OnOpen='_ => _notes.Show("open the image viewer")'
+                    OnOpen="i => _viewer.Open(i)"
                     OnCopy='() => _notes.Show($"copy {Images(_selection.Count)}")'>
         <Tile Context="image">
             <div class="gthumb" style="--hue:@image.Hue" title="@image.Prompt">
@@ -63,10 +66,23 @@
 
     private bool AllFavorite => _selection.Count > 0 && _selection.Selected.All(i => i.Favorite);
 
-    // The grid's SelectionChanged re-renders the page on selection changes; the mode needs its own.
-    protected override void OnInitialized() => ContentModes.Changed += OnChanged;
+    // The image viewer, tied to this grid.
+    private ViewerLink<MockGalleryImage> _viewer = default!;
 
-    public void Dispose() => ContentModes.Changed -= OnChanged;
+    // The grid's SelectionChanged re-renders the page on selection changes; the mode needs its own.
+    protected override void OnInitialized()
+    {
+        ContentModes.Changed += OnChanged;
+        _viewer = new ViewerLink<MockGalleryImage>(_selection, ViewerSessions, DockedViewer, ViewerWindows, Destinations.SendTo, work => InvokeAsync(work));
+        _viewer.SendRequested += (destination, image) => Send(destination, [image]);
+        _viewer.Edited += _ => StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        ContentModes.Changed -= OnChanged;
+        _viewer.Dispose();
+    }
 
     private void OnChanged() => _ = InvokeAsync(StateHasChanged);
 
@@ -79,9 +95,10 @@
     private void AddTo(Destination destination) =>
         _notes.Show($"add {Images(_selection.Count)} to {destination.Label}");
 
-    private void SendTo(Destination destination)
+    private void SendTo(Destination destination) => Send(destination, _selection.SelectedInOrder);
+
+    private void Send(Destination destination, IReadOnlyList<MockGalleryImage> images)
     {
-        var images = _selection.SelectedInOrder;
         if (destination == Destinations.ImageEditor && images.Count == 1)
         {
             // The one real hand-off. An NSFW image stays NSFW on the way.

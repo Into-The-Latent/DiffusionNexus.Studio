@@ -1,5 +1,6 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Mockups;
 using DiffusionNexus.Studio.Electron.Mockups;
@@ -23,6 +24,9 @@ public class GalleryPageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(new MockGalleryStore());
         Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>();
+        Services.AddSingleton(new DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions());
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost>(new DiffusionNexus.Studio.Electron.Services.Viewer.NullViewerWindowHost());
     }
 
     // As MainLayout does: the header outlet (where the layout switch lives) and the page.
@@ -151,13 +155,49 @@ public class GalleryPageTests : BunitContext
     }
 
     [Fact]
-    public void Double_click_says_the_viewer_comes_later()
+    public void Double_click_opens_the_docked_viewer_with_generation_info()
     {
         var cut = RenderGallery();
 
         Tile(cut, 0).DoubleClick();
 
-        cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would open the image viewer"));
+        var session = Docked.Session!;
+        session.Current!.Title.Should().Be("ComfyUI_00001_.png");
+        session.Current.Should().BeAssignableTo<DiffusionNexus.Studio.Electron.Services.Viewer.IGenerationInfoItem>();
+        ((DiffusionNexus.Studio.Electron.Services.Viewer.IGenerationInfoItem)session.Current).Info.Prompt.Should().NotBeNullOrWhiteSpace();
+        Tile(cut, 0).ClassList.Should().Contain("sel");
+    }
+
+    private DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost Docked =>
+        Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>();
+
+    // Slice 5, Review Focus 3: SFW hides the open picture; the viewer moves on and says so.
+    [Fact]
+    public async Task Sfw_switch_moves_the_open_viewer_off_an_nsfw_picture()
+    {
+        var cut = RenderGallery();
+        Tile(cut, 5).DoubleClick();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() =>
+        {
+            var session = Docked.Session!;
+            session.Current!.Title.Should().Be("ComfyUI_00007_.png");
+            session.HiddenNote.Should().Be("ComfyUI_00006_.png is hidden by SFW mode");
+            cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        });
+    }
+
+    [Fact]
+    public async Task Send_from_the_viewer_is_handled_by_the_page()
+    {
+        var cut = RenderGallery();
+        Tile(cut, 1).DoubleClick();
+
+        await cut.InvokeAsync(() => Docked.Session!.RequestSend(Destinations.BatchUpscale));
+
+        cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would send 1 image to Batch Upscale"));
     }
 
     [Fact]

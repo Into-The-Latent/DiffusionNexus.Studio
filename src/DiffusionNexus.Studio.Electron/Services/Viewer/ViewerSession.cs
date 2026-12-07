@@ -69,9 +69,14 @@ public sealed class ViewerSession
             var index = IndexOf(_items, item);
             if (index < 0) return false;
 
-            changed = index != _index || _hiddenNote is not null;
-            _index = index;
-            _hiddenNote = null;
+            // Showing the picture already on screen changes nothing, the note included: the grid
+            // selects the picture the viewer moved to, and that must not wipe "… is hidden by SFW mode".
+            changed = index != _index;
+            if (changed)
+            {
+                _index = index;
+                _hiddenNote = null;
+            }
         }
 
         if (changed) Changed?.Invoke();

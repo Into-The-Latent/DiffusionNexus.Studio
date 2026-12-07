@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
 
 namespace DiffusionNexus.Studio.Electron.Mockups;
 
@@ -16,7 +17,7 @@ public enum MockImageFlag
     Small
 }
 
-public sealed class MockImage(string name, MockImageFlag flag, int hue)
+public sealed class MockImage(string name, MockImageFlag flag, int hue) : IViewerItem, ICaptionedItem, IRateableItem
 {
     public string Name { get; } = name;
 
@@ -31,6 +32,15 @@ public sealed class MockImage(string name, MockImageFlag flag, int hue)
     public ImageRating Rating { get; set; }
 
     public MockImage Copy() => new(Name, Flag, Hue) { Caption = Caption, Rating = Rating };
+
+    // What the image viewer needs (slice 5): a dataset picture has a caption and a rating.
+    string IViewerItem.Key => Name;
+
+    string IViewerItem.Title => Name;
+
+    double IViewerItem.AspectRatio => 1.0;
+
+    ViewerPicture IViewerItem.Picture => new(null, Hue);
 }
 
 public sealed class MockVersion(int number)

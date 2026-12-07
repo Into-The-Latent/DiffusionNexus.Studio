@@ -1,0 +1,150 @@
+using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Electron.Components.Grid;
+
+namespace DiffusionNexus.Studio.Electron.Services.Viewer;
+
+/// <summary>
+/// Ties one grid's selection to its image viewer, so no page writes viewer code of its own:
+/// <list type="bullet">
+/// <item>a double-click opens the viewer docked, on the grid's visible list;</item>
+/// <item>the viewer's picture becomes the grid's selection, and a single grid pick shows in the viewer;</item>
+/// <item>list changes (SFW, filters) reach the viewer; another list means another link, so the viewer closes;</item>
+/// <item>undock and dock move the viewer between this window and its own.</item>
+/// </list>
+/// Viewer events can come from an undocked window's Blazor session, so everything that touches the
+/// selection, the docked host or the page runs through <c>dispatch</c> (the page's InvokeAsync).
+/// </summary>
+public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewerItem
+{
+    private readonly SelectionModel<TItem> _selection;
+    private readonly ViewerSessions _sessions;
+    private readonly DockedViewerHost _docked;
+    private readonly IViewerWindowHost _windows;
+    private readonly IReadOnlyList<Destination> _destinations;
+    private readonly Func<Func<Task>, Task> _dispatch;
+
+    public ViewerLink(SelectionModel<TItem> selection, ViewerSessions sessions, DockedViewerHost docked,
+                      IViewerWindowHost windows, IReadOnlyList<Destination> destinations, Func<Func<Task>, Task> dispatch)
+    {
+        _selection = selection;
+        _sessions = sessions;
+        _docked = docked;
+        _windows = windows;
+        _destinations = destinations;
+        _dispatch = dispatch;
+
+        _selection.Changed += OnSelectionChanged;
+        _selection.ItemsChanged += OnItemsChanged;
+    }
+
+    public ViewerSession? Session { get; private set; }
+
+    /// <summary>"Send To…" from the viewer: the page handles it like its bar's Send To.</summary>
+    public event Action<Destination, TItem>? SendRequested;
+
+    /// <summary>A viewer panel changed a picture (caption, rating, favourite): the page re-renders.</summary>
+    public event Action<TItem>? Edited;
+
+    /// <summary>Opens the viewer at <paramref name="item"/>, docked; with a viewer already open, shows the item there.</summary>
+    public void Open(TItem item)
+    {
+        if (Session is { } open)
+        {
+            open.Show(item);
+            return;
+        }
+
+        var session = _sessions.Create(_selection.Items.Cast<IViewerItem>().ToList(), item, _destinations);
+        Attach(session);
+        _docked.Open(session);
+        _selection.Click(item);
+    }
+
+    public void Dispose()
+    {
+        _selection.Changed -= OnSelectionChanged;
+        _selection.ItemsChanged -= OnItemsChanged;
+
+        var session = Session;
+        Detach();
+        session?.Close();
+    }
+
+    private void Attach(ViewerSession session)
+    {
+        Session = session;
+        session.Changed += OnViewerChanged;
+        session.SendRequested += OnSendRequested;
+        session.ItemEdited += OnItemEdited;
+        session.UndockRequested += OnUndockRequested;
+        session.DockRequested += OnDockRequested;
+        session.Closed += OnClosed;
+    }
+
+    private void Detach()
+    {
+        if (Session is not { } session) return;
+
+        session.Changed -= OnViewerChanged;
+        session.SendRequested -= OnSendRequested;
+        session.ItemEdited -= OnItemEdited;
+        session.UndockRequested -= OnUndockRequested;
+        session.DockRequested -= OnDockRequested;
+        session.Closed -= OnClosed;
+        Session = null;
+    }
+
+    // Grid → viewer: one picked picture shows in the viewer; with several picked it stays where it is.
+    private void OnSelectionChanged()
+    {
+        if (Session is { } session && _selection.Count == 1) session.Show(_selection.SelectedInOrder[0]);
+    }
+
+    private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList());
+
+    // Viewer → grid: the picture on screen is the grid's selection.
+    private void OnViewerChanged() => _ = _dispatch(() =>
+    {
+        if (Session?.Current is TItem current && !(_selection.Count == 1 && _selection.IsSelected(current)))
+        {
+            _selection.Click(current);
+        }
+
+        return Task.CompletedTask;
+    });
+
+    private void OnSendRequested(Destination destination, IViewerItem item) => _ = _dispatch(() =>
+    {
+        if (item is TItem typed) SendRequested?.Invoke(destination, typed);
+        return Task.CompletedTask;
+    });
+
+    private void OnItemEdited(IViewerItem item) => _ = _dispatch(() =>
+    {
+        if (item is TItem typed) Edited?.Invoke(typed);
+        return Task.CompletedTask;
+    });
+
+    private void OnUndockRequested() => _ = _dispatch(async () =>
+    {
+        if (Session is not { } session) return;
+
+        await _windows.OpenAsync(session);
+        session.Placement = ViewerPlacement.Undocked;
+        _docked.Close();
+    });
+
+    private void OnDockRequested() => _ = _dispatch(async () =>
+    {
+        if (Session is not { } session) return;
+
+        await _windows.CloseAsync(session);
+        _docked.Open(session);
+    });
+
+    private void OnClosed() => _ = _dispatch(() =>
+    {
+        Detach();
+        return Task.CompletedTask;
+    });
+}
