@@ -16,10 +16,10 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 
 | Project | Role |
 |---|---|
-| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, the update channel |
-| `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, pages |
+| `src/DiffusionNexus.Studio.Core` | Framework-free: settings (update channel, sidebar state) |
+| `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, the shell, pages |
 | `tests/DiffusionNexus.Studio.Core.Tests` | xUnit |
-| `tests/DiffusionNexus.Studio.Electron.Tests` | xUnit + bunit |
+| `tests/DiffusionNexus.Studio.Electron.Tests` | xUnit + bunit: updater, shell, pages, mockups |
 
 - .NET SDK pinned in `global.json` (10.0.404). All projects `net10.0`, Nullable + ImplicitUsings.
 - Test packages: xUnit 2.9.3, Moq 4.20.72, bunit 2.8.6, FluentAssertions **7.2.2 (never 8.x: commercial licence)**.
@@ -27,6 +27,29 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 - `dotnet run` starts Electron and opens a window: move it to the BenQ monitor before looking at it.
 - Branches: `main` plus `feature/`, `bugfix/`, `hotfix/`, merged by PR. There is no `develop`.
 - CI: `.github/workflows/build.yml` (script tests, licence gate, build, test) on pushes and PRs.
+
+## The shell
+
+Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
+- **The window's title bar is the app header** (`Services/MainWindowOptions.cs`: hidden title bar +
+  title-bar overlay, 38 px). The header drags the window (`-webkit-app-region: drag`); anything
+  clickable in it must be `no-drag` (see `.bar` in `wwwroot/app.css`), or the click moves the window.
+- **Layout:** `Components/Layout/` holds `MainLayout`, `Sidebar`, `SearchPalette` and `ShellFooter`.
+  - The header's middle part belongs to the page: `<PageHeader Title="…" />`, or a page's own
+    `<SectionContent SectionName="@MainLayout.HeaderSection">`.
+  - The shell CSS is global in `wwwroot/app.css`, because section content and `NavLink`'s `<a>` never
+    carry a scope attribute.
+- **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the Ctrl K search
+  (`SearchIndex` over every registered `ISearchSource`) both read it. A planned entry is shown
+  dimmed, is not a link and is not in search.
+- **Ctrl K** comes from `wwwroot/shell.js`, the only JavaScript.
+- **The sidebar's collapsed state** is in the settings file. The store has one write path,
+  `UpdateAsync(change)`, under a lock, so the channel and the sidebar state never overwrite each other.
+- **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
+  "Mockup: sample data", and every mock button says "Mockup: this would …".
+  - Nothing outside those folders may use them, except the `AddStudioMockups()` call in
+    `Program.cs` and `DependencyInjectionTests`.
+  - A real module replaces its mock page; when none are left, delete both folders and that call.
 
 ## Releasing: the release button
 
