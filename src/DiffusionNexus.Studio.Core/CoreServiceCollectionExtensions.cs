@@ -14,6 +14,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<IUpdateChannelService>(sp => new UpdateChannelService(
             sp.GetRequiredService<IStudioSettingsStore>(),
             () => Environment.GetEnvironmentVariable(UpdateChannelService.EnvironmentVariable)));
+        services.AddSingleton<IShellSettings, ShellSettings>();
 
         return services;
     }
