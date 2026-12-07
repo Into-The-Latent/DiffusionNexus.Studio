@@ -1,0 +1,117 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoDefaultLaunchSettingsFile>True</NoDefaultLaunchSettingsFile>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <RootNamespace>DiffusionNexus.Studio.Electron</RootNamespace>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!--
+      ElectronNET.Core 0.5.2 DEFAULTS to Electron 30.4.0, which is end-of-life and ships an
+      unpatched Chromium. Electron supports only the newest three majors (43/44/45 since
+      45.0.0 shipped on 2026-10-21). 0.5.2's curated list stops at 42.4.1, but that list is only
+      the Visual Studio property-page dropdown: the build targets take any version and treat
+      every major from 42 up the same way (installer issue #57). Re-check when Electron 47 ships
+      (44 leaves the window) and when bumping ElectronNET.Core. Scripts/Build-Package.ps1 reads
+      this value for the release repackaging, so it is the only copy.
+    -->
+    <ElectronVersion>44.10.0</ElectronVersion>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!--
+      Publish self-contained: the app ships to machines that will NOT have the ASP.NET Core
+      runtime installed. Framework-dependent packaging looks fine on a dev box and fails on a
+      clean user machine, which is the worst possible place to discover it.
+    -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!--
+      The ElectronNET runtime execs the Electron binary by name, read from the ElectronExecutable
+      assembly metadata. Its default is RID-DEPENDENT and that is a trap:
+
+        RuntimeIdentifier starts with "win"  -> $(Title)              (matches electron-builder)
+        otherwise (INCLUDING when unset)     -> $(ElectronPackageId)  (does NOT match)
+
+      Building without a RID therefore takes the non-Windows branch on Windows, and the app
+      starts and silently exits with code 0 because it execs a name electron-builder never
+      produced. Pinned explicitly so it no longer depends on whether a RID happens to be set.
+      electron-builder names the exe after productName, which ElectronNET fills from Title.
+
+      ElectronPackageId becomes the NSIS appId. Changing it after the first release orphans every
+      installed copy's update path, so it is set once and must NEVER change. It also names the
+      scoped-CSS bundle (Components/App.razor links diffusion-nexus-studio.styles.css).
+    -->
+    <ElectronPackageId>diffusion-nexus-studio</ElectronPackageId>
+    <Title>DiffusionNexus Studio</Title>
+    <ElectronExecutable>$(Title)</ElectronExecutable>
+  </PropertyGroup>
+
+  <!--
+    Icons. electron-builder never sees the .NET ApplicationIcon and ElectronNET does not forward
+    any icon property to it, so without the win.icon / nsis.*Icon keys in Properties/
+    electron-builder*.json every shipped binary carried a stock icon: the Electron atom on the
+    product exe (and therefore every shortcut and the taskbar), the NSIS globe on the setup and
+    uninstall exes. The .ico is copied beside the .NET output so the builder configs can
+    reference it as bin/Assets/Branding/app.ico - electron-builder runs with the publish root as
+    cwd and its config may not use parent paths.
+
+    app.ico is the Into the Latent logo, copied from the installer; it is also what the
+    BrowserWindow is given (Services/AppBranding), so a Debug session hosted by the stock
+    electron.exe shows it too. sidebar.bmp (164x314) and header.bmp (150x57) are the NSIS wizard
+    artwork; NSIS wants 24-bit BMP.
+  -->
+  <PropertyGroup>
+    <ApplicationIcon>Assets\Branding\app.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="Assets\Branding\*.ico;Assets\Branding\*.bmp" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <!--
+      electron-builder AUTO-PUBLISHES whenever the config carries a publish provider; it does
+      not wait to be asked, and fails the build with "GitHub Personal Access Token is not set"
+      when none is available. CLI args cannot be injected to stop it: ElectronNET's targets
+      hard-reset ElectronPaParams before composing the command line.
+
+      So `dotnet publish` always uses the local config, which has no publish block. A release
+      is repackaged afterwards by Scripts/Build-Package.ps1 with Properties/electron-builder.json
+      and "publish never": the provider is then present (so app-update.yml and latest.yml are
+      generated) and nothing is uploaded. The release workflow uploads with gh.
+    -->
+    <ElectronBuilderJson>electron-builder.local.json</ElectronBuilderJson>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ElectronNET.Core" Version="0.5.2" />
+    <PackageReference Include="ElectronNET.Core.AspNet" Version="0.5.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DiffusionNexus.Studio.Core\DiffusionNexus.Studio.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Electron.Tests" />
+  </ItemGroup>
+
+  <!--
+    Third-party notices. Generated by Scripts/Generate-ThirdPartyNotices.ps1 and checked by CI.
+    Embedded so the in-app Licences page works offline, and copied beside the binaries so the file
+    is also on disk in the installed product.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\THIRD-PARTY-NOTICES.txt" LogicalName="THIRD-PARTY-NOTICES.txt" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

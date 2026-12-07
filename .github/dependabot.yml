@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # A package update can change a licence: the licence gate in build.yml runs on every Dependabot PR.
+  # FluentAssertions stays on 7.x (8.x has a commercial licence).
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: FluentAssertions
+        versions: ['>=8.0.0']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

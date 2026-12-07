@@ -1,0 +1,42 @@
+using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Updates;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests;
+
+/// <summary>
+/// The container the app runs, built the way Program.cs builds it. Every bUnit fixture registers
+/// its own fakes, so without this a missing registration leaves the suite green while the app
+/// throws on its first page.
+/// </summary>
+public class DependencyInjectionTests
+{
+    /// <summary>Every service a page injects. Add a type here when a page starts injecting it.</summary>
+    public static TheoryData<Type> PageServices => new()
+    {
+        typeof(IUpdateChannelService),
+        typeof(UpdaterLog),
+        typeof(AppUpdateChecker),
+    };
+
+    private static ServiceProvider BuildAppContainer()
+    {
+        var services = new ServiceCollection();
+        services.AddStudioCore();
+        services.AddStudioHostServices();
+        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+    }
+
+    [Theory]
+    [MemberData(nameof(PageServices))]
+    public void Host_services_the_pages_depend_on_resolve(Type service)
+    {
+        using var provider = BuildAppContainer();
+
+        provider.GetService(service).Should().NotBeNull();
+    }
+}

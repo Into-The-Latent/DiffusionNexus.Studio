@@ -1,0 +1,90 @@
+# DiffusionNexus Studio — Project Context
+
+The Electron.NET + Blazor rebuild of DiffusionNexus. It runs alongside the old Avalonia app
+(`Little-God1983/DiffusionNexus`) while features are rebuilt. Design documents:
+`docs/superpowers/specs/`, plans: `docs/superpowers/plans/`.
+
+## Build, test, layout
+
+```powershell
+dotnet build DiffusionNexus.Studio.slnx
+dotnet test  DiffusionNexus.Studio.slnx --no-build
+foreach ($t in Get-ChildItem Scripts/Tests -Filter *.Tests.ps1) { pwsh -NoProfile -File $t.FullName }   # script tests, exit code = failures
+pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check                                                     # licence gate
+dotnet run --project src/DiffusionNexus.Studio.Electron                                                 # opens the Electron window itself
+```
+
+| Project | Role |
+|---|---|
+| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, the update channel |
+| `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, pages |
+| `tests/DiffusionNexus.Studio.Core.Tests` | xUnit |
+| `tests/DiffusionNexus.Studio.Electron.Tests` | xUnit + bunit |
+
+- .NET SDK pinned in `global.json` (10.0.404). All projects `net10.0`, Nullable + ImplicitUsings.
+- Test packages: xUnit 2.9.3, Moq 4.20.72, bunit 2.8.6, FluentAssertions **7.2.2 (never 8.x: commercial licence)**.
+- After every change: build with 0 warnings, then run the tests.
+- `dotnet run` starts Electron and opens a window: move it to the BenQ monitor before looking at it.
+- Branches: `main` plus `feature/`, `bugfix/`, `hotfix/`, merged by PR. There is no `develop`.
+- CI: `.github/workflows/build.yml` (script tests, licence gate, build, test) on pushes and PRs.
+
+## Releasing: the release button
+
+Actions → **Release** → **Run workflow** (`.github/workflows/release.yml`). The form only appears once
+that file is on `main`. From a terminal: `gh workflow run release.yml --ref main -f kind=preview [-f version=0.4.0]`.
+
+| Kind | From | Result |
+|---|---|---|
+| `test` | any branch | A setup `.exe` as a workflow artifact (14 days). No tag. It never updates itself. |
+| `preview` | `main` | Tag + GitHub **pre-release**: installs on the Preview channel get it. |
+| `stable` | `main`, or a `hotfix/` branch started from the last Stable tag | Tag + full release, marked latest: everyone gets it. |
+
+- The rules live in `Scripts/Resolve-ReleasePlan.ps1` (tests: `Scripts/Tests/Resolve-ReleasePlan.Tests.ps1`).
+  - An empty version is the next patch.
+  - Versions are **plain X.Y.Z, never a suffix**: a suffix makes electron-updater match releases by
+    suffix and turns pre-releases on.
+  - A release must be higher than every tag, or than every Stable release for a hotfix.
+- **Promote a Preview to Stable:** untick "pre-release" on its GitHub release. Nothing is rebuilt.
+- **Hotfix while a Preview is out:**
+  1. Branch `hotfix/<name>` from the last Stable tag.
+  2. Run `stable` from that branch; the version is e.g. `0.4.1` while Preview `0.5.0` is out.
+  3. Merge the fix into `main` by PR.
+- **Packaging** is `Scripts/Build-Package.ps1`, following the installer's `New-Release.ps1`: publish
+  with the local builder config, then repackage with `Properties/electron-builder.json` and
+  "publish never" to get `app-update.yml` and `latest.yml`. The workflow uploads with gh.
+- **There is no version in the repository** (`0.0.0-dev` locally). The tag is the only record.
+
+## Updater
+
+Copied from the installer on 2026-12-07 (`DiffusionNexus.Installer.Electron/Services/AppUpdateChecker.cs`,
+`AppReleaseFeed.cs`, `IAppUpdaterShell.cs`, `UpdaterLog.cs`, and the update part of `Home.razor`).
+**A fix to one of these belongs in the other repo too.** Studio's differences:
+- the channel comes from `IUpdateChannelService` (`%LocalAppData%\DiffusionNexus.Studio\settings.json`,
+  env override `DIFFUSIONNEXUS_CATALOG_CHANNEL`), not from the catalog;
+- `autoInstallOnAppQuit` is turned off on every check: an update installs only on "Restart and install";
+- a channel switch forgets an update downloaded on the old channel (`UpdaterLog.ForgetDownload`),
+  also when its download finishes later;
+- no check is sent without `app-update.yml` (dotnet run, a test build): the page says "not installed"
+  instead of showing electron-updater's ENOENT failure. The installer sends the check anyway; do not
+  "restore" that when syncing.
+
+Rules: no update deadlock (a check never blocks startup or the page), no downgrade.
+
+## Licences
+
+Goal: only open-source software that is free for commercial use. `docs/third-party-licenses.md` has
+the details.
+- `PACKAGE-INVENTORY.md` lists every package (NuGet of all projects, npm in app.asar, and the
+  hand-written entries for Electron, the runtime, the setup program and the build tools).
+- `Scripts/Generate-ThirdPartyNotices.ps1 -Check` fails on any licence outside
+  `Scripts/license-data/allowed-licenses.json`.
+- A licence URL may be mapped in `license-urls.json` when it serves an allowed licence.
+- **Any exception (`exceptions.json`) is the owner's decision: stop and ask.**
+
+## Rules that must not be broken
+
+- `ElectronPackageId` (`diffusion-nexus-studio`) is the NSIS appId. It never changes after the first
+  release, or every installed copy loses its update path.
+- Versions are plain X.Y.Z; Preview is the GitHub pre-release flag.
+- The repo must stay public: installed apps read its releases without signing in.
+- `gh` account for this repo: `Into-The-Latent`. This repo's git credential helper is `gh auth git-credential`.

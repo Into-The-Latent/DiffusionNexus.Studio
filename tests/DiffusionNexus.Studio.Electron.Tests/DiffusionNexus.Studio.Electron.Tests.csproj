@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- FluentAssertions stays on 7.x: 8.x is under a commercial licence (Scripts/license-data). -->
+    <PackageReference Include="bunit" Version="2.8.6" />
+    <PackageReference Include="FluentAssertions" Version="7.2.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="Moq" Version="4.20.72" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/DiffusionNexus.Studio.Core/DiffusionNexus.Studio.Core.csproj" />
+    <!-- bUnit renders the real pages, so the host project is a test dependency. -->
+    <ProjectReference Include="../../src/DiffusionNexus.Studio.Electron/DiffusionNexus.Studio.Electron.csproj" />
+  </ItemGroup>
+</Project>

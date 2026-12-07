@@ -1,0 +1,73 @@
+{
+  "_comment": "Entries neither the NuGet restore graphs nor the packaged node_modules folder express. 'ships' entries are appended to THIRD-PARTY-NOTICES.txt by Scripts/Generate-ThirdPartyNotices.ps1; every entry appears in PACKAGE-INVENTORY.md and is checked against the allow-list. 'license' is an SPDX expression, or text that only an exceptions.json entry can accept.",
+  "excludePrefixes": [
+    "DiffusionNexus."
+  ],
+  "npmExcludePrefixes": [
+    "electron-host-hook"
+  ],
+  "bundledNotices": [],
+  "supplements": [
+    {
+      "title": "Electron",
+      "version": "44.10.0",
+      "license": "MIT",
+      "ships": true,
+      "source": "bundled",
+      "textFile": "MIT-Electron.txt",
+      "note": "The application runs inside the Electron framework (see ElectronVersion in the .csproj)."
+    },
+    {
+      "title": "Chromium and Node.js components in Electron",
+      "version": "*",
+      "license": "various (see LICENSES.chromium.html)",
+      "ships": true,
+      "source": "bundled",
+      "textFile": "Chromium-Node-Electron.txt",
+      "note": "Shipped inside the Electron runtime."
+    },
+    {
+      "title": ".NET 10 runtime, ASP.NET Core shared framework and base class libraries",
+      "version": "10",
+      "license": "MIT",
+      "ships": true,
+      "source": "bundled",
+      "textFile": "MIT-dotnet-runtime.txt",
+      "note": "Embedded into the application by self-contained publishing. They are part of the shipped artifact but never appear as package entries in the restore graph."
+    },
+    {
+      "title": "NSIS",
+      "version": "3.0.4.1",
+      "license": "Zlib",
+      "ships": true,
+      "source": "setup.exe",
+      "textFile": "Zlib.txt",
+      "note": "The setup program is built with NSIS by electron-builder. electron-builder sets the zlib compressor (SetCompressor zlib), so only NSIS's zlib/libpng-licensed code is in the setup; its bzip2 and LZMA modules are not used."
+    },
+    {
+      "title": "7-Zip nsis7z plugin",
+      "version": "*",
+      "license": "LGPL-2.1-only",
+      "ships": true,
+      "source": "setup.exe",
+      "textFile": "LGPL-2.1.txt",
+      "note": "The setup program unpacks the application with nsis7z.dll, an unmodified plugin from electron-builder's NSIS resources, built on 7-Zip (www.7-zip.org). It is a separate file inside the setup, used only while installing."
+    },
+    {
+      "title": ".NET SDK",
+      "version": "10.0.404",
+      "license": "MIT",
+      "ships": false,
+      "source": "build",
+      "note": "Builds the application. Not shipped."
+    },
+    {
+      "title": "electron-builder",
+      "version": "26.0",
+      "license": "MIT",
+      "ships": false,
+      "source": "build",
+      "note": "Packages the application and builds the setup program. Not shipped; installed by ElectronNET.Core at build time."
+    }
+  ]
+}

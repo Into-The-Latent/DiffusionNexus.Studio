@@ -1,0 +1,79 @@
+# Third-party licences
+
+How DiffusionNexus Studio keeps track of the software it uses, and the rule it follows: **only
+open-source software that is free for commercial use.** Adapted from the installer's
+`docs/third-party-licenses.md`, plus a licence gate the installer does not have.
+
+## The files
+
+| File | What it is |
+|---|---|
+| `PACKAGE-INVENTORY.md` | **Every** package Studio uses, with licence, where it comes from, which project uses it, whether it ships, and whether it is allowed or an exception. Generated. |
+| `THIRD-PARTY-NOTICES.txt` | The attribution for what ships: notices and licence texts. Generated, embedded in the app (Licences page) and copied next to the binaries. |
+| `Scripts/Generate-ThirdPartyNotices.ps1` | Writes both files and runs the licence gate. |
+| `Scripts/LicensePolicy.ps1` | The gate's rules (SPDX expressions, licence URLs, exceptions), tested by `Scripts/Tests/LicensePolicy.Tests.ps1`. |
+| `Scripts/license-data/allowed-licenses.json` | The allow-list. |
+| `Scripts/license-data/license-urls.json` | Licence URLs mapped to SPDX ids, for packages that declare only a URL. |
+| `Scripts/license-data/exceptions.json` | Packages accepted although their licence is not on the allow-list. **The owner's decisions.** |
+| `Scripts/license-data/supplements.json` | What no package graph expresses: Electron, the .NET runtime, the setup program's NSIS and 7-Zip parts, the build tools. |
+| `Scripts/license-data/npm-inventory.json` | The npm packages packed into `app.asar`, from the last `-RefreshNpm`. |
+| `Scripts/license-data/texts/` | Standard licence texts. |
+
+## What is covered
+
+- **NuGet:** the restore graph of every project under `src/` and `tests/`, transitive packages, test
+  packages and build-only packages included. Using a package at all, not only shipping it, needs a
+  licence that allows commercial use: FluentAssertions 8.x is the example the gate catches.
+- **npm:** the packages packed into `app.asar`.
+- **By hand (`supplements.json`):** Electron and its Chromium/Node.js components, the .NET runtime,
+  NSIS and 7-Zip's `nsis7z.dll` inside the setup program, and the build tools (.NET SDK,
+  electron-builder).
+- **Not scanned:** electron-builder's own npm tree and GitHub Actions. They run on the build
+  machine to make the app, and they are neither shipped nor used by the app. Their top level is
+  recorded by hand above.
+
+## The gate
+
+A package passes when its licence expression is allowed: `OR` needs one allowed side, `AND` needs
+both, and `X WITH exception` is decided by `X`. Allowed ids:
+
+`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `0BSD`, `Unlicense`, `CC0-1.0`,
+`BlueOak-1.0.0`, `Python-2.0`
+
+These are free for commercial use and have no copyleft. Changing the list is the owner's decision.
+
+When the gate fails on a package:
+
+1. **The package declares only a licence URL.** Open the URL. If it serves a licence on the
+   allow-list, add the mapping to `license-urls.json`. That is a recognition, not an exception, and a
+   builder may do it.
+2. **Anything else** (copyleft such as LGPL, MPL, GPL or AGPL, a commercial or custom licence, a
+   licence file): **stop and ask the owner.** If the owner accepts it, add an entry to
+   `exceptions.json` with the package, the licence, a one-line reason, `"decidedBy": "owner"` and the
+   date, and list it in the PR description. A builder never adds an exception on its own.
+
+Accepted so far (2026-12-07):
+- the Chromium and Node.js components inside Electron;
+- 7-Zip's `nsis7z.dll` inside the setup program (LGPL-2.1, an unmodified separate plugin, licence text
+  shipped).
+
+## Regenerating
+
+```powershell
+dotnet restore DiffusionNexus.Studio.slnx
+dotnet publish src/DiffusionNexus.Studio.Electron -c Release     # only when npm packages may have changed
+pwsh Scripts/Generate-ThirdPartyNotices.ps1 -RefreshNpm             # without -RefreshNpm: the committed npm inventory
+```
+
+Commit `THIRD-PARTY-NOTICES.txt`, `PACKAGE-INVENTORY.md` and `Scripts/license-data/npm-inventory.json`.
+
+CI (`build.yml`) runs `pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check` on every push. It fails on
+a disallowed licence, or when a committed file is out of date.
+
+ElectronNET installs its npm packages fresh on every build, by version range, so the packed versions
+can move without any change in this repo. That is why the npm part is checked differently:
+- `-Check` alone compares against the committed npm inventory;
+- `-Check -RefreshNpm` only warns about version drift, though a disallowed licence still fails;
+- the release build (`Scripts/Build-Package.ps1`) regenerates the notices from its own fresh scan, so
+  the shipped notices match the shipped npm tree, and uploads the refreshed files as an artifact to
+  commit.

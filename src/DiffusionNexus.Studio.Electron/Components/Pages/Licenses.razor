@@ -1,0 +1,18 @@
+@page "/licenses"
+@using DiffusionNexus.Studio.Electron.Services
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+<div class="shell">
+    <header>
+        <h1>Third-party licences</h1>
+        <p class="host">
+            DiffusionNexus Studio is built from open-source components. Their copyright notices and
+            licence texts are reproduced below. The notices for Electron's own components (Chromium,
+            Node.js) are installed next to the application as <code>LICENSE.electron.txt</code> and
+            <code>LICENSES.chromium.html</code>.
+        </p>
+    </header>
+
+    <pre class="notices">@ThirdPartyNotices.Load()</pre>
+</div>

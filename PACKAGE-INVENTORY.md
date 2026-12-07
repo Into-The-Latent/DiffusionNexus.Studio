@@ -1,0 +1,126 @@
+# Package inventory
+
+Every package DiffusionNexus Studio uses, with its licence. GENERATED FILE - DO NOT EDIT BY HAND.
+Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/third-party-licenses.md`.
+
+- **Source**: `nuget` (restore graph of a project), `npm` (bundled into app.asar), `bundled` (part of the
+  installed app), `setup.exe` (inside the setup program), `build` (used to build, not shipped).
+- **Ships**: in what users install. For NuGet: in the restore closure of the shipped project, a superset.
+- **Status**: `allowed` (on the allow-list) or `exception` (accepted by the owner, with the reason).
+
+| Package | Version | Licence | Source | Used by | Ships | Status |
+|---|---|---|---|---|---|---|
+| AngleSharp | 1.5.2 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| AngleSharp.Css | 1.0.0-beta.224 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| AngleSharp.Diffing | 1.1.1 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| bunit | 2.8.6 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Castle.Core | 5.1.1 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| ElectronNET.Core | 0.5.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| ElectronNET.Core.API | 0.5.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| ElectronNET.Core.AspNet | 0.5.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| FluentAssertions | 7.2.2 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Authorization | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.Analyzers | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.Authorization | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.Forms | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.Web | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.WebAssembly | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.WebAssembly.Authentication | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Metadata | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.CodeCoverage | 18.0.1 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Caching.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Caching.Memory | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.Binder | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.FileExtensions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.Json | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.DependencyInjection | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Diagnostics | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Diagnostics.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.FileProviders.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.FileProviders.Physical | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.FileSystemGlobbing | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Localization.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Logging | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Logging.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Options | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Primitives | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Validation | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.JSInterop | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.JSInterop.WebAssembly | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.NET.Test.Sdk | 18.0.1 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.TestPlatform.ObjectModel | 18.0.1 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.TestPlatform.TestHost | 18.0.1 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Win32.SystemEvents | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests | no | allowed |
+| Microsoft.Win32.SystemEvents | 8.0.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Moq | 4.20.72 | BSD-3-Clause | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Newtonsoft.Json | 13.0.3 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| SocketIO.Core | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SocketIO.Serializer.Core | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SocketIO.Serializer.SystemTextJson | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SocketIOClient | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| System.Configuration.ConfigurationManager | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Diagnostics.EventLog | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Drawing.Common | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests | no | allowed |
+| System.Drawing.Common | 8.0.22 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| System.Security.Cryptography.ProtectedData | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Security.Permissions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Windows.Extensions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.abstractions | 2.0.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.analyzers | 1.18.0 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.assert | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.core | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.extensibility.core | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.extensibility.execution | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.runner.visualstudio | 3.1.5 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| @socket.io/component-emitter | 3.1.2 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| @types/cors | 2.8.19 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| @types/node | 22.20.7 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| @types/ws | 8.18.2 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| accepts | 1.3.8 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| argparse | 2.0.1 | Python-2.0 | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| builder-util-runtime | 9.7.0 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| cookie | 0.7.2 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| cors | 2.8.6 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| dasherize | 2.0.0 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| debug | 4.4.3 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| electron-updater | 6.8.11 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| engine.io | 6.6.13 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| engine.io-parser | 5.2.3 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| fs-extra | 10.1.0 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| graceful-fs | 4.2.12 | BlueOak-1.0.0 | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| image-size | 1.2.1 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| inherits | 2.0.4 | ISC | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| js-yaml | 4.3.3 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| jsonfile | 6.2.1 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| lazy-val | 1.0.5 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| lodash.escaperegexp | 4.1.2 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| lodash.isequal | 4.5.0 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| mime-db | 1.52.0 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| mime-types | 2.1.35 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| ms | 2.1.3 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| negotiator | 0.6.3 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| object-assign | 4.1.1 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| queue | 6.0.2 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| sax | 1.6.1 | BlueOak-1.0.0 | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| semver | 7.7.4 | ISC | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| socket.io | 4.8.4 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| socket.io-adapter | 2.5.9 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| socket.io-parser | 4.2.7 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| tiny-typed-emitter | 2.1.0 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| undici-types | 6.21.0 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| universalify | 2.0.1 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| vary | 1.1.2 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| ws | 8.23.1 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
+| .NET 10 runtime, ASP.NET Core shared framework and base class libraries | 10 | MIT | bundled | the installed app | yes | allowed |
+| Chromium and Node.js components in Electron | * | various (see LICENSES.chromium.html) | bundled | the installed app | yes | exception: Shipped inside the Electron runtime; electron-builder installs their complete notices beside the exe. |
+| Electron | 44.10.0 | MIT | bundled | the installed app | yes | allowed |
+| 7-Zip nsis7z plugin | * | LGPL-2.1-only | setup.exe | the setup program | yes | exception: Unpacks the app inside the setup.exe; an unmodified separate plugin of electron-builder's NSIS resources, licence text shipped. |
+| NSIS | 3.0.4.1 | Zlib | setup.exe | the setup program | yes | allowed |
+| .NET SDK | 10.0.404 | MIT | build | the build | no | allowed |
+| electron-builder | 26.0 | MIT | build | the build | no | allowed |

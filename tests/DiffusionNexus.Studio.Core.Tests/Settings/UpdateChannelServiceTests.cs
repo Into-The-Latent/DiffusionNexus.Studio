@@ -1,0 +1,181 @@
+using DiffusionNexus.Studio.Core.Settings;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Core.Tests.Settings;
+
+public class UpdateChannelServiceTests
+{
+    private readonly FakeStore _store = new();
+    private string? _environment;
+
+    private UpdateChannelService Create() => new(_store, () => _environment);
+
+    [Fact]
+    public async Task Resolve_returns_the_saved_channel()
+    {
+        _store.Saved = new StudioSettings(UpdateChannel.Preview);
+        var service = Create();
+
+        (await service.ResolveAsync()).Should().Be(UpdateChannel.Preview);
+        service.Channel.Should().Be(UpdateChannel.Preview);
+        service.Source.Should().Be(ChannelSource.Settings);
+    }
+
+    [Fact]
+    public async Task Environment_value_overrides_the_saved_channel()
+    {
+        _environment = "Preview";
+        var service = Create();
+
+        (await service.ResolveAsync()).Should().Be(UpdateChannel.Preview);
+        service.Source.Should().Be(ChannelSource.Environment);
+    }
+
+    [Theory]
+    [InlineData(" preview ")]
+    [InlineData("PREVIEW")]
+    public async Task Environment_value_is_trimmed_and_case_insensitive(string value)
+    {
+        _environment = value;
+        var service = Create();
+
+        (await service.ResolveAsync()).Should().Be(UpdateChannel.Preview);
+        service.Source.Should().Be(ChannelSource.Environment);
+        service.IgnoredEnvironmentValue.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Unknown_environment_value_is_ignored_and_reported()
+    {
+        _store.Saved = new StudioSettings(UpdateChannel.Preview);
+        _environment = "beta";
+        var service = Create();
+
+        (await service.ResolveAsync()).Should().Be(UpdateChannel.Preview);
+        service.Source.Should().Be(ChannelSource.Settings);
+        service.IgnoredEnvironmentValue.Should().Be("beta");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Empty_environment_value_counts_as_unset(string value)
+    {
+        _environment = value;
+        var service = Create();
+
+        (await service.ResolveAsync()).Should().Be(UpdateChannel.Stable);
+        service.Source.Should().Be(ChannelSource.Settings);
+        service.IgnoredEnvironmentValue.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_reset_settings_file_is_reported()
+    {
+        _store.Reset = true;
+        var service = Create();
+
+        await service.ResolveAsync();
+
+        service.SettingsWereReset.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Switch_saves_then_changes_the_channel_and_raises_changed()
+    {
+        _store.Reset = true;
+        var service = Create();
+        await service.ResolveAsync();
+        var changed = 0;
+        service.Changed += () => changed++;
+
+        await service.SwitchAsync(UpdateChannel.Preview);
+
+        _store.Saved.Should().Be(new StudioSettings(UpdateChannel.Preview));
+        service.Channel.Should().Be(UpdateChannel.Preview);
+        service.SettingsWereReset.Should().BeFalse();
+        changed.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Switch_before_any_resolve_still_takes_effect()
+    {
+        var service = Create();
+
+        await service.SwitchAsync(UpdateChannel.Preview);
+
+        (await service.ResolveAsync()).Should().Be(UpdateChannel.Preview);
+    }
+
+    [Fact]
+    public async Task Switch_that_fails_to_save_keeps_the_old_channel()
+    {
+        var service = Create();
+        await service.ResolveAsync();
+        var changed = 0;
+        service.Changed += () => changed++;
+        _store.SaveFailure = new IOException("disk full");
+
+        var act = () => service.SwitchAsync(UpdateChannel.Preview);
+
+        await act.Should().ThrowAsync<IOException>();
+        service.Channel.Should().Be(UpdateChannel.Stable);
+        changed.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Switch_under_environment_override_throws()
+    {
+        _environment = "Preview";
+        var service = Create();
+        await service.ResolveAsync();
+
+        var act = () => service.SwitchAsync(UpdateChannel.Stable);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        _store.Saves.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Resolve_loads_the_store_once()
+    {
+        var service = Create();
+
+        await service.ResolveAsync();
+        await service.ResolveAsync();
+
+        _store.Loads.Should().Be(1);
+    }
+
+    [Fact]
+    public void Before_the_first_resolve_the_channel_is_stable()
+    {
+        _store.Saved = new StudioSettings(UpdateChannel.Preview);
+
+        Create().Channel.Should().Be(UpdateChannel.Stable);
+    }
+
+    private sealed class FakeStore : IStudioSettingsStore
+    {
+        public StudioSettings Saved { get; set; } = new(UpdateChannel.Stable);
+        public bool Reset { get; set; }
+        public Exception? SaveFailure { get; set; }
+        public int Loads { get; private set; }
+        public int Saves { get; private set; }
+
+        public Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
+        {
+            Loads++;
+            return Task.FromResult(new SettingsLoad(Saved, Reset));
+        }
+
+        public Task SaveAsync(StudioSettings settings, CancellationToken ct = default)
+        {
+            Saves++;
+            if (SaveFailure is not null) throw SaveFailure;
+            Saved = settings;
+            return Task.CompletedTask;
+        }
+    }
+}
