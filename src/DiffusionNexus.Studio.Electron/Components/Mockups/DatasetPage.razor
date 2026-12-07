@@ -61,7 +61,8 @@ else
                 <TrainStep Dataset="_dataset" Version="_version" Notes="_notes" />
                 break;
             default:
-                <ImagesStep Dataset="_dataset" Version="_version" Notes="_notes" />
+                @* Keyed by version: another version is another list, with its own fresh selection. *@
+                <ImagesStep @key="_version" Dataset="_dataset" Version="_version" Notes="_notes" />
                 break;
         }
 

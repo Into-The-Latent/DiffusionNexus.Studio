@@ -7,6 +7,7 @@ using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Sections;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -60,8 +61,8 @@ public class DatasetPageTests : BunitContext
         Check(cut, "blurry").Should().Be("2");
         Check(cut, "duplicates").Should().Be("1");
         Check(cut, "small").Should().Be("0");
-        cut.FindAll(".grid .thumb").Should().HaveCount(48);
-        cut.Find(".grid .add").TextContent.Should().Contain("Add images");
+        cut.FindAll(".sgrid-tile .thumb").Should().HaveCount(48);
+        cut.Find(".sgrid-leading .add").TextContent.Should().Contain("Add images");
     }
 
     [Fact]
@@ -187,7 +188,7 @@ public class DatasetPageTests : BunitContext
                 cut.Find(".train .tag").TextContent.Should().Be("planned");
                 break;
             default:
-                cut.FindAll(".grid .thumb").Should().HaveCount(48);
+                cut.FindAll(".sgrid-tile .thumb").Should().HaveCount(48);
                 break;
         }
     }
@@ -227,22 +228,20 @@ public class DatasetPageTests : BunitContext
     }
 
     [Fact]
-    public void Edit_in_Image_Editor_needs_a_selection_and_links_with_the_image()
+    public void Send_to_image_editor_with_one_image_navigates()
     {
         var cut = RenderPage();
-        cut.FindAll("a.btn.primary").Should().BeEmpty();
-        cut.Find(".btn.primary.disabled").TextContent.Should().Be("Edit in Image Editor");
 
-        cut.FindAll(".grid .thumb")[0].Click();
+        Tile(cut, 0).Click();
+        PickSendTo(cut, "Image Editor");
 
-        cut.FindAll(".grid .thumb")[0].ClassList.Should().Contain("sel");
-        cut.Find("a.btn.primary").GetAttribute("href").Should().Be("image-editor?from=Anime%20Girl%2Fimg_001.png");
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("image-editor?from=Anime%20Girl%2Fimg_001.png");
     }
 
     [Fact]
     public void Thumbnails_carry_their_marks()
     {
-        var thumbs = RenderPage().FindAll(".grid .thumb");
+        var thumbs = RenderPage().FindAll(".sgrid-tile .thumb");
 
         thumbs[1].ClassList.Should().Contain("warn");
         thumbs[4].ClassList.Should().Contain("dup");
@@ -396,12 +395,104 @@ public class DatasetPageTests : BunitContext
 
     // Review round 2 of #10: an image sent on from an NSFW version is NSFW (the hand-off says so).
     [Fact]
-    public void Edit_in_Image_Editor_marks_an_image_from_an_nsfw_version()
+    public void Send_to_image_editor_from_an_nsfw_version_marks_it()
     {
         var cut = RenderPage(id: "studio-portraits");
 
-        cut.FindAll(".grid .thumb")[0].Click();
+        Tile(cut, 0).Click();
+        PickSendTo(cut, "Image Editor");
 
-        cut.Find("a.btn.primary").GetAttribute("href").Should().Be("image-editor?from=Studio%20Portraits%2Fimg_001.png&nsfw=1");
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("image-editor?from=Studio%20Portraits%2Fimg_001.png&nsfw=1");
+    }
+
+    // Slice 4: the Images step on the shared grid, bar and rating.
+    private static AngleSharp.Dom.IElement Tile(IRenderedComponent<IComponent> cut, int index) =>
+        cut.FindAll(".sgrid-tile")[index];
+
+    private static void PickSendTo(IRenderedComponent<IComponent> cut, string label)
+    {
+        cut.FindAll("button.dest-btn").Single(b => b.TextContent.StartsWith("Send To")).Click();
+        cut.FindAll(".dest-item").Single(i => i.TextContent.Trim() == label).Click();
+    }
+
+    private static string Summary(IRenderedComponent<IComponent> cut, string row) =>
+        cut.Find($"[data-sel='{row}']").TextContent.Trim();
+
+    [Fact]
+    public void Rating_the_selection_marks_the_tiles()
+    {
+        var cut = RenderPage();
+
+        Tile(cut, 6).Click();
+        Tile(cut, 8).Click(new MouseEventArgs { ShiftKey = true });
+        cut.Find("button.rate-trash").Click();
+
+        for (var i = 6; i <= 8; i++) Tile(cut, i).QuerySelector(".rating-badge.trash").Should().NotBeNull();
+        cut.FindAll(".sgrid-tile .rating-badge.trash").Should().HaveCount(4);
+        Summary(cut, "trash").Should().Be("3");
+    }
+
+    [Fact]
+    public void Image_editor_is_disabled_for_two_images()
+    {
+        var cut = RenderPage();
+        Tile(cut, 0).Click();
+        Tile(cut, 1).Click(new MouseEventArgs { CtrlKey = true });
+
+        cut.FindAll("button.dest-btn").Single(b => b.TextContent.StartsWith("Send To")).Click();
+
+        cut.FindAll(".dest-item").Single(i => i.TextContent.Trim() == "Image Editor").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void Side_panel_summarises_the_selection()
+    {
+        var cut = RenderPage();
+        Summary(cut, "summary").Should().Be("Nothing selected");
+
+        Tile(cut, 0).Click();
+        Summary(cut, "summary").Should().Be("img_001.png");
+
+        Tile(cut, 2).Click(new MouseEventArgs { ShiftKey = true });
+        Summary(cut, "summary").Should().Be("3 images");
+        Summary(cut, "ready").Should().Be("2");
+        Summary(cut, "trash").Should().Be("0");
+    }
+
+    [Fact]
+    public void Switching_version_empties_the_selection()
+    {
+        var cut = RenderPage();
+        Tile(cut, 0).Click();
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+
+        cut.Find("button.ver").Click();
+        cut.FindAll(".menu .mi.version")[1].Click();
+
+        cut.Find(".sbar-count").TextContent.Should().Be("Nothing selected");
+    }
+
+    [Fact]
+    public void New_version_copies_the_ratings()
+    {
+        var cut = RenderPage();
+
+        cut.Find("button.ver").Click();
+        cut.Find(".menu .mi.act.new").Click();
+
+        cut.FindAll(".sgrid-tile .rating-badge.ready").Should().HaveCount(3);
+        cut.FindAll(".sgrid-tile .rating-badge.trash").Should().HaveCount(1);
+    }
+
+    [Fact]
+    public void Bar_tools_show_the_mock_note()
+    {
+        var cut = RenderPage();
+        Tile(cut, 0).Click();
+        Tile(cut, 1).Click(new MouseEventArgs { CtrlKey = true });
+
+        PickSendTo(cut, "Batch Upscale");
+
+        cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would send 2 images to Batch Upscale"));
     }
 }
