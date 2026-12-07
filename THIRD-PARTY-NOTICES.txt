@@ -24,9 +24,9 @@ Inputs:           <project>/obj/project.assets.json          (restore graph)
 1. .NET COMPONENT INVENTORY
 --------------------------------------------------------------------------------
 
-  MIT            ElectronNET.Core 0.5.2
-  MIT            ElectronNET.Core.API 0.5.2
-  MIT            ElectronNET.Core.AspNet 0.5.2
+  MIT            ElectronNET.Core 0.7.0
+  MIT            ElectronNET.Core.API 0.7.0
+  MIT            ElectronNET.Core.AspNet 0.7.0
   MIT            Microsoft.Win32.SystemEvents 8.0.0
   MIT            SocketIO.Core 3.1.2
   MIT            SocketIO.Serializer.Core 3.1.2
@@ -41,11 +41,11 @@ Inputs:           <project>/obj/project.assets.json          (restore graph)
 ### MIT
 
 Applies to the following components:
-  - ElectronNET.Core 0.5.2
+  - ElectronNET.Core 0.7.0
       Copyright (c) Gregor Biswanger, Florian Rappl, softworkz
-  - ElectronNET.Core.API 0.5.2
+  - ElectronNET.Core.API 0.7.0
       Copyright (c) Gregor Biswanger, Florian Rappl, softworkz
-  - ElectronNET.Core.AspNet 0.5.2
+  - ElectronNET.Core.AspNet 0.7.0
       Copyright (c) Gregor Biswanger, Florian Rappl, softworkz
   - Microsoft.Win32.SystemEvents 8.0.0
       © Microsoft Corporation. All rights reserved.

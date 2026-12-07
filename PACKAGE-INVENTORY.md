@@ -15,9 +15,9 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | AngleSharp.Diffing | 1.1.1 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | bunit | 2.8.6 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Castle.Core | 5.1.1 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| ElectronNET.Core | 0.5.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| ElectronNET.Core.API | 0.5.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| ElectronNET.Core.AspNet | 0.5.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| ElectronNET.Core | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| ElectronNET.Core.API | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| ElectronNET.Core.AspNet | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | FluentAssertions | 7.2.2 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.AspNetCore.Authorization | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.AspNetCore.Components | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
