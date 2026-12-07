@@ -21,6 +21,8 @@ public class DependencyInjectionTests
         typeof(IUpdateChannelService),
         typeof(UpdaterLog),
         typeof(AppUpdateChecker),
+        typeof(IShellSettings),
+        typeof(SearchIndex),
     };
 
     private static ServiceProvider BuildAppContainer()
