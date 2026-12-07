@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Updates;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -18,6 +19,8 @@ public class DependencyInjectionTests
     public static TheoryData<Type> PageServices => new()
     {
         typeof(IUpdateChannelService),
+        typeof(UpdaterLog),
+        typeof(AppUpdateChecker),
     };
 
     private static ServiceProvider BuildAppContainer()

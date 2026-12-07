@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Updates;
 using ElectronNET.API;
 using ElectronNET.API.Entities;
 
@@ -60,6 +61,22 @@ builder.UseElectron(args, async (IServiceProvider services) =>
 
     var window = await Electron.WindowManager.CreateWindowAsync(options);
     window.OnReadyToShow += () => window.Show();
+
+    // Wired once, here, rather than from a component -- see UpdaterLog for why.
+    var log = services.GetRequiredService<UpdaterLog>();
+
+    Electron.AutoUpdater.OnCheckingForUpdate += log.MarkChecking;
+    Electron.AutoUpdater.OnUpdateNotAvailable += _ => log.MarkUpToDate();
+    Electron.AutoUpdater.OnUpdateAvailable += info => log.MarkAvailable(info.Version);
+    Electron.AutoUpdater.OnDownloadProgress += p => log.MarkProgress(p.Percent);
+    Electron.AutoUpdater.OnError += error => log.MarkFailed(error);
+    Electron.AutoUpdater.OnUpdateDownloaded += info => log.MarkUpdateReady(info.Version);
+
+    // Check once at startup, fire-and-forget so a slow or unreachable GitHub cannot delay the
+    // window. Through AppUpdateChecker, never the updater directly: it puts the check on the
+    // Stable or Preview channel, turns install-on-close off, and never throws.
+    var appUpdates = services.GetRequiredService<AppUpdateChecker>();
+    _ = Task.Run(appUpdates.CheckAsync);
 });
 
 var app = builder.Build();

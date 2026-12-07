@@ -1,3 +1,5 @@
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Updates;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DiffusionNexus.Studio.Electron.Services;
@@ -12,6 +14,19 @@ public static class HostServiceCollectionExtensions
     public static IServiceCollection AddStudioHostServices(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        services.AddSingleton<UpdaterLog>();
+        services.AddSingleton<IAppUpdaterShell, ElectronAppUpdaterShell>();
+        services.AddSingleton<IAppReleaseFeed, GitHubAppReleaseFeed>();
+
+        // A factory: the checker's optional pin path and answer limit are for tests, and the
+        // container must not try to resolve a string or a TimeSpan for them.
+        services.AddSingleton(sp => new AppUpdateChecker(
+            sp.GetRequiredService<IUpdateChannelService>(),
+            sp.GetRequiredService<IAppUpdaterShell>(),
+            sp.GetRequiredService<UpdaterLog>(),
+            sp.GetRequiredService<IAppReleaseFeed>()));
+
         return services;
     }
 }
