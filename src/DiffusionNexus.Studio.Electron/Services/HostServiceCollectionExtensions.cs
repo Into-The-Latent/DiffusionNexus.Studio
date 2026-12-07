@@ -35,6 +35,7 @@ public static class HostServiceCollectionExtensions
 
         // Open image viewers, found by id from an undocked viewer window.
         services.AddSingleton<ViewerSessions>();
+        services.AddScoped<DockedViewerHost>();
         services.AddSingleton<IClipboard>(_ => ElectronDetection.IsActive ? new ElectronClipboard() : new NullClipboard());
 
         return services;

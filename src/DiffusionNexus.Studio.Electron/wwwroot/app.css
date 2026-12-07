@@ -1085,6 +1085,24 @@ html, body {
 .viewer-bar .rate-ready { border-color: #2f7a48; color: #9fe3b0; }
 .viewer-bar .rate-trash { border-color: #7a2f2f; color: #ffb0b0; }
 
+/* The docked viewer covers the page and the sidebar; only the header's app-wide controls (the SFW
+   pill, the Windows buttons) stay usable while it is open. */
+.viewer-overlay {
+    position: fixed;
+    top: 38px;
+    left: 0;
+    right: 0;
+    bottom: 22px;
+    z-index: 35;
+}
+
+.app.viewer-open .bar .center,
+.app.viewer-open .bar .search-box,
+.app.viewer-open .bar .burger {
+    pointer-events: none;
+    opacity: .35;
+}
+
 /* ---------- Search palette (Ctrl K) ---------- */
 
 .palette-backdrop {

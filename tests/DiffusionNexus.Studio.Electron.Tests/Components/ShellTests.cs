@@ -2,6 +2,8 @@ using Bunit;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Electron.Updates;
 using DiffusionNexus.Studio.Core.Content;
@@ -25,6 +27,8 @@ public class ShellTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IShellSettings>(_shell);
         Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddScoped<DockedViewerHost>();
+        Services.AddSingleton<IClipboard>(new NullClipboard());
         Services.AddSingleton(_log);
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
     }
@@ -258,6 +262,70 @@ public class ShellTests : BunitContext
         var search = buttons.FindIndex(b => b.ClassList.Contains("search-box"));
         pill.Should().BeGreaterThan(-1);
         pill.Should().BeLessThan(search);
+    }
+
+    // Slice 5: the docked viewer covers page and sidebar; only the app-wide header controls stay usable.
+    private static ViewerSession ViewerOn(int count = 3)
+    {
+        var items = Enumerable.Range(1, count).Select(i => (IViewerItem)new Tests.Services.Viewer.ViewerSessionTests.Item($"img_{i}")).ToList();
+        return new ViewerSession(items, items[0], Destinations.SendTo);
+    }
+
+    [Fact]
+    public async Task Docked_viewer_covers_the_page_and_closes()
+    {
+        var cut = RenderLayout();
+        var host = Services.GetRequiredService<DockedViewerHost>();
+        var session = ViewerOn();
+
+        await cut.InvokeAsync(() => host.Open(session));
+
+        cut.WaitForAssertion(() => cut.Find(".viewer-overlay").GetAttribute("role").Should().Be("dialog"));
+        cut.Find(".app").ClassList.Should().Contain("viewer-open");
+        session.Placement.Should().Be(ViewerPlacement.Docked);
+
+        cut.Find(".viewer-close").Click();
+
+        cut.WaitForAssertion(() => cut.FindAll(".viewer-overlay").Should().BeEmpty());
+        session.IsClosed.Should().BeTrue();
+        host.Session.Should().BeNull();
+        cut.Find(".app").ClassList.Should().NotContain("viewer-open");
+    }
+
+    [Fact]
+    public async Task Ctrl_K_does_nothing_while_the_viewer_is_open()
+    {
+        var cut = RenderLayout();
+        await cut.InvokeAsync(() => Services.GetRequiredService<DockedViewerHost>().Open(ViewerOn()));
+
+        await cut.InvokeAsync(() => cut.Instance.OpenSearch());
+
+        cut.FindAll(".palette").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Content_mode_still_toggles_while_the_viewer_is_open()
+    {
+        var cut = RenderLayout();
+        await cut.InvokeAsync(() => Services.GetRequiredService<DockedViewerHost>().Open(ViewerOn()));
+
+        await cut.InvokeAsync(() => cut.Instance.ToggleContentMode());
+
+        _mode.Mode.Should().Be(ContentMode.Nsfw);
+    }
+
+    [Fact]
+    public void Opening_another_session_closes_the_first()
+    {
+        var host = new DockedViewerHost();
+        var first = ViewerOn();
+        var second = ViewerOn();
+
+        host.Open(first);
+        host.Open(second);
+
+        first.IsClosed.Should().BeTrue();
+        host.Session.Should().BeSameAs(second);
     }
 
     [Fact]
