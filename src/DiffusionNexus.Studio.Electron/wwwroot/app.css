@@ -412,7 +412,8 @@ html, body {
 .mode-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 29;
+    /* Above the docked viewer (35): the SFW switch stays usable while it is open. */
+    z-index: 36;
     -webkit-app-region: no-drag;
 }
 
@@ -426,7 +427,7 @@ html, body {
     border-radius: 8px;
     padding: 4px;
     box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
-    z-index: 30;
+    z-index: 37;
     font-size: 12.5px;
     -webkit-app-region: no-drag;
 }
@@ -1083,6 +1084,12 @@ html, body {
 }
 
 .viewer-bar .rate-ready { border-color: #2f7a48; color: #9fe3b0; }
+
+/* The viewer's bar is its last row: its "Send To…" menu opens upward, inside the window. */
+.viewer-bar .dest-menu {
+    top: auto;
+    bottom: 30px;
+}
 .viewer-bar .rate-trash { border-color: #7a2f2f; color: #ffb0b0; }
 
 /* The docked viewer covers the page and the sidebar; only the header's app-wide controls (the SFW
@@ -1230,7 +1237,8 @@ html, body {
     box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
     color: #e8d68a;
     font-size: 12.5px;
-    z-index: 15;
+    /* Above the docked viewer (35): a note raised from the viewer must be seen. */
+    z-index: 38;
 }
 
 .mock-page {

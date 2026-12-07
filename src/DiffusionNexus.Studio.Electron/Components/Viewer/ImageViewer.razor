@@ -44,7 +44,9 @@
         <div class="viewer-side">
             @if (Current is ICaptionedItem captioned)
             {
-                <CaptionPanel Item="captioned" OnEdited="() => Session.NotifyEdited(Current!)" />
+                @* Keyed per picture: a late change event for the previous picture's box is dropped, never
+                   written onto the next picture. *@
+                <CaptionPanel @key="captioned" Item="captioned" OnEdited="() => Session.NotifyEdited(Current!)" />
             }
             @if (Current is IGenerationInfoItem generated)
             {
@@ -83,6 +85,7 @@
     private ElementReference _root;
     private ViewerSession? _subscribed;
     private IViewerItem? _zoomedItem;
+    private IViewerItem? _shownItem;
     private int _zoom;
     private bool _focusPending = true;
 
@@ -111,8 +114,18 @@
         if (_subscribed is not null) _subscribed.Changed -= OnSessionChanged;
     }
 
-    // Changes come from either window's Blazor session.
-    private void OnSessionChanged() => _ = InvokeAsync(StateHasChanged);
+    // Changes come from either window's Blazor session. A new picture takes the keyboard focus back
+    // (a click on › that reached the end disabled the button that had it).
+    private void OnSessionChanged() => _ = InvokeAsync(() =>
+    {
+        if (!ReferenceEquals(_shownItem, Session.Current))
+        {
+            _shownItem = Session.Current;
+            _focusPending = true;
+        }
+
+        StateHasChanged();
+    });
 
     private string PictureStyle(IViewerItem item)
     {
@@ -158,6 +171,9 @@
 
     private void OnKeyAsync(KeyboardEventArgs e)
     {
+        // Ctrl / Alt / Meta combinations belong to the window (Electron's own zoom keys, menus).
+        if (e.CtrlKey || e.AltKey || e.MetaKey) return;
+
         switch (e.Key)
         {
             case "ArrowRight": Session.Next(); break;

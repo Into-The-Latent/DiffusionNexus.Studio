@@ -13,7 +13,7 @@ public sealed class DockedViewerHost
     public void Open(ViewerSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        if (ReferenceEquals(Session, session)) return;
+        if (session.IsClosed || ReferenceEquals(Session, session)) return;
 
         var previous = Session;
         Detach();

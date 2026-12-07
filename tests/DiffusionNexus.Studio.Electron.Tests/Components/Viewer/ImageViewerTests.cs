@@ -278,4 +278,21 @@ public class ImageViewerTests : BunitContext
 
         _clipboard.Copied.Should().Equal("neon alley at night");
     }
+
+    // Review round 1 of #14: keys with Ctrl / Alt / Meta belong to the window, not the viewer.
+    [Fact]
+    public void Modified_keys_are_left_to_the_window()
+    {
+        var item = new GalleryLike("g");
+        var cut = RenderViewer(Session([item, new GalleryLike("h")]));
+
+        cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "-", CtrlKey = true });
+        cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "=", CtrlKey = true });
+        cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s", CtrlKey = true });
+        cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "ArrowRight", AltKey = true });
+
+        PicStyle(cut).Should().Contain("calc(1 *");
+        item.Favorite.Should().BeFalse();
+        cut.Find(".viewer-count").TextContent.Should().Be("1 / 2");
+    }
 }

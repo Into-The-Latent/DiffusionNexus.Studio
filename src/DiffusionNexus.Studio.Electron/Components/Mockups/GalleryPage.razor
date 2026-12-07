@@ -73,7 +73,7 @@
     protected override void OnInitialized()
     {
         ContentModes.Changed += OnChanged;
-        _viewer = new ViewerLink<MockGalleryImage>(_selection, ViewerSessions, DockedViewer, ViewerWindows, Destinations.SendTo, work => InvokeAsync(work));
+        _viewer = new ViewerLink<MockGalleryImage>(_selection, ViewerSessions, DockedViewer, ViewerWindows, Destinations.SendTo, work => InvokeAsync(work), ex => DispatchExceptionAsync(ex));
         _viewer.SendRequested += (destination, image) => Send(destination, [image]);
         _viewer.Edited += _ => StateHasChanged();
     }

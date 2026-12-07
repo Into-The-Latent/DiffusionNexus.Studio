@@ -223,4 +223,88 @@ public class ViewerLinkTests
         link.Session.Should().BeSameAs(first);
         first!.Current.Should().BeSameAs(D);
     }
+
+    // Review round 1 of #14: a session closed by its window, before the page heard of it, is not reused.
+    [Fact]
+    public void Open_after_a_close_not_yet_dispatched_opens_a_new_viewer()
+    {
+        var link = Link();
+        link.Open(A);
+        var first = link.Session!;
+        _queue = true;
+        first.Close();
+
+        _queue = false;
+        link.Open(C);
+
+        link.Session.Should().NotBeSameAs(first);
+        link.Session!.IsClosed.Should().BeFalse();
+        link.Session.Current.Should().BeSameAs(C);
+    }
+
+    [Fact]
+    public void Docking_a_closed_session_shows_nothing()
+    {
+        var link = Link();
+        link.Open(A);
+        var session = link.Session!;
+        session.RequestUndock();
+        _queue = true;
+
+        session.RequestDock();
+        session.Close();
+        _queue = false;
+        while (_queued.Count > 0) _queued.Dequeue()();
+
+        _docked.Session.Should().BeNull();
+    }
+
+    [Fact]
+    public void Closing_leaves_the_last_picture_selected()
+    {
+        var link = Link();
+        link.Open(B);
+        _selection.CtrlClick(D);
+
+        link.Session!.Close();
+
+        _selection.SelectedInOrder.Should().Equal(B);
+    }
+
+    [Fact]
+    public async Task Errors_in_dispatched_work_reach_the_page()
+    {
+        var errors = new List<Exception>();
+        var link = new ViewerLink<Item>(_selection, _sessions, _docked, new ThrowingWindows(), Destinations.SendTo, Dispatch, ex =>
+        {
+            errors.Add(ex);
+            return Task.CompletedTask;
+        });
+        link.Open(A);
+
+        link.Session!.RequestUndock();
+        await Task.Yield();
+
+        errors.Should().ContainSingle().Which.Message.Should().Be("no window");
+    }
+
+    [Fact]
+    public void Double_click_while_undocked_brings_the_window_forward()
+    {
+        var link = Link();
+        link.Open(A);
+        link.Session!.RequestUndock();
+
+        link.Open(C);
+
+        _windows.Calls.Should().Equal("open", "open");
+        link.Session!.Current.Should().BeSameAs(C);
+    }
+
+    private sealed class ThrowingWindows : IViewerWindowHost
+    {
+        public bool IsAvailable => true;
+        public Task OpenAsync(ViewerSession session) => throw new InvalidOperationException("no window");
+        public Task CloseAsync(ViewerSession session) => Task.CompletedTask;
+    }
 }

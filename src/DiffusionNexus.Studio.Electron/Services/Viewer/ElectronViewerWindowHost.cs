@@ -16,7 +16,9 @@ public sealed class ElectronViewerWindowHost(IServer server) : IViewerWindowHost
     private const int Gap = 8;
 
     private readonly ConcurrentDictionary<Guid, BrowserWindow> _windows = new();
-    private readonly ConcurrentDictionary<Guid, byte> _closingForDock = new();
+
+    // Per window, not per session: an old window's late OnClosed must never touch a newer window.
+    private readonly ConcurrentDictionary<int, byte> _closingForDock = new();
 
     public bool IsAvailable => true;
 
@@ -28,32 +30,46 @@ public sealed class ElectronViewerWindowHost(IServer server) : IViewerWindowHost
             return;
         }
 
+        if (session.IsClosed) return;
+
         var main = ElectronNET.API.Electron.WindowManager.BrowserWindows.FirstOrDefault(w => !_windows.Values.Contains(w));
         var window = await ElectronNET.API.Electron.WindowManager.CreateWindowAsync(MainWindowOptions.ForViewer(), BaseUrl() + "/viewer/" + session.Id);
+        var entry = new KeyValuePair<Guid, BrowserWindow>(session.Id, window);
         _windows[session.Id] = window;
 
-        await PlaceBesideAsync(window, main);
+        // Subscribed at once, before any further await: the session may end, or the window close,
+        // while it is still being placed.
         window.OnReadyToShow += () => window.Show();
-
         window.OnClosed += () =>
         {
-            _windows.TryRemove(session.Id, out _);
+            _windows.TryRemove(entry);
 
             // Its own ✕ ends the viewer; closing it to dock back does not.
-            if (!_closingForDock.TryRemove(session.Id, out _)) session.Close();
+            if (!_closingForDock.TryRemove(window.Id, out _)) session.Close();
         };
-
         session.Closed += () =>
         {
-            if (_windows.TryRemove(session.Id, out var w)) w.Close();
+            if (_windows.TryRemove(entry)) window.Close();
         };
+
+        try
+        {
+            await PlaceBesideAsync(window, main);
+        }
+        catch (Exception)
+        {
+            // Where it opens is not worth failing over: Electron's default position stands.
+        }
+
+        // Ended during the awaits (Esc in the docked viewer, the page went away): close what just opened.
+        if (session.IsClosed && _windows.TryRemove(entry)) window.Close();
     }
 
     public Task CloseAsync(ViewerSession session)
     {
         if (_windows.TryRemove(session.Id, out var window))
         {
-            _closingForDock[session.Id] = 0;
+            _closingForDock[window.Id] = 0;
             window.Close();
         }
 

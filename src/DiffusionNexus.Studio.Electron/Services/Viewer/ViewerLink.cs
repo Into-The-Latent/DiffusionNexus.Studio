@@ -22,9 +22,11 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private readonly IViewerWindowHost _windows;
     private readonly IReadOnlyList<Destination> _destinations;
     private readonly Func<Func<Task>, Task> _dispatch;
+    private readonly Func<Exception, Task>? _onError;
 
     public ViewerLink(SelectionModel<TItem> selection, ViewerSessions sessions, DockedViewerHost docked,
-                      IViewerWindowHost windows, IReadOnlyList<Destination> destinations, Func<Func<Task>, Task> dispatch)
+                      IViewerWindowHost windows, IReadOnlyList<Destination> destinations, Func<Func<Task>, Task> dispatch,
+                      Func<Exception, Task>? onError = null)
     {
         _selection = selection;
         _sessions = sessions;
@@ -32,6 +34,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         _windows = windows;
         _destinations = destinations;
         _dispatch = dispatch;
+        _onError = onError;
 
         _selection.Changed += OnSelectionChanged;
         _selection.ItemsChanged += OnItemsChanged;
@@ -50,8 +53,17 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     {
         if (Session is { } open)
         {
-            open.Show(item);
-            return;
+            if (!open.IsClosed)
+            {
+                open.Show(item);
+
+                // Undocked, opening again brings the viewer's window forward.
+                if (open.Placement == ViewerPlacement.Undocked) Run(() => _windows.OpenAsync(open));
+                return;
+            }
+
+            // Ended by its window's ✕ before the page heard of it: start a new viewer.
+            Detach();
         }
 
         var session = _sessions.Create(_selection.Items.Cast<IViewerItem>().ToList(), item, _destinations);
@@ -102,8 +114,22 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
 
     private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList());
 
+    // Every handler of a viewer event runs on the page (the viewer may live in another Blazor session),
+    // and an exception there reaches the page instead of vanishing in a discarded task.
+    private void Run(Func<Task> work) => _ = _dispatch(async () =>
+    {
+        try
+        {
+            await work();
+        }
+        catch (Exception ex) when (_onError is not null)
+        {
+            await _onError(ex);
+        }
+    });
+
     // Viewer → grid: the picture on screen is the grid's selection.
-    private void OnViewerChanged() => _ = _dispatch(() =>
+    private void OnViewerChanged() => Run(() =>
     {
         if (Session?.Current is TItem current && !(_selection.Count == 1 && _selection.IsSelected(current)))
         {
@@ -113,37 +139,47 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         return Task.CompletedTask;
     });
 
-    private void OnSendRequested(Destination destination, IViewerItem item) => _ = _dispatch(() =>
+    private void OnSendRequested(Destination destination, IViewerItem item) => Run(() =>
     {
         if (item is TItem typed) SendRequested?.Invoke(destination, typed);
         return Task.CompletedTask;
     });
 
-    private void OnItemEdited(IViewerItem item) => _ = _dispatch(() =>
+    private void OnItemEdited(IViewerItem item) => Run(() =>
     {
         if (item is TItem typed) Edited?.Invoke(typed);
         return Task.CompletedTask;
     });
 
-    private void OnUndockRequested() => _ = _dispatch(async () =>
+    private void OnUndockRequested() => Run(async () =>
     {
-        if (Session is not { } session) return;
+        if (Session is not { IsClosed: false } session) return;
 
         await _windows.OpenAsync(session);
+        if (session.IsClosed) return;
         session.Placement = ViewerPlacement.Undocked;
         _docked.Close();
     });
 
-    private void OnDockRequested() => _ = _dispatch(async () =>
+    private void OnDockRequested() => Run(async () =>
     {
-        if (Session is not { } session) return;
+        if (Session is not { IsClosed: false } session) return;
 
         await _windows.CloseAsync(session);
-        _docked.Open(session);
+
+        // Its window's ✕ may have ended it meanwhile: never dock an overlay nothing can close.
+        if (!session.IsClosed) _docked.Open(session);
     });
 
-    private void OnClosed() => _ = _dispatch(() =>
+    // After the viewer closes, the last picture shown is the grid's selection.
+    private void OnClosed() => Run(() =>
     {
+        if (Session?.Current is TItem current && _selection.Items.Contains(current)
+            && !(_selection.Count == 1 && _selection.IsSelected(current)))
+        {
+            _selection.Click(current);
+        }
+
         Detach();
         return Task.CompletedTask;
     });
