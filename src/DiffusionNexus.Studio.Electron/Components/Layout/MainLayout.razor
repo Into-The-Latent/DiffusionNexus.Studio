@@ -4,6 +4,7 @@
 @using Microsoft.AspNetCore.Components.Sections
 @inject IShellSettings ShellSettings
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 @* One header row: the window's own title bar is hidden (MainWindowOptions) and Windows draws its
    caption buttons over the right end of this header, which stays draggable in CSS. *@
@@ -56,7 +57,23 @@
     private const string SearchIcon = """<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>""";
 
     // Awaited before the first render, prerender included, so a collapsed sidebar never flashes open.
-    protected override Task OnInitializedAsync() => ShellSettings.LoadAsync();
+    protected override Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        return ShellSettings.LoadAsync();
+    }
+
+    // A new page closes the palette: a sidebar link, Back, or a result it opened itself.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        if (!_searchOpen) return;
+
+        _ = InvokeAsync(() =>
+        {
+            _searchOpen = false;
+            StateHasChanged();
+        });
+    }
 
     private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);
 
@@ -85,6 +102,8 @@
 
     public async ValueTask DisposeAsync()
     {
+        Navigation.LocationChanged -= OnLocationChanged;
+
         try
         {
             await JS.InvokeVoidAsync("dnShell.unregisterHotkeys");

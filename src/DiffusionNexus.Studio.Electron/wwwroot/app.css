@@ -54,6 +54,17 @@ h1:focus {
     --accent-hover: #26d4bf;
 }
 
+html {
+    /* Dark scrollbars and form controls: Chromium draws light ones unless told otherwise. */
+    color-scheme: dark;
+}
+
+/* Keyboard focus in the accent colour instead of Chromium's default ring. */
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
 html, body {
     margin: 0;
     background: var(--bg);
@@ -680,6 +691,7 @@ html, body {
 
 .mockup-banner {
     display: inline-block;
+    align-self: flex-start; /* in the dataset page's flex column it would stretch */
     margin: 10px 14px 0;
     padding: 2px 9px;
     border: 1px dashed #7a6a2a;

@@ -156,6 +156,18 @@ public class ShellTests : BunitContext
         cut.FindAll(".palette").Should().BeEmpty();
     }
 
+    // Found on screen: a sidebar link or Back left the palette open over the new page.
+    [Fact]
+    public async Task Navigating_closes_the_palette()
+    {
+        var cut = RenderLayout();
+        await cut.InvokeAsync(() => cut.Instance.OpenSearch());
+
+        await cut.InvokeAsync(() => Services.GetRequiredService<NavigationManager>().NavigateTo("gallery"));
+
+        cut.WaitForAssertion(() => cut.FindAll(".palette").Should().BeEmpty());
+    }
+
     [Fact]
     public void Layout_registers_the_hotkey()
     {
