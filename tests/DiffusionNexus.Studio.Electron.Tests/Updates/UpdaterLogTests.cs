@@ -424,4 +424,37 @@ public class UpdaterLogTests
         _log.Status.Should().Be(AppUpdateStatus.UpToDate);
         _log.Lines.Should().HaveCount(lines);
     }
+
+    // Review of PR #2: electron-updater does not start a second download while one runs; a check on
+    // the new channel that finds another version gets the running download back. So the Preview
+    // download finishes after Stable found 0.4.1, and must not be offered.
+    [Fact]
+    public void A_stale_download_that_finishes_after_another_version_was_found_is_not_offered()
+    {
+        _log.MarkAvailable("0.5.0");
+        _log.ForgetDownload();
+        _log.MarkAvailable("0.4.1");
+
+        _log.MarkUpdateReady("0.5.0");
+
+        _log.UpdateReady.Should().BeFalse();
+        _log.Version.Should().BeNull();
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked);
+        _log.Lines.Should().Contain(l => l.Contains("(0.5.0)") && l.Contains("Check for updates again"));
+    }
+
+    [Fact]
+    public void After_the_stale_download_the_next_check_offers_the_new_channels_version()
+    {
+        _log.MarkAvailable("0.5.0");
+        _log.ForgetDownload();
+        _log.MarkAvailable("0.4.1");
+        _log.MarkUpdateReady("0.5.0");
+
+        _log.MarkAvailable("0.4.1");
+        _log.MarkUpdateReady("0.4.1");
+
+        _log.UpdateReady.Should().BeTrue();
+        _log.Version.Should().Be("0.4.1");
+    }
 }

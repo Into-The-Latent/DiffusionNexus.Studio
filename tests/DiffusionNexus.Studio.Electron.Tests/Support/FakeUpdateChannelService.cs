@@ -18,10 +18,13 @@ internal sealed class FakeUpdateChannelService : IUpdateChannelService
 
     public event Action? Changed;
 
+    /// <summary>When set, resolving throws this.</summary>
+    public Exception? ResolveFailure { get; set; }
+
     public Task<UpdateChannel> ResolveAsync(CancellationToken ct = default)
     {
         ChannelResolutions++;
-        return Task.FromResult(Channel);
+        return ResolveFailure is null ? Task.FromResult(Channel) : Task.FromException<UpdateChannel>(ResolveFailure);
     }
 
     public Task SwitchAsync(UpdateChannel channel, CancellationToken ct = default)

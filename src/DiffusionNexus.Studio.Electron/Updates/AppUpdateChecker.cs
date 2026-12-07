@@ -107,11 +107,15 @@ public sealed class AppUpdateChecker(
                 log.Append($"Following {channel} app releases.");
             }
 
-            // electron-updater skips an unpackaged app without firing a single event, so without
-            // this the page would sit on its last line as if the check had hung. The check below
-            // still goes out: if a packaged app's config was merely not found, its events will
-            // replace this state.
-            if (shell.UpdateConfigPath is null) log.MarkNotInstalledBuild();
+            // No app-update.yml: nothing to check against. Unlike the installer, Studio does not send
+            // the check anyway. Under dotnet run electron-updater would skip it without an event, and a
+            // test build (packaged without the config on purpose, Scripts/Build-Package.ps1) would fail
+            // with ENOENT on every start and every press. The page says why instead.
+            if (shell.UpdateConfigPath is null)
+            {
+                log.MarkNotInstalledBuild();
+                return;
+            }
 
             var pinTo = channel == UpdateChannel.Preview ? await ReleaseHiddenByANewerOneAsync().ConfigureAwait(false) : null;
             await ApplyPinAsync(pinTo).ConfigureAwait(false);

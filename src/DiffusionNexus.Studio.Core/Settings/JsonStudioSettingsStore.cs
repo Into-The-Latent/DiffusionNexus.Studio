@@ -26,9 +26,11 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
                 ? new SettingsLoad(new StudioSettings(parsed), WasReset: false)
                 : new SettingsLoad(Defaults, WasReset: true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Unreadable, locked, half-written or not the shape we wrote: start on Stable and say so.
+            // Any exception, not a list: JsonNode throws ArgumentException for a duplicate key, and the
+            // page must open whatever is in this file.
             return new SettingsLoad(Defaults, WasReset: true);
         }
     }
@@ -55,12 +57,16 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         {
             if (File.Exists(path) && JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)) is JsonObject existing)
             {
+                // JsonObject builds its key table on first use, and only then throws for a duplicate key.
+                // Touch it here, inside the try, rather than in the caller.
+                _ = existing.Count;
                 return existing;
             }
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
-            // A corrupt file has nothing worth keeping.
+            // A corrupt file has nothing worth keeping. ArgumentException: a duplicate key. A file
+            // that cannot be read at all still throws, and the save reports it.
         }
 
         return new JsonObject();

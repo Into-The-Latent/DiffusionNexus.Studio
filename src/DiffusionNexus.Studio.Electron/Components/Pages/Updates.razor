@@ -120,9 +120,17 @@
         Log.Changed += OnChanged;
         Channels.Changed += OnChanged;
 
-        // The radios show the channel in effect, which needs the settings read once. Never throws:
-        // the store loads a broken file as Stable.
-        await Channels.ResolveAsync();
+        // The radios show the channel in effect, which needs the settings read once. The store loads a
+        // broken file as Stable; this guard is for anything it did not foresee, because an exception
+        // here would replace the whole page with the Blazor error banner.
+        try
+        {
+            await Channels.ResolveAsync();
+        }
+        catch (Exception ex)
+        {
+            _channelError = $"The update channel could not be read: {ex.Message}";
+        }
     }
 
     // Fires on Electron's socket thread, so hop back onto the circuit before re-rendering.

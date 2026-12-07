@@ -22,11 +22,28 @@ public class UpdatesPageTests : BunitContext
     private readonly FakeAppUpdaterShell _shell = new();
     private readonly UpdaterLog _log = new();
 
+    // An installed app: the checker sends nothing without electron-builder's app-update.yml. One shared
+    // file in the temp folder, the same content for every test.
+    private static readonly string ShippedConfig = WriteShippedConfig();
+
     public UpdatesPageTests()
     {
+        _shell.UpdateConfigPath = ShippedConfig;
+
+        var feed = new Mock<IAppReleaseFeed>();
+        feed.Setup(f => f.ReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("<feed xmlns=\"http://www.w3.org/2005/Atom\"></feed>");
+
         Services.AddSingleton<IUpdateChannelService>(_channels);
         Services.AddSingleton(_log);
-        Services.AddSingleton(new AppUpdateChecker(_channels, _shell, _log, Mock.Of<IAppReleaseFeed>()));
+        Services.AddSingleton(new AppUpdateChecker(_channels, _shell, _log, feed.Object));
+    }
+
+    private static string WriteShippedConfig()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "dn-studio-page-tests-app-update.yml");
+        File.WriteAllText(path, "owner: Into-The-Latent\nrepo: DiffusionNexus.Studio\nprovider: github\n");
+        return path;
     }
 
     private static string Radio(UpdateChannel channel) => $"input[name='update-channel'][value='{channel}']";
@@ -205,5 +222,17 @@ public class UpdatesPageTests : BunitContext
             return _channels.SwitchAsync(UpdateChannel.Preview);
         };
         act.Should().NotThrowAsync();
+    }
+
+    // Review of PR #2: the page must open whatever reading the settings does.
+    [Fact]
+    public void A_channel_that_cannot_be_resolved_still_opens_the_page_and_says_so()
+    {
+        _channels.ResolveFailure = new ArgumentException("An item with the same key has already been added.");
+
+        var page = Render<UpdatesPage>();
+
+        page.Find(".update-channel").TextContent.Should().Contain("The update channel could not be read");
+        page.FindAll("input[name='update-channel']").Should().HaveCount(2);
     }
 }

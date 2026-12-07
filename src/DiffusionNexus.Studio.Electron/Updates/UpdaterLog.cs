@@ -97,8 +97,10 @@ public sealed class UpdaterLog
 
     /// <summary>
     /// The channel changed: an update found or downloaded on the old channel is no longer offered.
-    /// Electron may still finish that download; <see cref="MarkUpdateReady"/> and
-    /// <see cref="MarkProgress"/> ignore it unless a check on the new channel finds the same version.
+    /// Electron may still finish that download, also after a check on the new channel found another
+    /// version (electron-updater hands that check the running download). <see cref="MarkUpdateReady"/>
+    /// ignores it unless a check on the new channel finds the same version, and then asks for a new
+    /// check for the version that never started downloading.
     /// Does nothing when no update was found.
     /// </summary>
     public void ForgetDownload()
@@ -172,7 +174,10 @@ public sealed class UpdaterLog
     {
         Version = version;
         DownloadPercent = null;
-        _droppedVersion = null;
+
+        // Found again on the new channel: the running download is this channel's now. Another version
+        // keeps the old one dropped, because electron-updater carries on with the running download.
+        if (version == _droppedVersion) _droppedVersion = null;
 
         // Set directly, not through Set: a newer release found after one already downloaded
         // replaces it, so Ready does not hold here.
@@ -200,10 +205,25 @@ public sealed class UpdaterLog
     public void MarkUpdateReady(string? version = null)
     {
         // The download ForgetDownload dropped has finished. Not offered: it came from the old channel,
-        // and a check on this one has not found it (MarkAvailable clears the dropped version).
-        if (_droppedVersion is not null && Status != AppUpdateStatus.Downloading && (version is null || version == _droppedVersion))
+        // and no check on this one found the same version (MarkAvailable clears it only then).
+        if (_droppedVersion is not null && (version is null ? Version is null : version == _droppedVersion))
         {
-            Append($"A download from the previous channel finished ({version ?? _droppedVersion}); it is not offered.");
+            var stale = version ?? _droppedVersion;
+            _droppedVersion = null;
+
+            // electron-updater does not start a second download while one runs: a check on the new
+            // channel that found another version was handed the old download instead. So that version
+            // never started downloading, and saying "Downloading" would be a lie for ever.
+            if (Version is { } waiting)
+            {
+                Status = AppUpdateStatus.NotChecked;
+                Version = null;
+                DownloadPercent = null;
+                Append($"A download from the previous channel finished ({stale}); it is not offered. Check for updates again to download {waiting}.");
+                return;
+            }
+
+            Append($"A download from the previous channel finished ({stale}); it is not offered.");
             return;
         }
 

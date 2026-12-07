@@ -19,7 +19,13 @@ public class AppUpdateCheckerTests : IDisposable
     private readonly FakeFeed _feed = new();
     private readonly UpdaterLog _log = new();
 
-    public AppUpdateCheckerTests() => Directory.CreateDirectory(_dir);
+    // Installed by default, as every released build is. A test about a build without
+    // app-update.yml (dotnet run, a test build) clears UpdateConfigPath itself.
+    public AppUpdateCheckerTests()
+    {
+        Directory.CreateDirectory(_dir);
+        Installed();
+    }
 
     public void Dispose()
     {
@@ -462,25 +468,29 @@ public class AppUpdateCheckerTests : IDisposable
     [Fact]
     public async Task Without_a_shipped_config_the_feed_is_not_read()
     {
+        _shell.UpdateConfigPath = null;
         _channels.Channel = UpdateChannel.Preview;
 
         await Create().CheckAsync();
 
         _feed.UrlsRead.Should().BeEmpty();
-        _shell.Calls.Should().Equal(["autoInstallOnAppQuit=False", "allowPrerelease=True", "check"]);
+        _shell.Calls.Should().Equal(["autoInstallOnAppQuit=False", "allowPrerelease=True"]);
     }
 
-    // Inside Electron but unpackaged, electron-updater returns without firing one event. The check
-    // still goes out (a packaged app whose config we failed to find must not lose its updates),
-    // but the page says why nothing came back instead of looking hung.
+    // Studio differs from the installer here. Without app-update.yml there is nothing to check
+    // against: under dotnet run electron-updater would skip silently, and a test build (packaged
+    // without the config on purpose) would fail with ENOENT on every start. So no check goes out,
+    // and the page says why.
     [Fact]
-    public async Task Without_a_shipped_config_it_says_the_build_is_not_installed()
+    public async Task Without_a_shipped_config_it_says_the_build_is_not_installed_and_checks_nothing()
     {
+        _shell.UpdateConfigPath = null;
+
         await Create().CheckAsync();
 
         _log.Status.Should().Be(AppUpdateStatus.NotInstalledBuild);
         _log.Lines.Should().Contain("This build is not installed, so there is no app update to check for.");
-        _shell.Calls.Should().EndWith("check");
+        _shell.Calls.Should().NotContain("check");
     }
 
     [Fact]

@@ -123,4 +123,25 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         Directory.GetFiles(_dir).Should().Equal(SettingsPath);
     }
+
+    // Review of PR #2: JsonNode throws ArgumentException, not JsonException, on a duplicate key.
+    [Fact]
+    public async Task Load_of_a_file_with_a_duplicate_key_returns_stable_and_reports_reset()
+    {
+        WriteFile("{\"channel\":\"Preview\",\"channel\":\"Stable\"}");
+
+        var load = await Store().LoadAsync();
+
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+    }
+
+    [Fact]
+    public async Task Save_over_a_file_with_a_duplicate_key_replaces_it()
+    {
+        WriteFile("{\"channel\":\"Preview\",\"channel\":\"Stable\"}");
+
+        await Store().SaveAsync(new StudioSettings(UpdateChannel.Preview));
+
+        (await Store().LoadAsync()).Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Preview), WasReset: false));
+    }
 }
