@@ -21,6 +21,7 @@ public class MockPagesTests : BunitContext
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(new MockDatasetStore());
+        Services.AddSingleton(new MockGalleryStore());
         Services.AddSingleton<IContentModeService>(_mode);
     }
 
@@ -75,9 +76,9 @@ public class MockPagesTests : BunitContext
     [Fact]
     public void Placeholder_says_it_comes_later()
     {
-        var cut = RenderPage(typeof(GalleryPage));
+        var cut = RenderPage(typeof(LoraViewerPage));
 
-        cut.Find("h1").TextContent.Should().Be("Gallery");
+        cut.Find("h1").TextContent.Should().Be("LoRA Viewer");
         cut.Markup.Should().Contain("Comes in a later slice.");
     }
 

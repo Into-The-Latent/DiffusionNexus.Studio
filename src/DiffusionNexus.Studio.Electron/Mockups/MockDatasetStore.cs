@@ -1,3 +1,5 @@
+using DiffusionNexus.Studio.Core.Selection;
+
 namespace DiffusionNexus.Studio.Electron.Mockups;
 
 // MOCKUP (slice 2). Sample data for the dataset pages, in memory only: nothing here reads or writes
@@ -25,7 +27,10 @@ public sealed class MockImage(string name, MockImageFlag flag, int hue)
 
     public string Caption { get; set; } = "";
 
-    public MockImage Copy() => new(Name, Flag, Hue) { Caption = Caption };
+    /// <summary>Ready / Trash, set from the selection bar (slice 4).</summary>
+    public ImageRating Rating { get; set; }
+
+    public MockImage Copy() => new(Name, Flag, Hue) { Caption = Caption, Rating = Rating };
 }
 
 public sealed class MockVersion(int number)
@@ -77,7 +82,7 @@ public sealed class MockDatasetStore
         {
             var v1 = _datasets[1].Versions[0];
             var image = v1.Images[index];
-            v1.Images[index] = new MockImage(image.Name, MockImageFlag.Small, image.Hue) { Caption = image.Caption };
+            v1.Images[index] = new MockImage(image.Name, MockImageFlag.Small, image.Hue) { Caption = image.Caption, Rating = image.Rating };
         }
     }
 
@@ -125,7 +130,11 @@ public sealed class MockDatasetStore
                     _ => MockImageFlag.None
                 };
 
-                var image = new MockImage($"img_{i + 1:000}.png", flag, (hue + i * 23) % 360);
+                var image = new MockImage($"img_{i + 1:000}.png", flag, (hue + i * 23) % 360)
+                {
+                    // A few already rated, so the badges and the side panel's counts show from the start.
+                    Rating = i switch { 0 or 2 or 3 => ImageRating.Ready, 5 => ImageRating.Trash, _ => ImageRating.None }
+                };
 
                 // About two thirds captioned, so the Train step has something to count.
                 if (i < count * 2 / 3)

@@ -1,0 +1,7 @@
+@* Wrap a button or link inside a grid tile in this: its click acts on that one tile and never
+   reaches the tile itself, so it does not change the selection. *@
+<span class="tile-tool" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">@ChildContent</span>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

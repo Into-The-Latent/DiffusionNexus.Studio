@@ -1,18 +1,36 @@
-@* Step 1: gather the images and fix what would spoil the training. *@
+@inject NavigationManager Navigation
+
+@* Step 1: gather the images and fix what would spoil the training. Built on the shared grid, bar and
+   rating: no selection code of its own. *@
 
 <div class="stage">
-    <div class="grid">
-        <div class="add" @onclick='() => Notes.Show("add images")'>
-            <NavIcon Svg='<path d="M12 5v14M5 12h14"/>' />
-            <span>Add images</span>
-            <small>drop · folder · Gallery</small>
-        </div>
+    <div class="stage-main">
+        <SelectionBar Selection="_selection">
+            <RatingBar Disabled="_selection.Count == 0" OnRate="Rate" />
+            <DestinationMenu Label="Send To…" Destinations="Destinations.SendTo" Count="_selection.Count" OnPick="SendAsync" />
+            <button class="delete-selected" disabled="@(_selection.Count == 0)" title="Delete"
+                    @onclick='() => Notes.Show($"delete {Images(_selection.Count)}")'>🗑</button>
+        </SelectionBar>
 
-        @foreach (var image in Version.Images)
-        {
-            <div @key="image" class="thumb @MarkClass(image.Flag) @(image == _selected ? "sel" : null)"
-                 style="--hue:@image.Hue" title="@image.Name" @onclick="() => _selected = image"></div>
-        }
+        <SelectableGrid TItem="MockImage" Items="Version.Images" Selection="_selection" Layout="GridLayout.Grid"
+                        Title="i => i.Name" SelectionChanged="() => { }" OnOpen='_ => Notes.Show("open the image viewer")'
+                        OnCopy='() => Notes.Show($"copy {Images(_selection.Count)}")'>
+            <Leading>
+                <div class="add" @onclick='() => Notes.Show("add images")'>
+                    <NavIcon Svg='<path d="M12 5v14M5 12h14"/>' />
+                    <span>Add images</span>
+                    <small>drop · folder · Gallery</small>
+                </div>
+            </Leading>
+            <Tile Context="image">
+                <div class="thumb @MarkClass(image.Flag)" style="--hue:@image.Hue" title="@image.Name">
+                    @if (image.Rating != ImageRating.None)
+                    {
+                        <span class="rating-badge @(image.Rating == ImageRating.Ready ? "ready" : "trash")">@(image.Rating == ImageRating.Ready ? "ready" : "trash")</span>
+                    }
+                </div>
+            </Tile>
+        </SelectableGrid>
     </div>
 
     <div class="side">
@@ -31,17 +49,10 @@
         </div>
 
         <div>
-            <h5>Selected image</h5>
-            @if (_selected is null)
-            {
-                <span class="btn primary disabled">Edit in Image Editor</span>
-                <p class="hint">Click an image first.</p>
-            }
-            else
-            {
-                <a class="btn primary" href="@EditorHref(_selected)">Edit in Image Editor</a>
-                <p class="hint">@_selected.Name</p>
-            }
+            <h5>Selection</h5>
+            <div class="row"><span data-sel="summary">@SelectionSummary</span></div>
+            <div class="row"><span>Ready</span><span class="n" data-sel="ready">@SelectedWith(ImageRating.Ready)</span></div>
+            <div class="row"><span>Trash</span><span class="n" data-sel="trash">@SelectedWith(ImageRating.Trash)</span></div>
         </div>
     </div>
 </div>
@@ -53,17 +64,44 @@
 
     [Parameter, EditorRequired] public MockNotes Notes { get; set; } = default!;
 
-    private MockImage? _selected;
-    private MockVersion? _shown;
+    // One per step instance; DatasetPage keys this component by version, so a version gets a fresh one.
+    // The grid's SelectionChanged re-renders this step (bar, side panel) on every change.
+    private readonly SelectionModel<MockImage> _selection = new();
 
-    protected override void OnParametersSet()
+    private string SelectionSummary => _selection.Count switch
     {
-        // Another version: its images are other objects, so nothing stays selected.
-        if (!ReferenceEquals(_shown, Version)) _selected = null;
-        _shown = Version;
-    }
+        0 => "Nothing selected",
+        1 => _selection.SelectedInOrder[0].Name,
+        var n => $"{n} images"
+    };
+
+    private int SelectedWith(ImageRating rating) => _selection.Selected.Count(i => i.Rating == rating);
 
     private int Count(MockImageFlag flag) => Version.Images.Count(i => i.Flag == flag);
+
+    private void Rate(ImageRating rating)
+    {
+        foreach (var image in _selection.SelectedInOrder) image.Rating = rating;
+    }
+
+    private Task SendAsync(Destination destination)
+    {
+        var images = _selection.SelectedInOrder;
+        if (destination == Destinations.ImageEditor && images.Count == 1)
+        {
+            // The one real hand-off. An image from an NSFW version stays NSFW on the way.
+            Navigation.NavigateTo("image-editor?from=" + Uri.EscapeDataString(Dataset.Name + "/" + images[0].Name)
+                                  + (Version.Nsfw ? "&nsfw=1" : ""));
+        }
+        else
+        {
+            Notes.Show($"send {Images(images.Count)} to {destination.Label}");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static string Images(int count) => count == 1 ? "1 image" : $"{count} images";
 
     private static string? MarkClass(MockImageFlag flag) => flag switch
     {
@@ -72,9 +110,4 @@
         MockImageFlag.Small => "small",
         _ => null
     };
-
-    // The Image Editor lives under Create; a dataset reaches it with the image named in the query.
-    // An image from an NSFW version stays NSFW on the way (the content-mode rule for derived content).
-    private string EditorHref(MockImage image) =>
-        "image-editor?from=" + Uri.EscapeDataString(Dataset.Name + "/" + image.Name) + (Version.Nsfw ? "&nsfw=1" : "");
 }

@@ -699,6 +699,211 @@ html, body {
     font-family: Consolas, "Courier New", monospace;
 }
 
+/* ---------- Selectable grid (slice 4): every selectable list uses it ---------- */
+
+.sgrid {
+    padding: 12px 14px;
+    gap: 8px;
+    align-content: start;
+    outline: none;
+    /* Shift+click and double-click must not paint the browser's text selection over the tiles. */
+    user-select: none;
+}
+
+/* Keyboard focus is visible, but quiet: the selection outline is the strong signal. */
+.sgrid:focus-visible {
+    outline: 1px dashed #4a4a4a;
+    outline-offset: -4px;
+}
+
+.sgrid-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+
+.sgrid-grid .sgrid-tile,
+.sgrid-grid .sgrid-leading {
+    aspect-ratio: 1;
+}
+
+.sgrid-showcase {
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.sgrid-showcase .sgrid-leading {
+    width: 180px;
+    height: 180px;
+}
+
+.sgrid-tile {
+    position: relative;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.sgrid-tile.sel {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.sgrid-body {
+    width: 100%;
+    height: 100%;
+}
+
+/* The hover checkbox; always shown while anything is selected, so a second pick needs no hover. */
+.sgrid-check {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 2;
+    width: 18px;
+    height: 18px;
+    box-sizing: border-box;
+    border: 1.5px solid #ddd;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, .45);
+    opacity: 0;
+    transition: opacity .1s;
+}
+
+.sgrid-tile:hover .sgrid-check,
+.sgrid.has-selection .sgrid-check {
+    opacity: 1;
+}
+
+.sgrid-check.on {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.sgrid-check.on::after {
+    content: "✓";
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #05221f;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+/* ---------- Selection bar (slice 4): the same frame in every module ---------- */
+
+.sbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.sbar-count {
+    min-width: 110px;
+    color: #fff;
+    font-weight: 600;
+}
+
+.sbar-count.muted {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.sbar-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--border);
+    margin: 0 4px;
+}
+
+.sbar-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sbar button,
+.dest-item {
+    font: inherit;
+    font-size: 12px;
+    color: #ddd;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 3px 10px;
+    cursor: pointer;
+}
+
+.sbar button:hover:not(:disabled) {
+    border-color: #5a5a5a;
+}
+
+.sbar button:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.sbar .rate-ready {
+    border-color: #2f7a48;
+    color: #9fe3b0;
+}
+
+.sbar .rate-trash {
+    border-color: #7a2f2f;
+    color: #ffb0b0;
+}
+
+.rating-bar {
+    display: inline-flex;
+    gap: 6px;
+}
+
+.dest-wrap {
+    position: relative;
+}
+
+.dest-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 29;
+}
+
+.dest-menu {
+    position: absolute;
+    top: 30px;
+    left: 0;
+    z-index: 30;
+    min-width: 170px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    background: #262626;
+    border: 1px solid #3d3d3d;
+    border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+}
+
+.dest-menu .dest-item {
+    border: 0;
+    text-align: left;
+    padding: 6px 8px;
+}
+
+.dest-menu .dest-item:hover:not(:disabled) {
+    background: #333;
+}
+
+.dest-menu .dest-item:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
 /* ---------- Search palette (Ctrl K) ---------- */
 
 .palette-backdrop {
@@ -1031,6 +1236,28 @@ html, body {
     color: var(--text);
 }
 
+.seg button {
+    font: inherit;
+    font-size: 12px;
+    padding: 3px 12px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.seg button:hover {
+    color: var(--text);
+}
+
+.seg button.on {
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
 .seg a.on {
     background: var(--accent);
     color: #05221f;
@@ -1045,9 +1272,63 @@ html, body {
     height: 100%;
 }
 
+/* ---------- Mock Gallery (slice 4) ---------- */
+
+.gallery-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+.gallery-page .sgrid {
+    flex: 1;
+    overflow: auto;
+}
+
+.gallery-page .mockup-banner,
+.gallery-page .hidden-note {
+    align-self: flex-start;
+}
+
+.gthumb {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    overflow: hidden;
+    background: linear-gradient(135deg, hsl(var(--hue) 35% 38%), hsl(var(--hue) 25% 18%));
+}
+
+.gthumb .fav-badge {
+    position: absolute;
+    right: 6px;
+    top: 4px;
+    color: #ffd76a;
+    font-size: 14px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, .6);
+}
+
+.gthumb .gname {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    color: #eee;
+    background: linear-gradient(transparent, rgba(0, 0, 0, .65));
+    opacity: 0;
+    transition: opacity .1s;
+}
+
+.sgrid-tile:hover .gthumb .gname {
+    opacity: 1;
+}
+
 /* What SFW mode hid: always said, with a count. */
 .mock-page .hidden-note,
-.dataset-page .hidden-note {
+.dataset-page .hidden-note,
+.gallery-page .hidden-note {
     margin: 10px 14px 0;
     color: var(--muted);
     font-size: 12px;
@@ -1092,18 +1373,57 @@ html, body {
     min-height: 0;
 }
 
-.grid {
+/* The Images step on the shared grid (slice 4): the bar above, the grid filling the rest. */
+.stage-main {
     flex: 1;
-    padding: 12px 14px;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-    gap: 8px;
-    align-content: start;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.stage-main .sgrid {
+    flex: 1;
     overflow: auto;
 }
 
-.grid .add {
-    aspect-ratio: 1;
+.sgrid .thumb {
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    position: relative;
+    background: linear-gradient(135deg, hsl(var(--hue) 22% 34%), hsl(var(--hue) 18% 20%));
+}
+
+.sgrid .thumb::after {
+    position: absolute;
+    left: 4px;
+    bottom: 4px;
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 4px;
+}
+
+.sgrid .thumb.warn::after { content: "blurry"; background: #7a4b16; color: #ffd9a8; }
+.sgrid .thumb.dup::after { content: "duplicate"; background: #5a2a2a; color: #ffc2c2; }
+.sgrid .thumb.small::after { content: "below 1024 px"; background: #2a3f5a; color: #c2dcff; }
+
+.rating-badge {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 4px;
+}
+
+.rating-badge.ready { background: #2f7a48; color: #d8ffe5; }
+.rating-badge.trash { background: #7a2f2f; color: #ffd0d0; }
+
+.sgrid .add {
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
     border-radius: 6px;
     border: 1px dashed #555;
     display: flex;
@@ -1115,50 +1435,6 @@ html, body {
     font-size: 11px;
     text-align: center;
     cursor: pointer;
-}
-
-.grid .add small {
-    font-size: 10px;
-}
-
-.grid .thumb {
-    aspect-ratio: 1;
-    border-radius: 6px;
-    position: relative;
-    cursor: pointer;
-    background: linear-gradient(135deg, hsl(var(--hue) 22% 34%), hsl(var(--hue) 18% 20%));
-}
-
-.grid .thumb.sel {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-}
-
-.grid .thumb::after {
-    position: absolute;
-    left: 4px;
-    bottom: 4px;
-    font-size: 9.5px;
-    padding: 0 5px;
-    border-radius: 4px;
-}
-
-.grid .thumb.warn::after {
-    content: "blurry";
-    background: #7a4b16;
-    color: #ffd9a8;
-}
-
-.grid .thumb.dup::after {
-    content: "duplicate";
-    background: #5a2a2a;
-    color: #ffc2c2;
-}
-
-.grid .thumb.small::after {
-    content: "below 1024 px";
-    background: #2a3f5a;
-    color: #c2dcff;
 }
 
 .side {

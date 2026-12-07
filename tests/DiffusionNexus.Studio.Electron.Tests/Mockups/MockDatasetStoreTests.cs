@@ -110,4 +110,16 @@ public class MockDatasetStoreTests
         store.Find("studio-portraits")!.IsNsfw.Should().BeTrue();
         store.Find("anime-girl")!.IsNsfw.Should().BeFalse();
     }
+
+    // Slice 4: ratings are seeded and travel with a new version.
+    [Fact]
+    public void Seed_rates_some_images_and_copies_carry_the_rating()
+    {
+        var store = new MockDatasetStore();
+        var v3 = store.Find("anime-girl")!.Versions.Single(v => v.Number == 3);
+
+        v3.Images.Count(i => i.Rating == DiffusionNexus.Studio.Core.Selection.ImageRating.Ready).Should().Be(3);
+        v3.Images[5].Rating.Should().Be(DiffusionNexus.Studio.Core.Selection.ImageRating.Trash);
+        store.AddVersion("anime-girl", 3).Images[5].Rating.Should().Be(DiffusionNexus.Studio.Core.Selection.ImageRating.Trash);
+    }
 }

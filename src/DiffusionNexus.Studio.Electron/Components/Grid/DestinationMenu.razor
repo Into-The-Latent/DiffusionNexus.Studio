@@ -1,0 +1,46 @@
+@* "Add To…" / "Send To…": one button with a menu of destinations. A destination the selection does
+   not fit is shown disabled, with the reason as its tooltip. *@
+<div class="dest-wrap">
+    <button class="dest-btn" disabled="@(Count == 0)" aria-haspopup="menu" @onclick="() => _open = !_open">@Label ▾</button>
+
+    @if (_open && Count > 0)
+    {
+        <div class="dest-backdrop" @onclick="() => _open = false"></div>
+        <div class="dest-menu" role="menu">
+            @foreach (var destination in Destinations)
+            {
+                var fits = destination.Fits(Count);
+                <button class="dest-item" role="menuitem" disabled="@(!fits)" title="@destination.WhyNot(Count, Noun)"
+                        @onclick="() => PickAsync(destination)">@destination.Label</button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    [Parameter, EditorRequired] public IReadOnlyList<Destination> Destinations { get; set; } = [];
+
+    /// <summary>How many items are selected.</summary>
+    [Parameter] public int Count { get; set; }
+
+    /// <summary>What the items are called in the tooltips ("image", "LoRA").</summary>
+    [Parameter] public string Noun { get; set; } = "image";
+
+    [Parameter] public EventCallback<Destination> OnPick { get; set; }
+
+    private bool _open;
+
+    // An emptied selection closes the menu, so it never reopens by itself on the next pick.
+    protected override void OnParametersSet()
+    {
+        if (Count == 0) _open = false;
+    }
+
+    private async Task PickAsync(Destination destination)
+    {
+        _open = false;
+        await OnPick.InvokeAsync(destination);
+    }
+}

@@ -1,6 +1,96 @@
 @page "/gallery"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@inject MockGalleryStore Store
+@inject IContentModeService ContentModes
+@inject NavigationManager Navigation
 
-<ModulePlaceholder Title="Gallery">
-    <p>Your generated images and videos in one place, with ratings, tags and search.</p>
-    <p>Send any picture on to a dataset or to the Image Editor.</p>
-</ModulePlaceholder>
+@* MOCKUP (slice 4): the Gallery on the shared grid, selection and bar. The second place that uses
+   them, to prove they are reusable. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+<SectionContent SectionName="@MainLayout.HeaderSection">
+    <span class="crumb"><b>Gallery</b></span>
+    <div class="seg">
+        <button class="@(_layout == GridLayout.Showcase ? "on" : null)" @onclick="() => _layout = GridLayout.Showcase">Showcase</button>
+        <button class="@(_layout == GridLayout.Grid ? "on" : null)" @onclick="() => _layout = GridLayout.Grid">Grid</button>
+    </div>
+</SectionContent>
+
+@{
+    var visible = ContentRules.Filter(Store.All, i => i.Nsfw, ContentModes.Mode);
+}
+
+<div class="gallery-page">
+    <MockupBanner />
+    @if (visible.HiddenCount > 0)
+    {
+        <p class="hidden-note">@visible.HiddenCount hidden by SFW mode</p>
+    }
+
+    <SelectionBar Selection="_selection">
+        <FavoriteToggle AllFavorite="AllFavorite" Disabled="_selection.Count == 0" OnToggle="ToggleFavorite" />
+        <DestinationMenu Label="Add To…" Destinations="Destinations.AddTo" Count="_selection.Count" OnPick="AddTo" />
+        <DestinationMenu Label="Send To…" Destinations="Destinations.SendTo" Count="_selection.Count" OnPick="SendTo" />
+        <button class="delete-selected" disabled="@(_selection.Count == 0)" title="Delete"
+                @onclick='() => _notes.Show($"delete {Images(_selection.Count)}")'>🗑</button>
+    </SelectionBar>
+
+    <SelectableGrid TItem="MockGalleryImage" Items="visible.Items" Selection="_selection" Layout="_layout"
+                    SelectionChanged="() => { }"
+                    Title="i => i.Name" AspectRatio="i => i.AspectRatio"
+                    OnOpen='_ => _notes.Show("open the image viewer")'
+                    OnCopy='() => _notes.Show($"copy {Images(_selection.Count)}")'>
+        <Tile Context="image">
+            <div class="gthumb" style="--hue:@image.Hue" title="@image.Prompt">
+                @if (image.Favorite)
+                {
+                    <span class="fav-badge">★</span>
+                }
+                <span class="gname">@image.Name</span>
+            </div>
+        </Tile>
+    </SelectableGrid>
+
+    <MockNote Notes="_notes" />
+</div>
+
+@code {
+    private readonly MockNotes _notes = new();
+    private readonly SelectionModel<MockGalleryImage> _selection = new();
+    private GridLayout _layout = GridLayout.Showcase;
+
+    private bool AllFavorite => _selection.Count > 0 && _selection.Selected.All(i => i.Favorite);
+
+    // The grid's SelectionChanged re-renders the page on selection changes; the mode needs its own.
+    protected override void OnInitialized() => ContentModes.Changed += OnChanged;
+
+    public void Dispose() => ContentModes.Changed -= OnChanged;
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void ToggleFavorite()
+    {
+        var favorite = !AllFavorite;
+        foreach (var image in _selection.SelectedInOrder) image.Favorite = favorite;
+    }
+
+    private void AddTo(Destination destination) =>
+        _notes.Show($"add {Images(_selection.Count)} to {destination.Label}");
+
+    private void SendTo(Destination destination)
+    {
+        var images = _selection.SelectedInOrder;
+        if (destination == Destinations.ImageEditor && images.Count == 1)
+        {
+            // The one real hand-off. An NSFW image stays NSFW on the way.
+            Navigation.NavigateTo("image-editor?from=" + Uri.EscapeDataString(images[0].Name) + (images[0].Nsfw ? "&nsfw=1" : ""));
+            return;
+        }
+
+        _notes.Show($"send {Images(images.Count)} to {destination.Label}");
+    }
+
+    private static string Images(int count) => count == 1 ? "1 image" : $"{count} images";
+}
