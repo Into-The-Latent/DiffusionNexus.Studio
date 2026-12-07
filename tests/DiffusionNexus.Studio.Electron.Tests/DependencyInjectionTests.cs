@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +17,7 @@ public class DependencyInjectionTests
     /// <summary>Every service a page injects. Add a type here when a page starts injecting it.</summary>
     public static TheoryData<Type> PageServices => new()
     {
-        typeof(IServiceProvider),
+        typeof(IUpdateChannelService),
     };
 
     private static ServiceProvider BuildAppContainer()
