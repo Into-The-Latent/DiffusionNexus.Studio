@@ -1,0 +1,6 @@
+{
+  "_comment": "Licence URLs of NuGet packages that declare only a <licenseUrl>, mapped to the SPDX id of the text the URL serves. Add a mapping only after opening the URL and seeing an allow-listed licence. Anything else is an exception and the owner's decision.",
+  "urls": {
+    "https://raw.githubusercontent.com/xunit/xunit/master/license.txt": "Apache-2.0"
+  }
+}

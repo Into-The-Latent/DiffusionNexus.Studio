@@ -1,0 +1,16 @@
+{
+  "_comment": "SPDX ids that are free for commercial use without copyleft. Changing this list is the owner's decision. A package under any other licence needs an entry in exceptions.json.",
+  "allowed": [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "CC0-1.0",
+    "BlueOak-1.0.0",
+    "Python-2.0"
+  ]
+}

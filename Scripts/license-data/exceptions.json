@@ -1,0 +1,21 @@
+{
+  "_comment": "Packages accepted although their licence is not on the allow-list. Each entry is the OWNER's written decision; a builder never adds one on its own. See docs/third-party-licenses.md.",
+  "exceptions": [
+    {
+      "package": "Chromium and Node.js components in Electron",
+      "version": "*",
+      "license": "various (see LICENSES.chromium.html)",
+      "reason": "Shipped inside the Electron runtime; electron-builder installs their complete notices beside the exe.",
+      "decidedBy": "owner",
+      "date": "2026-12-07"
+    },
+    {
+      "package": "7-Zip nsis7z plugin",
+      "version": "*",
+      "license": "LGPL-2.1-only",
+      "reason": "Unpacks the app inside the setup.exe; an unmodified separate plugin of electron-builder's NSIS resources, licence text shipped.",
+      "decidedBy": "owner",
+      "date": "2026-12-07"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+Electron bundles Chromium, Node.js and V8 together with their own third-party components, under
+a variety of licences. Their complete notices are installed next to the DiffusionNexus Studio
+executable by electron-builder:
+
+  LICENSE.electron.txt     Electron's own licence
+  LICENSES.chromium.html   the licences of Chromium, Node.js, V8 and every component they include
+
+Those two files are part of this product's attribution.
