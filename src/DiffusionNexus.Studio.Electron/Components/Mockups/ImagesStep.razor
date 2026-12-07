@@ -74,6 +74,7 @@
     };
 
     // The Image Editor lives under Create; a dataset reaches it with the image named in the query.
+    // An image from an NSFW version stays NSFW on the way (the content-mode rule for derived content).
     private string EditorHref(MockImage image) =>
-        "image-editor?from=" + Uri.EscapeDataString(Dataset.Name + "/" + image.Name);
+        "image-editor?from=" + Uri.EscapeDataString(Dataset.Name + "/" + image.Name) + (Version.Nsfw ? "&nsfw=1" : "");
 }

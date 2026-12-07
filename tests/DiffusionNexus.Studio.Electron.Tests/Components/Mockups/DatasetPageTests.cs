@@ -336,7 +336,7 @@ public class DatasetPageTests : BunitContext
     }
 
     [Fact]
-    public void Back_to_nsfw_clears_the_hidden_note()
+    public async Task Back_to_nsfw_clears_the_hidden_note()
     {
         _mode.Mode = ContentMode.Sfw;
         var cut = RenderPage();
@@ -344,7 +344,7 @@ public class DatasetPageTests : BunitContext
         cut.Find(".menu .mi.act.nsfw-toggle").Click();
         cut.FindAll("p.hidden-note").Should().HaveCount(1);
 
-        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
 
         cut.WaitForAssertion(() => cut.FindAll("p.hidden-note").Should().BeEmpty());
     }
@@ -362,5 +362,46 @@ public class DatasetPageTests : BunitContext
         cut.Find("button.ver").TextContent.Should().Contain("V4");
         cut.Find("button.ver").Click();
         cut.FindAll(".menu .mi.version")[0].QuerySelector(".nsfw").Should().NotBeNull();
+    }
+
+    // Review round 2 of #10: switching back returns to the version the switch moved away from.
+    [Fact]
+    public async Task Switching_back_returns_to_the_version_the_user_was_on()
+    {
+        var cut = RenderPage();
+        cut.Find("button.ver").Click();
+        cut.FindAll(".menu .mi.version")[2].Click();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => cut.Find("button.ver").TextContent.Should().Contain("V3"));
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.Find("button.ver").TextContent.Should().Contain("V1"));
+    }
+
+    [Fact]
+    public async Task A_version_picked_meanwhile_is_kept_on_switching_back()
+    {
+        var cut = RenderPage();
+        cut.Find("button.ver").Click();
+        cut.FindAll(".menu .mi.version")[2].Click();
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.Find("button.ver").Click();
+        cut.FindAll(".menu .mi.version")[1].Click();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => cut.Find("button.ver").TextContent.Should().Contain("V2"));
+    }
+
+    // Review round 2 of #10: an image sent on from an NSFW version is NSFW (the hand-off says so).
+    [Fact]
+    public void Edit_in_Image_Editor_marks_an_image_from_an_nsfw_version()
+    {
+        var cut = RenderPage(id: "studio-portraits");
+
+        cut.FindAll(".grid .thumb")[0].Click();
+
+        cut.Find("a.btn.primary").GetAttribute("href").Should().Be("image-editor?from=Studio%20Portraits%2Fimg_001.png&nsfw=1");
     }
 }

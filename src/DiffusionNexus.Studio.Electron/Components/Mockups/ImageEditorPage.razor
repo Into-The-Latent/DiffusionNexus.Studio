@@ -1,15 +1,37 @@
 @page "/image-editor"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@inject IContentModeService ContentModes
 
 <ModulePlaceholder Title="Image Editor">
     <p>Crop, extend, inpaint, remove the background, upscale and adjust colours, one image at a time.</p>
     <p>Datasets open it with "Edit in Image Editor"; the Gallery sends pictures here too.</p>
     @if (!string.IsNullOrWhiteSpace(From))
     {
-        <p class="from">Would open @From</p>
+        @if (ContentRules.IsVisible(IsNsfw, ContentModes.Mode))
+        {
+            <p class="from">Would open @From</p>
+        }
+        else
+        {
+            @* Not the name: SFW mode hides it everywhere else, and a hand-off reached by Back is no exception. *@
+            <p class="from">The image to open is hidden by SFW mode.</p>
+        }
     }
 </ModulePlaceholder>
 
 @code {
     /// <summary>The image a dataset asked to edit: "dataset name/file name".</summary>
     [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+
+    /// <summary>"1" when the image comes from an NSFW version: it stays NSFW on the way.</summary>
+    [SupplyParameterFromQuery(Name = "nsfw")] public string? Nsfw { get; set; }
+
+    private bool IsNsfw => Nsfw == "1";
+
+    protected override void OnInitialized() => ContentModes.Changed += OnContentModeChanged;
+
+    public void Dispose() => ContentModes.Changed -= OnContentModeChanged;
+
+    private void OnContentModeChanged() => _ = InvokeAsync(StateHasChanged);
 }

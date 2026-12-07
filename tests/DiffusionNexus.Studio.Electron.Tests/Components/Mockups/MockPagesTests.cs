@@ -208,4 +208,29 @@ public class MockPagesTests : BunitContext
 
         cut.WaitForAssertion(() => cut.FindAll("a.dataset-card").Should().HaveCount(3));
     }
+
+    // Review round 2 of #10: the editor hand-off follows the mode like every other page.
+    [Fact]
+    public void Image_editor_hides_an_nsfw_image_in_sfw_mode()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Services.GetRequiredService<NavigationManager>().NavigateTo("image-editor?from=Studio%20Portraits%2Fimg_001.png&nsfw=1");
+
+        var cut = Render<ImageEditorPage>();
+
+        cut.Markup.Should().NotContain("Studio Portraits");
+        cut.Find(".from").TextContent.Should().Be("The image to open is hidden by SFW mode.");
+    }
+
+    [Fact]
+    public async Task Image_editor_follows_a_switch()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo("image-editor?from=Studio%20Portraits%2Fimg_001.png&nsfw=1");
+        var cut = Render<ImageEditorPage>();
+        cut.Find(".from").TextContent.Should().Be("Would open Studio Portraits/img_001.png");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.Markup.Should().NotContain("Studio Portraits"));
+    }
 }

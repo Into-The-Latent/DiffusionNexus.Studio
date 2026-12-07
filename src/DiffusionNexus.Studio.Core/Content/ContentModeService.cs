@@ -30,6 +30,10 @@ public sealed class ContentModeService(IStudioSettingsStore store) : IContentMod
     private readonly SemaphoreSlim _loadGate = new(1, 1);
     private bool _loaded;
 
+    // Set when the user chose while the file was still being read: that choice wins over the file.
+    private volatile bool _modeChosen;
+    private volatile bool _startChosen;
+
     public ContentMode Mode { get; private set; } = ContentMode.Sfw;
 
     public StartMode StartMode { get; private set; } = StartMode.AsLeft;
@@ -47,13 +51,16 @@ public sealed class ContentModeService(IStudioSettingsStore store) : IContentMod
             if (_loaded) return;
 
             var settings = (await store.LoadAsync(ct).ConfigureAwait(false)).Settings;
-            StartMode = settings.StartMode;
-            Mode = settings.StartMode switch
+            if (!_startChosen) StartMode = settings.StartMode;
+            if (!_modeChosen)
             {
-                StartMode.Sfw => ContentMode.Sfw,
-                StartMode.Nsfw => ContentMode.Nsfw,
-                _ => settings.ContentMode
-            };
+                Mode = settings.StartMode switch
+                {
+                    StartMode.Sfw => ContentMode.Sfw,
+                    StartMode.Nsfw => ContentMode.Nsfw,
+                    _ => settings.ContentMode
+                };
+            }
             _loaded = true;
             changed = Mode != ContentMode.Sfw || StartMode != StartMode.AsLeft;
         }
@@ -68,7 +75,9 @@ public sealed class ContentModeService(IStudioSettingsStore store) : IContentMod
 
     public async Task SetModeAsync(ContentMode mode, CancellationToken ct = default)
     {
-        // A choice made before the load finished wins over the file's value (as in ShellSettings).
+        // A choice made before or during the load wins over the file's value: never NSFW by surprise
+        // because the file said so after the user switched to SFW.
+        _modeChosen = true;
         _loaded = true;
         if (Mode != mode)
         {
@@ -82,6 +91,7 @@ public sealed class ContentModeService(IStudioSettingsStore store) : IContentMod
 
     public async Task SetStartModeAsync(StartMode start, CancellationToken ct = default)
     {
+        _startChosen = true;
         _loaded = true;
         if (StartMode != start)
         {

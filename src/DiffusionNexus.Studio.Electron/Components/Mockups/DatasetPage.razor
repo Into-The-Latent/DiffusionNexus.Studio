@@ -82,6 +82,10 @@ else
     private string? _restartNote;
     private string? _hiddenNote;
 
+    // The version a mode switch moved the page away from; a switch back returns to it, unless the
+    // user picked another version in between. Never lose the user's place.
+    private MockVersion? _hiddenFrom;
+
     private string StepName => Step?.ToLowerInvariant() switch
     {
         "captions" => "captions",
@@ -102,6 +106,7 @@ else
             _version = null;
             _restartNote = null;
             _hiddenNote = null;
+            _hiddenFrom = null;
         }
 
         Reconcile();
@@ -122,10 +127,16 @@ else
         _visible = ContentRules.Filter(_dataset.Versions, v => v.Nsfw, ContentModes.Mode);
         var highest = _visible.Items.MaxBy(v => v.Number);
 
-        if (_version is not null && !_visible.Items.Contains(_version))
+        if (_hiddenFrom is not null && _visible.Items.Contains(_hiddenFrom))
+        {
+            _version = _hiddenFrom;
+            _hiddenFrom = null;
+        }
+        else if (_version is not null && !_visible.Items.Contains(_version))
         {
             // Never show a hidden version, and never move the user silently.
             _hiddenNote = $"V{_version.Number} is hidden by SFW mode";
+            _hiddenFrom ??= _version;
             _version = highest;
         }
         else if (_version is null)
@@ -141,12 +152,14 @@ else
         _version = _dataset!.Versions.Single(v => v.Number == number);
         _restartNote = null;
         _hiddenNote = null;
+        _hiddenFrom = null;
         Reconcile();
     }
 
     private void NewVersion()
     {
         _version = Store.AddVersion(_dataset!.Id, _version!.Number);
+        _hiddenFrom = null;
         _restartNote = $"V{_version.Number} exists until Studio closes (mockup).";
         Reconcile();
     }

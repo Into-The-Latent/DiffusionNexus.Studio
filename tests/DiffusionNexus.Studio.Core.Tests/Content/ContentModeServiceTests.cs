@@ -160,4 +160,35 @@ public class ContentModeServiceTests : IDisposable
 
         changed.Should().Be(0);
     }
+
+    // Review round 2 of #10: a choice made while the file is still being read wins over the file.
+    private sealed class SlowStore(StudioSettings onDisk) : IStudioSettingsStore
+    {
+        public TaskCompletionSource Release { get; } = new();
+
+        public async Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
+        {
+            await Release.Task;
+            return new SettingsLoad(onDisk, WasReset: false);
+        }
+
+        public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveContentModeAsync(ContentMode mode, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveStartModeAsync(StartMode start, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_switch_during_the_load_is_not_overwritten_by_the_file()
+    {
+        var store = new SlowStore(new StudioSettings(UpdateChannel.Stable, ContentMode: ContentMode.Nsfw));
+        var service = new ContentModeService(store);
+
+        var load = service.LoadAsync();
+        await service.SetModeAsync(ContentMode.Sfw);
+        store.Release.SetResult();
+        await load;
+
+        service.Mode.Should().Be(ContentMode.Sfw);
+    }
 }

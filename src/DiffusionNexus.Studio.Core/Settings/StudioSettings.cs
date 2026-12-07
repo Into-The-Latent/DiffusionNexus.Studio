@@ -6,7 +6,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="Channel">The update channel the user picked.</param>
 /// <param name="SidebarCollapsed">Whether the sidebar shows only its icons (slice 2). Absent in slice 1 files: open.</param>
 /// <param name="ContentMode">The SFW / NSFW mode it was left in (slice 3). Missing or unusable: SFW.</param>
-/// <param name="StartMode">The mode Studio starts in (slice 3). Missing or unusable: as it was left.</param>
+/// <param name="StartMode">The mode Studio starts in (slice 3). Missing: as it was left. There but unusable: SFW.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
