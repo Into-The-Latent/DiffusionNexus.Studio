@@ -1,9 +1,196 @@
 @page "/"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Updates
+@using ElectronNET.API
+@inject IUpdateChannelService Channels
+@inject UpdaterLog Log
+@inject AppUpdateChecker AppUpdates
+
+@* Adapted from the installer's Components/Pages/Home.razor (2026-12-07) with the catalog parts
+   removed: the channel radios, the App row with its two buttons, and the updater log. *@
 
 <PageTitle>DiffusionNexus Studio</PageTitle>
 
 <div class="shell">
     <header>
         <h1>Updates</h1>
+        <p class="host">@HostDescription</p>
     </header>
+
+    @* Our words, Stable / Preview -- never electron-updater's "latest" / "beta". *@
+    <section class="update-channel">
+        <h2>Update channel</h2>
+
+        @foreach (var channel in new[] { UpdateChannel.Stable, UpdateChannel.Preview })
+        {
+            @* Keyed on the refusal count: after a switch that did not happen, "checked" renders the
+               same values as before, so Blazor's diff patches nothing and the browser keeps the dot
+               where the user clicked. A new key makes it rebuild the inputs from what is in effect. *@
+            <label class="catalog-channel-option" @key="(channel, _radioGeneration)">
+                <input type="radio" name="update-channel" value="@channel"
+                       checked="@(Channels.Channel == channel)"
+                       disabled="@(EnvironmentPinned || _busy || _switchBusy)"
+                       @onchange="() => SetChannelAsync(channel)" />
+                @channel
+            </label>
+        }
+
+        @if (_channelError is not null)
+        {
+            <p class="channel-error">@_channelError</p>
+        }
+
+        @if (EnvironmentPinned)
+        {
+            <p class="panel-hint">Set by @UpdateChannelService.EnvironmentVariable for this run; the saved setting is not in effect.</p>
+        }
+
+        @if (Channels.IgnoredEnvironmentValue is { } ignored)
+        {
+            <p class="panel-hint">@UpdateChannelService.EnvironmentVariable is set to '@ignored', which is neither Stable nor Preview, so it is ignored.</p>
+        }
+
+        @if (Channels.SettingsWereReset)
+        {
+            <p class="panel-hint">The saved settings could not be read, so the channel was reset to Stable.</p>
+        }
+
+        <p class="panel-hint">
+            Preview gets new builds before everyone else. Switching back to Stable keeps a newer
+            Preview build until Stable catches up.
+        </p>
+    </section>
+
+    <section class="catalog">
+        <div class="update-row">
+            <span class="update-row-label">App</span>
+            <span class="update-row-version app-version">v@(AppVersion.Display)</span>
+            <span class="update-row-status app-status">@AppStatusText</span>
+        </div>
+
+        <div class="actions">
+            <button class="primary check-for-updates" @onclick="CheckForUpdatesAsync" disabled="@(_busy || _switchBusy)">
+                @(_busy ? "Checking..." : "Check for updates")
+            </button>
+
+            @if (Log.UpdateReady)
+            {
+                <button class="primary install" @onclick="InstallUpdate">Restart and install</button>
+            }
+        </div>
+    </section>
+
+    <section class="log">
+        <h2>Updater log</h2>
+        @if (Log.Lines.Count == 0)
+        {
+            <p class="empty">Nothing yet.</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var line in Log.Lines)
+                {
+                    <li>@line</li>
+                }
+            </ul>
+        }
+    </section>
 </div>
+
+@code {
+    private bool _busy;
+
+    // A channel switch from click to done: save, then the check on the new channel. Disables the
+    // radios and the check button without labelling the switch "Checking...".
+    private bool _switchBusy;
+    private string? _channelError;
+    private int _radioGeneration;
+
+    private static string HostDescription => ElectronHost.IsActive
+        ? "Running inside the Electron shell."
+        : "Running as a plain web app - the app updater works only in an installed build.";
+
+    private bool EnvironmentPinned => Channels.Source == ChannelSource.Environment;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Log.Changed += OnChanged;
+        Channels.Changed += OnChanged;
+
+        // The radios show the channel in effect, which needs the settings read once. Never throws:
+        // the store loads a broken file as Stable.
+        await Channels.ResolveAsync();
+    }
+
+    // Fires on Electron's socket thread, so hop back onto the circuit before re-rendering.
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task CheckForUpdatesAsync()
+    {
+        _busy = true;
+        try
+        {
+            // Never throws; a no-op outside Electron.
+            await AppUpdates.CheckAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SetChannelAsync(UpdateChannel channel)
+    {
+        _channelError = null;
+        _switchBusy = true;
+        try
+        {
+            try
+            {
+                await Channels.SwitchAsync(channel);
+            }
+            catch (Exception ex)
+            {
+                // An escaped exception here replaces the page with the Blazor error banner, which is a
+                // worse outcome than a message under the radios that still work afterwards.
+                _channelError = $"The channel could not be saved: {ex.Message}";
+                _radioGeneration++;
+                return;
+            }
+
+            await AppUpdates.CheckAsync();
+        }
+        finally
+        {
+            _switchBusy = false;
+        }
+    }
+
+    private void InstallUpdate()
+    {
+        // isSilent false: the NSIS wizard shows; isForceRunAfter true: the app starts again after it.
+        Electron.AutoUpdater.QuitAndInstall(false, true);
+    }
+
+    private string AppStatusText => Log.Status switch
+    {
+        AppUpdateStatus.Unavailable => "App updates are checked only inside the Electron shell.",
+        AppUpdateStatus.NotInstalledBuild => "This build is not installed, so there is no app update to check for.",
+        AppUpdateStatus.Checking => "Checking the app…",
+        AppUpdateStatus.UpToDate => "The app is up to date.",
+        AppUpdateStatus.Downloading => $"App v{Log.Version} is available. Downloading…{(Log.DownloadPercent is { } p ? $" {p}%" : null)}",
+        AppUpdateStatus.Ready => $"App v{Log.Version} is ready to install.",
+        AppUpdateStatus.Failed => $"The app check failed: {Log.Error}",
+        _ => "Not checked yet.",
+    };
+
+    // Method group, so -= removes the handler this component actually added.
+    public void Dispose()
+    {
+        Log.Changed -= OnChanged;
+        Channels.Changed -= OnChanged;
+    }
+}
