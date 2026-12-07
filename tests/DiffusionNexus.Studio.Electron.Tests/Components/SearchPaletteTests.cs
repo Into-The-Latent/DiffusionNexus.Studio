@@ -49,7 +49,7 @@ public class SearchPaletteTests : BunitContext
         var cut = RenderOpen();
 
         var rows = cut.FindAll("li.result");
-        rows.Should().HaveCount(SearchIndex.MaxResults);
+        rows.Should().HaveCount(10);
         rows.Select(r => r.QuerySelector(".kind")!.TextContent).Should().OnlyContain(k => k == "Page");
         rows[0].ClassList.Should().Contain("sel");
     }
@@ -116,7 +116,8 @@ public class SearchPaletteTests : BunitContext
 
         for (var i = 0; i < 20; i++) Key(cut, "ArrowDown");
 
-        cut.FindAll("li.result")[SearchIndex.MaxResults - 1].ClassList.Should().Contain("sel");
+        var rows = cut.FindAll("li.result");
+        rows[rows.Count - 1].ClassList.Should().Contain("sel");
     }
 
     [Fact]

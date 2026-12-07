@@ -18,18 +18,31 @@ public class MockPagesTests : BunitContext
         Services.AddSingleton(new MockDatasetStore());
     }
 
-    public static TheoryData<Type> MockPages => new()
+    private const string MockNamespace = "DiffusionNexus.Studio.Electron.Components.Mockups";
+
+    private static IEnumerable<Type> RoutableTypes() =>
+        typeof(MockupBanner).Assembly.GetTypes().Where(t => t.GetCustomAttributes(typeof(RouteAttribute), false).Length > 0);
+
+    // By reflection, not a hand-written list (review round 2 of PR #9): a new mock page that forgets
+    // the marker fails here.
+    private static IEnumerable<Type> MockPageTypes() => RoutableTypes().Where(t => t.Namespace == MockNamespace);
+
+    public static TheoryData<Type> MockPages()
     {
-        typeof(LoraViewerPage),
-        typeof(GalleryPage),
-        typeof(ImageComparerPage),
-        typeof(ImageEditorPage),
-        typeof(WorkflowsPage),
-        typeof(InstallerManagerPage),
-        typeof(SettingsPage),
-        typeof(DatasetList),
-        typeof(DatasetPage),
-    };
+        var data = new TheoryData<Type>();
+        foreach (var t in MockPageTypes()) data.Add(t);
+        return data;
+    }
+
+    [Fact]
+    public void The_known_mock_pages_are_all_found()
+    {
+        MockPageTypes().Should().Contain(
+        [
+            typeof(LoraViewerPage), typeof(GalleryPage), typeof(ImageComparerPage), typeof(ImageEditorPage),
+            typeof(WorkflowsPage), typeof(InstallerManagerPage), typeof(SettingsPage), typeof(DatasetList), typeof(DatasetPage),
+        ]);
+    }
 
     private IRenderedComponent<IComponent> RenderPage(Type page) =>
         Render(b =>

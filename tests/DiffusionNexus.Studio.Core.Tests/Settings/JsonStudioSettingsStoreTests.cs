@@ -33,7 +33,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_then_load_round_trips_preview()
+    public async Task Save_then_load_round_trips_preview()
     {
         await Store().SaveChannelAsync(UpdateChannel.Preview);
 
@@ -85,7 +85,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_keeps_unknown_properties()
+    public async Task Save_keeps_unknown_properties()
     {
         WriteFile("{\"channel\":\"Stable\",\"futureKey\":42}");
 
@@ -97,7 +97,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_over_a_corrupt_file_replaces_it()
+    public async Task Save_over_a_corrupt_file_replaces_it()
     {
         WriteFile("{\"channel\":");
 
@@ -107,7 +107,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_creates_the_folder()
+    public async Task Save_creates_the_folder()
     {
         Directory.Exists(_dir).Should().BeFalse();
 
@@ -117,7 +117,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_leaves_no_tmp_file()
+    public async Task Save_leaves_no_tmp_file()
     {
         await Store().SaveChannelAsync(UpdateChannel.Preview);
 
@@ -136,7 +136,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_over_a_file_with_a_duplicate_key_replaces_it()
+    public async Task Save_over_a_file_with_a_duplicate_key_replaces_it()
     {
         WriteFile("{\"channel\":\"Preview\",\"channel\":\"Stable\"}");
 
@@ -166,7 +166,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_of_the_sidebar_keeps_the_channel()
+    public async Task Save_of_the_sidebar_keeps_the_channel()
     {
         WriteFile("{\"channel\":\"Preview\"}");
 
@@ -176,7 +176,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Update_of_the_channel_keeps_the_sidebar()
+    public async Task Save_of_the_channel_keeps_the_sidebar()
     {
         WriteFile("{\"channel\":\"Stable\",\"sidebarCollapsed\":true}");
 
@@ -281,5 +281,22 @@ public class JsonStudioSettingsStoreTests : IDisposable
         await Store().SaveSidebarCollapsedAsync(true);
 
         (await Store().LoadAsync()).WasReset.Should().BeFalse();
+    }
+
+    // Review round 2 of PR #9: a sidebar save over an unusable file replaced it, so the next start
+    // lost the "settings were reset" evidence and silently ran on Stable.
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    [InlineData("{\"channel\":\"Preview\",\"channel\":\"Preview\"}")]
+    public async Task Sidebar_save_never_replaces_an_unusable_file(string content)
+    {
+        WriteFile(content);
+
+        var act = () => Store().SaveSidebarCollapsedAsync(true);
+
+        await act.Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+        (await Store().LoadAsync()).WasReset.Should().BeTrue();
     }
 }

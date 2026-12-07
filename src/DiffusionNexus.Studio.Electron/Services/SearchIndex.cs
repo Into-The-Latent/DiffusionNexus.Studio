@@ -33,17 +33,17 @@ public sealed class SearchIndex(IEnumerable<ISearchSource> sources)
 
     /// <summary>
     /// Case-insensitive "contains" on the title. Pages first, then everything else, each kind in the
-    /// order its sources gave it. A blank query lists the pages only, so the palette opens on
-    /// "where can I go" rather than on every dataset.
+    /// order its sources gave it, at most <see cref="MaxResults"/>. A blank query lists every page and
+    /// nothing else, so the palette opens on "where can I go" rather than on every dataset.
     /// </summary>
     public IReadOnlyList<SearchEntry> Find(string? query)
     {
         var text = query?.Trim() ?? "";
         var all = sources.SelectMany(s => s.Entries).ToList();
 
-        var matches = text.Length == 0
-            ? all.Where(e => e.Kind == PageKind)
-            : all.Where(e => e.Title.Contains(text, StringComparison.OrdinalIgnoreCase));
+        if (text.Length == 0) return all.Where(e => e.Kind == PageKind).ToList();
+
+        var matches = all.Where(e => e.Title.Contains(text, StringComparison.OrdinalIgnoreCase));
 
         // OrderBy is stable, so the source order survives within each kind.
         return matches.OrderBy(e => e.Kind == PageKind ? 0 : 1).Take(MaxResults).ToList();

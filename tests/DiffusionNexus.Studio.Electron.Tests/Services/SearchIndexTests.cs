@@ -42,8 +42,12 @@ public class SearchIndexTests
     {
         var results = Index(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset")).Find(query);
 
-        results.Should().NotBeEmpty().And.OnlyContain(e => e.Kind == "Page");
+        results.Should().OnlyContain(e => e.Kind == "Page");
         results[0].Title.Should().Be("Datasets");
+
+        // Review round 2 of PR #9: every page, not the first eight (Settings and Licences were cut).
+        results.Should().HaveCount(10);
+        results.Select(e => e.Title).Should().Contain(["Settings", "Third-party licences"]);
     }
 
     [Fact]

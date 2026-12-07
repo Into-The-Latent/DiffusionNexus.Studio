@@ -54,6 +54,14 @@
     [Parameter] public EventCallback OnToggleNsfw { get; set; }
 
     private bool _open;
+    private (string Id, string Step)? _shown;
+
+    protected override void OnParametersSet()
+    {
+        // Blazor reuses this header across datasets and steps: another page closes the menu.
+        if (_shown != (Dataset.Id, Step)) _open = false;
+        _shown = (Dataset.Id, Step);
+    }
 
     private async Task PickAsync(int number)
     {

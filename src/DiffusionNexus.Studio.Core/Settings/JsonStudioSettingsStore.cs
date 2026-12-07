@@ -53,16 +53,19 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
+    // The channel is the user's explicit choice and settles a reset, so it may replace an unusable
+    // file. The sidebar state may not: overwriting a broken file with only the sidebar key would erase
+    // the evidence, and the next start would run on Stable without the "settings were reset" notice.
     public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default) =>
-        SaveKeyAsync(ChannelKey, channel.ToString(), ct);
+        SaveKeyAsync(ChannelKey, channel.ToString(), replaceUnusableFile: true, ct);
 
     public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) =>
-        SaveKeyAsync(SidebarCollapsedKey, collapsed, ct);
+        SaveKeyAsync(SidebarCollapsedKey, collapsed, replaceUnusableFile: false, ct);
 
     // Writes one key and keeps every other key as it is in the file, whatever its value: a channel
     // this build cannot read survives a sidebar save. The file is read once, inside the lock, and a
     // file that cannot be read fails the save instead of being written over from defaults.
-    private async Task SaveKeyAsync(string key, JsonNode value, CancellationToken ct)
+    private async Task SaveKeyAsync(string key, JsonNode value, bool replaceUnusableFile, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -70,6 +73,16 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
             var document = await ReadExistingObjectAsync(ct).ConfigureAwait(false);
+            if (document is null)
+            {
+                if (!replaceUnusableFile)
+                {
+                    throw new InvalidDataException($"The settings file '{path}' cannot be used; only a channel switch may replace it.");
+                }
+
+                document = new JsonObject();
+            }
+
             document[key] = value;
 
             var temp = path + ".tmp";
@@ -97,12 +110,15 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     private static StudioSettings Defaults => new(UpdateChannel.Stable);
 
-    // The current file's keys, or a fresh object when there is no usable file to keep them from.
-    private async Task<JsonObject> ReadExistingObjectAsync(CancellationToken ct)
+    // The current file's keys; a fresh object when there is no file; null when there is a file but it
+    // is not a usable settings object (corrupt, a duplicate key, not an object).
+    private async Task<JsonObject?> ReadExistingObjectAsync(CancellationToken ct)
     {
+        if (!File.Exists(path)) return new JsonObject();
+
         try
         {
-            if (File.Exists(path) && JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)) is JsonObject existing)
+            if (JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)) is JsonObject existing)
             {
                 // JsonObject builds its key table on first use, and only then throws for a duplicate key.
                 // Touch it here, inside the try, rather than in the caller.
@@ -112,10 +128,10 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
-            // A corrupt file has nothing worth keeping. ArgumentException: a duplicate key. A file
-            // that cannot be read at all still throws, and the save reports it.
+            // Corrupt. ArgumentException: a duplicate key. A file that cannot be read at all still
+            // throws, and the save reports it.
         }
 
-        return new JsonObject();
+        return null;
     }
 }

@@ -128,6 +128,27 @@ public class DatasetPageTests : BunitContext
         cut.Find(".menu .mi.act.nsfw-toggle").TextContent.Should().Be("Unmark V3 as NSFW");
     }
 
+    // Review round 2 of PR #9: Blazor reuses the header across datasets and steps, so an open menu
+    // stayed open on the next page.
+    [Fact]
+    public void Another_dataset_or_step_closes_the_menu()
+    {
+        var anime = _store.Find("anime-girl")!;
+        var cut = Render<DatasetHeader>(p => p
+            .Add(h => h.Dataset, anime)
+            .Add(h => h.Version, anime.Versions[^1])
+            .Add(h => h.Step, "images"));
+
+        cut.Find("button.ver").Click();
+        cut.Render(p => p.Add(h => h.Step, "captions"));
+        cut.FindAll(".menu").Should().BeEmpty();
+
+        cut.Find("button.ver").Click();
+        var product = _store.Find("product-shots")!;
+        cut.Render(p => p.Add(h => h.Dataset, product).Add(h => h.Version, product.Versions[^1]));
+        cut.FindAll(".menu").Should().BeEmpty();
+    }
+
     [Fact]
     public void Clicking_outside_closes_the_menu()
     {

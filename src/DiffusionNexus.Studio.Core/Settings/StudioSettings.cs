@@ -16,7 +16,8 @@ public interface IStudioSettingsStore
     // One save per field, each writing only its own key under one lock: the update channel and the
     // sidebar state are saved by different services and must never overwrite each other, also not
     // when a field holds a value this build cannot read. Both throw when the file cannot be read or
-    // written; the caller decides what that means.
+    // written; the caller decides what that means. A file that is there but unusable is replaced only
+    // by a channel save; a sidebar save throws InvalidDataException instead.
 
     Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default);
 
