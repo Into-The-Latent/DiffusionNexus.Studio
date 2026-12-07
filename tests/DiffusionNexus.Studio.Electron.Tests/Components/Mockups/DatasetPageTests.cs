@@ -2,6 +2,8 @@ using Bunit;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Mockups;
 using DiffusionNexus.Studio.Electron.Mockups;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Sections;
@@ -19,10 +21,14 @@ public class DatasetPageTests : BunitContext
 {
     private readonly MockDatasetStore _store = new();
 
+    // The tests written before slice 3 run in NSFW mode, where nothing is hidden; the SFW tests set it.
+    private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
+
     public DatasetPageTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(_store);
+        Services.AddSingleton<IContentModeService>(_mode);
     }
 
     private IRenderedComponent<IComponent> RenderPage(string id = "anime-girl", string? query = null)
@@ -251,5 +257,108 @@ public class DatasetPageTests : BunitContext
         cut.FindAll(".side button").Single(b => b.TextContent == "Upscale small images").Click();
 
         cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would upscale small images"));
+    }
+
+    // Slice 3: the page follows the content mode.
+    private static IEnumerable<string> MenuVersions(IRenderedComponent<IComponent> cut) =>
+        cut.FindAll(".menu .mi.version .v").Select(v => v.TextContent);
+
+    [Fact]
+    public void Sfw_menu_lists_only_visible_versions_and_says_so()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+
+        cut.Find("button.ver").Click();
+
+        MenuVersions(cut).Should().Equal("V3", "V2");
+        cut.Find(".menu .hidden-note").TextContent.Should().Be("1 version hidden by SFW mode");
+    }
+
+    [Fact]
+    public async Task Switching_to_sfw_on_a_hidden_version_moves_to_a_visible_one()
+    {
+        var cut = RenderPage();
+        cut.Find("button.ver").Click();
+        cut.FindAll(".menu .mi.version")[2].Click();
+        cut.Find("button.ver").TextContent.Should().Contain("V1");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("button.ver").TextContent.Should().Contain("V3");
+            cut.Find("p.hidden-note").TextContent.Should().Be("V1 is hidden by SFW mode");
+        });
+    }
+
+    [Fact]
+    public void Marking_the_open_version_nsfw_in_sfw_moves_away()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+
+        cut.Find("button.ver").Click();
+        cut.Find(".menu .mi.act.nsfw-toggle").Click();
+
+        cut.Find("button.ver").TextContent.Should().Contain("V2");
+        cut.Find("p.hidden-note").TextContent.Should().Be("V3 is hidden by SFW mode");
+    }
+
+    [Fact]
+    public async Task Switching_while_the_menu_is_open_refilters_it()
+    {
+        var cut = RenderPage();
+        cut.Find("button.ver").Click();
+        MenuVersions(cut).Should().Equal("V3", "V2", "V1");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => MenuVersions(cut).Should().NotContain("V1"));
+    }
+
+    [Fact]
+    public void Deep_link_to_a_hidden_dataset_says_so()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage(id: "studio-portraits");
+
+        cut.Find("h1").TextContent.Should().Be("This dataset is hidden by SFW mode");
+        cut.Find("a[href='datasets']").TextContent.Should().Be("Back to datasets");
+        cut.FindAll("button.ver").Should().BeEmpty();
+
+        cut.Find("button.switch-nsfw").Click();
+
+        _mode.Mode.Should().Be(ContentMode.Nsfw);
+        cut.WaitForAssertion(() => cut.Find("button.ver").TextContent.Should().Contain("V1"));
+    }
+
+    [Fact]
+    public void Back_to_nsfw_clears_the_hidden_note()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+        cut.Find("button.ver").Click();
+        cut.Find(".menu .mi.act.nsfw-toggle").Click();
+        cut.FindAll("p.hidden-note").Should().HaveCount(1);
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => cut.FindAll("p.hidden-note").Should().BeEmpty());
+    }
+
+    [Fact]
+    public void New_version_from_an_nsfw_version_is_nsfw()
+    {
+        var cut = RenderPage();
+        cut.Find("button.ver").Click();
+        cut.FindAll(".menu .mi.version")[2].Click();
+
+        cut.Find("button.ver").Click();
+        cut.Find(".menu .mi.act.new").Click();
+
+        cut.Find("button.ver").TextContent.Should().Contain("V4");
+        cut.Find("button.ver").Click();
+        cut.FindAll(".menu .mi.version")[0].QuerySelector(".nsfw").Should().NotBeNull();
     }
 }

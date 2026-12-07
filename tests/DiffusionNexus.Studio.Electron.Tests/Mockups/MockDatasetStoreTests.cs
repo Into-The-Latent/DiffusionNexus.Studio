@@ -25,11 +25,11 @@ public class MockDatasetStoreTests
     }
 
     [Fact]
-    public void There_are_three_datasets_and_one_has_small_images()
+    public void There_are_four_datasets_and_one_has_small_images()
     {
         var store = new MockDatasetStore();
 
-        store.All.Should().HaveCount(3);
+        store.All.Should().HaveCount(4);
         store.All.Select(d => d.Id).Should().OnlyHaveUniqueItems();
         store.All.SelectMany(d => d.Versions).SelectMany(v => v.Images).Should().Contain(i => i.Flag == MockImageFlag.Small);
     }
@@ -79,5 +79,25 @@ public class MockDatasetStoreTests
         first.ToggleNsfw("anime-girl", 3);
 
         new MockDatasetStore().Find("anime-girl")!.Versions.Single(v => v.Number == 3).Nsfw.Should().BeFalse();
+    }
+
+    // Slice 3: one dataset SFW mode hides entirely, and derived versions inherit NSFW.
+    [Fact]
+    public void One_dataset_is_nsfw_only()
+    {
+        var portraits = new MockDatasetStore().Find("studio-portraits")!;
+
+        portraits.Name.Should().Be("Studio Portraits");
+        portraits.Versions.Should().ContainSingle().Which.Nsfw.Should().BeTrue();
+        portraits.Versions[0].Images.Should().HaveCount(30);
+    }
+
+    [Fact]
+    public void AddVersion_copies_the_nsfw_flag()
+    {
+        var store = new MockDatasetStore();
+
+        store.AddVersion("anime-girl", fromNumber: 1).Nsfw.Should().BeTrue();
+        store.AddVersion("anime-girl", fromNumber: 3).Nsfw.Should().BeFalse();
     }
 }

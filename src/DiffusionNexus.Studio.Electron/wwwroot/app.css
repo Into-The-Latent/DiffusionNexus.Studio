@@ -1045,6 +1045,41 @@ html, body {
     height: 100%;
 }
 
+/* What SFW mode hid: always said, with a count. */
+.mock-page .hidden-note,
+.dataset-page .hidden-note {
+    margin: 10px 14px 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.mock-page.wide .hidden-note {
+    margin: 14px 0 0;
+}
+
+.menu .hidden-note {
+    padding: 4px 8px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.hidden-actions {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.switch-nsfw {
+    padding: 5px 12px;
+    border-radius: 6px;
+    border: 1.5px solid #c94a4a;
+    background: rgba(201, 74, 74, .12);
+    color: #ffb0b0;
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
 .restart-note {
     margin: 8px 14px 0;
     color: #e8d68a;

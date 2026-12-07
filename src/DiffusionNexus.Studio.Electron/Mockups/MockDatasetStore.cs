@@ -61,6 +61,9 @@ public sealed class MockDatasetStore
             Seed("anime-girl", "Anime Girl", hue: 300, (1, 30, true), (2, 41, false), (3, 48, false)),
             Seed("product-shots", "Product Shots", hue: 30, (1, 24, false), (2, 36, false)),
             Seed("cyberpunk-city", "Cyberpunk City", hue: 190, (1, 52, false)),
+
+            // Slice 3: a dataset with no safe version, so SFW mode visibly hides a whole dataset.
+            Seed("studio-portraits", "Studio Portraits", hue: 20, (1, 30, true)),
         ];
 
         // Product photos from a phone: a few too small to train on, in the first version.
@@ -76,13 +79,16 @@ public sealed class MockDatasetStore
 
     public MockDataset? Find(string id) => _datasets.FirstOrDefault(d => d.Id == id);
 
-    /// <summary>A new version after the highest, with copies of <paramref name="fromNumber"/>'s images and captions.</summary>
+    /// <summary>
+    /// A new version after the highest, with copies of <paramref name="fromNumber"/>'s images and captions.
+    /// It inherits the NSFW mark: content made from NSFW content is NSFW (the content-mode rule).
+    /// </summary>
     public MockVersion AddVersion(string id, int fromNumber)
     {
         var dataset = Find(id) ?? throw new ArgumentException($"No dataset '{id}'.", nameof(id));
         var source = dataset.Versions.Single(v => v.Number == fromNumber);
 
-        var added = new MockVersion(dataset.Versions.Max(v => v.Number) + 1);
+        var added = new MockVersion(dataset.Versions.Max(v => v.Number) + 1) { Nsfw = source.Nsfw };
         added.Images.AddRange(source.Images.Select(i => i.Copy()));
         dataset.Versions.Add(added);
         return added;

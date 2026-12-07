@@ -1,9 +1,12 @@
 @page "/datasets/{Id}"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
 @inject MockDatasetStore Store
+@inject IContentModeService ContentModes
 
 <PageTitle>DiffusionNexus Studio</PageTitle>
 
-@if (_dataset is null || _version is null)
+@if (_dataset is null)
 {
     <PageHeader Title="Datasets" />
     <div class="mock-page">
@@ -13,16 +16,36 @@
         <p><a href="datasets">Back to datasets</a></p>
     </div>
 }
+else if (_version is null)
+{
+    @* Every version is hidden by SFW mode: also reached by a typed link or Back. *@
+    <PageHeader Title="Datasets" />
+    <div class="mock-page">
+        <MockupBanner />
+        <h1>This dataset is hidden by SFW mode</h1>
+        <p>@_dataset.Name has no version that SFW mode shows.</p>
+        <p class="hidden-actions">
+            <a href="datasets">Back to datasets</a>
+            @* The same app-wide switch as the header pill, not a control of this page. *@
+            <button class="switch-nsfw" @onclick="() => ContentModes.SetModeAsync(ContentMode.Nsfw)">Switch to NSFW</button>
+        </p>
+    </div>
+}
 else
 {
     @* The dataset's name, the version menu and the step switch sit in the header row, not on the page. *@
     <SectionContent SectionName="@MainLayout.HeaderSection">
         <DatasetHeader Dataset="_dataset" Version="_version" Step="@StepName"
+                       Versions="_visible.Items" HiddenVersions="_visible.HiddenCount"
                        OnVersion="OpenVersion" OnNewVersion="NewVersion" OnToggleNsfw="ToggleNsfw" />
     </SectionContent>
 
     <div class="dataset-page">
         <MockupBanner />
+        @if (_hiddenNote is not null)
+        {
+            <p class="hidden-note">@_hiddenNote</p>
+        }
         @if (_restartNote is not null)
         {
             <p class="restart-note">@_restartNote</p>
@@ -54,7 +77,9 @@ else
     private readonly MockNotes _notes = new();
     private MockDataset? _dataset;
     private MockVersion? _version;
+    private VisibleSet<MockVersion> _visible = new([], 0);
     private string? _restartNote;
+    private string? _hiddenNote;
 
     private string StepName => Step?.ToLowerInvariant() switch
     {
@@ -63,27 +88,71 @@ else
         _ => "images"
     };
 
+    protected override void OnInitialized() => ContentModes.Changed += OnContentModeChanged;
+
+    public void Dispose() => ContentModes.Changed -= OnContentModeChanged;
+
     protected override void OnParametersSet()
     {
-        // A step change keeps the version; another dataset opens on its highest version.
-        if (_dataset?.Id == Id) return;
+        // A step change keeps the version; another dataset opens on its highest visible version.
+        if (_dataset?.Id != Id)
+        {
+            _dataset = Store.Find(Id);
+            _version = null;
+            _restartNote = null;
+            _hiddenNote = null;
+        }
 
-        _dataset = Store.Find(Id);
-        _version = _dataset?.Versions.MaxBy(v => v.Number);
-        _restartNote = null;
+        Reconcile();
+    }
+
+    private void OnContentModeChanged() => _ = InvokeAsync(() =>
+    {
+        Reconcile();
+        StateHasChanged();
+    });
+
+    // The one place that applies the content mode to this page: which versions show, and what to do
+    // when the open one is no longer allowed. Called after everything that can change either.
+    private void Reconcile()
+    {
+        if (_dataset is null) return;
+
+        _visible = ContentRules.Filter(_dataset.Versions, v => v.Nsfw, ContentModes.Mode);
+        var highest = _visible.Items.MaxBy(v => v.Number);
+
+        if (_version is not null && !_visible.Items.Contains(_version))
+        {
+            // Never show a hidden version, and never move the user silently.
+            _hiddenNote = $"V{_version.Number} is hidden by SFW mode";
+            _version = highest;
+        }
+        else if (_version is null)
+        {
+            _version = highest;
+        }
+
+        if (ContentModes.Mode == ContentMode.Nsfw) _hiddenNote = null;
     }
 
     private void OpenVersion(int number)
     {
         _version = _dataset!.Versions.Single(v => v.Number == number);
         _restartNote = null;
+        _hiddenNote = null;
+        Reconcile();
     }
 
     private void NewVersion()
     {
         _version = Store.AddVersion(_dataset!.Id, _version!.Number);
         _restartNote = $"V{_version.Number} exists until Studio closes (mockup).";
+        Reconcile();
     }
 
-    private void ToggleNsfw() => Store.ToggleNsfw(_dataset!.Id, _version!.Number);
+    private void ToggleNsfw()
+    {
+        Store.ToggleNsfw(_dataset!.Id, _version!.Number);
+        Reconcile();
+    }
 }
