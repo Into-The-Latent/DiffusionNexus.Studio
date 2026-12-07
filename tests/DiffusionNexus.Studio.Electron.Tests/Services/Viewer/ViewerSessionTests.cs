@@ -77,6 +77,21 @@ public class ViewerSessionTests
     }
 
     [Fact]
+    public void A_note_shows_until_the_picture_changes()
+    {
+        var session = Create(C);
+        var changes = 0;
+        session.Changed += () => changes++;
+
+        session.ShowNote("The viewer window could not open.");
+
+        session.HiddenNote.Should().Be("The viewer window could not open.");
+        changes.Should().Be(1);
+        session.Next();
+        session.HiddenNote.Should().BeNull();
+    }
+
+    [Fact]
     public void SetItems_keeps_the_current_when_still_visible()
     {
         var session = Create(C);

@@ -40,7 +40,10 @@ public sealed class ViewerSession
 
     public ViewerPlacement Placement { get; set; } = ViewerPlacement.Docked;
 
-    /// <summary>Why the viewer moved on by itself: "img_014.png is hidden by SFW mode".</summary>
+    /// <summary>
+    /// Why the viewer moved on by itself ("img_014.png is hidden by SFW mode"), or why something it was
+    /// asked to do did not happen; gone when the picture changes.
+    /// </summary>
     public string? HiddenNote { get { lock (_gate) return _hiddenNote; } }
 
     public bool IsClosed { get { lock (_gate) return _closed; } }
@@ -128,6 +131,18 @@ public sealed class ViewerSession
                     _hiddenNote = $"{current.Title} is hidden by SFW mode";
                 }
             }
+        }
+
+        Changed?.Invoke();
+    }
+
+    /// <summary>Tells the user why something did not happen, e.g. the viewer window could not open.</summary>
+    public void ShowNote(string note)
+    {
+        lock (_gate)
+        {
+            if (_closed) return;
+            _hiddenNote = note;
         }
 
         Changed?.Invoke();

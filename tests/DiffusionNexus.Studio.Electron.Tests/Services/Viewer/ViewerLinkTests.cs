@@ -15,10 +15,13 @@ public class ViewerLinkTests
         public List<string> Calls { get; } = [];
         public bool IsAvailable => true;
 
+        /// <summary>Set it to keep OpenAsync waiting, as a real window takes a moment to open.</summary>
+        public TaskCompletionSource? Opening { get; set; }
+
         public Task OpenAsync(ViewerSession session)
         {
             Calls.Add("open");
-            return Task.CompletedTask;
+            return Opening?.Task ?? Task.CompletedTask;
         }
 
         public Task CloseAsync(ViewerSession session)
@@ -275,17 +278,93 @@ public class ViewerLinkTests
     public async Task Errors_in_dispatched_work_reach_the_page()
     {
         var errors = new List<Exception>();
+        var link = new ViewerLink<Item>(_selection, _sessions, _docked, _windows, Destinations.SendTo, Dispatch, ex =>
+        {
+            errors.Add(ex);
+            return Task.CompletedTask;
+        });
+        link.SendRequested += (_, _) => throw new InvalidOperationException("page failed");
+        link.Open(A);
+
+        link.Session!.RequestSend(Destinations.Comparer);
+        await Task.Yield();
+
+        errors.Should().ContainSingle().Which.Message.Should().Be("page failed");
+    }
+
+    // Review round 2 of #14: the old session's queued close must not unhook the viewer opened after it.
+    [Fact]
+    public async Task A_stale_close_leaves_the_new_viewer_linked()
+    {
+        var link = Link();
+        link.Open(A);
+        var first = link.Session!;
+        _queue = true;
+        first.Close();
+        _queue = false;
+        link.Open(C);
+        var second = link.Session!;
+
+        await RunQueued();
+
+        link.Session.Should().BeSameAs(second);
+        second.RequestUndock();
+        _windows.Calls.Should().Equal("open");
+        link.Dispose();
+        _docked.Session.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Undock_clicked_twice_opens_one_window()
+    {
+        var link = Link();
+        link.Open(A);
+        var session = link.Session!;
+        _windows.Opening = new TaskCompletionSource();
+
+        session.RequestUndock();
+        session.RequestUndock();
+        _windows.Opening.SetResult();
+        await Task.Yield();
+
+        _windows.Calls.Should().Equal("open");
+        session.Placement.Should().Be(ViewerPlacement.Undocked);
+        _docked.Session.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_hidden_picture_with_two_selected_still_says_why()
+    {
+        var link = Link();
+        link.Open(B);
+        _selection.CtrlClick(D);
+
+        _selection.SetItems([A, C, D]);
+
+        link.Session!.HiddenNote.Should().Be("b is hidden by SFW mode");
+        link.Session.Current.Should().BeSameAs(C);
+        _selection.SelectedInOrder.Should().Equal(C);
+    }
+
+    [Fact]
+    public async Task A_failed_undock_stays_docked_and_says_so()
+    {
+        var errors = new List<Exception>();
         var link = new ViewerLink<Item>(_selection, _sessions, _docked, new ThrowingWindows(), Destinations.SendTo, Dispatch, ex =>
         {
             errors.Add(ex);
             return Task.CompletedTask;
         });
         link.Open(A);
+        var session = link.Session!;
 
-        link.Session!.RequestUndock();
+        session.RequestUndock();
         await Task.Yield();
 
-        errors.Should().ContainSingle().Which.Message.Should().Be("no window");
+        errors.Should().BeEmpty();
+        _docked.Session.Should().BeSameAs(session);
+        session.Placement.Should().Be(ViewerPlacement.Docked);
+        session.HiddenNote.Should().Be("The viewer window could not open.");
     }
 
     [Fact]

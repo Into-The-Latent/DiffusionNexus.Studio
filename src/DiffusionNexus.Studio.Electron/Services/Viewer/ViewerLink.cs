@@ -23,6 +23,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private readonly IReadOnlyList<Destination> _destinations;
     private readonly Func<Func<Task>, Task> _dispatch;
     private readonly Func<Exception, Task>? _onError;
+    private bool _undocking;
 
     public ViewerLink(SelectionModel<TItem> selection, ViewerSessions sessions, DockedViewerHost docked,
                       IViewerWindowHost windows, IReadOnlyList<Destination> destinations, Func<Func<Task>, Task> dispatch,
@@ -107,9 +108,15 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     }
 
     // Grid → viewer: one picked picture shows in the viewer; with several picked it stays where it is.
+    // While the lists differ, the grid is mid-way through a list change (it drops hidden pictures from
+    // the selection before it announces the new list): the viewer waits for the list, so it can say
+    // why its picture went away.
     private void OnSelectionChanged()
     {
-        if (Session is { } session && _selection.Count == 1) session.Show(_selection.SelectedInOrder[0]);
+        if (Session is { } session && _selection.Count == 1 && session.Items.SequenceEqual(_selection.Items.Cast<IViewerItem>()))
+        {
+            session.Show(_selection.SelectedInOrder[0]);
+        }
     }
 
     private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList());
@@ -151,11 +158,27 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         return Task.CompletedTask;
     });
 
+    // A second click on Undock while the window is still opening is ignored: one viewer, one window.
+    // A window that cannot open leaves the viewer docked and says so; it is not worth the page.
     private void OnUndockRequested() => Run(async () =>
     {
-        if (Session is not { IsClosed: false } session) return;
+        if (_undocking || Session is not { IsClosed: false } session) return;
 
-        await _windows.OpenAsync(session);
+        _undocking = true;
+        try
+        {
+            await _windows.OpenAsync(session);
+        }
+        catch (Exception)
+        {
+            session.ShowNote("The viewer window could not open.");
+            return;
+        }
+        finally
+        {
+            _undocking = false;
+        }
+
         if (session.IsClosed) return;
         session.Placement = ViewerPlacement.Undocked;
         _docked.Close();
@@ -171,10 +194,13 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         if (!session.IsClosed) _docked.Open(session);
     });
 
-    // After the viewer closes, the last picture shown is the grid's selection.
+    // After the viewer closes, the last picture shown is the grid's selection. The page may already have
+    // opened a new viewer before this runs (a click right after the window's ✕): that one is left alone.
     private void OnClosed() => Run(() =>
     {
-        if (Session?.Current is TItem current && _selection.Items.Contains(current)
+        if (Session is not { IsClosed: true } session) return Task.CompletedTask;
+
+        if (session.Current is TItem current && _selection.Items.Contains(current)
             && !(_selection.Count == 1 && _selection.IsSelected(current)))
         {
             _selection.Click(current);
