@@ -78,6 +78,12 @@ owner decides. It does not refresh the npm inventory: an Electron.NET update (`.
 group `electron-net`) needs `-RefreshNpm` after a Release publish, by hand, before it is merged.
 Dependabot sends one PR per group (`electron-net`, `test-packages`, `packages`) and skips majors of
 `Microsoft.Extensions.*` / `Microsoft.AspNetCore.*`, which follow the .NET version.
+- Its commit carries `[dependabot skip]`, so Dependabot still rebases the PR over it, and the workflow
+  then recommits.
+- Its build tests the PR branch, not the merge with `main`: before merging a second Dependabot PR in the
+  same week, comment `@dependabot rebase` on it, so it is regenerated on top of the first.
+- GitHub may show "Approve workflows to run" after the bot's push. Approving is harmless (the inventory
+  job skips itself; the build then runs on the merge with `main`).
 
 ElectronNET installs its npm packages fresh on every build, by version range, so the packed versions
 can move without any change in this repo. That is why the npm part is checked differently:
