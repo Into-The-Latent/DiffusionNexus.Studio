@@ -1,0 +1,16 @@
+@* A module that comes in a later slice: its name, what it will hold, and the mockup marker. *@
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="@Title" />
+
+<div class="mock-page">
+    <MockupBanner />
+    <h1>@Title</h1>
+    <div class="mock-lines">@ChildContent</div>
+    <p class="later">Comes in a later slice.</p>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

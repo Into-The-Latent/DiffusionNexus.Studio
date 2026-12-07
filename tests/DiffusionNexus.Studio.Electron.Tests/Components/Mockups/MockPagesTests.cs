@@ -1,0 +1,156 @@
+using Bunit;
+using DiffusionNexus.Studio.Electron.Components.Mockups;
+using DiffusionNexus.Studio.Electron.Mockups;
+using DiffusionNexus.Studio.Electron.Services;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Mockups;
+
+/// <summary>Every mockup page says so, and the placeholders say what they will hold.</summary>
+public class MockPagesTests : BunitContext
+{
+    public MockPagesTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddSingleton(new MockDatasetStore());
+    }
+
+    private const string MockNamespace = "DiffusionNexus.Studio.Electron.Components.Mockups";
+
+    private static IEnumerable<Type> RoutableTypes() =>
+        typeof(MockupBanner).Assembly.GetTypes().Where(t => t.GetCustomAttributes(typeof(RouteAttribute), false).Length > 0);
+
+    // By reflection, not a hand-written list (review round 2 of PR #9): a new mock page that forgets
+    // the marker fails here.
+    private static IEnumerable<Type> MockPageTypes() => RoutableTypes().Where(t => t.Namespace == MockNamespace);
+
+    public static TheoryData<Type> MockPages()
+    {
+        var data = new TheoryData<Type>();
+        foreach (var t in MockPageTypes()) data.Add(t);
+        return data;
+    }
+
+    [Fact]
+    public void The_known_mock_pages_are_all_found()
+    {
+        MockPageTypes().Should().Contain(
+        [
+            typeof(LoraViewerPage), typeof(GalleryPage), typeof(ImageComparerPage), typeof(ImageEditorPage),
+            typeof(WorkflowsPage), typeof(InstallerManagerPage), typeof(SettingsPage), typeof(DatasetList), typeof(DatasetPage),
+        ]);
+    }
+
+    private IRenderedComponent<IComponent> RenderPage(Type page) =>
+        Render(b =>
+        {
+            b.OpenComponent(0, page);
+            if (page == typeof(DatasetPage)) b.AddAttribute(1, nameof(DatasetPage.Id), "anime-girl");
+            b.CloseComponent();
+        });
+
+    [Theory]
+    [MemberData(nameof(MockPages))]
+    public void Every_mock_page_shows_the_marker(Type page)
+    {
+        RenderPage(page).Find(".mockup-banner").TextContent.Should().Be("Mockup: sample data");
+    }
+
+    [Theory]
+    [MemberData(nameof(MockPages))]
+    public void Every_mock_page_lives_in_the_mockups_namespace(Type page)
+    {
+        page.Namespace.Should().Be("DiffusionNexus.Studio.Electron.Components.Mockups");
+    }
+
+    [Fact]
+    public void Placeholder_says_it_comes_later()
+    {
+        var cut = RenderPage(typeof(GalleryPage));
+
+        cut.Find("h1").TextContent.Should().Be("Gallery");
+        cut.Markup.Should().Contain("Comes in a later slice.");
+    }
+
+    [Fact]
+    public void Image_editor_names_the_image_from_the_query()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo("image-editor?from=Anime%20Girl%2Fimg_001.png");
+
+        var cut = Render<ImageEditorPage>();
+
+        cut.Markup.Should().Contain("Would open Anime Girl/img_001.png");
+    }
+
+    [Fact]
+    public void Image_editor_without_an_image_names_none()
+    {
+        var cut = Render<ImageEditorPage>();
+
+        cut.Markup.Should().NotContain("Would open");
+    }
+
+    [Fact]
+    public void Settings_links_to_the_licences()
+    {
+        Render<SettingsPage>().Find("a[href='licenses']").TextContent.Should().Be("Third-party licences");
+    }
+
+    [Fact]
+    public void Dataset_list_links_each_dataset()
+    {
+        var cut = Render<DatasetList>();
+
+        var cards = cut.FindAll("a.dataset-card");
+        cards.Should().HaveCount(3);
+        cut.Find("a.dataset-card[href='datasets/anime-girl']").TextContent.Should()
+            .Contain("Anime Girl").And.Contain("3 versions").And.Contain("48 images");
+    }
+
+    [Fact]
+    public void New_dataset_card_shows_the_note()
+    {
+        var cut = Render<DatasetList>();
+
+        cut.Find(".new-dataset").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would create a new dataset"));
+    }
+
+    [Fact]
+    public void Mock_datasets_are_searchable()
+    {
+        var index = new SearchIndex([new PageSearchSource(), new MockDatasetSearchSource(new MockDatasetStore())]);
+
+        index.Find("anime").Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
+    }
+
+    [Fact]
+    public void Mock_note_hides_after_its_duration()
+    {
+        var notes = new MockNotes { Duration = TimeSpan.FromMilliseconds(50) };
+        var cut = Render<MockNote>(p => p.Add(n => n.Notes, notes));
+
+        cut.InvokeAsync(() => notes.Show("do a thing"));
+        cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would do a thing"));
+
+        cut.WaitForAssertion(() => cut.FindAll(".mock-note").Should().BeEmpty(), TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task A_newer_note_replaces_the_older_one_and_keeps_its_own_time()
+    {
+        var notes = new MockNotes { Duration = TimeSpan.FromMilliseconds(300) };
+
+        notes.Show("first");
+        await Task.Delay(200);
+        notes.Show("second");
+        await Task.Delay(150);
+
+        // The first note's timer has run out, but it must not hide the second.
+        notes.Text.Should().Be("Mockup: this would second");
+    }
+}

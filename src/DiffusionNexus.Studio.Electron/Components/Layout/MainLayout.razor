@@ -1,21 +1,128 @@
 @inherits LayoutComponentBase
-@using DiffusionNexus.Studio.Electron.Services
+@implements IAsyncDisposable
+@using DiffusionNexus.Studio.Core.Settings
+@using Microsoft.AspNetCore.Components.Sections
+@inject IShellSettings ShellSettings
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
 
-<header class="top-bar">
-    <span class="top-bar-title">DiffusionNexus Studio</span>
-    <span class="top-bar-version">v@(AppVersion.Display)</span>
-    <nav class="top-bar-nav">
-        <NavLink href="" Match="NavLinkMatch.All">Updates</NavLink>
-        <NavLink href="licenses">Licences</NavLink>
-    </nav>
-</header>
+@* One header row: the window's own title bar is hidden (MainWindowOptions) and Windows draws its
+   caption buttons over the right end of this header, which stays draggable in CSS. *@
+<div class="app @(ShellSettings.SidebarCollapsed ? "collapsed" : null)">
+    <header class="bar">
+        <div class="lead">
+            <button class="burger" aria-label="Toggle sidebar" title="Toggle sidebar" @onclick="ToggleSidebarAsync">
+                <NavIcon Svg="@BurgerIcon" />
+            </button>
+            <span class="name">DiffusionNexus Studio</span>
+        </div>
 
-<main class="page">
-    @Body
-</main>
+        <div class="center">
+            <SectionOutlet SectionName="@HeaderSection" />
+        </div>
+
+        <button class="search-box" @onclick="OpenSearch">
+            <NavIcon Svg="@SearchIcon" />
+            <span>Search…</span>
+            <span class="kbd">Ctrl K</span>
+        </button>
+
+        @* Keeps the search box clear of the caption buttons Windows draws on top. *@
+        <div class="caption-space"></div>
+    </header>
+
+    <div class="body">
+        <Sidebar Collapsed="ShellSettings.SidebarCollapsed" />
+        <main class="content">
+            @Body
+        </main>
+    </div>
+
+    <ShellFooter />
+
+    <SearchPalette IsOpen="_searchOpen" OnClose="CloseSearch" />
+</div>
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
+
+@code {
+    /// <summary>The header's middle part; pages fill it through PageHeader or their own SectionContent.</summary>
+    public const string HeaderSection = "header-center";
+
+    private const string BurgerIcon = """<path d="M4 6h16M4 12h16M4 18h16"/>""";
+    private const string SearchIcon = """<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>""";
+
+    // No flash of an open sidebar: the prerender awaits this load before it writes any HTML, and the
+    // settings service is a singleton, so in the interactive render that follows the load is already
+    // done and completes at once. (ComponentBase would render before an unfinished load.)
+    protected override Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        ShellSettings.Changed += OnShellSettingsChanged;
+        return ShellSettings.LoadAsync();
+    }
+
+    private void OnShellSettingsChanged() => _ = InvokeAsync(StateHasChanged);
+
+    // A new page closes the palette: a sidebar link, Back, or a result it opened itself.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        if (!_searchOpen) return;
+
+        _ = InvokeAsync(() =>
+        {
+            _searchOpen = false;
+            StateHasChanged();
+        });
+    }
+
+    private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);
+
+    private bool _searchOpen;
+    private DotNetObjectReference<MainLayout>? _self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Not during prerender: OnAfterRender only runs once the circuit is interactive.
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("dnShell.registerHotkeys", _self);
+        }
+    }
+
+    /// <summary>Opens the search palette: the header's search box, and Ctrl K through shell.js.</summary>
+    [JSInvokable]
+    public Task OpenSearch() => InvokeAsync(() =>
+    {
+        _searchOpen = true;
+        StateHasChanged();
+    });
+
+    private void CloseSearch() => _searchOpen = false;
+
+    public async ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        ShellSettings.Changed -= OnShellSettingsChanged;
+
+        // The prerendered instance never got a circuit (no first OnAfterRender), and calling JS there
+        // throws InvalidOperationException, not JSDisconnectedException.
+        if (_self is null) return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.unregisterHotkeys");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window is closing; the listener goes with the page.
+        }
+
+        _self?.Dispose();
+    }
+}

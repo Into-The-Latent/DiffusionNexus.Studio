@@ -1,0 +1,73 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Updates
+@inject UpdaterLog Log
+
+<nav class="pane @(Collapsed ? "collapsed" : null)">
+    @foreach (var group in new[] { NavGroup.Train, NavGroup.Library, NavGroup.Create })
+    {
+        @* Train in the accent colour: building datasets is what the app is about. *@
+        <div class="grp @(group == NavGroup.Train ? "first" : null)">@group</div>
+        @foreach (var item in NavItems.All.Where(i => i.Group == group))
+        {
+            @Entry(item)
+        }
+    }
+
+    <div class="bottom">
+        @foreach (var item in NavItems.All.Where(i => i.Group == NavGroup.Bottom))
+        {
+            @Entry(item)
+        }
+
+        @if (!Collapsed)
+        {
+            @* Placeholders: the operator-edited community links (the old app's slots + "More") come later. *@
+            <div class="social">
+                <span title="@CommunityTooltip">▶</span>
+                <span title="@CommunityTooltip">☕</span>
+                <span title="@CommunityTooltip">💬</span>
+                <span title="@CommunityTooltip">⋯</span>
+            </div>
+        }
+    </div>
+</nav>
+
+@code {
+    private const string CommunityTooltip = "Community links come in a later slice";
+
+    /// <summary>Icons only; each entry keeps its name as a tooltip.</summary>
+    [Parameter] public bool Collapsed { get; set; }
+
+    protected override void OnInitialized() => Log.Changed += OnLogChanged;
+
+    public void Dispose() => Log.Changed -= OnLogChanged;
+
+    // UpdaterLog is raised from Electron's updater events, off the render thread.
+    private void OnLogChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private RenderFragment Entry(NavItem item) =>
+        item.Planned
+            ? @<div class="mod planned" title="@item.Title (planned)">
+                  <NavIcon Svg="@item.IconSvg" />
+                  <span class="lbl">@item.Title</span>
+                  <span class="tag">planned</span>
+              </div>
+            : @<NavLink class="mod" href="@item.Href" ActiveClass="on" title="@item.Title" Match="NavLinkMatch.Prefix">
+                  <NavIcon Svg="@item.IconSvg" />
+                  <span class="lbl">@item.Title</span>
+                  @if (item.Href == "updates" && Log.UpdateAvailable)
+                  {
+                      @* The only sign of a waiting update now that Updates is not the start page, so
+                         it stays visible (as a dot) when the sidebar is collapsed. *@
+                      @if (Collapsed)
+                      {
+                          <span class="badge-dot" title="An update is waiting"></span>
+                      }
+                      else
+                      {
+                          <span class="badge" title="An update is waiting">1</span>
+                      }
+                  }
+              </NavLink>;
+}

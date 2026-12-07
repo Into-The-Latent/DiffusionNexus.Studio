@@ -1,0 +1,29 @@
+@implements IDisposable
+
+@if (Notes.Text is { } text)
+{
+    <div class="mock-note" role="status">@text</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public MockNotes Notes { get; set; } = default!;
+
+    private MockNotes? _subscribed;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_subscribed, Notes)) return;
+
+        if (_subscribed is not null) _subscribed.Changed -= OnChanged;
+        Notes.Changed += OnChanged;
+        _subscribed = Notes;
+    }
+
+    // The hide comes from a timer thread.
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (_subscribed is not null) _subscribed.Changed -= OnChanged;
+    }
+}

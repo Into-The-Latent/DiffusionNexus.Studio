@@ -1,0 +1,28 @@
+@* Step 3: hand the version over for training. *@
+
+<div class="stage">
+    <div class="train">
+        <h2>@Dataset.Name, V@(Version.Number)</h2>
+
+        <div class="summary">
+            <div class="row" data-summary="images"><span>Images</span><span class="n">@Version.Images.Count</span></div>
+            <div class="row" data-summary="captions"><span>Captions done</span><span class="n">@Captioned of @Version.Images.Count</span></div>
+            <div class="row" data-summary="nsfw"><span>NSFW</span><span class="n">@(Version.Nsfw ? "Yes" : "No")</span></div>
+        </div>
+
+        <div class="train-actions">
+            <button class="btn primary" @onclick='() => Notes.Show($"export V{Version.Number} for training")'>Export for training</button>
+            <button class="btn" @onclick='() => Notes.Show("start the training in AI Toolkit")'>Train in AI Toolkit <span class="tag">planned</span></button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public MockDataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public MockVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public MockNotes Notes { get; set; } = default!;
+
+    private int Captioned => Version.Images.Count(i => !string.IsNullOrWhiteSpace(i.Caption));
+}

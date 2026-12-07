@@ -98,6 +98,18 @@ public class UpdateChannelServiceTests
         changed.Should().Be(1);
     }
 
+    // Slice 2: the channel and the sidebar state share one file.
+    [Fact]
+    public async Task Switch_keeps_the_sidebar_state()
+    {
+        _store.Saved = new StudioSettings(UpdateChannel.Stable, SidebarCollapsed: true);
+        var service = Create();
+
+        await service.SwitchAsync(UpdateChannel.Preview);
+
+        _store.Saved.Should().Be(new StudioSettings(UpdateChannel.Preview, SidebarCollapsed: true));
+    }
+
     [Fact]
     public async Task Switch_before_any_resolve_still_takes_effect()
     {
@@ -170,12 +182,15 @@ public class UpdateChannelServiceTests
             return Task.FromResult(new SettingsLoad(Saved, Reset));
         }
 
-        public Task SaveAsync(StudioSettings settings, CancellationToken ct = default)
+        public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default)
         {
             Saves++;
             if (SaveFailure is not null) throw SaveFailure;
-            Saved = settings;
+            Saved = Saved with { Channel = channel };
             return Task.CompletedTask;
         }
+
+        public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the sidebar state.");
     }
 }

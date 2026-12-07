@@ -1,0 +1,34 @@
+@page "/datasets"
+@inject MockDatasetStore Store
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Datasets" />
+
+<div class="mock-page wide">
+    <MockupBanner />
+
+    <div class="dataset-cards">
+        @foreach (var dataset in Store.All)
+        {
+            var latest = dataset.Versions.MaxBy(v => v.Number)!;
+            <a class="dataset-card" href="datasets/@dataset.Id">
+                <div class="cover" style="--hue:@latest.Images[0].Hue"></div>
+                <div class="dc-name">@dataset.Name</div>
+                <div class="dc-meta">@Plural(dataset.Versions.Count, "version") · @Plural(latest.Images.Count, "image")</div>
+            </a>
+        }
+
+        <button class="dataset-card new-dataset" @onclick='() => _notes.Show("create a new dataset")'>
+            <span class="plus">+</span>
+            <span>New dataset</span>
+        </button>
+    </div>
+
+    <MockNote Notes="_notes" />
+</div>
+
+@code {
+    private readonly MockNotes _notes = new();
+
+    private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+}

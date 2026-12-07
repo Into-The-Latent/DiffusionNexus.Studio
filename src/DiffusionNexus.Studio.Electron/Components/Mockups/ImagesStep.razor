@@ -1,0 +1,79 @@
+@* Step 1: gather the images and fix what would spoil the training. *@
+
+<div class="stage">
+    <div class="grid">
+        <div class="add" @onclick='() => Notes.Show("add images")'>
+            <NavIcon Svg='<path d="M12 5v14M5 12h14"/>' />
+            <span>Add images</span>
+            <small>drop · folder · Gallery</small>
+        </div>
+
+        @foreach (var image in Version.Images)
+        {
+            <div class="thumb @MarkClass(image.Flag) @(image == _selected ? "sel" : null)"
+                 style="--hue:@image.Hue" title="@image.Name" @onclick="() => _selected = image"></div>
+        }
+    </div>
+
+    <div class="side">
+        <div>
+            <h5>Check</h5>
+            <div class="row" data-check="images"><span>Images</span><span class="n">@Version.Images.Count</span></div>
+            <div class="row" data-check="blurry"><span>Blurry</span><span class="n warn-n">@Count(MockImageFlag.Blurry)</span></div>
+            <div class="row" data-check="duplicates"><span>Duplicates</span><span class="n dup-n">@Count(MockImageFlag.Duplicate)</span></div>
+            <div class="row" data-check="small"><span>Below 1024 px</span><span class="n">@Count(MockImageFlag.Small)</span></div>
+        </div>
+
+        <div>
+            <h5>Fix all</h5>
+            <button class="btn" @onclick='() => Notes.Show("crop and scale every image to the training buckets")'>Crop / scale to buckets</button>
+            <button class="btn" @onclick='() => Notes.Show("upscale small images")'>Upscale small images</button>
+        </div>
+
+        <div>
+            <h5>Selected image</h5>
+            @if (_selected is null)
+            {
+                <span class="btn primary disabled">Edit in Image Editor</span>
+                <p class="hint">Click an image first.</p>
+            }
+            else
+            {
+                <a class="btn primary" href="@EditorHref(_selected)">Edit in Image Editor</a>
+                <p class="hint">@_selected.Name</p>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public MockDataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public MockVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public MockNotes Notes { get; set; } = default!;
+
+    private MockImage? _selected;
+    private MockVersion? _shown;
+
+    protected override void OnParametersSet()
+    {
+        // Another version: its images are other objects, so nothing stays selected.
+        if (!ReferenceEquals(_shown, Version)) _selected = null;
+        _shown = Version;
+    }
+
+    private int Count(MockImageFlag flag) => Version.Images.Count(i => i.Flag == flag);
+
+    private static string? MarkClass(MockImageFlag flag) => flag switch
+    {
+        MockImageFlag.Blurry => "warn",
+        MockImageFlag.Duplicate => "dup",
+        MockImageFlag.Small => "small",
+        _ => null
+    };
+
+    // The Image Editor lives under Create; a dataset reaches it with the image named in the query.
+    private string EditorHref(MockImage image) =>
+        "image-editor?from=" + Uri.EscapeDataString(Dataset.Name + "/" + image.Name);
+}

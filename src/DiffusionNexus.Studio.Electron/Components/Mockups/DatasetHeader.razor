@@ -1,0 +1,83 @@
+@* The dataset page's part of the header row: where you are, which version, which step. *@
+
+<span class="crumb"><a href="datasets">Datasets</a>&nbsp;›<b>@Dataset.Name</b></span>
+
+<div class="ver-wrap">
+    <button class="ver" @onclick="() => _open = !_open">V@(Version.Number) <span class="caret">▾</span></button>
+
+    @if (_open)
+    {
+        <div class="menu-backdrop" @onclick="() => _open = false"></div>
+        <div class="menu">
+            @foreach (var version in Dataset.Versions.OrderByDescending(v => v.Number))
+            {
+                <div class="mi version" @onclick="() => PickAsync(version.Number)">
+                    <span class="v">V@(version.Number)</span>
+                    <span class="cnt">@version.Images.Count images</span>
+                    @if (version.Nsfw)
+                    {
+                        <span class="nsfw">NSFW</span>
+                    }
+                    @if (version == Version)
+                    {
+                        <span class="chk">✓</span>
+                    }
+                </div>
+            }
+            <div class="sep"></div>
+            <div class="mi act new" @onclick="NewAsync">+ New version from V@(Version.Number)</div>
+            <div class="mi act nsfw-toggle" @onclick="ToggleAsync">@(Version.Nsfw ? "Unmark" : "Mark") V@(Version.Number) as NSFW</div>
+        </div>
+    }
+</div>
+
+<div class="seg">
+    @foreach (var (step, label) in Steps)
+    {
+        <a class="@(step == Step ? "on" : null)" href="datasets/@(Dataset.Id)?step=@step">@label</a>
+    }
+</div>
+
+@code {
+    private static readonly (string Step, string Label)[] Steps = [("images", "Images"), ("captions", "Captions"), ("train", "Train")];
+
+    [Parameter, EditorRequired] public MockDataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public MockVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public string Step { get; set; } = "images";
+
+    [Parameter] public EventCallback<int> OnVersion { get; set; }
+
+    [Parameter] public EventCallback OnNewVersion { get; set; }
+
+    [Parameter] public EventCallback OnToggleNsfw { get; set; }
+
+    private bool _open;
+    private (string Id, string Step)? _shown;
+
+    protected override void OnParametersSet()
+    {
+        // Blazor reuses this header across datasets and steps: another page closes the menu.
+        if (_shown != (Dataset.Id, Step)) _open = false;
+        _shown = (Dataset.Id, Step);
+    }
+
+    private async Task PickAsync(int number)
+    {
+        _open = false;
+        await OnVersion.InvokeAsync(number);
+    }
+
+    private async Task NewAsync()
+    {
+        _open = false;
+        await OnNewVersion.InvokeAsync();
+    }
+
+    private async Task ToggleAsync()
+    {
+        _open = false;
+        await OnToggleNsfw.InvokeAsync();
+    }
+}

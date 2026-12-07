@@ -7,24 +7,29 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// The settings file. Read and written as a JSON object rather than a fixed type, so keys a later
 /// build adds survive being saved by an older one (a user who goes back to Stable keeps them).
 /// Written to a temp file and moved into place, so a crash mid-write leaves the old file whole.
+/// Register one instance per file: the write lock lives in it.
 /// </summary>
 public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 {
     private const string ChannelKey = "channel";
+    private const string SidebarCollapsedKey = "sidebarCollapsed";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    // One writer at a time: a save is a read-change-write, and the store is a singleton shared by
+    // every service that keeps a field in this file.
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
     public async Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
     {
         if (!File.Exists(path)) return new SettingsLoad(Defaults, WasReset: false);
 
+        JsonNode? document;
         try
         {
-            var text = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
-            var channel = JsonNode.Parse(text)?[ChannelKey]?.GetValue<string>();
-            return Enum.TryParse<UpdateChannel>(channel, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed)
-                ? new SettingsLoad(new StudioSettings(parsed), WasReset: false)
-                : new SettingsLoad(Defaults, WasReset: true);
+            document = JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false));
+            // JsonObject builds its key table on first use, and only then throws for a duplicate key.
+            if (document is JsonObject o) _ = o.Count;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -33,29 +38,87 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             // page must open whatever is in this file.
             return new SettingsLoad(Defaults, WasReset: true);
         }
+
+        // Not an object at all is not the shape we wrote: start on Stable and say so.
+        if (document is not JsonObject settingsObject) return new SettingsLoad(Defaults, WasReset: true);
+
+        // The fields are read independently: a broken channel does not cost the sidebar state, and
+        // a missing or odd sidebar value is just "open", never a reset (slice 1 files have none).
+        // A missing channel is Stable without a reset too: each save writes only its own field, so a
+        // fresh install whose first save is the sidebar has no channel yet. Only a channel value
+        // that is there and unusable counts as a reset.
+        var hasChannel = settingsObject.ContainsKey(ChannelKey);
+        var channel = ReadChannel(settingsObject);
+        var settings = new StudioSettings(channel ?? UpdateChannel.Stable, ReadSidebarCollapsed(settingsObject));
+        return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
-    public async Task SaveAsync(StudioSettings settings, CancellationToken ct = default)
+    // The channel is the user's explicit choice and settles a reset, so it may replace an unusable
+    // file. The sidebar state may not: overwriting a broken file with only the sidebar key would erase
+    // the evidence, and the next start would run on Stable without the "settings were reset" notice.
+    public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default) =>
+        SaveKeyAsync(ChannelKey, channel.ToString(), replaceUnusableFile: true, ct);
+
+    public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) =>
+        SaveKeyAsync(SidebarCollapsedKey, collapsed, replaceUnusableFile: false, ct);
+
+    // Writes one key and keeps every other key as it is in the file, whatever its value: a channel
+    // this build cannot read survives a sidebar save. The file is read once, inside the lock, and a
+    // file that cannot be read fails the save instead of being written over from defaults.
+    private async Task SaveKeyAsync(string key, JsonNode value, bool replaceUnusableFile, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(settings);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
-        var document = await ReadExistingObjectAsync(ct).ConfigureAwait(false);
-        document[ChannelKey] = settings.Channel.ToString();
+            var document = await ReadExistingObjectAsync(ct).ConfigureAwait(false);
+            if (document is null)
+            {
+                if (!replaceUnusableFile)
+                {
+                    throw new InvalidDataException($"The settings file '{path}' cannot be used; only a channel switch may replace it.");
+                }
 
-        var temp = path + ".tmp";
-        await File.WriteAllTextAsync(temp, document.ToJsonString(Indented), ct).ConfigureAwait(false);
-        File.Move(temp, path, overwrite: true);
+                document = new JsonObject();
+            }
+
+            document[key] = value;
+
+            var temp = path + ".tmp";
+            await File.WriteAllTextAsync(temp, document.ToJsonString(Indented), ct).ConfigureAwait(false);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
+
+    private static UpdateChannel? ReadChannel(JsonObject document)
+    {
+        if (document[ChannelKey] is not JsonValue value || !value.TryGetValue<string>(out var text))
+        {
+            return null;
+        }
+
+        return Enum.TryParse<UpdateChannel>(text, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed) ? parsed : null;
+    }
+
+    private static bool ReadSidebarCollapsed(JsonObject document) =>
+        document[SidebarCollapsedKey] is JsonValue value && value.TryGetValue<bool>(out var collapsed) && collapsed;
 
     private static StudioSettings Defaults => new(UpdateChannel.Stable);
 
-    // The current file's keys, or a fresh object when there is no usable file to keep them from.
-    private async Task<JsonObject> ReadExistingObjectAsync(CancellationToken ct)
+    // The current file's keys; a fresh object when there is no file; null when there is a file but it
+    // is not a usable settings object (corrupt, a duplicate key, not an object).
+    private async Task<JsonObject?> ReadExistingObjectAsync(CancellationToken ct)
     {
+        if (!File.Exists(path)) return new JsonObject();
+
         try
         {
-            if (File.Exists(path) && JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)) is JsonObject existing)
+            if (JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)) is JsonObject existing)
             {
                 // JsonObject builds its key table on first use, and only then throws for a duplicate key.
                 // Touch it here, inside the try, rather than in the caller.
@@ -65,10 +128,10 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
-            // A corrupt file has nothing worth keeping. ArgumentException: a duplicate key. A file
-            // that cannot be read at all still throws, and the save reports it.
+            // Corrupt. ArgumentException: a duplicate key. A file that cannot be read at all still
+            // throws, and the save reports it.
         }
 
-        return new JsonObject();
+        return null;
     }
 }

@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
 using FluentAssertions;
@@ -21,6 +22,9 @@ public class DependencyInjectionTests
         typeof(IUpdateChannelService),
         typeof(UpdaterLog),
         typeof(AppUpdateChecker),
+        typeof(IShellSettings),
+        typeof(SearchIndex),
+        typeof(MockDatasetStore),
     };
 
     private static ServiceProvider BuildAppContainer()
@@ -28,7 +32,16 @@ public class DependencyInjectionTests
         var services = new ServiceCollection();
         services.AddStudioCore();
         services.AddStudioHostServices();
+        services.AddStudioMockups();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+    }
+
+    [Fact]
+    public void The_mock_datasets_feed_the_search()
+    {
+        using var provider = BuildAppContainer();
+
+        provider.GetRequiredService<SearchIndex>().Find("anime").Should().ContainSingle(e => e.Kind == "Dataset");
     }
 
     [Theory]

@@ -1,0 +1,15 @@
+@page "/image-editor"
+
+<ModulePlaceholder Title="Image Editor">
+    <p>Crop, extend, inpaint, remove the background, upscale and adjust colours, one image at a time.</p>
+    <p>Datasets open it with "Edit in Image Editor"; the Gallery sends pictures here too.</p>
+    @if (!string.IsNullOrWhiteSpace(From))
+    {
+        <p class="from">Would open @From</p>
+    }
+</ModulePlaceholder>
+
+@code {
+    /// <summary>The image a dataset asked to edit: "dataset name/file name".</summary>
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+}

@@ -1,0 +1,8 @@
+@page "/"
+@inject NavigationManager Navigation
+
+@* Train is the first group: the app opens on the datasets. *@
+
+@code {
+    protected override void OnInitialized() => Navigation.NavigateTo("datasets", replace: true);
+}

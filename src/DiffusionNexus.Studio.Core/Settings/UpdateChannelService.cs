@@ -77,7 +77,7 @@ public sealed class UpdateChannelService(IStudioSettingsStore store, Func<string
                 throw new InvalidOperationException($"The update channel is set by {EnvironmentVariable} for this run.");
             }
 
-            await store.SaveAsync(new StudioSettings(channel), ct).ConfigureAwait(false);
+            await store.SaveChannelAsync(channel, ct).ConfigureAwait(false);
             _saved = channel;
             SettingsWereReset = false;
         }

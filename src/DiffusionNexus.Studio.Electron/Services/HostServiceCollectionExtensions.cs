@@ -27,6 +27,11 @@ public static class HostServiceCollectionExtensions
             sp.GetRequiredService<UpdaterLog>(),
             sp.GetRequiredService<IAppReleaseFeed>()));
 
+        // The Ctrl K search. Every ISearchSource registered anywhere feeds it; the pages' source is
+        // here, the datasets' comes with whatever provides datasets.
+        services.AddSingleton<ISearchSource, PageSearchSource>();
+        services.AddSingleton<SearchIndex>();
+
         return services;
     }
 }
