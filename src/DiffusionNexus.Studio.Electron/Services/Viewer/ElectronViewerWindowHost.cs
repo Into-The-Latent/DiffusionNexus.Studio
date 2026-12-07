@@ -72,8 +72,9 @@ public sealed class ElectronViewerWindowHost(IServer server) : IViewerWindowHost
         return $"{uri.Scheme}://{uri.Host}:{uri.Port}";
     }
 
-    // Beside the main window when the screen has room there (right first, then left); otherwise the
-    // window keeps Electron's centred default.
+    // Beside the main window when a screen has room there (right first, then left); otherwise centred
+    // on the main window's own screen. Electron's default would centre it on the primary screen, which
+    // may be another monitor than the one the user works on (found on screen, 2026-12-07).
     private static async Task PlaceBesideAsync(BrowserWindow window, BrowserWindow? main)
     {
         if (main is null) return;
@@ -84,14 +85,25 @@ public sealed class ElectronViewerWindowHost(IServer server) : IViewerWindowHost
         {
             var candidate = new Rectangle { X = x, Y = bounds.Y, Width = options.Width, Height = options.Height };
             var display = await ElectronNET.API.Electron.Screen.GetDisplayMatchingAsync(candidate);
-            var area = display.WorkArea;
-            if (candidate.X >= area.X && candidate.Y >= area.Y
-                && candidate.X + candidate.Width <= area.X + area.Width
-                && candidate.Y + candidate.Height <= area.Y + area.Height)
+            if (Fits(candidate, display.WorkArea))
             {
                 window.SetBounds(candidate);
                 return;
             }
         }
+
+        var own = (await ElectronNET.API.Electron.Screen.GetDisplayMatchingAsync(bounds)).WorkArea;
+        var width = Math.Min(options.Width, own.Width);
+        var height = Math.Min(options.Height, own.Height);
+        window.SetBounds(new Rectangle
+        {
+            X = own.X + (own.Width - width) / 2,
+            Y = own.Y + (own.Height - height) / 2,
+            Width = width,
+            Height = height
+        });
     }
+
+    private static bool Fits(Rectangle r, Rectangle area) =>
+        r.X >= area.X && r.Y >= area.Y && r.X + r.Width <= area.X + area.Width && r.Y + r.Height <= area.Y + area.Height;
 }
