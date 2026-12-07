@@ -45,6 +45,11 @@ builder.UseElectron(args, async (IServiceProvider services) =>
     var window = await Electron.WindowManager.CreateWindowAsync(MainWindowOptions.Create());
     window.OnReadyToShow += () => window.Show();
 
+    // The main window is the app: closing it quits, undocked viewer windows included. Without this an
+    // open viewer window keeps Electron (and this process) alive until Blazor drops the main window's
+    // circuit, which can take minutes when the disconnect message is lost.
+    window.OnClosed += () => Electron.App.Quit();
+
     // Wired once, here, rather than from a component -- see UpdaterLog for why.
     var log = services.GetRequiredService<UpdaterLog>();
 
