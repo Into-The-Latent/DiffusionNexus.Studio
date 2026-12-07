@@ -35,31 +35,7 @@ builder.Services.AddStudioHostServices();
 // useful for UI work without paying Electron startup on every iteration.
 builder.UseElectron(args, async (IServiceProvider services) =>
 {
-    var options = new BrowserWindowOptions
-    {
-        Title = "DiffusionNexus Studio",
-        Icon = AppBranding.WindowIconPath,
-        Width = 1100,
-        Height = 800,
-        MinWidth = 900,
-        MinHeight = 650,
-        Center = true,
-
-        // Blazor negotiates its own SignalR circuit after first paint; without this the window
-        // is shown before the circuit is live and the user sees a blank frame.
-        IsRunningBlazor = true,
-
-        // Shown from OnReadyToShow instead, so the window never appears unpainted.
-        Show = false
-    };
-
-    // The app is Windows-only; the guard is what the platform analyzer needs to see.
-    if (OperatingSystem.IsWindows())
-    {
-        options.AutoHideMenuBar = true;
-    }
-
-    var window = await Electron.WindowManager.CreateWindowAsync(options);
+    var window = await Electron.WindowManager.CreateWindowAsync(MainWindowOptions.Create());
     window.OnReadyToShow += () => window.Show();
 
     // Wired once, here, rather than from a component -- see UpdaterLog for why.

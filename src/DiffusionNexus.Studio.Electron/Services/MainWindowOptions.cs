@@ -1,0 +1,58 @@
+using ElectronNET.API.Entities;
+
+namespace DiffusionNexus.Studio.Electron.Services;
+
+/// <summary>
+/// The main window. Its own title bar is hidden: the app's 38 px header row takes its place, and
+/// Windows draws the minimise / maximise / close buttons over the header's right end (Electron's
+/// title-bar overlay). The header is draggable in CSS (<c>-webkit-app-region</c>), so the window
+/// still moves by it. Out of Program.cs so a test can check it.
+/// </summary>
+public static class MainWindowOptions
+{
+    /// <summary>The header row's height; the overlay's caption buttons are drawn at the same height.</summary>
+    public const int HeaderHeight = 38;
+
+    public static BrowserWindowOptions Create()
+    {
+        var options = new BrowserWindowOptions
+        {
+            Title = "DiffusionNexus Studio",
+            Icon = AppBranding.WindowIconPath,
+
+            // Room for the 220 px sidebar plus the dataset page's 230 px side panel; the minimum
+            // still fits a 1366-wide laptop screen.
+            Width = 1280,
+            Height = 800,
+            MinWidth = 1000,
+            MinHeight = 650,
+            Center = true,
+
+            TitleBarStyle = TitleBarStyle.hidden,
+
+            // Blazor negotiates its own SignalR circuit after first paint; without this the window
+            // is shown before the circuit is live and the user sees a blank frame.
+            IsRunningBlazor = true,
+
+            // Shown from OnReadyToShow instead, so the window never appears unpainted.
+            Show = false
+        };
+
+        // The app is Windows-only; the guard is what the platform analyzer needs to see.
+        if (OperatingSystem.IsWindows())
+        {
+            options.AutoHideMenuBar = true;
+
+            // Same colours as the header (#181818 pane, #e6e6e6 text), so the caption buttons look
+            // like part of it.
+            options.TitleBarOverlay = new TitleBarOverlay
+            {
+                Color = "#181818",
+                SymbolColor = "#e6e6e6",
+                Height = HeaderHeight
+            };
+        }
+
+        return options;
+    }
+}
