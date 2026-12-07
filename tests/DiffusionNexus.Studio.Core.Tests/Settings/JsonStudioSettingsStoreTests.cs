@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
 using FluentAssertions;
 using Xunit;
@@ -298,5 +299,68 @@ public class JsonStudioSettingsStoreTests : IDisposable
         await act.Should().ThrowAsync<InvalidDataException>();
         File.ReadAllText(SettingsPath).Should().Be(content);
         (await Store().LoadAsync()).WasReset.Should().BeTrue();
+    }
+
+    // Slice 3: the content mode and the start setting share the file.
+    [Fact]
+    public async Task Content_and_start_modes_round_trip()
+    {
+        await Store().SaveContentModeAsync(ContentMode.Nsfw);
+        await Store().SaveStartModeAsync(StartMode.Sfw);
+
+        var settings = (await Store().LoadAsync()).Settings;
+        settings.ContentMode.Should().Be(ContentMode.Nsfw);
+        settings.StartMode.Should().Be(StartMode.Sfw);
+        var text = File.ReadAllText(SettingsPath);
+        text.Should().Contain("\"contentMode\": \"Nsfw\"").And.Contain("\"startMode\": \"Sfw\"");
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"contentMode\":\"Nope\",\"startMode\":7}")]
+    [InlineData("{\"contentMode\":null}")]
+    public async Task Missing_or_invalid_modes_load_as_sfw_and_as_left_without_reset(string content)
+    {
+        WriteFile(content);
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.ContentMode.Should().Be(ContentMode.Sfw);
+        load.Settings.StartMode.Should().Be(StartMode.AsLeft);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    public async Task Mode_saves_never_replace_an_unusable_file(string content)
+    {
+        WriteFile(content);
+
+        var mode = () => Store().SaveContentModeAsync(ContentMode.Nsfw);
+        var start = () => Store().SaveStartModeAsync(StartMode.Nsfw);
+
+        await mode.Should().ThrowAsync<InvalidDataException>();
+        await start.Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
+    [Fact]
+    public async Task Every_save_keeps_the_other_keys()
+    {
+        WriteFile("{\"channel\":\"Preview\",\"sidebarCollapsed\":true,\"contentMode\":\"Nsfw\",\"startMode\":\"Sfw\"}");
+        var store = Store();
+
+        await store.SaveChannelAsync(UpdateChannel.Stable);
+        (await store.LoadAsync()).Settings.Should().Be(new StudioSettings(UpdateChannel.Stable, true, ContentMode.Nsfw, StartMode.Sfw));
+
+        await store.SaveSidebarCollapsedAsync(false);
+        (await store.LoadAsync()).Settings.Should().Be(new StudioSettings(UpdateChannel.Stable, false, ContentMode.Nsfw, StartMode.Sfw));
+
+        await store.SaveContentModeAsync(ContentMode.Sfw);
+        (await store.LoadAsync()).Settings.Should().Be(new StudioSettings(UpdateChannel.Stable, false, ContentMode.Sfw, StartMode.Sfw));
+
+        await store.SaveStartModeAsync(StartMode.AsLeft);
+        (await store.LoadAsync()).Settings.Should().Be(new StudioSettings(UpdateChannel.Stable, false, ContentMode.Sfw, StartMode.AsLeft));
     }
 }

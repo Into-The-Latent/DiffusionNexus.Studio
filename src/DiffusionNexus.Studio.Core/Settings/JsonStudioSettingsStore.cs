@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DiffusionNexus.Studio.Core.Content;
 
 namespace DiffusionNexus.Studio.Core.Settings;
 
@@ -13,6 +14,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 {
     private const string ChannelKey = "channel";
     private const string SidebarCollapsedKey = "sidebarCollapsed";
+    private const string ContentModeKey = "contentMode";
+    private const string StartModeKey = "startMode";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -49,7 +52,12 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         // that is there and unusable counts as a reset.
         var hasChannel = settingsObject.ContainsKey(ChannelKey);
         var channel = ReadChannel(settingsObject);
-        var settings = new StudioSettings(channel ?? UpdateChannel.Stable, ReadSidebarCollapsed(settingsObject));
+        // The modes, like the sidebar, never count as a reset: unusable means the safe default.
+        var settings = new StudioSettings(
+            channel ?? UpdateChannel.Stable,
+            ReadSidebarCollapsed(settingsObject),
+            ReadEnum(settingsObject, ContentModeKey, ContentMode.Sfw),
+            ReadEnum(settingsObject, StartModeKey, StartMode.AsLeft));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -61,6 +69,12 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) =>
         SaveKeyAsync(SidebarCollapsedKey, collapsed, replaceUnusableFile: false, ct);
+
+    public Task SaveContentModeAsync(ContentMode mode, CancellationToken ct = default) =>
+        SaveKeyAsync(ContentModeKey, mode.ToString(), replaceUnusableFile: false, ct);
+
+    public Task SaveStartModeAsync(StartMode start, CancellationToken ct = default) =>
+        SaveKeyAsync(StartModeKey, start.ToString(), replaceUnusableFile: false, ct);
 
     // Writes one key and keeps every other key as it is in the file, whatever its value: a channel
     // this build cannot read survives a sidebar save. The file is read once, inside the lock, and a
@@ -104,6 +118,12 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
         return Enum.TryParse<UpdateChannel>(text, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed) ? parsed : null;
     }
+
+    private static T ReadEnum<T>(JsonObject document, string key, T fallback) where T : struct, Enum =>
+        document[key] is JsonValue value && value.TryGetValue<string>(out var text)
+            && Enum.TryParse<T>(text, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : fallback;
 
     private static bool ReadSidebarCollapsed(JsonObject document) =>
         document[SidebarCollapsedKey] is JsonValue value && value.TryGetValue<bool>(out var collapsed) && collapsed;
