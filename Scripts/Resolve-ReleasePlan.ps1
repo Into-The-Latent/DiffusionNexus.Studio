@@ -54,11 +54,14 @@ function Stop-Release([string]$Message) {
     exit 1
 }
 
-$plainTag = '^v(\d+)\.(\d+)\.(\d+)$'
+# Plain X.Y.Z as semver has it: no leading zeros (0.04.1 is not semver, and would read as 0.4.1 here).
+$plainVersion = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'
 
 function Get-PlainVersions([string[]]$Tags) {
     # Where first: with no tags at all the pipeline carries a single $null.
-    @($Tags | Where-Object { $_ } | ForEach-Object { $_.Trim() } | Where-Object { $_ -match $plainTag } |
+    $parsed = $null
+    @($Tags | Where-Object { $_ } | ForEach-Object { $_.Trim() } |
+        Where-Object { $_.StartsWith('v') -and $_.Substring(1) -match $plainVersion -and [version]::TryParse($_.Substring(1), [ref]$parsed) } |
         ForEach-Object { [version]$_.Substring(1) } | Sort-Object)
 }
 
@@ -70,7 +73,7 @@ function Get-NextPatch([version[]]$Versions) {
 
 # 1. Normalise.
 $Version = $Version.Trim()
-if ($Version.StartsWith('v')) { $Version = $Version.Substring(1) }
+if ($Version -match '^[vV]') { $Version = $Version.Substring(1) }
 
 $allTags = @(git -C $RepoRoot tag --list 'v*')
 if ($LASTEXITCODE -ne 0) { Stop-Release "Could not read the tags of '$RepoRoot'." }
@@ -110,7 +113,13 @@ if (-not $Version) {
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
     Stop-Release "The version '$Version' is not a plain X.Y.Z. A suffix such as -beta is not allowed: electron-updater would match releases by the suffix and turn pre-releases on. Preview is the GitHub pre-release flag instead."
 }
-$requested = [version]$Version
+if ($Version -notmatch $plainVersion) {
+    Stop-Release "The version '$Version' has a leading zero in one of its numbers. Write it without (0.4.1, not 0.04.1): it is not a valid version for the updater."
+}
+$requested = $null
+if (-not [version]::TryParse($Version, [ref]$requested)) {
+    Stop-Release "The version '$Version' has a number that is too large."
+}
 
 # 5. Tag and order, for releases only.
 if ($Kind -ne 'test') {

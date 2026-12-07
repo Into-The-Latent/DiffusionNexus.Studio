@@ -30,7 +30,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+    [Parameter(Mandatory)][ValidatePattern('^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')][string]$Version,
     [Parameter(Mandatory)][ValidateSet('test', 'release')][string]$Kind,
     [Parameter(Mandatory)][string]$OutDir
 )

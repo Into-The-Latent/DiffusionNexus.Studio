@@ -77,6 +77,20 @@ function Resolve-LicenseFromUrl([string]$Url, [hashtable]$Map) {
     $null
 }
 
+# The status of one inventory row, and its violation text or $null. $Problem is set when the licence
+# could not be read as an expression (a licence file, no licence declared); an owner exception still
+# applies then, so a decision about such a package can take effect without a code change.
+function Get-LicenseStatus([string]$Name, [string]$Version, [string]$License, [string]$Problem, [string[]]$Allowed, [object[]]$Exceptions) {
+    if (-not $Problem -and (Test-LicenseExpression $License $Allowed)) {
+        return [pscustomobject]@{ Status = 'allowed'; Violation = $null }
+    }
+    if ($e = Find-LicenseException $Name $Version $Exceptions) {
+        return [pscustomobject]@{ Status = "exception: $($e.reason)"; Violation = $null }
+    }
+    $why = if ($Problem) { $Problem } else { "licence '$License' is not on the allow-list and has no exception. Accepting it is the owner's decision (Scripts/license-data/exceptions.json)." }
+    [pscustomobject]@{ Status = 'NOT ALLOWED'; Violation = "${Name} ${Version}: $why" }
+}
+
 # The exceptions.json entry for a package, or $null. Matches the package name case-insensitively and
 # the version exactly, or any version when the entry says "*".
 function Find-LicenseException([string]$Name, [string]$Version, [object[]]$Exceptions) {

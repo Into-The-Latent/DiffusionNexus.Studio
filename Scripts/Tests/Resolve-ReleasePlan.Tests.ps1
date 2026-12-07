@@ -45,6 +45,10 @@ Assert-Plan (Invoke-Plan $repo 'preview' 'main' ' 0.4.0 ') '0.4.0' 'surrounding 
 Assert-Refused (Invoke-Plan $repo 'preview' 'main' '0.4') 'X\.Y\.Z' '0.4 is refused'
 Assert-Refused (Invoke-Plan $repo 'preview' 'main' '0.4.0-beta') 'suffix' 'a suffix is refused'
 Assert-Refused (Invoke-Plan $repo 'test' 'main' '0.4.0-beta') 'suffix' 'a suffix is refused for a test build too'
+Assert-Plan (Invoke-Plan $repo 'preview' 'main' 'V0.4.0') '0.4.0' 'a leading capital V is accepted'
+Assert-Refused (Invoke-Plan $repo 'preview' 'main' '0.04.1') 'leading zero' 'a leading zero is refused'
+Assert-Refused (Invoke-Plan $repo 'test' 'main' '01.0.0') 'leading zero' 'a leading zero is refused for a test build too'
+Assert-Refused (Invoke-Plan $repo 'preview' 'main' '99999999999.0.0') 'too large' 'a number beyond a version part is refused with a message'
 
 Write-Host 'Branch rules'
 $repo = New-RepoFixture

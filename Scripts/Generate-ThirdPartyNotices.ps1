@@ -293,22 +293,9 @@ $rows = [System.Collections.Generic.List[object]]::new()
 $violations = [System.Collections.Generic.List[string]]::new()
 
 function Add-InventoryRow([string]$Name, [string]$Version, [string]$License, [string]$Source, [string]$UsedBy, [bool]$Ships, [string]$Problem = '') {
-    $status = ''
-    if ($Problem) {
-        $status = 'NOT ALLOWED'
-        $violations.Add("${Name} ${Version}: $Problem")
-    }
-    elseif (Test-LicenseExpression $License $allowed) {
-        $status = 'allowed'
-    }
-    elseif ($e = Find-LicenseException $Name $Version $exceptions) {
-        $status = "exception: $($e.reason)"
-    }
-    else {
-        $status = 'NOT ALLOWED'
-        $violations.Add("${Name} ${Version}: licence '$License' is not on the allow-list and has no exception. Accepting it is the owner's decision (Scripts/license-data/exceptions.json).")
-    }
-    $rows.Add([pscustomobject]@{ Name = $Name; Version = $Version; License = $License; Source = $Source; UsedBy = $UsedBy; Ships = $Ships; Status = $status })
+    $result = Get-LicenseStatus $Name $Version $License $Problem $allowed $exceptions
+    if ($result.Violation) { $violations.Add($result.Violation) }
+    $rows.Add([pscustomobject]@{ Name = $Name; Version = $Version; License = $License; Source = $Source; UsedBy = $UsedBy; Ships = $Ships; Status = $result.Status })
 }
 
 foreach ($entry in $allNuget.Values) {

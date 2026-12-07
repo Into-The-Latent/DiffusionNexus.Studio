@@ -38,4 +38,20 @@ Assert-True ($null -ne (Find-LicenseException 'Some.Package' '1.2.3' $exceptions
 Assert-True ($null -eq (Find-LicenseException 'Some.Package' '1.2.4' $exceptions)) 'another version is not matched'
 Assert-True ($null -eq (Find-LicenseException 'Other' '1.0.0' $exceptions)) 'another package is not matched'
 
+Write-Host 'Status of an inventory row'
+$fa8 = @([pscustomobject]@{ package = 'Commercial.Package'; version = '8.0.0'; license = 'LicenseRef-Commercial'; reason = 'owner bought a licence' })
+$r = Get-LicenseStatus 'MIT.Package' '1.0.0' 'MIT' '' $allowed $fa8
+Assert-Equal $r.Status 'allowed' 'an allowed licence is allowed'
+Assert-Equal $r.Violation $null 'an allowed licence is no violation'
+$r = Get-LicenseStatus 'GPL.Package' '1.0.0' 'GPL-3.0-only' '' $allowed $fa8
+Assert-Equal $r.Status 'NOT ALLOWED' 'a disallowed licence without exception'
+Assert-Match $r.Violation "owner's decision" 'its violation says whose decision it is'
+$r = Get-LicenseStatus 'Commercial.Package' '8.0.0' 'FILE' 'ships its licence as a file' $allowed $fa8
+Assert-Equal $r.Status 'exception: owner bought a licence' 'a licence-file package with an owner exception is accepted'
+$r = Get-LicenseStatus 'Commercial.Package' '8.0.1' 'FILE' 'ships its licence as a file' $allowed $fa8
+Assert-Equal $r.Status 'NOT ALLOWED' 'the exception does not cover another version'
+Assert-Match $r.Violation 'ships its licence as a file' 'the violation keeps the problem text'
+$r = Get-LicenseStatus 'Undeclared.Package' '1.0.0' 'UNDECLARED' 'declares no licence expression' $allowed @()
+Assert-Equal $r.Status 'NOT ALLOWED' 'an undeclared licence without exception'
+
 Complete-Tests
