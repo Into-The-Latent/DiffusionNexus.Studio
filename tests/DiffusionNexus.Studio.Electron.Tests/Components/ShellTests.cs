@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Electron.Updates;
+using DiffusionNexus.Studio.Core.Content;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,12 +17,14 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components;
 public class ShellTests : BunitContext
 {
     private readonly FakeShellSettings _shell = new();
+    private readonly FakeContentModeService _mode = new();
     private readonly UpdaterLog _log = new();
 
     public ShellTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IShellSettings>(_shell);
+        Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton(_log);
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
     }

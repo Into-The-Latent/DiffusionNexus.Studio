@@ -1,6 +1,8 @@
 using Bunit;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -13,15 +15,21 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components;
 public class SearchPaletteTests : BunitContext
 {
     private int _closes;
+    private readonly FakeContentModeService _mode = new();
 
     private sealed class FakeDatasets : ISearchSource
     {
-        public IEnumerable<SearchEntry> Entries => [new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset")];
+        public IEnumerable<SearchEntry> Entries =>
+        [
+            new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"),
+            new SearchEntry("Studio Portraits", "datasets/studio-portraits", "Dataset", IsNsfw: true),
+        ];
     }
 
     public SearchPaletteTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton(new SearchIndex([new PageSearchSource(), new FakeDatasets()]));
     }
 
@@ -161,5 +169,32 @@ public class SearchPaletteTests : BunitContext
         cut.Find(".palette-backdrop").Click();
 
         _closes.Should().Be(1);
+    }
+
+    // Slice 3: SFW hides results and says how many; a switch while open re-filters at once.
+    [Fact]
+    public void Sfw_hides_and_says_how_many()
+    {
+        var cut = RenderOpen();
+
+        cut.Find("input.palette-input").Input("portraits");
+
+        cut.Find("li.empty").TextContent.Should().Be("Nothing found");
+        cut.Find("li.hidden-note").TextContent.Should().Be("1 hidden by SFW mode");
+    }
+
+    [Fact]
+    public async Task Switching_mode_while_open_refilters()
+    {
+        var cut = RenderOpen();
+        cut.Find("input.palette-input").Input("portraits");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll("li.result").Select(r => r.QuerySelector(".title")!.TextContent).Should().Equal("Studio Portraits");
+            cut.FindAll("li.hidden-note").Should().BeEmpty();
+        });
     }
 }

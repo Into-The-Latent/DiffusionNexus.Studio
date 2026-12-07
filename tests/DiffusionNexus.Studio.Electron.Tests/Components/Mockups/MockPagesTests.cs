@@ -2,6 +2,7 @@ using Bunit;
 using DiffusionNexus.Studio.Electron.Components.Mockups;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Core.Content;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -125,7 +126,8 @@ public class MockPagesTests : BunitContext
     {
         var index = new SearchIndex([new PageSearchSource(), new MockDatasetSearchSource(new MockDatasetStore())]);
 
-        index.Find("anime").Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
+        index.Find("anime", ContentMode.Nsfw).Entries.Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
+        index.Find("anime", ContentMode.Sfw).Entries.Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
     }
 
     [Fact]
