@@ -1,0 +1,100 @@
+@using DiffusionNexus.Studio.Electron.Services
+@inject SearchIndex Index
+@inject NavigationManager Navigation
+
+@if (IsOpen)
+{
+    <div class="palette-backdrop" @onclick="CloseAsync"></div>
+    <div class="palette" role="dialog" aria-label="Search">
+        <input class="palette-input" placeholder="Search pages and datasets…" autocomplete="off" spellcheck="false"
+               value="@_query" @oninput="OnInput" @onkeydown="OnKeyDownAsync" @ref="_input" />
+        <ul class="palette-results">
+            @if (_results.Count == 0)
+            {
+                <li class="empty">Nothing found</li>
+            }
+            else
+            {
+                @for (var i = 0; i < _results.Count; i++)
+                {
+                    var entry = _results[i];
+                    <li class="result @(i == _selected ? "sel" : null)" @onclick="() => OpenAsync(entry)">
+                        <span class="title">@entry.Title</span>
+                        <span class="kind">@entry.Kind</span>
+                    </li>
+                }
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+
+    /// <summary>The palette never closes itself: the layout owns <see cref="IsOpen"/>.</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _input;
+    private string _query = "";
+    private IReadOnlyList<SearchEntry> _results = [];
+    private int _selected;
+    private bool _wasOpen;
+    private bool _focusPending;
+
+    protected override void OnParametersSet()
+    {
+        // Each opening starts fresh: empty query, the page list, the first row selected.
+        if (IsOpen && !_wasOpen)
+        {
+            _query = "";
+            _results = Index.Find(_query);
+            _selected = 0;
+            _focusPending = true;
+        }
+
+        _wasOpen = IsOpen;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusPending && IsOpen)
+        {
+            _focusPending = false;
+            await _input.FocusAsync();
+        }
+    }
+
+    private void OnInput(ChangeEventArgs e)
+    {
+        _query = e.Value?.ToString() ?? "";
+        _results = Index.Find(_query);
+        _selected = 0;
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                _selected = Math.Max(0, Math.Min(_selected + 1, _results.Count - 1));
+                break;
+            case "ArrowUp":
+                _selected = Math.Max(0, _selected - 1);
+                break;
+            case "Enter" when _results.Count > 0:
+                await OpenAsync(_results[_selected]);
+                break;
+            case "Escape":
+                await CloseAsync();
+                break;
+        }
+    }
+
+    private async Task OpenAsync(SearchEntry entry)
+    {
+        Navigation.NavigateTo(entry.Href);
+        await CloseAsync();
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+}

@@ -1,7 +1,9 @@
 @inherits LayoutComponentBase
+@implements IAsyncDisposable
 @using DiffusionNexus.Studio.Core.Settings
 @using Microsoft.AspNetCore.Components.Sections
 @inject IShellSettings ShellSettings
+@inject IJSRuntime JS
 
 @* One header row: the window's own title bar is hidden (MainWindowOptions) and Windows draws its
    caption buttons over the right end of this header, which stays draggable in CSS. *@
@@ -36,6 +38,8 @@
     </div>
 
     <ShellFooter />
+
+    <SearchPalette IsOpen="_searchOpen" OnClose="CloseSearch" />
 </div>
 
 <div id="blazor-error-ui" data-nosnippet>
@@ -56,6 +60,40 @@
 
     private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);
 
-    /// <summary>Opens the search palette (the header's search box and Ctrl K).</summary>
-    public Task OpenSearch() => Task.CompletedTask;
+    private bool _searchOpen;
+    private DotNetObjectReference<MainLayout>? _self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Not during prerender: OnAfterRender only runs once the circuit is interactive.
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("dnShell.registerHotkeys", _self);
+        }
+    }
+
+    /// <summary>Opens the search palette: the header's search box, and Ctrl K through shell.js.</summary>
+    [JSInvokable]
+    public Task OpenSearch() => InvokeAsync(() =>
+    {
+        _searchOpen = true;
+        StateHasChanged();
+    });
+
+    private void CloseSearch() => _searchOpen = false;
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.unregisterHotkeys");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window is closing; the listener goes with the page.
+        }
+
+        _self?.Dispose();
+    }
 }

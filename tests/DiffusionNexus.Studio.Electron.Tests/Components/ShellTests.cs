@@ -135,6 +135,36 @@ public class ShellTests : BunitContext
     }
 
     [Fact]
+    public async Task OpenSearch_opens_the_palette()
+    {
+        var cut = RenderLayout();
+        cut.FindAll(".palette").Should().BeEmpty();
+
+        await cut.InvokeAsync(() => cut.Instance.OpenSearch());
+
+        cut.WaitForAssertion(() => cut.FindAll(".palette").Should().HaveCount(1));
+    }
+
+    [Fact]
+    public void Search_box_opens_the_palette_and_Escape_closes_it()
+    {
+        var cut = RenderLayout();
+
+        cut.Find("button.search-box").Click();
+        cut.Find("input.palette-input").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+
+        cut.FindAll(".palette").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Layout_registers_the_hotkey()
+    {
+        RenderLayout();
+
+        JSInterop.VerifyInvoke("dnShell.registerHotkeys");
+    }
+
+    [Fact]
     public void Root_redirects_to_datasets()
     {
         Render<IndexPage>();
