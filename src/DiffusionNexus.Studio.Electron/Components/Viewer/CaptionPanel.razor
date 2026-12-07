@@ -1,0 +1,19 @@
+@* The caption beside the picture, editable; saved when the box loses focus (as in the Captions step).
+   Keys typed here never reach the viewer's own keys. *@
+<div class="viewer-panel">
+    <h6>Caption</h6>
+    <textarea class="viewer-caption" rows="6" placeholder="No caption yet" value="@Item.Caption"
+              @onchange="SaveAsync" @onkeydown:stopPropagation="true"></textarea>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ICaptionedItem Item { get; set; } = default!;
+
+    [Parameter] public EventCallback OnEdited { get; set; }
+
+    private async Task SaveAsync(ChangeEventArgs e)
+    {
+        Item.Caption = e.Value?.ToString() ?? string.Empty;
+        await OnEdited.InvokeAsync();
+    }
+}

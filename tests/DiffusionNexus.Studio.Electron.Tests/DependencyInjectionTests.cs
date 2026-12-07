@@ -26,6 +26,8 @@ public class DependencyInjectionTests
         typeof(IShellSettings),
         typeof(IContentModeService),
         typeof(SearchIndex),
+        typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IClipboard),
+        typeof(DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions),
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };
