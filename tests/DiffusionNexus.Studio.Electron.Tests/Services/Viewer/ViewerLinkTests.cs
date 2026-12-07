@@ -346,6 +346,56 @@ public class ViewerLinkTests
         _selection.SelectedInOrder.Should().Equal(C);
     }
 
+    // Review round 3 of #14: only the viewer's own picture leaving the list holds back a grid pick.
+    [Fact]
+    public void A_single_pick_left_by_a_list_change_shows_in_the_viewer()
+    {
+        var link = Link();
+        link.Open(A);
+        _selection.CtrlClick(C);
+        _selection.CtrlClick(D);
+        _selection.CtrlClick(A);
+
+        _selection.SetItems([A, B, C]);
+
+        link.Session!.Current.Should().BeSameAs(C);
+        link.Session.HiddenNote.Should().BeNull();
+        _selection.SelectedInOrder.Should().Equal(C);
+    }
+
+    [Fact]
+    public void A_viewer_change_without_a_new_picture_keeps_a_multi_selection()
+    {
+        var link = Link();
+        link.Open(A);
+        _selection.CtrlClick(C);
+
+        link.Session!.NotifyEdited(A);
+        _selection.SetItems([A, B, C]);
+
+        _selection.SelectedInOrder.Should().Equal(A, C);
+        link.Session.Current.Should().BeSameAs(A);
+    }
+
+    [Fact]
+    public void An_old_viewer_still_opening_its_window_does_not_block_a_new_one()
+    {
+        var link = Link();
+        link.Open(A);
+        var first = link.Session!;
+        _windows.Opening = new TaskCompletionSource();
+        first.RequestUndock();
+        first.Close();
+        link.Open(C);
+        var second = link.Session!;
+        _windows.Opening = null;
+
+        second.RequestUndock();
+
+        _windows.Calls.Should().Equal("open", "open");
+        second.Placement.Should().Be(ViewerPlacement.Undocked);
+    }
+
     [Fact]
     public async Task A_failed_undock_stays_docked_and_says_so()
     {

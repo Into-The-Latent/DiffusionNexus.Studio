@@ -23,7 +23,8 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private readonly IReadOnlyList<Destination> _destinations;
     private readonly Func<Func<Task>, Task> _dispatch;
     private readonly Func<Exception, Task>? _onError;
-    private bool _undocking;
+    private ViewerSession? _undocking;
+    private IViewerItem? _lastShown;
 
     public ViewerLink(SelectionModel<TItem> selection, ViewerSessions sessions, DockedViewerHost docked,
                       IViewerWindowHost windows, IReadOnlyList<Destination> destinations, Func<Func<Task>, Task> dispatch,
@@ -86,6 +87,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private void Attach(ViewerSession session)
     {
         Session = session;
+        _lastShown = session.Current;
         session.Changed += OnViewerChanged;
         session.SendRequested += OnSendRequested;
         session.ItemEdited += OnItemEdited;
@@ -108,15 +110,14 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     }
 
     // Grid → viewer: one picked picture shows in the viewer; with several picked it stays where it is.
-    // While the lists differ, the grid is mid-way through a list change (it drops hidden pictures from
-    // the selection before it announces the new list): the viewer waits for the list, so it can say
-    // why its picture went away.
+    // The grid drops hidden pictures from the selection before it announces the new list: when the
+    // viewer's own picture is the one leaving, the viewer waits for the list, so it can say why.
     private void OnSelectionChanged()
     {
-        if (Session is { } session && _selection.Count == 1 && session.Items.SequenceEqual(_selection.Items.Cast<IViewerItem>()))
-        {
-            session.Show(_selection.SelectedInOrder[0]);
-        }
+        if (Session is not { } session || _selection.Count != 1) return;
+        if (session.Current is TItem shown && !_selection.Items.Contains(shown)) return;
+
+        session.Show(_selection.SelectedInOrder[0]);
     }
 
     private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList());
@@ -135,14 +136,14 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         }
     });
 
-    // Viewer → grid: the picture on screen is the grid's selection.
+    // Viewer → grid: a new picture on screen becomes the grid's selection. Other changes (a rating, a
+    // note, a list change that keeps the picture) leave a multi-selection alone.
     private void OnViewerChanged() => Run(() =>
     {
-        if (Session?.Current is TItem current && !(_selection.Count == 1 && _selection.IsSelected(current)))
-        {
-            _selection.Click(current);
-        }
+        if (Session?.Current is not TItem current || ReferenceEquals(current, _lastShown)) return Task.CompletedTask;
 
+        _lastShown = current;
+        if (!(_selection.Count == 1 && _selection.IsSelected(current))) _selection.Click(current);
         return Task.CompletedTask;
     });
 
@@ -162,9 +163,9 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     // A window that cannot open leaves the viewer docked and says so; it is not worth the page.
     private void OnUndockRequested() => Run(async () =>
     {
-        if (_undocking || Session is not { IsClosed: false } session) return;
+        if (Session is not { IsClosed: false } session || ReferenceEquals(_undocking, session)) return;
 
-        _undocking = true;
+        _undocking = session;
         try
         {
             await _windows.OpenAsync(session);
@@ -176,7 +177,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         }
         finally
         {
-            _undocking = false;
+            if (ReferenceEquals(_undocking, session)) _undocking = null;
         }
 
         if (session.IsClosed) return;
