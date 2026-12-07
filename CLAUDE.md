@@ -42,7 +42,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the Ctrl K search
   (`SearchIndex` over every registered `ISearchSource`) both read it. A planned entry is shown
   dimmed, is not a link and is not in search.
-- **Ctrl K** comes from `wwwroot/shell.js`, the only JavaScript.
+- **`wwwroot/shell.js` is the only JavaScript:** Ctrl K (search), Ctrl+Shift+N (content mode), and
+  Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#).
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
   the channel and the sidebar state never overwrite each other, not even a channel value this build
@@ -56,6 +57,16 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
   - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally.
+- **Selection** (slice 4, design `docs/superpowers/specs/2026-12-07-shared-selection-design.md`):
+  every selectable list uses `SelectableGrid<TItem>` + `SelectionModel<T>` (Core) + `SelectionBar`
+  (`Components/Grid/`). **No module handles selection clicks or keys itself.**
+  - Explorer clicks: click / Ctrl / Shift (replaces with the range) / Ctrl+Shift (adds); a hover
+    checkbox; Ctrl+A, Esc, Ctrl+C; double-click opens; a click on empty space does nothing.
+  - The grid gets the visible items (already through `ContentRules`) and calls `SetItems`, so hidden
+    items leave the selection. Layouts: Grid, Showcase (masonry comes in slice 7).
+  - Buttons inside a tile go in `TileTool`, so they never select the tile.
+  - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
+    `DestinationMenu` (destinations only from `Destinations`), `RatingBar`, `FavoriteToggle`.
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
   "Mockup: sample data", and every mock button says "Mockup: this would …".
   - Nothing outside those folders may use them, except the `AddStudioMockups()` call in
