@@ -24,6 +24,7 @@ public class DependencyInjectionTests
         typeof(UpdaterLog),
         typeof(AppUpdateChecker),
         typeof(IShellSettings),
+        typeof(IContentModeService),
         typeof(SearchIndex),
         typeof(MockDatasetStore),
     };

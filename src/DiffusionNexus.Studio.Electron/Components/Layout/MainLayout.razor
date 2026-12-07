@@ -1,8 +1,10 @@
 @inherits LayoutComponentBase
 @implements IAsyncDisposable
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Settings
 @using Microsoft.AspNetCore.Components.Sections
 @inject IShellSettings ShellSettings
+@inject IContentModeService ContentModes
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 
@@ -20,6 +22,8 @@
         <div class="center">
             <SectionOutlet SectionName="@HeaderSection" />
         </div>
+
+        <ContentModeSwitch />
 
         <button class="search-box" @onclick="OpenSearch">
             <NavIcon Svg="@SearchIcon" />
@@ -63,7 +67,9 @@
     {
         Navigation.LocationChanged += OnLocationChanged;
         ShellSettings.Changed += OnShellSettingsChanged;
-        return ShellSettings.LoadAsync();
+
+        // Both before the first render: nothing NSFW may show before the mode is known.
+        return Task.WhenAll(ShellSettings.LoadAsync(), ContentModes.LoadAsync());
     }
 
     private void OnShellSettingsChanged() => _ = InvokeAsync(StateHasChanged);
@@ -104,6 +110,11 @@
     });
 
     private void CloseSearch() => _searchOpen = false;
+
+    /// <summary>Ctrl+Shift+N, through shell.js: flips the app-wide SFW / NSFW mode.</summary>
+    [JSInvokable]
+    public Task ToggleContentMode() => InvokeAsync(() =>
+        ContentModes.SetModeAsync(ContentModes.Mode == ContentMode.Sfw ? ContentMode.Nsfw : ContentMode.Sfw));
 
     public async ValueTask DisposeAsync()
     {

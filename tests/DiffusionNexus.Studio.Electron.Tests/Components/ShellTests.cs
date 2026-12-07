@@ -228,6 +228,38 @@ public class ShellTests : BunitContext
             .Should().NotContain(r => r.Template.Contains("training", StringComparison.OrdinalIgnoreCase));
     }
 
+    // Slice 3: the one SFW / NSFW switch.
+    [Fact]
+    public async Task ToggleContentMode_flips_the_mode()
+    {
+        var cut = RenderLayout();
+
+        await cut.InvokeAsync(() => cut.Instance.ToggleContentMode());
+        _mode.Mode.Should().Be(ContentMode.Nsfw);
+
+        await cut.InvokeAsync(() => cut.Instance.ToggleContentMode());
+        _mode.Mode.Should().Be(ContentMode.Sfw);
+    }
+
+    [Fact]
+    public void Layout_loads_the_content_mode()
+    {
+        RenderLayout();
+
+        _mode.Loads.Should().Be(1);
+    }
+
+    [Fact]
+    public void Header_has_the_content_switch_before_the_search_box()
+    {
+        var buttons = RenderLayout().FindAll("header.bar button").ToList();
+
+        var pill = buttons.FindIndex(b => b.ClassList.Contains("content-pill"));
+        var search = buttons.FindIndex(b => b.ClassList.Contains("search-box"));
+        pill.Should().BeGreaterThan(-1);
+        pill.Should().BeLessThan(search);
+    }
+
     [Fact]
     public void Root_redirects_to_datasets()
     {
