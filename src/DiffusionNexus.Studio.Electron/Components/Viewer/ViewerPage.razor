@@ -1,0 +1,38 @@
+@page "/viewer/{Id:guid}"
+@layout ViewerLayout
+@implements IDisposable
+@inject ViewerSessions Sessions
+
+<PageTitle>DiffusionNexus Studio · Viewer</PageTitle>
+
+@if (_session is { IsClosed: false } session)
+{
+    <ImageViewer Session="session" Undocked="true" />
+}
+else
+{
+    <p class="viewer-gone">This viewer is closed</p>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private ViewerSession? _session;
+
+    protected override void OnParametersSet()
+    {
+        if (_session?.Id == Id) return;
+
+        if (_session is not null) _session.Closed -= OnClosed;
+        _session = Sessions.Find(Id);
+        if (_session is not null) _session.Closed += OnClosed;
+    }
+
+    public void Dispose()
+    {
+        if (_session is not null) _session.Closed -= OnClosed;
+    }
+
+    // The session ends in another Blazor session (the main window's).
+    private void OnClosed() => _ = InvokeAsync(StateHasChanged);
+}

@@ -29,6 +29,7 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IClipboard),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost),
+        typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost),
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };

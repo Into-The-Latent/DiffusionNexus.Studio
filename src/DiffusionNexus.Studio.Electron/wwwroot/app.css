@@ -1103,6 +1103,23 @@ html, body {
     opacity: .35;
 }
 
+/* The undocked viewer's window. */
+.viewer-app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+}
+
+.viewer-window {
+    flex: 1;
+    min-height: 0;
+}
+
+.viewer-gone {
+    padding: 2rem;
+    color: var(--muted);
+}
+
 /* ---------- Search palette (Ctrl K) ---------- */
 
 .palette-backdrop {

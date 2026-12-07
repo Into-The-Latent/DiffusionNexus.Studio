@@ -36,6 +36,9 @@ public static class HostServiceCollectionExtensions
         // Open image viewers, found by id from an undocked viewer window.
         services.AddSingleton<ViewerSessions>();
         services.AddScoped<DockedViewerHost>();
+        services.AddSingleton<IViewerWindowHost>(sp => ElectronDetection.IsActive
+            ? new ElectronViewerWindowHost(sp.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>())
+            : new NullViewerWindowHost());
         services.AddSingleton<IClipboard>(_ => ElectronDetection.IsActive ? new ElectronClipboard() : new NullClipboard());
 
         return services;

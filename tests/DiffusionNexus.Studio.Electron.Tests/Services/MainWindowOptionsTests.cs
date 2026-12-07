@@ -46,4 +46,17 @@ public class MainWindowOptionsTests
         options.IsRunningBlazor.Should().BeTrue();
         options.Show.Should().BeFalse();
     }
+
+    // Slice 5: the undocked viewer's window.
+    [Fact]
+    public void ForViewer_window_options()
+    {
+        var options = MainWindowOptions.ForViewer();
+
+        options.Title.Should().Be("DiffusionNexus Studio · Viewer");
+        (options.Width, options.Height, options.MinWidth, options.MinHeight).Should().Be((1100, 800, 700, 500));
+        options.TitleBarStyle.Should().Be(TitleBarStyle.hidden);
+        options.TitleBarOverlay!.Height.Should().Be(38);
+        options.Show.Should().BeFalse();
+    }
 }

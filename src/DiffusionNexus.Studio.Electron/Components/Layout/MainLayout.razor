@@ -6,6 +6,7 @@
 @inject IShellSettings ShellSettings
 @inject IContentModeService ContentModes
 @inject DockedViewerHost DockedViewer
+@inject IViewerWindowHost ViewerWindows
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 
@@ -47,7 +48,7 @@
     {
         @* Docked: over the page and the sidebar; the header's app-wide controls stay usable. *@
         <div class="viewer-overlay" role="dialog" aria-modal="true" aria-label="Image viewer">
-            <ImageViewer Session="viewer" CanUndock="false" />
+            <ImageViewer Session="viewer" CanUndock="ViewerWindows.IsAvailable" />
         </div>
     }
 

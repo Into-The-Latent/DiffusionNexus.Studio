@@ -28,6 +28,7 @@ public class ShellTests : BunitContext
         Services.AddSingleton<IShellSettings>(_shell);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddScoped<DockedViewerHost>();
+        Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
         Services.AddSingleton<IClipboard>(new NullClipboard());
         Services.AddSingleton(_log);
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
