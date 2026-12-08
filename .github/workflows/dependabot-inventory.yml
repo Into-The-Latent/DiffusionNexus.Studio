@@ -8,7 +8,7 @@ name: dependabot inventory
 #   with the licence error and nothing is committed. An exception stays the owner's decision.
 # - It runs with a write token, so it runs only on PRs Dependabot opened and pushes it made, and it
 #   runs no package code: a restore executes nothing from the packages, and nothing is built here. The
-#   token is not written to disk until the push.
+#   token is never written to disk: git asks gh for it (GH_TOKEN) at push time.
 # - The commit carries [dependabot skip], so Dependabot still rebases the PR over it; that rebase is a
 #   Dependabot push, so this runs again and recommits.
 # - The npm inventory is not refreshed (that needs a Release publish): an Electron.NET update still needs
@@ -17,7 +17,8 @@ name: dependabot inventory
 on:
   pull_request:
     branches: [main]
-    paths: ['**/*.csproj', 'global.json']
+    # Where Dependabot writes NuGet versions (props: should central package management ever come).
+    paths: ['**/*.csproj', 'global.json', 'Directory.Packages.props', 'Directory.Build.props']
 
 permissions:
   contents: write   # push the regenerated files to the PR branch

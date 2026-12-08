@@ -2,3 +2,4 @@
 # CRLF, whatever core.autocrlf says, so a regeneration on a CI runner or this PC never rewrites every line.
 THIRD-PARTY-NOTICES.txt text eol=crlf
 PACKAGE-INVENTORY.md text eol=crlf
+Scripts/license-data/npm-inventory.json text eol=crlf
