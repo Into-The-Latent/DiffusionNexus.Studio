@@ -1,6 +1,7 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Components.Layout;
+using DiffusionNexus.Studio.Electron.Components.Viewer;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Components.Grid;
@@ -167,6 +168,41 @@ public class ShellTests : BunitContext
         cut.Find("header.bar button.burger").GetAttribute("aria-label").Should().Be("Toggle sidebar");
         cut.Find("header.bar .name").TextContent.Should().Be("DiffusionNexus Studio");
         cut.Find("header.bar button.search-box").TextContent.Should().Contain("Search").And.Contain("Ctrl K");
+    }
+
+    [Fact]
+    public void Header_shows_the_logo_between_the_burger_and_the_name()
+    {
+        var cut = RenderLayout();
+
+        cut.Find("header.bar .lead").Children.Select(e => e.ClassName).Should().Equal("burger", "app-logo", "name");
+
+        // Decorative: the name beside it is the text, so a screen reader is given nothing to read twice.
+        var logo = cut.Find("header.bar img.app-logo");
+        logo.GetAttribute("src").Should().Be(AppLogo.Source);
+        logo.GetAttribute("alt").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Viewer_window_header_shows_the_logo_before_its_name()
+    {
+        var cut = Render<ViewerLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => { })));
+
+        cut.Find("header.bar .center").Children.Select(e => e.ClassName).Should().Equal("app-logo", "name");
+        cut.Find("header.bar .name").TextContent.Should().Be("DiffusionNexus Studio · Viewer");
+    }
+
+    [Fact]
+    public void Logo_file_exists_under_wwwroot()
+    {
+        // The page icon and both headers point at this one file; a rename must not leave them broken.
+        var root = AppContext.BaseDirectory;
+        while (root is not null && !File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx")))
+            root = Path.GetDirectoryName(root);
+
+        root.Should().NotBeNull("the test runs from inside the repository");
+        File.Exists(Path.Combine(root!, "src", "DiffusionNexus.Studio.Electron", "wwwroot", AppLogo.Source))
+            .Should().BeTrue();
     }
 
     [Fact]

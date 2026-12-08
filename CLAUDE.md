@@ -39,6 +39,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     `<SectionContent SectionName="@MainLayout.HeaderSection">`.
   - The shell CSS is global in `wwwroot/app.css`, because section content and `NavLink`'s `<a>` never
     carry a scope attribute.
+- **Studio's look is the goggles cat, never the installer's artwork**, so the two apps can be told
+  apart: the app icon, the setup wizard's pictures (`Assets/Branding/`, how they are made is in the
+  Icons comment of the `.csproj`) and `<AppLogo />` beside the app name in every window's header.
+  A new window puts `<AppLogo />` in its header too.
 - **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the Ctrl K search
   (`SearchIndex` over every registered `ISearchSource`) both read it. A planned entry is shown
   dimmed, is not a link and is not in search.

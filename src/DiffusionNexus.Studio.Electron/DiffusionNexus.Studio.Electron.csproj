@@ -63,10 +63,22 @@
     reference it as bin/Assets/Branding/app.ico - electron-builder runs with the publish root as
     cwd and its config may not use parent paths.
 
-    app.ico is the Into the Latent logo, copied from the installer; it is also what the
-    BrowserWindow is given (Services/AppBranding), so a Debug session hosted by the stock
-    electron.exe shows it too. sidebar.bmp (164x314) and header.bmp (150x57) are the NSIS wizard
-    artwork; NSIS wants 24-bit BMP.
+    app.ico is Studio's own icon, the goggles cat (256 PNG + 128/64/48/32/24/16 32-bpp entries),
+    built from Assets/Branding/source/app-icon.png (1024 px). The entries up to 48 px are not that
+    picture scaled down: they are cut closer to the head, so the cat stays readable in the taskbar.
+    To rebuild them: cut a square around (514, 512) with a side of 960 px for the 48 px entry, 920
+    for 32, 860 for 24 and 840 for 16, round its corners with a radius of 21.5 % of the side,
+    scale down (Lanczos) and sharpen lightly. In every entry alpha up to 8 is set to 0, so the
+    1-bit mask of the bitmap entries covers everything that is meant to be transparent.
+
+    app.ico is also what the BrowserWindow is given (Services/AppBranding), so a Debug session
+    hosted by the stock electron.exe shows it too. Inside the window the same cat sits beside the
+    app name (Components/Layout/AppLogo, wwwroot/img/app-icon.png: a square of 880 px around
+    (514, 512) of the master, corners rounded as above, scaled to 96 px).
+
+    sidebar.bmp (164x314) and header.bmp (150x57) are the NSIS wizard artwork, the same cat, scaled
+    down from source/side.jpg and source/top.jpg; NSIS wants 24-bit BMP. All of it is Studio's own,
+    so that nothing Studio shows can be taken for the installer.
   -->
   <PropertyGroup>
     <ApplicationIcon>Assets\Branding\app.ico</ApplicationIcon>

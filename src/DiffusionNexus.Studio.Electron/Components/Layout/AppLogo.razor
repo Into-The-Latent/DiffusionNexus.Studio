@@ -1,0 +1,10 @@
+@* Studio's logo, the goggles cat, beside the app name in a window's header. It is what tells a Studio
+   window from an installer window at a glance. Decorative: the name next to it is the text, so the
+   alt text is empty. The picture is wwwroot/img/app-icon.png, cut from the app icon's master (see the
+   Icons comment in the .csproj). *@
+<img class="app-logo" src="@Assets[Source]" alt="" width="22" height="22" draggable="false" />
+
+@code {
+    /// <summary>The logo's path under wwwroot; App.razor uses the same file as the page icon.</summary>
+    public const string Source = "img/app-icon.png";
+}
