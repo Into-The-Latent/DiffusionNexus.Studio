@@ -72,9 +72,13 @@
     1-bit mask of the bitmap entries covers everything that is meant to be transparent.
 
     app.ico is also what the BrowserWindow is given (Services/AppBranding), so a Debug session
-    hosted by the stock electron.exe shows it too. sidebar.bmp (164x314) and header.bmp (150x57)
-    are the NSIS wizard artwork, still the Into the Latent pictures of the installer; NSIS wants
-    24-bit BMP.
+    hosted by the stock electron.exe shows it too. Inside the window the same cat sits beside the
+    app name (Components/Layout/AppLogo, wwwroot/img/app-icon.png: a square of 880 px around
+    (514, 512) of the master, corners rounded as above, scaled to 96 px).
+
+    sidebar.bmp (164x314) and header.bmp (150x57) are the NSIS wizard artwork, the same cat, scaled
+    down from source/side.jpg and source/top.jpg; NSIS wants 24-bit BMP. All of it is Studio's own,
+    so that nothing Studio shows can be taken for the installer.
   -->
   <PropertyGroup>
     <ApplicationIcon>Assets\Branding\app.ico</ApplicationIcon>

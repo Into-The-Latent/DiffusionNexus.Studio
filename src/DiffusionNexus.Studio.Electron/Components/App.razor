@@ -5,6 +5,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
+    @* Electron takes the window's icon from MainWindowOptions, not from here; this is for the page
+       opened in a browser, and it stops the request for a favicon.ico that does not exist. *@
+    <link rel="icon" type="image/png" href="@Assets[AppLogo.Source]" />
     <ResourcePreloader />
     <link rel="stylesheet" href="@Assets["app.css"]" />
     @* The scoped-CSS bundle is named after PackageId, which ElectronNET.Core sets to

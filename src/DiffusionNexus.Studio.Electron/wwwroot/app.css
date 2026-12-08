@@ -324,8 +324,22 @@ html, body {
     width: 56px;
 }
 
-.app.collapsed .bar .name {
+.app.collapsed .bar .name,
+.app.collapsed .bar .app-logo {
     display: none;
+}
+
+/* The goggles cat beside the app name (AppLogo). Part of the draggable header: it takes no clicks. */
+.bar .app-logo {
+    width: 22px;
+    height: 22px;
+    flex: none;
+    pointer-events: none;
+}
+
+/* The viewer window's header has no .lead with a gap, so the logo keeps its own distance to the name. */
+.bar .center .app-logo {
+    margin-right: 9px;
 }
 
 .bar .burger {
