@@ -1,0 +1,86 @@
+name: dependabot inventory
+
+# Dependabot changes package versions but not the committed THIRD-PARTY-NOTICES.txt and
+# PACKAGE-INVENTORY.md, so the licence gate in build.yml failed on every Dependabot PR (#16). This
+# regenerates both on the PR's branch, commits them, and starts build.yml on that commit.
+#
+# - A disallowed licence still fails: the script stops before it writes anything, so this job goes red
+#   with the licence error and nothing is committed. An exception stays the owner's decision.
+# - It runs with a write token, so it runs only on PRs Dependabot opened and pushes it made, and it
+#   runs no package code: a restore executes nothing from the packages, and nothing is built here. The
+#   token is never written to disk: git asks gh for it (GH_TOKEN) at push time.
+# - The commit carries [dependabot skip], so Dependabot still rebases the PR over it; that rebase is a
+#   Dependabot push, so this runs again and recommits.
+# - The npm inventory is not refreshed (that needs a Release publish): an Electron.NET update still needs
+#   -RefreshNpm by hand, see .github/dependabot.yml. The job says so on such a PR.
+
+on:
+  pull_request:
+    branches: [main]
+    # Where Dependabot writes NuGet versions (props: should central package management ever come).
+    paths: ['**/*.csproj', 'global.json', 'Directory.Packages.props', 'Directory.Build.props']
+
+permissions:
+  contents: write   # push the regenerated files to the PR branch
+  actions: write    # start build.yml on the new commit
+
+jobs:
+  inventory:
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: windows-latest
+    # On the job, not the workflow: a skipped run (any human event on the PR) must not cancel this one.
+    concurrency:
+      group: dependabot-inventory-${{ github.head_ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore DiffusionNexus.Studio.slnx
+
+      - name: Regenerate the inventory
+        shell: pwsh
+        run: pwsh -NoProfile -File Scripts/Generate-ThirdPartyNotices.ps1
+
+      - name: Commit and build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git add THIRD-PARTY-NOTICES.txt PACKAGE-INVENTORY.md
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            # Current. On a re-run the branch may already hold this job's commit, whose build never
+            # started (the dispatch failed, or the run was cancelled after the push): start it now.
+            if ((git rev-parse HEAD) -ne $env:PR_HEAD) {
+              Write-Host 'The inventory commit is already on the branch: starting its build.'
+              gh workflow run build.yml --ref $env:BRANCH
+              exit $LASTEXITCODE
+            }
+            Write-Host 'The inventory is already current.'
+            exit 0
+          }
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'chore: regenerate the package inventory (#16) [dependabot skip]'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh auth setup-git
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git push origin "HEAD:$env:BRANCH"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh workflow run build.yml --ref $env:BRANCH
+
+      - name: Electron.NET needs a hand
+        if: contains(github.head_ref, 'electron')
+        shell: pwsh
+        run: |
+          $text = 'Electron.NET update: the npm packages in app.asar may change. Before merging: dotnet publish src/DiffusionNexus.Studio.Electron -c Release, pwsh Scripts/Generate-ThirdPartyNotices.ps1 -RefreshNpm, commit, and check the app on screen.'
+          Write-Host "::warning::$text"
+          "### $text" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

@@ -70,6 +70,22 @@ Commit `THIRD-PARTY-NOTICES.txt`, `PACKAGE-INVENTORY.md` and `Scripts/license-da
 CI (`build.yml`) runs `pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check` on every push. It fails on
 a disallowed licence, or when a committed file is out of date.
 
+**Dependabot PRs** (#16): Dependabot changes package versions but not these files, so
+`.github/workflows/dependabot-inventory.yml` regenerates `THIRD-PARTY-NOTICES.txt` and
+`PACKAGE-INVENTORY.md` on every Dependabot PR that changes a `.csproj`, `global.json` or a
+`Directory.*.props` file, commits them, and starts `build.yml` on that commit.
+A disallowed licence still fails it: the script stops before it writes, so nothing is committed and the
+owner decides. It does not refresh the npm inventory: an Electron.NET update (`.github/dependabot.yml`
+group `electron-net`) needs `-RefreshNpm` after a Release publish, by hand, before it is merged.
+Dependabot sends one PR per group (`electron-net`, `test-packages`, `packages`) and skips majors of
+`Microsoft.Extensions.*` / `Microsoft.AspNetCore.*`, which follow the .NET version.
+- Its commit carries `[dependabot skip]`, so Dependabot still rebases the PR over it, and the workflow
+  then recommits.
+- Its build tests the PR branch, not the merge with `main`: before merging a second Dependabot PR in the
+  same week, comment `@dependabot rebase` on it, so it is regenerated on top of the first.
+- GitHub may show "Approve workflows to run" after the bot's push. Approving is harmless (the inventory
+  job skips itself; the build then runs on the merge with `main`).
+
 ElectronNET installs its npm packages fresh on every build, by version range, so the packed versions
 can move without any change in this repo. That is why the npm part is checked differently:
 - `-Check` alone compares against the committed npm inventory;

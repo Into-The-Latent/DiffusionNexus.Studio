@@ -5,6 +5,9 @@ on:
     branches: [main, 'feature/**', 'bugfix/**', 'hotfix/**']
   pull_request:
     branches: [main]
+  # dependabot-inventory.yml starts it on the commit it pushes: a push with GITHUB_TOKEN starts no
+  # workflow, a workflow_dispatch does.
+  workflow_dispatch:
 
 permissions:
   contents: read
