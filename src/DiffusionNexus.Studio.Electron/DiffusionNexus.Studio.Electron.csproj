@@ -11,7 +11,7 @@
 
   <PropertyGroup>
     <!--
-      ElectronNET.Core 0.5.2 DEFAULTS to Electron 30.4.0, which is end-of-life and ships an
+      ElectronNET.Core 0.5.2 DEFAULTED to Electron 30.4.0, which is end-of-life and ships an
       unpatched Chromium. Electron supports only the newest three majors (43/44/45 since
       45.0.0 shipped on 2026-10-21). 0.5.2's curated list stops at 42.4.1, but that list is only
       the Visual Studio property-page dropdown: the build targets take any version and treat
@@ -91,8 +91,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ElectronNET.Core" Version="0.5.2" />
-    <PackageReference Include="ElectronNET.Core.AspNet" Version="0.5.2" />
+    <PackageReference Include="ElectronNET.Core" Version="0.7.0" />
+    <PackageReference Include="ElectronNET.Core.AspNet" Version="0.7.0" />
   </ItemGroup>
 
   <ItemGroup>
