@@ -10,55 +10,54 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 
 | Package | Version | Licence | Source | Used by | Ships | Status |
 |---|---|---|---|---|---|---|
-| AngleSharp | 1.5.2 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| AngleSharp.Css | 1.0.0-beta.224 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| AngleSharp | 1.10.1 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| AngleSharp.Css | 1.4.1 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | AngleSharp.Diffing | 1.1.1 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| bunit | 2.8.6 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Castle.Core | 5.1.1 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| bunit | 2.15.2 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Castle.Core | 5.2.1 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | ElectronNET.Core | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | ElectronNET.Core.API | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | ElectronNET.Core.AspNet | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | FluentAssertions | 7.2.2 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Authorization | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Components | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Components.Analyzers | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Components.Authorization | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Components.Forms | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Components.Web | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Components.WebAssembly | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Components.WebAssembly.Authentication | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.AspNetCore.Metadata | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.CodeCoverage | 18.0.1 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Caching.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Caching.Memory | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Configuration | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Configuration.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Configuration.Binder | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Configuration.FileExtensions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Configuration.Json | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.DependencyInjection | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Diagnostics | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Diagnostics.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.FileProviders.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.FileProviders.Physical | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.FileSystemGlobbing | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Localization.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Logging | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Logging.Abstractions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Options | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Primitives | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Validation | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.JSInterop | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.JSInterop.WebAssembly | 10.0.10 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.NET.Test.Sdk | 18.0.1 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.TestPlatform.ObjectModel | 18.0.1 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.TestPlatform.TestHost | 18.0.1 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Authorization | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.Analyzers | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.Authorization | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.Forms | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.Web | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.WebAssembly | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Components.WebAssembly.Authentication | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.AspNetCore.Metadata | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.CodeCoverage | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Caching.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Caching.Memory | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.Binder | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.FileExtensions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.Json | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.DependencyInjection | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.15 | MIT | nuget | DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Diagnostics | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Diagnostics.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.FileProviders.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.FileProviders.Physical | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.FileSystemGlobbing | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Localization.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Logging | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Logging.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Options | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Primitives | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Validation | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.JSInterop | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.JSInterop.WebAssembly | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.NET.Test.Sdk | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.TestPlatform.ObjectModel | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.TestPlatform.TestHost | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Win32.SystemEvents | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests | no | allowed |
 | Microsoft.Win32.SystemEvents | 8.0.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| Moq | 4.20.72 | BSD-3-Clause | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Newtonsoft.Json | 13.0.3 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Moq | 4.21.0 | BSD-3-Clause | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | SocketIO.Core | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | SocketIO.Serializer.Core | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | SocketIO.Serializer.SystemTextJson | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
@@ -77,7 +76,7 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | xunit.core | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | xunit.extensibility.core | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | xunit.extensibility.execution | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit.runner.visualstudio | 3.1.5 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.runner.visualstudio | 4.0.2 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | @socket.io/component-emitter | 3.1.2 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
 | @types/cors | 2.8.19 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
 | @types/node | 22.20.7 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
