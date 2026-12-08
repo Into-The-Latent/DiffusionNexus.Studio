@@ -193,7 +193,7 @@ public class ShellTests : BunitContext
     }
 
     [Fact]
-    public void Logo_file_is_part_of_the_web_assets()
+    public void Logo_file_exists_under_wwwroot()
     {
         // The page icon and both headers point at this one file; a rename must not leave them broken.
         var root = AppContext.BaseDirectory;

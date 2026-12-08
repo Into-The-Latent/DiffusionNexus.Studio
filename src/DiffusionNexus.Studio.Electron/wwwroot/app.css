@@ -37,9 +37,10 @@ h1:focus {
     text-align: start;
 }
 /* ---------------------------------------------------------------------------
-   Shell (3.0 Electron installer)
-   Teal accent matches the "Into The Latent" portal logo used by the generated
-   run scripts, so the installer and the scripts it writes look related.
+   Studio's shell
+   The teal accent is the one colour Studio shares with the installer, so the
+   two apps look related; the goggles cat (its lenses are that teal) is what
+   tells them apart.
    --------------------------------------------------------------------------- */
 
 :root {
