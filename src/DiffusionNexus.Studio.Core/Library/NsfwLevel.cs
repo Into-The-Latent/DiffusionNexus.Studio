@@ -15,3 +15,26 @@ public enum NsfwLevel
     XXX = 16,
     Blocked = 32
 }
+
+/// <summary>Why SFW mode hides a LoRA; <see cref="None"/> when it does not. Copied from the old app (#647).</summary>
+public enum NsfwHideReason
+{
+    None = 0,
+    RatedNsfwByYou,
+    FlaggedByCreator,
+    RatedOnCivitai,
+    NotRatedYet,
+    NoRating,
+}
+
+/// <summary><see cref="LoraNsfwRules.Judge"/>'s answer. Copied from the old app (#647).</summary>
+/// <param name="Reason">Why the LoRA is hidden, or <see cref="NsfwHideReason.None"/>.</param>
+/// <param name="Rating">The Civitai rating behind <see cref="NsfwHideReason.RatedOnCivitai"/>.</param>
+public readonly record struct NsfwVerdict(NsfwHideReason Reason, NsfwLevel Rating = NsfwLevel.None)
+{
+    /// <summary>Whether SFW mode hides the LoRA.</summary>
+    public bool IsHidden => Reason != NsfwHideReason.None;
+
+    /// <summary>Whether the LoRA has no rating at all, neither the user's nor Civitai's.</summary>
+    public bool IsUnrated => Reason is NsfwHideReason.NotRatedYet or NsfwHideReason.NoRating;
+}
