@@ -343,10 +343,7 @@
     {
         try
         {
-            var cards = await Library.GetCardsAsync(_lifetime.Token);
-            var missing = await Library.GetMissingFilesAsync(_lifetime.Token);
-            _cards = cards;
-            _missingFiles = missing;
+            _cards = await Library.GetCardsAsync(_lifetime.Token);
             _loadError = null;
 
             // A new load reads the import log again (once), should the surface need it.
@@ -356,11 +353,36 @@
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
             // The page went.
+            return;
         }
         catch (Exception ex)
         {
             // Shown like an unavailable library; the circuit lives on.
             _loadError = ex.Message;
+            return;
+        }
+
+        if (_disposed)
+            return;
+
+        // The cards show now. The missing list asks the disk whether each file's drive is there, and for a
+        // network share that is switched off Windows takes about 20 seconds to say no: the grid never waits
+        // for that, only the note does.
+        StateHasChanged();
+
+        try
+        {
+            _missingFiles = await Library.GetMissingFilesAsync(_lifetime.Token);
+            RefreshVisible();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The page went.
+        }
+        catch (Exception)
+        {
+            // The note keeps its last number. The cards are read and shown; a list that cannot be read is
+            // reported where it matters, on the missing-files page.
         }
     }
 
@@ -504,8 +526,8 @@
 
         if (ended)
         {
-            // The settings come last, after the final batch, and may set the LoRA folders that decide which cards
-            // exist: one more read. The counts on the surface must not be from before the run: a fresh probe.
+            // One more read, so the grid shows the run's last batch whatever events were missed. The counts on the
+            // surface must not be from before the run: a fresh probe.
             _probe = null;
             await ReloadAsync();
         }

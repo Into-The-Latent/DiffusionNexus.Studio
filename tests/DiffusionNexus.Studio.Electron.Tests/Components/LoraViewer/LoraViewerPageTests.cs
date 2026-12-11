@@ -133,7 +133,7 @@ public class LoraViewerPageTests : BunitContext
     [Theory]
     [InlineData(ImportPhase.CopyingDatabase, 0, 0, "Importing…", "copying the database")]
     [InlineData(ImportPhase.ImportingLoras, 1200, 3190, "Importing… 1,200 of 3,190", "LoRAs")]
-    [InlineData(ImportPhase.ImportingSettings, 3190, 3190, "Importing… 3,190 of 3,190", "settings")]
+    [InlineData(ImportPhase.ImportingSettings, 0, 3190, "Importing… 0 of 3,190", "settings")]
     public void Surface_Importing_ShowsProgressPhaseAndCancel(ImportPhase phase, int done, int total, string count, string phaseText)
     {
         _import.Current = new ImportProgress(phase, done, total, null);
@@ -1158,24 +1158,60 @@ public class LoraViewerPageTests : BunitContext
         cut.Find(".lv-missing-note").TextContent.Should().StartWith("2 files");
     }
 
-    // The settings come after the last batch and may change the LoRA folders: a run that ends reads the cards again.
+    // The importer brings the settings first, then the LoRAs. A run that ends reads the cards once more, so the grid
+    // shows the last batch whatever events were missed; progress alone reads nothing.
     [Fact]
     public void ARunThatEnds_ReloadsTheCards_ButProgressAloneDoesNot()
     {
         _library.Cards = [Card(1, "First")];
-        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 10, 3190, null);
+        _import.Current = new ImportProgress(ImportPhase.ImportingSettings, 0, 3190, null);
         var cut = RenderPage();
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
 
-        _import.Publish(new ImportProgress(ImportPhase.ImportingSettings, 3190, 3190, null));
-        cut.WaitForAssertion(() => cut.Find(".lv-progress-phase").TextContent.Should().Be("settings"));
+        _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 1200, 3190, null));
+        cut.WaitForAssertion(() => cut.Find(".lv-progress-phase").TextContent.Should().Be("LoRAs"));
         _library.CardReads.Should().Be(1);
 
-        _library.Cards = [Card(1, "First"), Card(2, "In a folder the settings added")];
+        _library.Cards = [Card(1, "First"), Card(2, "From the last batch")];
         _import.Publish(new ImportProgress(ImportPhase.Completed, 3190, 3190, null));
 
-        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First", "In a folder the settings added"));
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First", "From the last batch"));
         _library.CardReads.Should().Be(2);
+    }
+
+    // Final re-review: the missing list asks the disk whether each file's drive is there, which takes about 20 seconds
+    // for a network share that is off. The cards never wait for it; only the note does.
+    [Fact]
+    public void Cards_Show_BeforeTheMissingListAnswers()
+    {
+        _library.Cards = [Card(1, "First"), Card(2, "Second")];
+        _library.MissingFiles = LoraFixtures.ManyMissing(3);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.MissingListGate = gate;
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First", "Second"));
+        cut.FindAll(".lv-loading").Should().BeEmpty();
+        cut.FindAll(".lv-missing-note").Should().BeEmpty();
+
+        gate.SetResult();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().StartWith("3 files no longer on disk"));
+        _library.CardReads.Should().Be(1);
+    }
+
+    [Fact]
+    public void AMissingListThatCannotBeRead_KeepsTheCards()
+    {
+        _library.Cards = [Card(1, "First")];
+        _library.MissingListError = new InvalidOperationException("database is locked");
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+        cut.Markup.Should().NotContain("could not be opened");
+        cut.FindAll(".lv-missing-note").Should().BeEmpty();
     }
 
     [Fact]

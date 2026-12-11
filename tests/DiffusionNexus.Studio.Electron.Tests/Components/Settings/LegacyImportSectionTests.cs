@@ -494,8 +494,8 @@ public class LegacyImportSectionTests : BunitContext
 
         // Progress only re-renders the line.
         _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 1200, 3190, null));
-        _import.Publish(new ImportProgress(ImportPhase.ImportingSettings, 3190, 3190, null));
-        cut.WaitForAssertion(() => Text(cut, ".li-import .lv-progress-phase").Should().Be("settings"));
+        _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 2400, 3190, null));
+        cut.WaitForAssertion(() => Text(cut, ".li-import .lv-progress-count").Should().Be("Importing… 2,400 of 3,190"));
         _settings.LoadCalls.Should().Be(loads);
         _import.ResolveCalls.Should().Be(resolves);
         _import.LastRunCalls.Should().Be(lastRuns);

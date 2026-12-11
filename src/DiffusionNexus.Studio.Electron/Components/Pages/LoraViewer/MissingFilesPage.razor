@@ -432,7 +432,7 @@
 
             // The removal is done whatever the read says: its line stays, the read's error goes beside it.
             if (await LoadAsync() is { } error)
-                _listError = $"The list could not be read again: {error}";
+                _listError = $"The list could not be read again: {error} The list below is from before the removal.";
         }
         finally
         {

@@ -818,7 +818,7 @@ public class MissingFilesPageTests : BunitContext
         Row(cut, 1).QuerySelector("button.mf-confirm-remove")!.Click();
 
         cut.WaitForAssertion(() => Text(cut, ".mf-result").Should().Be("Removed 1 entry."));
-        Text(cut, ".mf-list-error").Should().Be("The list could not be read again: database is locked");
+        Text(cut, ".mf-list-error").Should().Be("The list could not be read again: database is locked The list below is from before the removal.");
         cut.FindAll(".mf-head").Should().ContainSingle();
         cut.FindAll(".mf-error:not(.mf-list-error)").Should().BeEmpty();
 
