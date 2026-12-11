@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data;
 using DiffusionNexus.Studio.Data.Legacy;
+using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
@@ -82,6 +83,17 @@ public class DependencyInjectionTests
 
         import.Should().BeSameAs(provider.GetRequiredService<ILegacyImportService>());
         import.Current.Phase.Should().Be(ImportPhase.Idle);
+    }
+
+    [Fact]
+    public void The_lora_library_resolves_as_one_singleton()
+    {
+        using var provider = BuildAppContainer();
+
+        // Resolving opens nothing: each query makes its own context when a page calls it.
+        var library = provider.GetRequiredService<ILoraLibrary>();
+
+        library.Should().BeSameAs(provider.GetRequiredService<ILoraLibrary>());
     }
 
     [Theory]

@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Legacy;
+using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +28,12 @@ public static class DataServiceCollectionExtensions
             options,
             sp.GetRequiredService<IStudioSettingsStore>(),
             sp.GetRequiredService<IStudioDatabase>()));
+
+        // Stateless: every query makes its own context. Built by hand for the same reason as the import service.
+        services.AddSingleton<ILoraLibrary>(sp => new LoraLibrary(
+            sp.GetRequiredService<IDbContextFactory<StudioDbContext>>(),
+            options,
+            sp.GetRequiredService<IStudioSettingsStore>()));
 
         return services;
     }
