@@ -50,10 +50,10 @@ internal sealed class LoraLibrary(
     IDbContextFactory<StudioDbContext> factory,
     StudioDataOptions options,
     IStudioSettingsStore settings,
-    Func<string, bool>? rootReachable = null) : ILoraLibrary
+    LibraryDisk? disk = null) : ILoraLibrary
 {
-    // rootReachable: tests only; null is the real check (MissingLoraFiles).
-    private readonly MissingLoraFiles _missing = new(factory, options, rootReachable);
+    // disk: tests only; null is the real disk (MissingLoraFiles).
+    private readonly MissingLoraFiles _missing = new(factory, options, disk);
 
     public async Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default)
     {

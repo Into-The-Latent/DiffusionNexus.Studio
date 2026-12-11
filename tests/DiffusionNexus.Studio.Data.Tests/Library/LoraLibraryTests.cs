@@ -46,7 +46,8 @@ public class LoraLibraryTests : IAsyncLifetime
     /// The library on the test database. The made-up <c>X:</c> drive is never reachable, whatever this machine has; every
     /// other root (the temp folder's) is checked for real, unless a test passes its own check.
     /// </summary>
-    private LoraLibrary Library(IDbContextFactory<StudioDbContext>? factory = null, Func<string, bool>? rootReachable = null)
+    /// <param name="disk">The whole disk seam; when given, <paramref name="rootReachable"/> is not used.</param>
+    private LoraLibrary Library(IDbContextFactory<StudioDbContext>? factory = null, Func<string, bool>? rootReachable = null, LibraryDisk? disk = null)
     {
         var settings = new Mock<IStudioSettingsStore>(MockBehavior.Strict);
         settings.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>()))
@@ -56,7 +57,10 @@ public class LoraLibraryTests : IAsyncLifetime
             factory ?? _studio,
             new StudioDataOptions(_studio.File, ThumbnailFolder),
             settings.Object,
-            rootReachable ?? (root => !root.StartsWith("X:", StringComparison.OrdinalIgnoreCase) && Directory.Exists(root)));
+            disk ?? new LibraryDisk
+            {
+                RootReachable = rootReachable ?? (root => !root.StartsWith("X:", StringComparison.OrdinalIgnoreCase) && Directory.Exists(root)),
+            });
     }
 
     // ---- Seeding ----
@@ -1071,6 +1075,120 @@ public class LoraLibraryTests : IAsyncLifetime
         (file.IsLocalFileValid, file.LocalFileVerifiedAt).Should().Be((false, (DateTimeOffset?)T0), "an unknown file keeps its flags");
         (await ctx.DismissedLegacyModels.CountAsync()).Should().Be(0);
         File.Exists(Path.Combine(ThumbnailFolder, "offline.webp")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task BrokenLink_FilesUnderIt_AreUnreachable_NeverFlaggedOrRemoved()
+    {
+        // X:\Linked is a junction to a drive that is offline: the folder is there, nothing under it is.
+        const string linked = @"X:\Linked";
+        var disk = new LibraryDisk
+        {
+            RootReachable = _ => true,
+            FileExists = _ => false,
+            DirectoryExists = dir => dir is @"X:\" or linked or @"X:\Plain",
+            IsBrokenLink = dir => dir == linked,
+        };
+        var wasValid = Lora("Was valid", 1, Version("v1", [LoraFile(@"X:\Linked\sub\valid.safetensors", valid: true, verifiedAt: T0)]));
+        // Flagged missing by an earlier check, before the drive behind the link went offline.
+        var flagged = Lora("Flagged before", 2, Version("v1", [LoraFile(@"X:\Linked\sub\flagged.safetensors", valid: false, verifiedAt: T0)]));
+        flagged.LegacyId = 41;
+        // The control: a plain folder that is there, without the file.
+        var plain = Lora("Plain gone", 3, Version("v1", [LoraFile(@"X:\Plain\gone.safetensors", valid: true, verifiedAt: null)]));
+        await SeedAsync(wasValid, flagged, plain);
+        var library = Library(disk: disk);
+
+        await library.VerifyFilesAsync(null);
+
+        await using (var ctx = _studio.CreateDbContext())
+        {
+            var files = await ctx.ModelFiles.AsNoTracking().Include(f => f.ModelVersion).ToDictionaryAsync(f => f.ModelVersion!.ModelId);
+            (files[wasValid.Id].IsLocalFileValid, files[wasValid.Id].LocalFileVerifiedAt).Should().Be((true, (DateTimeOffset?)T0), "a file behind a broken link is unknown");
+            (files[flagged.Id].IsLocalFileValid, files[flagged.Id].LocalFileVerifiedAt).Should().Be((false, (DateTimeOffset?)T0));
+            (files[plain.Id].IsLocalFileValid, files[plain.Id].LocalFileVerifiedAt is null).Should().Be((false, false));
+        }
+
+        var rows = await library.GetMissingFilesAsync();
+        rows.ToDictionary(r => r.LoraName, r => r.OnUnreachableDrive).Should().BeEquivalentTo(new Dictionary<string, bool>
+        {
+            ["Flagged before"] = true,
+            ["Plain gone"] = false,
+        });
+
+        var result = await library.RemoveMissingFilesAsync([.. rows.Select(r => r.FileId)]);
+
+        result.Should().Be(new RemoveResult(Removed: 1, CameBack: 0, Unreachable: 1));
+        await using (var ctx = _studio.CreateDbContext())
+        {
+            (await ctx.Models.Select(m => m.Name).ToListAsync()).Should().BeEquivalentTo("Was valid", "Flagged before");
+            (await ctx.DismissedLegacyModels.CountAsync()).Should().Be(0);
+        }
+    }
+
+    [JunctionFact]
+    public async Task BrokenLink_RealJunctionWhoseTargetIsGone_IsUnreachable()
+    {
+        var target = _dir.File("target");
+        Directory.CreateDirectory(Path.Combine(target, "sub"));
+        await File.WriteAllBytesAsync(Path.Combine(target, "sub", "a.safetensors"), [1]);
+        var link = _dir.File("link");
+        JunctionFactAttribute.Create(link, target).Should().BeTrue();
+        var model = Lora("Behind a junction", 1, Version("v1", [LoraFile(Path.Combine(link, "sub", "a.safetensors"), valid: true, verifiedAt: null)]));
+        model.LegacyId = 51;
+        await SeedAsync(model);
+        var library = Library();
+
+        // The junction stays, its target goes: Directory.Exists says true for the link, false for anything under it.
+        Directory.Delete(target, recursive: true);
+        await library.VerifyFilesAsync(null);
+
+        await using (var ctx = _studio.CreateDbContext())
+        {
+            var file = await ctx.ModelFiles.SingleAsync();
+            (file.IsLocalFileValid, file.LocalFileVerifiedAt).Should().Be((true, (DateTimeOffset?)null), "the check leaves it alone");
+            // As an earlier check would have left it, before the target went.
+            await ctx.ModelFiles.ExecuteUpdateAsync(s => s.SetProperty(f => f.IsLocalFileValid, false).SetProperty(f => f.LocalFileVerifiedAt, (DateTimeOffset?)T0));
+        }
+
+        var row = (await library.GetMissingFilesAsync()).Single();
+        row.OnUnreachableDrive.Should().BeTrue();
+        (await library.RemoveMissingFilesAsync([row.FileId])).Should().Be(new RemoveResult(Removed: 0, CameBack: 0, Unreachable: 1));
+        await using (var ctx = _studio.CreateDbContext())
+            (await ctx.Models.CountAsync(), await ctx.DismissedLegacyModels.CountAsync()).Should().Be((1, 0));
+    }
+
+    [Fact]
+    public async Task Remove_RootDropsOutDuringTheCheck_RemovesNothing()
+    {
+        // Both files are gone from a folder that is there; the drive drops out between the file checks and the delete.
+        var gone = Lora("Gone", 1, Version("v1",
+            [LoraFile(_dir.File("a.safetensors"), valid: false, verifiedAt: T0), LoraFile(_dir.File("b.safetensors"), valid: false, verifiedAt: T0, primary: false)]));
+        gone.LegacyId = 61;
+        await SeedAsync(gone);
+        var asks = 0;
+
+        var result = await Library(rootReachable: _ => Interlocked.Increment(ref asks) == 1)
+            .RemoveMissingFilesAsync([.. gone.Versions.Single().Files.Select(f => f.Id)]);
+
+        result.Should().Be(new RemoveResult(Removed: 0, CameBack: 0, Unreachable: 2));
+        asks.Should().Be(2, "the root is asked once, and once more, uncached, before anything is deleted");
+        await using var ctx = _studio.CreateDbContext();
+        (await ctx.ModelFiles.CountAsync(), await ctx.Models.CountAsync(), await ctx.DismissedLegacyModels.CountAsync()).Should().Be((2, 1, 0));
+    }
+
+    [Fact]
+    public async Task Verify_RootDropsOutDuringTheCheck_LeavesFlags()
+    {
+        var gone = Lora("Gone", 1, Version("v1", [LoraFile(_dir.File("a.safetensors"), valid: true, verifiedAt: null)]));
+        await SeedAsync(gone);
+        var asks = 0;
+
+        await Library(rootReachable: _ => Interlocked.Increment(ref asks) == 1).VerifyFilesAsync(null);
+
+        asks.Should().Be(2);
+        await using var ctx = _studio.CreateDbContext();
+        var file = await ctx.ModelFiles.SingleAsync();
+        (file.IsLocalFileValid, file.LocalFileVerifiedAt).Should().Be((true, (DateTimeOffset?)null), "unknown, not missing");
     }
 
     [Fact]

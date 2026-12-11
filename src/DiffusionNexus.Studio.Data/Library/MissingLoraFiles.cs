@@ -13,21 +13,20 @@ namespace DiffusionNexus.Studio.Data.Library;
 /// <remarks>
 /// A file whose drive or share cannot be reached right now (an unplugged disk, an offline network share) is unknown,
 /// never missing: <see cref="File.Exists"/> says false for it too, and treating that as "gone" would let the cleanup
-/// remove, and dismiss for good, LoRAs that are only offline.
+/// remove, and dismiss for good, LoRAs that are only offline. The same holds for a file under a junction or symbolic
+/// link whose target is offline (model folders linked to another drive), and for a drive that drops out while a check
+/// or a removal runs: the roots of the files found absent are asked once more before anything is written.
 /// </remarks>
-/// <param name="rootReachable">
-/// Whether a path root (<c>D:\</c>, <c>\\server\share</c>) can be reached; null is <see cref="Directory.Exists(string?)"/>.
-/// Tests pass their own.
-/// </param>
+/// <param name="disk">What the check asks the disk; null is the real disk. Tests pass their own.</param>
 internal sealed class MissingLoraFiles(
     IDbContextFactory<StudioDbContext> factory,
     StudioDataOptions options,
-    Func<string, bool>? rootReachable = null)
+    LibraryDisk? disk = null)
 {
     /// <summary>File rows checked and written per short context.</summary>
     internal const int VerifyBatchSize = 200;
 
-    private readonly Func<string, bool> _rootReachable = rootReachable ?? Directory.Exists;
+    private readonly LibraryDisk _disk = disk ?? LibraryDisk.Real;
 
     public async Task<int> CountAsync(CancellationToken ct)
     {
@@ -59,9 +58,11 @@ internal sealed class MissingLoraFiles(
             pageRatings = rated.GroupBy(r => r.Page).ToDictionary(g => g.Key, g => g.First().Rating);
         }
 
-        // Roots only, no file is touched: the list still comes from the stored flags.
-        var roots = new RootCheck(_rootReachable);
-        var reachable = await Task.Run(() => rows.ToDictionary(r => r.FileId, r => roots.IsReachable(r.LocalPath)), ct);
+        // Roots and folders only, no file is touched: the list still comes from the stored flags. A file under a link
+        // whose target is offline is as unknown as one on an unplugged drive.
+        var roots = new RootCheck(_disk.RootReachable);
+        var reachable = await Task.Run(
+            () => rows.ToDictionary(r => r.FileId, r => roots.IsReachable(r.LocalPath) && !UnderBrokenLink(r.LocalPath, _disk)), ct);
 
         // A missing file is on no card, so it is judged with its own version as the one shown.
         return rows
@@ -99,12 +100,12 @@ internal sealed class MissingLoraFiles(
         progress?.Report((done, files.Count));
 
         // Each root is asked once per check, not once per file.
-        var roots = new RootCheck(_rootReachable);
+        var roots = new RootCheck(_disk.RootReachable);
 
         foreach (var batch in files.Chunk(VerifyBatchSize))
         {
             // A cancel inside a batch writes nothing of it; the batches written stay.
-            var check = await CheckAsync(batch, roots, ct);
+            var check = await CheckAsync(batch, roots, _disk, ct);
             var now = DateTimeOffset.UtcNow;
 
             // Files on an unreachable root keep their flags: they are unknown, not valid and not missing.
@@ -140,7 +141,7 @@ internal sealed class MissingLoraFiles(
 
             // Checked again now, file by file: a row whose file exists is never removed, whatever its flags say, and a
             // row on an unreachable drive is never removed either: its file may well be there.
-            check = await CheckAsync([.. rows.Select(r => (r.Id, r.LocalPath!))], new RootCheck(_rootReachable), ct);
+            check = await CheckAsync([.. rows.Select(r => (r.Id, r.LocalPath!))], new RootCheck(_disk.RootReachable), _disk, ct);
             var absent = check.Absent.ToHashSet();
             var gone = rows.Where(r => absent.Contains(r.Id)).ToList();
 
@@ -182,14 +183,16 @@ internal sealed class MissingLoraFiles(
             f.LocalPath != null && f.LocalPath != "" && !f.IsLocalFileValid && f.LocalFileVerifiedAt != null);
 
     /// <summary>
-    /// Which of the files exist, which are gone and which lie on a root that cannot be reached. Off the caller's thread:
-    /// a check of many files on a slow drive takes a while. The token is checked before each file.
+    /// Which of the files exist, which are gone and which cannot be reached (their root, or a broken link above them).
+    /// Off the caller's thread: a check of many files on a slow drive takes a while. The token is checked before each
+    /// file. The roots of the files found absent are asked once more at the end, uncached: a drive that dropped out
+    /// during the check makes its files unreachable, never absent.
     /// </summary>
-    private static Task<FileCheck> CheckAsync(IReadOnlyList<(int Id, string Path)> files, RootCheck roots, CancellationToken ct) =>
+    private static Task<FileCheck> CheckAsync(IReadOnlyList<(int Id, string Path)> files, RootCheck roots, LibraryDisk disk, CancellationToken ct) =>
         Task.Run(() =>
         {
             var present = new List<int>();
-            var absent = new List<int>();
+            var absent = new List<(int Id, string Path)>();
             var unreachable = new List<int>();
             foreach (var (id, path) in files)
             {
@@ -197,31 +200,67 @@ internal sealed class MissingLoraFiles(
 
                 if (!roots.IsReachable(path))
                     unreachable.Add(id);
+                else if (disk.FileExists(path))
+                    present.Add(id);
+                else if (UnderBrokenLink(path, disk))
+                    unreachable.Add(id);
                 else
-                    (File.Exists(path) ? present : absent).Add(id);
+                    absent.Add((id, path));
             }
 
-            return new FileCheck([.. present], [.. absent], [.. unreachable]);
+            // Each root once more, after every file was looked at and before anything is written.
+            var askedAgain = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            var stillAbsent = new List<int>();
+            foreach (var (id, path) in absent)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var root = RootCheck.RootOf(path);
+                if (!askedAgain.TryGetValue(root, out var reachable))
+                    askedAgain[root] = reachable = roots.AskAgain(root);
+
+                (reachable ? stillAbsent : unreachable).Add(id);
+            }
+
+            return new FileCheck([.. present], [.. stillAbsent], [.. unreachable]);
         }, ct);
+
+    /// <summary>
+    /// Whether the nearest folder above the file that still exists is a link whose target cannot be reached. Such a
+    /// link exists while nothing under it does, so the file looks absent although it may only be offline.
+    /// </summary>
+    private static bool UnderBrokenLink(string path, LibraryDisk disk)
+    {
+        var folder = Path.GetDirectoryName(path);
+        while (folder is not null && !disk.DirectoryExists(folder))
+            folder = Path.GetDirectoryName(folder);
+
+        return folder is not null && disk.IsBrokenLink(folder);
+    }
 
     private sealed record FileCheck(int[] Present, int[] Absent, int[] Unreachable);
 
     /// <summary>
-    /// Whether a path's root (<c>D:\</c>, <c>\\server\share\</c>) can be reached, each root asked once per instance. A
-    /// path without a root is not reachable: it cannot be checked.
+    /// Whether a path's root (<c>D:\</c>, <c>\\server\share\</c>) can be reached, each root asked once per instance
+    /// unless it is asked again on purpose. A path without a root is not reachable: it cannot be checked.
     /// </summary>
     private sealed class RootCheck(Func<string, bool> reachable)
     {
         private readonly Dictionary<string, bool> _roots = new(StringComparer.OrdinalIgnoreCase);
 
+        public static string RootOf(string path) => Path.GetPathRoot(path) ?? string.Empty;
+
         public bool IsReachable(string path)
         {
-            var root = Path.GetPathRoot(path) ?? string.Empty;
+            var root = RootOf(path);
             if (!_roots.TryGetValue(root, out var ok))
                 _roots[root] = ok = root.Length > 0 && reachable(root);
 
             return ok;
         }
+
+        /// <summary>Asks the root again, past the cache, and keeps the new answer for the rest of the check.</summary>
+        public bool AskAgain(string root) => _roots[root] = root.Length > 0 && reachable(root);
     }
 
     private static async Task SetFlagsAsync(StudioDbContext context, int[] ids, bool valid, DateTimeOffset now, CancellationToken ct)
