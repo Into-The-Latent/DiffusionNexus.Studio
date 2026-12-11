@@ -144,11 +144,12 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     is raised after each change, on the opening's thread. **`NotInitialized` and `Opening` both mean
     "opening"** (`DatabaseStatus.IsOpening()`).
   - While it opens, the LoRA Viewer, the missing-files page and the Settings section's "Last import" show
-    "Opening your library…" (`LibraryWaiting`: a `role="status"` line with three CSS-only dots, still
-    under `prefers-reduced-motion`; also their "Loading…" line). They subscribe to `Changed` through their
-    `Post` helper and load once it is `Ready`, without the user doing anything. The Settings section shows
-    the old database's path and probe meanwhile; "Import again" stays off until `Ready`. An import started
-    meanwhile fails with "Studio's library is still opening."
+    "Opening your library" (`LibraryWaiting`: a `role="status"` line whose three CSS-only dots are its
+    ellipsis, still under `prefers-reduced-motion`; the `aria-label` keeps the "…". Also every "Loading"
+    line, the detail panel's too). They subscribe to `Changed` through their `Post` helper and load once
+    it is `Ready`, without the user doing anything. The Settings section shows the old database's path
+    and probe meanwhile; "Import again" stays off until `Ready`. An import started meanwhile fails with
+    "Studio's library is still opening." and touches no file (no log row).
   - **The picture endpoint answers 404 until the library is `Ready`**, without touching the file (it may
     be mid-backup or mid-migration).
   - **Never stamp a migration, never add a column by hand, never silence
@@ -177,7 +178,8 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     (`ImportedSettings` prints them as `***`).
   - 100 models per batch, each in its own context and transaction. Thumbnail files are written before
     the batch is saved and deleted again if it fails.
-  - Every run writes a `LegacyImports` row, also one that ends before the importer starts; its outcome
+  - Every run writes a `LegacyImports` row, also one that ends before the importer starts (except one
+    started while the library still opens: it touches no file); its outcome
     is one of `ImportOutcomes`. A run whose row cannot be written ends `Failed`.
   - A page learns that a run ended from `ImportRunWatcher` (a new end state of the service), never
     from having seen it running: a short run, or one started from another window, would be missed.

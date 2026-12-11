@@ -49,6 +49,11 @@ public static class HostServiceCollectionExtensions
         // in an installed app, and writing it costs time: the library's warnings and errors only.
         services.AddLogging(logging => logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning));
 
+        // A grid of ~1,800 lazy pictures asks the picture endpoint once per picture and the web server logs about five
+        // lines per request, so its warnings and errors only (Microsoft.Hosting.Lifetime's "Now listening on" is not
+        // under this category and stays).
+        services.AddLogging(logging => logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning));
+
         return services;
     }
 }

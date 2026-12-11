@@ -802,7 +802,7 @@ public class LegacyImportSectionTests : BunitContext
         Text(cut, ".li-path-line .li-path").Should().Be(DefaultPath);
         Text(cut, ".li-probe").Should().Be("3,190 LoRAs · 26,557 preview pictures found");
         var waiting = cut.Find(".li-last .li-opening");
-        waiting.TextContent.Should().Be("Opening your library…");
+        waiting.TextContent.Should().Be("Opening your library");
         waiting.GetAttribute("role").Should().Be("status");
         cut.FindAll(".li-last .li-error").Should().BeEmpty();
         cut.Markup.Should().NotContain("it has not been opened yet");
@@ -832,6 +832,26 @@ public class LegacyImportSectionTests : BunitContext
         cut.WaitForAssertion(() => Text(cut, ".li-run-counts").Should().StartWith("3,190 LoRAs added"));
         _import.LastRunCalls.Should().Be(1);
         (_settings.LoadCalls, _import.ResolveCalls, _import.ProbeCalls).Should().Be(reads, "the path and the probe need no library");
+    }
+
+    // Review of the owner's decisions, point 2: the library becomes ready while the first reads still wait on the probe.
+    // That pass reads the log itself; the event must not make the loop read it a second time.
+    [Fact]
+    public void TheLibraryBecomingReady_WhileTheFirstReadsWait_ReadsTheLogOnce()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        var probe = new TaskCompletionSource();
+        _import.ProbeGate = probe.Task;
+        var cut = Render<LegacyImportSection>();
+        cut.WaitForAssertion(() => _import.ProbeCalls.Should().Be(1));
+
+        _database.SetStatus(DatabaseStatus.Ready);
+        _import.ProbeGate = null;
+        cut.InvokeAsync(probe.SetResult);
+
+        // "Import again" turns on only once no read runs or waits: the loop is over.
+        cut.WaitForAssertion(() => IsDisabled(Button(cut, "button.li-import-again")).Should().BeFalse());
+        _import.LastRunCalls.Should().Be(1);
     }
 
     [Fact]
@@ -913,7 +933,7 @@ public class LegacyImportSectionTests : BunitContext
 
         var document = new HtmlParser().ParseDocument(html);
         document.QuerySelector("h2.li-heading")!.TextContent.Should().Be("Data from DiffusionNexus");
-        document.QuerySelector(".li-loading")!.TextContent.Should().Be("Loading…");
+        document.QuerySelector(".li-loading")!.TextContent.Should().Be("Loading");
         Reads.Should().Be(0);
         _shell.PickCalls.Should().Be(0);
 

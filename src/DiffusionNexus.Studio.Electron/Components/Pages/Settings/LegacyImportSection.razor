@@ -149,6 +149,10 @@
     private bool _started;
     private bool _lastRunRead;
 
+    // Whether the pass that runs now still has the import log to read: then it reads the log as the library is when it
+    // gets there, and the Changed event asks for no second read.
+    private bool _lastRunInPass;
+
     // The reads asked for and not yet done, and whether the one reader loop runs: reads never overlap, and the newest
     // request is always read after the change that caused it.
     private Parts _pending;
@@ -251,6 +255,7 @@
             {
                 var now = _pending;
                 _pending = Parts.None;
+                _lastRunInPass = now.HasFlag(Parts.LastRun);
 
                 if (now.HasFlag(Parts.Path))
                 {
@@ -262,6 +267,7 @@
                 }
                 if (now.HasFlag(Parts.Probe) && !_disposed)
                     await ReadProbeAsync();
+                _lastRunInPass = false;
                 if (now.HasFlag(Parts.LastRun) && !_disposed)
                     await ReadLastRunAsync();
 
@@ -279,6 +285,7 @@
         finally
         {
             _refreshing = false;
+            _lastRunInPass = false;
         }
 
         if (!_disposed)
@@ -503,7 +510,8 @@
     {
         StateHasChanged();
 
-        if (_started && !_lastRunRead && Database.Status == DatabaseStatus.Ready)
+        // Not when the pass running now still reads the log: it reads it from the open library, once.
+        if (_started && !_lastRunRead && !_lastRunInPass && Database.Status == DatabaseStatus.Ready)
             await RefreshAsync(Parts.LastRun);
     });
 

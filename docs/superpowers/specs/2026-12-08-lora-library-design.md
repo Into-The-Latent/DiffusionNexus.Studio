@@ -674,8 +674,8 @@ reviews that led to it are in the PR.
   cleanup or start an import. ElectronNET.Core binds `http://127.0.0.1:0` and loads the main window at
   `http://localhost:{port}`; the undocked viewer loads the server's own address.
 - **No library work in the static prerender:** the LoRA Viewer and the missing-files page render their
-  header and "Loading…" there and read only in the circuit, so a full reload neither waits for the
-  library nor checks the disk twice.
+  header and the waiting line there ("Loading", or "Opening your library" while the library opens) and
+  read only in the circuit, so a full reload neither waits for the library nor checks the disk twice.
 - **Numbers** are always written like `3,190`, whatever the PC's locale.
 - **`shell.js` rule:** the "No preview" fallback is one inline `onerror` class swap on the picture, the
   one allowed inline handler (CLAUDE.md).
@@ -694,11 +694,13 @@ reviews that led to it are in the PR.
   startup" above said `Program.cs` awaits it before `app.Run()`; now it only starts it
   (`LibraryStartup.StartOpening`). The status has a fourth value, `Opening`, and `IStudioDatabase` a
   `Changed` event. While the library opens (`NotInitialized` or `Opening`), the LoRA Viewer, the
-  missing-files page and the Settings section's "Last import" say "Opening your library…" with three
-  pulsing dots (CSS only, still under reduced motion) and load once it is ready; the Settings section shows
-  the old database's path and probe meanwhile, with "Import again" off. An import started meanwhile fails
-  with "Studio's library is still opening." The picture endpoint answers 404 until the library is ready,
-  without touching the file. A splash window before any window exists is its own issue.
+  missing-files page and the Settings section's "Last import" say "Opening your library", followed by
+  three pulsing dots that are its ellipsis (CSS only, still under reduced motion; the accessible name keeps
+  the "…"), and load once it is ready; the Settings section shows the old database's path and probe
+  meanwhile, with "Import again" off. An import started meanwhile fails with "Studio's library is still
+  opening." and writes no log row (the file may be mid-backup or mid-migration, or not created yet). The
+  picture endpoint answers 404 until the library is ready, without touching the file. A splash window
+  before any window exists is its own issue.
 - **A LoRA without Civitai metadata** (no pictures, no creator flag) stays visible in SFW mode unless the
   owner rates it NSFW, as in the old app (its rule calls a LoRA unrated only when it has an unrated
   picture).

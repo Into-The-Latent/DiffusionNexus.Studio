@@ -126,6 +126,23 @@ public class DependencyInjectionTests
             .Which.LogLevel.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
     }
 
+    [Fact]
+    public void The_web_server_does_not_log_every_picture_request()
+    {
+        using var provider = BuildAppContainer();
+
+        // A grid of ~1,800 lazy pictures asks the picture endpoint once each, and ASP.NET Core logs about five lines per
+        // request at Information by default.
+        var rules = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.Extensions.Logging.LoggerFilterOptions>>().Value.Rules;
+
+        rules.Should().ContainSingle(r => r.CategoryName == "Microsoft.AspNetCore")
+            .Which.LogLevel.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
+
+        // "Now listening on …" stays: no rule covers the host's lifetime category.
+        rules.Should().NotContain(r => r.CategoryName != null
+            && "Microsoft.Hosting.Lifetime".StartsWith(r.CategoryName, StringComparison.Ordinal));
+    }
+
     [Theory]
     [MemberData(nameof(PageServices))]
     public void Host_services_the_pages_depend_on_resolve(Type service)

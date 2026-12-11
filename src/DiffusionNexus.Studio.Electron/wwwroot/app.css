@@ -1906,21 +1906,22 @@ html, body {
     margin-top: 10px;
 }
 
-/* LibraryWaiting: the text and three dots that pulse one after another. CSS only, no script. */
+/* LibraryWaiting: the text and three dots that pulse one after another. The dots are the text's ellipsis, so they sit on
+   its baseline (a box without text aligns its bottom edge there) as close as the letters. CSS only, no script. */
 .lv-waiting {
     display: flex;
-    align-items: center;
-    gap: 6px;
+    align-items: baseline;
+    gap: 2px;
 }
 
 .lv-waiting-dots {
     display: inline-flex;
-    gap: 3px;
+    gap: 2px;
 }
 
 .lv-waiting-dots > span {
-    width: 4px;
-    height: 4px;
+    width: 3px;
+    height: 3px;
     border-radius: 50%;
     background: var(--accent);
     opacity: .25;

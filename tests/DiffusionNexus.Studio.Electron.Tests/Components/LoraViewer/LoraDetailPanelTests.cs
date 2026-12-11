@@ -157,9 +157,11 @@ public class LoraDetailPanelTests : BunitContext
 
         CardTile(cut, "Neon").DoubleClick();
 
-        // While it loads: the card's name and "Loading…".
+        // While it loads: the card's name and the waiting line every library page uses ("Loading" and the dots).
         cut.Find(".lv-detail-name").TextContent.Should().Be("Neon");
-        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading…");
+        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading");
+        cut.Find(".lv-detail-status").ClassList.Should().Contain("lv-waiting");
+        cut.Find(".lv-detail-status").GetAttribute("aria-label").Should().Be("Loading…");
         _library.DetailReads.Should().Equal(_neon.Key);
 
         cut.InvokeAsync(gate.SetResult);
@@ -223,7 +225,7 @@ public class LoraDetailPanelTests : BunitContext
         // The given-up load finishes first: it changes nothing.
         await cut.InvokeAsync(neon.SetResult);
         cut.Find(".lv-detail-name").TextContent.Should().Be("Forest");
-        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading…");
+        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading");
 
         await cut.InvokeAsync(forest.SetResult);
         cut.WaitForAssertion(() => cut.Find(".lv-trigger-words").TextContent.Should().Contain("moss"));
@@ -745,7 +747,7 @@ public class LoraDetailPanelTests : BunitContext
         var cut = RenderPage();
         cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
         CardTile(cut, "Neon").DoubleClick();
-        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading…");
+        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading");
 
         cut.Find("button.lv-detail-close").Click();
         cut.FindAll(".lv-detail").Should().BeEmpty();

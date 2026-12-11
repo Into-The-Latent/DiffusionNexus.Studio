@@ -250,7 +250,7 @@ public class LoraViewerPageTests : BunitContext
         var cut = RenderPage();
 
         cut.Find(".crumb").TextContent.Should().Be("LoRA Viewer");
-        cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading…");
+        cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading");
         cut.FindAll(".sgrid, .lv-surface").Should().BeEmpty();
         _library.Calls.Should().Be(0);
         _library.MissingListReads.Should().Be(0);
@@ -260,7 +260,7 @@ public class LoraViewerPageTests : BunitContext
         // An import event in the prerender reads nothing either.
         _import.RaiseBatchCommitted();
         _import.RaiseChanged();
-        cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading…");
+        cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading");
         _library.Calls.Should().Be(0);
         _import.ProbeCalls.Should().Be(0);
     }
@@ -278,9 +278,12 @@ public class LoraViewerPageTests : BunitContext
         var cut = RenderPage();
 
         var waiting = cut.Find(".lora-page .lv-opening");
-        waiting.TextContent.Should().Be("Opening your library…");
+        // The dots are the ellipsis on screen; the accessible name keeps it, and the dots are hidden from assistive tools.
+        waiting.TextContent.Should().Be("Opening your library");
+        waiting.GetAttribute("aria-label").Should().Be("Opening your library…");
         waiting.GetAttribute("role").Should().Be("status");
         waiting.QuerySelectorAll(".lv-waiting-dots > span").Should().HaveCount(3);
+        waiting.QuerySelector(".lv-waiting-dots")!.GetAttribute("aria-hidden").Should().Be("true");
         cut.Find(".crumb").TextContent.Should().Be("LoRA Viewer");
         cut.FindAll(".sgrid, .lv-surface, .lv-loading").Should().BeEmpty();
         cut.Markup.Should().NotContain("could not be opened").And.NotContain("it has not been opened yet");
@@ -375,12 +378,12 @@ public class LoraViewerPageTests : BunitContext
 
         var cut = RenderPage();
 
-        cut.Find(".lora-page .lv-opening").TextContent.Should().Be("Opening your library…");
+        cut.Find(".lora-page .lv-opening").TextContent.Should().Be("Opening your library");
         _library.Calls.Should().Be(0);
 
         // A ready event in the prerender reads nothing either: the circuit's own instance does.
         _database.SetStatus(DatabaseStatus.Ready);
-        cut.WaitForAssertion(() => cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading…"));
+        cut.WaitForAssertion(() => cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading"));
         _library.Calls.Should().Be(0);
     }
 
@@ -1163,6 +1166,28 @@ public class LoraViewerPageTests : BunitContext
         _import.RaiseBatchCommitted();
 
         cut.WaitForAssertion(() => cut.Find(".lv-thumb img").GetAttribute("src").Should().Be("library/images/42?size=thumb&v=other"));
+    }
+
+    // Review of the owner's decisions, point 8: the same in SFW mode, for the safe picture. The tile keys its picture
+    // element by the shown picture and its token, so the browser gets a new element without an earlier "no-pic" class;
+    // the key itself lives only in the render tree, which the markup does not show.
+    [Fact]
+    public void Sfw_AnotherSafePictureBehindTheSameId_GetsTheNewUrl()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var card = Card(1, "Neon", pictureId: 42, primaryIsSafe: false, safePictureId: 43);
+        _library.Cards = [card];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.Find(".lv-thumb img").GetAttribute("src").Should().Be("library/images/43?size=thumb&v=fx"));
+
+        _library.Cards = [new LoraCard { Key = card.Key, ModelIds = card.ModelIds, Name = card.Name, BaseModels = card.BaseModels,
+            PictureId = 42, PictureVersion = LoraFixtures.FixtureVersion, PictureAspectRatio = 1,
+            SafePictureId = 43, SafePictureVersion = "other", SafePictureAspectRatio = 1, TriggerWords = [], FileName = card.FileName,
+            FilePath = card.FilePath, FolderPath = card.FolderPath, AddedAt = card.AddedAt, VersionCount = 1, Verdict = card.Verdict }];
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-thumb img").GetAttribute("src").Should().Be("library/images/43?size=thumb&v=other"));
+        cut.Markup.Should().NotContain("library/images/42", "SFW mode never asks for the NSFW primary");
     }
 
     // Final review E3: one TileTool per card for its four buttons, not four (about 5,400 fewer components in the grid).

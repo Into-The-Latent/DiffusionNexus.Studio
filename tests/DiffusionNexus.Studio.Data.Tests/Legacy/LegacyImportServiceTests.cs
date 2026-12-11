@@ -263,14 +263,17 @@ public class LegacyImportServiceTests : IDisposable
     [Theory]
     [InlineData(DatabaseStatus.NotInitialized)]
     [InlineData(DatabaseStatus.Opening)]
-    public async Task LibraryStillOpening_EndsInFailed_SayingSo(DatabaseStatus status)
+    public async Task LibraryStillOpening_EndsInFailed_SayingSo_AndTouchesNoFile(DatabaseStatus status)
     {
-        var harness = await ServiceAsync(Fixture(b => b.AddModel()), status: status);
+        // Not created yet, as before the opening's first step: the run must not create it by writing its row (review of
+        // the owner's decisions, point 3). The file may as well be mid-backup or mid-migration.
+        var harness = await ServiceAsync(Fixture(b => b.AddModel()), status: status, migrate: false);
 
         harness.Service.Start();
         var end = await WhenAsync(harness.Service, Ended);
 
         (end.Phase, end.Message).Should().Be((ImportPhase.Failed, "Studio's library is still opening."));
+        File.Exists(harness.Studio.File).Should().BeFalse("no row is written while the library opens");
     }
 
     [Fact]

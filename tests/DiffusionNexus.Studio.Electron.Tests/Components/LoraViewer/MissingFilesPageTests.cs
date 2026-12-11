@@ -174,7 +174,7 @@ public class MissingFilesPageTests : BunitContext
         var cut = RenderPage();
 
         Text(cut, ".crumb b").Should().Be("Missing files");
-        Text(cut, ".mf-page .mf-loading").Should().Be("Loading…");
+        Text(cut, ".mf-page .mf-loading").Should().Be("Loading");
         cut.FindAll(".mf-check, .mf-head, li.mf-row, .mf-empty, .mf-error").Should().BeEmpty();
         _library.Calls.Should().Be(0);
     }
@@ -659,7 +659,7 @@ public class MissingFilesPageTests : BunitContext
         var cut = RenderPage();
 
         var waiting = cut.Find(".mf-page .mf-opening");
-        waiting.TextContent.Should().Be("Opening your library…");
+        waiting.TextContent.Should().Be("Opening your library");
         waiting.GetAttribute("role").Should().Be("status");
         cut.FindAll(".mf-error, .mf-check, .mf-head, .mf-loading").Should().BeEmpty();
         cut.Markup.Should().NotContain("it has not been opened yet");
@@ -725,10 +725,10 @@ public class MissingFilesPageTests : BunitContext
 
         var cut = RenderPage();
 
-        Text(cut, ".mf-page .mf-opening").Should().Be("Opening your library…");
+        Text(cut, ".mf-page .mf-opening").Should().Be("Opening your library");
 
         _database.SetStatus(DatabaseStatus.Ready);
-        cut.WaitForAssertion(() => Text(cut, ".mf-page .mf-loading").Should().Be("Loading…"));
+        cut.WaitForAssertion(() => Text(cut, ".mf-page .mf-loading").Should().Be("Loading"));
         _library.Calls.Should().Be(0);
     }
 

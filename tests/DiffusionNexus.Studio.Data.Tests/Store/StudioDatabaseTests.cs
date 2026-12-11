@@ -298,6 +298,50 @@ public class StudioDatabaseTests : IDisposable
         seen.Should().Equal(DatabaseStatus.Opening, DatabaseStatus.Ready);
     }
 
+    // Review of the owner's decisions, point 1: a cancelled opening gives up its slot, a second opening starts in it and
+    // reaches Ready. The cancelled one must not write NotInitialized over that afterwards.
+    [Fact]
+    public async Task ACancelledOpening_NeverOverwritesTheStatusOfTheOpeningThatFollowedIt()
+    {
+        var factory = new HeldWhileCancellable(new StudioTestDb(DbFile));
+        var database = new StudioDatabase(factory, new StudioDataOptions(DbFile, _dir.File("thumbnails")));
+        Task? second = null;
+        database.AfterCancelledOpeningReleased = () => second = database.InitializeAsync();
+        using var cts = new CancellationTokenSource();
+
+        var first = database.InitializeAsync(cts.Token);
+        await factory.Held.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        await cts.CancelAsync();
+
+        var cancelled = () => first;
+        await cancelled.Should().ThrowAsync<OperationCanceledException>();
+        second.Should().NotBeNull("the cancelled opening released its slot and the next call took it");
+        await second!.WaitAsync(TimeSpan.FromSeconds(60));
+        database.Status.Should().Be(DatabaseStatus.Ready);
+    }
+
+    /// <summary>
+    /// Holds every context asked for with a token that can be cancelled until that token is cancelled; a call without one
+    /// gets its context at once.
+    /// </summary>
+    private sealed class HeldWhileCancellable(StudioTestDb inner) : IDbContextFactory<StudioDbContext>
+    {
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public StudioDbContext CreateDbContext() => inner.CreateDbContext();
+
+        public async Task<StudioDbContext> CreateDbContextAsync(CancellationToken ct = default)
+        {
+            if (ct.CanBeCanceled)
+            {
+                Held.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+
+            return inner.CreateDbContext();
+        }
+    }
+
     [Fact]
     public async Task Cancellation_Propagates()
     {

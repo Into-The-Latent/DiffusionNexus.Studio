@@ -26,7 +26,7 @@
         }
         else if (_detail is not { } detail || _version is not { } version)
         {
-            <p class="lv-detail-status">Loading…</p>
+            <LibraryWaiting Class="lv-detail-status" Text="@LibraryWaiting.LoadingText" />
         }
         else
         {

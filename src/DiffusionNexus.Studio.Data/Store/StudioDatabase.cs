@@ -88,6 +88,12 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
     public event Action? Changed;
 
     /// <summary>
+    /// Tests only: runs right after a cancelled opening gave up its slot, so a test can start the next opening exactly
+    /// there. Null in the app.
+    /// </summary>
+    internal Func<Task>? AfterCancelledOpeningReleased { get; set; }
+
+    /// <summary>
     /// The design's connection string. Built, not concatenated, so a quote or a semicolon in the path cannot
     /// break it.
     /// </summary>
@@ -130,11 +136,20 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Nothing was opened: a later call may start again.
+            // Nothing was opened: a later call may start again. The status is set before the slot is given up, both under
+            // the lock: an opening that starts in the slot must never have its status overwritten by this one's end.
             lock (_gate)
+            {
+                _error = null;
+                _status = DatabaseStatus.NotInitialized;
                 _opening = null;
+            }
 
-            SetStatus(DatabaseStatus.NotInitialized, error: null);
+            if (AfterCancelledOpeningReleased is { } released)
+                await released();
+
+            // Outside the lock, like every raise: the handlers read the status as it is now.
+            Raise(Changed);
             opening.SetCanceled(ct);
         }
         catch (Exception ex)

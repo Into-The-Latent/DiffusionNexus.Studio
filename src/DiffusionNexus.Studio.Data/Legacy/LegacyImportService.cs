@@ -189,11 +189,15 @@ public sealed class LegacyImportService : ILegacyImportService
 
         // Read once: the library opens in the background and its status can change meanwhile.
         var status = _database.Status;
+
+        // Still opening: the file may be mid-backup or mid-migration, or not created yet. The run writes no log row and
+        // opens no context; it only says why it stopped.
+        if (status.IsOpening())
+            return Current with { Phase = ImportPhase.Failed, Message = "Studio's library is still opening." };
+
         if (status != DatabaseStatus.Ready)
         {
-            var message = status.IsOpening()
-                ? "Studio's library is still opening."
-                : $"Studio's library could not be opened: {_database.Error}";
+            var message = $"Studio's library could not be opened: {_database.Error}";
             return await EndBeforeTheImporterAsync(startedAt, Current with { Phase = ImportPhase.Failed, Message = message });
         }
 
