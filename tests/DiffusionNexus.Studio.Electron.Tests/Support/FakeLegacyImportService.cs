@@ -27,7 +27,28 @@ internal sealed class FakeLegacyImportService : ILegacyImportService
 
     public int CancelCalls { get; private set; }
 
+    /// <summary>What <see cref="GetLastRunAsync"/> answers: the newest row of the import log; null for none.</summary>
+    public ImportRunSummary? LastRun { get; set; }
+
+    /// <summary>When set, <see cref="GetLastRunAsync"/> throws it.</summary>
+    public Exception? LastRunError { get; set; }
+
+    public int LastRunCalls { get; private set; }
+
     public List<Action> EverSubscribed { get; } = [];
+
+    /// <summary>A log row with the given outcome ("Completed", "Failed", "Cancelled").</summary>
+    public static ImportRunSummary Run(string outcome) => new(
+        new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
+        new DateTimeOffset(2026, 12, 1, 10, 5, 0, TimeSpan.Zero),
+        @"X:\Fixture\Old\Diffusion_Nexus-core.db",
+        3190,
+        0,
+        26557,
+        26557,
+        outcome,
+        outcome == "Failed" ? "disk full" : null,
+        []);
 
     public int ChangedSubscribers => _changed.Count;
 
@@ -95,5 +116,9 @@ internal sealed class FakeLegacyImportService : ILegacyImportService
 
     public void Cancel() => CancelCalls++;
 
-    public Task<ImportRunSummary?> GetLastRunAsync(CancellationToken ct = default) => Task.FromResult<ImportRunSummary?>(null);
+    public Task<ImportRunSummary?> GetLastRunAsync(CancellationToken ct = default)
+    {
+        LastRunCalls++;
+        return LastRunError is null ? Task.FromResult(LastRun) : Task.FromException<ImportRunSummary?>(LastRunError);
+    }
 }

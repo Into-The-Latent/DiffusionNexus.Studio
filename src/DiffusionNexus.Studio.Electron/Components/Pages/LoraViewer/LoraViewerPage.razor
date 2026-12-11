@@ -17,26 +17,10 @@
 <PageTitle>DiffusionNexus Studio</PageTitle>
 
 @{
-    var view = BuildView();
+    var view = _view = BuildView();
 }
 
-<SectionContent SectionName="@MainLayout.HeaderSection">
-    <span class="crumb"><b>LoRA Viewer</b></span>
-    @if (view.ShowsGrid)
-    {
-        <input class="lv-search" type="search" placeholder="Search name, trigger word or file" aria-label="Search LoRAs"
-               value="@_searchText" @oninput="OnSearchInputAsync" />
-        <select class="lv-sort" aria-label="Sort" @bind="_sort">
-            <option value="@LoraSort.NameAsc">Name A–Z</option>
-            <option value="@LoraSort.RecentlyAdded">Recently added</option>
-            <option value="@LoraSort.RecentlyPublished">Recently published</option>
-        </select>
-        <div class="seg">
-            <button class="@(_layout == GridLayout.Grid ? "on" : null)" @onclick="() => _layout = GridLayout.Grid">Grid</button>
-            <button class="@(_layout == GridLayout.Showcase ? "on" : null)" @onclick="() => _layout = GridLayout.Showcase">Showcase</button>
-        </div>
-    }
-</SectionContent>
+<SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
 
 <div class="lora-page">
     @if (view.HiddenCount > 0 || view.Missing > 0)
@@ -95,8 +79,8 @@
 </div>
 
 @code {
-    /// <summary>How long the search waits after the last key. Settable so tests never wait on real time.</summary>
-    internal static TimeSpan SearchDelay { get; set; } = TimeSpan.FromMilliseconds(200);
+    // The import log's word for a run that went to the end (LegacyImporter.Completed, internal to Data).
+    private const string CompletedOutcome = "Completed";
 
     // By the card's key, not by reference: a reload brings new instances, and the same LoRA stays selected.
     private readonly SelectionModel<LoraCard> _selection = new(EqualityComparer<LoraCard>.Default);
@@ -107,24 +91,58 @@
 
     private GridLayout _layout = GridLayout.Grid;
     private LoraSort _sort = LoraSort.NameAsc;
-    private string _searchText = "";
     private string? _query;
-    private CancellationTokenSource? _search;
 
     // One load's cards, kept as they are: the grid needs the same instances from render to render.
     private IReadOnlyList<LoraCard>? _cards;
     private int _missing;
     private string? _loadError;
+
+    // What SFW leaves of the cards, and their base models: worked out when the cards or the mode change, not per render.
+    private IReadOnlyList<LoraCard> _visible = [];
+    private int _hiddenCount;
+    private IReadOnlyList<string> _visibleBaseModels = [];
+
+    // For the offer: the import log's newest run (read once per load) and the probe.
+    private ImportRunSummary? _lastRun;
+    private bool _lastRunRead;
     private LegacyProbe? _probe;
 
     // Everything below runs on the page's dispatcher, one piece at a time: plain fields are enough.
     private bool _loading;
     private bool _reloadAgain;
-    private bool _probing;
+    private bool _checking;
     private bool _disposed;
 
-    // The import's phase at the last event, to see a run end.
+    // The import's phase at the last event (or at this page's own start), to see a run end.
     private ImportPhase _seenPhase;
+
+    // The view of the last render; the header reads it.
+    private PageView _view = new(null, null, new ImportProgress(ImportPhase.Idle, 0, 0, null), false, false, [], 0, 0, []);
+
+    private RenderFragment? _header;
+
+    /// <summary>
+    /// The page's part of the header, one fragment for the page's life. SectionOutlet keys its content by the fragment
+    /// instance, and markup written inside SectionContent is a new fragment on every render: the header (the search
+    /// box with its text, its focus and its wait) would be rebuilt on each click. This one is only re-rendered.
+    /// </summary>
+    private RenderFragment Header => _header ??= @<text>
+        <span class="crumb"><b>LoRA Viewer</b></span>
+        @if (_view.ShowsGrid)
+        {
+            <LoraSearchBox Query="@_query" OnQueryChanged="OnQueryChanged" />
+            <select class="lv-sort" aria-label="Sort" @bind="_sort">
+                <option value="@LoraSort.NameAsc">Name A–Z</option>
+                <option value="@LoraSort.RecentlyAdded">Recently added</option>
+                <option value="@LoraSort.RecentlyPublished">Recently published</option>
+            </select>
+            <div class="seg">
+                <button class="@(_layout == GridLayout.Grid ? "on" : null)" @onclick="() => _layout = GridLayout.Grid">Grid</button>
+                <button class="@(_layout == GridLayout.Showcase ? "on" : null)" @onclick="() => _layout = GridLayout.Showcase">Showcase</button>
+            </div>
+        }
+    </text>;
 
     /// <summary>What one render shows; built from the fields and the services' current state.</summary>
     private sealed record PageView(
@@ -159,7 +177,6 @@
         Import.Changed -= OnImportChanged;
         Import.BatchCommitted -= OnBatchCommitted;
         _lifetime.Cancel();
-        _search?.Cancel();
     }
 
     private static bool IsRunning(ImportPhase phase) =>
@@ -181,14 +198,22 @@
 
         var running = IsRunning(progress.Phase);
 
-        // No cards at all, counted before SFW, search and chips: the import offer instead of the grid.
+        // No cards at all, counted before SFW, search and chips: the import surface instead of the grid.
         if (_cards.Count == 0)
         {
             if (running)
                 return Surface(ImportSurfaceState.Importing, null, progress, _missing);
 
+            // This session's own failure is the newest word; it comes before the log.
             if (progress.Phase == ImportPhase.Failed)
                 return Surface(ImportSurfaceState.Failed, progress.Message ?? "no reason was given.", progress, _missing);
+
+            if (!_lastRunRead)
+                return Surface(ImportSurfaceState.Checking, null, progress, _missing);
+
+            // Imported, but none of its LoRA files is here: not an offer to run it all again.
+            if (_lastRun?.Outcome == CompletedOutcome)
+                return Surface(ImportSurfaceState.ImportedNothing, null, progress, _missing);
 
             var probed = _probe?.Outcome switch
             {
@@ -201,19 +226,25 @@
             return Surface(probed, null, progress, _missing);
         }
 
-        var visible = ContentRules.Filter(_cards, c => c.IsNsfw, ContentModes.Mode);
-
-        // Chips only for what SFW leaves visible, so a hidden card cannot even name its base model. A chip that is
-        // gone (a reload, a mode switch) leaves the filter.
-        var baseModels = LoraCardFilter.BaseModelsOf(visible.Items);
-        _baseModels.IntersectWith(baseModels);
-
-        var items = LoraCardFilter.Apply(visible.Items, _query, _baseModels, _sort);
-        return new PageView(null, null, progress, true, running, items, visible.HiddenCount, _missing, baseModels);
+        var items = LoraCardFilter.Apply(_visible, _query, _baseModels, _sort);
+        return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels);
     }
 
     private static PageView Surface(ImportSurfaceState state, string? message, ImportProgress progress, int missing) =>
         new(state, message, progress, false, false, [], 0, missing, []);
+
+    /// <summary>
+    /// What SFW leaves visible, and the chips for it, so a hidden card cannot even name its base model. A chip that is
+    /// gone leaves the filter. Run when the cards or the mode change.
+    /// </summary>
+    private void RefreshVisible()
+    {
+        var visible = ContentRules.Filter(_cards ?? [], c => c.IsNsfw, ContentModes.Mode);
+        _visible = visible.Items;
+        _hiddenCount = visible.HiddenCount;
+        _visibleBaseModels = LoraCardFilter.BaseModelsOf(visible.Items);
+        _baseModels.IntersectWith(_visibleBaseModels);
+    }
 
     /// <summary>
     /// Reads the cards and the missing count. Never two reads at once: a call while one runs asks for one more read
@@ -249,7 +280,7 @@
             _loading = false;
         }
 
-        await EnsureProbeAsync();
+        await EnsureOfferAsync();
     }
 
     private async Task LoadAsync()
@@ -261,6 +292,10 @@
             _cards = cards;
             _missing = missing;
             _loadError = null;
+
+            // A new load reads the import log again (once), should the surface need it.
+            _lastRunRead = false;
+            RefreshVisible();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -273,8 +308,11 @@
         }
     }
 
-    /// <summary>Looks at the old database when the offer needs it: no cards, no import running, no failed run to show.</summary>
-    private async Task EnsureProbeAsync()
+    /// <summary>
+    /// What the surface needs when there is no card, no import running and no failed run to show: the import log's
+    /// newest run (once per load), then, unless that run completed, the probe.
+    /// </summary>
+    private async Task EnsureOfferAsync()
     {
         var needed = Database.Status == DatabaseStatus.Ready
             && _loadError is null
@@ -282,38 +320,69 @@
             && !IsRunning(Import.Current.Phase)
             && Import.Current.Phase != ImportPhase.Failed;
 
-        if (!needed || _probe is not null || _probing || _disposed)
+        if (!needed || _checking || _disposed)
             return;
 
-        _probing = true;
+        _checking = true;
         try
         {
-            _probe = await Import.ProbeAsync(_lifetime.Token);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            // The probe reports its own failures; this is one it could not (the settings file, say).
-            _probe = new LegacyProbe(LegacyProbeOutcome.Unreadable, "", 0, 0, ex.Message);
+            if (!_lastRunRead)
+            {
+                try
+                {
+                    _lastRun = await Import.GetLastRunAsync(_lifetime.Token);
+                }
+                catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception)
+                {
+                    // Counts as no last run: the probe states show.
+                    _lastRun = null;
+                }
+
+                _lastRunRead = true;
+            }
+
+            if (_lastRun?.Outcome != CompletedOutcome && _probe is null)
+            {
+                try
+                {
+                    _probe = await Import.ProbeAsync(_lifetime.Token);
+                }
+                catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // The probe reports its own failures; this is one it could not (the settings file, say).
+                    _probe = new LegacyProbe(LegacyProbeOutcome.Unreadable, "", 0, 0, ex.Message);
+                }
+            }
         }
         finally
         {
-            _probing = false;
+            _checking = false;
         }
 
         if (!_disposed)
             StateHasChanged();
     }
 
-    private void StartImport() => Import.Start();
+    private void StartImport()
+    {
+        Import.Start();
+
+        // Seen running now: a run that ends before its first event reaches the page still counts as ended.
+        _seenPhase = Import.Current.Phase;
+    }
 
     private Task RecheckAsync()
     {
         _probe = null;
-        return EnsureProbeAsync();
+        return EnsureOfferAsync();
     }
 
     private void ToggleBaseModel(string baseModel)
@@ -322,34 +391,14 @@
             _baseModels.Add(baseModel);
     }
 
-    private async Task OnSearchInputAsync(ChangeEventArgs e)
-    {
-        _searchText = e.Value as string ?? "";
-
-        // Only the last text counts: an earlier one still waiting is dropped.
-        _search?.Cancel();
-        _search?.Dispose();
-        var search = _search = new CancellationTokenSource();
-
-        if (SearchDelay > TimeSpan.Zero)
-        {
-            try
-            {
-                await Task.Delay(SearchDelay, search.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-        }
-
-        _query = _searchText;
-    }
+    // The search box raises this once its wait is over; typing itself renders nothing.
+    private void OnQueryChanged(string query) => _query = query;
 
     // The import raises its events on its own thread, the mode on the caller's: both are marshalled. The grid's
     // SelectionChanged re-renders on selection changes, so the page does not subscribe to the model.
     private void OnModeChanged() => Post(() =>
     {
+        RefreshVisible();
         StateHasChanged();
         return Task.CompletedTask;
     });
@@ -361,12 +410,17 @@
         _seenPhase = phase;
         StateHasChanged();
 
-        // The settings come last, after the final batch, and may set the LoRA folders that decide which cards exist:
-        // one more read once a run ends. It probes afterwards when the offer still needs it.
         if (ended)
+        {
+            // The settings come last, after the final batch, and may set the LoRA folders that decide which cards
+            // exist: one more read. The counts on the surface must not be from before the run: a fresh probe.
+            _probe = null;
             await ReloadAsync();
+        }
         else
-            await EnsureProbeAsync();
+        {
+            await EnsureOfferAsync();
+        }
     });
 
     private void OnBatchCommitted() => Post(ReloadAsync);

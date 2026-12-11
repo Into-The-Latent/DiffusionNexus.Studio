@@ -45,7 +45,9 @@ public class LoraViewerPageTests : BunitContext
     public LoraViewerPageTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
-        LoraViewerPage.SearchDelay = TimeSpan.Zero;
+
+        // No real time: the search box's wait is over at once unless a test holds it.
+        LoraSearchBox.Delay = _ => Task.CompletedTask;
 
         Services.AddSingleton<ILoraLibrary>(_library);
         Services.AddSingleton<ILegacyImportService>(_import);
@@ -537,24 +539,212 @@ public class LoraViewerPageTests : BunitContext
         TileNames(cut).Should().Equal("Desert", "Forest", "Neon Alley");
     }
 
+    /// <summary>Holds every wait of the search box until the test releases it; a cancelled wait ends cancelled.</summary>
+    private List<TaskCompletionSource> HoldSearchDelays()
+    {
+        var waits = new List<TaskCompletionSource>();
+        LoraSearchBox.Delay = ct =>
+        {
+            var wait = new TaskCompletionSource();
+            ct.Register(() => wait.TrySetCanceled());
+            waits.Add(wait);
+            return wait.Task;
+        };
+        return waits;
+    }
+
     [Fact]
     public void Search_TypingFast_OnlyTheLastTextCounts()
     {
-        LoraViewerPage.SearchDelay = TimeSpan.FromMinutes(5);
-        try
-        {
-            _library.Cards = [Card(1, "Neon"), Card(2, "Forest")];
-            var cut = RenderPage();
-            cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+        var waits = HoldSearchDelays();
+        _library.Cards = [Card(1, "Cat"), Card(2, "Abby"), Card(3, "Dog")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Abby", "Cat", "Dog"));
 
-            // Within the delay nothing changes yet: the grid is not filtered on every key.
-            cut.Find("input.lv-search").Input("neo");
-            TileNames(cut).Should().Equal("Forest", "Neon");
-        }
-        finally
-        {
-            LoraViewerPage.SearchDelay = TimeSpan.Zero;
-        }
+        cut.Find("input.lv-search").Input("a");
+        cut.Find("input.lv-search").Input("ab");
+        waits.Should().HaveCount(2);
+
+        // The wait for "a" ends: it was overtaken, so the grid is never filtered by "a".
+        cut.InvokeAsync(() => waits[0].TrySetResult());
+        TileNames(cut).Should().Equal("Abby", "Cat", "Dog");
+
+        cut.InvokeAsync(() => waits[1].TrySetResult());
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Abby"));
+    }
+
+    // Review round 1: a key or a selection click must not re-render ~1,800 tiles; only new card instances do.
+    [Fact]
+    public void Typing_AndSelecting_RenderNoTile_OnlyNewCardsDo()
+    {
+        var waits = HoldSearchDelays();
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest"), Card(3, "Desert")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
+        var page = cut.FindComponent<LoraViewerPage>();
+        var tiles = cut.FindComponents<LoraTile>().ToDictionary(t => t.Instance.Card.Name);
+        var tileRenders = tiles.ToDictionary(t => t.Key, t => t.Value.RenderCount);
+        var pageRenders = page.RenderCount;
+
+        // Typing, still within the wait: nothing renders, not even the page.
+        cut.Find("input.lv-search").Input("o");
+        page.RenderCount.Should().Be(pageRenders);
+        tiles.Should().AllSatisfy(t => t.Value.RenderCount.Should().Be(tileRenders[t.Key]));
+
+        // A selection click renders the grid and the page, but no tile. Nor does it rebuild the header: the search box
+        // (its text, its focus, its running wait) is the same one.
+        var box = cut.FindComponent<LoraSearchBox>().Instance;
+        TileOf(cut, "Forest").Click();
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        tiles.Should().AllSatisfy(t => t.Value.RenderCount.Should().Be(tileRenders[t.Key]));
+        cut.FindComponent<LoraSearchBox>().Instance.Should().BeSameAs(box);
+        waits.Should().ContainSingle().Which.Task.IsCanceled.Should().BeFalse();
+
+        // The query changes once the wait is over: the page renders, the tiles that stay do not.
+        pageRenders = page.RenderCount;
+        cut.InvokeAsync(() => waits[0].TrySetResult());
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon"));
+        page.RenderCount.Should().Be(pageRenders + 1);
+        tiles["Forest"].RenderCount.Should().Be(tileRenders["Forest"]);
+        tiles["Neon"].RenderCount.Should().Be(tileRenders["Neon"]);
+
+        // A reload brings new instances: those tiles render again. (bunit counts a tile's own render plus its
+        // children's, so the count goes up by more than one.)
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest"), Card(3, "Desert")];
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => tiles["Forest"].RenderCount.Should().BeGreaterThan(tileRenders["Forest"]));
+        tiles["Neon"].RenderCount.Should().BeGreaterThan(tileRenders["Neon"]);
+    }
+
+    // ---------- review round 1: an import that shows nothing says so ----------
+
+    private static readonly string[] ImportedNothingLines =
+    [
+        "Your DiffusionNexus library is imported.",
+        "None of its LoRA files were found on this PC.",
+    ];
+
+    [Fact]
+    public void Surface_ImportedNothing_AfterACompletedRun_IsNotAnOffer()
+    {
+        _import.LastRun = FakeLegacyImportService.Run("Completed");
+        _library.MissingCount = 4;
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(ImportedNothingLines));
+        Surface(cut).GetAttribute("data-state").Should().Be("importednothing");
+        Surface(cut).GetAttribute("role").Should().BeNull();
+        Surface(cut).GetAttribute("tabindex").Should().BeNull();
+        cut.Find(".lv-missing-note").TextContent.Should().StartWith("4 files no longer on disk");
+
+        Surface(cut).Click();
+        Surface(cut).KeyDown(new KeyboardEventArgs { Key = "Enter" });
+        _import.StartCalls.Should().Be(0);
+        _import.ProbeCalls.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Failed")]
+    [InlineData("Cancelled")]
+    public void Surface_WithoutACompletedLastRun_ShowsTheProbeAsBefore(string? outcome)
+    {
+        _import.LastRun = outcome is null ? null : FakeLegacyImportService.Run(outcome);
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        _import.ProbeCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public void Surface_ALastRunThatCannotBeRead_CountsAsNone()
+    {
+        _import.LastRunError = new InvalidOperationException("database is locked");
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+    }
+
+    [Fact]
+    public async Task Surface_ImportedNothing_SurvivesAReopen_AndIsReadOncePerLoad()
+    {
+        _import.LastRun = FakeLegacyImportService.Run("Completed");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(ImportedNothingLines));
+
+        // Renders do not read it again.
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        _import.LastRunCalls.Should().Be(1);
+
+        await DisposeComponentsAsync();
+        var reopened = RenderPage();
+
+        reopened.WaitForAssertion(() => SurfaceLines(reopened).Should().Equal(ImportedNothingLines));
+        _import.LastRunCalls.Should().Be(2);
+    }
+
+    [Fact]
+    public void Surface_ARunOfThisSessionThatCompletesWithNoCards_SaysImportedNothing()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        Surface(cut).Click();
+
+        _import.LastRun = FakeLegacyImportService.Run("Completed");
+        _import.Publish(new ImportProgress(ImportPhase.Completed, 3190, 3190, null));
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(ImportedNothingLines));
+        _library.CardReads.Should().Be(2);
+    }
+
+    [Fact]
+    public void Surface_ACancelledRunStartedHere_IsProbedAgain()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        _import.ProbeCalls.Should().Be(1);
+        Surface(cut).Click();
+
+        // The counts on the surface must never be from before the run.
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.Found, OldDatabase, 3200, 26600, null);
+        _import.LastRun = FakeLegacyImportService.Run("Cancelled");
+        _import.Publish(new ImportProgress(ImportPhase.Cancelled, 50, 3200, null));
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Contain("3,200 LoRAs · 26,600 preview pictures found"));
+        _import.ProbeCalls.Should().Be(2);
+    }
+
+    // Review round 1: a run the page started and that ended before the page saw it running still counts as ended.
+    [Fact]
+    public void ARunStartedHere_ThatGoesStraightToFailed_ReloadsAndShowsFailed()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        Surface(cut).Click();
+
+        _import.Publish(new ImportProgress(ImportPhase.Failed, 0, 0, "the old file is locked"));
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal("The import stopped: the old file is locked", "Click to try again"));
+        _library.CardReads.Should().Be(2);
+    }
+
+    [Fact]
+    public void ARunStartedHere_ThatGoesStraightToCompleted_ReloadsAndProbesAgain()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        Surface(cut).Click();
+
+        // No log row (it could not be written): the probe states apply, with a fresh probe.
+        _import.Publish(new ImportProgress(ImportPhase.Completed, 3190, 3190, null));
+
+        cut.WaitForAssertion(() => _import.ProbeCalls.Should().Be(2));
+        _library.CardReads.Should().Be(2);
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
     }
 
     [Fact]

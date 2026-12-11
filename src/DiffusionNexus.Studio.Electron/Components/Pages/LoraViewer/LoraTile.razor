@@ -6,14 +6,19 @@
 
 @* One LoRA card inside the shared grid's tile. The grid draws the checkbox and the outline; the buttons sit in
    TileTool, so they act on this card and never select it. *@
+@{
+    // What this render shows; ShouldRender compares the next card with it.
+    _rendered = Card;
+}
 <div class="lv-tile">
     @* Keyed by the picture: when a reload gives the card another picture, the element (and a "no-pic" class a failed
        load added to it) is new. *@
     <div @key="Card.PictureId" class="lv-thumb @(Card.PictureId is null ? "no-pic" : null)">
         @if (Card.PictureId is { } id)
         {
-            @* A picture that fails to load shows "No preview" too. Inline, so no script file: the app sets no
-               Content-Security-Policy that would block it. *@
+            @* A picture that fails to load shows "No preview" too. This is the one allowed inline handler next to
+               shell.js (owner's decision on review of task 9, written into the docs later): a class swap only, nothing
+               else. The app sets no Content-Security-Policy that would block it. *@
             <img loading="lazy" alt="" src="@PictureUrl(id)" onerror="this.parentElement.classList.add('no-pic')" />
         }
         <span class="lv-nopic">No preview</span>
@@ -58,6 +63,15 @@
     private const string ExternalIcon = """<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>""";
 
     [Parameter, EditorRequired] public LoraCard Card { get; set; } = default!;
+
+    private LoraCard? _rendered;
+
+    /// <summary>
+    /// Only a new card instance renders the tile again. A tile shows nothing but its card, and the grid renders every
+    /// tile on each key, click and selection change; with ~1,800 tiles that would cost every click. A reload brings
+    /// new instances, so its tiles do render.
+    /// </summary>
+    protected override bool ShouldRender() => !ReferenceEquals(Card, _rendered);
 
     /// <summary>The card's Civitai page, on its shown version when that is known; null without a page ID.</summary>
     public static string? CivitaiUrl(LoraCard card)

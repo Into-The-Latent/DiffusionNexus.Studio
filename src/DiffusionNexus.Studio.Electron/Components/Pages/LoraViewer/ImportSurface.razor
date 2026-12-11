@@ -46,6 +46,11 @@
             <p class="lv-action">Click to try again</p>
             break;
 
+        case ImportSurfaceState.ImportedNothing:
+            <p class="lv-title">Your DiffusionNexus library is imported.</p>
+            <p class="lv-quiet">None of its LoRA files were found on this PC.</p>
+            break;
+
         case ImportSurfaceState.Unavailable:
             <p class="lv-title">Studio's library could not be opened: @Message</p>
             break;

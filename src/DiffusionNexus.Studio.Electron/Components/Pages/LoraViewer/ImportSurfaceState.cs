@@ -24,6 +24,12 @@ public enum ImportSurfaceState
     /// <summary>The last run failed with no card saved: a click starts it again.</summary>
     Failed,
 
+    /// <summary>
+    /// The last import run completed, yet no LoRA file of it is on this PC (its drive not connected, say). Nothing to
+    /// click: the missing-files note is the way on, and importing again lives in Settings.
+    /// </summary>
+    ImportedNothing,
+
     /// <summary>Studio's own library cannot be used: nothing to click.</summary>
     Unavailable,
 }
