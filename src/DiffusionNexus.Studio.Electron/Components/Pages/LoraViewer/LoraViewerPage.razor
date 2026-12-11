@@ -85,9 +85,6 @@
 </div>
 
 @code {
-    // The import log's word for a run that went to the end (LegacyImporter.Completed, internal to Data).
-    private const string CompletedOutcome = "Completed";
-
     // By the card's key, not by reference: a reload brings new instances, and the same LoRA stays selected.
     private readonly SelectionModel<LoraCard> _selection = new(EqualityComparer<LoraCard>.Default);
     private readonly HashSet<string> _baseModels = new(StringComparer.Ordinal);
@@ -224,7 +221,7 @@
                 return Surface(ImportSurfaceState.Checking, null, progress, _missing);
 
             // Imported, but none of its LoRA files is here: not an offer to run it all again.
-            if (_lastRun?.Outcome == CompletedOutcome)
+            if (_lastRun?.Outcome == ImportOutcomes.Completed)
                 return Surface(ImportSurfaceState.ImportedNothing, null, progress, _missing);
 
             var probed = _probe?.Outcome switch
@@ -369,7 +366,7 @@
                 _lastRunRead = true;
             }
 
-            if (_lastRun?.Outcome != CompletedOutcome && _probe is null)
+            if (_lastRun?.Outcome != ImportOutcomes.Completed && _probe is null)
             {
                 try
                 {

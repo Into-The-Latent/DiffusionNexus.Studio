@@ -590,7 +590,7 @@ public class LegacyImporterTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_SettingsFailure_FailsButKeepsTheModels()
+    public async Task Import_SettingsFailure_FailsBeforeAnyModel_RetryStartsAgain()
     {
         var path = Fixture(b =>
         {
@@ -604,9 +604,41 @@ public class LegacyImporterTests : IDisposable
 
         var summary = await ImportAsync(studio, path, settings: store.Object);
 
-        (summary.Outcome, summary.Added, summary.Error).Should().Be(("Failed", 1, "The fixture settings file is locked."));
+        // The settings come first: a failing settings step fails the run before any model is brought over.
+        (summary.Outcome, summary.Added, summary.Error).Should().Be((ImportOutcomes.Failed, 0, "The fixture settings file is locked."));
         summary.SettingsWritten.Should().BeEmpty();
-        (await CountsAsync(studio)).Models.Should().Be(1);
+        (await CountsAsync(studio)).Models.Should().Be(0);
+
+        var retry = await ImportAsync(studio, path, settings: Settings("civitaiApiKeyProtected").Object);
+
+        (retry.Outcome, retry.Added, retry.SettingsWritten).Should().BeEquivalentTo((ImportOutcomes.Completed, 1, new[] { "civitaiApiKeyProtected" }));
+    }
+
+    [Fact]
+    public async Task Import_SettingsComeBeforeTheModels()
+    {
+        var path = Fixture(b =>
+        {
+            b.AddModel();
+            b.AddLoraSource(@"X:\Fixture\Loras", isEnabled: true, order: 0);
+        });
+        var studio = await StudioAsync();
+        int? modelsAtSave = null;
+        var store = new Mock<IStudioSettingsStore>(MockBehavior.Strict);
+        store.Setup(s => s.SaveImportedIfAbsentAsync(It.IsAny<ImportedSettings>(), It.IsAny<CancellationToken>()))
+            .Returns((ImportedSettings _, CancellationToken _) =>
+            {
+                using var ctx = studio.CreateDbContext();
+                modelsAtSave = ctx.Models.Count();
+                return Task.FromResult<IReadOnlyList<string>>(["loraFolders"]);
+            });
+
+        var summary = await ImportAsync(studio, path, settings: store.Object);
+
+        // The cards that fill in during a first import already follow the imported LoRA folders.
+        modelsAtSave.Should().Be(0);
+        (summary.Outcome, summary.Added).Should().Be((ImportOutcomes.Completed, 1));
+        summary.SettingsWritten.Should().Equal("loraFolders");
     }
 
     [Fact]
@@ -670,7 +702,8 @@ public class LegacyImporterTests : IDisposable
         (summary.Outcome, summary.Added, summary.Skipped, summary.Pictures, summary.Thumbnails).Should().Be(("Cancelled", 1, 0, 1, 1));
         (await CountsAsync(studio)).Models.Should().Be(1);
         ThumbnailFiles().Should().Equal(await ReferencedThumbnailsAsync(studio));
-        store.Verify(s => s.SaveImportedIfAbsentAsync(It.IsAny<ImportedSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+        // The settings came before the first batch.
+        store.Verify(s => s.SaveImportedIfAbsentAsync(It.IsAny<ImportedSettings>(), It.IsAny<CancellationToken>()), Times.Once);
         await using var ctx = studio.CreateDbContext();
         (await ctx.LegacyImports.SingleAsync()).Should().BeEquivalentTo(new { Outcome = "Cancelled", Added = 1, Error = (string?)null });
 
@@ -805,10 +838,93 @@ public class LegacyImporterTests : IDisposable
 
         progress.Reports.Should().Equal(
             new ImportProgress(ImportPhase.CopyingDatabase, 0, 0, null),
+            new ImportProgress(ImportPhase.ImportingSettings, 0, 3, null),
             new ImportProgress(ImportPhase.ImportingLoras, 0, 3, null),
             new ImportProgress(ImportPhase.ImportingLoras, 2, 3, null),
-            new ImportProgress(ImportPhase.ImportingLoras, 3, 3, null),
-            new ImportProgress(ImportPhase.ImportingSettings, 3, 3, null));
+            new ImportProgress(ImportPhase.ImportingLoras, 3, 3, null));
+    }
+
+    [Fact]
+    public async Task Import_ReadsStudiosStateInOneSnapshot()
+    {
+        var path = Fixture(b => b.AddFile(b.AddVersion(b.AddModel("Old", civitaiId: 80)), localPath: @"X:\Fixture\Loras\old.safetensors"));
+        var studio = await StudioAsync();
+        // WAL, as startup sets it: a reader's snapshot never blocks a writer.
+        await using (var ctx = studio.CreateDbContext())
+            await ctx.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+
+        // Between two statements of the state read, another writer adds a Studio row holding the old model's file. A read
+        // without one snapshot would see it in the later statement (the paths) and skip the old model.
+        var write = new BeforeFirst("FROM \"DismissedLegacyModels\"", () =>
+        {
+            using var other = studio.CreateDbContext();
+            other.Models.Add(new Model
+            {
+                Name = "Written meanwhile",
+                Versions = [new ModelVersion { Name = "v1", Files = [new ModelFile { FileName = "old.safetensors", LocalPath = @"X:\Fixture\Loras\old.safetensors" }] }],
+            });
+            other.SaveChanges();
+        });
+
+        var summary = await ImportAsync(new StudioTestDb(studio.File, write), path);
+
+        write.Fired.Should().BeTrue();
+        (summary.Outcome, summary.Added, summary.Skipped).Should().Be((ImportOutcomes.Completed, 1, 0), "the state is the snapshot its first statement saw");
+    }
+
+    /// <summary>Runs an action once, right before the first statement whose text holds <paramref name="marker"/>.</summary>
+    private sealed class BeforeFirst(string marker, Action action) : DbCommandInterceptor
+    {
+        public bool Fired { get; private set; }
+
+        public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Fired && command.CommandText.Contains(marker, StringComparison.Ordinal))
+            {
+                Fired = true;
+                action();
+            }
+
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task Import_SweepsStaleSnapshotFolders_AndNothingElse()
+    {
+        var path = Fixture(b => b.AddModel());
+        var studio = await StudioAsync();
+        Directory.CreateDirectory(SnapshotRoot);
+        // Copies a killed run left behind, one with a file still open.
+        var stale = Path.Combine(SnapshotRoot, "dn-studio-import-0123456789abcdef");
+        var locked = Path.Combine(SnapshotRoot, "dn-studio-import-fedcba9876543210");
+        foreach (var folder in new[] { stale, locked })
+        {
+            Directory.CreateDirectory(folder);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "Diffusion_Nexus-core.db"), [1, 2, 3]);
+        }
+
+        // Not the importer's: a longer prefix, another program's folder, a file with the prefix.
+        var longer = Path.Combine(SnapshotRoot, "dn-studio-importer-keep");
+        var other = Path.Combine(SnapshotRoot, "someone-else");
+        var file = Path.Combine(SnapshotRoot, "dn-studio-import-a-file.txt");
+        Directory.CreateDirectory(longer);
+        Directory.CreateDirectory(other);
+        await File.WriteAllTextAsync(file, "fixture");
+
+        ImportRunSummary summary;
+        using (new FileStream(Path.Combine(locked, "Diffusion_Nexus-core.db"), FileMode.Open, FileAccess.Read, FileShare.None))
+            summary = await ImportAsync(studio, path);
+
+        summary.Outcome.Should().Be(ImportOutcomes.Completed, "a folder that cannot be deleted is no reason to fail");
+        Directory.Exists(stale).Should().BeFalse();
+        Directory.Exists(longer).Should().BeTrue();
+        Directory.Exists(other).Should().BeTrue();
+        File.Exists(file).Should().BeTrue();
+        Directory.GetDirectories(SnapshotRoot).Select(Path.GetFileName).Should().BeEquivalentTo(
+            "dn-studio-importer-keep", "someone-else", "dn-studio-import-fedcba9876543210");
     }
 
     [Fact]

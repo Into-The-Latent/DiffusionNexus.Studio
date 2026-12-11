@@ -77,13 +77,15 @@ internal static class LoraCards
 
     /// <summary>
     /// The pictures of the given versions as scalars, by version, each version's in the order
-    /// <see cref="LoraNsfwRules.PrimaryPictureIndex"/> expects: by sort order, then by ID.
+    /// <see cref="LoraNsfwRules.PrimaryPictureIndex"/> expects: by ID. The old <c>ModelVersion.PrimaryImage</c> walks
+    /// them by ID, not by sort order, and fetched a thumbnail only for the picture it picked; the detail's strip shows
+    /// them by sort order instead.
     /// </summary>
     public static async Task<ILookup<int, PictureRow>> ReadPicturesAsync(StudioDbContext context, IQueryable<int> versionIds, CancellationToken ct)
     {
         var rows = await context.ModelImages
             .Where(i => versionIds.Contains(i.ModelVersionId))
-            .OrderBy(i => i.ModelVersionId).ThenBy(i => i.SortOrder).ThenBy(i => i.Id)
+            .OrderBy(i => i.ModelVersionId).ThenBy(i => i.Id)
             .Select(i => new PictureRow(i.Id, i.ModelVersionId, i.NsfwRating, i.Url, i.MediaType, i.Width, i.Height, i.ThumbnailFile))
             .ToListAsync(ct);
         return rows.ToLookup(p => p.VersionId);

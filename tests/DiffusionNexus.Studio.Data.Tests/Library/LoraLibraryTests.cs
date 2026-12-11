@@ -436,7 +436,7 @@ public class LoraLibraryTests : IAsyncLifetime
         var safeStill = Picture(NsfwLevel.PG, sortOrder: 2, width: 600, height: 300);
         var ruleModel = Lora("Rule", 1, Version("v1", [LoraFile(In(Loras, "rule.safetensors"))], pictures:
         [
-            // Added out of order on purpose: the order is SortOrder, not the row id.
+            // Sort orders out of row order on purpose: the primary picture follows the row id (the old PrimaryImage).
             safeStill,
             Picture(NsfwLevel.X, sortOrder: 0),
             Picture(NsfwLevel.PG, sortOrder: 1, mediaType: "video"),
@@ -449,12 +449,13 @@ public class LoraLibraryTests : IAsyncLifetime
         ]));
         var noHeight = Picture(NsfwLevel.PG, height: 0);
         var unratedWeb = Picture(NsfwLevel.None);
-        // Two safe stills whose sort order is the reverse of their row ids: the lower sort order wins.
-        var laterRow = Picture(NsfwLevel.PG, sortOrder: 0);
+        // Two safe stills whose sort order is the reverse of their row ids: the lower id wins, as in the old
+        // ModelVersion.PrimaryImage, which walks the pictures by id (the one it fetched a thumbnail for), not by SortOrder.
+        var earlierRow = Picture(NsfwLevel.PG, sortOrder: 1);
         var orderModel = Lora("Order", 6, Version("v1", [LoraFile(In(Loras, "order.safetensors"))], pictures:
         [
-            Picture(NsfwLevel.PG, sortOrder: 1),
-            laterRow,
+            earlierRow,
+            Picture(NsfwLevel.PG, sortOrder: 0),
         ]));
         await SeedAsync(
             orderModel,
@@ -475,7 +476,7 @@ public class LoraLibraryTests : IAsyncLifetime
         // Unrated counts as hidden.
         (cards["Unrated web"].PictureId, cards["Unrated web"].IsNsfw).Should().Be(((int?)unratedWeb.Id, true));
         orderModel.Versions.Single().Images.Select(i => i.Id).Should().BeInAscendingOrder("the sort-0 picture is the later row");
-        cards["Order"].PictureId.Should().Be(laterRow.Id);
+        cards["Order"].PictureId.Should().Be(earlierRow.Id);
     }
 
     [Fact]

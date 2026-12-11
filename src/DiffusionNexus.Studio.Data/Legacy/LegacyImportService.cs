@@ -167,11 +167,9 @@ public sealed class LegacyImportService : ILegacyImportService
         }
         catch (Exception ex)
         {
-            // The importer reports its own failures; this is what it could not: an unreadable settings file, or a
-            // run whose log row could not be written.
-            end = run.IsCancellationRequested
-                ? Current with { Phase = ImportPhase.Cancelled, Message = null }
-                : Current with { Phase = ImportPhase.Failed, Message = StudioDatabase.Describe(ex) };
+            // The importer reports its own failures; this is what it could not: a run whose log row could not be
+            // written. That run failed, also when it was cancelled: its end is nowhere on record.
+            end = Current with { Phase = ImportPhase.Failed, Message = StudioDatabase.Describe(ex) };
         }
 
         // The end state and the free slot together: a Start() right after sees the end, and its own run's first
@@ -187,24 +185,71 @@ public sealed class LegacyImportService : ILegacyImportService
 
     private async Task<ImportProgress> ImportAsync(CancellationToken ct)
     {
+        var startedAt = DateTimeOffset.UtcNow;
+
         if (_database.Status != DatabaseStatus.Ready)
         {
             var message = _database.Status == DatabaseStatus.Unavailable
                 ? $"Studio's library could not be opened: {_database.Error}"
                 : "Studio's library is not open yet.";
-            return Current with { Phase = ImportPhase.Failed, Message = message };
+            return await EndBeforeTheImporterAsync(startedAt, Current with { Phase = ImportPhase.Failed, Message = message });
         }
 
-        var source = await ResolveSourcePathAsync(ct);
+        string source;
+        try
+        {
+            source = await ResolveSourcePathAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            // A cancel right after Start, or a settings file that cannot be read.
+            var end = ct.IsCancellationRequested
+                ? Current with { Phase = ImportPhase.Cancelled, Message = null }
+                : Current with { Phase = ImportPhase.Failed, Message = StudioDatabase.Describe(ex) };
+            return await EndBeforeTheImporterAsync(startedAt, end);
+        }
+
         var importer = new LegacyImporter(_factory, _options, _settings, _batchSize);
         var summary = await importer.RunAsync(source, new Reporter(this), () => Raise(BatchCommitted), ct);
 
         return summary.Outcome switch
         {
-            LegacyImporter.Completed => Current with { Phase = ImportPhase.Completed, Message = null },
-            LegacyImporter.Cancelled => Current with { Phase = ImportPhase.Cancelled, Message = null },
+            ImportOutcomes.Completed => Current with { Phase = ImportPhase.Completed, Message = null },
+            ImportOutcomes.Cancelled => Current with { Phase = ImportPhase.Cancelled, Message = null },
             _ => Current with { Phase = ImportPhase.Failed, Message = summary.Error },
         };
+    }
+
+    /// <summary>
+    /// Logs a run that ended before the importer started, as the importer logs its own, so the Settings section's last
+    /// run is never an older one. The source path is read again without the run's token, so a cancel cannot cost the row
+    /// its source; when it cannot be read at all, the row's source is empty. When the row cannot be written, the run
+    /// failed: a cancelled one with the write's error, a failed one keeps its own message (the cause, which a library
+    /// that is not open also is for the write).
+    /// </summary>
+    private async Task<ImportProgress> EndBeforeTheImporterAsync(DateTimeOffset startedAt, ImportProgress end)
+    {
+        string source;
+        try
+        {
+            source = await ResolveSourcePathAsync(CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            source = string.Empty;
+        }
+
+        var outcome = end.Phase == ImportPhase.Cancelled ? ImportOutcomes.Cancelled : ImportOutcomes.Failed;
+        try
+        {
+            await LegacyImporter.WriteRunAsync(
+                _factory, new ImportRunSummary(startedAt, DateTimeOffset.UtcNow, source, 0, 0, 0, 0, outcome, end.Message, []));
+            return end;
+        }
+        catch (Exception ex)
+        {
+            return end.Phase == ImportPhase.Failed ? end : end with { Phase = ImportPhase.Failed, Message = StudioDatabase.Describe(ex) };
+        }
     }
 
     /// <summary>A new state from the running import; an unchanged one raises nothing.</summary>

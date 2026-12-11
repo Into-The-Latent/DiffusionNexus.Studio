@@ -25,7 +25,7 @@ internal sealed class LegacyImport
     /// <summary>Thumbnail files written.</summary>
     public int Thumbnails { get; set; }
 
-    /// <summary>"Completed", "Failed" or "Cancelled".</summary>
+    /// <summary>One of <see cref="Core.Library.ImportOutcomes"/>.</summary>
     public string Outcome { get; set; } = string.Empty;
 
     /// <summary>The error message of a failed run.</summary>

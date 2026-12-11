@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Data.Store.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -7,13 +8,14 @@ using Microsoft.EntityFrameworkCore;
 namespace DiffusionNexus.Studio.Data.Legacy;
 
 /// <summary>
-/// One import run from the old app: copy its database, bring over every old model Studio does not have yet, a batch
-/// at a time, then the settings, and log the run in <c>LegacyImports</c>. Add-only: nothing Studio has is changed.
+/// One import run from the old app: copy its database, bring over the settings, then every old model Studio does not
+/// have yet, a batch at a time, and log the run in <c>LegacyImports</c>. Add-only: nothing Studio has is changed.
 /// </summary>
 /// <remarks>
 /// The old app's file is touched by the copy only (<see cref="LegacySnapshot"/>, read-only); everything else reads the
 /// copy, which is deleted at the end. Each batch is one fresh context and one transaction, so memory stays flat and a
-/// failed batch leaves nothing behind, its thumbnail files included.
+/// failed batch leaves nothing behind, its thumbnail files included. The settings come first: during a first import the
+/// LoRA folders are not set yet, and the cards that fill in meanwhile must already follow the imported ones.
 /// </remarks>
 internal sealed class LegacyImporter(
     IDbContextFactory<StudioDbContext> factory,
@@ -21,9 +23,8 @@ internal sealed class LegacyImporter(
     IStudioSettingsStore settings,
     int batchSize = 100)
 {
-    public const string Completed = "Completed";
-    public const string Failed = "Failed";
-    public const string Cancelled = "Cancelled";
+    /// <summary>The name of a run's folder in the temp folder starts with this, and nothing else's does.</summary>
+    internal const string SnapshotFolderPrefix = "dn-studio-import-";
 
     private readonly int _batchSize = batchSize > 0
         ? batchSize
@@ -47,27 +48,39 @@ internal sealed class LegacyImporter(
         IReadOnlyList<string> settingsWritten = [];
         string outcome;
         string? error = null;
-        var snapshotFolder = Path.Combine(TempRoot, $"dn-studio-import-{Guid.NewGuid():N}");
+        var snapshotFolder = Path.Combine(TempRoot, $"{SnapshotFolderPrefix}{Guid.NewGuid():N}");
+
+        // A run that was killed left its copy (about 185 MB) behind: there is only one run at a time, so any such
+        // folder is stale.
+        SweepStaleSnapshots();
 
         try
         {
             progress.Report(new ImportProgress(ImportPhase.CopyingDatabase, 0, 0, null));
             var snapshot = await CopyAsync(sourcePath, snapshotFolder, ct);
 
-            await ImportModelsAsync(snapshot, run, progress, batchCommitted, ct);
+            await using var legacy = new LegacyDbContext(LegacyDbContext.SnapshotConnectionString(snapshot));
 
+            // In a stable order, so a batch is always the same models. Read before the settings, so every state the
+            // run reports knows how many models there are.
+            var ids = await legacy.Models.OrderBy(m => m.Id).Select(m => m.Id).ToListAsync(ct);
+            run.Total = ids.Count;
+
+            // A failing settings step fails the run here, before any model is brought over; a retry starts again.
             progress.Report(new ImportProgress(ImportPhase.ImportingSettings, run.Done, run.Total, null));
-            settingsWritten = await ImportSettingsAsync(snapshot, ct);
-            outcome = Completed;
+            settingsWritten = await ImportSettingsAsync(legacy, ct);
+
+            await ImportModelsAsync(legacy, ids, run, progress, batchCommitted, ct);
+            outcome = ImportOutcomes.Completed;
         }
         catch (Exception) when (ct.IsCancellationRequested)
         {
             // Whatever broke after the user cancelled is part of the cancel, not an error of its own.
-            outcome = Cancelled;
+            outcome = ImportOutcomes.Cancelled;
         }
         catch (Exception ex)
         {
-            outcome = Failed;
+            outcome = ImportOutcomes.Failed;
             error = StudioDatabase.Describe(ex);
         }
         finally
@@ -77,7 +90,7 @@ internal sealed class LegacyImporter(
 
         var summary = new ImportRunSummary(
             startedAt, DateTimeOffset.UtcNow, sourcePath, run.Added, run.Skipped, run.Pictures, run.Thumbnails, outcome, error, settingsWritten);
-        await WriteRunAsync(summary);
+        await WriteRunAsync(factory, summary);
         return summary;
     }
 
@@ -106,14 +119,8 @@ internal sealed class LegacyImporter(
     }
 
     private async Task ImportModelsAsync(
-        string snapshot, RunCounts run, IProgress<ImportProgress> progress, Action batchCommitted, CancellationToken ct)
+        LegacyDbContext legacy, List<int> ids, RunCounts run, IProgress<ImportProgress> progress, Action batchCommitted, CancellationToken ct)
     {
-        await using var legacy = new LegacyDbContext(LegacyDbContext.SnapshotConnectionString(snapshot));
-
-        // In a stable order, so a batch is always the same models.
-        var ids = await legacy.Models.OrderBy(m => m.Id).Select(m => m.Id).ToListAsync(ct);
-        run.Total = ids.Count;
-
         // Once, before the first batch: every old model is compared with what Studio held before the run, never
         // with what this run added, so the old database's own duplicates all come over whatever the batch size.
         var studio = await StudioState.ReadAsync(factory, ct);
@@ -334,10 +341,8 @@ internal sealed class LegacyImporter(
     }
 
     /// <summary>The old settings, into the keys that are still absent; returns the keys written.</summary>
-    private async Task<IReadOnlyList<string>> ImportSettingsAsync(string snapshot, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> ImportSettingsAsync(LegacyDbContext legacy, CancellationToken ct)
     {
-        await using var legacy = new LegacyDbContext(LegacyDbContext.SnapshotConnectionString(snapshot));
-
         var app = await legacy.AppSettings.OrderBy(s => s.Id).FirstOrDefaultAsync(ct);
 
         // The old Order can repeat; the id breaks the tie, so the list keeps the order the old app showed.
@@ -370,9 +375,9 @@ internal sealed class LegacyImporter(
 
     /// <summary>
     /// The run's <c>LegacyImports</c> row. Written whatever the outcome and never cancelled: a cancelled run is logged
-    /// too.
+    /// too. The service writes one through here for a run that ended before the importer started.
     /// </summary>
-    private async Task WriteRunAsync(ImportRunSummary summary)
+    internal static async Task WriteRunAsync(IDbContextFactory<StudioDbContext> factory, ImportRunSummary summary)
     {
         await using var context = await factory.CreateDbContextAsync(CancellationToken.None);
         context.LegacyImports.Add(new LegacyImport
@@ -403,6 +408,30 @@ internal sealed class LegacyImporter(
             {
                 // The batch's own error is the one worth passing on; an orphan file costs only disk space.
             }
+        }
+    }
+
+    /// <summary>
+    /// Deletes the folders directly under <see cref="TempRoot"/> whose name starts with this importer's prefix. Nothing
+    /// else is touched, and a folder that cannot be deleted (a file still open) is left for the next run.
+    /// </summary>
+    private void SweepStaleSnapshots()
+    {
+        string[] folders;
+        try
+        {
+            folders = Directory.GetDirectories(TempRoot, SnapshotFolderPrefix + "*", SearchOption.TopDirectoryOnly);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        foreach (var folder in folders)
+        {
+            // The search pattern ignores case and also matches 8.3 short names: the real name must start with exactly the prefix.
+            if (Path.GetFileName(folder).StartsWith(SnapshotFolderPrefix, StringComparison.Ordinal))
+                DeleteFolder(folder);
         }
     }
 
@@ -459,7 +488,9 @@ internal sealed class LegacyImporter(
 
         public static async Task<StudioState> ReadAsync(IDbContextFactory<StudioDbContext> factory, CancellationToken ct)
         {
+            // Seven statements, one snapshot: a removal that runs beside them can never be half seen.
             await using var context = await factory.CreateDbContextAsync(ct);
+            await using var read = await LoraCards.BeginReadAsync(context, ct);
 
             var legacyIds = await context.Models.Where(m => m.LegacyId != null).Select(m => m.LegacyId!.Value).ToListAsync(ct);
             var dismissed = await context.DismissedLegacyModels.Select(d => d.LegacyId).ToListAsync(ct);

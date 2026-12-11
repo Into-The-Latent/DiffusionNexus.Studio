@@ -77,7 +77,7 @@
             {
                 <p class="li-run-head">@RunHead(run)</p>
                 <p class="li-run-counts">@RunCounts(run)</p>
-                @if (run.Outcome == FailedOutcome)
+                @if (run.Outcome == ImportOutcomes.Failed)
                 {
                     <p class="li-run-error">The import stopped: @(run.Error ?? "no reason was given.")</p>
                 }
@@ -115,9 +115,6 @@
 </section>
 
 @code {
-    // The import log's words for a run's end (LegacyImporter's, internal to Data).
-    private const string FailedOutcome = "Failed";
-
     /// <summary>What a refresh reads. The path part is the settings file and the resolved path, read together.</summary>
     [Flags]
     private enum Parts

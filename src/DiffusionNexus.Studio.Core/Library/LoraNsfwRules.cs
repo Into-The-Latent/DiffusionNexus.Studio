@@ -51,7 +51,7 @@ public static class LoraNsfwRules
     /// <summary>
     /// The index of a version's primary picture, in the order of the old <c>ModelVersion.PrimaryImage</c>:
     /// the first non-NSFW still, then any still, then any non-NSFW picture, then the first. Null when there
-    /// are no pictures. Pass them in the version's picture order.
+    /// are no pictures. Pass them by ID, the order the old app walks them in (not their sort order).
     /// </summary>
     public static int? PrimaryPictureIndex(IReadOnlyList<PictureFacts> pictures)
     {
@@ -81,7 +81,7 @@ public static class LoraNsfwRules
     /// <item><paramref name="creatorFlag"/>: <c>Model.IsNsfw</c> of the shown version's own model row
     /// (<c>shownVersion.Model</c>), which in a grouped card may be another row than the card's first. Without
     /// a shown version: the card's model row.</item>
-    /// <item><paramref name="shownVersionPictures"/>: the shown version's pictures in their order; empty when
+    /// <item><paramref name="shownVersionPictures"/>: the shown version's pictures by ID; empty when
     /// there is no shown version.</item>
     /// <item><paramref name="shownVersionHasCivitaiId"/>: <c>ModelVersion.CivitaiId is not null</c> of the
     /// shown version.</item>

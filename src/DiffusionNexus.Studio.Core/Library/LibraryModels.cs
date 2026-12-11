@@ -36,11 +36,14 @@ public enum ImportPhase
     /// <summary>The old database is being copied; nothing is read from it until the copy is done.</summary>
     CopyingDatabase,
 
+    /// <summary>
+    /// The old settings are being brought over, into keys that are still absent. Before the models, so the cards shown
+    /// while they come in already follow the imported LoRA folders.
+    /// </summary>
+    ImportingSettings,
+
     /// <summary>The old models are being brought over, a batch at a time.</summary>
     ImportingLoras,
-
-    /// <summary>The old settings are being brought over, into keys that are still absent.</summary>
-    ImportingSettings,
 
     Completed,
 
@@ -66,7 +69,7 @@ public sealed record ImportProgress(ImportPhase Phase, int Done, int Total, stri
 /// <param name="Skipped">Old models skipped because Studio already had them.</param>
 /// <param name="Pictures">Picture rows added.</param>
 /// <param name="Thumbnails">Thumbnail files written.</param>
-/// <param name="Outcome">"Completed", "Failed" or "Cancelled".</param>
+/// <param name="Outcome">One of <see cref="ImportOutcomes"/>.</param>
 /// <param name="Error">Why a run failed; null otherwise.</param>
 /// <param name="SettingsWritten">The settings keys the run wrote; empty when it wrote none.</param>
 public sealed record ImportRunSummary(
@@ -80,6 +83,19 @@ public sealed record ImportRunSummary(
     string Outcome,
     string? Error,
     IReadOnlyList<string> SettingsWritten);
+
+/// <summary>The words <see cref="ImportRunSummary.Outcome"/> holds: how a run ended. Stored as they are in the import log.</summary>
+public static class ImportOutcomes
+{
+    /// <summary>The run went to the end.</summary>
+    public const string Completed = "Completed";
+
+    /// <summary>The run stopped on an error; <see cref="ImportRunSummary.Error"/> says which.</summary>
+    public const string Failed = "Failed";
+
+    /// <summary>The user cancelled the run.</summary>
+    public const string Cancelled = "Cancelled";
+}
 
 /// <summary>
 /// One tile of the LoRA Viewer: one Civitai model page (or one model without a page) in one LoRA folder. A class,
