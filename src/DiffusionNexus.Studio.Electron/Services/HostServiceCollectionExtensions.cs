@@ -41,6 +41,9 @@ public static class HostServiceCollectionExtensions
             : new NullViewerWindowHost());
         services.AddSingleton<IClipboard>(_ => ElectronDetection.IsActive ? new ElectronClipboard() : new NullClipboard());
 
+        // Show in Explorer, open on Civitai, pick the old database: Electron's, or nothing outside it.
+        services.AddSingleton<IDesktopShell>(_ => ElectronDetection.IsActive ? new ElectronDesktopShell() : new NullDesktopShell());
+
         return services;
     }
 }

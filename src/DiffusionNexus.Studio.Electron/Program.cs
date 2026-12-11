@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Data;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Updates;
 using ElectronNET.API;
 using ElectronNET.API.Entities;
@@ -83,6 +84,9 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapRazorComponents<BlazorApp>()
     .AddInteractiveServerRenderMode();
+
+// The library's pictures, by ID only (/library/images/{id}?size=thumb|full).
+LibraryImageEndpoint.Map(app);
 
 // Read the remembered settings before anything renders. The prerender would otherwise draw the
 // first page with the defaults (SFW, sidebar open) while the file is still being read, and flip after

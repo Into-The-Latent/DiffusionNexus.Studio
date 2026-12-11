@@ -96,6 +96,15 @@ public class DependencyInjectionTests
         library.Should().BeSameAs(provider.GetRequiredService<ILoraLibrary>());
     }
 
+    [Fact]
+    public void The_desktop_shell_resolves_as_the_null_shell_outside_Electron()
+    {
+        using var provider = BuildAppContainer();
+
+        // The test runner is not Electron: the shell's actions must do nothing instead of calling the bridge.
+        provider.GetRequiredService<IDesktopShell>().Should().BeOfType<NullDesktopShell>();
+    }
+
     [Theory]
     [MemberData(nameof(PageServices))]
     public void Host_services_the_pages_depend_on_resolve(Type service)
