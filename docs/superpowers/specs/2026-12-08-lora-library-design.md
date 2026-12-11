@@ -662,6 +662,20 @@ reviews that led to it are in the PR.
   grid.
 - **Missing-files page:** a check the user cancels shows the list of the last finished check and says
   so, with "Check again"; the confirmation for one entry is in the singular.
+- **One number for the missing files** (owner's standing rule: the same unit and scope everywhere, and a
+  count is the length of the list it stands for). "Missing" is a file flagged missing, on a drive that is
+  connected, and visible in the current mode. The LoRA Viewer's note, the missing page's heading and
+  "Remove all N" all show that number (`MissingFilesView`); the note and the heading are gone at 0. Rows
+  on a drive that is not connected are counted only in their own note, rows SFW hides only in "N hidden
+  by SFW mode". The note counts the missing-files list (`ILoraLibrary.CountMissingFilesAsync` is gone).
+- **The local server answers only to localhost names** (`AllowedHosts` "localhost;127.0.0.1;[::1]",
+  `LocalHosts`). It listens on loopback only, but without host filtering a page in the browser whose
+  domain was rebound to 127.0.0.1 would be same-origin with it and could read the library, run the
+  cleanup or start an import. ElectronNET.Core binds `http://127.0.0.1:0` and loads the main window at
+  `http://localhost:{port}`; the undocked viewer loads the server's own address.
+- **No library work in the static prerender:** the LoRA Viewer and the missing-files page render their
+  header and "Loading…" there and read only in the circuit, so a full reload neither waits for the
+  library nor checks the disk twice.
 - **Numbers** are always written like `3,190`, whatever the PC's locale.
 - **`shell.js` rule:** the "No preview" fallback is one inline `onerror` class swap on the picture, the
   one allowed inline handler (CLAUDE.md).

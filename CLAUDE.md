@@ -40,9 +40,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - The header's middle part belongs to the page: `<PageHeader Title="…" />`, or a page's own
     `<SectionContent SectionName="@MainLayout.HeaderSection">`.
   - A page that keeps state in its header (a search box) passes **one stable `RenderFragment`**
-    (`ChildContent="_header"`, as `LoraViewerPage` does). The section outlet keys its content by the
-    fragment instance, and inline markup makes a new one on every render, which rebuilds the whole
-    header: the input loses its focus and text.
+    (`ChildContent="Header"`, a property that makes the fragment once and keeps it in `_header`, as
+    `LoraViewerPage` does). The section outlet keys its content by the fragment instance, and inline
+    markup makes a new one on every render, which rebuilds the whole header: the input loses its focus
+    and text.
   - The shell CSS is global in `wwwroot/app.css`, because section content and `NavLink`'s `<a>` never
     carry a scope attribute.
 - **Studio's look is the goggles cat, never the installer's artwork**, so the two apps can be told
@@ -82,7 +83,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     checkbox; Ctrl+A, Esc, Ctrl+C; double-click opens; a click on empty space does nothing.
   - The grid gets the visible items (already through `ContentRules`) and calls `SetItems`, so hidden
     items leave the selection. Layouts: Grid, Showcase (masonry comes in slice 7).
-  - Buttons inside a tile go in `TileTool`, so they never select the tile.
+  - Buttons inside a tile go in `TileTool`, so they never select the tile. A tile's buttons share one
+    `TileTool` (with ~1,800 LoRA cards, one per button was ~5,400 components more).
+  - The grid caches each item's click, double-click and checkbox handlers while the item is in `Items`
+    (by reference, pruned when `Items` changes), so a render sends no new handler IDs for untouched
+    tiles, and it renders only for a selection change or new parameters: one grid render per click.
   - The bar takes the model (`<SelectionBar Selection="_selection">`) and reads count and total from
     it. The page re-renders through the grid's required `SelectionChanged` (`"() => { }"`), never by
     subscribing to the model. Items must be distinct (comparer and `Equals`) and the same instances
@@ -135,6 +140,12 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     `PendingModelChangesWarning`.** `SchemaTests.Model_HasNoPendingChanges` is the guard.
   - The app always starts. A library that cannot be opened is `Unavailable`, and every page that
     needs it says "Studio's library could not be opened: …" instead of its content.
+  - **Library pages make no library call in the static prerender** (`RendererInfo.IsInteractive`): they
+    render their header and "Loading…" and read in the circuit, so a full reload is not held back and
+    reads (or checks the disk) once. Their bunit tests set an interactive `RendererInfo`.
+- **The local server answers only to localhost names** (`LocalHosts`: `AllowedHosts`
+  "localhost;127.0.0.1;[::1]", set before `Build()`). A rebound domain in the user's browser gets 400.
+  A new window must load one of these names.
 - **The old app's database is only ever read**, and its file stays byte for byte as it was.
   - Only `LegacyProber` and `LegacySnapshot` touch it, through `ReadOnlyDatabase` (`Mode=ReadOnly`,
     no pooling). The importer reads only a backup-API copy in a temp folder.

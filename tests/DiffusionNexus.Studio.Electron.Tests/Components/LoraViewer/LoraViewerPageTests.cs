@@ -67,6 +67,13 @@ public class LoraViewerPageTests : BunitContext
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
+    // The search box's wait is a static hook: the next class in the collection starts from the real one.
+    protected override void Dispose(bool disposing)
+    {
+        LoraSearchBox.Delay = LoraSearchBox.DefaultDelay;
+        base.Dispose(disposing);
+    }
+
     // ---------- helpers ----------
 
     private static LoraCard Card(

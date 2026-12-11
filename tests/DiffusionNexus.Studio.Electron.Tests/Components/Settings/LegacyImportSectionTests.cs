@@ -535,6 +535,35 @@ public class LegacyImportSectionTests : BunitContext
         _import.LastRunCalls.Should().Be(lastRuns + 1);
     }
 
+    // Final review E11: a failed run that wrote its log row says why once, in "Last import", not a second time in the
+    // import area.
+    [Fact]
+    public void ARunThatFails_AndWroteItsLogRow_SaysWhyOnce()
+    {
+        var cut = RenderSection();
+
+        Button(cut, "button.li-import-again").Click();
+        _import.LastRun = Run("Failed", error: "disk full");
+        _import.Publish(new ImportProgress(ImportPhase.Failed, 0, 3190, "disk full"));
+
+        cut.WaitForAssertion(() => Text(cut, ".li-run-error").Should().Be("The import stopped: disk full"));
+        cut.FindAll(".li-import-error").Should().BeEmpty();
+        cut.FindAll("p").Count(p => p.TextContent.Contains("The import stopped: disk full", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public void ARunThatFails_WhileTheLogShowsAnotherFailure_SaysBoth()
+    {
+        _import.LastRun = Run("Failed", error: "disk full");
+        var cut = RenderSection();
+
+        Button(cut, "button.li-import-again").Click();
+        _import.Publish(new ImportProgress(ImportPhase.Failed, 0, 0, "the old file is locked"));
+
+        cut.WaitForAssertion(() => Text(cut, ".li-import .li-import-error").Should().Be("The import stopped: the old file is locked"));
+        Text(cut, ".li-run-error").Should().Be("The import stopped: disk full");
+    }
+
     // Review round 1 of task 12: a short run can end before Start() returns, so the section never sees it running.
     [Fact]
     public void ARunThatEndsBeforeItsStartReturns_StillReloadsOnce()

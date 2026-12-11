@@ -103,7 +103,7 @@
         {
             <ImportProgressLine Progress="Import.Current" OnCancel="Import.Cancel" />
         }
-        @if (_runError is not null)
+        @if (_runError is not null && !LastImportShowsTheSameFailure)
         {
             <p class="li-error li-import-error">@_runError</p>
         }
@@ -157,8 +157,19 @@
     private int _generation;
 
     // "The import stopped: …" of a run that just failed, until the next action: a failure that wrote no log row would
-    // otherwise only make the progress line vanish.
+    // otherwise only make the progress line vanish. _runFailure is the run's own message, to compare with the log.
     private string? _runError;
+    private string? _runFailure;
+
+    /// <summary>
+    /// "Last import" already says why the run stopped: the log's newest run is a failure with the same message (the run
+    /// wrote its row). The import area then does not say it a second time.
+    /// </summary>
+    private bool LastImportShowsTheSameFailure =>
+        Database.Status == DatabaseStatus.Ready
+        && _lastRunError is null
+        && _lastRun is { Outcome: ImportOutcomes.Failed } run
+        && string.Equals(run.Error, _runFailure, StringComparison.Ordinal);
 
     // Sees each run's end once, however little of the run reached the section. Made with the section, in OnInitialized.
     private ImportRunWatcher _runs = null!;
@@ -451,9 +462,9 @@
         var end = _runs.TakeEnded();
         if (end is not null)
         {
-            _runError = end.Phase == ImportPhase.Failed && !string.IsNullOrEmpty(end.Message)
-                ? $"The import stopped: {end.Message}"
-                : null;
+            var failed = end.Phase == ImportPhase.Failed && !string.IsNullOrEmpty(end.Message);
+            _runFailure = failed ? end.Message : null;
+            _runError = failed ? $"The import stopped: {end.Message}" : null;
         }
 
         StateHasChanged();

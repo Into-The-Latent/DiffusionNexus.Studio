@@ -7,9 +7,9 @@
 @inject DockedViewerHost DockedViewer
 
 @* The read-only detail of one card (design: "The read-only detail view"), on the page's right beside the grid. Not a
-   dialog: no overlay, no focus trap; the grid stays usable. ✕ closes it, and so does Esc while the focus is in it.
-   Nothing here edits anything. *@
-<aside class="lv-detail" aria-label="Details of @Name" tabindex="-1" @onkeydown="OnKeyDownAsync">
+   dialog: no overlay, no focus trap; the grid stays usable. ✕ closes it, and so does Esc while the focus is in it; a
+   newly opened card takes the focus, so Esc closes what just opened. Nothing here edits anything. *@
+<aside class="lv-detail" aria-label="Details of @Name" tabindex="-1" @ref="_aside" @onkeydown="OnKeyDownAsync">
     <header class="lv-detail-head">
         <h2 class="lv-detail-name" title="@Name">@Name</h2>
         <button type="button" class="lv-detail-close" aria-label="Close details" title="Close" @onclick="OnClose">✕</button>
@@ -52,7 +52,11 @@
 
             <section class="lv-detail-section">
                 <h6>Preview pictures</h6>
-                <LoraPictureStrip @key="version.Id" @ref="_strip" Pictures="version.Pictures" VersionName="@version.Name" />
+                @* The strip is a grid of its own: Esc there clears its selection and stops here, or it would also close
+                   the panel. *@
+                <div class="lv-strip-keys" @onkeydown:stopPropagation="true">
+                    <LoraPictureStrip @key="version.Id" @ref="_strip" Pictures="version.Pictures" VersionName="@version.Name" />
+                </div>
             </section>
 
             <section class="lv-detail-section">
@@ -151,6 +155,11 @@
 
     private LoraPictureStrip? _strip;
 
+    private ElementReference _aside;
+
+    // A newly opened card moves the focus here once it is drawn; its detail arriving later does not move it again.
+    private bool _focusOwed;
+
     // The card's name until the detail is there.
     private string Name => _detail?.Name ?? Card.Name;
 
@@ -160,6 +169,7 @@
             return;
 
         _loadedCard = Card;
+        _focusOwed = true;
         _load?.Cancel();
         var load = _load = new CancellationTokenSource();
 
@@ -196,6 +206,15 @@
         _version = detail?.Versions.FirstOrDefault();
         if (detail is { Versions.Count: 0 })
             _error = "it has no versions.";
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusOwed)
+            return;
+
+        _focusOwed = false;
+        await _aside.FocusAsync();
     }
 
     public void Dispose()

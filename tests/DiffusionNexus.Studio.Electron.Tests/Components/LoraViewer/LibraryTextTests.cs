@@ -22,6 +22,22 @@ public class LibraryTextTests
         LibraryText.Size(bytes).Should().Be(expected);
     }
 
+    // Final review E13: the unit is picked after rounding, never "1,024 KB" or "1024.0 MB".
+    [Theory]
+    [InlineData(1_048_063L, "1,023 KB")]              // 1,023.499 KB
+    [InlineData(1_048_064L, "1.0 MB")]                // 1,023.5 KB rounds to 1,024 KB
+    [InlineData(1_048_100L, "1.0 MB")]
+    [InlineData(1_048_575L, "1.0 MB")]
+    [InlineData(1_048_576L, "1.0 MB")]
+    [InlineData(1_073_689_395L, "1023.9 MB")]         // 1,023.9499998 MB
+    [InlineData(1_073_689_396L, "1.0 GB")]            // 1,023.95 MB rounds to 1,024.0 MB
+    [InlineData(1_099_457_940_684L, "1023.9 GB")]         // 1,023.9499999 GB
+    [InlineData(1_099_457_940_685L, "1.0 TB")]            // 1,023.95 GB rounds to 1,024.0 GB
+    public void Size_PicksTheUnitAfterRounding(long bytes, string expected)
+    {
+        LibraryText.Size(bytes).Should().Be(expected);
+    }
+
     [Fact]
     public void Size_IsInvariant_UnderAGermanLocale()
     {

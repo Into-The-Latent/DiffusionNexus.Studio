@@ -60,7 +60,23 @@ public class LoraDetailPanelTests : BunitContext
         _library.Details[_forest.Key] = Detail("Forest", [Version(30, "Forest v1", triggerWords: ["moss"])], creator: null);
     }
 
+    // The search box's wait is a static hook: the next class in the collection starts from the real one.
+    protected override void Dispose(bool disposing)
+    {
+        LoraSearchBox.Delay = LoraSearchBox.DefaultDelay;
+        base.Dispose(disposing);
+    }
+
     // ---------- helpers ----------
+
+    private const string FocusIdentifier = "Blazor._internal.domWrapper.focus";
+
+    /// <summary>The element reference ID the last FocusAsync call went to.</summary>
+    private string? LastFocused() =>
+        JSInterop.Invocations[FocusIdentifier].LastOrDefault().Arguments is [ElementReference target, ..] ? target.Id : null;
+
+    /// <summary>An element's reference ID; bunit writes it only in the render that created the element.</summary>
+    private static string? RefOf(AngleSharp.Dom.IElement element) => element.GetAttribute("blazor:elementReference");
 
     private static LoraDetail NeonDetail() => Detail(
         "Neon Alley",
@@ -190,7 +206,7 @@ public class LoraDetailPanelTests : BunitContext
     }
 
     [Fact]
-    public void TheLastOpenedCard_Wins_WhicheverLoadFinishesFirst()
+    public async Task TheLastOpenedCard_Wins_WhicheverLoadFinishesFirst()
     {
         var neon = Hold(_neon);
         var forest = Hold(_forest);
@@ -205,17 +221,17 @@ public class LoraDetailPanelTests : BunitContext
         _library.DetailTokens[_forest.Key].IsCancellationRequested.Should().BeFalse();
 
         // The given-up load finishes first: it changes nothing.
-        cut.InvokeAsync(neon.SetResult);
+        await cut.InvokeAsync(neon.SetResult);
         cut.Find(".lv-detail-name").TextContent.Should().Be("Forest");
         cut.Find(".lv-detail-status").TextContent.Should().Be("Loading…");
 
-        cut.InvokeAsync(forest.SetResult);
+        await cut.InvokeAsync(forest.SetResult);
         cut.WaitForAssertion(() => cut.Find(".lv-trigger-words").TextContent.Should().Contain("moss"));
         cut.Find(".lv-detail-name").TextContent.Should().Be("Forest");
     }
 
     [Fact]
-    public void TheLastOpenedCard_Wins_AlsoWhenTheGivenUpLoadFinishesLast()
+    public async Task TheLastOpenedCard_Wins_AlsoWhenTheGivenUpLoadFinishesLast()
     {
         var neon = Hold(_neon);
         var cut = RenderPage();
@@ -225,7 +241,7 @@ public class LoraDetailPanelTests : BunitContext
         CardTile(cut, "Forest").DoubleClick();
         cut.WaitForAssertion(() => cut.Find(".lv-trigger-words").TextContent.Should().Contain("moss"));
 
-        cut.InvokeAsync(neon.SetResult);
+        await cut.InvokeAsync(neon.SetResult);
 
         cut.Find(".lv-detail-name").TextContent.Should().Be("Forest");
         cut.Markup.Should().NotContain("Neon Alley");
@@ -255,13 +271,73 @@ public class LoraDetailPanelTests : BunitContext
     public void Esc_InTheCardGrid_ClearsTheSelection_AndLeavesThePanelOpen()
     {
         var cut = OpenNeon();
+
+        // Opening moved the focus into the panel (final review E9); a click on a tile brings it to the grid, where
+        // this Esc is pressed.
+        var inPanel = LastFocused();
         CardTile(cut, "Forest").Click();
+        LastFocused().Should().NotBeNull().And.NotBe(inPanel);
         cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
 
         cut.Find(".lv-main > .sgrid").KeyDown(new KeyboardEventArgs { Key = "Escape" });
 
         cut.Find(".sbar-count").TextContent.Should().Be("Nothing selected");
         cut.FindAll(".lv-detail").Should().ContainSingle();
+    }
+
+    // Final review E9: Esc closes what just opened, and closing leaves the keyboard in the cards' grid.
+    [Fact]
+    public async Task Opening_FocusesThePanel_AndClosing_GivesTheFocusBackToTheGrid()
+    {
+        var gate = Hold(_neon);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
+        CardTile(cut, "Forest").Click();
+        var grid = LastFocused();
+        grid.Should().NotBeNull();
+
+        CardTile(cut, "Neon").DoubleClick();
+
+        var panel = RefOf(Panel(cut));
+        panel.Should().NotBeNullOrEmpty();
+        LastFocused().Should().Be(panel);
+        Panel(cut).GetAttribute("tabindex").Should().Be("-1");
+
+        // The detail arriving is not a new card: no focus call.
+        var focusCalls = JSInterop.Invocations[FocusIdentifier].Count;
+        await cut.InvokeAsync(gate.SetResult);
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley"));
+        JSInterop.Invocations[FocusIdentifier].Should().HaveCount(focusCalls);
+
+        cut.Find("button.lv-detail-close").Click();
+        LastFocused().Should().Be(grid);
+        JSInterop.Invocations[FocusIdentifier].Should().HaveCount(focusCalls + 1);
+
+        // Esc too.
+        CardTile(cut, "Forest").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-name").TextContent.Should().Be("Forest"));
+        LastFocused().Should().NotBe(grid);
+        Panel(cut).KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+        LastFocused().Should().Be(grid);
+    }
+
+    // Final review E7: the strip is a grid of its own; Esc there clears its selection only.
+    [Fact]
+    public void Esc_InThePictureStrip_ClearsItsSelection_AndLeavesThePanelOpen()
+    {
+        var cut = OpenNeon();
+        PictureTiles(cut)[0].Click();
+        cut.FindAll(".lv-detail .sgrid-tile.sel").Should().ContainSingle();
+
+        cut.Find(".lv-detail .sgrid").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        cut.FindAll(".lv-detail .sgrid-tile.sel").Should().BeEmpty();
+        cut.FindAll(".lv-detail").Should().ContainSingle();
+
+        // Esc on the panel's own controls still closes it.
+        cut.Find("select.lv-version").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.FindAll(".lv-detail").Should().BeEmpty();
     }
 
     [Fact]
@@ -631,21 +707,55 @@ public class LoraDetailPanelTests : BunitContext
         Docked.Session.Should().BeNull();
     }
 
+    // Final review E14: this test switched the card before it left, which already closed the viewer. Now the page goes
+    // with the viewer still open; the late load is its own test below.
     [Fact]
-    public async Task LeavingThePage_ClosesTheViewer_AndALateLoadTouchesNothing()
+    public async Task LeavingThePage_ClosesTheViewer()
     {
         var cut = OpenNeon();
         PictureTiles(cut)[0].DoubleClick();
         var session = Docked.Session!;
+        session.IsClosed.Should().BeFalse();
+
+        await DisposeComponentsAsync();
+
+        session.IsClosed.Should().BeTrue();
+        Docked.Session.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task LeavingThePage_ALateLoadTouchesNothing()
+    {
+        var cut = OpenNeon();
         var gate = Hold(_forest);
         CardTile(cut, "Forest").DoubleClick();
-        session.IsClosed.Should().BeTrue();
 
         await DisposeComponentsAsync();
 
         _library.DetailTokens[_forest.Key].IsCancellationRequested.Should().BeTrue();
         var act = () => cut.InvokeAsync(gate.SetResult);
         await act.Should().NotThrowAsync();
+    }
+
+    // Final review E14: open A, close it with ✕ while it loads, then A's load finishes: no panel comes back.
+    [Fact]
+    public async Task ClosingWhileItLoads_ALateLoadTouchesNothing()
+    {
+        var gate = Hold(_neon);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
+        CardTile(cut, "Neon").DoubleClick();
+        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading…");
+
+        cut.Find("button.lv-detail-close").Click();
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+        _library.DetailTokens[_neon.Key].IsCancellationRequested.Should().BeTrue();
+
+        await cut.InvokeAsync(gate.SetResult);
+
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Neon Alley");
+        cut.Find(".lv-main").ClassList.Should().NotContain("with-detail");
     }
 
     // ---------- LoraPicture ----------

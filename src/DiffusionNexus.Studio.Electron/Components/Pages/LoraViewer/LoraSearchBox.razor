@@ -7,11 +7,14 @@
        value="@Query" @oninput="OnInputAsync" />
 
 @code {
+    /// <summary>The real wait after a key: 200 ms. A test that replaces <see cref="Delay"/> puts this back when it ends.</summary>
+    internal static readonly Func<CancellationToken, Task> DefaultDelay = ct => Task.Delay(TimeSpan.FromMilliseconds(200), ct);
+
     /// <summary>
-    /// The wait after a key before the text counts: 200 ms. Tests replace it so they never wait on real time, or hold
-    /// it to type several keys inside one wait.
+    /// The wait after a key before the text counts. Tests replace it so they never wait on real time, or hold it to type
+    /// several keys inside one wait.
     /// </summary>
-    internal static Func<CancellationToken, Task> Delay { get; set; } = ct => Task.Delay(TimeSpan.FromMilliseconds(200), ct);
+    internal static Func<CancellationToken, Task> Delay { get; set; } = DefaultDelay;
 
     /// <summary>The query the page filters by; the box starts with it when the header shows it again.</summary>
     [Parameter] public string? Query { get; set; }

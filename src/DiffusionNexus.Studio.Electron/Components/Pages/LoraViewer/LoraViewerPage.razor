@@ -72,7 +72,7 @@
 
         @* The grid's column, and the read-only detail panel beside it: a double-click opens it, another switches it. *@
         <div class="lv-main @(_openCard is not null ? "with-detail" : null)">
-            <SelectableGrid TItem="LoraCard" Items="view.Items" Selection="_selection" Layout="_layout"
+            <SelectableGrid @ref="_grid" TItem="LoraCard" Items="view.Items" Selection="_selection" Layout="_layout"
                             SelectionChanged="() => { }" OnOpen="OpenDetail"
                             Title="c => c.Name" AspectRatio="c => c.PictureAspectRatio">
                 <Tile Context="card">
@@ -120,6 +120,10 @@
     // The card the detail panel shows; null while it is closed. Only SFW or a reload that loses the card close it by
     // themselves: the search and the chips only narrow the grid.
     private LoraCard? _openCard;
+
+    // The cards' grid, and whether the next render gives it the focus: ✕ or Esc closed the panel that had it.
+    private SelectableGrid<LoraCard>? _grid;
+    private bool _focusGrid;
 
     // For the offer: the import log's newest run (read once per load) and the probe.
     private ImportRunSummary? _lastRun;
@@ -192,6 +196,16 @@
             return;
 
         await ReloadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusGrid)
+            return;
+
+        _focusGrid = false;
+        if (_grid is not null && _view.ShowsGrid)
+            await _grid.FocusAsync();
     }
 
     public void Dispose()
@@ -441,7 +455,13 @@
             _openCard = card;
     }
 
-    private void CloseDetail() => _openCard = null;
+    // ✕ or Esc: the panel and the focus in it go, so the keyboard goes back to the cards (Ctrl+A, Esc, Ctrl+C). A panel
+    // that SFW or a reload closes leaves the focus alone: the user may be typing in the search box.
+    private void CloseDetail()
+    {
+        _openCard = null;
+        _focusGrid = true;
+    }
 
     /// <summary>
     /// A base-model chip. Internal for the tests: a click on a chip SFW just removed can still arrive (see
