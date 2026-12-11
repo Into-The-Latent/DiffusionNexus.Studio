@@ -71,6 +71,10 @@ builder.UseElectron(args, async (IServiceProvider services) =>
     _ = Task.Run(appUpdates.CheckAsync);
 });
 
+// The server listens on loopback only; host filtering also turns away a page whose domain was rebound to 127.0.0.1.
+// Only the names Studio's windows load (LocalHosts says which and why).
+builder.AnswerOnlyLocalHosts();
+
 var app = builder.Build();
 
 if (!app.Environment.IsDevelopment())
