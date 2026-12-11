@@ -143,10 +143,11 @@ public class LibraryImageEndpointTests
     [Fact]
     public void Decide_Full_OnlyThumbnail_ServesThumbnail()
     {
-        // A picture that only has its imported thumbnail must not show "No preview" in the viewer.
+        // A picture that only has its imported thumbnail must not show "No preview" in the viewer. Not cached for
+        // good: the browser caches ?size=full by URL, and the real source may only be offline for a moment.
         var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, null, false), "full", Existing(Thumbnail));
 
-        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: true));
+        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: false));
     }
 
     [Fact]
@@ -154,7 +155,74 @@ public class LibraryImageEndpointTests
     {
         var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, OtherHostVideo, IsVideo: true), "full", Existing(Thumbnail));
 
-        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: true));
+        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: false));
+    }
+
+    // --- local previews must be pictures or videos ---
+
+    [Theory]
+    [InlineData(@"X:\Fixture\previews\notes.txt")]
+    [InlineData(@"X:\Fixture\previews\noextension")]
+    [InlineData(@"X:\Fixture\previews\data.bin")]
+    public void Decide_LocalPreviewNotPictureOrVideo_FallsThrough(string local)
+    {
+        // A file:// row could name any file on disk: only a picture or video type is served from it.
+        var source = new PictureSource(null, local, WebStill, false);
+
+        LibraryImageEndpoint.Decide(source, "thumb", Existing(local)).Should().Be(new RedirectAnswer(WebStill450));
+        LibraryImageEndpoint.Decide(source, "full", Existing(local)).Should().Be(new RedirectAnswer(WebStill));
+        LibraryImageEndpoint.Decide(source with { WebUrl = null }, "full", Existing(local)).Should().BeOfType<NotFoundAnswer>();
+    }
+
+    [Fact]
+    public void Decide_BinThumbnail_IsStillServed()
+    {
+        // The import's own thumbnails may be .bin: they lie in Studio's cache folder and are served with nosniff.
+        const string bin = @"X:\Fixture\thumbnails\0f8e.bin";
+
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(bin, null, null, false), "thumb", Existing(bin));
+
+        answer.Should().Be(new FileAnswer(bin, "application/octet-stream", CacheForever: true));
+    }
+
+    // --- decide, open, decide again ---
+
+    [Fact]
+    public void Resolve_UnopenableFile_FallsThroughToNextSource()
+    {
+        var source = new PictureSource(Thumbnail, LocalFile, WebStill, false);
+        var tried = new List<string>();
+
+        var toLocal = LibraryImageEndpoint.Resolve(source, "thumb", Existing(Thumbnail, LocalFile), path =>
+        {
+            tried.Add(path);
+            return path == LocalFile ? new LibraryImageEndpoint.OpenedFile(Stream.Null, DateTimeOffset.UnixEpoch) : null;
+        });
+
+        toLocal.Answer.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false));
+        toLocal.File.Should().NotBeNull();
+        tried.Should().Equal(Thumbnail, LocalFile);
+
+        var toWeb = LibraryImageEndpoint.Resolve(source, "thumb", Existing(Thumbnail, LocalFile), _ => null);
+
+        toWeb.Answer.Should().Be(new RedirectAnswer(WebStill450));
+        toWeb.File.Should().BeNull();
+    }
+
+    [Fact]
+    public void Resolve_NoFileOpens_NotFound_TriesEachFileOnce()
+    {
+        var tried = new List<string>();
+
+        var result = LibraryImageEndpoint.Resolve(new PictureSource(Thumbnail, LocalFile, null, false), "full", _ => true, path =>
+        {
+            tried.Add(path);
+            return null;
+        });
+
+        result.Answer.Should().BeOfType<NotFoundAnswer>();
+        result.File.Should().BeNull();
+        tried.Should().Equal(LocalFile, Thumbnail);
     }
 
     // --- nothing ---
@@ -236,6 +304,8 @@ public class LibraryImageEndpointTests
             response.Headers.CacheControl.MaxAge.Should().Be(TimeSpan.FromSeconds(31536000));
             response.Headers.CacheControl.Extensions.Should().Contain(e => e.Name == "immutable");
             response.Headers.GetValues("X-Content-Type-Options").Should().Equal("nosniff");
+            // HTTP dates have whole seconds.
+            response.Content.Headers.LastModified.Should().BeCloseTo(new DateTimeOffset(File.GetLastWriteTimeUtc(thumbnail)), TimeSpan.FromSeconds(1));
             (await response.Content.ReadAsByteArrayAsync()).Should().Equal(bytes);
         }
         finally
@@ -297,6 +367,103 @@ public class LibraryImageEndpointTests
         }
     }
 
+    [Fact]
+    public async Task Endpoint_FullFallbackToThumbnail_IsNotCachedForGood()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-endpoint-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var thumbnail = Path.Combine(folder, "0f8e.webp");
+            await File.WriteAllBytesAsync(thumbnail, [1, 2, 3]);
+
+            // The local preview is offline for a moment: the thumbnail answers, but must not stick to ?size=full.
+            var library = LibraryAnswering(12, new PictureSource(thumbnail, Path.Combine(folder, "offline.png"), null, false));
+
+            await using var server = await LoopbackServer.StartAsync(library.Object);
+            using var response = await server.Client.GetAsync("/library/images/12?size=full");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            response.Content.Headers.ContentType!.MediaType.Should().Be("image/webp");
+            response.Headers.CacheControl!.NoCache.Should().BeTrue();
+            response.Headers.CacheControl.MaxAge.Should().BeNull();
+            response.Headers.CacheControl.Extensions.Should().NotContain(e => e.Name == "immutable");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Endpoint_ThumbnailFileMissing_FallsThroughToRedirectOr404()
+    {
+        // The review focus at the endpoint: a thumbnail deleted by hand is never a 500.
+        var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-endpoint-{Guid.NewGuid():N}");
+        var gone = Path.Combine(folder, "deleted-by-hand.webp");
+        var library = new Mock<ILoraLibrary>(MockBehavior.Strict);
+        library.Setup(l => l.GetPictureSourceAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(gone, null, WebStill, false));
+        library.Setup(l => l.GetPictureSourceAsync(11, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(gone, null, null, false));
+
+        await using var server = await LoopbackServer.StartAsync(library.Object);
+        using var redirect = await server.Client.GetAsync("/library/images/10");
+        using var notFound = await server.Client.GetAsync("/library/images/11");
+
+        redirect.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        redirect.Headers.Location.Should().Be(new Uri(WebStill450));
+        notFound.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Endpoint_LockedThumbnail_FallsThroughToNextSource()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-endpoint-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var thumbnail = Path.Combine(folder, "0f8e.webp");
+            await File.WriteAllBytesAsync(thumbnail, [1, 2, 3]);
+            var library = new Mock<ILoraLibrary>(MockBehavior.Strict);
+            library.Setup(l => l.GetPictureSourceAsync(13, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(thumbnail, null, WebStill, false));
+            library.Setup(l => l.GetPictureSourceAsync(14, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(thumbnail, null, null, false));
+
+            await using var server = await LoopbackServer.StartAsync(library.Object);
+
+            // Exists on disk, but another program holds it exclusively.
+            using (new FileStream(thumbnail, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                using var redirect = await server.Client.GetAsync("/library/images/13");
+                using var notFound = await server.Client.GetAsync("/library/images/14");
+
+                redirect.StatusCode.Should().Be(HttpStatusCode.Redirect);
+                redirect.Headers.Location.Should().Be(new Uri(WebStill450));
+                notFound.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Endpoint_MissingPicture_IsABare404_WithoutTheStatusCodePage()
+    {
+        var library = new Mock<ILoraLibrary>(MockBehavior.Strict);
+        library.Setup(l => l.GetPictureSourceAsync(15, It.IsAny<CancellationToken>())).ReturnsAsync((PictureSource?)null);
+
+        await using var server = await LoopbackServer.StartAsync(library.Object, withStatusCodePages: true);
+
+        // The control: any other 404 in this pipeline renders the not-found page, as Program.cs configures it.
+        using var other = await server.Client.GetAsync("/no-such-page");
+        other.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await other.Content.ReadAsStringAsync()).Should().Be(LoopbackServer.NotFoundPage);
+
+        using var picture = await server.Client.GetAsync("/library/images/15");
+        picture.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await picture.Content.ReadAsByteArrayAsync()).Should().BeEmpty();
+    }
+
     private static Mock<ILoraLibrary> LibraryAnswering(int imageId, PictureSource source)
     {
         var library = new Mock<ILoraLibrary>(MockBehavior.Strict);
@@ -318,15 +485,24 @@ public class LibraryImageEndpointTests
             Client = client;
         }
 
+        public const string NotFoundPage = "the not-found page";
+
         public HttpClient Client { get; }
 
-        public static async Task<LoopbackServer> StartAsync(ILoraLibrary library)
+        /// <param name="withStatusCodePages">Re-execute 404s to <c>/not-found</c>, as Program.cs does.</param>
+        public static async Task<LoopbackServer> StartAsync(ILoraLibrary library, bool withStatusCodePages = false)
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Services.AddSingleton(library);
 
             var app = builder.Build();
+            if (withStatusCodePages)
+            {
+                app.UseStatusCodePagesWithReExecute("/not-found");
+                app.MapGet("/not-found", () => NotFoundPage);
+            }
+
             LibraryImageEndpoint.Map(app);
             await app.StartAsync();
 

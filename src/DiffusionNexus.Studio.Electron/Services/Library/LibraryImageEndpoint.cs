@@ -31,10 +31,12 @@ public static class LibraryImageEndpoint
 
     private const string CacheForeverHeader = "public, max-age=31536000, immutable";
 
+    private const string OctetStream = "application/octet-stream";
+
     /// <summary>
     /// Which source answers. <c>thumb</c> (anything but <c>full</c>): the thumbnail file, the local preview, the
     /// Civitai CDN thumbnail. <c>full</c>: the local preview, the web original (a poster for video), the thumbnail
-    /// file. A file deleted by hand falls through to the next source.
+    /// file. A file deleted by hand falls through to the next source, and so does a web URL that cannot be used.
     /// </summary>
     public static PictureAnswer Decide(PictureSource? source, string? size, Func<string, bool> fileExists)
     {
@@ -44,13 +46,16 @@ public static class LibraryImageEndpoint
             return new NotFoundAnswer();
 
         var answer = string.Equals(size, "full", StringComparison.OrdinalIgnoreCase)
-            ? ExistingFile(source.LocalFilePath, cacheForever: false, fileExists)
+            ? LocalPreview(source.LocalFilePath, fileExists)
+              // A web URL that cannot be used (a video without a poster, a scheme other than http(s)) moves on
+              // to the thumbnail rather than ending in 404 (approved in the task 8 review).
               ?? WebRedirect(source, full: true)
-              // Beyond the design's "else 404" on purpose: a picture that only has its imported thumbnail
-              // must not show "No preview" in the viewer.
-              ?? ExistingFile(source.ThumbnailFilePath, cacheForever: true, fileExists)
+              // Beyond the design's "else 404" on purpose: a picture that only has its imported thumbnail must not
+              // show "No preview" in the viewer. Never cached for good here: the browser caches ?size=full by URL,
+              // and the real source may only be offline for a moment (a NAS, a removable drive).
+              ?? ExistingFile(source.ThumbnailFilePath, cacheForever: false, fileExists)
             : ExistingFile(source.ThumbnailFilePath, cacheForever: true, fileExists)
-              ?? ExistingFile(source.LocalFilePath, cacheForever: false, fileExists)
+              ?? LocalPreview(source.LocalFilePath, fileExists)
               ?? WebRedirect(source, full: false);
 
         return answer ?? new NotFoundAnswer();
@@ -67,10 +72,10 @@ public static class LibraryImageEndpoint
             ".avif" => "image/avif",
             ".mp4" => "video/mp4",
             ".webm" => "video/webm",
-            _ => "application/octet-stream",
+            _ => OctetStream,
         };
 
-    /// <summary>Maps the endpoint. Thin on purpose: every rule is in <see cref="Decide"/>.</summary>
+    /// <summary>Maps the endpoint. Thin on purpose: every rule is in <see cref="Decide"/> and <see cref="Resolve"/>.</summary>
     public static void Map(WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -96,12 +101,15 @@ public static class LibraryImageEndpoint
                 source = null;
             }
 
-            switch (Decide(source, size, File.Exists))
+            var (answer, opened) = Resolve(source, size, File.Exists, TryOpen);
+            switch (answer)
             {
-                case FileAnswer file:
+                case FileAnswer file when opened is not null:
                     http.Response.Headers.CacheControl = file.CacheForever ? CacheForeverHeader : "no-cache";
                     http.Response.Headers.XContentTypeOptions = "nosniff";
-                    return TypedResults.PhysicalFile(file.Path, file.ContentType, enableRangeProcessing: true);
+
+                    // The framework disposes the stream.
+                    return TypedResults.File(opened.Stream, file.ContentType, lastModified: opened.LastModified, enableRangeProcessing: true);
 
                 case RedirectAnswer redirect:
                     return Results.Redirect(redirect.Url);
@@ -116,10 +124,65 @@ public static class LibraryImageEndpoint
         });
     }
 
+    /// <summary>A file the handler could open, and when it was last written (for Last-Modified and 304s).</summary>
+    internal sealed record OpenedFile(Stream Stream, DateTimeOffset LastModified);
+
+    /// <summary>
+    /// Decide, open the file, decide again. A file that exists but cannot be opened (gone since the check, locked,
+    /// access denied) counts as missing, so the next source answers instead of a 500. Each file source fails at most
+    /// once, so the loop ends. <see cref="Decide"/> stays pure; the opening is <paramref name="open"/>.
+    /// </summary>
+    /// <returns>The answer, and the opened file when the answer is a <see cref="FileAnswer"/>.</returns>
+    internal static (PictureAnswer Answer, OpenedFile? File) Resolve(
+        PictureSource? source, string? size, Func<string, bool> fileExists, Func<string, OpenedFile?> open)
+    {
+        var unopenable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool Usable(string path) => !unopenable.Contains(path) && fileExists(path);
+
+        // Two file sources: at most two failed opens, then a third decision that cannot pick a file again.
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var answer = Decide(source, size, Usable);
+            if (answer is not FileAnswer file)
+                return (answer, null);
+
+            if (open(file.Path) is { } opened)
+                return (answer, opened);
+
+            unopenable.Add(file.Path);
+        }
+
+        return (new NotFoundAnswer(), null);
+    }
+
+    // Shared read, so a file another program is writing or deleting does not block it; no buffer of its own, the
+    // response copies in its own chunks. Null when it cannot be opened.
+    private static OpenedFile? TryOpen(string path)
+    {
+        FileStream? stream = null;
+        try
+        {
+            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.Asynchronous);
+            return new OpenedFile(stream, new DateTimeOffset(File.GetLastWriteTimeUtc(stream.SafeFileHandle)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            stream?.Dispose();
+            return null;
+        }
+    }
+
     // A file named by the row, when it is a full path and still on disk.
     private static PictureAnswer? ExistingFile(string? path, bool cacheForever, Func<string, bool> fileExists) =>
         path is not null && Path.IsPathFullyQualified(path) && fileExists(path)
             ? new FileAnswer(path, ContentTypeFor(path), cacheForever)
+            : null;
+
+    // A file:// row could name any file on disk: only a picture or video type is served from it. (The import's own
+    // thumbnails, in Studio's cache folder, may be .bin and go through ExistingFile directly.)
+    private static PictureAnswer? LocalPreview(string? path, Func<string, bool> fileExists) =>
+        path is not null && ContentTypeFor(path) != OctetStream
+            ? ExistingFile(path, cacheForever: false, fileExists)
             : null;
 
     // Civitai's 450 px thumbnail for a still, its poster for a video; a still on another host as it is. A video
