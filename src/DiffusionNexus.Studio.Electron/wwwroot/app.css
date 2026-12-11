@@ -390,6 +390,16 @@ html, body {
     margin-left: 0;
 }
 
+/* A crumb that leads back (the missing-files page to the LoRA Viewer). Moved out of the mockup block in slice 6. */
+.crumb a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.crumb a:hover {
+    text-decoration: underline;
+}
+
 /* A segmented switch in the header (Grid / Showcase, the dataset steps). Moved out of the mockup block in
    slice 6: the real LoRA Viewer uses it. */
 .seg {
@@ -1837,6 +1847,208 @@ html, body {
     font-size: 12px;
 }
 
+/* ---------- Missing files (slice 6): the check, then a plain list with a cleanup. Not a dialog, no overlay. ---------- */
+
+.mf-page {
+    padding: 0 14px 14px;
+    font-size: 12.5px;
+}
+
+.mf-page .lv-notes {
+    padding: 10px 0 0;
+}
+
+.mf-page > .lv-progress {
+    padding: 12px 0;
+}
+
+.mf-error,
+.mf-result,
+.mf-stopped,
+.mf-offline-note,
+.mf-empty {
+    margin: 10px 0 0;
+    overflow-wrap: anywhere;
+}
+
+.mf-error,
+.mf-result {
+    color: var(--text);
+}
+
+.mf-stopped,
+.mf-offline-note,
+.mf-empty {
+    color: var(--muted);
+}
+
+.mf-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin-top: 12px;
+}
+
+.mf-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.mf-actions {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+}
+
+/* Quiet buttons; the confirmation's Remove is the one accent element. */
+.mf-actions button,
+.mf-remove,
+.mf-confirm-cancel {
+    font: inherit;
+    font-size: 12px;
+    color: #ddd;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 3px 10px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.mf-actions button:hover:not(:disabled),
+.mf-remove:hover:not(:disabled),
+.mf-confirm-cancel:hover:not(:disabled) {
+    border-color: #5a5a5a;
+}
+
+.mf-actions button:disabled,
+.mf-remove:disabled,
+.mf-confirm-cancel:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.mf-listing {
+    margin-top: 10px;
+}
+
+/* LoRA | file | folder | last checked | the row's action. */
+.mf-cols,
+.mf-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1.6fr) 7.5rem 8.5rem;
+    gap: 12px;
+    align-items: center;
+}
+
+.mf-cols {
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+}
+
+.mf-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* Rows like the update rows: a hairline between them. Off-screen rows skip their rendering. */
+.mf-row {
+    min-height: 30px;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--border);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 38px;
+}
+
+.mf-row > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mf-name {
+    color: var(--text);
+}
+
+.mf-file,
+.mf-folder,
+.mf-checked {
+    color: var(--muted);
+}
+
+.mf-checked {
+    font-variant-numeric: tabular-nums;
+}
+
+.mf-remove,
+.mf-row > .mf-offline {
+    justify-self: end;
+}
+
+.mf-offline {
+    color: var(--muted);
+    font-style: italic;
+}
+
+.mf-row.confirming {
+    display: block;
+}
+
+/* The question before a removal: a calm block in the list, in the row's place or at the top. */
+.mf-confirm {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin: 6px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+}
+
+.mf-confirm-text {
+    flex: 1;
+    min-width: 260px;
+    margin: 0;
+    color: var(--text);
+}
+
+.mf-confirm-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.mf-confirm-remove {
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: #05221f;
+    background: var(--accent);
+    border: 0;
+    border-radius: 6px;
+    padding: 4px 12px;
+    cursor: pointer;
+}
+
+.mf-confirm-remove:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+.mf-confirm-remove:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
 /* ---------------------------------------------------------------------------
    MOCKUP pages (slice 2): the marker, the note, the placeholders and the
    dataset page. Goes with Components/Mockups when the real modules arrive.
@@ -1898,14 +2110,12 @@ html, body {
     font-size: .9rem;
 }
 
-.mock-page a,
-.crumb a {
+.mock-page a {
     color: var(--accent);
     text-decoration: none;
 }
 
-.mock-page a:hover,
-.crumb a:hover {
+.mock-page a:hover {
     text-decoration: underline;
 }
 

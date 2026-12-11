@@ -5,7 +5,8 @@ namespace DiffusionNexus.Studio.Electron.Tests.Support;
 
 /// <summary>
 /// An in-memory library: the test sets the cards and the missing count. It counts the card reads and how many ran at
-/// once, and a test can hold a read open (<see cref="Gate"/>) to send events while it runs.
+/// once, and a test can hold a read open (<see cref="Gate"/>) to send events while it runs. For the missing-files page
+/// it holds the check, the list and the removal with gates the test completes.
 /// </summary>
 internal sealed class FakeLoraLibrary : ILoraLibrary
 {
@@ -27,7 +28,8 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     public int MaxConcurrentCardReads { get; private set; }
 
-    public int Calls => CardReads + MissingReads;
+    /// <summary>Every call that reads or writes the library, the missing-files page's included.</summary>
+    public int Calls => CardReads + MissingReads + VerifyCalls + MissingListReads + RemoveCalls.Count;
 
     public async Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default)
     {
@@ -91,11 +93,105 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     public Task<PictureSource?> GetPictureSourceAsync(int imageId, CancellationToken ct = default) => Task.FromResult<PictureSource?>(null);
 
-    public Task VerifyFilesAsync(IProgress<(int Done, int Total)>? progress, CancellationToken ct = default) => Task.CompletedTask;
+    // ---------- the missing-files page ----------
 
-    public Task<IReadOnlyList<MissingFile>> GetMissingFilesAsync(CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<MissingFile>>([]);
+    /// <summary>What the missing-files list answers.</summary>
+    public IReadOnlyList<MissingFile> MissingFiles { get; set; } = [];
 
-    public Task<RemoveResult> RemoveMissingFilesAsync(IReadOnlyCollection<int> fileIds, CancellationToken ct = default) =>
-        Task.FromResult(new RemoveResult(0, 0, 0));
+    /// <summary>
+    /// When set, a check waits for it. The check's token cancels it, as the real check stops at its next file; a test
+    /// makes it with <see cref="TaskCreationOptions.RunContinuationsAsynchronously"/>, so nothing runs inside its call.
+    /// </summary>
+    public TaskCompletionSource? VerifyGate { get; set; }
+
+    /// <summary>When set, every check throws it (after the gate).</summary>
+    public Exception? VerifyError { get; set; }
+
+    public int VerifyCalls { get; private set; }
+
+    /// <summary>The progress and the token of the last check, so the test can report and see it cancelled.</summary>
+    public IProgress<(int Done, int Total)>? VerifyProgress { get; private set; }
+
+    public CancellationToken VerifyToken { get; private set; }
+
+    /// <summary>The task the last check returned: the page's continuation is queued once it completes.</summary>
+    public Task? LastVerify { get; private set; }
+
+    /// <summary>When set, a list read waits for it.</summary>
+    public TaskCompletionSource? MissingListGate { get; set; }
+
+    /// <summary>When set, every list read throws it (after the gate).</summary>
+    public Exception? MissingListError { get; set; }
+
+    public int MissingListReads { get; private set; }
+
+    /// <summary>When set, a removal waits for it.</summary>
+    public TaskCompletionSource? RemoveGate { get; set; }
+
+    /// <summary>When set, every removal throws it (after the gate).</summary>
+    public Exception? RemoveError { get; set; }
+
+    /// <summary>What a removal answers.</summary>
+    public RemoveResult RemoveAnswer { get; set; } = new(0, 0, 0);
+
+    /// <summary>The file IDs of each removal, in order.</summary>
+    public List<int[]> RemoveCalls { get; } = [];
+
+    /// <summary>The token of each removal.</summary>
+    public List<CancellationToken> RemoveTokens { get; } = [];
+
+    /// <summary>The task the last removal returned.</summary>
+    public Task? LastRemove { get; private set; }
+
+    public Task VerifyFilesAsync(IProgress<(int Done, int Total)>? progress, CancellationToken ct = default)
+    {
+        VerifyCalls++;
+        VerifyProgress = progress;
+        VerifyToken = ct;
+        return LastVerify = RunVerifyAsync(VerifyGate, ct);
+    }
+
+    private async Task RunVerifyAsync(TaskCompletionSource? gate, CancellationToken ct)
+    {
+        if (gate is not null)
+        {
+            using (ct.Register(() => gate.TrySetCanceled(ct)))
+                await gate.Task;
+        }
+
+        if (VerifyError is not null)
+            throw VerifyError;
+    }
+
+    public async Task<IReadOnlyList<MissingFile>> GetMissingFilesAsync(CancellationToken ct = default)
+    {
+        MissingListReads++;
+        if (MissingListGate is { } gate)
+            await gate.Task;
+
+        if (MissingListError is not null)
+            throw MissingListError;
+
+        return MissingFiles;
+    }
+
+    public Task<RemoveResult> RemoveMissingFilesAsync(IReadOnlyCollection<int> fileIds, CancellationToken ct = default)
+    {
+        RemoveCalls.Add([.. fileIds]);
+        RemoveTokens.Add(ct);
+        var removal = RunRemoveAsync(RemoveGate);
+        LastRemove = removal;
+        return removal;
+    }
+
+    private async Task<RemoveResult> RunRemoveAsync(TaskCompletionSource? gate)
+    {
+        if (gate is not null)
+            await gate.Task;
+
+        if (RemoveError is not null)
+            throw RemoveError;
+
+        return RemoveAnswer;
+    }
 }

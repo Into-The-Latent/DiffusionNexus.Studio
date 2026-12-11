@@ -2,7 +2,7 @@ using DiffusionNexus.Studio.Core.Library;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Support;
 
-/// <summary>Made-up library values for the LoRA Viewer tests: cards, details, versions, files and pictures.</summary>
+/// <summary>Made-up library values for the LoRA Viewer tests: cards, details, versions, files, pictures and missing files.</summary>
 internal static class LoraFixtures
 {
     public static LoraCard Card(
@@ -66,4 +66,14 @@ internal static class LoraFixtures
         int? width = null,
         int? height = null) =>
         new(id, ratio, nsfw, video, prompt, negative, model, seed, width, height);
+
+    /// <summary>A row of the missing-files list; never checked unless the test says when.</summary>
+    public static MissingFile Missing(
+        int fileId,
+        string loraName,
+        bool nsfw = false,
+        bool unreachable = false,
+        DateTimeOffset? lastCheckedAt = null,
+        string folder = @"X:\Fixture\Loras") =>
+        new(fileId, loraName, $"{loraName.Replace(' ', '_')}.safetensors", folder, lastCheckedAt, nsfw, unreachable);
 }
