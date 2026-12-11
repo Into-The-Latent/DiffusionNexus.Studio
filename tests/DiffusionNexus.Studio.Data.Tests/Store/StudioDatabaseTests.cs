@@ -75,6 +75,20 @@ public class StudioDatabaseTests : IDisposable
 
     private string[] Backups() => Directory.GetFiles(_dir.Path, "*.bak");
 
+    private string[] FolderFiles() => [.. Directory.GetFiles(_dir.Path).Select(f => Path.GetFileName(f))];
+
+    /// <summary>
+    /// A created database whose <c>InitialCreate</c> is pending again while its tables partly exist, so running
+    /// it again fails on the first table it creates. Returns the migration's id.
+    /// </summary>
+    private async Task<string> PendingMigrationThatFailsAsync()
+    {
+        (await InitializedAsync()).Status.Should().Be(DatabaseStatus.Ready);
+        var migrationId = await FirstMigrationIdAsync();
+        await ExecuteAsync(DbFile, $"DELETE FROM __EFMigrationsHistory WHERE MigrationId = '{migrationId}'; DROP TABLE DismissedLegacyModels;");
+        return migrationId;
+    }
+
     [Fact]
     public async Task NewFile_IsCreated_WithoutBackup()
     {
@@ -102,11 +116,7 @@ public class StudioDatabaseTests : IDisposable
     [Fact]
     public async Task ExistingFile_WithPendingMigration_IsBackedUpFirst()
     {
-        (await InitializedAsync()).Status.Should().Be(DatabaseStatus.Ready);
-        var migrationId = await FirstMigrationIdAsync();
-
-        // A pending migration whose tables partly exist: running it again fails on the first table it creates.
-        await ExecuteAsync(DbFile, $"DELETE FROM __EFMigrationsHistory WHERE MigrationId = '{migrationId}'; DROP TABLE DismissedLegacyModels;");
+        var migrationId = await PendingMigrationThatFailsAsync();
 
         var database = await InitializedAsync();
 
@@ -119,10 +129,44 @@ public class StudioDatabaseTests : IDisposable
         File.Exists($"{DbFile}-wal").Should().BeFalse("the restored file must not pick up a write-ahead log of the failed state");
         (await File.ReadAllBytesAsync(DbFile)).Should().Equal(await File.ReadAllBytesAsync(backup), "the file is restored from the backup");
 
+        // Neither file keeps a -wal, -shm, -journal or .tmp behind.
+        FolderFiles().Should().BeEquivalentTo("studio.db", $"studio.db.before-{migrationId}.bak");
+
         (await ScalarAsync(DbFile, $"SELECT COUNT(*) FROM __EFMigrationsHistory WHERE MigrationId = '{migrationId}'"))
             .Should().Be("0", "nothing is stamped");
         (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'DismissedLegacyModels'"))
             .Should().Be("0", "the restored file is the backed-up state, not a half-migrated one");
+    }
+
+    [Fact]
+    public async Task ExistingBackup_IsNeverReplaced()
+    {
+        var migrationId = await PendingMigrationThatFailsAsync();
+        var oldBackup = $"{DbFile}.before-{migrationId}.bak";
+        byte[] oldContent = [1, 2, 3, 4];
+        await File.WriteAllBytesAsync(oldBackup, oldContent);
+
+        var database = await InitializedAsync();
+
+        database.Status.Should().Be(DatabaseStatus.Unavailable);
+        (await File.ReadAllBytesAsync(oldBackup)).Should().Equal(oldContent, "an older backup may be the only good copy");
+        var newBackup = $"{DbFile}.before-{migrationId}.2.bak";
+        (await File.ReadAllBytesAsync(DbFile)).Should().Equal(await File.ReadAllBytesAsync(newBackup), "the restore uses this run's backup");
+        FolderFiles().Should().BeEquivalentTo("studio.db", $"studio.db.before-{migrationId}.bak", $"studio.db.before-{migrationId}.2.bak");
+    }
+
+    [Fact]
+    public async Task ExistingBackups_NextOneTakesTheLowestFreeNumber()
+    {
+        var migrationId = await PendingMigrationThatFailsAsync();
+        await File.WriteAllBytesAsync($"{DbFile}.before-{migrationId}.bak", [1]);
+        await File.WriteAllBytesAsync($"{DbFile}.before-{migrationId}.2.bak", [2]);
+
+        await InitializedAsync();
+
+        (await File.ReadAllBytesAsync($"{DbFile}.before-{migrationId}.bak")).Should().Equal(1);
+        (await File.ReadAllBytesAsync($"{DbFile}.before-{migrationId}.2.bak")).Should().Equal(2);
+        (await File.ReadAllBytesAsync(DbFile)).Should().Equal(await File.ReadAllBytesAsync($"{DbFile}.before-{migrationId}.3.bak"));
     }
 
     [Fact]
@@ -151,7 +195,24 @@ public class StudioDatabaseTests : IDisposable
 
         await initialize.Should().NotThrowAsync();
         database.Status.Should().Be(DatabaseStatus.Unavailable);
-        database.Error.Should().NotBeNullOrWhiteSpace();
+        database.Error.Should().NotBeNullOrWhiteSpace().And.Contain("not a database");
+    }
+
+    [Fact]
+    public void ErrorMessage_KeepsTheWholeChain()
+    {
+        // The app has no log, so the inner messages are all that is left of a failure in the field.
+        var error = new InvalidOperationException("outer", new IOException("middle", new UnauthorizedAccessException("inner")));
+
+        StudioDatabase.Describe(error).Should().Be("outer: middle: inner");
+    }
+
+    [Fact]
+    public void ErrorMessage_SkipsAnInnerMessageTheOuterAlreadySays()
+    {
+        var error = new InvalidOperationException("Migrating failed: disk full", new IOException("disk full"));
+
+        StudioDatabase.Describe(error).Should().Be("Migrating failed: disk full");
     }
 
     [Fact]

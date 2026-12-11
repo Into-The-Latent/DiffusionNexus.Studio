@@ -34,8 +34,9 @@ public interface IStudioDatabase
 
 /// <summary>
 /// The startup flow: nothing pending only sets WAL; a pending migration on an existing file is backed up
-/// first (<c>studio.db.before-&lt;migration id&gt;.bak</c>) and the file is put back from that copy when the
-/// migration throws. Nothing is ever stamped and no column is added by hand.
+/// first (<c>studio.db.before-&lt;migration id&gt;.bak</c>, or <c>.2.bak</c>, <c>.3.bak</c>, … when that name is
+/// taken) and the file is put back from this run's copy when the migration throws. A backup never replaces
+/// another, and nothing is pruned. Nothing is ever stamped and no column is added by hand.
 /// </summary>
 internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory, StudioDataOptions options) : IStudioDatabase
 {
@@ -73,9 +74,25 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
         catch (Exception ex)
         {
             // The app still starts; the pages that need the library show this message instead.
-            Error = ex.Message;
+            Error = Describe(ex);
             Status = DatabaseStatus.Unavailable;
         }
+    }
+
+    /// <summary>
+    /// The message and every inner message that adds something, without stack traces. The app has no log, so
+    /// this text is all that is left of a failure in the field.
+    /// </summary>
+    internal static string Describe(Exception error)
+    {
+        var text = error.Message;
+        for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
+        {
+            if (!text.Contains(inner.Message, StringComparison.Ordinal))
+                text = $"{text.TrimEnd('.', ' ')}: {inner.Message}";
+        }
+
+        return text;
     }
 
     private async Task CreateOrMigrateAsync(CancellationToken ct)
@@ -93,9 +110,9 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
         if (pending.Count > 0)
         {
             // A brand-new file has nothing worth keeping, so it gets no backup.
-            var backup = existed ? $"{_file}.before-{pending[0]}.bak" : null;
+            var backup = existed ? NewBackupPath(pending[0]) : null;
             if (backup is not null)
-                await CopyDatabaseAsync(_file, backup, ct);
+                await CopyDatabaseAsync(_file, backup, overwrite: false, ct);
 
             try
             {
@@ -107,6 +124,7 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
             {
                 try
                 {
+                    // This run's backup, never an older one: that may hold an even older state.
                     await RestoreAsync(backup);
                 }
                 catch (Exception restoreError)
@@ -120,34 +138,76 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
             }
         }
 
-        await using var wal = await factory.CreateDbContextAsync(ct);
-        await wal.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        try
+        {
+            await using var wal = await factory.CreateDbContextAsync(ct);
+            await wal.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // WAL only lets reads run beside a write. Without it the migrated database still works, so it stays
+            // Ready; the next start tries again.
+        }
+    }
+
+    /// <summary>
+    /// <c>studio.db.before-&lt;id&gt;.bak</c>, or the lowest free <c>.before-&lt;id&gt;.&lt;n&gt;.bak</c> from 2 up when
+    /// it is taken. An existing backup may be the only good copy (an earlier restore can have failed), so it is
+    /// never replaced.
+    /// </summary>
+    private string NewBackupPath(string migrationId)
+    {
+        var first = $"{_file}.before-{migrationId}.bak";
+        if (!File.Exists(first))
+            return first;
+
+        for (var n = 2; ; n++)
+        {
+            var next = $"{_file}.before-{migrationId}.{n}.bak";
+            if (!File.Exists(next))
+                return next;
+        }
     }
 
     /// <summary>Puts the file back from the backup. Not cancellable: a half-done restore is worse than a late one.</summary>
     private async Task RestoreAsync(string backup)
     {
         // The pool still holds the failed migration's connection, which keeps the file open.
-        SqliteConnection.ClearAllPools();        await CopyDatabaseAsync(backup, _file, CancellationToken.None);
+        SqliteConnection.ClearAllPools();
+
+        await CopyDatabaseAsync(backup, _file, overwrite: true, CancellationToken.None);
     }
 
     /// <summary>
     /// A consistent copy through SQLite's backup API (it reads the source's write-ahead log too). It goes into a
-    /// fresh file that then replaces <paramref name="to"/>, so a failed copy leaves <paramref name="to"/> as it
-    /// was, and the replaced file's <c>-wal</c> / <c>-shm</c> are removed so they cannot be applied to the copy.
+    /// fresh file that is then moved to <paramref name="to"/>, so a failed copy leaves <paramref name="to"/> as it
+    /// was. The folder is left clean: no side files of the copy, of the replaced file, or of the source that this
+    /// copy created.
     /// </summary>
-    private static async Task CopyDatabaseAsync(string from, string to, CancellationToken ct)
+    private static async Task CopyDatabaseAsync(string from, string to, bool overwrite, CancellationToken ct)
     {
+        // A file of this name is only ever an unfinished copy of an earlier run that crashed: a finished copy is
+        // moved to its real name at once. Deleting it never destroys a backup.
         var fresh = $"{to}.tmp";
         DeleteWithSideFiles(fresh);
+
+        // A copy carries the source's WAL flag, and opening a WAL file, even read-only, creates -wal and -shm
+        // beside it. Those this connection creates are removed after it is closed; those already there belong
+        // to another connection and stay.
+        var createdHere = SideFiles(from).Where(f => !File.Exists(f)).ToList();
 
         // Pooling off: both files must be closed the moment the copy is done.
         await using (var source = await OpenAsync(from, SqliteOpenMode.ReadOnly, ct))
         await using (var target = await OpenAsync(fresh, SqliteOpenMode.ReadWriteCreate, ct))
             source.BackupDatabase(target);
 
+        foreach (var file in createdHere)
+            File.Delete(file);
+
+        // Side files without their database (or of the file being replaced) would be applied to the copy the
+        // next time it is opened.
         DeleteSideFiles(to);
-        File.Move(fresh, to, overwrite: true);
+        File.Move(fresh, to, overwrite);
     }
 
     private static async Task<SqliteConnection> OpenAsync(string file, SqliteOpenMode mode, CancellationToken ct)
@@ -164,6 +224,8 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
         return connection;
     }
 
+    private static string[] SideFiles(string file) => [$"{file}-wal", $"{file}-shm", $"{file}-journal"];
+
     private static void DeleteWithSideFiles(string file)
     {
         File.Delete(file);
@@ -172,8 +234,7 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
 
     private static void DeleteSideFiles(string file)
     {
-        File.Delete($"{file}-wal");
-        File.Delete($"{file}-shm");
-        File.Delete($"{file}-journal");
+        foreach (var side in SideFiles(file))
+            File.Delete(side);
     }
 }
