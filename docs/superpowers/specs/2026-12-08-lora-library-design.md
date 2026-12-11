@@ -598,3 +598,54 @@ page stays marked as mockup. The section contains:
 - The phase wording on the progress surface, within the states given.
 - How the minimal API reads its row (a small public Data service method is fine).
 - Test helper structure and file layout inside the new projects, following the existing test projects.
+
+## As built (2026-12-11)
+
+Where the build departed from the text above, and why. Each point was decided while building; the
+reviews that led to it are in the PR.
+
+**Corrections (the text above was wrong)**
+- **Dates** are stored as UTC ticks through Studio's own `UtcTicksConverter`, not through
+  `DateTimeOffsetToBinaryConverter`. EF's converter stores local clock ticks plus the offset, so two
+  dates saved with different offsets sort wrongly; the old database holds a mix of +00, +01 and +02.
+  Only the instant is kept, not the original offset.
+- **A card's user rating** is the rating of the card's own row (the shown version's model) when it has
+  one, else the first rated row among the others. That is what the old viewer did; "the first non-null
+  among the card's models" could show a LoRA the owner had rated NSFW.
+- **Settings saves:** one add-if-absent save (`SaveImportedIfAbsentAsync`) for all imported keys, not
+  one save method per list, so "only where absent" is one locked write.
+- `ILoraLibrary.GetDetailAsync` takes the card, not its key (the card carries its model ids).
+
+**Gaps the text did not cover**
+- **A drive that is not connected.** A file whose drive or share cannot be reached is "unknown": the
+  check leaves its flags alone, the cleanup never removes it, and the missing-files page shows
+  "Drive not connected" instead of Remove. Without this an unplugged drive would have had its LoRAs
+  removed and dismissed for good.
+- **Backups at startup** never replace an older backup of the same migration; a second one is
+  `….2.bak`. A failed restore followed by another start would otherwise have overwritten the only good
+  copy.
+- **Reading the old database** leaves its folder as it was: the empty `-wal` / `-shm` that a read-only
+  open of a WAL database creates are removed again, but never a `-wal` with data and never a
+  `-journal`.
+- **One snapshot per read.** Cards, their pictures and trigger words are read in one deferred read
+  transaction, so a check or a cleanup running at the same moment cannot produce a card without its
+  pictures (and so without its NSFW verdict).
+- **The picture endpoint:** `size=full` falls back to the stored thumbnail when a picture has nothing
+  else (not cached for good); a local preview is served only as a picture or video type; a file that is
+  gone or locked falls through to the next source.
+- **Import surface, three more states:** "Looking for your DiffusionNexus library…" while it checks;
+  an old database that cannot be read ("The DiffusionNexus library at <path> could not be read:
+  <message>" · "Choose its location in Settings."); and an import that completed without any LoRA
+  file being found on this PC ("Your DiffusionNexus library is imported." · "None of its LoRA files
+  were found on this PC." · "You can import again in Settings."), which is not clickable.
+- **While an import runs** and cards are already there, the progress line with Cancel sits above the
+  grid.
+- **Missing-files page:** a check the user cancels shows the list of the last finished check and says
+  so, with "Check again"; the confirmation for one entry is in the singular.
+- **Numbers** are always written like `3,190`, whatever the PC's locale.
+- **`shell.js` rule:** the "No preview" fallback is one inline `onerror` class swap on the picture, the
+  one allowed inline handler (CLAUDE.md).
+
+**Kept from the old app on purpose**
+- A LoRA with no pictures, no creator flag and no rating of the owner's stays visible in SFW mode, as
+  in the old app (its rule calls a LoRA unrated only when it has an unrated picture).
