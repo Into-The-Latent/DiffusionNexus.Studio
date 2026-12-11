@@ -189,52 +189,14 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
         // A file of this name is only ever an unfinished copy of an earlier run that crashed: a finished copy is
         // moved to its real name at once. Deleting it never destroys a backup.
         var fresh = $"{to}.tmp";
-        DeleteWithSideFiles(fresh);
+        SqliteFiles.DeleteWithSideFiles(fresh);
 
-        // A copy carries the source's WAL flag, and opening a WAL file, even read-only, creates -wal and -shm
-        // beside it. Those this connection creates are removed after it is closed; those already there belong
-        // to another connection and stay.
-        var createdHere = SideFiles(from).Where(f => !File.Exists(f)).ToList();
-
-        // Pooling off: both files must be closed the moment the copy is done.
-        await using (var source = await OpenAsync(from, SqliteOpenMode.ReadOnly, ct))
-        await using (var target = await OpenAsync(fresh, SqliteOpenMode.ReadWriteCreate, ct))
-            source.BackupDatabase(target);
-
-        foreach (var file in createdHere)
-            File.Delete(file);
+        // The source is opened read-only and keeps no -wal or -shm this copy created beside it.
+        await SqliteFiles.BackupAsync(from, fresh, ct);
 
         // Side files without their database (or of the file being replaced) would be applied to the copy the
         // next time it is opened.
-        DeleteSideFiles(to);
+        SqliteFiles.DeleteSideFiles(to);
         File.Move(fresh, to, overwrite);
-    }
-
-    private static async Task<SqliteConnection> OpenAsync(string file, SqliteOpenMode mode, CancellationToken ct)
-    {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = file,
-            Mode = mode,
-            Pooling = false,
-            DefaultTimeout = 30,
-        }.ToString());
-
-        await connection.OpenAsync(ct);
-        return connection;
-    }
-
-    private static string[] SideFiles(string file) => [$"{file}-wal", $"{file}-shm", $"{file}-journal"];
-
-    private static void DeleteWithSideFiles(string file)
-    {
-        File.Delete(file);
-        DeleteSideFiles(file);
-    }
-
-    private static void DeleteSideFiles(string file)
-    {
-        foreach (var side in SideFiles(file))
-            File.Delete(side);
     }
 }
