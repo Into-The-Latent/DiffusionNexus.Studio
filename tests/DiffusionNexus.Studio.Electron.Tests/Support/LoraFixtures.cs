@@ -5,6 +5,9 @@ namespace DiffusionNexus.Studio.Electron.Tests.Support;
 /// <summary>Made-up library values for the LoRA Viewer tests: cards, details, versions, files, pictures and missing files.</summary>
 internal static class LoraFixtures
 {
+    /// <summary>The picture version token every fixture picture carries (<see cref="LibraryImageUrls"/>).</summary>
+    public const string FixtureVersion = "fx";
+
     public static LoraCard Card(
         int id,
         string name,
@@ -23,6 +26,8 @@ internal static class LoraFixtures
             Name = name,
             BaseModels = baseModels ?? ["SDXL 1.0"],
             PictureId = pictureId,
+            // Data gives a picture a token exactly when it has a picture.
+            PictureVersion = pictureId is null ? null : FixtureVersion,
             PictureAspectRatio = ratio,
             TriggerWords = triggerWords ?? [],
             FileName = name.Replace(' ', '_'),
@@ -65,7 +70,7 @@ internal static class LoraFixtures
         long? seed = null,
         int? width = null,
         int? height = null) =>
-        new(id, ratio, nsfw, video, prompt, negative, model, seed, width, height);
+        new(id, ratio, nsfw, video, prompt, negative, model, seed, width, height, FixtureVersion);
 
     /// <summary>A row of the missing-files list; never checked unless the test says when.</summary>
     public static MissingFile Missing(

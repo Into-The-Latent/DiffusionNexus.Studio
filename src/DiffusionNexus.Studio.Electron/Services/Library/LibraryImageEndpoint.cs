@@ -1,6 +1,10 @@
+using System.Globalization;
+using System.Text;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data.Library;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace DiffusionNexus.Studio.Electron.Services.Library;
 
@@ -11,9 +15,11 @@ public abstract record PictureAnswer;
 /// <param name="Path">A full path named by the picture's database row, never by the request.</param>
 /// <param name="ContentType">From the file's extension.</param>
 /// <param name="CacheForever">
-/// True for a thumbnail in the cache folder: its GUID name never changes. A local preview can change on disk.
+/// True only for the thumbnail file asked for as a thumbnail under the row's current version token: its GUID name never
+/// changes, and the token in the URL makes sure the URL names this picture. A local preview can change on disk.
 /// </param>
-public sealed record FileAnswer(string Path, string ContentType, bool CacheForever) : PictureAnswer;
+/// <param name="Version">The row's version token, for the ETag of an answer that is not cached for good.</param>
+public sealed record FileAnswer(string Path, string ContentType, bool CacheForever, string Version) : PictureAnswer;
 
 /// <summary>Send the browser to this absolute http(s) URL (302).</summary>
 public sealed record RedirectAnswer(string Url) : PictureAnswer;
@@ -22,12 +28,13 @@ public sealed record RedirectAnswer(string Url) : PictureAnswer;
 public sealed record NotFoundAnswer : PictureAnswer;
 
 /// <summary>
-/// <c>GET /library/images/{imageId}?size=thumb|full</c>: the one endpoint that serves library pictures to the pages.
-/// It serves only pictures that exist in the database, by ID; nothing from the request is used as a path or a URL.
+/// <c>GET /library/images/{imageId}?size=thumb|full&amp;v={version}</c>: the one endpoint that serves library pictures to
+/// the pages. It serves only pictures that exist in the database, by ID; nothing from the request is used as a path or a
+/// URL. The pages build its URLs with <see cref="LibraryImageUrls"/>.
 /// </summary>
 public static class LibraryImageEndpoint
 {
-    public const string Route = "/library/images/{imageId:int}";
+    public const string Route = "/" + LibraryImageUrls.BasePath + "/{imageId:int}";
 
     private const string CacheForeverHeader = "public, max-age=31536000, immutable";
 
@@ -38,27 +45,44 @@ public static class LibraryImageEndpoint
     /// Civitai CDN thumbnail. <c>full</c>: the local preview, the web original (a poster for video), the thumbnail
     /// file. A file deleted by hand falls through to the next source, and so does a web URL that cannot be used.
     /// </summary>
-    public static PictureAnswer Decide(PictureSource? source, string? size, Func<string, bool> fileExists)
+    /// <param name="version">
+    /// The request's <c>v</c>. Only the thumbnail file asked for as a thumbnail with the row's current token is cached
+    /// for good: the id alone does not name a picture for good (a library started over counts from 1 again).
+    /// </param>
+    public static PictureAnswer Decide(PictureSource? source, string? size, string? version, Func<string, bool> fileExists)
     {
         ArgumentNullException.ThrowIfNull(fileExists);
 
         if (source is null)
             return new NotFoundAnswer();
 
-        var answer = string.Equals(size, "full", StringComparison.OrdinalIgnoreCase)
-            ? LocalPreview(source.LocalFilePath, fileExists)
+        var answer = string.Equals(size, LibraryImageUrls.FullSize, StringComparison.OrdinalIgnoreCase)
+            ? LocalPreview(source, fileExists)
               // A web URL that cannot be used (a video without a poster, a scheme other than http(s)) moves on
               // to the thumbnail rather than ending in 404 (approved in the task 8 review).
               ?? WebRedirect(source, full: true)
               // Beyond the design's "else 404" on purpose: a picture that only has its imported thumbnail must not
               // show "No preview" in the viewer. Never cached for good here: the browser caches ?size=full by URL,
               // and the real source may only be offline for a moment (a NAS, a removable drive).
-              ?? ExistingFile(source.ThumbnailFilePath, cacheForever: false, fileExists)
-            : ExistingFile(source.ThumbnailFilePath, cacheForever: true, fileExists)
-              ?? LocalPreview(source.LocalFilePath, fileExists)
+              ?? ExistingFile(source.ThumbnailFilePath, source.Version, cacheForever: false, fileExists)
+            : ExistingFile(source.ThumbnailFilePath, source.Version, cacheForever: string.Equals(version, source.Version, StringComparison.Ordinal), fileExists)
+              ?? LocalPreview(source, fileExists)
               ?? WebRedirect(source, full: false);
 
         return answer ?? new NotFoundAnswer();
+    }
+
+    /// <summary>
+    /// The ETag of a file answer that is not cached for good: the row's version token, the file's length and its last
+    /// write, so another picture behind the same id, or a file changed on disk, never answers 304.
+    /// </summary>
+    public static string ETagFor(string version, long length, DateTimeOffset lastWrite)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"\"{Convert.ToHexStringLower(Encoding.UTF8.GetBytes(version))}-{length:x}-{lastWrite.UtcTicks:x}\"");
     }
 
     /// <summary>The content type of a served file, from its extension; unknown ones are <c>application/octet-stream</c>.</summary>
@@ -80,7 +104,12 @@ public static class LibraryImageEndpoint
     {
         ArgumentNullException.ThrowIfNull(app);
 
-        app.MapGet(Route, async (int imageId, string? size, HttpContext http, CancellationToken ct) =>
+        app.MapGet(Route, async (
+            int imageId,
+            [FromQuery(Name = LibraryImageUrls.SizeQuery)] string? size,
+            [FromQuery(Name = LibraryImageUrls.VersionQuery)] string? version,
+            HttpContext http,
+            CancellationToken ct) =>
         {
             var library = http.RequestServices.GetRequiredService<ILoraLibrary>();
 
@@ -101,15 +130,23 @@ public static class LibraryImageEndpoint
                 source = null;
             }
 
-            var (answer, opened) = Resolve(source, size, File.Exists, TryOpen);
+            var (answer, opened) = Resolve(source, size, version, File.Exists, TryOpen);
             switch (answer)
             {
                 case FileAnswer file when opened is not null:
                     http.Response.Headers.CacheControl = file.CacheForever ? CacheForeverHeader : "no-cache";
                     http.Response.Headers.XContentTypeOptions = "nosniff";
 
+                    // An answer the browser asks about again carries an ETag of the row's token and the file, so a
+                    // revalidation of another picture behind the same id gets 200, never 304. The framework checks
+                    // If-None-Match before If-Modified-Since, so an old date cannot answer 304 either.
+                    var entityTag = file.CacheForever
+                        ? null
+                        : new EntityTagHeaderValue(ETagFor(file.Version, opened.Stream.Length, opened.LastModified));
+
                     // The framework disposes the stream.
-                    return TypedResults.File(opened.Stream, file.ContentType, lastModified: opened.LastModified, enableRangeProcessing: true);
+                    return TypedResults.File(
+                        opened.Stream, file.ContentType, lastModified: opened.LastModified, entityTag: entityTag, enableRangeProcessing: true);
 
                 case RedirectAnswer redirect:
                     return Results.Redirect(redirect.Url);
@@ -134,7 +171,7 @@ public static class LibraryImageEndpoint
     /// </summary>
     /// <returns>The answer, and the opened file when the answer is a <see cref="FileAnswer"/>.</returns>
     internal static (PictureAnswer Answer, OpenedFile? File) Resolve(
-        PictureSource? source, string? size, Func<string, bool> fileExists, Func<string, OpenedFile?> open)
+        PictureSource? source, string? size, string? version, Func<string, bool> fileExists, Func<string, OpenedFile?> open)
     {
         var unopenable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool Usable(string path) => !unopenable.Contains(path) && fileExists(path);
@@ -142,7 +179,7 @@ public static class LibraryImageEndpoint
         // Two file sources: at most two failed opens, then a third decision that cannot pick a file again.
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            var answer = Decide(source, size, Usable);
+            var answer = Decide(source, size, version, Usable);
             if (answer is not FileAnswer file)
                 return (answer, null);
 
@@ -173,16 +210,16 @@ public static class LibraryImageEndpoint
     }
 
     // A file named by the row, when it is a full path and still on disk.
-    private static PictureAnswer? ExistingFile(string? path, bool cacheForever, Func<string, bool> fileExists) =>
+    private static PictureAnswer? ExistingFile(string? path, string version, bool cacheForever, Func<string, bool> fileExists) =>
         path is not null && Path.IsPathFullyQualified(path) && fileExists(path)
-            ? new FileAnswer(path, ContentTypeFor(path), cacheForever)
+            ? new FileAnswer(path, ContentTypeFor(path), cacheForever, version)
             : null;
 
     // A file:// row could name any file on disk: only a picture or video type is served from it. (The import's own
     // thumbnails, in Studio's cache folder, may be .bin and go through ExistingFile directly.)
-    private static PictureAnswer? LocalPreview(string? path, Func<string, bool> fileExists) =>
-        path is not null && ContentTypeFor(path) != OctetStream
-            ? ExistingFile(path, cacheForever: false, fileExists)
+    private static PictureAnswer? LocalPreview(PictureSource source, Func<string, bool> fileExists) =>
+        source.LocalFilePath is { } path && ContentTypeFor(path) != OctetStream
+            ? ExistingFile(path, source.Version, cacheForever: false, fileExists)
             : null;
 
     // Civitai's 450 px thumbnail for a still, its poster for a video; a still on another host as it is. A video

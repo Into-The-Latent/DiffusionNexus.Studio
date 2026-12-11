@@ -26,6 +26,9 @@ public class LibraryImageEndpointTests
     private const string OtherHostStill = "https://example.com/pictures/12345.png";
     private const string OtherHostVideo = "https://example.com/videos/12345.mp4";
 
+    /// <summary>The row's version token in most tests; the request names the same one unless a test says otherwise.</summary>
+    private const string Token = "0f8e";
+
     private static Func<string, bool> Existing(params string[] paths)
     {
         var set = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
@@ -39,22 +42,22 @@ public class LibraryImageEndpointTests
     [Fact]
     public void Decide_Thumb_PrefersThumbnailFile_CachedForever()
     {
-        var source = new PictureSource(Thumbnail, LocalFile, WebStill, IsVideo: false);
+        var source = new PictureSource(Thumbnail, LocalFile, WebStill, IsVideo: false, Token);
 
-        var answer = LibraryImageEndpoint.Decide(source, "thumb", Existing(Thumbnail, LocalFile));
+        var answer = LibraryImageEndpoint.Decide(source, "thumb", Token, Existing(Thumbnail, LocalFile));
 
-        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: true));
+        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: true, Token));
     }
 
     [Fact]
     public void Decide_ThumbnailFileMissing_FallsThrough()
     {
         // A thumbnail deleted by hand: the next source answers, never an exception.
-        var toLocal = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, WebStill, false), "thumb", Existing(LocalFile));
-        var toWeb = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, WebStill, false), "thumb", NothingExists);
-        var toNothing = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, null, false), "thumb", NothingExists);
+        var toLocal = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, WebStill, false, Token), "thumb", Token, Existing(LocalFile));
+        var toWeb = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, WebStill, false, Token), "thumb", Token, NothingExists);
+        var toNothing = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, null, false, Token), "thumb", Token, NothingExists);
 
-        toLocal.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false));
+        toLocal.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false, Token));
         toWeb.Should().Be(new RedirectAnswer(WebStill450));
         toNothing.Should().BeOfType<NotFoundAnswer>();
     }
@@ -62,15 +65,15 @@ public class LibraryImageEndpointTests
     [Fact]
     public void Decide_Thumb_LocalPreviewFile()
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, LocalFile, null, false), null, Existing(LocalFile));
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, LocalFile, null, false, Token), null, Token, Existing(LocalFile));
 
-        answer.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false));
+        answer.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false, Token));
     }
 
     [Fact]
     public void Decide_Thumb_WebStill_RedirectsTo450()
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, null, WebStill, false), "thumb", NothingExists);
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, null, WebStill, false, Token), "thumb", Token, NothingExists);
 
         answer.Should().Be(new RedirectAnswer(WebStill450));
     }
@@ -78,7 +81,7 @@ public class LibraryImageEndpointTests
     [Fact]
     public void Decide_Thumb_WebVideo_RedirectsToPoster()
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, null, WebVideo, IsVideo: true), "thumb", NothingExists);
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, null, WebVideo, IsVideo: true, Token), "thumb", Token, NothingExists);
 
         answer.Should().Be(new RedirectAnswer(WebVideoPoster));
     }
@@ -86,7 +89,7 @@ public class LibraryImageEndpointTests
     [Fact]
     public void Decide_Thumb_WebStillOnOtherHost_RedirectsAsItIs()
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, null, OtherHostStill, false), "thumb", NothingExists);
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, null, OtherHostStill, false, Token), "thumb", Token, NothingExists);
 
         answer.Should().Be(new RedirectAnswer(OtherHostStill));
     }
@@ -95,7 +98,7 @@ public class LibraryImageEndpointTests
     public void Decide_Thumb_WebVideoOnOtherHost_NotFound()
     {
         // No poster can be derived, and a video is never sent to an <img> as it is.
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, null, OtherHostVideo, IsVideo: true), "thumb", NothingExists);
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(null, null, OtherHostVideo, IsVideo: true, Token), "thumb", Token, NothingExists);
 
         answer.Should().BeOfType<NotFoundAnswer>();
     }
@@ -107,9 +110,37 @@ public class LibraryImageEndpointTests
     [InlineData("large")]
     public void Decide_AnySizeButFull_IsThumb(string? size)
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, WebStill, false), size, Existing(Thumbnail, LocalFile));
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, WebStill, false, Token), size, Token, Existing(Thumbnail, LocalFile));
 
-        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: true));
+        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: true, Token));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("older")]
+    [InlineData("0F8E")]
+    public void Decide_Thumb_WithoutTheRowsVersion_NeverCachedForGood(string? version)
+    {
+        // The id alone does not name a picture for good: a library started over counts from 1 again. Ordinal match only.
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, WebStill, false, Token), "thumb", version, Existing(Thumbnail));
+
+        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: false, Token));
+    }
+
+    [Fact]
+    public void ETag_ChangesWithVersionLengthAndLastWrite()
+    {
+        var at = new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero);
+        var etag = LibraryImageEndpoint.ETagFor("a", 5, at);
+
+        etag.Should().StartWith("\"").And.EndWith("\"");
+        etag.Trim('"').Should().NotContain("\"");
+        LibraryImageEndpoint.ETagFor("a", 5, at).Should().Be(etag);
+        LibraryImageEndpoint.ETagFor("b", 5, at).Should().NotBe(etag);
+        LibraryImageEndpoint.ETagFor("a", 6, at).Should().NotBe(etag);
+        LibraryImageEndpoint.ETagFor("a", 5, at.AddTicks(1)).Should().NotBe(etag);
+        LibraryImageEndpoint.ETagFor("a\"b", 5, at).Trim('"').Should().NotContain("\"", "a token is never written into the header as it is");
     }
 
     // --- full ---
@@ -119,15 +150,15 @@ public class LibraryImageEndpointTests
     [InlineData("FULL")]
     public void Decide_Full_PrefersLocalFile(string size)
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, WebStill, false), size, Existing(Thumbnail, LocalFile));
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, WebStill, false, Token), size, Token, Existing(Thumbnail, LocalFile));
 
-        answer.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false));
+        answer.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false, Token));
     }
 
     [Fact]
     public void Decide_Full_WebStill_RedirectsToOriginal()
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, WebStill, false), "full", Existing(Thumbnail));
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, WebStill, false, Token), "full", Token, Existing(Thumbnail));
 
         answer.Should().Be(new RedirectAnswer(WebStill));
     }
@@ -135,7 +166,7 @@ public class LibraryImageEndpointTests
     [Fact]
     public void Decide_Full_WebVideo_RedirectsToPoster()
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, WebVideo, IsVideo: true), "full", Existing(Thumbnail));
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, WebVideo, IsVideo: true, Token), "full", Token, Existing(Thumbnail));
 
         answer.Should().Be(new RedirectAnswer(WebVideoPoster));
     }
@@ -145,17 +176,17 @@ public class LibraryImageEndpointTests
     {
         // A picture that only has its imported thumbnail must not show "No preview" in the viewer. Not cached for
         // good: the browser caches ?size=full by URL, and the real source may only be offline for a moment.
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, null, false), "full", Existing(Thumbnail));
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, LocalFile, null, false, Token), "full", Token, Existing(Thumbnail));
 
-        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: false));
+        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: false, Token));
     }
 
     [Fact]
     public void Decide_Full_VideoWithoutPoster_FallsBackToThumbnail()
     {
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, OtherHostVideo, IsVideo: true), "full", Existing(Thumbnail));
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(Thumbnail, null, OtherHostVideo, IsVideo: true, Token), "full", Token, Existing(Thumbnail));
 
-        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: false));
+        answer.Should().Be(new FileAnswer(Thumbnail, "image/webp", CacheForever: false, Token));
     }
 
     // --- local previews must be pictures or videos ---
@@ -167,11 +198,11 @@ public class LibraryImageEndpointTests
     public void Decide_LocalPreviewNotPictureOrVideo_FallsThrough(string local)
     {
         // A file:// row could name any file on disk: only a picture or video type is served from it.
-        var source = new PictureSource(null, local, WebStill, false);
+        var source = new PictureSource(null, local, WebStill, false, Token);
 
-        LibraryImageEndpoint.Decide(source, "thumb", Existing(local)).Should().Be(new RedirectAnswer(WebStill450));
-        LibraryImageEndpoint.Decide(source, "full", Existing(local)).Should().Be(new RedirectAnswer(WebStill));
-        LibraryImageEndpoint.Decide(source with { WebUrl = null }, "full", Existing(local)).Should().BeOfType<NotFoundAnswer>();
+        LibraryImageEndpoint.Decide(source, "thumb", Token, Existing(local)).Should().Be(new RedirectAnswer(WebStill450));
+        LibraryImageEndpoint.Decide(source, "full", Token, Existing(local)).Should().Be(new RedirectAnswer(WebStill));
+        LibraryImageEndpoint.Decide(source with { WebUrl = null }, "full", Token, Existing(local)).Should().BeOfType<NotFoundAnswer>();
     }
 
     [Fact]
@@ -180,9 +211,9 @@ public class LibraryImageEndpointTests
         // The import's own thumbnails may be .bin: they lie in Studio's cache folder and are served with nosniff.
         const string bin = @"X:\Fixture\thumbnails\0f8e.bin";
 
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(bin, null, null, false), "thumb", Existing(bin));
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(bin, null, null, false, Token), "thumb", Token, Existing(bin));
 
-        answer.Should().Be(new FileAnswer(bin, "application/octet-stream", CacheForever: true));
+        answer.Should().Be(new FileAnswer(bin, "application/octet-stream", CacheForever: true, Token));
     }
 
     // --- decide, open, decide again ---
@@ -190,20 +221,20 @@ public class LibraryImageEndpointTests
     [Fact]
     public void Resolve_UnopenableFile_FallsThroughToNextSource()
     {
-        var source = new PictureSource(Thumbnail, LocalFile, WebStill, false);
+        var source = new PictureSource(Thumbnail, LocalFile, WebStill, false, Token);
         var tried = new List<string>();
 
-        var toLocal = LibraryImageEndpoint.Resolve(source, "thumb", Existing(Thumbnail, LocalFile), path =>
+        var toLocal = LibraryImageEndpoint.Resolve(source, "thumb", Token, Existing(Thumbnail, LocalFile), path =>
         {
             tried.Add(path);
             return path == LocalFile ? new LibraryImageEndpoint.OpenedFile(Stream.Null, DateTimeOffset.UnixEpoch) : null;
         });
 
-        toLocal.Answer.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false));
+        toLocal.Answer.Should().Be(new FileAnswer(LocalFile, "image/png", CacheForever: false, Token));
         toLocal.File.Should().NotBeNull();
         tried.Should().Equal(Thumbnail, LocalFile);
 
-        var toWeb = LibraryImageEndpoint.Resolve(source, "thumb", Existing(Thumbnail, LocalFile), _ => null);
+        var toWeb = LibraryImageEndpoint.Resolve(source, "thumb", Token, Existing(Thumbnail, LocalFile), _ => null);
 
         toWeb.Answer.Should().Be(new RedirectAnswer(WebStill450));
         toWeb.File.Should().BeNull();
@@ -214,7 +245,7 @@ public class LibraryImageEndpointTests
     {
         var tried = new List<string>();
 
-        var result = LibraryImageEndpoint.Resolve(new PictureSource(Thumbnail, LocalFile, null, false), "full", _ => true, path =>
+        var result = LibraryImageEndpoint.Resolve(new PictureSource(Thumbnail, LocalFile, null, false, Token), "full", Token, _ => true, path =>
         {
             tried.Add(path);
             return null;
@@ -230,18 +261,18 @@ public class LibraryImageEndpointTests
     [Fact]
     public void Decide_UnknownImage_NotFound()
     {
-        LibraryImageEndpoint.Decide(null, "thumb", Existing(Thumbnail)).Should().BeOfType<NotFoundAnswer>();
-        LibraryImageEndpoint.Decide(null, "full", Existing(Thumbnail)).Should().BeOfType<NotFoundAnswer>();
+        LibraryImageEndpoint.Decide(null, "thumb", Token, Existing(Thumbnail)).Should().BeOfType<NotFoundAnswer>();
+        LibraryImageEndpoint.Decide(null, "full", Token, Existing(Thumbnail)).Should().BeOfType<NotFoundAnswer>();
     }
 
     [Fact]
     public void Decide_NothingUsable_NotFound()
     {
-        var source = new PictureSource(Thumbnail, LocalFile, null, false);
+        var source = new PictureSource(Thumbnail, LocalFile, null, false, Token);
 
-        LibraryImageEndpoint.Decide(source, "thumb", NothingExists).Should().BeOfType<NotFoundAnswer>();
-        LibraryImageEndpoint.Decide(source, "full", NothingExists).Should().BeOfType<NotFoundAnswer>();
-        LibraryImageEndpoint.Decide(new PictureSource(null, null, null, false), "thumb", NothingExists).Should().BeOfType<NotFoundAnswer>();
+        LibraryImageEndpoint.Decide(source, "thumb", Token, NothingExists).Should().BeOfType<NotFoundAnswer>();
+        LibraryImageEndpoint.Decide(source, "full", Token, NothingExists).Should().BeOfType<NotFoundAnswer>();
+        LibraryImageEndpoint.Decide(new PictureSource(null, null, null, false, Token), "thumb", Token, NothingExists).Should().BeOfType<NotFoundAnswer>();
     }
 
     [Theory]
@@ -252,15 +283,15 @@ public class LibraryImageEndpointTests
     [InlineData("//example.com/x.png")]
     public void Decide_NeverRedirectsToAnotherScheme(string url)
     {
-        LibraryImageEndpoint.Decide(new PictureSource(null, null, url, false), "thumb", NothingExists).Should().BeOfType<NotFoundAnswer>();
-        LibraryImageEndpoint.Decide(new PictureSource(null, null, url, false), "full", NothingExists).Should().BeOfType<NotFoundAnswer>();
+        LibraryImageEndpoint.Decide(new PictureSource(null, null, url, false, Token), "thumb", Token, NothingExists).Should().BeOfType<NotFoundAnswer>();
+        LibraryImageEndpoint.Decide(new PictureSource(null, null, url, false, Token), "full", Token, NothingExists).Should().BeOfType<NotFoundAnswer>();
     }
 
     [Fact]
     public void Decide_RelativeFilePath_IsNeverServed()
     {
         // A file answer always names a full path: a relative one would resolve against the working folder.
-        var answer = LibraryImageEndpoint.Decide(new PictureSource(@"thumbnails\a.webp", "a.png", null, false), "thumb", _ => true);
+        var answer = LibraryImageEndpoint.Decide(new PictureSource(@"thumbnails\a.webp", "a.png", null, false, Token), "thumb", Token, _ => true);
 
         answer.Should().BeOfType<NotFoundAnswer>();
     }
@@ -293,10 +324,10 @@ public class LibraryImageEndpointTests
             var thumbnail = Path.Combine(folder, "0f8e.webp");
             byte[] bytes = [1, 2, 3, 4, 5];
             await File.WriteAllBytesAsync(thumbnail, bytes);
-            var library = LibraryAnswering(7, new PictureSource(thumbnail, null, WebStill, false));
+            var library = LibraryAnswering(7, new PictureSource(thumbnail, null, WebStill, false, Token));
 
             await using var server = await LoopbackServer.StartAsync(library.Object);
-            using var response = await server.Client.GetAsync("/library/images/7?size=thumb");
+            using var response = await server.Client.GetAsync($"/library/images/7?size=thumb&v={Token}");
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             response.Content.Headers.ContentType!.MediaType.Should().Be("image/webp");
@@ -323,7 +354,7 @@ public class LibraryImageEndpointTests
         {
             var local = Path.Combine(folder, "lora.preview.png");
             await File.WriteAllBytesAsync(local, [9, 9]);
-            var library = LibraryAnswering(8, new PictureSource(null, local, null, false));
+            var library = LibraryAnswering(8, new PictureSource(null, local, null, false, Token));
 
             await using var server = await LoopbackServer.StartAsync(library.Object);
             using var response = await server.Client.GetAsync("/library/images/8?size=full");
@@ -342,7 +373,7 @@ public class LibraryImageEndpointTests
     [Fact]
     public async Task Endpoint_WebStill_Redirects302()
     {
-        var library = LibraryAnswering(9, new PictureSource(null, null, WebStill, false));
+        var library = LibraryAnswering(9, new PictureSource(null, null, WebStill, false, Token));
 
         await using var server = await LoopbackServer.StartAsync(library.Object);
         using var response = await server.Client.GetAsync("/library/images/9");
@@ -378,7 +409,7 @@ public class LibraryImageEndpointTests
             await File.WriteAllBytesAsync(thumbnail, [1, 2, 3]);
 
             // The local preview is offline for a moment: the thumbnail answers, but must not stick to ?size=full.
-            var library = LibraryAnswering(12, new PictureSource(thumbnail, Path.Combine(folder, "offline.png"), null, false));
+            var library = LibraryAnswering(12, new PictureSource(thumbnail, Path.Combine(folder, "offline.png"), null, false, Token));
 
             await using var server = await LoopbackServer.StartAsync(library.Object);
             using var response = await server.Client.GetAsync("/library/images/12?size=full");
@@ -402,8 +433,8 @@ public class LibraryImageEndpointTests
         var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-endpoint-{Guid.NewGuid():N}");
         var gone = Path.Combine(folder, "deleted-by-hand.webp");
         var library = new Mock<ILoraLibrary>(MockBehavior.Strict);
-        library.Setup(l => l.GetPictureSourceAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(gone, null, WebStill, false));
-        library.Setup(l => l.GetPictureSourceAsync(11, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(gone, null, null, false));
+        library.Setup(l => l.GetPictureSourceAsync(10, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(gone, null, WebStill, false, Token));
+        library.Setup(l => l.GetPictureSourceAsync(11, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(gone, null, null, false, Token));
 
         await using var server = await LoopbackServer.StartAsync(library.Object);
         using var redirect = await server.Client.GetAsync("/library/images/10");
@@ -424,8 +455,8 @@ public class LibraryImageEndpointTests
             var thumbnail = Path.Combine(folder, "0f8e.webp");
             await File.WriteAllBytesAsync(thumbnail, [1, 2, 3]);
             var library = new Mock<ILoraLibrary>(MockBehavior.Strict);
-            library.Setup(l => l.GetPictureSourceAsync(13, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(thumbnail, null, WebStill, false));
-            library.Setup(l => l.GetPictureSourceAsync(14, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(thumbnail, null, null, false));
+            library.Setup(l => l.GetPictureSourceAsync(13, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(thumbnail, null, WebStill, false, Token));
+            library.Setup(l => l.GetPictureSourceAsync(14, It.IsAny<CancellationToken>())).ReturnsAsync(new PictureSource(thumbnail, null, null, false, Token));
 
             await using var server = await LoopbackServer.StartAsync(library.Object);
 
@@ -462,6 +493,80 @@ public class LibraryImageEndpointTests
         using var picture = await server.Client.GetAsync("/library/images/15");
         picture.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await picture.Content.ReadAsByteArrayAsync()).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("/library/images/16?size=thumb")]
+    [InlineData("/library/images/16?size=thumb&v=older")]
+    public async Task Endpoint_ThumbWithoutTheRowsVersion_NoCacheWithETag(string url)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-endpoint-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var thumbnail = Path.Combine(folder, "0f8e.webp");
+            await File.WriteAllBytesAsync(thumbnail, [1, 2, 3]);
+            var library = LibraryAnswering(16, new PictureSource(thumbnail, null, null, false, Token));
+
+            await using var server = await LoopbackServer.StartAsync(library.Object);
+            using var response = await server.Client.GetAsync(url);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            response.Headers.CacheControl!.NoCache.Should().BeTrue();
+            response.Headers.CacheControl.MaxAge.Should().BeNull();
+            response.Headers.CacheControl.Extensions.Should().NotContain(e => e.Name == "immutable");
+            response.Headers.ETag!.Tag.Should().Be(
+                LibraryImageEndpoint.ETagFor(Token, 3, new DateTimeOffset(File.GetLastWriteTimeUtc(thumbnail))));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Endpoint_AnotherPictureBehindTheSameId_OldETagGets200()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-endpoint-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            // The same file and id; only the row's token changes, as after the library was started over.
+            var local = Path.Combine(folder, "preview.png");
+            await File.WriteAllBytesAsync(local, [9, 9, 9]);
+            var version = "first";
+            var library = new Mock<ILoraLibrary>(MockBehavior.Strict);
+            library.Setup(l => l.GetPictureSourceAsync(17, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new PictureSource(null, local, null, false, version));
+
+            await using var server = await LoopbackServer.StartAsync(library.Object);
+            using var first = await server.Client.GetAsync("/library/images/17?size=full&v=first");
+            var oldTag = first.Headers.ETag!;
+
+            // The control: the same row answers 304 to its own ETag.
+            using (var same = await GetAsync(server.Client, "/library/images/17?size=full&v=first", oldTag))
+                same.StatusCode.Should().Be(HttpStatusCode.NotModified);
+
+            version = "second";
+            using var changed = await GetAsync(server.Client, "/library/images/17?size=full&v=first", oldTag);
+
+            changed.StatusCode.Should().Be(HttpStatusCode.OK);
+            changed.Headers.ETag!.Tag.Should().NotBe(oldTag.Tag);
+            (await changed.Content.ReadAsByteArrayAsync()).Should().Equal(9, 9, 9);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static Task<HttpResponseMessage> GetAsync(HttpClient client, string url, System.Net.Http.Headers.EntityTagHeaderValue ifNoneMatch)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.IfNoneMatch.Add(ifNoneMatch);
+        // A date in the future: on its own it would answer 304; the ETag must win.
+        request.Headers.IfModifiedSince = DateTimeOffset.UtcNow.AddDays(1);
+        return client.SendAsync(request);
     }
 
     private static Mock<ILoraLibrary> LibraryAnswering(int imageId, PictureSource source)

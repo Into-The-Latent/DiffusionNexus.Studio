@@ -161,7 +161,8 @@ internal sealed class LoraLibrary(
             MissingLoraFiles.ThumbnailPath(options.ThumbnailFolder, row.ThumbnailFile),
             localFile,
             LoraNsfwRules.IsWebImage(row.Url) ? row.Url : null,
-            MediaKinds.IsVideoLike(row.MediaType, row.Url));
+            MediaKinds.IsVideoLike(row.MediaType, row.Url),
+            LoraCards.PictureVersion(row.ThumbnailFile, row.Url));
     }
 
     public Task VerifyFilesAsync(IProgress<(int Done, int Total)>? progress, CancellationToken ct = default) =>
@@ -229,7 +230,8 @@ internal sealed class LoraLibrary(
                     p.GenerationModel,
                     p.Seed,
                     p.Width > 0 ? p.Width : null,
-                    p.Height > 0 ? p.Height : null)),
+                    p.Height > 0 ? p.Height : null,
+                    LoraCards.PictureVersion(p.ThumbnailFile, p.Url))),
             ]);
     }
 }

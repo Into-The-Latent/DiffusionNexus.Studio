@@ -23,11 +23,15 @@ public sealed class LoraPicture : IViewerItem, IGenerationInfoItem, IEquatable<L
         IsNsfw = detail.IsNsfw;
         IsVideo = detail.IsVideo;
         Key = detail.Id.ToString(CultureInfo.InvariantCulture);
+        _version = detail.Version;
 
         // The endpoint serves a video's poster for both sizes: playing video is not part of this slice.
-        Picture = new ViewerPicture(PictureUrl(detail.Id, "full"), null);
+        Picture = new ViewerPicture(LibraryImageUrls.Full(detail.Id, detail.Version), null);
         Info = new GenerationInfo(detail.Prompt ?? "", detail.NegativePrompt, detail.Model, [], detail.Seed, detail.Width, detail.Height);
     }
+
+    // The picture's version token: its URLs name this picture for good (LibraryImageUrls).
+    private readonly string _version;
 
     public int Id { get; }
 
@@ -37,7 +41,7 @@ public sealed class LoraPicture : IViewerItem, IGenerationInfoItem, IEquatable<L
     public bool IsVideo { get; }
 
     /// <summary>The strip's thumbnail.</summary>
-    public string ThumbnailUrl => PictureUrl(Id, "thumb");
+    public string ThumbnailUrl => LibraryImageUrls.Thumb(Id, _version);
 
     public string Key { get; }
 
@@ -54,7 +58,4 @@ public sealed class LoraPicture : IViewerItem, IGenerationInfoItem, IEquatable<L
     public override bool Equals(object? obj) => Equals(obj as LoraPicture);
 
     public override int GetHashCode() => Id;
-
-    private static string PictureUrl(int id, string size) =>
-        string.Create(CultureInfo.InvariantCulture, $"library/images/{id}?size={size}");
 }

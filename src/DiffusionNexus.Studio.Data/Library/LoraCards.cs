@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Store;
@@ -82,7 +84,7 @@ internal static class LoraCards
         var rows = await context.ModelImages
             .Where(i => versionIds.Contains(i.ModelVersionId))
             .OrderBy(i => i.ModelVersionId).ThenBy(i => i.SortOrder).ThenBy(i => i.Id)
-            .Select(i => new PictureRow(i.Id, i.ModelVersionId, i.NsfwRating, i.Url, i.MediaType, i.Width, i.Height))
+            .Select(i => new PictureRow(i.Id, i.ModelVersionId, i.NsfwRating, i.Url, i.MediaType, i.Width, i.Height, i.ThumbnailFile))
             .ToListAsync(ct);
         return rows.ToLookup(p => p.VersionId);
     }
@@ -162,6 +164,23 @@ internal static class LoraCards
     /// <summary>Width / height; 1 when a dimension is missing.</summary>
     public static double AspectRatio(int width, int height) => width > 0 && height > 0 ? (double)width / height : 1.0;
 
+    /// <summary>
+    /// A picture's version token for its URL (<see cref="LibraryImageUrls"/>): the stored thumbnail's file name without
+    /// its extension (a new GUID for every thumbnail the import writes), else the first 16 hex characters of the SHA-256
+    /// of the picture's URL. Another picture behind the same row id after the library was started over gets another
+    /// token, so a URL the browser cached for good never shows it. Never empty.
+    /// </summary>
+    public static string PictureVersion(string? thumbnailFile, string url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+
+        var name = string.IsNullOrWhiteSpace(thumbnailFile) ? null : Path.GetFileNameWithoutExtension(thumbnailFile);
+        if (!string.IsNullOrEmpty(name))
+            return name;
+
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(url)))[..16];
+    }
+
     private static LoraCard BuildCard(string key, List<InstalledFile> files, ILookup<int, PictureRow> pictures, ILookup<int, string> triggerWords)
     {
         var rows = files.Select(f => f.Row).ToList();
@@ -186,6 +205,7 @@ internal static class LoraCards
             Name = shown.ModelName,
             BaseModels = BaseModels(versions.Select(v => v.BaseModelRaw)),
             PictureId = picture?.Id,
+            PictureVersion = picture is null ? null : PictureVersion(picture.ThumbnailFile, picture.Url),
             PictureAspectRatio = picture is null ? 1.0 : AspectRatio(picture.Width, picture.Height),
             TriggerWords = [.. triggerWords[shown.VersionId]],
             FileName = Path.GetFileNameWithoutExtension(file.LocalPath),
@@ -234,7 +254,7 @@ internal sealed record FileRow(
     bool ImagesChecked);
 
 /// <summary>A picture's scalars: what the NSFW rule and the card need, never the generation data.</summary>
-internal sealed record PictureRow(int Id, int VersionId, NsfwLevel Rating, string Url, string? MediaType, int Width, int Height);
+internal sealed record PictureRow(int Id, int VersionId, NsfwLevel Rating, string Url, string? MediaType, int Width, int Height, string? ThumbnailFile);
 
 /// <summary>An installed file and the LoRA folder that claims it, as configured; empty when no folders are configured.</summary>
 internal sealed record InstalledFile(FileRow Row, string Folder);

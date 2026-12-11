@@ -474,7 +474,7 @@ public class LoraDetailPanelTests : BunitContext
         _mode.Mode = ContentMode.Sfw;
         var cut = OpenNeon();
 
-        PictureSources(cut).Should().Equal("library/images/101?size=thumb", "library/images/103?size=thumb");
+        PictureSources(cut).Should().Equal("library/images/101?size=thumb&v=fx", "library/images/103?size=thumb&v=fx");
         cut.Find(".lv-strip p.hidden-note").TextContent.Should().Be("1 hidden by SFW mode");
         cut.Markup.Should().NotContain("library/images/102");
 
@@ -518,7 +518,7 @@ public class LoraDetailPanelTests : BunitContext
         var tiles = PictureTiles(cut);
         tiles[0].QuerySelector(".lv-video-mark").Should().BeNull();
         tiles[1].QuerySelector(".lv-video-mark")!.TextContent.Should().Be("video");
-        tiles[1].QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/202?size=thumb");
+        tiles[1].QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/202?size=thumb&v=fx");
         cut.FindAll(".lv-detail video").Should().BeEmpty();
     }
 
@@ -534,7 +534,7 @@ public class LoraDetailPanelTests : BunitContext
         session.Items.Select(i => i.Key).Should().Equal("101", "103");
         var current = session.Current.Should().BeOfType<LoraPicture>().Subject;
         current.Key.Should().Be("103");
-        current.Picture.Should().Be(new ViewerPicture("library/images/103?size=full", null));
+        current.Picture.Should().Be(new ViewerPicture("library/images/103?size=full&v=fx", null));
         current.Should().NotBeAssignableTo<IRateableItem>();
         current.Should().NotBeAssignableTo<IFavoriteItem>();
         current.Should().NotBeAssignableTo<ICaptionedItem>();
@@ -576,7 +576,7 @@ public class LoraDetailPanelTests : BunitContext
 
         cut.WaitForAssertion(() => first.IsClosed.Should().BeTrue());
         Docked.Session.Should().BeNull();
-        PictureSources(cut).Should().Equal("library/images/111?size=thumb");
+        PictureSources(cut).Should().Equal("library/images/111?size=thumb&v=fx");
 
         PictureTiles(cut)[0].DoubleClick();
         var second = Docked.Session!;

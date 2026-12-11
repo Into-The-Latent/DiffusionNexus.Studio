@@ -19,7 +19,7 @@
             @* A picture that fails to load shows "No preview" too. This is the one allowed inline handler next to
                shell.js (owner's decision on review of task 9, written into the docs later): a class swap only, nothing
                else. The app sets no Content-Security-Policy that would block it. *@
-            <img loading="lazy" alt="" src="@PictureUrl(id)" onerror="this.parentElement.classList.add('no-pic')" />
+            <img loading="lazy" alt="" src="@LibraryImageUrls.Thumb(id, Card.PictureVersion)" onerror="this.parentElement.classList.add('no-pic')" />
         }
         <span class="lv-nopic">No preview</span>
     </div>
@@ -85,8 +85,6 @@
             ? string.Create(CultureInfo.InvariantCulture, $"https://civitai.com/models/{page}?modelVersionId={version}")
             : string.Create(CultureInfo.InvariantCulture, $"https://civitai.com/models/{page}");
     }
-
-    private static string PictureUrl(int id) => string.Create(CultureInfo.InvariantCulture, $"library/images/{id}?size=thumb");
 
     private Task CopyTriggerWordsAsync() =>
         Card.TriggerWords.Count == 0 ? Task.CompletedTask : Clipboard.SetTextAsync(string.Join(", ", Card.TriggerWords));

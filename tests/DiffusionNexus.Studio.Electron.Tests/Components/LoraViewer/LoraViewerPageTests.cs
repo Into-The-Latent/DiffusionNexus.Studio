@@ -831,7 +831,7 @@ public class LoraViewerPageTests : BunitContext
 
         var with = TileOf(cut, "With picture");
         var img = with.QuerySelector("img")!;
-        img.GetAttribute("src").Should().Be("library/images/42?size=thumb");
+        img.GetAttribute("src").Should().Be("library/images/42?size=thumb&v=fx");
         img.GetAttribute("loading").Should().Be("lazy");
         // A picture that fails to load shows "No preview" too: a class swap in the markup, no script file.
         img.GetAttribute("onerror").Should().Contain("no-pic");

@@ -102,6 +102,12 @@ public sealed class LoraCard : IEquatable<LoraCard>
     /// <summary>The shown version's primary picture; null when it has none.</summary>
     public int? PictureId { get; init; }
 
+    /// <summary>
+    /// The picture's version token for its URL (<see cref="LibraryImageUrls"/>): another picture behind the same
+    /// <see cref="PictureId"/> has another token. Null exactly when <see cref="PictureId"/> is null.
+    /// </summary>
+    public string? PictureVersion { get; init; }
+
     /// <summary>Width / height of the picture; 1 when there is none or a dimension is missing.</summary>
     public double PictureAspectRatio { get; init; } = 1.0;
 
@@ -190,6 +196,7 @@ public sealed record LoraFileDetail(string Name, long? SizeBytes, string? Path, 
 /// <param name="AspectRatio">Width / height; 1 when a dimension is missing.</param>
 /// <param name="IsNsfw">Whether SFW mode hides it, judged in its version's context.</param>
 /// <param name="IsVideo">Whether it is a video.</param>
+/// <param name="Version">The picture's version token for its URL (<see cref="LibraryImageUrls"/>).</param>
 public sealed record LoraPictureDetail(
     int Id,
     double AspectRatio,
@@ -200,7 +207,8 @@ public sealed record LoraPictureDetail(
     string? Model,
     long? Seed,
     int? Width,
-    int? Height);
+    int? Height,
+    string Version);
 
 /// <summary>A LoRA file the last check found gone from disk: one row of the missing-files list.</summary>
 /// <param name="FileId">The file row's ID, for the removal.</param>
@@ -227,7 +235,11 @@ public sealed record MissingFile(
 /// <param name="LocalFilePath">The local preview of a <c>file://</c> picture; null otherwise.</param>
 /// <param name="WebUrl">The picture's web URL; null when it is not a web picture.</param>
 /// <param name="IsVideo">Whether it is a video.</param>
-public sealed record PictureSource(string? ThumbnailFilePath, string? LocalFilePath, string? WebUrl, bool IsVideo);
+/// <param name="Version">
+/// The row's version token now (<see cref="LibraryImageUrls"/>): an answer is cached for good only when the request
+/// names this one.
+/// </param>
+public sealed record PictureSource(string? ThumbnailFilePath, string? LocalFilePath, string? WebUrl, bool IsVideo, string Version);
 
 /// <summary>What a removal of missing files did.</summary>
 /// <param name="Removed">File rows removed from the library.</param>

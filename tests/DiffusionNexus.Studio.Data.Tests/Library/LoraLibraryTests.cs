@@ -644,9 +644,9 @@ public class LoraLibraryTests : IAsyncLifetime
         v3.TriggerWords.Should().Equal("fix", "ture");
         v3.DescriptionText.Should().Be("Hello\nWorld");
         v3.Pictures.Should().Equal(
-            new LoraPictureDetail(webPicture.Id, 2.0, false, false, "a fixture", "no fixture", "fixture-model", 123456789012L, 800, 400),
+            new LoraPictureDetail(webPicture.Id, 2.0, false, false, "a fixture", "no fixture", "fixture-model", 123456789012L, 800, 400, UrlToken(webPicture.Url)),
             // An unrated local preview beside Civitai pictures is not known to be safe.
-            new LoraPictureDetail(localBesideWeb.Id, 512.0 / 768, true, false, null, null, null, null, 512, 768));
+            new LoraPictureDetail(localBesideWeb.Id, 512.0 / 768, true, false, null, null, null, null, 512, 768, UrlToken(localBesideWeb.Url)));
 
         var v1 = detail.Versions[1];
         v1.DescriptionText.Should().Be("Second");
@@ -692,16 +692,52 @@ public class LoraLibraryTests : IAsyncLifetime
         var library = Library();
 
         (await library.GetPictureSourceAsync(web.Id)).Should().Be(
-            new PictureSource(Path.Combine(ThumbnailFolder, "3f2a.webp"), null, "https://image.civitai.com/fixture/web.jpeg", false));
-        (await library.GetPictureSourceAsync(local.Id)).Should().Be(new PictureSource(null, @"X:\Fixture\Previews\local.png", null, false));
-        (await library.GetPictureSourceAsync(user.Id)).Should().Be(new PictureSource(null, null, null, false));
+            new PictureSource(Path.Combine(ThumbnailFolder, "3f2a.webp"), null, "https://image.civitai.com/fixture/web.jpeg", false, "3f2a"));
+        (await library.GetPictureSourceAsync(local.Id)).Should().Be(new PictureSource(null, @"X:\Fixture\Previews\local.png", null, false, UrlToken(local.Url)));
+        (await library.GetPictureSourceAsync(user.Id)).Should().Be(new PictureSource(null, null, null, false, UrlToken(user.Url)));
         (await library.GetPictureSourceAsync(video.Id)).Should().Be(
-            new PictureSource(null, null, "https://image.civitai.com/fixture/clip.mp4", true));
+            new PictureSource(null, null, "https://image.civitai.com/fixture/clip.mp4", true, UrlToken(video.Url)));
         (await library.GetPictureSourceAsync(escaping.Id))!.ThumbnailFilePath.Should().BeNull();
         (await library.GetPictureSourceAsync(nested.Id))!.ThumbnailFilePath.Should().BeNull();
-        (await library.GetPictureSourceAsync(badLocal.Id)).Should().Be(new PictureSource(null, null, null, false));
+        (await library.GetPictureSourceAsync(badLocal.Id)).Should().Be(new PictureSource(null, null, null, false, UrlToken(badLocal.Url)));
         (await library.GetPictureSourceAsync(987654)).Should().BeNull();
     }
+
+    [Fact]
+    public async Task PictureVersion_ThumbnailNameElseUrlHash_StableAndDistinct()
+    {
+        // The token keeps a URL cached for good from naming another picture once the library was started over.
+        var withThumbnail = Picture(url: "https://image.civitai.com/fixture/a.jpeg", thumbnail: "0f8e2a6b9c.webp");
+        var urlA = Picture(url: "https://image.civitai.com/fixture/b.jpeg");
+        var urlB = Picture(url: "https://image.civitai.com/fixture/c.jpeg");
+        await SeedAsync(
+            Lora("Thumbnail", 1, Version("v1", [LoraFile(In(Loras, "t.safetensors"))], pictures: [withThumbnail])),
+            Lora("Url", 2, Version("v1", [LoraFile(In(Loras, "u.safetensors"))], pictures: [urlA, urlB])),
+            Lora("None", 3, Version("v1", [LoraFile(In(Loras, "n.safetensors"))])));
+        var library = Library();
+
+        var first = (await library.GetPictureSourceAsync(withThumbnail.Id))!.Version;
+        var a = (await library.GetPictureSourceAsync(urlA.Id))!.Version;
+        var b = (await library.GetPictureSourceAsync(urlB.Id))!.Version;
+
+        first.Should().Be("0f8e2a6b9c", "a row with a thumbnail file: its name without the extension");
+        a.Should().Be(UrlToken(urlA.Url)).And.HaveLength(16);
+        b.Should().NotBe(a, "two different URLs");
+        (await library.GetPictureSourceAsync(withThumbnail.Id))!.Version.Should().Be(first, "stable across reads");
+        (await library.GetPictureSourceAsync(urlA.Id))!.Version.Should().Be(a, "stable across reads");
+
+        // The card and the detail carry the same token as the endpoint's source.
+        var cards = (await library.GetCardsAsync()).ToDictionary(c => c.Name);
+        (cards["Thumbnail"].PictureId, cards["Thumbnail"].PictureVersion).Should().Be(((int?)withThumbnail.Id, first));
+        (cards["Url"].PictureId, cards["Url"].PictureVersion).Should().Be(((int?)urlA.Id, a));
+        (cards["None"].PictureId, cards["None"].PictureVersion).Should().Be(((int?)null, (string?)null));
+        var detail = await library.GetDetailAsync(cards["Url"]);
+        detail!.Versions.Single().Pictures.Select(p => p.Version).Should().Equal(a, b);
+    }
+
+    /// <summary>The token of a picture without a thumbnail file: the first 16 hex characters of its URL's SHA-256.</summary>
+    private static string UrlToken(string url) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url)))[..16];
 
     // ---- Missing files ----
 
