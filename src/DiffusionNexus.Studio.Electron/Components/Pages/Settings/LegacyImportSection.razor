@@ -1,11 +1,11 @@
 @implements IDisposable
-@using System.Globalization
 @using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Data.Legacy
 @using DiffusionNexus.Studio.Data.Store
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Library
 @inject ILegacyImportService Import
 @inject IStudioDatabase Database
 @inject IStudioSettingsStore SettingsStore
@@ -103,6 +103,10 @@
         {
             <ImportProgressLine Progress="Import.Current" OnCancel="Import.Cancel" />
         }
+        @if (_runError is not null)
+        {
+            <p class="li-error li-import-error">@_runError</p>
+        }
         <div class="li-actions">
             <button type="button" class="li-import-again" disabled="@(!CanImport)" @onclick="StartImport">Import again</button>
         </div>
@@ -151,20 +155,37 @@
     private ImportedSettings _imported = ImportedSettings.None;
     private string? _settingsError;
 
-    // The import's phase at the last event (or at this section's own start), to see a run end.
-    private ImportPhase _seenPhase;
+    // Counts the saved paths: a path or a probe read that started before the latest save answers for an older path and
+    // is dropped, so an older answer never overwrites a newer state.
+    private int _generation;
 
-    private bool Running => IsRunning(Import.Current.Phase);
+    // "The import stopped: …" of a run that just failed, until the next action: a failure that wrote no log row would
+    // otherwise only make the progress line vanish.
+    private string? _runError;
 
+    // Sees each run's end once, however little of the run reached the section. Made with the section, in OnInitialized.
+    private ImportRunWatcher _runs = null!;
+
+    private bool Running => _runs.IsRunning;
+
+    /// <summary>
+    /// Only for an answer that is current: no import running, no save, no read running or waiting, Studio's library open,
+    /// and a Found probe for exactly the path on screen (the service imports from the path it resolves at Start()).
+    /// </summary>
     private bool CanImport =>
-        !Running && !_saving && Database.Status == DatabaseStatus.Ready && _probe?.Outcome == LegacyProbeOutcome.Found;
-
-    private static bool IsRunning(ImportPhase phase) =>
-        phase is ImportPhase.CopyingDatabase or ImportPhase.ImportingLoras or ImportPhase.ImportingSettings;
+        !Running
+        && !_saving
+        && !_refreshing
+        && _pending == Parts.None
+        && Database.Status == DatabaseStatus.Ready
+        && _pathError is null
+        && _path is not null
+        && _probe is { Outcome: LegacyProbeOutcome.Found } probe
+        && string.Equals(probe.Path, _path, StringComparison.OrdinalIgnoreCase);
 
     protected override void OnInitialized()
     {
-        _seenPhase = Import.Current.Phase;
+        _runs = new ImportRunWatcher(Import);
         Import.Changed += OnImportChanged;
     }
 
@@ -204,7 +225,13 @@
                 _pending = Parts.None;
 
                 if (now.HasFlag(Parts.Path))
+                {
                     await ReadPathAsync();
+
+                    // A new path shows at once, while its probe still runs ("Import again" stays off until it answers).
+                    if (_loaded && !_disposed)
+                        StateHasChanged();
+                }
                 if (now.HasFlag(Parts.Probe) && !_disposed)
                     await ReadProbeAsync();
                 if (now.HasFlag(Parts.LastRun) && !_disposed)
@@ -214,21 +241,32 @@
                     return;
 
                 _loaded = true;
-                StateHasChanged();
+
+                // A pass with more to read shows what it has; the last one renders below, once the loop is no longer
+                // running, so "Import again" can be enabled by it.
+                if (_pending != Parts.None)
+                    StateHasChanged();
             }
         }
         finally
         {
             _refreshing = false;
         }
+
+        if (!_disposed)
+            StateHasChanged();
     }
 
     /// <summary>The settings file (the chosen path and the imported keys), then the path the import would read.</summary>
     private async Task ReadPathAsync()
     {
+        var generation = _generation;
         try
         {
             var settings = (await SettingsStore.LoadAsync(_lifetime.Token)).Settings;
+            if (generation != _generation)
+                return;
+
             _chosen = !string.IsNullOrWhiteSpace(settings.LegacyDatabasePath);
             _imported = settings.Imported;
             _settingsError = null;
@@ -239,12 +277,19 @@
         }
         catch (Exception ex)
         {
+            if (generation != _generation)
+                return;
+
             _settingsError = ex.Message;
         }
 
         try
         {
-            _path = await Import.ResolveSourcePathAsync(_lifetime.Token);
+            var path = await Import.ResolveSourcePathAsync(_lifetime.Token);
+            if (generation != _generation)
+                return;
+
+            _path = path;
             _pathError = null;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -252,7 +297,8 @@
         }
         catch (Exception ex)
         {
-            _pathError = ex.Message;
+            if (generation == _generation)
+                _pathError = ex.Message;
         }
     }
 
@@ -262,15 +308,22 @@
         if (Running)
             return;
 
+        var generation = _generation;
         try
         {
-            _probe = await Import.ProbeAsync(_lifetime.Token);
+            var probe = await Import.ProbeAsync(_lifetime.Token);
+            if (generation == _generation)
+                _probe = probe;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
+            // A failure of a probe for an older path is dropped like its answer would be.
+            if (generation != _generation)
+                return;
+
             // The probe reports its own failures; this is one it could not (the settings file, say).
             _probe = new LegacyProbe(LegacyProbeOutcome.Unreadable, _pathError is null ? _path ?? "" : "", 0, 0, ex.Message);
         }
@@ -306,6 +359,7 @@
             return;
 
         _saving = true;
+        _runError = null;
         try
         {
             string? picked;
@@ -336,6 +390,7 @@
             return;
 
         _saving = true;
+        _runError = null;
         try
         {
             await SaveAsync(null);
@@ -365,34 +420,48 @@
             return;
         }
 
-        // The old answer was for the old path: none until the new one is in.
+        // A new path: every read still on its way is for the old one. The old answer goes too: none until the new one
+        // is in.
+        _generation++;
         _probe = null;
         await RefreshAsync(Parts.Path | Parts.Probe);
     }
 
-    private Task CheckAgainAsync() => Running || _saving ? Task.CompletedTask : RefreshAsync(Parts.Probe);
+    // The path too: a settings file changed from outside must not leave a stale path beside the new path's answer.
+    private Task CheckAgainAsync()
+    {
+        if (Running || _saving)
+            return Task.CompletedTask;
 
+        _runError = null;
+        return RefreshAsync(Parts.Path | Parts.Probe);
+    }
+
+    // A run that ends before Start() returns is still seen ending: its end is a new end state (ImportRunWatcher).
     private void StartImport()
     {
         if (!CanImport)
             return;
 
+        _runError = null;
         Import.Start();
-
-        // Seen running now: a run that ends before its first event reaches the section still counts as ended.
-        _seenPhase = Import.Current.Phase;
     }
 
     // The import raises its events on its own thread: marshalled. A progress step only re-renders the progress line;
-    // the end of a run reads the log, the settings and the probe again, once.
+    // the end of a run, however little of it was seen here, reads the log, the settings and the probe again, once.
     private void OnImportChanged() => Post(async () =>
     {
-        var phase = Import.Current.Phase;
-        var ended = IsRunning(_seenPhase) && !IsRunning(phase);
-        _seenPhase = phase;
+        var end = _runs.TakeEnded();
+        if (end is not null)
+        {
+            _runError = end.Phase == ImportPhase.Failed && !string.IsNullOrEmpty(end.Message)
+                ? $"The import stopped: {end.Message}"
+                : null;
+        }
+
         StateHasChanged();
 
-        if (ended)
+        if (end is not null)
             await RefreshAsync(Parts.All);
     });
 
@@ -449,8 +518,7 @@
     /// <summary>When the run ended (or started, without an end), local time, and its outcome.</summary>
     private static string RunHead(ImportRunSummary run)
     {
-        var at = (run.FinishedAt ?? run.StartedAt).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-        return $"{at} · {run.Outcome}";
+        return $"{LibraryText.Moment(run.FinishedAt ?? run.StartedAt)} · {run.Outcome}";
     }
 
     private static string RunCounts(ImportRunSummary run) => string.Join(" · ",

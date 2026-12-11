@@ -40,4 +40,43 @@ public class LibraryTextTests
             CultureInfo.CurrentUICulture = uiCulture;
         }
     }
+
+    // A fixed zone two hours east of UTC, so the result does not depend on the machine's own zone (review round 1 of
+    // task 12: a test that re-derives the value with ToLocalTime() proves nothing on a UTC machine).
+    private static readonly TimeZoneInfo PlusTwo =
+        TimeZoneInfo.CreateCustomTimeZone("Test+02", TimeSpan.FromHours(2), "Test+02", "Test+02");
+
+    [Theory]
+    [InlineData("2026-12-01T10:05:00+00:00", "2026-12-01 12:05")]
+    [InlineData("2026-12-01T23:30:00+00:00", "2026-12-02 01:30")]
+    [InlineData("2026-12-01T10:05:00-05:00", "2026-12-01 17:05")]
+    public void Moment_IsInTheGivenZone_YearFirst(string at, string expected)
+    {
+        LibraryText.Moment(DateTimeOffset.Parse(at, CultureInfo.InvariantCulture), PlusTwo).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Moment_IsInvariant_UnderAGermanLocale()
+    {
+        var culture = CultureInfo.CurrentCulture;
+        var uiCulture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new CultureInfo("de-DE");
+        try
+        {
+            LibraryText.Moment(new DateTimeOffset(2026, 3, 4, 5, 6, 0, TimeSpan.Zero), PlusTwo).Should().Be("2026-03-04 07:06");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = uiCulture;
+        }
+    }
+
+    [Fact]
+    public void Moment_WithoutAZone_UsesTheLocalOne()
+    {
+        var at = new DateTimeOffset(2026, 12, 1, 10, 5, 0, TimeSpan.Zero);
+
+        LibraryText.Moment(at).Should().Be(LibraryText.Moment(at, TimeZoneInfo.Local));
+    }
 }

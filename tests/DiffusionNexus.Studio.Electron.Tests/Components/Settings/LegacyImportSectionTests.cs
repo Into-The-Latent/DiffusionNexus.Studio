@@ -6,6 +6,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Components.Mockups;
+using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
 using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -61,7 +62,8 @@ public class LegacyImportSectionTests : BunitContext
 
     private static bool IsDisabled(AngleSharp.Dom.IElement button) => button.HasAttribute("disabled");
 
-    private static string When(DateTimeOffset at) => at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    // The format itself is pinned in LibraryTextTests with a fixed zone; here only that the section uses it.
+    private static string When(DateTimeOffset at) => LibraryText.Moment(at);
 
     private static ImportRunSummary Run(
         string outcome,
@@ -338,6 +340,12 @@ public class LegacyImportSectionTests : BunitContext
         // Nowhere: not as text, not in an attribute, not in a comment.
         cut.Markup.Should().NotContain(civitai).And.NotContain(huggingface);
         cut.Markup.Should().NotContain("made-up-secret");
+
+        // Nor after a run that failed with a message: the section then shows the service's error description.
+        Button(cut, "button.li-import-again").Click();
+        _import.Publish(new ImportProgress(ImportPhase.Failed, 0, 3190, "the settings file cannot be used"));
+        cut.WaitForAssertion(() => Text(cut, ".li-import-error").Should().Be("The import stopped: the settings file cannot be used"));
+        cut.Markup.Should().NotContain("made-up-secret");
     }
 
     [Fact]
@@ -527,6 +535,191 @@ public class LegacyImportSectionTests : BunitContext
         _import.LastRunCalls.Should().Be(lastRuns + 1);
     }
 
+    // Review round 1 of task 12: a short run can end before Start() returns, so the section never sees it running.
+    [Fact]
+    public void ARunThatEndsBeforeItsStartReturns_StillReloadsOnce()
+    {
+        var cut = RenderSection();
+        var lastRuns = _import.LastRunCalls;
+        _import.OnStart = () => _import.Current = new ImportProgress(ImportPhase.Completed, 3190, 3190, null);
+
+        Button(cut, "button.li-import-again").Click();
+        _import.LastRun = Run("Completed");
+        _import.RaiseChanged();
+
+        cut.WaitForAssertion(() => Text(cut, ".li-run-head").Should().EndWith(" · Completed"));
+        _import.LastRunCalls.Should().Be(lastRuns + 1);
+
+        // The same end again reads nothing more.
+        _import.RaiseChanged();
+        cut.WaitForAssertion(() => cut.FindAll("button.li-import-again").Should().ContainSingle());
+        _import.LastRunCalls.Should().Be(lastRuns + 1);
+    }
+
+    // A run started elsewhere whose events all reach the section after it ended: never seen running, still one reload.
+    [Fact]
+    public void ARunStartedElsewhere_SeenOnlyAfterItsEnd_ReloadsOnce()
+    {
+        var cut = RenderSection();
+        var lastRuns = _import.LastRunCalls;
+        var probes = _import.ProbeCalls;
+
+        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 10, 3190, null);
+        _import.Current = new ImportProgress(ImportPhase.Completed, 3190, 3190, null);
+        _import.LastRun = Run("Completed");
+        _import.RaiseChanged();
+        _import.RaiseChanged();
+
+        cut.WaitForAssertion(() => Text(cut, ".li-run-head").Should().EndWith(" · Completed"));
+        _import.LastRunCalls.Should().Be(lastRuns + 1);
+        _import.ProbeCalls.Should().Be(probes + 1);
+        _import.StartCalls.Should().Be(0);
+    }
+
+    // Review round 1 of task 12: a Failed end that wrote no log row is not silent.
+    [Fact]
+    public void ARunThatFails_SaysWhy_InTheImportArea_UntilTheNextAction()
+    {
+        var cut = RenderSection();
+        cut.FindAll(".li-import-error").Should().BeEmpty();
+
+        Button(cut, "button.li-import-again").Click();
+        _import.Publish(new ImportProgress(ImportPhase.Failed, 0, 0, "the old file is locked"));
+
+        cut.WaitForAssertion(() => Text(cut, ".li-import .li-import-error").Should().Be("The import stopped: the old file is locked"));
+        cut.Find(".li-last .li-none").TextContent.Should().Be("Nothing has been imported yet.");
+
+        // The next action clears it.
+        Button(cut, "button.li-recheck").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".li-import-error").Should().BeEmpty());
+    }
+
+    [Fact]
+    public void ARunThatEnds_WithoutAFailure_SaysNoError()
+    {
+        var cut = RenderSection();
+
+        Button(cut, "button.li-import-again").Click();
+        _import.Publish(new ImportProgress(ImportPhase.Cancelled, 10, 3190, null));
+
+        cut.WaitForAssertion(() => cut.FindAll(".li-import .lv-progress").Should().BeEmpty());
+        cut.FindAll(".li-import-error").Should().BeEmpty();
+    }
+
+    // Review round 1 of task 12, finding 1: a probe asked before a save must never answer for the newly saved path.
+    [Fact]
+    public async Task AProbeInFlight_DuringASave_NeverShowsTheOldPathsCounts_WithAnEnabledButton()
+    {
+        var cut = RenderSection();
+        Text(cut, ".li-probe").Should().Be("3,190 LoRAs · 26,557 preview pictures found");
+
+        // A probe of the default path is in flight.
+        var oldProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _import.ProbeGate = oldProbe.Task;
+        Button(cut, "button.li-recheck").Click();
+        cut.WaitForAssertion(() => _import.ProbeCalls.Should().Be(2));
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeTrue();
+
+        // From here on, no render may show the old path's counts beside an enabled button.
+        var bad = new List<string>();
+        void Watch()
+        {
+            var probe = cut.FindAll(".li-probe").Select(p => p.TextContent).FirstOrDefault();
+            if (probe is not null && probe.Contains("3,190", StringComparison.Ordinal) && !IsDisabled(cut.Find("button.li-import-again")))
+                bad.Add(cut.Markup);
+        }
+
+        cut.OnMarkupUpdated += (_, _) => Watch();
+
+        // The user picks another file while it waits: "Choose file…" stays usable during a read.
+        IsDisabled(Button(cut, "button.li-choose")).Should().BeFalse();
+        _shell.PickedFile = ChosenPath;
+        Button(cut, "button.li-choose").Click();
+        cut.WaitForAssertion(() => _settings.SavedPaths.Should().Equal(ChosenPath));
+
+        // The next probe is the new path's, and held too; then the old one answers.
+        var newProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _import.ProbeGate = newProbe.Task;
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.Found, ChosenPath, 12, 34, null);
+        await cut.InvokeAsync(oldProbe.SetResult);
+
+        cut.WaitForAssertion(() => _import.ProbeCalls.Should().Be(3));
+        Watch();
+        cut.Markup.Should().NotContain("3,190 LoRAs");
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeTrue();
+        Text(cut, ".li-path-line .li-path").Should().Be(ChosenPath);
+
+        await cut.InvokeAsync(newProbe.SetResult);
+
+        cut.WaitForAssertion(() => Text(cut, ".li-probe").Should().Be("12 LoRAs · 34 preview pictures found"));
+        cut.WaitForAssertion(() => IsDisabled(Button(cut, "button.li-import-again")).Should().BeFalse());
+        bad.Should().BeEmpty();
+    }
+
+    // The same for a probe of the old path that fails: its failure is dropped like its answer, and nothing breaks.
+    [Fact]
+    public async Task AFailingProbeInFlight_DuringASave_IsDropped()
+    {
+        var cut = RenderSection();
+
+        var oldProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _import.ProbeGate = oldProbe.Task;
+        _import.ProbeError = new IOException("the old file is locked");
+        Button(cut, "button.li-recheck").Click();
+        cut.WaitForAssertion(() => _import.ProbeCalls.Should().Be(2));
+
+        _shell.PickedFile = ChosenPath;
+        Button(cut, "button.li-choose").Click();
+        cut.WaitForAssertion(() => _settings.SavedPaths.Should().Equal(ChosenPath));
+
+        _import.ProbeGate = null;
+        _import.ProbeError = null;
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.Found, ChosenPath, 12, 34, null);
+        await cut.InvokeAsync(oldProbe.SetResult);
+
+        cut.WaitForAssertion(() => Text(cut, ".li-probe").Should().Be("12 LoRAs · 34 preview pictures found"));
+        cut.Markup.Should().NotContain("the old file is locked");
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ImportAgain_IsDisabled_WhenTheProbeOnScreenIsForAnotherPath()
+    {
+        // The settings point elsewhere, but the probe answered for the default file.
+        _settings.Settings = _settings.Settings with { LegacyDatabasePath = ChosenPath };
+
+        var cut = RenderSection();
+
+        Text(cut, ".li-path-line .li-path").Should().Be(ChosenPath);
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ImportAgain_ComparesThePaths_IgnoringCase()
+    {
+        _settings.Settings = _settings.Settings with { LegacyDatabasePath = ChosenPath.ToUpperInvariant() };
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.Found, ChosenPath, 1, 1, null);
+
+        var cut = RenderSection();
+
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeFalse();
+    }
+
+    // Review round 1 of task 12, finding 3: a settings file changed from outside never leaves a stale path beside a new probe.
+    [Fact]
+    public void CheckAgain_ReadsThePathAgain_TooHere()
+    {
+        var cut = RenderSection();
+
+        _settings.Settings = _settings.Settings with { LegacyDatabasePath = ChosenPath };
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.NotFound, ChosenPath, 0, 0, null);
+        Button(cut, "button.li-recheck").Click();
+
+        cut.WaitForAssertion(() => Text(cut, ".li-path-line .li-path").Should().Be(ChosenPath));
+        Text(cut, ".li-path-line .li-origin").Should().Be("chosen by you");
+        Text(cut, ".li-probe").Should().Be($"No DiffusionNexus library found at {ChosenPath}.");
+    }
+
     [Fact]
     public async Task ALateEvent_AfterTheComponentWent_TouchesNothing_AndTheImportGoesOn()
     {
@@ -584,6 +777,7 @@ public class LegacyImportSectionTests : BunitContext
         _import.ResolveError = null;
         _settings.LoadError = null;
         _shell.PickedFile = ChosenPath;
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.Found, ChosenPath, 3190, 26557, null);
         Button(cut, "button.li-choose").Click();
         cut.WaitForAssertion(() => Text(cut, ".li-path-line .li-path").Should().Be(ChosenPath));
         IsDisabled(Button(cut, "button.li-import-again")).Should().BeFalse();

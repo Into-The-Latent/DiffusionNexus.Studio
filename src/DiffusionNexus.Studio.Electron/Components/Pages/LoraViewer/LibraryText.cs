@@ -10,6 +10,13 @@ internal static class LibraryText
 {
     public static string Number(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// A moment as "2026-12-01 11:05" in <paramref name="zone"/> (default: the PC's own), year first and with the
+    /// invariant culture, whatever the locale.
+    /// </summary>
+    public static string Moment(DateTimeOffset at, TimeZoneInfo? zone = null) =>
+        TimeZoneInfo.ConvertTime(at, zone ?? TimeZoneInfo.Local).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
     /// <summary>"1 file", "3,190 files".</summary>
     public static string Count(int value, string one, string many) => $"{Number(value)} {(value == 1 ? one : many)}";
 

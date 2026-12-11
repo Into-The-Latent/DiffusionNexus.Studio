@@ -757,6 +757,47 @@ public class LoraViewerPageTests : BunitContext
         cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
     }
 
+    // Review round 1 of task 12: a short run can end on the thread pool before Start() returns, so the page never sees it
+    // running. Its end is a new end state all the same: one reload.
+    [Fact]
+    public void ARunThatEndsBeforeItsStartReturns_StillReloadsOnce()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        _import.OnStart = () => _import.Current = new ImportProgress(ImportPhase.Completed, 3190, 3190, null);
+
+        Surface(cut).Click();
+        _library.Cards = [Card(1, "First")];
+        _import.RaiseChanged();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+        _library.CardReads.Should().Be(2);
+
+        // Another event for the same end reads nothing more.
+        _import.RaiseChanged();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+        _library.CardReads.Should().Be(2);
+    }
+
+    // A run started elsewhere (another window) whose events all reach the page after it ended: one reload.
+    [Fact]
+    public void ARunStartedElsewhere_SeenOnlyAfterItsEnd_ReloadsOnce()
+    {
+        _library.Cards = [Card(1, "First")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+
+        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 10, 3190, null);
+        _import.Current = new ImportProgress(ImportPhase.Completed, 3190, 3190, null);
+        _library.Cards = [Card(1, "First"), Card(2, "Second")];
+        _import.RaiseChanged();
+        _import.RaiseChanged();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First", "Second"));
+        _library.CardReads.Should().Be(2);
+        _import.StartCalls.Should().Be(0);
+    }
+
     [Fact]
     public void LayoutSwitch_GridAndShowcase()
     {

@@ -5,6 +5,7 @@
 @using DiffusionNexus.Studio.Data.Legacy
 @using DiffusionNexus.Studio.Data.Library
 @using DiffusionNexus.Studio.Data.Store
+@using DiffusionNexus.Studio.Electron.Services.Library
 @using Microsoft.AspNetCore.Components.Sections
 @inject ILoraLibrary Library
 @inject ILegacyImportService Import
@@ -126,8 +127,8 @@
     private bool _checking;
     private bool _disposed;
 
-    // The import's phase at the last event (or at this page's own start), to see a run end.
-    private ImportPhase _seenPhase;
+    // Sees each run's end once, however little of the run reached the page. Made with the page, in OnInitializedAsync.
+    private ImportRunWatcher _runs = null!;
 
     // The view of the last render; the header reads it.
     private PageView _view = new(null, null, new ImportProgress(ImportPhase.Idle, 0, 0, null), false, false, [], 0, 0, []);
@@ -170,7 +171,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _seenPhase = Import.Current.Phase;
+        _runs = new ImportRunWatcher(Import);
         ContentModes.Changed += OnModeChanged;
         Import.Changed += OnImportChanged;
         Import.BatchCommitted += OnBatchCommitted;
@@ -191,8 +192,7 @@
         _lifetime.Cancel();
     }
 
-    private static bool IsRunning(ImportPhase phase) =>
-        phase is ImportPhase.CopyingDatabase or ImportPhase.ImportingLoras or ImportPhase.ImportingSettings;
+    private static bool IsRunning(ImportPhase phase) => ImportRunWatcher.IsRunningPhase(phase);
 
     private PageView BuildView()
     {
@@ -401,13 +401,8 @@
             StateHasChanged();
     }
 
-    private void StartImport()
-    {
-        Import.Start();
-
-        // Seen running now: a run that ends before its first event reaches the page still counts as ended.
-        _seenPhase = Import.Current.Phase;
-    }
+    // A run that ends before Start() returns is still seen ending: its end is a new end state (ImportRunWatcher).
+    private void StartImport() => Import.Start();
 
     private Task RecheckAsync()
     {
@@ -440,9 +435,8 @@
 
     private void OnImportChanged() => Post(async () =>
     {
-        var phase = Import.Current.Phase;
-        var ended = IsRunning(_seenPhase) && !IsRunning(phase);
-        _seenPhase = phase;
+        // Once per run, also for a run this page never saw going.
+        var ended = _runs.TakeEnded() is not null;
         StateHasChanged();
 
         if (ended)

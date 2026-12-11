@@ -122,20 +122,33 @@ internal sealed class FakeLegacyImportService : ILegacyImportService
     /// <summary>When set, a probe waits for it before it answers.</summary>
     public Task? ProbeGate { get; set; }
 
+    /// <summary>
+    /// Answers what <see cref="Probe"/> and <see cref="ProbeError"/> were when it was called, as the real probe answers
+    /// for the file at the time it looked: a test may change them while a held probe waits.
+    /// </summary>
     public async Task<LegacyProbe> ProbeAsync(CancellationToken ct = default)
     {
         ProbeCalls++;
+        var answer = Probe;
+        var error = ProbeError;
         if (ProbeGate is { } gate)
             await gate;
 
-        return ProbeError is null ? Probe : throw ProbeError;
+        return error is null ? answer : throw error;
     }
+
+    /// <summary>
+    /// Runs right after <see cref="Start"/> set the first state, before the caller goes on: a test lets the run end
+    /// there, as a short run on the thread pool can before the caller reads <see cref="Current"/>.
+    /// </summary>
+    public Action? OnStart { get; set; }
 
     /// <summary>As the real service: the run's first state is set at once.</summary>
     public void Start()
     {
         StartCalls++;
         Current = new ImportProgress(ImportPhase.CopyingDatabase, 0, 0, null);
+        OnStart?.Invoke();
     }
 
     public void Cancel() => CancelCalls++;
