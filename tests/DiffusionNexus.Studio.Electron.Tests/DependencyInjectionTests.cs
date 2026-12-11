@@ -110,6 +110,18 @@ public class DependencyInjectionTests
         provider.GetRequiredService<IDesktopShell>().Should().BeOfType<NullDesktopShell>();
     }
 
+    [Fact]
+    public void The_library_does_not_log_every_sql_command()
+    {
+        using var provider = BuildAppContainer();
+
+        // One import runs tens of thousands of commands, and EF Core logs each at Information by default.
+        var rules = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.Extensions.Logging.LoggerFilterOptions>>().Value.Rules;
+
+        rules.Should().ContainSingle(r => r.CategoryName == "Microsoft.EntityFrameworkCore")
+            .Which.LogLevel.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
+    }
+
     [Theory]
     [MemberData(nameof(PageServices))]
     public void Host_services_the_pages_depend_on_resolve(Type service)

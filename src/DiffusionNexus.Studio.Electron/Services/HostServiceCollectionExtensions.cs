@@ -44,6 +44,11 @@ public static class HostServiceCollectionExtensions
         // Show in Explorer, open on Civitai, pick the old database: Electron's, or nothing outside it.
         services.AddSingleton<IDesktopShell>(_ => ElectronDetection.IsActive ? new ElectronDesktopShell() : new NullDesktopShell());
 
+        // EF Core writes every SQL command to the log at Information, and one import of a real library runs
+        // tens of thousands of them (279,000 log lines in the check of 2026-12-11). Nobody reads that stream
+        // in an installed app, and writing it costs time: the library's warnings and errors only.
+        services.AddLogging(logging => logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning));
+
         return services;
     }
 }
