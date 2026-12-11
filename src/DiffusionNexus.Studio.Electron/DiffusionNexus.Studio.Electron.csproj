@@ -109,6 +109,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DiffusionNexus.Studio.Core\DiffusionNexus.Studio.Core.csproj" />
+    <ProjectReference Include="..\DiffusionNexus.Studio.Data\DiffusionNexus.Studio.Data.csproj" />
   </ItemGroup>
 
   <ItemGroup>
