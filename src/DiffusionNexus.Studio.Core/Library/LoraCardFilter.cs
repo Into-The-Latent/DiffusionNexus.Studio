@@ -19,7 +19,7 @@ public enum LoraSort
 /// </summary>
 public static class LoraCardFilter
 {
-    /// <summary>The base model of a version Civitai did not name; the Data project's card rule writes the same word.</summary>
+    /// <summary>The base model of a version Civitai did not name; the Data project's card rule writes this one.</summary>
     public const string UnknownBaseModel = "Unknown";
 
     /// <summary>

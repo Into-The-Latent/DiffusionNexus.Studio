@@ -76,8 +76,8 @@ public static class LoraNsfwRules
     /// The old <c>Judge(model, shownVersion, userRating)</c> and <c>JudgeCivitai</c> read entities. Their
     /// reads map to the parameters like this:
     /// <list type="bullet">
-    /// <item><paramref name="userRating"/>: the first non-null <c>Model.UserNsfwRating</c> among the card's
-    /// model rows.</item>
+    /// <item><paramref name="userRating"/>: <c>Model.UserNsfwRating</c> of the card's own row (the shown version's);
+    /// when that one has none, the first rated row among the card's other model rows.</item>
     /// <item><paramref name="creatorFlag"/>: <c>Model.IsNsfw</c> of the shown version's own model row
     /// (<c>shownVersion.Model</c>), which in a grouped card may be another row than the card's first. Without
     /// a shown version: the card's model row.</item>

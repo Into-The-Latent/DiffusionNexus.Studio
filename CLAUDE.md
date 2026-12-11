@@ -63,6 +63,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   cannot read. A file without a channel key is Stable without a reset.
   - The one save that writes several keys is the import's `SaveImportedIfAbsentAsync`: one locked
     write that fills only keys that are absent, so "only where absent" is atomic.
+  - Reads take the same lock as the saves, so this process never reads while it moves the new file
+    into place (Windows refuses the move then). A save retries a short moment when another process
+    holds the file (antivirus, a second Studio), and so does a read that meets a sharing violation.
 - **Content mode (SFW / NSFW)** (slice 3, design `docs/superpowers/specs/2026-12-07-content-mode-switch-design.md`):
   **one switch for the whole app, no per-module toggles or overrides, ever** (owner decision).
   - `IContentModeService` (Core) holds the mode and the start setting (`contentMode` / `startMode` in
@@ -121,6 +124,8 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     (`LoraCards.BeginReadAsync`), so cards and their pictures come from one snapshot.
   - Dates are stored as UTC ticks (`UtcTicksConverter`), so SQLite compares and sorts them. EF's own
     `DateTimeOffsetToBinaryConverter` orders by local clock time and must not be used.
+  - File paths are compared in memory with `OrdinalIgnoreCase`, never in SQL: SQLite's `NOCASE` folds
+    ASCII only, so a path with an umlaut would not match in another case.
   - A new migration: `dotnet ef migrations add <Name> --project src/DiffusionNexus.Studio.Data
     --context StudioDbContext --output-dir Store/Migrations` (the assembly holds two contexts).
 - **Startup** (`StudioDatabase.InitializeAsync`, called in `Program.cs`): with a migration pending on an
@@ -139,10 +144,15 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   - Studio's state is read once before the first batch. An old model is skipped when Studio already
     has its legacy id, one of its file paths (case ignored), its Civitai model id or one of its
     version ids, or when it is in `DismissedLegacyModels`. A matching hash alone never skips.
+  - Settings come first, after the copy and before any model, and only into keys that are absent: the
+    cards that fill in during a first import already follow the imported LoRA folders. A failing
+    settings step fails the run before any model is brought over. The two protected API key texts are
+    passed through as they are and must never reach a page, a log line or an error message
+    (`ImportedSettings` prints them as `***`).
   - 100 models per batch, each in its own context and transaction. Thumbnail files are written before
     the batch is saved and deleted again if it fails.
-  - Settings come last and only into keys that are absent. The two protected API key texts are
-    passed through as they are and must never reach a page, a log line or an error message.
+  - Every run writes a `LegacyImports` row, also one that ends before the importer starts; its outcome
+    is one of `ImportOutcomes`. A run whose row cannot be written ends `Failed`.
   - A page learns that a run ended from `ImportRunWatcher` (a new end state of the service), never
     from having seen it running: a short run, or one started from another window, would be missed.
 - **Cards** (`ILoraLibrary.GetCardsAsync`) follow the old viewer's rules; the design lists them. One
@@ -151,13 +161,19 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     user's rating wins (the card's own row first), an unrated card is hidden.
   - `LoraTile` renders only when it gets a new card instance, and the search box keeps its own text:
     with about 1,800 cards a keystroke or a click must not re-render every tile.
-- **Pictures** come from one endpoint, `GET /library/images/{id}?size=thumb|full`
+- **Pictures** come from one endpoint, `GET /library/images/{id}?size=thumb|full&v={version}`
   (`LibraryImageEndpoint`). It serves only what a database row names, never a path or URL from the
   request: the thumbnail file, a local preview (picture and video types only), or a redirect to an
   http(s) address. A file that is gone or locked falls through to the next source, never a 500.
+  - Picture URLs carry a version token and are built only by `LibraryImageUrls` (Core). A library
+    started over counts its ids from 1 again, so an id alone never names a picture for good: an answer
+    is cached for good (`immutable`) only when the request's token matches the row's; every other file
+    answer is `no-cache` with an ETag of the token and the file.
 - **Missing files** (`/lora-viewer/missing`): the cleanup removes rows from Studio's library, never a
   file on disk and nothing in the old app. A file on a drive that is not reachable right now is
-  "unknown": it is neither flagged nor removed. A model removed completely is remembered in
+  "unknown": it is neither flagged nor removed. So is a file under a junction or symbolic link whose
+  target is offline, and one whose drive dropped out during the check (the roots of the files found
+  absent are asked once more before anything is written). A model removed completely is remembered in
   `DismissedLegacyModels`, so "Import again" does not bring it back.
 
 ## Releasing: the release button

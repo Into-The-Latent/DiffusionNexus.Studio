@@ -1,3 +1,4 @@
+using System.Text;
 using DiffusionNexus.Studio.Core.Content;
 
 namespace DiffusionNexus.Studio.Core.Settings;
@@ -43,6 +44,23 @@ public sealed record ImportedSettings(
 {
     /// <summary>No key set.</summary>
     public static ImportedSettings None { get; } = new(null, null, null, null, null, null, null);
+
+    // A record prints every member, and a settings object can end up in a log line or an error message: the two
+    // protected key texts print as *** when set, and as nothing when not. StudioSettings and SettingsLoad print
+    // their Imported through this.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(nameof(LoraFolders)).Append(" = ").Append(LoraFolders);
+        builder.Append(", ").Append(nameof(GalleryFolders)).Append(" = ").Append(GalleryFolders);
+        builder.Append(", ").Append(nameof(BaseModelFolders)).Append(" = ").Append(BaseModelFolders);
+        builder.Append(", ").Append(nameof(DatasetStoragePath)).Append(" = ").Append(DatasetStoragePath);
+        builder.Append(", ").Append(nameof(DatasetCategories)).Append(" = ").Append(DatasetCategories);
+        builder.Append(", ").Append(nameof(CivitaiApiKeyProtected)).Append(" = ").Append(Masked(CivitaiApiKeyProtected));
+        builder.Append(", ").Append(nameof(HuggingfaceApiKeyProtected)).Append(" = ").Append(Masked(HuggingfaceApiKeyProtected));
+        return true;
+    }
+
+    private static string? Masked(string? key) => key is null ? null : "***";
 }
 
 /// <summary>A source folder: <c>{ path, enabled }</c>.</summary>
@@ -51,8 +69,8 @@ public sealed record FolderSetting(string Path, bool Enabled);
 /// <summary>A base model folder: <c>{ path, enabled, isDefault }</c>.</summary>
 public sealed record BaseModelFolderSetting(string Path, bool Enabled, bool IsDefault);
 
-/// <summary>A dataset category: <c>{ name, description, isDefault }</c>.</summary>
-public sealed record DatasetCategorySetting(string Name, string? Description, bool IsDefault);
+/// <summary>A dataset category: <c>{ name, description, isDefault }</c>. The description may be left out.</summary>
+public sealed record DatasetCategorySetting(string Name, string? Description = null, bool IsDefault = false);
 
 /// <summary>A load result. <paramref name="WasReset"/>: the file, or the channel in it, could not be used, so Stable applies.</summary>
 public sealed record SettingsLoad(StudioSettings Settings, bool WasReset);

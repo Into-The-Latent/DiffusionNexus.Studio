@@ -615,12 +615,32 @@ reviews that led to it are in the PR.
 - **Settings saves:** one add-if-absent save (`SaveImportedIfAbsentAsync`) for all imported keys, not
   one save method per list, so "only where absent" is one locked write.
 - `ILoraLibrary.GetDetailAsync` takes the card, not its key (the card carries its model ids).
+- **Picture URLs carry a version token** (`library/images/{id}?size=thumb&v=<token>`, built only by
+  `LibraryImageUrls`): the thumbnail's file name without its extension, else the first 16 hex characters
+  of the SHA-256 of the picture's URL. The GUID name alone did not make the thumbnail answer safe to
+  cache for good: the URL carried only the row id, and a library started over counts its ids from 1
+  again while Electron keeps its disk cache, so a SFW card could have shown a cached NSFW picture. An
+  answer is `immutable` only for the thumbnail file asked for with the row's current token; every other
+  file answer is `no-cache` with an ETag of the token, the file's length and its last write.
+- **Settings come first**, after the copy and before any model, not last: during a first import the LoRA
+  folders were absent, so the cards that filled in claimed every file, and files outside the enabled
+  folders vanished at the very end. A failing settings step fails the run before any model is imported;
+  a retry starts again.
+- **The primary picture** is chosen among the version's pictures by id, as the old
+  `ModelVersion.PrimaryImage` walks them (it deliberately ignores `SortOrder`, and fetched a thumbnail only
+  for the picture it picked). The detail's strip still shows them by `SortOrder`, then id.
 
 **Gaps the text did not cover**
 - **A drive that is not connected.** A file whose drive or share cannot be reached is "unknown": the
   check leaves its flags alone, the cleanup never removes it, and the missing-files page shows
   "Drive not connected" instead of Remove. Without this an unplugged drive would have had its LoRAs
   removed and dismissed for good.
+- **A link whose target is offline.** A file found absent whose nearest existing folder is a junction or
+  symbolic link with an unreachable final target (or one that cannot be resolved) is "unknown" too: the
+  link exists while nothing under it does, which looks exactly like a deleted file. Linking model folders
+  to another drive is common. The roots of the files found absent are also asked once more, uncached,
+  before a check writes a batch or the cleanup deletes, so a drive that drops out meanwhile is not
+  "absent" either.
 - **Backups at startup** never replace an older backup of the same migration; a second one is
   `….2.bak`. A failed restore followed by another start would otherwise have overwritten the only good
   copy.

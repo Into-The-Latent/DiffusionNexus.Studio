@@ -18,9 +18,6 @@ namespace DiffusionNexus.Studio.Data.Library;
 /// </summary>
 internal static class LoraCards
 {
-    /// <summary>What the page shows for a base model Civitai did not name.</summary>
-    public const string UnknownBaseModel = "Unknown";
-
     /// <summary>
     /// The LoRA files: the old <c>IsLoraFamily</c> set. <see cref="ModelType.Unknown"/> is in it, so rows whose type was
     /// never set still show; VAEs, text encoders, ControlNets and upscalers are not.
@@ -232,7 +229,7 @@ internal static class LoraCards
     private static string BaseModelName(string? raw)
     {
         var name = raw?.Trim();
-        return string.IsNullOrEmpty(name) || name == "???" ? UnknownBaseModel : name;
+        return string.IsNullOrEmpty(name) || name == "???" ? LoraCardFilter.UnknownBaseModel : name;
     }
 }
 

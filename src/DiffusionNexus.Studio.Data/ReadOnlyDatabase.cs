@@ -78,9 +78,9 @@ internal sealed class ReadOnlyDatabase : IAsyncDisposable
     }
 
     /// <summary>
-    /// How the cleanup's handle shares a side file: read, write and delete. The old app must be able to open and write
-    /// its files at any moment; Studio never makes it wait or fail. (SQLite does not retry an open that hits a sharing
-    /// violation: it falls back to a read-only <c>-wal</c>, or fails on the <c>-shm</c>.)
+    /// How the cleanup's handle shares a side file: read, write and delete, so the handle itself never blocks the old
+    /// app. The delete call does, for the one system call it takes: an open of the old app that lands in it gets a
+    /// read-only <c>-wal</c> or fails on the <c>-shm</c> (SQLite does not retry an open that hits a sharing violation).
     /// </summary>
     internal const FileShare CleanupShare = FileShare.ReadWrite | FileShare.Delete;
 

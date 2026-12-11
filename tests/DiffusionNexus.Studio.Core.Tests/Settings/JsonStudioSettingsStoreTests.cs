@@ -625,6 +625,19 @@ public class JsonStudioSettingsStoreTests : IDisposable
         }, options => options.ComparingByMembers<ImportedSettings>().WithStrictOrdering());
     }
 
+    [Fact]
+    public async Task Load_dataset_category_without_description_keeps_the_list()
+    {
+        // The description is optional: an entry without it must not cost the whole list.
+        WriteFile("""{"datasetCategories":[{"name":"Character","isDefault":true},{"name":"Style","description":"Looks","isDefault":false}]}""");
+
+        var categories = (await Store().LoadAsync()).Settings.Imported.DatasetCategories;
+
+        categories.Should().Equal(
+            new DatasetCategorySetting("Character", null, IsDefault: true),
+            new DatasetCategorySetting("Style", "Looks", IsDefault: false));
+    }
+
     [Theory]
     [InlineData("{}")]
     [InlineData("{\"channel\":\"Preview\"}")]
