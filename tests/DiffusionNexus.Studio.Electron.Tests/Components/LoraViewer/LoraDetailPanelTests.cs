@@ -1,0 +1,624 @@
+using Bunit;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Data.Legacy;
+using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Electron.Components.Layout;
+using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
+using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Library;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Sections;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+using static DiffusionNexus.Studio.Electron.Tests.Support.LoraFixtures;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
+
+/// <summary>
+/// The read-only detail panel of the LoRA Viewer: opened by a double-click on a card, beside the grid, closed by ✕ or
+/// Esc; its versions, files, trigger words, tags, description and picture strip, and the image viewer the strip opens.
+/// Fakes only; every wait is held by the test.
+/// </summary>
+[Collection(LoraSearchBoxCollection.Name)]
+public class LoraDetailPanelTests : BunitContext
+{
+    private readonly FakeLoraLibrary _library = new();
+    private readonly FakeLegacyImportService _import = new();
+    private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
+    private readonly FakeClipboard _clipboard = new();
+
+    private readonly LoraCard _neon = Card(1, "Neon", triggerWords: ["neon"]);
+    private readonly LoraCard _forest = Card(2, "Forest");
+
+    public LoraDetailPanelTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        LoraSearchBox.Delay = _ => Task.CompletedTask;
+
+        Services.AddSingleton<ILoraLibrary>(_library);
+        Services.AddSingleton<ILegacyImportService>(_import);
+        Services.AddSingleton<IStudioDatabase>(new FakeStudioDatabase());
+        Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddSingleton<IClipboard>(_clipboard);
+        Services.AddSingleton<IDesktopShell>(new FakeDesktopShell());
+        Services.AddScoped<DockedViewerHost>();
+        Services.AddSingleton(new ViewerSessions());
+        Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
+
+        _library.Cards = [_neon, _forest];
+        _library.Details[_neon.Key] = NeonDetail();
+        _library.Details[_forest.Key] = Detail("Forest", [Version(30, "Forest v1", triggerWords: ["moss"])], creator: null);
+    }
+
+    // ---------- helpers ----------
+
+    private static LoraDetail NeonDetail() => Detail(
+        "Neon Alley",
+        [
+            Version(12, "v2.0", installed: true,
+                files: [new LoraFileDetail("neon_v2.safetensors", 228_480_000, @"X:\Fixture\Loras\neon_v2.safetensors", "a1b2c3d4e5")],
+                triggerWords: ["neon", "glowing eyes"],
+                description: "Bright city lights.\nWorks best at 0.8.",
+                pictures:
+                [
+                    Picture(101, prompt: "a neon street", negative: "blurry", model: "SDXL 1.0", seed: 42, width: 832, height: 1216, ratio: 0.68),
+                    Picture(102, nsfw: true, prompt: "a spicy street"),
+                    Picture(103, prompt: "a rainy alley"),
+                ]),
+            Version(11, "v1.5", installed: true,
+                files: [new LoraFileDetail("neon_v15.safetensors", null, null, null)],
+                pictures: [Picture(111)]),
+            Version(10, "v1.0", installed: false, triggerWords: []),
+        ],
+        creator: "Fixture Artist",
+        type: "LoCon",
+        baseModels: ["Flux.1 D", "SDXL 1.0"],
+        tags: ["city", "neon"]);
+
+    private IRenderedComponent<IComponent> RenderPage() =>
+        Render(b =>
+        {
+            b.OpenComponent<SectionOutlet>(0);
+            b.AddAttribute(1, nameof(SectionOutlet.SectionName), MainLayout.HeaderSection);
+            b.CloseComponent();
+            b.OpenComponent<LoraViewerPage>(2);
+            b.CloseComponent();
+        });
+
+    private DockedViewerHost Docked => Services.GetRequiredService<DockedViewerHost>();
+
+    // The cards' grid, not the picture strip's.
+    private static IReadOnlyList<string> CardNames(IRenderedComponent<IComponent> cut) =>
+        [.. cut.FindAll(".lv-main > .sgrid > .sgrid-tile").Select(t => t.GetAttribute("aria-label")!)];
+
+    private static AngleSharp.Dom.IElement CardTile(IRenderedComponent<IComponent> cut, string name) =>
+        cut.FindAll(".lv-main > .sgrid > .sgrid-tile").Single(t => t.GetAttribute("aria-label") == name);
+
+    private static AngleSharp.Dom.IElement Panel(IRenderedComponent<IComponent> cut) => cut.Find("aside.lv-detail");
+
+    private static IReadOnlyList<AngleSharp.Dom.IElement> PictureTiles(IRenderedComponent<IComponent> cut) =>
+        cut.FindAll(".lv-detail .sgrid-tile");
+
+    private static IReadOnlyList<string> PictureSources(IRenderedComponent<IComponent> cut) =>
+        [.. cut.FindAll(".lv-detail .sgrid-tile img").Select(i => i.GetAttribute("src")!)];
+
+    private IRenderedComponent<IComponent> OpenNeon()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Forest", "Neon"));
+        CardTile(cut, "Neon").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley"));
+        return cut;
+    }
+
+    private TaskCompletionSource Hold(LoraCard card)
+    {
+        var gate = new TaskCompletionSource();
+        _library.DetailGates[card.Key] = gate;
+        return gate;
+    }
+
+    // ---------- opening, switching, closing ----------
+
+    [Fact]
+    public void DoubleClick_OpensPanel_ForThatCard()
+    {
+        var gate = Hold(_neon);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Forest", "Neon"));
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+        cut.Find(".lv-main").ClassList.Should().NotContain("with-detail");
+
+        CardTile(cut, "Neon").DoubleClick();
+
+        // While it loads: the card's name and "Loading…".
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Neon");
+        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading…");
+        _library.DetailReads.Should().Equal(_neon.Key);
+
+        cut.InvokeAsync(gate.SetResult);
+
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley"));
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+        cut.Find(".lv-detail-meta").TextContent.Should().Be("by Fixture Artist · LoCon");
+        cut.FindAll(".lv-detail-base .lv-detail-chip").Select(c => c.TextContent).Should().Equal("Flux.1 D", "SDXL 1.0");
+        cut.FindAll(".lv-tags .lv-detail-chip").Select(c => c.TextContent).Should().Equal("city", "neon");
+
+        // A region beside the grid, never a dialog; the grid narrows and stays usable.
+        var panel = Panel(cut);
+        panel.GetAttribute("aria-label").Should().Be("Details of Neon Alley");
+        cut.FindAll("[role=dialog], [aria-modal]").Should().BeEmpty();
+        cut.Find(".lv-main").ClassList.Should().Contain("with-detail");
+        CardTile(cut, "Forest").Click();
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        cut.FindAll("aside.lv-detail").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Creator_IsLeftOut_WhenThereIsNone()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
+
+        CardTile(cut, "Forest").DoubleClick();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-meta").TextContent.Should().Be("LORA"));
+    }
+
+    [Fact]
+    public void DoubleClickOther_SwitchesPanel()
+    {
+        var cut = OpenNeon();
+
+        CardTile(cut, "Forest").DoubleClick();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-name").TextContent.Should().Be("Forest"));
+        Panel(cut).GetAttribute("aria-label").Should().Be("Details of Forest");
+        cut.Find(".lv-trigger-words").TextContent.Should().Contain("moss");
+        cut.Markup.Should().NotContain("glowing eyes");
+        _library.DetailReads.Should().Equal(_neon.Key, _forest.Key);
+    }
+
+    [Fact]
+    public void TheLastOpenedCard_Wins_WhicheverLoadFinishesFirst()
+    {
+        var neon = Hold(_neon);
+        var forest = Hold(_forest);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
+
+        CardTile(cut, "Neon").DoubleClick();
+        CardTile(cut, "Forest").DoubleClick();
+
+        // The first load is given up on.
+        _library.DetailTokens[_neon.Key].IsCancellationRequested.Should().BeTrue();
+        _library.DetailTokens[_forest.Key].IsCancellationRequested.Should().BeFalse();
+
+        // The given-up load finishes first: it changes nothing.
+        cut.InvokeAsync(neon.SetResult);
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Forest");
+        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading…");
+
+        cut.InvokeAsync(forest.SetResult);
+        cut.WaitForAssertion(() => cut.Find(".lv-trigger-words").TextContent.Should().Contain("moss"));
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Forest");
+    }
+
+    [Fact]
+    public void TheLastOpenedCard_Wins_AlsoWhenTheGivenUpLoadFinishesLast()
+    {
+        var neon = Hold(_neon);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
+
+        CardTile(cut, "Neon").DoubleClick();
+        CardTile(cut, "Forest").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-trigger-words").TextContent.Should().Contain("moss"));
+
+        cut.InvokeAsync(neon.SetResult);
+
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Forest");
+        cut.Markup.Should().NotContain("Neon Alley");
+    }
+
+    [Fact]
+    public void Close_ByButtonAndEsc()
+    {
+        var cut = OpenNeon();
+
+        cut.Find("button.lv-detail-close").GetAttribute("aria-label").Should().Be("Close details");
+        cut.Find("button.lv-detail-close").Click();
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+        cut.Find(".lv-main").ClassList.Should().NotContain("with-detail");
+
+        CardTile(cut, "Neon").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley"));
+
+        // Other keys do nothing; Esc with the focus in the panel closes it.
+        Panel(cut).KeyDown(new KeyboardEventArgs { Key = "a" });
+        cut.FindAll(".lv-detail").Should().ContainSingle();
+        Panel(cut).KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Esc_InTheCardGrid_ClearsTheSelection_AndLeavesThePanelOpen()
+    {
+        var cut = OpenNeon();
+        CardTile(cut, "Forest").Click();
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+
+        cut.Find(".lv-main > .sgrid").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        cut.Find(".sbar-count").TextContent.Should().Be("Nothing selected");
+        cut.FindAll(".lv-detail").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Esc_WhileTheViewerIsOpen_BelongsToTheViewer()
+    {
+        var cut = OpenNeon();
+        PictureTiles(cut)[0].DoubleClick();
+        var session = Docked.Session!;
+
+        // Focus left in the panel under the docked viewer: Esc must not also close the panel.
+        Panel(cut).KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.FindAll(".lv-detail").Should().ContainSingle();
+        session.IsClosed.Should().BeFalse();
+
+        // The viewer's own Esc closes the viewer only.
+        cut.InvokeAsync(session.Close);
+        cut.WaitForAssertion(() => Docked.Session.Should().BeNull());
+        cut.FindAll(".lv-detail").Should().ContainSingle();
+
+        Panel(cut).KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Panel_Closes_WhenSfwHidesItsCard()
+    {
+        var spicy = Card(3, "Spicy", nsfw: true);
+        _library.Cards = [_neon, spicy];
+        _library.Details[spicy.Key] = Detail("Spicy", [Version(40, "v1", triggerWords: ["hot"])]);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Neon", "Spicy"));
+        CardTile(cut, "Spicy").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-trigger-words").TextContent.Should().Contain("hot"));
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.FindAll(".lv-detail").Should().BeEmpty());
+        cut.Markup.Should().NotContain("Spicy");
+        cut.Markup.Should().NotContain("hot");
+
+        // Back in NSFW it does not come back by itself.
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Neon", "Spicy"));
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Panel_StaysOpen_WhenOnlyTheSearchOrAChipHidesItsCard()
+    {
+        _library.Cards = [Card(1, "Neon", baseModels: ["SDXL 1.0"]), Card(2, "Forest", baseModels: ["Flux.1 D"])];
+        var cut = OpenNeon();
+
+        cut.Find("input.lv-search").Input("Forest");
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Forest"));
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley");
+
+        cut.Find("input.lv-search").Input("");
+        cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
+        cut.FindAll(".lv-filters button").Single(b => b.TextContent.Trim() == "Flux.1 D").Click();
+        CardNames(cut).Should().Equal("Forest");
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley");
+        _library.DetailReads.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void AReload_KeepsThePanel_ForAnEqualCard_WithoutReadingAgain_AndClosesItWhenTheCardIsGone()
+    {
+        var cut = OpenNeon();
+        cut.Find("select.lv-version").Change("11");
+        cut.WaitForAssertion(() => cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors"));
+
+        // New instances, the same keys: the panel keeps its state and reads nothing.
+        _library.Cards = [Card(1, "Neon", triggerWords: ["neon"]), Card(2, "Forest")];
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => _library.CardReads.Should().Be(2));
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors");
+        _library.DetailReads.Should().ContainSingle();
+
+        // A reload that no longer returns the card closes the panel.
+        _library.Cards = [Card(2, "Forest")];
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Forest"));
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ALoadThatFails_SaysWhyInThePanel()
+    {
+        _library.DetailErrors[_neon.Key] = new InvalidOperationException("database is locked");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
+
+        CardTile(cut, "Neon").DoubleClick();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-status").TextContent.Should().Be("The details could not be loaded: database is locked"));
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Neon");
+
+        // The circuit lives on: the grid still works, and another card opens.
+        CardTile(cut, "Forest").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-name").TextContent.Should().Be("Forest"));
+    }
+
+    [Fact]
+    public void ACardNoLongerInTheLibrary_SaysSo()
+    {
+        _library.Details.Remove(_neon.Key);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
+
+        CardTile(cut, "Neon").DoubleClick();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-status").TextContent.Should().Be("This LoRA is no longer in the library."));
+    }
+
+    // ---------- what the panel shows ----------
+
+    [Fact]
+    public void VersionSelector_InstalledFirst_Marked()
+    {
+        var cut = OpenNeon();
+
+        var options = cut.FindAll("select.lv-version option");
+        options.Select(o => o.TextContent).Should().Equal("v2.0 · installed", "v1.5 · installed", "v1.0");
+        options.Select(o => o.GetAttribute("value")).Should().Equal("12", "11", "10");
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("12");
+        cut.Find("select.lv-version").GetAttribute("aria-label").Should().Be("Version");
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v2.safetensors");
+
+        cut.Find("select.lv-version").Change("10");
+
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("10");
+        cut.FindAll(".lv-file").Should().BeEmpty();
+        cut.Find(".lv-files-empty").TextContent.Should().Be("No files.");
+        PictureTiles(cut).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Files_ShowSizePathAndHashPrefix()
+    {
+        var cut = OpenNeon();
+
+        var file = cut.Find(".lv-file");
+        file.QuerySelector(".lv-file-name")!.TextContent.Should().Be("neon_v2.safetensors");
+        file.QuerySelector(".lv-file-size")!.TextContent.Should().Be("217.9 MB");
+        file.QuerySelector(".lv-file-path")!.TextContent.Should().Be(@"X:\Fixture\Loras\neon_v2.safetensors");
+        file.QuerySelector(".lv-file-hash")!.TextContent.Should().Be("SHA-256 a1b2c3d4e5…");
+
+        // Unknown size, no local path, no hash.
+        cut.Find("select.lv-version").Change("11");
+        file = cut.Find(".lv-file");
+        file.QuerySelector(".lv-file-size")!.TextContent.Should().Be("–");
+        file.QuerySelector(".lv-file-path").Should().BeNull();
+        file.QuerySelector(".lv-file-hash").Should().BeNull();
+    }
+
+    [Fact]
+    public void Description_RendersAsText()
+    {
+        _library.Details[_neon.Key] = Detail("Neon Alley",
+            [Version(12, "v2.0", description: "First line\n<script>alert(1)</script>\n<b>bold</b> &amp; more")]);
+        var cut = OpenNeon();
+
+        var description = cut.Find(".lv-description");
+        description.TextContent.Should().Be("First line\n<script>alert(1)</script>\n<b>bold</b> &amp; more");
+        description.Children.Should().BeEmpty();
+        cut.FindAll(".lv-detail script, .lv-detail b").Should().BeEmpty();
+        cut.Markup.Should().Contain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    }
+
+    [Fact]
+    public void Description_Empty_SaysSo()
+    {
+        _library.Details[_neon.Key] = Detail("Neon Alley", [Version(12, "v2.0", description: "  ")]);
+        var cut = OpenNeon();
+
+        cut.Find(".lv-description-empty").TextContent.Should().Be("No description.");
+        cut.FindAll(".lv-description").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void CopyTriggerWords_InPanel()
+    {
+        var cut = OpenNeon();
+        cut.FindAll(".lv-trigger-words .lv-detail-chip").Select(c => c.TextContent).Should().Equal("neon", "glowing eyes");
+
+        cut.Find("button.lv-copy-words").Click();
+
+        _clipboard.Copied.Should().Equal("neon, glowing eyes");
+
+        // A version without trigger words: the button stays, disabled.
+        cut.Find("select.lv-version").Change("10");
+        cut.Find("button.lv-copy-words").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".lv-trigger-words").TextContent.Should().Contain("None");
+        cut.Find("button.lv-copy-words").Click();
+        _clipboard.Copied.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Panel_IsReadOnly()
+    {
+        var cut = OpenNeon();
+
+        // The only form control is the version selector; no text box, no checkbox of its own, no edit button.
+        cut.FindAll(".lv-detail input, .lv-detail textarea, .lv-detail [contenteditable]").Should().BeEmpty();
+        cut.FindAll(".lv-detail select").Should().ContainSingle();
+        cut.FindAll(".lv-detail button").Select(b => b.ClassName).Should().BeEquivalentTo(["lv-detail-close", "lv-copy-words"]);
+    }
+
+    // ---------- the picture strip ----------
+
+    [Fact]
+    public async Task Pictures_SfwHidesNsfw_WithCount()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = OpenNeon();
+
+        PictureSources(cut).Should().Equal("library/images/101?size=thumb", "library/images/103?size=thumb");
+        cut.Find(".lv-strip p.hidden-note").TextContent.Should().Be("1 hidden by SFW mode");
+        cut.Markup.Should().NotContain("library/images/102");
+
+        var img = cut.Find(".lv-detail .sgrid-tile img");
+        img.GetAttribute("loading").Should().Be("lazy");
+        img.GetAttribute("onerror").Should().Be("this.parentElement.classList.add('no-pic')");
+        cut.Find(".lv-detail .sgrid-tile .lv-nopic").TextContent.Should().Be("No preview");
+
+        // NSFW: all three; a picture selected there leaves the selection when SFW comes back.
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => PictureSources(cut).Should().HaveCount(3));
+        cut.FindAll(".lv-strip p.hidden-note").Should().BeEmpty();
+        PictureTiles(cut)[1].Click();
+        PictureTiles(cut)[1].ClassList.Should().Contain("sel");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => PictureSources(cut).Should().HaveCount(2));
+        cut.FindAll(".lv-detail .sgrid-tile.sel").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Pictures_HaveTheirOwnSelection()
+    {
+        var cut = OpenNeon();
+        CardTile(cut, "Forest").Click();
+
+        PictureTiles(cut)[0].Click();
+
+        PictureTiles(cut)[0].ClassList.Should().Contain("sel");
+        CardTile(cut, "Forest").ClassList.Should().Contain("sel");
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+    }
+
+    [Fact]
+    public void VideoPicture_ShowsItsPosterWithAVideoMark()
+    {
+        _library.Details[_neon.Key] = Detail("Neon Alley",
+            [Version(12, "v2.0", pictures: [Picture(201), Picture(202, video: true)])]);
+        var cut = OpenNeon();
+
+        var tiles = PictureTiles(cut);
+        tiles[0].QuerySelector(".lv-video-mark").Should().BeNull();
+        tiles[1].QuerySelector(".lv-video-mark")!.TextContent.Should().Be("video");
+        tiles[1].QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/202?size=thumb");
+        cut.FindAll(".lv-detail video").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void PictureDoubleClick_OpensViewer()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = OpenNeon();
+
+        PictureTiles(cut)[1].DoubleClick();
+
+        var session = Docked.Session!;
+        session.Items.Select(i => i.Key).Should().Equal("101", "103");
+        var current = session.Current.Should().BeOfType<LoraPicture>().Subject;
+        current.Key.Should().Be("103");
+        current.Picture.Should().Be(new ViewerPicture("library/images/103?size=full", null));
+        current.Should().NotBeAssignableTo<IRateableItem>();
+        current.Should().NotBeAssignableTo<IFavoriteItem>();
+        current.Should().NotBeAssignableTo<ICaptionedItem>();
+        session.Destinations.Should().BeEmpty();
+        PictureTiles(cut)[1].ClassList.Should().Contain("sel");
+
+        // The generation panel's data.
+        var first = (LoraPicture)session.Items[0];
+        first.Info.Should().BeEquivalentTo(new GenerationInfo("a neon street", "blurry", "SDXL 1.0", [], 42, 832, 1216));
+        first.AspectRatio.Should().Be(0.68);
+    }
+
+    [Fact]
+    public async Task Sfw_WhileTheViewerShowsAnNsfwPicture_TheViewerFollowsTheList()
+    {
+        var cut = OpenNeon();
+        PictureTiles(cut)[1].DoubleClick();
+        Docked.Session!.Current!.Key.Should().Be("102");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() =>
+        {
+            var session = Docked.Session!;
+            session.Items.Select(i => i.Key).Should().Equal("101", "103");
+            session.Current!.Key.Should().Be("103");
+            session.HiddenNote.Should().EndWith("is hidden by SFW mode");
+        });
+    }
+
+    [Fact]
+    public void SwitchingTheVersion_OrClosingThePanel_ClosesTheViewer()
+    {
+        var cut = OpenNeon();
+        PictureTiles(cut)[0].DoubleClick();
+        var first = Docked.Session!;
+
+        cut.Find("select.lv-version").Change("11");
+
+        cut.WaitForAssertion(() => first.IsClosed.Should().BeTrue());
+        Docked.Session.Should().BeNull();
+        PictureSources(cut).Should().Equal("library/images/111?size=thumb");
+
+        PictureTiles(cut)[0].DoubleClick();
+        var second = Docked.Session!;
+        second.Items.Select(i => i.Key).Should().Equal("111");
+
+        cut.Find("button.lv-detail-close").Click();
+
+        cut.WaitForAssertion(() => second.IsClosed.Should().BeTrue());
+        Docked.Session.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task LeavingThePage_ClosesTheViewer_AndALateLoadTouchesNothing()
+    {
+        var cut = OpenNeon();
+        PictureTiles(cut)[0].DoubleClick();
+        var session = Docked.Session!;
+        var gate = Hold(_forest);
+        CardTile(cut, "Forest").DoubleClick();
+        session.IsClosed.Should().BeTrue();
+
+        await DisposeComponentsAsync();
+
+        _library.DetailTokens[_forest.Key].IsCancellationRequested.Should().BeTrue();
+        var act = () => cut.InvokeAsync(gate.SetResult);
+        await act.Should().NotThrowAsync();
+    }
+
+    // ---------- LoraPicture ----------
+
+    [Fact]
+    public void LoraPicture_IsEqualByItsId()
+    {
+        var a = new LoraPicture(Picture(7, prompt: "x"), "v1, preview 1");
+        var b = new LoraPicture(Picture(7, prompt: "y"), "v1, preview 1");
+        var c = new LoraPicture(Picture(8), "v1, preview 2");
+
+        a.Should().Be(b);
+        a.GetHashCode().Should().Be(b.GetHashCode());
+        a.Should().NotBe(c);
+        c.Info.Prompt.Should().Be("");
+        c.Info.Loras.Should().BeEmpty();
+        c.Title.Should().Be("v1, preview 2");
+    }
+}

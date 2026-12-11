@@ -1,0 +1,236 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Data.Library
+@inject ILoraLibrary Library
+@inject IClipboard Clipboard
+@inject DockedViewerHost DockedViewer
+
+@* The read-only detail of one card (design: "The read-only detail view"), on the page's right beside the grid. Not a
+   dialog: no overlay, no focus trap; the grid stays usable. ✕ closes it, and so does Esc while the focus is in it.
+   Nothing here edits anything. *@
+<aside class="lv-detail" aria-label="Details of @Name" tabindex="-1" @onkeydown="OnKeyDownAsync">
+    <header class="lv-detail-head">
+        <h2 class="lv-detail-name" title="@Name">@Name</h2>
+        <button type="button" class="lv-detail-close" aria-label="Close details" title="Close" @onclick="OnClose">✕</button>
+    </header>
+
+    <div class="lv-detail-body">
+        @if (_error is not null)
+        {
+            <p class="lv-detail-status">The details could not be loaded: @_error</p>
+        }
+        else if (_gone)
+        {
+            <p class="lv-detail-status">This LoRA is no longer in the library.</p>
+        }
+        else if (_detail is not { } detail || _version is not { } version)
+        {
+            <p class="lv-detail-status">Loading…</p>
+        }
+        else
+        {
+            <p class="lv-detail-meta">@Meta(detail)</p>
+            @if (detail.BaseModels.Count > 0)
+            {
+                <div class="lv-detail-chips lv-detail-base">
+                    @foreach (var baseModel in detail.BaseModels)
+                    {
+                        <span class="lv-detail-chip">@baseModel</span>
+                    }
+                </div>
+            }
+
+            <section class="lv-detail-section">
+                <select class="lv-version" aria-label="Version" value="@Id(version)" @onchange="SelectVersion">
+                    @foreach (var v in detail.Versions)
+                    {
+                        <option value="@Id(v)">@(v.IsInstalled ? $"{v.Name} · installed" : v.Name)</option>
+                    }
+                </select>
+            </section>
+
+            <section class="lv-detail-section">
+                <h6>Preview pictures</h6>
+                <LoraPictureStrip @key="version.Id" @ref="_strip" Pictures="version.Pictures" VersionName="@version.Name" />
+            </section>
+
+            <section class="lv-detail-section">
+                <h6>Trigger words</h6>
+                <div class="lv-detail-chips lv-trigger-words">
+                    @if (version.TriggerWords.Count == 0)
+                    {
+                        <span class="lv-detail-none">None</span>
+                    }
+                    @foreach (var word in version.TriggerWords)
+                    {
+                        <span class="lv-detail-chip">@word</span>
+                    }
+                </div>
+                <button type="button" class="lv-copy-words" aria-label="Copy trigger words" title="Copy trigger words"
+                        disabled="@(version.TriggerWords.Count == 0)" @onclick="CopyTriggerWordsAsync">Copy</button>
+            </section>
+
+            <section class="lv-detail-section">
+                <h6>Files</h6>
+                @if (version.Files.Count == 0)
+                {
+                    <p class="lv-detail-none lv-files-empty">No files.</p>
+                }
+                else
+                {
+                    <ul class="lv-files">
+                        @foreach (var file in version.Files)
+                        {
+                            <li class="lv-file">
+                                <span class="lv-file-name">@file.Name</span>
+                                <span class="lv-file-size">@LibraryText.Size(file.SizeBytes)</span>
+                                @if (file.Path is { } path)
+                                {
+                                    <span class="lv-file-path">@path</span>
+                                }
+                                @if (file.HashPrefix is { } hash)
+                                {
+                                    <span class="lv-file-hash">SHA-256 @(hash)…</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+
+            <section class="lv-detail-section">
+                <h6>Description</h6>
+                @* Plain text, never markup: the service already stripped Civitai's HTML, and Razor encodes whatever is
+                   left. Line breaks show through white-space: pre-wrap. *@
+                @if (string.IsNullOrWhiteSpace(version.DescriptionText))
+                {
+                    <p class="lv-detail-none lv-description-empty">No description.</p>
+                }
+                else
+                {
+                    <div class="lv-description">@version.DescriptionText</div>
+                }
+            </section>
+
+            <section class="lv-detail-section">
+                <h6>Tags</h6>
+                <div class="lv-detail-chips lv-tags">
+                    @if (detail.Tags.Count == 0)
+                    {
+                        <span class="lv-detail-none">None</span>
+                    }
+                    @foreach (var tag in detail.Tags)
+                    {
+                        <span class="lv-detail-chip">@tag</span>
+                    }
+                </div>
+            </section>
+        }
+    </div>
+</aside>
+
+@code {
+    /// <summary>The card whose detail is shown. A new instance with the same key (a reload) keeps the panel as it is.</summary>
+    [Parameter, EditorRequired] public LoraCard Card { get; set; } = default!;
+
+    /// <summary>✕ or Esc.</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    // The card the current load is for, and the load's cancellation. A switch cancels the old load; its answer, should
+    // it still arrive, is dropped because it is not the current load any more. Never disposed: a late read of the
+    // token cannot throw then, and it holds no timer.
+    private LoraCard? _loadedCard;
+    private CancellationTokenSource? _load;
+    private bool _disposed;
+
+    private LoraDetail? _detail;
+    private LoraVersionDetail? _version;
+    private string? _error;
+    private bool _gone;
+
+    private LoraPictureStrip? _strip;
+
+    // The card's name until the detail is there.
+    private string Name => _detail?.Name ?? Card.Name;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Card.Equals(_loadedCard))
+            return;
+
+        _loadedCard = Card;
+        _load?.Cancel();
+        var load = _load = new CancellationTokenSource();
+
+        // Nothing of the previous card stays while the next one loads: its strip and its viewer go now.
+        _detail = null;
+        _version = null;
+        _error = null;
+        _gone = false;
+
+        LoraDetail? detail;
+        try
+        {
+            detail = await Library.GetDetailAsync(Card, load.Token);
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            // Said in the panel; the circuit lives on.
+            if (IsCurrent(load))
+                _error = ex.Message;
+            return;
+        }
+
+        if (!IsCurrent(load))
+            return;
+
+        _detail = detail;
+        _gone = detail is null;
+
+        // Installed first, then the newest (the service's order): the first one is the one the card shows.
+        _version = detail?.Versions.FirstOrDefault();
+        if (detail is { Versions.Count: 0 })
+            _error = "it has no versions.";
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _load?.Cancel();
+    }
+
+    // A load is current while the panel lives and no later card replaced it.
+    private bool IsCurrent(CancellationTokenSource load) => !_disposed && ReferenceEquals(load, _load);
+
+    private static string Id(LoraVersionDetail version) => version.Id.ToString(CultureInfo.InvariantCulture);
+
+    private static string Meta(LoraDetail detail) =>
+        detail.Creator is { Length: > 0 } creator ? $"by {creator} · {detail.Type}" : detail.Type;
+
+    private void SelectVersion(ChangeEventArgs e)
+    {
+        var id = e.Value?.ToString();
+        _version = _detail?.Versions.FirstOrDefault(v => Id(v) == id) ?? _version;
+    }
+
+    private Task CopyTriggerWordsAsync() =>
+        _version is { TriggerWords.Count: > 0 } version
+            ? Clipboard.SetTextAsync(string.Join(", ", version.TriggerWords))
+            : Task.CompletedTask;
+
+    // Esc closes the panel, unless an image viewer is open: the keystroke is the viewer's then (a docked viewer covers
+    // the page; one of this strip's in its own window still shows this panel's pictures). Esc inside the cards' grid
+    // never gets here: the grid is not inside the panel.
+    private Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape" || DockedViewer.Session is not null || _strip?.ViewerOpen == true)
+            return Task.CompletedTask;
+
+        return OnClose.InvokeAsync();
+    }
+}

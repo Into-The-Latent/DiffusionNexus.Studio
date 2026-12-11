@@ -49,6 +49,7 @@
         case ImportSurfaceState.ImportedNothing:
             <p class="lv-title">Your DiffusionNexus library is imported.</p>
             <p class="lv-quiet">None of its LoRA files were found on this PC.</p>
+            <p class="lv-quiet">You can import again in <a href="settings" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">Settings</a>.</p>
             break;
 
         case ImportSurfaceState.Unavailable:

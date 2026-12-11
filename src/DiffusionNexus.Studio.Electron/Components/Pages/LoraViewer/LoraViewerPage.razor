@@ -65,15 +65,20 @@
 
         <SelectionBar Selection="_selection" />
 
-        @* The grid's column; the read-only detail panel (next task) sits beside it and opens on OnOpen. *@
-        <div class="lv-main">
+        @* The grid's column, and the read-only detail panel beside it: a double-click opens it, another switches it. *@
+        <div class="lv-main @(_openCard is not null ? "with-detail" : null)">
             <SelectableGrid TItem="LoraCard" Items="view.Items" Selection="_selection" Layout="_layout"
-                            SelectionChanged="() => { }"
+                            SelectionChanged="() => { }" OnOpen="OpenDetail"
                             Title="c => c.Name" AspectRatio="c => c.PictureAspectRatio">
                 <Tile Context="card">
                     <LoraTile Card="card" />
                 </Tile>
             </SelectableGrid>
+
+            @if (_openCard is { } open)
+            {
+                <LoraDetailPanel Card="open" OnClose="CloseDetail" />
+            }
         </div>
     }
 </div>
@@ -102,6 +107,13 @@
     private IReadOnlyList<LoraCard> _visible = [];
     private int _hiddenCount;
     private IReadOnlyList<string> _visibleBaseModels = [];
+
+    // The mode those were worked out for: a render that runs before the mode's event arrives works them out again.
+    private ContentMode? _visibleMode;
+
+    // The card the detail panel shows; null while it is closed. Only SFW or a reload that loses the card close it by
+    // themselves: the search and the chips only narrow the grid.
+    private LoraCard? _openCard;
 
     // For the offer: the import log's newest run (read once per load) and the probe.
     private ImportRunSummary? _lastRun;
@@ -226,6 +238,11 @@
             return Surface(probed, null, progress, _missing);
         }
 
+        // The mode changed and its event is still on the way (it can come from another window): never a render of the
+        // previous mode's cards.
+        if (_visibleMode != ContentModes.Mode)
+            RefreshVisible();
+
         var items = LoraCardFilter.Apply(_visible, _query, _baseModels, _sort);
         return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels);
     }
@@ -235,15 +252,22 @@
 
     /// <summary>
     /// What SFW leaves visible, and the chips for it, so a hidden card cannot even name its base model. A chip that is
-    /// gone leaves the filter. Run when the cards or the mode change.
+    /// gone leaves the filter, and a detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing
+    /// of an NSFW card stays on screen in SFW mode. Run when the cards or the mode change.
     /// </summary>
     private void RefreshVisible()
     {
-        var visible = ContentRules.Filter(_cards ?? [], c => c.IsNsfw, ContentModes.Mode);
+        var mode = ContentModes.Mode;
+        var visible = ContentRules.Filter(_cards ?? [], c => c.IsNsfw, mode);
         _visible = visible.Items;
+        _visibleMode = mode;
         _hiddenCount = visible.HiddenCount;
         _visibleBaseModels = LoraCardFilter.BaseModelsOf(visible.Items);
         _baseModels.IntersectWith(_visibleBaseModels);
+
+        // By key: a reload brings an equal card as a new instance, and the panel stays as it is.
+        if (_openCard is not null && !_visible.Contains(_openCard))
+            _openCard = null;
     }
 
     /// <summary>
@@ -367,6 +391,12 @@
             _checking = false;
         }
 
+        // A load that landed while this waited asked for a fresh read of the log, and its own call returned at
+        // _checking: read it now. Bounded: each pass marks the log read (a failed read too) or ends with the page;
+        // only another load can ask again.
+        if (!_lastRunRead && !_disposed)
+            await EnsureOfferAsync();
+
         if (!_disposed)
             StateHasChanged();
     }
@@ -384,6 +414,11 @@
         _probe = null;
         return EnsureOfferAsync();
     }
+
+    // A double-click on a card; the grid's own selection is left as the click made it.
+    private void OpenDetail(LoraCard card) => _openCard = card;
+
+    private void CloseDetail() => _openCard = null;
 
     private void ToggleBaseModel(string baseModel)
     {

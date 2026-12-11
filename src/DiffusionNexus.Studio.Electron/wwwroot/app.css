@@ -1287,16 +1287,22 @@ html, body {
     height: 100%;
 }
 
-/* The grid's column; the read-only detail panel sits beside it. */
+/* The grid's column; the read-only detail panel takes a second column beside it, and the grid narrows. */
 .lv-main {
     flex: 1;
     min-height: 0;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
 }
 
-.lv-main .sgrid {
-    flex: 1;
+.lv-main.with-detail {
+    grid-template-columns: minmax(0, 1fr) min(420px, 45%);
+}
+
+.lv-main > .sgrid {
     min-width: 0;
+    min-height: 0;
     overflow: auto;
 }
 
@@ -1609,6 +1615,226 @@ html, body {
 .lv-tools button:disabled {
     opacity: .35;
     cursor: default;
+}
+
+/* The read-only detail panel: the second column of .lv-main, with its own scroll. Not a dialog, no overlay. */
+.lv-detail {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--border);
+    background: var(--panel);
+    outline: none;
+    font-size: 12.5px;
+}
+
+.lv-detail:focus-visible {
+    outline: 1px dashed #4a4a4a;
+    outline-offset: -4px;
+}
+
+.lv-detail-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+}
+
+.lv-detail-name {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.lv-detail-close {
+    flex: none;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    border-radius: 5px;
+    padding: 4px 6px;
+    cursor: pointer;
+}
+
+.lv-detail-close:hover {
+    color: var(--text);
+    background: #2a2a2a;
+}
+
+.lv-detail-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.lv-detail-body p {
+    margin: 0;
+}
+
+.lv-detail-status,
+.lv-detail-meta,
+.lv-detail-none {
+    color: var(--muted);
+}
+
+/* Sections separated like the image viewer's side panel. */
+.lv-detail-section {
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+
+.lv-detail-section h6 {
+    margin: 0 0 6px;
+    font-size: 10px;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.lv-detail-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.lv-detail-chip {
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: rgba(31, 184, 166, .14);
+    color: #9fe3d9;
+    overflow-wrap: anywhere;
+}
+
+.lv-version {
+    width: 100%;
+    height: 26px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: #1f1f1f;
+    border: 1px solid #3a3a3a;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+}
+
+.lv-version:hover {
+    border-color: #4a4a4a;
+}
+
+.lv-copy-words {
+    margin-top: 6px;
+    font: inherit;
+    font-size: 11px;
+    color: #ccc;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 5px;
+    padding: 1px 8px;
+    cursor: pointer;
+}
+
+.lv-copy-words:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.lv-copy-words:disabled {
+    opacity: .35;
+    cursor: default;
+}
+
+.lv-files {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.lv-file {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: #1d1d1e;
+}
+
+.lv-file-name {
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.lv-file-size {
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.lv-file-path,
+.lv-file-hash {
+    grid-column: 1 / -1;
+    color: var(--muted);
+    font-size: 11.5px;
+    overflow-wrap: anywhere;
+}
+
+/* Plain text with its line breaks; never markup. */
+.lv-description {
+    color: #ddd;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* The picture strip: the shared grid, small cells, inside the panel's own scroll. */
+.lora-page .lv-strip .sgrid-grid {
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    padding: 2px;
+    gap: 6px;
+}
+
+.lv-strip-tile {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #1d1d1e;
+}
+
+.lv-video-mark {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, .6);
+    color: #eee;
+}
+
+.lv-strip .hidden-note {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 12px;
 }
 
 /* ---------------------------------------------------------------------------

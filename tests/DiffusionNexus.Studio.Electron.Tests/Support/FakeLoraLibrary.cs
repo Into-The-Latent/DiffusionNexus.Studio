@@ -56,7 +56,38 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
         return Task.FromResult(MissingCount);
     }
 
-    public Task<LoraDetail?> GetDetailAsync(LoraCard card, CancellationToken ct = default) => Task.FromResult<LoraDetail?>(null);
+    /// <summary>
+    /// Holds and answers detail reads per card key. A held read ignores its token on purpose: a test can let a read
+    /// the page already gave up on finish late, and check that it changes nothing.
+    /// </summary>
+    public async Task<LoraDetail?> GetDetailAsync(LoraCard card, CancellationToken ct = default)
+    {
+        DetailReads.Add(card.Key);
+        DetailTokens[card.Key] = ct;
+
+        if (DetailGates.TryGetValue(card.Key, out var gate))
+            await gate.Task;
+
+        if (DetailErrors.TryGetValue(card.Key, out var error))
+            throw error;
+
+        return Details.GetValueOrDefault(card.Key);
+    }
+
+    /// <summary>The detail of each card, by its key; a card without an entry answers null ("no longer in the library").</summary>
+    public Dictionary<string, LoraDetail> Details { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>A read of these cards throws.</summary>
+    public Dictionary<string, Exception> DetailErrors { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>A read of these cards waits until the test completes the source.</summary>
+    public Dictionary<string, TaskCompletionSource> DetailGates { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The card keys read, in order.</summary>
+    public List<string> DetailReads { get; } = [];
+
+    /// <summary>The token of each card's last read.</summary>
+    public Dictionary<string, CancellationToken> DetailTokens { get; } = new(StringComparer.Ordinal);
 
     public Task<PictureSource?> GetPictureSourceAsync(int imageId, CancellationToken ct = default) => Task.FromResult<PictureSource?>(null);
 

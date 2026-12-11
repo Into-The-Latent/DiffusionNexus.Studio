@@ -1,0 +1,102 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Electron.Services.Library
+@inject IContentModeService ContentModes
+@inject ViewerSessions ViewerSessions
+@inject DockedViewerHost DockedViewer
+@inject IViewerWindowHost ViewerWindows
+
+@* One version's preview pictures in the detail panel: the shared grid with a selection of its own, and the image viewer
+   through a link that lives here. The panel keys this component by version, so another version is a new strip: a new
+   selection, and a new link (the old one closes its viewer, a different list). *@
+@{
+    var visible = Visible();
+}
+<div class="lv-strip">
+    @if (_all.Count == 0)
+    {
+        <p class="lv-detail-none">No preview pictures.</p>
+    }
+    else
+    {
+        <SelectableGrid TItem="LoraPicture" Items="visible.Items" Selection="_selection" Layout="GridLayout.Grid"
+                        SelectionChanged="() => { }" Title="p => p.Title" AspectRatio="p => p.AspectRatio"
+                        OnOpen="p => _viewer.Open(p)">
+            <Tile Context="picture">
+                <div class="lv-strip-tile">
+                    @* The same picture markup as the card tiles, "No preview" included; the inline handler is the one
+                       class swap the app allows (see LoraTile). *@
+                    <div class="lv-thumb">
+                        <img loading="lazy" alt="" src="@picture.ThumbnailUrl" onerror="this.parentElement.classList.add('no-pic')" />
+                        <span class="lv-nopic">No preview</span>
+                    </div>
+                    @if (picture.IsVideo)
+                    {
+                        @* The poster only: playing video is not part of this slice. *@
+                        <span class="lv-video-mark">video</span>
+                    }
+                </div>
+            </Tile>
+        </SelectableGrid>
+
+        @if (visible.HiddenCount > 0)
+        {
+            <p class="hidden-note">@LibraryText.Number(visible.HiddenCount) hidden by SFW mode</p>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>The selected version's pictures, in their order.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<LoraPictureDetail> Pictures { get; set; } = [];
+
+    /// <summary>The version's name, for the pictures' titles in the viewer.</summary>
+    [Parameter, EditorRequired] public string VersionName { get; set; } = "";
+
+    // By reference (the model's default for classes): the pictures are built once, below, and the viewer finds its
+    // picture by reference too.
+    private readonly SelectionModel<LoraPicture> _selection = new();
+
+    private ViewerLink<LoraPicture> _viewer = default!;
+
+    // Built once per strip, so the grid and the viewer get the same instances from render to render.
+    private IReadOnlyList<LoraPicture> _all = [];
+
+    // What the mode leaves of them; worked out again only when the mode changes.
+    private VisibleSet<LoraPicture> _visible = new([], 0);
+    private ContentMode? _visibleMode;
+
+    /// <summary>Whether this strip's image viewer is open (docked or in its own window): Esc belongs to it then.</summary>
+    public bool ViewerOpen => _viewer.Session is { IsClosed: false };
+
+    protected override void OnInitialized()
+    {
+        _all = [.. Pictures.Select((p, i) => new LoraPicture(p, $"{VersionName}, preview {i + 1}"))];
+
+        // Read-only: no "Send To…" from this viewer.
+        _viewer = new ViewerLink<LoraPicture>(_selection, ViewerSessions, DockedViewer, ViewerWindows, [], work => InvokeAsync(work), ex => DispatchExceptionAsync(ex));
+        ContentModes.Changed += OnModeChanged;
+    }
+
+    public void Dispose()
+    {
+        ContentModes.Changed -= OnModeChanged;
+        _viewer.Dispose();
+    }
+
+    private VisibleSet<LoraPicture> Visible()
+    {
+        var mode = ContentModes.Mode;
+        if (_visibleMode != mode)
+        {
+            _visible = ContentRules.Filter(_all, p => p.IsNsfw, mode);
+            _visibleMode = mode;
+        }
+
+        return _visible;
+    }
+
+    // The grid hands the new list to the selection on render: hidden pictures leave it, and an open viewer follows.
+    private void OnModeChanged() => _ = InvokeAsync(StateHasChanged);
+}

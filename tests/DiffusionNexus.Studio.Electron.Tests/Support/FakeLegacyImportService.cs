@@ -101,10 +101,16 @@ internal sealed class FakeLegacyImportService : ILegacyImportService
 
     public Task<string> ResolveSourcePathAsync(CancellationToken ct = default) => Task.FromResult(Probe.Path);
 
-    public Task<LegacyProbe> ProbeAsync(CancellationToken ct = default)
+    /// <summary>When set, a probe waits for it before it answers.</summary>
+    public Task? ProbeGate { get; set; }
+
+    public async Task<LegacyProbe> ProbeAsync(CancellationToken ct = default)
     {
         ProbeCalls++;
-        return ProbeError is null ? Task.FromResult(Probe) : Task.FromException<LegacyProbe>(ProbeError);
+        if (ProbeGate is { } gate)
+            await gate;
+
+        return ProbeError is null ? Probe : throw ProbeError;
     }
 
     /// <summary>As the real service: the run's first state is set at once.</summary>

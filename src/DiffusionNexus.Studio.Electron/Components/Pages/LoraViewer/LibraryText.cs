@@ -12,4 +12,31 @@ internal static class LibraryText
 
     /// <summary>"1 file", "3,190 files".</summary>
     public static string Count(int value, string one, string many) => $"{Number(value)} {(value == 1 ? one : many)}";
+
+    /// <summary>
+    /// A file size in binary units: "812 B", "812 KB", then one decimal from megabytes on ("217.9 MB", "1.2 GB");
+    /// "–" when it is unknown.
+    /// </summary>
+    public static string Size(long? bytes)
+    {
+        if (bytes is not { } value)
+            return "–";
+
+        if (value < 1024)
+            return $"{value.ToString("N0", CultureInfo.InvariantCulture)} B";
+
+        if (value < 1024L * 1024)
+            return $"{(value / 1024.0).ToString("N0", CultureInfo.InvariantCulture)} KB";
+
+        string[] units = ["MB", "GB", "TB"];
+        var size = value / (1024.0 * 1024);
+        var unit = 0;
+        while (size >= 1024 && unit < units.Length - 1)
+        {
+            size /= 1024;
+            unit++;
+        }
+
+        return $"{size.ToString("F1", CultureInfo.InvariantCulture)} {units[unit]}";
+    }
 }

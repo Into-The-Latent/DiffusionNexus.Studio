@@ -23,6 +23,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
 /// The real LoRA Viewer: the painted import surface while Studio has no cards, then the grid with search, base-model
 /// chips, sort, layouts and the card buttons. Fakes only; no database, no time.
 /// </summary>
+[Collection(LoraSearchBoxCollection.Name)]
 public class LoraViewerPageTests : BunitContext
 {
     private const string OldDatabase = @"X:\Fixture\Old\Diffusion_Nexus-core.db";
@@ -55,6 +56,11 @@ public class LoraViewerPageTests : BunitContext
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IDesktopShell>(_shell);
+
+        // The detail panel's picture strip opens the image viewer.
+        Services.AddScoped<DockedViewerHost>();
+        Services.AddSingleton(new ViewerSessions());
+        Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
     }
 
     // ---------- helpers ----------
@@ -70,24 +76,8 @@ public class LoraViewerPageTests : BunitContext
         int? pageId = null,
         int? versionId = null,
         int versions = 1,
-        DateTimeOffset? addedAt = null) => new()
-        {
-            Key = $"model:{id}|x:\\fixture\\loras",
-            ModelIds = [id],
-            Name = name,
-            BaseModels = baseModels ?? ["SDXL 1.0"],
-            PictureId = pictureId,
-            PictureAspectRatio = ratio,
-            TriggerWords = triggerWords ?? [],
-            FileName = name.Replace(' ', '_'),
-            FilePath = $"X:\\Fixture\\Loras\\{name.Replace(' ', '_')}.safetensors",
-            FolderPath = @"X:\Fixture\Loras",
-            CivitaiPageId = pageId,
-            CivitaiVersionId = versionId,
-            AddedAt = addedAt ?? new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
-            VersionCount = versions,
-            Verdict = new NsfwVerdict(nsfw ? NsfwHideReason.RatedNsfwByYou : NsfwHideReason.None),
-        };
+        DateTimeOffset? addedAt = null) =>
+        LoraFixtures.Card(id, name, nsfw, baseModels, triggerWords, pictureId, ratio, pageId, versionId, versions, addedAt);
 
     // As MainLayout does: the header outlet (search, sort, layout switch) and the page.
     private IRenderedComponent<IComponent> RenderPage() =>
@@ -608,6 +598,22 @@ public class LoraViewerPageTests : BunitContext
         tiles["Forest"].RenderCount.Should().Be(tileRenders["Forest"]);
         tiles["Neon"].RenderCount.Should().Be(tileRenders["Neon"]);
 
+        // Task 10: opening the detail panel, switching its version and closing it render no tile either.
+        var forest = _library.Cards.Single(c => c.Name == "Forest");
+        _library.Details[forest.Key] = LoraFixtures.Detail("Forest",
+        [
+            LoraFixtures.Version(20, "v2", triggerWords: ["moss"]),
+            LoraFixtures.Version(10, "v1", installed: false, triggerWords: ["fern"]),
+        ]);
+        TileOf(cut, "Forest").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find("select.lv-version").Should().NotBeNull());
+        cut.Find("select.lv-version").Change("10");
+        cut.WaitForAssertion(() => cut.Find(".lv-trigger-words").TextContent.Should().Contain("fern"));
+        cut.Find("button.lv-detail-close").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".lv-detail").Should().BeEmpty());
+        tiles["Forest"].RenderCount.Should().Be(tileRenders["Forest"]);
+        tiles["Neon"].RenderCount.Should().Be(tileRenders["Neon"]);
+
         // A reload brings new instances: those tiles render again. (bunit counts a tile's own render plus its
         // children's, so the count goes up by more than one.)
         _library.Cards = [Card(1, "Neon"), Card(2, "Forest"), Card(3, "Desert")];
@@ -622,6 +628,7 @@ public class LoraViewerPageTests : BunitContext
     [
         "Your DiffusionNexus library is imported.",
         "None of its LoRA files were found on this PC.",
+        "You can import again in Settings.",
     ];
 
     [Fact]
@@ -637,6 +644,9 @@ public class LoraViewerPageTests : BunitContext
         Surface(cut).GetAttribute("role").Should().BeNull();
         Surface(cut).GetAttribute("tabindex").Should().BeNull();
         cut.Find(".lv-missing-note").TextContent.Should().StartWith("4 files no longer on disk");
+
+        // Task 10: the way to import again is named and linked, as in Not found.
+        cut.Find(".lv-surface a[href='settings']").TextContent.Should().Be("Settings");
 
         Surface(cut).Click();
         Surface(cut).KeyDown(new KeyboardEventArgs { Key = "Enter" });
@@ -1027,5 +1037,65 @@ public class LoraViewerPageTests : BunitContext
         await act.Should().NotThrowAsync();
         await Task.Yield();
         _library.Calls.Should().Be(reads);
+    }
+
+    // Task 10, correction 1: a render already queued when the mode changed (its event still on the way from another
+    // window) must not show the previous mode's cards.
+    [Fact]
+    public void ARender_BeforeTheModeEventArrives_AlreadyUsesTheNewMode()
+    {
+        _library.Cards = [Card(1, "Safe"), Card(2, "Spicy", nsfw: true)];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Safe", "Spicy"));
+
+        // The service holds the new mode, but its Changed event has not reached the page yet.
+        _mode.Mode = ContentMode.Sfw;
+        cut.FindComponent<LoraViewerPage>().Render();
+
+        TileNames(cut).Should().Equal("Safe");
+        cut.Markup.Should().NotContain("Spicy");
+        cut.Find("p.hidden-note").TextContent.Should().Be("1 hidden by SFW mode");
+    }
+
+    // Task 10, correction 2: a load that lands while the offer waits on the probe resets the last-run read; the offer
+    // must read it again afterwards instead of staying on "Looking for your DiffusionNexus library…".
+    [Fact]
+    public void ALoad_WhileTheProbeIsOpen_IsFollowedByAFreshReadOfTheLastRun()
+    {
+        var probe = new TaskCompletionSource();
+        _import.ProbeGate = probe.Task;
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => _import.ProbeCalls.Should().Be(1));
+        _import.LastRunCalls.Should().Be(1);
+
+        // A run completes in another window meanwhile; its last batch reloads the page (still no cards).
+        _import.LastRun = FakeLegacyImportService.Run("Completed");
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => _library.CardReads.Should().Be(2));
+
+        _import.ProbeGate = null;
+        cut.InvokeAsync(probe.SetResult);
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(ImportedNothingLines));
+        _import.LastRunCalls.Should().Be(2);
+    }
+
+    [Fact]
+    public void ALastRunRead_ThatKeepsFailing_DoesNotLoop()
+    {
+        var probe = new TaskCompletionSource();
+        _import.ProbeGate = probe.Task;
+        _import.LastRunError = new InvalidOperationException("database is locked");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => _import.ProbeCalls.Should().Be(1));
+
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => _library.CardReads.Should().Be(2));
+        _import.ProbeGate = null;
+        cut.InvokeAsync(probe.SetResult);
+
+        // One more read for the load that landed, then the probe's answer: no endless retry.
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        _import.LastRunCalls.Should().Be(2);
     }
 }
