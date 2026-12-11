@@ -8,7 +8,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// The settings file. Read and written as a JSON object rather than a fixed type, so keys a later
 /// build adds survive being saved by an older one (a user who goes back to Stable keeps them).
 /// Written to a temp file and moved into place, so a crash mid-write leaves the old file whole.
-/// Register one instance per file: the write lock lives in it.
+/// Register one instance per file: the lock lives in it, and it serialises the reads with the writes.
 /// </summary>
 public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 {
@@ -40,14 +40,37 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     // every service that keeps a field in this file.
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    /// <summary>Waits before try <c>n</c> (1-based) of a move or read another process blocked. Tests pass their own.</summary>
+    internal Func<int, CancellationToken, Task> RetryWait { get; init; } = (_, ct) => Task.Delay(RetryDelay, ct);
+
+    // How often a move into place or a read is tried while another process (antivirus, a second Studio) holds
+    // the file, and how long it waits between: about a quarter of a second in all, then the original error.
+    private const int Attempts = 5;
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(60);
+
     public async Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
+    {
+        // Under the saves' gate: a read that meets a save's move into place fails the save (Windows will not replace
+        // a file that is open) or reads as a reset.
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await LoadUnderGateAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<SettingsLoad> LoadUnderGateAsync(CancellationToken ct)
     {
         if (!File.Exists(path)) return new SettingsLoad(Defaults, WasReset: false);
 
         JsonNode? document;
         try
         {
-            document = JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false));
+            document = JsonNode.Parse(await ReadTextAsync(ct).ConfigureAwait(false));
             // JsonObject builds its key table on first use, and only then throws for a duplicate key.
             if (document is JsonObject o) _ = o.Count;
         }
@@ -171,11 +194,79 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
             var temp = path + ".tmp";
             await File.WriteAllTextAsync(temp, document.ToJsonString(Indented), ct).ConfigureAwait(false);
-            File.Move(temp, path, overwrite: true);
+            await MoveIntoPlaceAsync(temp, ct).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    // Another process may hold the file a moment (antivirus, the installed Studio reading it): Windows then refuses
+    // to replace it, with UnauthorizedAccessException even when the reader shares delete. Tried a few times; when it
+    // still fails, the original error is thrown and the temp file is removed.
+    private async Task MoveIntoPlaceAsync(string temp, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(temp, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < Attempts && await WaitAsync(attempt, ct).ConfigureAwait(false))
+                    continue;
+
+                TryDelete(temp);
+                throw;
+            }
+        }
+    }
+
+    // The whole file, tried again while another process holds it without sharing read.
+    private async Task<string> ReadTextAsync(CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
+            }
+            catch (IOException ex) when (IsSharingViolation(ex) && attempt < Attempts)
+            {
+                await RetryWait(attempt, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    // False when the wait was cancelled: the caller then gives up with its own error, not a cancel.
+    private async Task<bool> WaitAsync(int attempt, CancellationToken ct)
+    {
+        try
+        {
+            await RetryWait(attempt, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    // ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33).
+    private static bool IsSharingViolation(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33;
+
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A stray temp file is overwritten by the next save.
         }
     }
 
@@ -248,7 +339,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
         try
         {
-            if (JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)) is JsonObject existing)
+            if (JsonNode.Parse(await ReadTextAsync(ct).ConfigureAwait(false)) is JsonObject existing)
             {
                 // JsonObject builds its key table on first use, and only then throws for a duplicate key.
                 // Touch it here, inside the try, rather than in the caller.

@@ -17,7 +17,8 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
     private string SettingsPath => Path.Combine(_dir, "settings.json");
 
-    private JsonStudioSettingsStore Store() => new(SettingsPath);
+    // No real wait between tries: a test that holds the file for good would otherwise wait the store's full retry time.
+    private JsonStudioSettingsStore Store() => new(SettingsPath) { RetryWait = (_, _) => Task.CompletedTask };
 
     private void WriteFile(string content)
     {
@@ -214,17 +215,96 @@ public class JsonStudioSettingsStoreTests : IDisposable
     public async Task Concurrent_updates_keep_both_fields()
     {
         var store = Store();
+        await store.SaveLegacyDatabasePathAsync(@"X:\Fixture\old.db");
 
-        for (var i = 0; i < 20; i++)
+        for (var i = 0; i < 40; i++)
         {
-            await Task.WhenAll(
+            // Loads run beside the saves until both are done (the grid reads the LoRA folders while the import writes
+            // its settings): a read must never meet the move into place, which fails the save or reads as a reset.
+            var saves = Task.WhenAll(
                 Task.Run(() => store.SaveChannelAsync(i % 2 == 0 ? UpdateChannel.Preview : UpdateChannel.Stable)),
                 Task.Run(() => store.SaveSidebarCollapsedAsync(i % 2 == 0)));
+            var loads = Enumerable.Range(0, 3).Select(_ => Task.Run(async () =>
+            {
+                var seen = new List<SettingsLoad>();
+                do
+                {
+                    seen.Add(await store.LoadAsync());
+                }
+                while (!saves.IsCompleted);
+                return seen;
+            })).ToArray();
 
+            await saves;
+            var seen = (await Task.WhenAll(loads)).SelectMany(l => l).ToList();
+
+            seen.Should().OnlyContain(l => !l.WasReset && l.Settings.LegacyDatabasePath == @"X:\Fixture\old.db");
             (await store.LoadAsync()).Settings.Should().Be(new StudioSettings(
                 i % 2 == 0 ? UpdateChannel.Preview : UpdateChannel.Stable,
-                SidebarCollapsed: i % 2 == 0));
+                SidebarCollapsed: i % 2 == 0,
+                LegacyDatabasePath: @"X:\Fixture\old.db"));
         }
+    }
+
+    [Fact]
+    public async Task Save_retries_while_another_process_holds_the_file_open()
+    {
+        WriteFile("{\"channel\":\"Stable\"}");
+        var held = new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var waits = 0;
+
+        // The store's wait between tries is where the other process lets go: the test releases its handle there, so
+        // nothing depends on timing.
+        var store = new JsonStudioSettingsStore(SettingsPath)
+        {
+            RetryWait = (_, _) =>
+            {
+                waits++;
+                held.Dispose();
+                return Task.CompletedTask;
+            },
+        };
+
+        await store.SaveChannelAsync(UpdateChannel.Preview);
+
+        waits.Should().Be(1);
+        (await store.LoadAsync()).Settings.Channel.Should().Be(UpdateChannel.Preview);
+        Directory.GetFiles(_dir).Should().Equal(SettingsPath);
+    }
+
+    [Fact]
+    public async Task Save_gives_up_with_the_original_error_and_removes_its_temp_file()
+    {
+        WriteFile("{\"channel\":\"Stable\"}");
+        var waits = 0;
+        var store = new JsonStudioSettingsStore(SettingsPath) { RetryWait = (_, _) => { waits++; return Task.CompletedTask; } };
+
+        using (new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var act = () => store.SaveChannelAsync(UpdateChannel.Preview);
+            (await act.Should().ThrowAsync<Exception>()).Which.Should().Match<Exception>(e => e is IOException || e is UnauthorizedAccessException);
+        }
+
+        waits.Should().BeGreaterThan(0).And.BeLessThan(10, "the retry is bounded");
+        Directory.GetFiles(_dir).Should().Equal(SettingsPath);
+        (await store.LoadAsync()).Settings.Channel.Should().Be(UpdateChannel.Stable);
+    }
+
+    [Fact]
+    public async Task Load_retries_a_sharing_violation_before_it_falls_back()
+    {
+        WriteFile("{\"channel\":\"Preview\"}");
+        var held = new FileStream(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var store = new JsonStudioSettingsStore(SettingsPath)
+        {
+            RetryWait = (_, _) =>
+            {
+                held.Dispose();
+                return Task.CompletedTask;
+            },
+        };
+
+        (await store.LoadAsync()).Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Preview), WasReset: false));
     }
 
     // Review of PR #9: a sidebar save rewrote the channel ("Nope" became "Stable").
