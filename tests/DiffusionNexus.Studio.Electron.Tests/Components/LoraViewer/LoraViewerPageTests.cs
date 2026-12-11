@@ -61,6 +61,10 @@ public class LoraViewerPageTests : BunitContext
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
+
+        // The page as the circuit renders it; the static prerender reads nothing (its own test). After the services:
+        // this resolves the renderer.
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
     // ---------- helpers ----------
@@ -223,6 +227,32 @@ public class LoraViewerPageTests : BunitContext
 
         Surface(cut).Click();
         _import.StartCalls.Should().Be(0);
+    }
+
+    // Final review E2: a full load (Ctrl+R) renders the page statically first and then again in the circuit. Only the
+    // circuit reads: the prerender would hold the HTML back, and the reads (the old app's database too) would run twice.
+    [Fact]
+    public void Prerender_ShowsTheHeaderAndLoading_AndReadsNothing()
+    {
+        SetRendererInfo(new RendererInfo("Static", isInteractive: false));
+        _library.Cards = [Card(1, "Neon")];
+
+        var cut = RenderPage();
+
+        cut.Find(".crumb").TextContent.Should().Be("LoRA Viewer");
+        cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading…");
+        cut.FindAll(".sgrid, .lv-surface").Should().BeEmpty();
+        _library.Calls.Should().Be(0);
+        _library.MissingListReads.Should().Be(0);
+        _import.ProbeCalls.Should().Be(0);
+        _import.LastRunCalls.Should().Be(0);
+
+        // An import event in the prerender reads nothing either.
+        _import.RaiseBatchCommitted();
+        _import.RaiseChanged();
+        cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading…");
+        _library.Calls.Should().Be(0);
+        _import.ProbeCalls.Should().Be(0);
     }
 
     [Fact]

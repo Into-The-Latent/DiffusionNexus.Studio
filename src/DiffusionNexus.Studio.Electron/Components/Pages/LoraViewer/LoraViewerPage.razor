@@ -38,7 +38,11 @@
         </div>
     }
 
-    @if (view.Surface is { } state)
+    @if (view.Loading)
+    {
+        <p class="lv-loading">Loading…</p>
+    }
+    else if (view.Surface is { } state)
     {
         <ImportSurface State="state" Probe="_probe" Progress="view.Progress" Message="@view.Message"
                        OnStart="StartImport" OnRecheck="RecheckAsync" OnCancel="Import.Cancel" />
@@ -128,7 +132,7 @@
     private ImportRunWatcher _runs = null!;
 
     // The view of the last render; the header reads it.
-    private PageView _view = new(null, null, new ImportProgress(ImportPhase.Idle, 0, 0, null), false, false, [], 0, 0, []);
+    private PageView _view = new(null, null, new ImportProgress(ImportPhase.Idle, 0, 0, null), false, false, [], 0, 0, [], Loading: true);
 
     private RenderFragment? _header;
 
@@ -164,7 +168,8 @@
         IReadOnlyList<LoraCard> Items,
         int HiddenCount,
         int Missing,
-        IReadOnlyList<string> BaseModels);
+        IReadOnlyList<string> BaseModels,
+        bool Loading = false);
 
     protected override async Task OnInitializedAsync()
     {
@@ -175,6 +180,11 @@
 
         // Unavailable: the page says why and asks the library nothing.
         if (Database.Status != DatabaseStatus.Ready)
+            return;
+
+        // The static prerender of a full load (Ctrl+R) reads nothing: it would hold the HTML back, and the circuit's own
+        // instance reads it all again. It shows the header and "Loading…".
+        if (!RendererInfo.IsInteractive)
             return;
 
         await ReloadAsync();
@@ -201,9 +211,9 @@
         if (_loadError is not null)
             return Surface(ImportSurfaceState.Unavailable, _loadError, progress, missing: 0);
 
-        // Still loading: only the header.
+        // Still loading (or the static prerender, which never loads): the header and "Loading…".
         if (_cards is null)
-            return new PageView(null, null, progress, false, false, [], 0, 0, []);
+            return new PageView(null, null, progress, false, false, [], 0, 0, [], Loading: true);
 
         var running = IsRunning(progress.Phase);
 
@@ -277,7 +287,8 @@
     /// </summary>
     private async Task ReloadAsync()
     {
-        if (Database.Status != DatabaseStatus.Ready)
+        // An import event during the static prerender reads nothing either.
+        if (Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
             return;
 
         if (_loading)
@@ -339,7 +350,8 @@
     /// </summary>
     private async Task EnsureOfferAsync()
     {
-        var needed = Database.Status == DatabaseStatus.Ready
+        var needed = RendererInfo.IsInteractive
+            && Database.Status == DatabaseStatus.Ready
             && _loadError is null
             && _cards is { Count: 0 }
             && !IsRunning(Import.Current.Phase)

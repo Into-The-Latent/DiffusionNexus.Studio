@@ -1882,6 +1882,20 @@ html, body {
     color: var(--muted);
 }
 
+/* The library pages before their first read (the static prerender of a full load, then the circuit's first moment). */
+.lv-loading,
+.mf-loading {
+    margin: 0;
+    padding: 14px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.mf-loading {
+    padding: 0;
+    margin-top: 10px;
+}
+
 .mf-head {
     display: flex;
     align-items: center;

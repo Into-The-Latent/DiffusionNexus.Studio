@@ -29,6 +29,11 @@
     {
         <p class="mf-error">Studio's library could not be opened: @(Database.Error ?? "it has not been opened yet.")</p>
     }
+    else if (!RendererInfo.IsInteractive)
+    {
+        @* The static prerender of a full load: the circuit's own instance does the check, once. *@
+        <p class="mf-loading">Loading…</p>
+    }
     else if (_error is not null)
     {
         <p class="mf-error">@_error</p>
@@ -162,8 +167,9 @@
     {
         ContentModes.Changed += OnModeChanged;
 
-        // Unavailable: the page says why and asks the library nothing.
-        if (Database.Status != DatabaseStatus.Ready)
+        // Unavailable: the page says why and asks the library nothing. The static prerender of a full load (Ctrl+R)
+        // checks nothing: it would hold the HTML back, and the circuit's own instance would check the disk again.
+        if (Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
             return;
 
         await CheckAsync();
@@ -185,7 +191,7 @@
     /// </summary>
     private async Task CheckAsync()
     {
-        if (_checking || _removing || _disposed || Database.Status != DatabaseStatus.Ready)
+        if (_checking || _removing || _disposed || Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
             return;
 
         var check = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);

@@ -52,6 +52,9 @@ public class LoraDetailPanelTests : BunitContext
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
 
+        // The page as the circuit renders it (after the services: this resolves the renderer).
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+
         _library.Cards = [_neon, _forest];
         _library.Details[_neon.Key] = NeonDetail();
         _library.Details[_forest.Key] = Detail("Forest", [Version(30, "Forest v1", triggerWords: ["moss"])], creator: null);

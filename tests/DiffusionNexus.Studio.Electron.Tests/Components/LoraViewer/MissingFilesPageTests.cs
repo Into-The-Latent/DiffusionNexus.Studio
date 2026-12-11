@@ -43,6 +43,10 @@ public class MissingFilesPageTests : BunitContext
         Services.AddSingleton<ILoraLibrary>(_library);
         Services.AddSingleton<IStudioDatabase>(_database);
         Services.AddSingleton<IContentModeService>(_mode);
+
+        // The page as the circuit renders it; the static prerender reads nothing (its own test). After the services:
+        // this resolves the renderer.
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
     // ---------- helpers ----------
@@ -157,6 +161,22 @@ public class MissingFilesPageTests : BunitContext
             CultureInfo.CurrentCulture = culture;
             CultureInfo.CurrentUICulture = uiCulture;
         }
+    }
+
+    // Final review E2: the static prerender of a full load (Ctrl+R) neither checks the disk nor reads the list; the
+    // circuit does it, once.
+    [Fact]
+    public void Prerender_ShowsTheHeaderAndLoading_AndChecksNothing()
+    {
+        SetRendererInfo(new RendererInfo("Static", isInteractive: false));
+        _library.MissingFiles = [Missing(1, "Neon")];
+
+        var cut = RenderPage();
+
+        Text(cut, ".crumb b").Should().Be("Missing files");
+        Text(cut, ".mf-page .mf-loading").Should().Be("Loading…");
+        cut.FindAll(".mf-check, .mf-head, li.mf-row, .mf-empty, .mf-error").Should().BeEmpty();
+        _library.Calls.Should().Be(0);
     }
 
     // No flash of "No missing files" between the end of the check and the list.
