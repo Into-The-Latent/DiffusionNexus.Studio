@@ -345,11 +345,6 @@ namespace DiffusionNexus.Studio.Data.Store.Migrations
                 column: "CivitaiId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_ModelImages_ModelVersionId",
-                table: "ModelImages",
-                column: "ModelVersionId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_ModelImages_ModelVersionId_SortOrder",
                 table: "ModelImages",
                 columns: new[] { "ModelVersionId", "SortOrder" });

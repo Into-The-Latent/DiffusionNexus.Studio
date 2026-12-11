@@ -12,7 +12,7 @@ internal sealed class ModelImageConfiguration : IEntityTypeConfiguration<ModelIm
         entity.HasKey(e => e.Id);
 
         entity.HasIndex(e => e.CivitaiId);
-        entity.HasIndex(e => e.ModelVersionId);
+        // Also serves every lookup by version alone, so there is no index on ModelVersionId by itself.
         entity.HasIndex(e => new { e.ModelVersionId, e.SortOrder });
 
         entity.Property(e => e.Url).IsRequired().HasMaxLength(2000);

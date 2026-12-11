@@ -13,7 +13,8 @@ internal sealed class ModelConfiguration : IEntityTypeConfiguration<Model>
 
         entity.HasIndex(e => e.CivitaiId).IsUnique().HasFilter("[CivitaiId] IS NOT NULL");
         entity.HasIndex(e => e.CivitaiModelPageId);
-        // The import looks rows up by the old app's ID to skip what it already brought over.
+        // The old app's ID of an imported row. The import reads all of them into memory once per run (LegacyId IS NOT
+        // NULL) to skip what it already brought over; it never looks one up on its own.
         entity.HasIndex(e => e.LegacyId);
         entity.HasIndex(e => e.Name);
         entity.HasIndex(e => e.Type);

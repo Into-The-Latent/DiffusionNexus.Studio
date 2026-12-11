@@ -436,8 +436,6 @@ namespace DiffusionNexus.Studio.Data.Store.Migrations
 
                     b.HasIndex("CivitaiId");
 
-                    b.HasIndex("ModelVersionId");
-
                     b.HasIndex("ModelVersionId", "SortOrder");
 
                     b.ToTable("ModelImages", (string)null);

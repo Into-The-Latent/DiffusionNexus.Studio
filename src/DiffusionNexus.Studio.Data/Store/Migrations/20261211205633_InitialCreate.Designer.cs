@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace DiffusionNexus.Studio.Data.Store.Migrations
 {
     [DbContext(typeof(StudioDbContext))]
-    [Migration("20261211134346_InitialCreate")]
+    [Migration("20261211205633_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -438,8 +438,6 @@ namespace DiffusionNexus.Studio.Data.Store.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CivitaiId");
-
-                    b.HasIndex("ModelVersionId");
 
                     b.HasIndex("ModelVersionId", "SortOrder");
 
