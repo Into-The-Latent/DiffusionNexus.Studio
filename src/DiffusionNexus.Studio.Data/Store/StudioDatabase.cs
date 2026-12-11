@@ -9,6 +9,12 @@ public enum DatabaseStatus
     /// <summary><see cref="IStudioDatabase.InitializeAsync"/> has not run yet.</summary>
     NotInitialized,
 
+    /// <summary>
+    /// <see cref="IStudioDatabase.InitializeAsync"/> runs: the file may be mid-backup or mid-migration. Pages treat it and
+    /// <see cref="NotInitialized"/> alike (<see cref="DatabaseStatusExtensions.IsOpening"/>).
+    /// </summary>
+    Opening,
+
     /// <summary>Created or migrated; the library can be used.</summary>
     Ready,
 
@@ -16,18 +22,42 @@ public enum DatabaseStatus
     Unavailable,
 }
 
-/// <summary>Creates and migrates Studio's library database once at startup.</summary>
+/// <summary>What a page makes of a <see cref="DatabaseStatus"/>.</summary>
+public static class DatabaseStatusExtensions
+{
+    /// <summary>
+    /// Whether the library is still opening: <see cref="DatabaseStatus.NotInitialized"/> (the opening has not started
+    /// yet) and <see cref="DatabaseStatus.Opening"/> alike. Pages say "Opening your library…" and wait for
+    /// <see cref="IStudioDatabase.Changed"/>.
+    /// </summary>
+    public static bool IsOpening(this DatabaseStatus status) => status is DatabaseStatus.NotInitialized or DatabaseStatus.Opening;
+}
+
+/// <summary>
+/// Creates and migrates Studio's library database once at startup, in the background: the window never waits for it
+/// (owner's decision, 2026-12-11). Pages read <see cref="Status"/> and follow <see cref="Changed"/>.
+/// </summary>
 public interface IStudioDatabase
 {
+    /// <summary>Safe to read from any thread.</summary>
     DatabaseStatus Status { get; }
 
-    /// <summary>Why the database is <see cref="DatabaseStatus.Unavailable"/>; null otherwise.</summary>
+    /// <summary>Why the database is <see cref="DatabaseStatus.Unavailable"/>; null otherwise. Safe to read from any thread.</summary>
     string? Error { get; }
 
     /// <summary>
-    /// Creates the file, or backs it up and migrates it, then sets WAL. Never throws for a broken or locked
-    /// database, so the app still starts: it sets <see cref="DatabaseStatus.Unavailable"/> instead. Only a
-    /// cancellation of <paramref name="ct"/> propagates.
+    /// Raised after every change of <see cref="Status"/>, on the thread the opening runs on: handlers marshal to their
+    /// own sync context (a page through <c>InvokeAsync</c>). A handler that throws reaches neither the opening nor the
+    /// other handlers.
+    /// </summary>
+    event Action? Changed;
+
+    /// <summary>
+    /// Creates the file, or backs it up and migrates it, then sets WAL. Runs once: a call while it runs gets the running
+    /// call's task, a call after it ended a completed task. Never throws for a broken or locked database, so the app
+    /// still starts: it sets <see cref="DatabaseStatus.Unavailable"/> instead. Only a cancellation of
+    /// <paramref name="ct"/> propagates; a cancelled opening goes back to <see cref="DatabaseStatus.NotInitialized"/>
+    /// and may be started again.
     /// </summary>
     Task InitializeAsync(CancellationToken ct = default);
 }
@@ -42,9 +72,20 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
 {
     private readonly string _file = Path.GetFullPath(options.DatabaseFile);
 
-    public DatabaseStatus Status { get; private set; } = DatabaseStatus.NotInitialized;
+    // Guards the start of the opening: _opening is set while one runs or after it ended, so only one runs.
+    private readonly Lock _gate = new();
+    private TaskCompletionSource? _opening;
 
-    public string? Error { get; private set; }
+    // Read by pages on their own threads while the opening writes them: the error is written before the status, so a
+    // reader that sees Unavailable sees its message.
+    private volatile DatabaseStatus _status = DatabaseStatus.NotInitialized;
+    private volatile string? _error;
+
+    public DatabaseStatus Status => _status;
+
+    public string? Error => _error;
+
+    public event Action? Changed;
 
     /// <summary>
     /// The design's connection string. Built, not concatenated, so a quote or a semicolon in the path cannot
@@ -57,25 +98,79 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
         DefaultTimeout = 30,
     }.ToString();
 
-    public async Task InitializeAsync(CancellationToken ct = default)
+    public Task InitializeAsync(CancellationToken ct = default)
     {
-        ct.ThrowIfCancellationRequested();
+        if (ct.IsCancellationRequested)
+            return Task.FromCanceled(ct);
 
+        TaskCompletionSource opening;
+        lock (_gate)
+        {
+            // Running or ended: the one opening's task. A second backup or migration of the same file must never start.
+            if (_opening is { } started)
+                return started.Task;
+
+            _opening = opening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        // Outside the lock: the handlers of Changed run on this thread.
+        _ = OpenAsync(opening, ct);
+        return opening.Task;
+    }
+
+    /// <summary>The opening itself. Never throws: its end is the task of <paramref name="opening"/>.</summary>
+    private async Task OpenAsync(TaskCompletionSource opening, CancellationToken ct)
+    {
+        SetStatus(DatabaseStatus.Opening, error: null);
         try
         {
             await CreateOrMigrateAsync(ct);
-            Error = null;
-            Status = DatabaseStatus.Ready;
+            SetStatus(DatabaseStatus.Ready, error: null);
+            opening.SetResult();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            throw;
+            // Nothing was opened: a later call may start again.
+            lock (_gate)
+                _opening = null;
+
+            SetStatus(DatabaseStatus.NotInitialized, error: null);
+            opening.SetCanceled(ct);
         }
         catch (Exception ex)
         {
             // The app still starts; the pages that need the library show this message instead.
-            Error = Describe(ex);
-            Status = DatabaseStatus.Unavailable;
+            SetStatus(DatabaseStatus.Unavailable, Describe(ex));
+            opening.SetResult();
+        }
+    }
+
+    private void SetStatus(DatabaseStatus status, string? error)
+    {
+        _error = error;
+        _status = status;
+        Raise(Changed);
+    }
+
+    /// <summary>
+    /// Calls each handler on its own: one that throws (a page that went away) must not stop the opening or keep the
+    /// others from hearing about it. The pattern of <c>LegacyImportService.Raise</c>.
+    /// </summary>
+    private static void Raise(Action? handlers)
+    {
+        if (handlers is null)
+            return;
+
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((Action)handler)();
+            }
+            catch (Exception)
+            {
+                // The opening goes on; the page that threw has its own error handling.
+            }
         }
     }
 

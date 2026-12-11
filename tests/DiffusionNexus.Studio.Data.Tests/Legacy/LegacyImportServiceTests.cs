@@ -259,6 +259,20 @@ public class LegacyImportServiceTests : IDisposable
         (await harness.Service.GetLastRunAsync()).Should().BeNull("there is no library to read a run from");
     }
 
+    // Owner's decision of 2026-12-11: the library opens in the background, so a start can come while it opens.
+    [Theory]
+    [InlineData(DatabaseStatus.NotInitialized)]
+    [InlineData(DatabaseStatus.Opening)]
+    public async Task LibraryStillOpening_EndsInFailed_SayingSo(DatabaseStatus status)
+    {
+        var harness = await ServiceAsync(Fixture(b => b.AddModel()), status: status);
+
+        harness.Service.Start();
+        var end = await WhenAsync(harness.Service, Ended);
+
+        (end.Phase, end.Message).Should().Be((ImportPhase.Failed, "Studio's library is still opening."));
+    }
+
     [Fact]
     public async Task LibraryNotReady_RowCannotBeWritten_KeepsTheLibrarysMessage()
     {

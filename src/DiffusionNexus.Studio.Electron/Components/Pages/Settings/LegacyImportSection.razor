@@ -16,12 +16,17 @@
    Real, not a mockup: it injects what it needs, so a later real Settings page hosts it unchanged. It shares the one
    import service with the LoRA Viewer, so both show the same run. *@
 
+@{
+    // Read once: the library opens in the background and its status can change on another thread.
+    var status = Database.Status;
+}
+
 <section class="li-section" aria-labelledby="li-heading">
     <h2 class="li-heading" id="li-heading">Data from DiffusionNexus</h2>
 
     @if (!_loaded)
     {
-        <p class="li-quiet li-loading">Loading…</p>
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
     }
     else
     {
@@ -61,9 +66,14 @@
 
         <div class="li-part li-last">
             <h3 class="li-sub">Last import</h3>
-            @if (Database.Status != DatabaseStatus.Ready)
+            @* The library opens in the background; the path and the probe above do not need it. *@
+            @if (status.IsOpening())
             {
-                <p class="li-error">Studio's library could not be opened: @(Database.Error ?? "it has not been opened yet.")</p>
+                <LibraryWaiting Class="li-quiet li-opening" Text="@LibraryWaiting.OpeningText" />
+            }
+            else if (status != DatabaseStatus.Ready)
+            {
+                <p class="li-error">Studio's library could not be opened: @(Database.Error ?? "no reason was given.")</p>
             }
             else if (_lastRunError is not null)
             {
@@ -134,6 +144,11 @@
     private bool _disposed;
     private bool _saving;
 
+    // Whether the first reads have started (the first interactive render), and whether the import log was read from an
+    // open library: the library's Changed event reads the log once, only when neither did it already.
+    private bool _started;
+    private bool _lastRunRead;
+
     // The reads asked for and not yet done, and whether the one reader loop runs: reads never overlap, and the newest
     // request is always read after the change that caused it.
     private Parts _pending;
@@ -195,20 +210,25 @@
     {
         _runs = new ImportRunWatcher(Import);
         Import.Changed += OnImportChanged;
+        Database.Changed += OnDatabaseChanged;
     }
 
     // Only once the section is interactive: the static prerender never gets here, so a page load neither opens the old
     // database twice nor waits for it before the first HTML.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
-            await RefreshAsync(Parts.All);
+        if (!firstRender)
+            return;
+
+        _started = true;
+        await RefreshAsync(Parts.All);
     }
 
     public void Dispose()
     {
         _disposed = true;
         Import.Changed -= OnImportChanged;
+        Database.Changed -= OnDatabaseChanged;
 
         // Stops this section's reads only: leaving the page never cancels the import.
         _lifetime.Cancel();
@@ -343,6 +363,7 @@
         if (Database.Status != DatabaseStatus.Ready)
             return;
 
+        _lastRunRead = true;
         try
         {
             _lastRun = await Import.GetLastRunAsync(_lifetime.Token);
@@ -471,6 +492,19 @@
 
         if (end is not null)
             await RefreshAsync(Parts.All);
+    });
+
+    /// <summary>
+    /// The library opens in the background (owner's decision, 2026-12-11). Each change of its status renders the section
+    /// again ("Import again" follows it); once it is ready the import log is read, once, unless the first reads still
+    /// to come or already done read it. The path and the probe do not need the library and are not read again.
+    /// </summary>
+    private void OnDatabaseChanged() => Post(async () =>
+    {
+        StateHasChanged();
+
+        if (_started && !_lastRunRead && Database.Status == DatabaseStatus.Ready)
+            await RefreshAsync(Parts.LastRun);
     });
 
     /// <summary>

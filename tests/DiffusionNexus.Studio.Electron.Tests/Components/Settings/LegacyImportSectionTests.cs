@@ -788,6 +788,85 @@ public class LegacyImportSectionTests : BunitContext
         IsDisabled(Button(cut, "button.li-import-again")).Should().BeTrue();
     }
 
+    // ---------- owner's decision of 2026-12-11: the library opens in the background ----------
+
+    [Theory]
+    [InlineData(DatabaseStatus.NotInitialized)]
+    [InlineData(DatabaseStatus.Opening)]
+    public void WhileTheLibraryOpens_ShowsPathAndProbe_AndSaysSoForTheLastImport(DatabaseStatus status)
+    {
+        _database.Status = status;
+
+        var cut = RenderSection();
+
+        Text(cut, ".li-path-line .li-path").Should().Be(DefaultPath);
+        Text(cut, ".li-probe").Should().Be("3,190 LoRAs · 26,557 preview pictures found");
+        var waiting = cut.Find(".li-last .li-opening");
+        waiting.TextContent.Should().Be("Opening your library…");
+        waiting.GetAttribute("role").Should().Be("status");
+        cut.FindAll(".li-last .li-error").Should().BeEmpty();
+        cut.Markup.Should().NotContain("it has not been opened yet");
+        _import.LastRunCalls.Should().Be(0);
+
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeTrue();
+        Button(cut, "button.li-import-again").Click();
+        _import.StartCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void WhenTheLibraryIsReady_TheLastImportIsReadOnce_AndImportAgainTurnsOn()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        _import.LastRun = Run("Completed");
+        var cut = RenderSection();
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeTrue();
+        var reads = (_settings.LoadCalls, _import.ResolveCalls, _import.ProbeCalls);
+
+        _database.SetStatus(DatabaseStatus.Ready);
+
+        cut.WaitForAssertion(() => Text(cut, ".li-run-counts").Should().StartWith("3,190 LoRAs added"));
+        cut.FindAll(".li-opening").Should().BeEmpty();
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeFalse();
+
+        _database.RaiseChanged();
+        cut.WaitForAssertion(() => Text(cut, ".li-run-counts").Should().StartWith("3,190 LoRAs added"));
+        _import.LastRunCalls.Should().Be(1);
+        (_settings.LoadCalls, _import.ResolveCalls, _import.ProbeCalls).Should().Be(reads, "the path and the probe need no library");
+    }
+
+    [Fact]
+    public void WhenTheLibraryCannotBeOpened_ShowsWhy_AndImportAgainStaysOff()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        var cut = RenderSection();
+
+        _database.SetStatus(DatabaseStatus.Unavailable, "database disk image is malformed");
+
+        cut.WaitForAssertion(() => Text(cut, ".li-last .li-error").Should().Be("Studio's library could not be opened: database disk image is malformed"));
+        cut.FindAll(".li-opening").Should().BeEmpty();
+        _import.LastRunCalls.Should().Be(0);
+        IsDisabled(Button(cut, "button.li-import-again")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ALateLibraryEvent_AfterTheSectionWent_TouchesNothing()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        RenderSection();
+        var handlers = _database.EverSubscribed.ToList();
+        handlers.Should().ContainSingle();
+        var reads = Reads;
+
+        await DisposeComponentsAsync();
+        _database.ChangedSubscribers.Should().Be(0);
+
+        _database.Status = DatabaseStatus.Ready;
+        var act = () => Task.Run(() => handlers.ForEach(h => h()));
+        await act.Should().NotThrowAsync();
+        await Renderer.Dispatcher.InvokeAsync(() => { });
+        Reads.Should().Be(reads);
+    }
+
     [Fact]
     public void FailingReads_ShowTheirPart_AndTheRestStillWorks()
     {
@@ -840,6 +919,7 @@ public class LegacyImportSectionTests : BunitContext
 
         // The prerendered instance went with its renderer and holds no subscription.
         _import.ChangedSubscribers.Should().Be(0);
+        _database.ChangedSubscribers.Should().Be(0);
     }
 
     [Fact]

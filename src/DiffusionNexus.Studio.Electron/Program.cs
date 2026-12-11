@@ -98,8 +98,8 @@ LibraryImageEndpoint.Map(app);
 await app.Services.GetRequiredService<IShellSettings>().LoadAsync();
 await app.Services.GetRequiredService<IContentModeService>().LoadAsync();
 
-// Create or migrate the library before the first page asks for it (backup first, restored on failure).
-// It never throws for a broken or locked file: the app still starts and the library pages show why.
-await app.Services.GetRequiredService<IStudioDatabase>().InitializeAsync();
+// Create or migrate the library in the background (backup first, restored on failure): the window never waits for it.
+// The library pages say "Opening your library…" until it is ready, and why when it cannot be opened.
+_ = LibraryStartup.StartOpening(app.Services.GetRequiredService<IStudioDatabase>());
 
 app.Run();

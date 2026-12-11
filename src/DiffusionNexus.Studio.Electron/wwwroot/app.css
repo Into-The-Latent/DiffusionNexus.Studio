@@ -1888,18 +1888,69 @@ html, body {
     color: var(--muted);
 }
 
-/* The library pages before their first read (the static prerender of a full load, then the circuit's first moment). */
+/* The library pages before their first read (the static prerender of a full load, then the circuit's first moment),
+   and while Studio's library opens in the background. */
 .lv-loading,
-.mf-loading {
+.lv-opening,
+.mf-loading,
+.mf-opening {
     margin: 0;
     padding: 14px;
     color: var(--muted);
     font-size: 12px;
 }
 
-.mf-loading {
+.mf-loading,
+.mf-opening {
     padding: 0;
     margin-top: 10px;
+}
+
+/* LibraryWaiting: the text and three dots that pulse one after another. CSS only, no script. */
+.lv-waiting {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.lv-waiting-dots {
+    display: inline-flex;
+    gap: 3px;
+}
+
+.lv-waiting-dots > span {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: .25;
+    animation: lv-waiting-pulse 1.2s ease-in-out infinite;
+}
+
+.lv-waiting-dots > span:nth-child(2) {
+    animation-delay: .2s;
+}
+
+.lv-waiting-dots > span:nth-child(3) {
+    animation-delay: .4s;
+}
+
+@keyframes lv-waiting-pulse {
+    0%, 80%, 100% {
+        opacity: .25;
+    }
+
+    40% {
+        opacity: 1;
+    }
+}
+
+/* The system asks for less motion: the dots stand still. */
+@media (prefers-reduced-motion: reduce) {
+    .lv-waiting-dots > span {
+        animation: none;
+        opacity: .6;
+    }
 }
 
 .mf-head {

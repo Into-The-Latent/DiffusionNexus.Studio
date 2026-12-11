@@ -265,6 +265,125 @@ public class LoraViewerPageTests : BunitContext
         _import.ProbeCalls.Should().Be(0);
     }
 
+    // ---------- owner's decision of 2026-12-11: the library opens in the background ----------
+
+    [Theory]
+    [InlineData(DatabaseStatus.NotInitialized)]
+    [InlineData(DatabaseStatus.Opening)]
+    public void WhileTheLibraryOpens_SaysSo_AndAsksTheLibraryNothing(DatabaseStatus status)
+    {
+        _database.Status = status;
+        _library.Cards = [Card(1, "Neon")];
+
+        var cut = RenderPage();
+
+        var waiting = cut.Find(".lora-page .lv-opening");
+        waiting.TextContent.Should().Be("Opening your library…");
+        waiting.GetAttribute("role").Should().Be("status");
+        waiting.QuerySelectorAll(".lv-waiting-dots > span").Should().HaveCount(3);
+        cut.Find(".crumb").TextContent.Should().Be("LoRA Viewer");
+        cut.FindAll(".sgrid, .lv-surface, .lv-loading").Should().BeEmpty();
+        cut.Markup.Should().NotContain("could not be opened").And.NotContain("it has not been opened yet");
+        _library.Calls.Should().Be(0);
+        _library.MissingListReads.Should().Be(0);
+        _import.ProbeCalls.Should().Be(0);
+        _import.LastRunCalls.Should().Be(0);
+
+        // An import event while it opens reads nothing either.
+        _import.RaiseBatchCommitted();
+        _import.RaiseChanged();
+        _library.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public void WhenTheLibraryIsReady_ThePageLoadsOnce_WithoutTheUserDoingAnything()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest")];
+        _library.MissingFiles = LoraFixtures.ManyMissing(2);
+        var cut = RenderPage();
+        cut.Find(".lv-opening");
+
+        _database.SetStatus(DatabaseStatus.Ready);
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon"));
+        cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().StartWith("2 files"));
+        cut.FindAll(".lv-opening").Should().BeEmpty();
+
+        // Another event for the same state reads nothing more.
+        _database.RaiseChanged();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon"));
+        _library.CardReads.Should().Be(1);
+        _library.MissingListReads.Should().Be(1);
+    }
+
+    [Fact]
+    public void WhenTheLibraryIsReady_AnEmptyLibraryShowsTheOffer()
+    {
+        _database.Status = DatabaseStatus.NotInitialized;
+        var cut = RenderPage();
+        _database.SetStatus(DatabaseStatus.Opening);
+        cut.Find(".lv-opening");
+
+        _database.SetStatus(DatabaseStatus.Ready);
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        _import.ProbeCalls.Should().Be(1);
+        _library.CardReads.Should().Be(1);
+    }
+
+    [Fact]
+    public void WhenTheLibraryCannotBeOpened_ShowsWhy_AndAsksNothing()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        var cut = RenderPage();
+        cut.Find(".lv-opening");
+
+        _database.SetStatus(DatabaseStatus.Unavailable, "disk I/O error");
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal("Studio's library could not be opened: disk I/O error"));
+        cut.FindAll(".lv-opening").Should().BeEmpty();
+        _library.Calls.Should().Be(0);
+        _import.ProbeCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ALateLibraryEvent_AfterThePageWent_TouchesNothing()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        _library.Cards = [Card(1, "Neon")];
+        RenderPage();
+        var handlers = _database.EverSubscribed.ToList();
+        handlers.Should().ContainSingle();
+
+        await DisposeComponentsAsync();
+        _database.ChangedSubscribers.Should().Be(0);
+
+        // The opening ends on its own thread, with an event already on its way.
+        _database.Status = DatabaseStatus.Ready;
+        var act = () => Task.Run(() => handlers.ForEach(h => h()));
+        await act.Should().NotThrowAsync();
+        await Renderer.Dispatcher.InvokeAsync(() => { });
+        _library.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Prerender_WhileTheLibraryOpens_SaysSo_AndReadsNothing()
+    {
+        SetRendererInfo(new RendererInfo("Static", isInteractive: false));
+        _database.Status = DatabaseStatus.Opening;
+
+        var cut = RenderPage();
+
+        cut.Find(".lora-page .lv-opening").TextContent.Should().Be("Opening your library…");
+        _library.Calls.Should().Be(0);
+
+        // A ready event in the prerender reads nothing either: the circuit's own instance does.
+        _database.SetStatus(DatabaseStatus.Ready);
+        cut.WaitForAssertion(() => cut.Find(".lora-page .lv-loading").TextContent.Should().Be("Loading…"));
+        _library.Calls.Should().Be(0);
+    }
+
     [Fact]
     public void Surface_ACardReadThatThrows_IsShownAsUnavailable()
     {

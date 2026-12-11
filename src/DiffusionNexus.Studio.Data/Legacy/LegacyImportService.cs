@@ -187,11 +187,13 @@ public sealed class LegacyImportService : ILegacyImportService
     {
         var startedAt = DateTimeOffset.UtcNow;
 
-        if (_database.Status != DatabaseStatus.Ready)
+        // Read once: the library opens in the background and its status can change meanwhile.
+        var status = _database.Status;
+        if (status != DatabaseStatus.Ready)
         {
-            var message = _database.Status == DatabaseStatus.Unavailable
-                ? $"Studio's library could not be opened: {_database.Error}"
-                : "Studio's library is not open yet.";
+            var message = status.IsOpening()
+                ? "Studio's library is still opening."
+                : $"Studio's library could not be opened: {_database.Error}";
             return await EndBeforeTheImporterAsync(startedAt, Current with { Phase = ImportPhase.Failed, Message = message });
         }
 

@@ -1,7 +1,9 @@
 using System.Net;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Services.Library;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -495,6 +497,23 @@ public class LibraryImageEndpointTests
         (await picture.Content.ReadAsByteArrayAsync()).Should().BeEmpty();
     }
 
+    // Owner's decision of 2026-12-11: the library opens in the background. Until it is open the file may be mid-backup or
+    // mid-migration: the endpoint does not touch it.
+    [Theory]
+    [InlineData(DatabaseStatus.NotInitialized)]
+    [InlineData(DatabaseStatus.Opening)]
+    [InlineData(DatabaseStatus.Unavailable)]
+    public async Task Endpoint_WhileTheLibraryIsNotOpen_Is404_AndAsksTheLibraryNothing(DatabaseStatus status)
+    {
+        var library = LibraryAnswering(18, new PictureSource(null, null, WebStill, false, Token));
+
+        await using var server = await LoopbackServer.StartAsync(library.Object, database: new FakeStudioDatabase { Status = status });
+        using var response = await server.Client.GetAsync("/library/images/18?size=thumb&v=0f8e");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        library.Invocations.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData("/library/images/16?size=thumb")]
     [InlineData("/library/images/16?size=thumb&v=older")]
@@ -595,11 +614,13 @@ public class LibraryImageEndpointTests
         public HttpClient Client { get; }
 
         /// <param name="withStatusCodePages">Re-execute 404s to <c>/not-found</c>, as Program.cs does.</param>
-        public static async Task<LoopbackServer> StartAsync(ILoraLibrary library, bool withStatusCodePages = false)
+        /// <param name="database">Studio's library; by default one that is open.</param>
+        public static async Task<LoopbackServer> StartAsync(ILoraLibrary library, bool withStatusCodePages = false, IStudioDatabase? database = null)
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Services.AddSingleton(library);
+            builder.Services.AddSingleton(database ?? new FakeStudioDatabase());
 
             var app = builder.Build();
             if (withStatusCodePages)

@@ -647,6 +647,91 @@ public class MissingFilesPageTests : BunitContext
         _library.Calls.Should().Be(0);
     }
 
+    // ---------- owner's decision of 2026-12-11: the library opens in the background ----------
+
+    [Theory]
+    [InlineData(DatabaseStatus.NotInitialized)]
+    [InlineData(DatabaseStatus.Opening)]
+    public void WhileTheLibraryOpens_SaysSo_AndChecksNothing(DatabaseStatus status)
+    {
+        _database.Status = status;
+
+        var cut = RenderPage();
+
+        var waiting = cut.Find(".mf-page .mf-opening");
+        waiting.TextContent.Should().Be("Opening your library…");
+        waiting.GetAttribute("role").Should().Be("status");
+        cut.FindAll(".mf-error, .mf-check, .mf-head, .mf-loading").Should().BeEmpty();
+        cut.Markup.Should().NotContain("it has not been opened yet");
+        _library.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public void WhenTheLibraryIsReady_ThePageChecksOnce_WithoutTheUserDoingAnything()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        _library.MissingFiles = [Missing(1, "Desert")];
+        var cut = RenderPage();
+        cut.Find(".mf-opening");
+
+        _database.SetStatus(DatabaseStatus.Ready);
+
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("Desert"));
+        cut.FindAll(".mf-opening").Should().BeEmpty();
+
+        _database.RaiseChanged();
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("Desert"));
+        _library.VerifyCalls.Should().Be(1);
+        _library.MissingListReads.Should().Be(1);
+    }
+
+    [Fact]
+    public void WhenTheLibraryCannotBeOpened_ShowsWhy_AndChecksNothing()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        var cut = RenderPage();
+        cut.Find(".mf-opening");
+
+        _database.SetStatus(DatabaseStatus.Unavailable, "disk I/O error");
+
+        cut.WaitForAssertion(() => Text(cut, ".mf-error").Should().Be("Studio's library could not be opened: disk I/O error"));
+        cut.FindAll(".mf-opening").Should().BeEmpty();
+        _library.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ALateLibraryEvent_AfterThePageWent_TouchesNothing()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        RenderPage();
+        var handlers = _database.EverSubscribed.ToList();
+        handlers.Should().ContainSingle();
+
+        await DisposeComponentsAsync();
+        _database.ChangedSubscribers.Should().Be(0);
+
+        _database.Status = DatabaseStatus.Ready;
+        var act = () => Task.Run(() => handlers.ForEach(h => h()));
+        await act.Should().NotThrowAsync();
+        await Renderer.Dispatcher.InvokeAsync(() => { });
+        _library.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Prerender_WhileTheLibraryOpens_SaysSo_AndChecksNothing()
+    {
+        SetRendererInfo(new RendererInfo("Static", isInteractive: false));
+        _database.Status = DatabaseStatus.Opening;
+
+        var cut = RenderPage();
+
+        Text(cut, ".mf-page .mf-opening").Should().Be("Opening your library…");
+
+        _database.SetStatus(DatabaseStatus.Ready);
+        cut.WaitForAssertion(() => Text(cut, ".mf-page .mf-loading").Should().Be("Loading…"));
+        _library.Calls.Should().Be(0);
+    }
+
     [Fact]
     public async Task ARemoval_ThatEndsAfterThePageWent_IsNotCancelled_AndTouchesNothing()
     {

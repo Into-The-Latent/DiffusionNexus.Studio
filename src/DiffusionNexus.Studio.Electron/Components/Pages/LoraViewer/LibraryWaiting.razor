@@ -1,0 +1,18 @@
+@* A quiet waiting line of the library pages: "Opening your library…" while Studio's library opens in the background
+   (owner's decision, 2026-12-11), and their "Loading…", so both look alike. Three dots pulse after the text, CSS only
+   (app.css, .lv-waiting); no animation when the system asks for reduced motion. On one line: the text is the line's
+   whole text content. *@
+<p class="lv-waiting @Class" role="status">@Text<span class="lv-waiting-dots" aria-hidden="true"><span></span><span></span><span></span></span></p>
+
+@code {
+    /// <summary>What the library pages say while the library opens.</summary>
+    public const string OpeningText = "Opening your library…";
+
+    /// <summary>What the library pages say before their first read.</summary>
+    public const string LoadingText = "Loading…";
+
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    /// <summary>The page's own class for the line (its spacing, and what tests find it by).</summary>
+    [Parameter] public string? Class { get; set; }
+}

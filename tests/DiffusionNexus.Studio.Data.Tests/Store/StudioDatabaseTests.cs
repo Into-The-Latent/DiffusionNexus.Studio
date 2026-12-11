@@ -225,6 +225,79 @@ public class StudioDatabaseTests : IDisposable
         File.Exists(DbFile).Should().BeFalse("resolving the service must not touch the file");
     }
 
+    // ---- Owner's decision of 2026-12-11: the library opens in the background, and the pages follow its status ----
+
+    /// <summary>Every status <see cref="IStudioDatabase.Changed"/> was raised for, in order, as each handler saw it.</summary>
+    private static List<DatabaseStatus> Record(IStudioDatabase database)
+    {
+        var seen = new List<DatabaseStatus>();
+        database.Changed += () =>
+        {
+            lock (seen)
+                seen.Add(database.Status);
+        };
+        return seen;
+    }
+
+    [Fact]
+    public async Task Status_GoesFromNotInitialized_ThroughOpening_ToReady_AndChangedFiresForEach()
+    {
+        var database = Container().GetRequiredService<IStudioDatabase>();
+        var seen = Record(database);
+        database.Status.Should().Be(DatabaseStatus.NotInitialized);
+
+        await database.InitializeAsync();
+
+        seen.Should().Equal(DatabaseStatus.Opening, DatabaseStatus.Ready);
+        database.Status.Should().Be(DatabaseStatus.Ready);
+    }
+
+    [Fact]
+    public async Task AFileThatIsNotADatabase_IsUnavailable_AfterOpening()
+    {
+        await File.WriteAllTextAsync(DbFile, "this is not a SQLite database, it is long enough to have a header");
+        var database = Container().GetRequiredService<IStudioDatabase>();
+        var seen = Record(database);
+
+        await database.InitializeAsync();
+
+        seen.Should().Equal(DatabaseStatus.Opening, DatabaseStatus.Unavailable);
+        database.Error.Should().Contain("not a database");
+    }
+
+    [Fact]
+    public async Task TwoCalls_OpenTheLibraryOnce_AndACallAfterItEndedDoesNothing()
+    {
+        var database = Container().GetRequiredService<IStudioDatabase>();
+        var seen = Record(database);
+
+        var first = database.InitializeAsync();
+        var second = database.InitializeAsync();
+        await Task.WhenAll(first, second);
+
+        second.Should().BeSameAs(first, "a call while the opening runs gets the running opening");
+        seen.Count(s => s == DatabaseStatus.Opening).Should().Be(1);
+
+        var later = database.InitializeAsync();
+        later.IsCompletedSuccessfully.Should().BeTrue();
+        await later;
+        seen.Should().Equal(DatabaseStatus.Opening, DatabaseStatus.Ready);
+    }
+
+    [Fact]
+    public async Task AThrowingSubscriber_StopsNeitherTheOpening_NorTheNextSubscriber()
+    {
+        var database = Container().GetRequiredService<IStudioDatabase>();
+        database.Changed += () => throw new InvalidOperationException("Fixture: a page that went away.");
+        var seen = Record(database);
+
+        var initialize = () => database.InitializeAsync();
+
+        await initialize.Should().NotThrowAsync();
+        database.Status.Should().Be(DatabaseStatus.Ready);
+        seen.Should().Equal(DatabaseStatus.Opening, DatabaseStatus.Ready);
+    }
+
     [Fact]
     public async Task Cancellation_Propagates()
     {

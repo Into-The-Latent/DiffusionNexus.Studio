@@ -44,13 +44,16 @@ public class DependencyInjectionTests
         typeof(MockGalleryStore),
     };
 
-    private static ServiceProvider BuildAppContainer()
+    private static ServiceProvider BuildAppContainer() => BuildAppContainer(out _);
+
+    /// <param name="folder">The temp folder the container's files would go into.</param>
+    private static ServiceProvider BuildAppContainer(out string folder)
     {
         var services = new ServiceCollection();
         services.AddStudioCore();
 
         // A temp path that nothing creates (no test here initializes the database), never Studio's real file.
-        var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-di-{Guid.NewGuid():N}");
+        folder = Path.Combine(Path.GetTempPath(), $"dn-studio-di-{Guid.NewGuid():N}");
         services.AddStudioData(new StudioDataOptions(
             Path.Combine(folder, "studio.db"), Path.Combine(folder, "thumbnails"), Path.Combine(folder, "old", "Diffusion_Nexus-core.db")));
 
@@ -70,12 +73,13 @@ public class DependencyInjectionTests
     [Fact]
     public void The_library_database_resolves_without_touching_its_file()
     {
-        using var provider = BuildAppContainer();
+        using var provider = BuildAppContainer(out var folder);
 
-        // Program.cs resolves it to initialize it; resolving alone must not open anything.
+        // Program.cs resolves it to start its opening in the background; resolving alone must not open anything.
         var database = provider.GetRequiredService<IStudioDatabase>();
 
         database.Status.Should().Be(DatabaseStatus.NotInitialized);
+        Directory.Exists(folder).Should().BeFalse("resolving creates neither the folder nor the file");
     }
 
     [Fact]

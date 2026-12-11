@@ -38,9 +38,13 @@
         </div>
     }
 
-    @if (view.Loading)
+    @if (view.Opening)
     {
-        <p class="lv-loading">Loading…</p>
+        <LibraryWaiting Class="lv-opening" Text="@LibraryWaiting.OpeningText" />
+    }
+    else if (view.Loading)
+    {
+        <LibraryWaiting Class="lv-loading" Text="@LibraryWaiting.LoadingText" />
     }
     else if (view.Surface is { } state)
     {
@@ -133,6 +137,7 @@
 
     // Everything below runs on the page's dispatcher, one piece at a time: plain fields are enough.
     private bool _loading;
+    private bool _read;
     private bool _reloadAgain;
     private bool _checking;
     private bool _disposed;
@@ -179,7 +184,8 @@
         int Missing,
         IReadOnlyList<string> BaseModels,
         bool Loading = false,
-        bool SafeOnly = false);
+        bool SafeOnly = false,
+        bool Opening = false);
 
     // One delegate each for the page's life: Showcase's ratio of the picture the tiles show in the mode.
     private static readonly Func<LoraCard, double> PrimaryRatio = c => c.PictureAspectRatio;
@@ -191,8 +197,10 @@
         ContentModes.Changed += OnModeChanged;
         Import.Changed += OnImportChanged;
         Import.BatchCommitted += OnBatchCommitted;
+        Database.Changed += OnDatabaseChanged;
 
-        // Unavailable: the page says why and asks the library nothing.
+        // Still opening: "Opening your library…", and OnDatabaseChanged reads once it is ready. Unavailable: the page says
+        // why and asks the library nothing.
         if (Database.Status != DatabaseStatus.Ready)
             return;
 
@@ -220,6 +228,7 @@
         ContentModes.Changed -= OnModeChanged;
         Import.Changed -= OnImportChanged;
         Import.BatchCommitted -= OnBatchCommitted;
+        Database.Changed -= OnDatabaseChanged;
         _lifetime.Cancel();
     }
 
@@ -229,8 +238,15 @@
     {
         var progress = Import.Current;
 
-        if (Database.Status != DatabaseStatus.Ready)
-            return Surface(ImportSurfaceState.Unavailable, Database.Error ?? "it has not been opened yet.", progress, missing: 0);
+        // Read once: the library opens in the background and its status can change on another thread.
+        var status = Database.Status;
+
+        // Still opening: the header and "Opening your library…" (also in the static prerender).
+        if (status.IsOpening())
+            return new PageView(null, null, progress, false, false, [], 0, 0, [], Opening: true);
+
+        if (status != DatabaseStatus.Ready)
+            return Surface(ImportSurfaceState.Unavailable, Database.Error ?? "no reason was given.", progress, missing: 0);
 
         if (_loadError is not null)
             return Surface(ImportSurfaceState.Unavailable, _loadError, progress, missing: 0);
@@ -318,6 +334,9 @@
         // An import event during the static prerender reads nothing either.
         if (Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
             return;
+
+        // The library's first read in this page has started: its Changed event no longer needs to start one.
+        _read = true;
 
         if (_loading)
         {
@@ -546,6 +565,18 @@
     });
 
     private void OnBatchCommitted() => Post(ReloadAsync);
+
+    /// <summary>
+    /// The library opens in the background (owner's decision, 2026-12-11). Each change of its status renders the page
+    /// again; once it is ready the page reads, once, as it does on open when the library is already there.
+    /// </summary>
+    private void OnDatabaseChanged() => Post(async () =>
+    {
+        StateHasChanged();
+
+        if (!_read)
+            await ReloadAsync();
+    });
 
     /// <summary>
     /// Runs the work on the page's dispatcher. An event already on its way when the page went does nothing, and never

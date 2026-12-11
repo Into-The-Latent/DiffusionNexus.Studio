@@ -22,17 +22,25 @@
     // previous mode's rows, nor of a confirmation it no longer shows.
     if (_files is not null && _visibleMode != ContentModes.Mode)
         RefreshVisible();
+
+    // Read once: the library opens in the background and its status can change on another thread.
+    var status = Database.Status;
 }
 
 <div class="mf-page">
-    @if (Database.Status != DatabaseStatus.Ready)
+    @if (status.IsOpening())
     {
-        <p class="mf-error">Studio's library could not be opened: @(Database.Error ?? "it has not been opened yet.")</p>
+        @* The library opens in the background: OnDatabaseChanged checks once it is ready. *@
+        <LibraryWaiting Class="mf-opening" Text="@LibraryWaiting.OpeningText" />
+    }
+    else if (status != DatabaseStatus.Ready)
+    {
+        <p class="mf-error">Studio's library could not be opened: @(Database.Error ?? "no reason was given.")</p>
     }
     else if (!RendererInfo.IsInteractive)
     {
         @* The static prerender of a full load: the circuit's own instance does the check, once. *@
-        <p class="mf-loading">Loading…</p>
+        <LibraryWaiting Class="mf-loading" Text="@LibraryWaiting.LoadingText" />
     }
     else if (_error is not null)
     {
@@ -173,6 +181,9 @@
     private bool _removing;
     private bool _disposed;
 
+    // Whether the page's first check has started: once, on open or when the library becomes ready.
+    private bool _started;
+
     private RenderFragment? _header;
 
     /// <summary>A question before a removal: one row's (<see cref="RowId"/>) or "Remove all" (null).</summary>
@@ -194,12 +205,15 @@
     protected override async Task OnInitializedAsync()
     {
         ContentModes.Changed += OnModeChanged;
+        Database.Changed += OnDatabaseChanged;
 
-        // Unavailable: the page says why and asks the library nothing. The static prerender of a full load (Ctrl+R)
-        // checks nothing: it would hold the HTML back, and the circuit's own instance would check the disk again.
+        // Still opening: OnDatabaseChanged checks once it is ready. Unavailable: the page says why and asks the library
+        // nothing. The static prerender of a full load (Ctrl+R) checks nothing: it would hold the HTML back, and the
+        // circuit's own instance would check the disk again.
         if (Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
             return;
 
+        _started = true;
         await CheckAsync();
     }
 
@@ -219,6 +233,7 @@
     {
         _disposed = true;
         ContentModes.Changed -= OnModeChanged;
+        Database.Changed -= OnDatabaseChanged;
 
         // Stops a running check. A running removal is not stopped: it is one short transaction, saved whole or not at all.
         _lifetime.Cancel();
@@ -477,6 +492,25 @@
         _progress = value;
         StateHasChanged();
         return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// The library opens in the background (owner's decision, 2026-12-11). Each change of its status renders the page
+    /// again; once it is ready the page checks, once, as it does on open when the library is already there.
+    /// </summary>
+    private void OnDatabaseChanged() => Post(async () =>
+    {
+        StateHasChanged();
+
+        if (_started || Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
+            return;
+
+        _started = true;
+        await CheckAsync();
+
+        // Not an event callback: nothing renders the end of the check by itself.
+        if (!_disposed)
+            StateHasChanged();
     });
 
     // The mode can come from another window, on its thread: marshalled.

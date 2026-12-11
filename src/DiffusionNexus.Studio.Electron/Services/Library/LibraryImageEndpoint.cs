@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
@@ -112,11 +113,16 @@ public static class LibraryImageEndpoint
             CancellationToken ct) =>
         {
             var library = http.RequestServices.GetRequiredService<ILoraLibrary>();
+            var database = http.RequestServices.GetRequiredService<IStudioDatabase>();
 
             PictureSource? source;
             try
             {
-                source = await library.GetPictureSourceAsync(imageId, ct);
+                // The library opens in the background: until it is open the file may be mid-backup or mid-migration, so
+                // it is not touched at all ("No preview"). An unavailable library has nothing to read either.
+                source = database.Status == DatabaseStatus.Ready
+                    ? await library.GetPictureSourceAsync(imageId, ct)
+                    : null;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
