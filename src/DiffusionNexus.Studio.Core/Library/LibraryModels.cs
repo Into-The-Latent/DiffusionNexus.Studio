@@ -131,7 +131,8 @@ public sealed class LoraCard : IEquatable<LoraCard>
     /// <summary>How many distinct versions are installed in this folder.</summary>
     public int VersionCount { get; init; }
 
-    public NsfwVerdict Verdict { get; init; }
+    /// <summary>Required: the default verdict means "shown", so a card built without one would fail open.</summary>
+    public required NsfwVerdict Verdict { get; init; }
 
     /// <summary>Whether SFW mode hides the card (<see cref="NsfwVerdict.IsHidden"/>).</summary>
     public bool IsNsfw => Verdict.IsHidden;
@@ -208,7 +209,18 @@ public sealed record LoraPictureDetail(
 /// <param name="Folder">The folder it was in.</param>
 /// <param name="LastCheckedAt">When the check last looked.</param>
 /// <param name="IsNsfw">Whether SFW mode hides the row: its LoRA's verdict.</param>
-public sealed record MissingFile(int FileId, string LoraName, string FileName, string Folder, DateTimeOffset? LastCheckedAt, bool IsNsfw);
+/// <param name="OnUnreachableDrive">
+/// Whether the file's drive or share cannot be reached right now: the file may well be there, so the row cannot be
+/// removed (<see cref="RemoveResult.Unreachable"/>).
+/// </param>
+public sealed record MissingFile(
+    int FileId,
+    string LoraName,
+    string FileName,
+    string Folder,
+    DateTimeOffset? LastCheckedAt,
+    bool IsNsfw,
+    bool OnUnreachableDrive);
 
 /// <summary>Where the picture endpoint can get one picture from; it checks itself whether the files exist.</summary>
 /// <param name="ThumbnailFilePath">The thumbnail file in the cache folder; null when there is none.</param>
@@ -220,4 +232,5 @@ public sealed record PictureSource(string? ThumbnailFilePath, string? LocalFileP
 /// <summary>What a removal of missing files did.</summary>
 /// <param name="Removed">File rows removed from the library.</param>
 /// <param name="CameBack">Files that exist on disk again, so they were kept and marked valid.</param>
-public sealed record RemoveResult(int Removed, int CameBack);
+/// <param name="Unreachable">Files on a drive or share that cannot be reached right now: kept, their flags unchanged.</param>
+public sealed record RemoveResult(int Removed, int CameBack, int Unreachable);

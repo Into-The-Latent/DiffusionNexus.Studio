@@ -1,7 +1,9 @@
+using System.Data.Common;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Data.Store.Entities;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace DiffusionNexus.Studio.Data.Library;
@@ -35,6 +37,20 @@ internal static class LoraCards
     public static IQueryable<ModelFile> Candidates(StudioDbContext context) =>
         LoraFamilyFiles(context).Where(f =>
             f.LocalPath != null && f.LocalPath != "" && (f.IsLocalFileValid || f.LocalFileVerifiedAt == null));
+
+    /// <summary>
+    /// Starts a read transaction, so every statement of a read sees one snapshot: without it a card's rows could be read
+    /// before a check flips its file and its pictures after, and a card without pictures is judged shown. Deferred
+    /// (<c>BEGIN</c>, not <c>BEGIN IMMEDIATE</c>), so it takes no write lock; in WAL mode, which startup sets, it never
+    /// blocks a writer. Disposing it ends the read.
+    /// </summary>
+    public static async Task<DbTransaction> BeginReadAsync(StudioDbContext context, CancellationToken ct)
+    {
+        await context.Database.OpenConnectionAsync(ct);
+        var transaction = ((SqliteConnection)context.Database.GetDbConnection()).BeginTransaction(deferred: true);
+        await context.Database.UseTransactionAsync(transaction, ct);
+        return transaction;
+    }
 
     /// <summary>The one query of the card list: one row of scalars per candidate file.</summary>
     public static Task<List<FileRow>> ReadRowsAsync(IQueryable<ModelFile> files, CancellationToken ct) =>
@@ -226,7 +242,7 @@ internal sealed record InstalledFile(FileRow Row, string Folder);
 /// <summary>
 /// Which LoRA folder claims a file. Case is ignored, both slash kinds count as one, a trailing separator does not
 /// matter, and a folder claims only whole path segments: <c>D:\Models</c> claims <c>D:\Models\a</c>, never
-/// <c>D:\ModelsOld\a</c>. The longest enabled folder wins; disabled folders claim nothing.
+/// <c>D:\ModelsOld\a</c>. The longest enabled folder wins; disabled folders and blank entries claim nothing.
 /// </summary>
 internal sealed class LoraFolderMatcher
 {
@@ -236,23 +252,22 @@ internal sealed class LoraFolderMatcher
 
     private LoraFolderMatcher(IReadOnlyList<FolderSetting>? folders)
     {
-        var configured = (folders ?? []).Where(f => !string.IsNullOrWhiteSpace(f.Path)).ToList();
-
-        // No folders configured: every installed file counts, with no folder part.
-        _claimsAll = configured.Count == 0;
+        // Only no setting at all, or an empty list, means "every installed file". A list with entries is the user's
+        // choice, even when every entry is blank or disabled: then nothing is claimed.
+        _claimsAll = folders is null || folders.Count == 0;
         _enabled =
         [
-            .. configured
-                .Where(f => f.Enabled)
-                .Select(f => (Prefix: Normalize(f.Path) + '\\', Configured: f.Path.TrimEnd('\\', '/')))
+            .. (folders ?? [])
+                .Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path))
+                .Select(f => (Prefix: Normalize(f.Path) + '\\', Configured: Shown(f.Path)))
                 .OrderByDescending(f => f.Prefix.Length),
         ];
     }
 
     public static LoraFolderMatcher From(IReadOnlyList<FolderSetting>? folders) => new(folders);
 
-    /// <summary>The folder that claims the file, as configured without a trailing separator; "" when no folders are
-    /// configured; null when no enabled folder claims it.</summary>
+    /// <summary>The folder that claims the file, as configured without a trailing separator (a drive root keeps it);
+    /// "" when no folders are configured; null when no enabled folder claims it.</summary>
     public string? Match(string path)
     {
         if (_claimsAll)
@@ -269,4 +284,14 @@ internal sealed class LoraFolderMatcher
     }
 
     private static string Normalize(string path) => path.Replace('/', '\\').TrimEnd('\\');
+
+    /// <summary>
+    /// The folder as the card shows it: without a trailing separator, except a drive root (<c>D:\</c>), because
+    /// <c>D:</c> alone means the drive's current folder.
+    /// </summary>
+    private static string Shown(string path)
+    {
+        var trimmed = path.TrimEnd('\\', '/');
+        return trimmed.Length == 2 && trimmed[1] == ':' && char.IsAsciiLetter(trimmed[0]) ? trimmed + '\\' : trimmed;
+    }
 }

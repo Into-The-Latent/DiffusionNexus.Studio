@@ -1,11 +1,15 @@
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Legacy;
+using System.Data.Common;
 using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Data.Store.Entities;
 using DiffusionNexus.Studio.Data.Tests.Support;
 using FluentAssertions;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Moq;
 using Xunit;
 
@@ -38,13 +42,21 @@ public class LoraLibraryTests : IAsyncLifetime
 
     private string ThumbnailFolder => _dir.File("thumbnails");
 
-    private LoraLibrary Library()
+    /// <summary>
+    /// The library on the test database. The made-up <c>X:</c> drive is never reachable, whatever this machine has; every
+    /// other root (the temp folder's) is checked for real, unless a test passes its own check.
+    /// </summary>
+    private LoraLibrary Library(IDbContextFactory<StudioDbContext>? factory = null, Func<string, bool>? rootReachable = null)
     {
         var settings = new Mock<IStudioSettingsStore>(MockBehavior.Strict);
         settings.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new SettingsLoad(
                 new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = _folders }), WasReset: false));
-        return new LoraLibrary(_studio, new StudioDataOptions(_studio.File, ThumbnailFolder), settings.Object);
+        return new LoraLibrary(
+            factory ?? _studio,
+            new StudioDataOptions(_studio.File, ThumbnailFolder),
+            settings.Object,
+            rootReachable ?? (root => !root.StartsWith("X:", StringComparison.OrdinalIgnoreCase) && Directory.Exists(root)));
     }
 
     // ---- Seeding ----
@@ -260,6 +272,100 @@ public class LoraLibraryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Cards_BlankFolderEntriesClaimNothing()
+    {
+        await SeedAsync(
+            Lora("One", 1, Version("v1", [LoraFile(In(Loras, "one.safetensors"))])),
+            Lora("Two", 2, Version("v1", [LoraFile(@"X:\Fixture\Elsewhere\two.safetensors")])));
+
+        _folders = [new("", true)];
+        (await Library().GetCardsAsync()).Should().BeEmpty("a blank enabled entry is a setting, and it claims nothing");
+
+        _folders = [new("  ", false)];
+        (await Library().GetCardsAsync()).Should().BeEmpty();
+
+        _folders = [new("", true), new(Loras, true)];
+        (await Library().GetCardsAsync()).Select(c => c.Name).Should().Equal("One");
+
+        _folders = null;
+        (await Library().GetCardsAsync()).Should().HaveCount(2);
+
+        _folders = [];
+        (await Library().GetCardsAsync()).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Cards_DriveRootAndUncFolders()
+    {
+        _folders = [new(@"Y:\", true), new(@"\\fixture-server\share\loras\", true)];
+        await SeedAsync(
+            Lora("On the root", 1, Version("v1", [LoraFile(@"y:\deep\a.safetensors")])),
+            Lora("On the share", 2, Version("v1", [LoraFile(@"\\FIXTURE-SERVER\share\loras\b.safetensors")])),
+            Lora("Share sibling", 3, Version("v1", [LoraFile(@"\\fixture-server\share\lorasold\c.safetensors")])));
+
+        var cards = await Library().GetCardsAsync();
+
+        cards.Select(c => (c.Name, c.FolderPath, c.Key)).Should().BeEquivalentTo(new[]
+        {
+            // A drive root keeps its separator: "Y:" alone would mean the drive's current folder.
+            ("On the root", @"Y:\", @"page:1|y:\"),
+            ("On the share", @"\\fixture-server\share\loras", @"page:2|\\fixture-server\share\loras"),
+        });
+    }
+
+    [Fact]
+    public async Task Cards_ReadIsOneSnapshot()
+    {
+        // WAL, as startup sets it: a reader's snapshot never blocks a writer.
+        await using (var ctx = _studio.CreateDbContext())
+            await ctx.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+
+        var xRated = Picture(NsfwLevel.X);
+        await SeedAsync(Lora("X-rated", 1, Version("v1", [LoraFile(In(Loras, "x.safetensors"))], pictures: [xRated])));
+
+        // Between the card rows and their pictures, another connection finds the file gone. A writer that had to wait
+        // for the read would fail after one second instead of committing.
+        var flip = new BeforePictures(() =>
+        {
+            using var writer = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = _studio.File,
+                Pooling = false,
+                DefaultTimeout = 1,
+            }.ToString());
+            writer.Open();
+            using var command = writer.CreateCommand();
+            command.CommandText = """UPDATE "ModelFiles" SET "IsLocalFileValid" = 0, "LocalFileVerifiedAt" = 1;""";
+            command.ExecuteNonQuery().Should().Be(1);
+        });
+
+        var cards = await Library(new StudioTestDb(_studio.File, flip)).GetCardsAsync();
+
+        flip.Flipped.Should().BeTrue();
+        // One snapshot: the card as it was, with its picture and verdict. Never a card without its pictures, shown in SFW.
+        cards.Should().ContainSingle().Which.Should().Match<LoraCard>(c => c.PictureId == xRated.Id && c.IsNsfw);
+        (await Library().GetCardsAsync()).Should().BeEmpty("the next read sees the file gone");
+    }
+
+    /// <summary>Runs an action once, right before the first statement that reads pictures.</summary>
+    private sealed class BeforePictures(Action action) : DbCommandInterceptor
+    {
+        public bool Flipped { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (!Flipped && command.CommandText.Contains("FROM \"ModelImages\"", StringComparison.Ordinal))
+            {
+                action();
+                Flipped = true;
+            }
+
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task Cards_SharedPath_MostRecentlyVerifiedWins()
     {
         await SeedAsync(
@@ -339,7 +445,15 @@ public class LoraLibraryTests : IAsyncLifetime
         ]));
         var noHeight = Picture(NsfwLevel.PG, height: 0);
         var unratedWeb = Picture(NsfwLevel.None);
+        // Two safe stills whose sort order is the reverse of their row ids: the lower sort order wins.
+        var laterRow = Picture(NsfwLevel.PG, sortOrder: 0);
+        var orderModel = Lora("Order", 6, Version("v1", [LoraFile(In(Loras, "order.safetensors"))], pictures:
+        [
+            Picture(NsfwLevel.PG, sortOrder: 1),
+            laterRow,
+        ]));
         await SeedAsync(
+            orderModel,
             ruleModel,
             nsfwModel,
             Lora("No pictures", 3, Version("v1", [LoraFile(In(Loras, "none.safetensors"))])),
@@ -356,6 +470,8 @@ public class LoraLibraryTests : IAsyncLifetime
         (cards["No height"].PictureId, cards["No height"].PictureAspectRatio).Should().Be(((int?)noHeight.Id, 1.0));
         // Unrated counts as hidden.
         (cards["Unrated web"].PictureId, cards["Unrated web"].IsNsfw).Should().Be(((int?)unratedWeb.Id, true));
+        orderModel.Versions.Single().Images.Select(i => i.Id).Should().BeInAscendingOrder("the sort-0 picture is the later row");
+        cards["Order"].PictureId.Should().Be(laterRow.Id);
     }
 
     [Fact]
@@ -554,6 +670,7 @@ public class LoraLibraryTests : IAsyncLifetime
             FileName = "gone",
             FilePath = @"X:\Fixture\gone.safetensors",
             FolderPath = "",
+            Verdict = new NsfwVerdict(NsfwHideReason.NoRating),
         };
 
         (await Library().GetDetailAsync(card)).Should().BeNull();
@@ -621,11 +738,63 @@ public class LoraLibraryTests : IAsyncLifetime
 
         var rows = await Library().GetMissingFilesAsync();
 
+        // The made-up X: drive is not reachable here (see Library()), so both rows say so.
         rows.Should().BeEquivalentTo(new[]
         {
-            new MissingFile(ratedFileId, "Rated SFW", "rated.safetensors", Loras, T0, false),
-            new MissingFile(ownFileId, "Own version", "own.safetensors", @"X:\Fixture\Other", T0.AddHours(2), true),
+            new MissingFile(ratedFileId, "Rated SFW", "rated.safetensors", Loras, T0, false, true),
+            new MissingFile(ownFileId, "Own version", "own.safetensors", @"X:\Fixture\Other", T0.AddHours(2), true, true),
         });
+    }
+
+    [Fact]
+    public async Task MissingList_UserRatingFromSamePageRow()
+    {
+        // Every picture is X-rated: only a user rating can make a row safe.
+        Model Row(string name, int? page, bool? rating, bool missing) => new()
+        {
+            Name = name,
+            Type = ModelType.LORA,
+            CivitaiModelPageId = page,
+            CreatedAt = T0,
+            UserNsfwRating = rating,
+            Versions = [Version(name, [LoraFile(In(Loras, $"{name}.safetensors"), valid: !missing, verifiedAt: T0)], pictures: [Picture(NsfwLevel.X)])],
+        };
+
+        await SeedAsync(
+            // 1: the own row has no rating; the page's other row, rated SFW, decides (lowest model id first).
+            Row("1 rated sfw", 1, rating: false, missing: false), Row("1 rated nsfw", 1, rating: true, missing: false), Row("1 missing", 1, rating: null, missing: true),
+            // 2: the own row's rating wins over the page's.
+            Row("2 other", 2, rating: true, missing: false), Row("2 missing", 2, rating: false, missing: true),
+            // 3: a model without a page has only its own rating; another page-less model's does not count.
+            Row("3 other", null, rating: false, missing: false), Row("3 missing", null, rating: null, missing: true));
+
+        var rows = (await Library(rootReachable: _ => true).GetMissingFilesAsync()).ToDictionary(r => r.LoraName, r => r.IsNsfw);
+
+        rows.Should().BeEquivalentTo(new Dictionary<string, bool>
+        {
+            ["1 missing"] = false,
+            ["2 missing"] = false,
+            ["3 missing"] = true,
+        });
+    }
+
+    [Fact]
+    public async Task MissingList_MarksRowsOnUnreachableDrive()
+    {
+        await SeedAsync(
+            Lora("Offline", 1, Version("v1", [LoraFile(@"Q:\Fixture\offline.safetensors", valid: false, verifiedAt: T0)])),
+            Lora("Online", 2, Version("v1", [LoraFile(@"R:\Fixture\online.safetensors", valid: false, verifiedAt: T0)])));
+        var asked = new List<string>();
+
+        var rows = await Library(rootReachable: root => { asked.Add(root); return root == @"R:\"; }).GetMissingFilesAsync();
+
+        rows.ToDictionary(r => r.LoraName, r => r.OnUnreachableDrive).Should().BeEquivalentTo(new Dictionary<string, bool>
+        {
+            ["Offline"] = true,
+            ["Online"] = false,
+        });
+        asked.Should().BeEquivalentTo(@"Q:\", @"R:\");
+        (await Library(rootReachable: _ => false).CountMissingFilesAsync()).Should().Be(2, "the count reads the stored flags only");
     }
 
     [Fact]
@@ -691,6 +860,41 @@ public class LoraLibraryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Verify_CancelInsideBatch_WritesNothingOfThatBatch()
+    {
+        var folder = _dir.File("loras");
+        await SeedAsync([.. Enumerable.Range(0, 3).Select(i => Lora($"LoRA {i}", null, Version("v1", [LoraFile(In(folder, $"{i}.safetensors"))])))]);
+        using var cts = new CancellationTokenSource();
+
+        // The first root check happens at the first file: the cancel lands inside the first batch.
+        var act = () => Library(rootReachable: root => { cts.Cancel(); return true; }).VerifyFilesAsync(null, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        await using var ctx = _studio.CreateDbContext();
+        (await ctx.ModelFiles.CountAsync(f => f.LocalFileVerifiedAt != null || !f.IsLocalFileValid)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Verify_UnreachableRoot_LeavesFlagsUntouched()
+    {
+        var online = _dir.File("online-gone.safetensors");
+        var validOffline = Lora("Valid offline", 1, Version("v1", [LoraFile(@"Q:\Fixture\valid.safetensors", valid: true, verifiedAt: T0)]));
+        var missingOffline = Lora("Missing offline", 2, Version("v1", [LoraFile(@"Q:\Fixture\missing.safetensors", valid: false, verifiedAt: T0.AddHours(1))]));
+        var reachable = Lora("Reachable", 3, Version("v1", [LoraFile(online, valid: true, verifiedAt: null)]));
+        await SeedAsync(validOffline, missingOffline, reachable);
+        var progress = new RecordingProgress();
+
+        await Library(rootReachable: root => !root.StartsWith("Q:", StringComparison.OrdinalIgnoreCase)).VerifyFilesAsync(progress);
+
+        await using var ctx = _studio.CreateDbContext();
+        var files = await ctx.ModelFiles.AsNoTracking().Include(f => f.ModelVersion).ToDictionaryAsync(f => f.ModelVersion!.ModelId);
+        (files[validOffline.Id].IsLocalFileValid, files[validOffline.Id].LocalFileVerifiedAt).Should().Be((true, (DateTimeOffset?)T0));
+        (files[missingOffline.Id].IsLocalFileValid, files[missingOffline.Id].LocalFileVerifiedAt).Should().Be((false, (DateTimeOffset?)T0.AddHours(1)));
+        (files[reachable.Id].IsLocalFileValid, files[reachable.Id].LocalFileVerifiedAt is null).Should().Be((false, false));
+        progress.Reports.Should().Equal((0, 3), (3, 3));
+    }
+
+    [Fact]
     public async Task Remove_CascadesAndDeletesThumbnailFiles()
     {
         Directory.CreateDirectory(ThumbnailFolder);
@@ -724,7 +928,7 @@ public class LoraLibraryTests : IAsyncLifetime
 
         var result = await Library().RemoveMissingFilesAsync(ids);
 
-        result.Should().Be(new RemoveResult(Removed: 3, CameBack: 0));
+        result.Should().Be(new RemoveResult(Removed: 3, CameBack: 0, Unreachable: 0));
         await using var ctx = _studio.CreateDbContext();
         (await ctx.Models.Select(m => m.Name).ToListAsync()).Should().Equal("A");
         (await ctx.ModelVersions.Select(v => v.Name).ToListAsync()).Should().Equal("v2");
@@ -755,7 +959,7 @@ public class LoraLibraryTests : IAsyncLifetime
 
         var result = await Library().RemoveMissingFilesAsync([backModel.Versions.Single().Files.Single().Id, goneModel.Versions.Single().Files.Single().Id]);
 
-        result.Should().Be(new RemoveResult(Removed: 1, CameBack: 1));
+        result.Should().Be(new RemoveResult(Removed: 1, CameBack: 1, Unreachable: 0));
         await using var ctx = _studio.CreateDbContext();
         var file = await ctx.ModelFiles.SingleAsync();
         (file.LocalPath, file.IsLocalFileValid, file.LocalFileVerifiedAt > started).Should().Be((back, true, true));
@@ -796,7 +1000,7 @@ public class LoraLibraryTests : IAsyncLifetime
         var missing = await library.GetMissingFilesAsync();
         var result = await library.RemoveMissingFilesAsync([.. missing.Select(m => m.FileId)]);
 
-        result.Should().Be(new RemoveResult(Removed: 2, CameBack: 0));
+        result.Should().Be(new RemoveResult(Removed: 2, CameBack: 0, Unreachable: 0));
         await using (var ctx = _studio.CreateDbContext())
         {
             (await ctx.DismissedLegacyModels.Select(d => d.LegacyId).ToListAsync()).Should().BeEquivalentTo(new[] { removedLegacyId, 4242 });
@@ -808,6 +1012,69 @@ public class LoraLibraryTests : IAsyncLifetime
         (again.Outcome, again.Added, again.Skipped).Should().Be(("Completed", 0, 2));
         await using (var ctx = _studio.CreateDbContext())
             (await ctx.Models.Select(m => m.Name).ToListAsync()).Should().Equal("Kept");
+    }
+
+    [Fact]
+    public async Task Remove_UnreachableRoot_RemovesNothing()
+    {
+        Directory.CreateDirectory(ThumbnailFolder);
+        await File.WriteAllBytesAsync(Path.Combine(ThumbnailFolder, "offline.webp"), [1]);
+        var offline = Lora("Offline", 1, Version("v1", [LoraFile(@"Q:\Fixture\offline.safetensors", valid: false, verifiedAt: T0)],
+            pictures: [Picture(thumbnail: "offline.webp")]));
+        offline.LegacyId = 31;
+        var gone = Lora("Gone", 2, Version("v1", [LoraFile(_dir.File("gone.safetensors"), valid: false, verifiedAt: T0)]));
+        await SeedAsync(offline, gone);
+
+        var result = await Library(rootReachable: root => !root.StartsWith("Q:", StringComparison.OrdinalIgnoreCase))
+            .RemoveMissingFilesAsync([offline.Versions.Single().Files.Single().Id, gone.Versions.Single().Files.Single().Id]);
+
+        result.Should().Be(new RemoveResult(Removed: 1, CameBack: 0, Unreachable: 1));
+        await using var ctx = _studio.CreateDbContext();
+        (await ctx.Models.Select(m => m.Name).ToListAsync()).Should().Equal("Offline");
+        var file = await ctx.ModelFiles.SingleAsync();
+        (file.IsLocalFileValid, file.LocalFileVerifiedAt).Should().Be((false, (DateTimeOffset?)T0), "an unknown file keeps its flags");
+        (await ctx.DismissedLegacyModels.CountAsync()).Should().Be(0);
+        File.Exists(Path.Combine(ThumbnailFolder, "offline.webp")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Remove_CountsRowsActuallyDeleted()
+    {
+        var gone = Lora("Gone", 1, Version("v1", [LoraFile(_dir.File("gone.safetensors"), valid: false, verifiedAt: T0)]));
+        await SeedAsync(gone);
+        var fileId = gone.Versions.Single().Files.Single().Id;
+
+        // Another removal deletes the row after this one read it, before its transaction starts.
+        var other = new BeforeTransaction(() =>
+        {
+            using var writer = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _studio.File, Pooling = false }.ToString());
+            writer.Open();
+            using var command = writer.CreateCommand();
+            command.CommandText = $"""DELETE FROM "ModelFiles" WHERE "Id" = {fileId};""";
+            command.ExecuteNonQuery().Should().Be(1);
+        });
+
+        var result = await Library(new StudioTestDb(_studio.File, other)).RemoveMissingFilesAsync([fileId]);
+
+        result.Should().Be(new RemoveResult(Removed: 0, CameBack: 0, Unreachable: 0), "the other removal deleted the row");
+    }
+
+    /// <summary>Runs an action once, right before the first transaction starts.</summary>
+    private sealed class BeforeTransaction(Action action) : DbTransactionInterceptor
+    {
+        private bool _done;
+
+        public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            if (!_done)
+            {
+                _done = true;
+                action();
+            }
+
+            return base.TransactionStartingAsync(connection, eventData, result, cancellationToken);
+        }
     }
 
     /// <summary>Records reports at once, on the reporting thread (<see cref="Progress{T}"/> would post them later).</summary>

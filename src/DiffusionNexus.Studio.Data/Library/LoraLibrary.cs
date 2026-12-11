@@ -49,9 +49,11 @@ public interface ILoraLibrary
 internal sealed class LoraLibrary(
     IDbContextFactory<StudioDbContext> factory,
     StudioDataOptions options,
-    IStudioSettingsStore settings) : ILoraLibrary
+    IStudioSettingsStore settings,
+    Func<string, bool>? rootReachable = null) : ILoraLibrary
 {
-    private readonly MissingLoraFiles _missing = new(factory, options);
+    // rootReachable: tests only; null is the real check (MissingLoraFiles).
+    private readonly MissingLoraFiles _missing = new(factory, options, rootReachable);
 
     public async Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default)
     {
@@ -61,6 +63,7 @@ internal sealed class LoraLibrary(
         ILookup<int, PictureRow> pictures;
         ILookup<int, string> triggerWords;
         await using (var context = await factory.CreateDbContextAsync(ct))
+        await using (await LoraCards.BeginReadAsync(context, ct))
         {
             var candidates = LoraCards.Candidates(context).AsNoTracking();
             var versionIds = candidates.Select(f => f.ModelVersionId);
@@ -83,7 +86,9 @@ internal sealed class LoraLibrary(
 
         List<Model> models;
         await using (var context = await factory.CreateDbContextAsync(ct))
+        await using (await LoraCards.BeginReadAsync(context, ct))
         {
+            // Split queries are several statements: one snapshot, so a picture strip never misses what its version had.
             models = await context.Models
                 .AsNoTracking()
                 .Where(m => ids.Contains(m.Id))

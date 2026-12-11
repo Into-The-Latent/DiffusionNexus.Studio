@@ -10,10 +10,24 @@ namespace DiffusionNexus.Studio.Data.Library;
 /// their rows. Nothing on disk is ever deleted except the removed pictures' thumbnails in the cache folder, and the old
 /// app's database is not touched: this class does not know it.
 /// </summary>
-internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factory, StudioDataOptions options)
+/// <remarks>
+/// A file whose drive or share cannot be reached right now (an unplugged disk, an offline network share) is unknown,
+/// never missing: <see cref="File.Exists"/> says false for it too, and treating that as "gone" would let the cleanup
+/// remove, and dismiss for good, LoRAs that are only offline.
+/// </remarks>
+/// <param name="rootReachable">
+/// Whether a path root (<c>D:\</c>, <c>\\server\share</c>) can be reached; null is <see cref="Directory.Exists(string?)"/>.
+/// Tests pass their own.
+/// </param>
+internal sealed class MissingLoraFiles(
+    IDbContextFactory<StudioDbContext> factory,
+    StudioDataOptions options,
+    Func<string, bool>? rootReachable = null)
 {
     /// <summary>File rows checked and written per short context.</summary>
     internal const int VerifyBatchSize = 200;
+
+    private readonly Func<string, bool> _rootReachable = rootReachable ?? Directory.Exists;
 
     public async Task<int> CountAsync(CancellationToken ct)
     {
@@ -25,14 +39,31 @@ internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factor
     {
         List<FileRow> rows;
         ILookup<int, PictureRow> pictures;
+        Dictionary<int, bool> pageRatings;
         await using (var context = await factory.CreateDbContextAsync(ct))
+        await using (await LoraCards.BeginReadAsync(context, ct))
         {
             var missing = Missing(context).AsNoTracking();
             rows = await LoraCards.ReadRowsAsync(missing, ct);
             pictures = await LoraCards.ReadPicturesAsync(context, missing.Select(f => f.ModelVersionId), ct);
+
+            // The user's ratings on the rows' Civitai pages, the lowest model id first: a LoRA rated on its card stays
+            // rated here, also when the rating sits on another row of the page.
+            var pages = missing.Select(f => f.ModelVersion!.Model!.CivitaiModelPageId);
+            var rated = await context.Models
+                .AsNoTracking()
+                .Where(m => m.CivitaiModelPageId != null && m.UserNsfwRating != null && pages.Contains(m.CivitaiModelPageId))
+                .OrderBy(m => m.Id)
+                .Select(m => new { Page = m.CivitaiModelPageId!.Value, Rating = m.UserNsfwRating!.Value })
+                .ToListAsync(ct);
+            pageRatings = rated.GroupBy(r => r.Page).ToDictionary(g => g.Key, g => g.First().Rating);
         }
 
-        // A missing file is on no card, so it is judged on its own: its model's rating, its own version as the one shown.
+        // Roots only, no file is touched: the list still comes from the stored flags.
+        var roots = new RootCheck(_rootReachable);
+        var reachable = await Task.Run(() => rows.ToDictionary(r => r.FileId, r => roots.IsReachable(r.LocalPath)), ct);
+
+        // A missing file is on no card, so it is judged with its own version as the one shown.
         return rows
             .Select(r => new MissingFile(
                 r.FileId,
@@ -40,11 +71,16 @@ internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factor
                 Path.GetFileName(r.LocalPath),
                 Path.GetDirectoryName(r.LocalPath) ?? string.Empty,
                 r.VerifiedAt,
-                LoraCards.Judge(r.UserRating, r, pictures[r.VersionId]).Verdict.IsHidden))
+                LoraCards.Judge(UserRating(r, pageRatings), r, pictures[r.VersionId]).Verdict.IsHidden,
+                !reachable[r.FileId]))
             .OrderBy(m => m.LoraName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(m => m.FileId)
             .ToList();
     }
+
+    /// <summary>The row's own rating, else the first rating on its Civitai page; a model without a page has only its own.</summary>
+    private static bool? UserRating(FileRow row, Dictionary<int, bool> pageRatings) =>
+        row.UserRating ?? (row.PageId is { } page && pageRatings.TryGetValue(page, out var rating) ? rating : null);
 
     public async Task VerifyAsync(IProgress<(int Done, int Total)>? progress, CancellationToken ct)
     {
@@ -62,18 +98,20 @@ internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factor
         var done = 0;
         progress?.Report((done, files.Count));
 
+        // Each root is asked once per check, not once per file.
+        var roots = new RootCheck(_rootReachable);
+
         foreach (var batch in files.Chunk(VerifyBatchSize))
         {
-            // Between batches only: a batch is written whole, and the batches written stay.
-            ct.ThrowIfCancellationRequested();
-
-            var (present, absent) = await CheckAsync(batch, ct);
+            // A cancel inside a batch writes nothing of it; the batches written stay.
+            var check = await CheckAsync(batch, roots, ct);
             var now = DateTimeOffset.UtcNow;
 
+            // Files on an unreachable root keep their flags: they are unknown, not valid and not missing.
             await using var context = await factory.CreateDbContextAsync(ct);
             await using var transaction = await context.Database.BeginTransactionAsync(ct);
-            await SetFlagsAsync(context, present, valid: true, now, ct);
-            await SetFlagsAsync(context, absent, valid: false, now, ct);
+            await SetFlagsAsync(context, check.Present, valid: true, now, ct);
+            await SetFlagsAsync(context, check.Absent, valid: false, now, ct);
             await transaction.CommitAsync(CancellationToken.None);
 
             done += batch.Length;
@@ -86,10 +124,11 @@ internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factor
         ArgumentNullException.ThrowIfNull(fileIds);
         int[] ids = [.. fileIds.Distinct()];
         if (ids.Length == 0)
-            return new RemoveResult(0, 0);
+            return new RemoveResult(0, 0, 0);
 
         List<string> thumbnails = [];
-        int removed, cameBack;
+        var removed = 0;
+        FileCheck check;
 
         await using (var context = await factory.CreateDbContextAsync(ct))
         {
@@ -99,24 +138,24 @@ internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factor
                 .Select(f => new { f.Id, f.LocalPath, f.ModelVersionId })
                 .ToListAsync(ct);
 
-            // Checked again now, file by file: a row whose file exists is never removed, whatever its flags say.
-            var (present, absent) = await CheckAsync([.. rows.Select(r => (r.Id, r.LocalPath!))], ct);
-            var absentSet = absent.ToHashSet();
-            var gone = rows.Where(r => absentSet.Contains(r.Id)).ToList();
+            // Checked again now, file by file: a row whose file exists is never removed, whatever its flags say, and a
+            // row on an unreachable drive is never removed either: its file may well be there.
+            check = await CheckAsync([.. rows.Select(r => (r.Id, r.LocalPath!))], new RootCheck(_rootReachable), ct);
+            var absent = check.Absent.ToHashSet();
+            var gone = rows.Where(r => absent.Contains(r.Id)).ToList();
 
             await using var transaction = await context.Database.BeginTransactionAsync(ct);
-            await SetFlagsAsync(context, present, valid: true, DateTimeOffset.UtcNow, ct);
+            await SetFlagsAsync(context, check.Present, valid: true, DateTimeOffset.UtcNow, ct);
             if (gone.Count > 0)
-                thumbnails = await DeleteRowsAsync(context, [.. gone.Select(r => r.Id)], [.. gone.Select(r => r.ModelVersionId).Distinct()], ct);
+                (removed, thumbnails) = await DeleteRowsAsync(context, [.. gone.Select(r => r.Id)], [.. gone.Select(r => r.ModelVersionId).Distinct()], ct);
 
             // Not cancellable: once it runs, the removal is saved whole or not at all.
             await transaction.CommitAsync(CancellationToken.None);
-            (removed, cameBack) = (gone.Count, present.Length);
         }
 
         // Only after the commit: a rollback must never leave a picture row without its thumbnail.
         DeleteThumbnails(thumbnails);
-        return new RemoveResult(removed, cameBack);
+        return new RemoveResult(removed, check.Present.Length, check.Unreachable.Length);
     }
 
     /// <summary>
@@ -142,17 +181,48 @@ internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factor
         LoraCards.LoraFamilyFiles(context).Where(f =>
             f.LocalPath != null && f.LocalPath != "" && !f.IsLocalFileValid && f.LocalFileVerifiedAt != null);
 
-    /// <summary>Which of the files exist, off the caller's thread: a check of many files on a slow drive takes a while.</summary>
-    private static Task<(int[] Present, int[] Absent)> CheckAsync(IReadOnlyList<(int Id, string Path)> files, CancellationToken ct) =>
+    /// <summary>
+    /// Which of the files exist, which are gone and which lie on a root that cannot be reached. Off the caller's thread:
+    /// a check of many files on a slow drive takes a while. The token is checked before each file.
+    /// </summary>
+    private static Task<FileCheck> CheckAsync(IReadOnlyList<(int Id, string Path)> files, RootCheck roots, CancellationToken ct) =>
         Task.Run(() =>
         {
             var present = new List<int>();
             var absent = new List<int>();
+            var unreachable = new List<int>();
             foreach (var (id, path) in files)
-                (File.Exists(path) ? present : absent).Add(id);
+            {
+                ct.ThrowIfCancellationRequested();
 
-            return (present.ToArray(), absent.ToArray());
+                if (!roots.IsReachable(path))
+                    unreachable.Add(id);
+                else
+                    (File.Exists(path) ? present : absent).Add(id);
+            }
+
+            return new FileCheck([.. present], [.. absent], [.. unreachable]);
         }, ct);
+
+    private sealed record FileCheck(int[] Present, int[] Absent, int[] Unreachable);
+
+    /// <summary>
+    /// Whether a path's root (<c>D:\</c>, <c>\\server\share\</c>) can be reached, each root asked once per instance. A
+    /// path without a root is not reachable: it cannot be checked.
+    /// </summary>
+    private sealed class RootCheck(Func<string, bool> reachable)
+    {
+        private readonly Dictionary<string, bool> _roots = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool IsReachable(string path)
+        {
+            var root = Path.GetPathRoot(path) ?? string.Empty;
+            if (!_roots.TryGetValue(root, out var ok))
+                _roots[root] = ok = root.Length > 0 && reachable(root);
+
+            return ok;
+        }
+    }
 
     private static async Task SetFlagsAsync(StudioDbContext context, int[] ids, bool valid, DateTimeOffset now, CancellationToken ct)
     {
@@ -169,19 +239,21 @@ internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factor
     /// <summary>
     /// Deletes the file rows, then the versions they leave without a file (with their pictures and trigger words), then
     /// the models left without a version (with their sync state and tag links; creators and tags stay). A model with a
-    /// legacy ID is recorded as dismissed, so an import does not bring it back. Returns the thumbnail files of the
-    /// deleted pictures, for the caller to delete once the transaction is committed.
+    /// legacy ID is recorded as dismissed, so an import does not bring it back. Returns how many file rows it really
+    /// deleted (another removal may have been first), and the thumbnail files of the deleted pictures, for the caller to
+    /// delete once the transaction is committed.
     /// </summary>
-    private static async Task<List<string>> DeleteRowsAsync(StudioDbContext context, int[] fileIds, int[] versionIds, CancellationToken ct)
+    private static async Task<(int Files, List<string> Thumbnails)> DeleteRowsAsync(
+        StudioDbContext context, int[] fileIds, int[] versionIds, CancellationToken ct)
     {
-        await context.ModelFiles.Where(f => EF.Parameter(fileIds).Contains(f.Id)).ExecuteDeleteAsync(ct);
+        var files = await context.ModelFiles.Where(f => EF.Parameter(fileIds).Contains(f.Id)).ExecuteDeleteAsync(ct);
 
         var emptyVersions = await context.ModelVersions
             .Where(v => EF.Parameter(versionIds).Contains(v.Id) && !v.Files.Any())
             .Select(v => new { v.Id, v.ModelId })
             .ToListAsync(ct);
         if (emptyVersions.Count == 0)
-            return [];
+            return (files, []);
 
         int[] versions = [.. emptyVersions.Select(v => v.Id)];
         int[] models = [.. emptyVersions.Select(v => v.ModelId).Distinct()];
@@ -218,7 +290,7 @@ internal sealed class MissingLoraFiles(IDbContextFactory<StudioDbContext> factor
             await context.SaveChangesAsync(ct);
         }
 
-        return thumbnails;
+        return (files, thumbnails);
     }
 
     private void DeleteThumbnails(List<string> fileNames)
