@@ -156,6 +156,31 @@ public class LoraNsfwRulesTests
             .Should().Be(0);
     }
 
+    // ---- The safe picture: what SFW mode shows on a visible card (owner's decision of 2026-12-11) ----
+
+    [Fact]
+    public void SafePicture_OfNoPictures_IsNone()
+        => LoraNsfwRules.SafePictureIndex([]).Should().BeNull();
+
+    [Fact]
+    public void SafePicture_IsTheFirstSafeStill_ThenTheFirstSafeVideo_NeverAnNsfwPicture()
+    {
+        LoraNsfwRules.SafePictureIndex([Web(1, NsfwLevel.X), Web(2, NsfwLevel.PG, isVideo: true), Web(3, NsfwLevel.PG)])
+            .Should().Be(2);
+        LoraNsfwRules.SafePictureIndex([Web(1, NsfwLevel.X), Web(2, NsfwLevel.PG, isVideo: true)])
+            .Should().Be(1, "a safe video's poster beats an NSFW still");
+        LoraNsfwRules.SafePictureIndex([Web(1, NsfwLevel.X), Web(2, NsfwLevel.R, isVideo: true)]).Should().BeNull();
+    }
+
+    [Fact]
+    public void SafePicture_JudgesEachPictureInItsVersionsContext()
+    {
+        // Beside Civitai pictures an unrated local preview is not known to be safe; on its own it is.
+        LoraNsfwRules.SafePictureIndex([Local(), Web(2, NsfwLevel.XXX)]).Should().BeNull();
+        LoraNsfwRules.SafePictureIndex([Local()]).Should().Be(0);
+        LoraNsfwRules.SafePictureIndex([Web(1, NsfwLevel.None)]).Should().BeNull("an unrated web picture is NSFW");
+    }
+
     // ---- From the old NsfwVerdictTests ----
 
     [Fact]

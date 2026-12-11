@@ -479,6 +479,85 @@ public class LoraLibraryTests : IAsyncLifetime
         cards["Order"].PictureId.Should().Be(earlierRow.Id);
     }
 
+    // Owner's decision of 2026-12-11: in SFW mode a visible card shows a safe picture or none, never an NSFW one. The
+    // primary picture (NSFW mode's) and the verdict stay as they are.
+    [Fact]
+    public async Task Cards_SafePicture_IsTheFirstSafeStill_ThenASafeVideo_ThenOtherVersions_ElseNone()
+    {
+        var safeStill = Picture(NsfwLevel.PG, width: 600, height: 300);
+        var safePrimary = Lora("Safe primary", 1, Version("v1", [LoraFile(In(Loras, "safe.safetensors"))], pictures: [safeStill]));
+
+        var nsfwStill = Picture(NsfwLevel.X);
+        var safeVideo = Picture(NsfwLevel.PG, mediaType: "video", width: 1000, height: 500);
+        var stillBeatsVideo = Lora("NSFW still, safe video", 2, Version("v1", [LoraFile(In(Loras, "video.safetensors"))], pictures:
+        [
+            nsfwStill,
+            safeVideo,
+        ]));
+
+        // The shown version has only NSFW pictures; the newest other installed version with a safe one gives it.
+        var middle = Picture(NsfwLevel.PG13, width: 300, height: 600);
+        var otherVersions = Lora("Other version", 3,
+            Version("newest", [LoraFile(In(Loras, "newest.safetensors"))], published: T0.AddDays(30), pictures: [Picture(NsfwLevel.XXX)]),
+            Version("middle", [LoraFile(In(Loras, "middle.safetensors"))], published: T0.AddDays(10), pictures: [Picture(NsfwLevel.R), middle]),
+            Version("oldest", [LoraFile(In(Loras, "oldest.safetensors"))], published: T0, pictures: [Picture(NsfwLevel.PG)]),
+            // Newer than all, but not installed: never asked.
+            Version("not installed", [LoraFile(null)], published: T0.AddYears(1), pictures: [Picture(NsfwLevel.PG)]));
+
+        var noneSafe = Lora("None safe", 4,
+            Version("v2", [LoraFile(In(Loras, "none2.safetensors"))], published: T0.AddDays(1), pictures: [Picture(NsfwLevel.X), Picture(NsfwLevel.R, mediaType: "video")]),
+            Version("v1", [LoraFile(In(Loras, "none1.safetensors"))], published: T0, pictures: [Picture(NsfwLevel.None)]));
+
+        await SeedAsync(safePrimary, stillBeatsVideo, otherVersions, noneSafe,
+            Lora("No pictures", 5, Version("v1", [LoraFile(In(Loras, "nopics.safetensors"))])));
+
+        var cards = (await Library().GetCardsAsync()).ToDictionary(c => c.Name);
+
+        // A safe primary is the safe picture too.
+        var safe = cards["Safe primary"];
+        (safe.SafePictureId, safe.SafePictureVersion, safe.SafePictureAspectRatio)
+            .Should().Be((safe.PictureId, safe.PictureVersion, 2.0));
+        safe.PictureId.Should().Be(safeStill.Id);
+
+        // NSFW mode keeps the NSFW still; SFW mode shows the safe video's poster.
+        var video = cards["NSFW still, safe video"];
+        video.PictureId.Should().Be(nsfwStill.Id);
+        (video.SafePictureId, video.SafePictureVersion, video.SafePictureAspectRatio)
+            .Should().Be(((int?)safeVideo.Id, LoraCards.PictureVersion(null, safeVideo.Url), 2.0));
+
+        var other = cards["Other version"];
+        (other.SafePictureId, other.SafePictureAspectRatio).Should().Be(((int?)middle.Id, 0.5));
+        other.SafePictureVersion.Should().Be(LoraCards.PictureVersion(null, middle.Url));
+
+        (cards["None safe"].SafePictureId, cards["None safe"].SafePictureVersion, cards["None safe"].SafePictureAspectRatio)
+            .Should().Be(((int?)null, (string?)null, 1.0));
+        cards["None safe"].PictureId.Should().NotBeNull("NSFW mode still shows the primary picture");
+        (cards["No pictures"].SafePictureId, cards["No pictures"].SafePictureVersion, cards["No pictures"].SafePictureAspectRatio)
+            .Should().Be(((int?)null, (string?)null, 1.0));
+    }
+
+    [Fact]
+    public async Task Cards_SafePicture_JudgesEachPictureInItsOwnVersionsContext()
+    {
+        // In the shown version the unrated local preview sits beside Civitai pictures: it is a copy of that gallery and
+        // not known to be safe. In the older, local-only version the same kind of preview is safe.
+        var localInCivitaiVersion = Picture(NsfwLevel.None, url: "file:///X:/Fixture/Previews/shown.png");
+        var localOnly = Picture(NsfwLevel.None, url: "file:///X:/Fixture/Previews/older.png");
+        var mixed = Lora("Mixed context", 1,
+            Version("shown", [LoraFile(In(Loras, "shown.safetensors"))], published: T0.AddDays(1), pictures: [localInCivitaiVersion, Picture(NsfwLevel.X)]),
+            Version("older", [LoraFile(In(Loras, "older.safetensors"))], published: T0, pictures: [localOnly]));
+
+        // An unrated web picture of a Civitai version counts as NSFW: no safe picture.
+        var unratedWeb = Lora("Unrated web", 2, Version("v1", [LoraFile(In(Loras, "unrated.safetensors"))], civitaiId: 21, pictures: [Picture(NsfwLevel.None)]));
+        await SeedAsync(mixed, unratedWeb);
+
+        var cards = (await Library().GetCardsAsync()).ToDictionary(c => c.Name);
+
+        cards["Mixed context"].PictureId.Should().Be(localInCivitaiVersion.Id);
+        cards["Mixed context"].SafePictureId.Should().Be(localOnly.Id);
+        cards["Unrated web"].SafePictureId.Should().BeNull();
+    }
+
     [Fact]
     public async Task Cards_BaseModels_EmptyAndQuestionMarksAreUnknown()
     {

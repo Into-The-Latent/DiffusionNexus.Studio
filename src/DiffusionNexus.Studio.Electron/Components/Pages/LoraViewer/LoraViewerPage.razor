@@ -72,11 +72,12 @@
 
         @* The grid's column, and the read-only detail panel beside it: a double-click opens it, another switches it. *@
         <div class="lv-main @(_openCard is not null ? "with-detail" : null)">
+            @* SFW mode shows each card's safe picture (or none), so Showcase sizes the tile by that picture. *@
             <SelectableGrid @ref="_grid" TItem="LoraCard" Items="view.Items" Selection="_selection" Layout="_layout"
                             SelectionChanged="() => { }" OnOpen="OpenDetail"
-                            Title="c => c.Name" AspectRatio="c => c.PictureAspectRatio">
+                            Title="c => c.Name" AspectRatio="view.SafeOnly ? SafeRatio : PrimaryRatio">
                 <Tile Context="card">
-                    <LoraTile Card="card" />
+                    <LoraTile Card="card" SafeOnly="view.SafeOnly" />
                 </Tile>
             </SelectableGrid>
 
@@ -177,7 +178,12 @@
         int HiddenCount,
         int Missing,
         IReadOnlyList<string> BaseModels,
-        bool Loading = false);
+        bool Loading = false,
+        bool SafeOnly = false);
+
+    // One delegate each for the page's life: Showcase's ratio of the picture the tiles show in the mode.
+    private static readonly Func<LoraCard, double> PrimaryRatio = c => c.PictureAspectRatio;
+    private static readonly Func<LoraCard, double> SafeRatio = c => c.SafePictureAspectRatio;
 
     protected override async Task OnInitializedAsync()
     {
@@ -273,7 +279,9 @@
             _openCard = null;
 
         var items = LoraCardFilter.Apply(_visible, _query, _baseModels, _sort);
-        return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels);
+        // The tiles follow the mode the visible cards were worked out for.
+        return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels,
+            SafeOnly: _visibleMode == ContentMode.Sfw);
     }
 
     private static PageView Surface(ImportSurfaceState state, string? message, ImportProgress progress, int missing) =>

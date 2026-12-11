@@ -68,6 +68,24 @@ public static class LoraNsfwRules
     }
 
     /// <summary>
+    /// The index of the picture SFW mode may show of a version (owner's decision, 2026-12-11): the first non-NSFW still,
+    /// then the first non-NSFW picture (a video shows its poster). Null when every picture is NSFW, or there are none:
+    /// unlike <see cref="PrimaryPictureIndex"/> it never falls back to an NSFW picture. Each picture is judged in the
+    /// context of this version alone (<see cref="IsNsfwImage"/>), as the detail's strip judges it. Pass them by ID.
+    /// </summary>
+    public static int? SafePictureIndex(IReadOnlyList<PictureFacts> pictures)
+    {
+        ArgumentNullException.ThrowIfNull(pictures);
+
+        var hasCivitaiImages = HasCivitaiImages(pictures);
+        bool IsSafePicture(PictureFacts p) => !IsNsfwImage(p.Rating, p.Url, hasCivitaiImages);
+
+        var index = IndexOf(pictures, p => IsSafePicture(p) && !p.IsVideo);
+        if (index < 0) index = IndexOf(pictures, IsSafePicture);
+        return index < 0 ? null : index;
+    }
+
+    /// <summary>
     /// The LoRA's verdict, the one answer for the card grid and the missing-files list. The user's rating
     /// wins when they gave one; otherwise Civitai's: the creator's flag, then the picture the card shows. A
     /// LoRA neither rated is unrated, and hidden. A LoRA without pictures is not hidden (as in the old app).

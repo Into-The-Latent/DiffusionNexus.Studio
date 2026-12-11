@@ -127,6 +127,20 @@ public sealed class LoraCard : IEquatable<LoraCard>
     /// <summary>Width / height of the picture; 1 when there is none or a dimension is missing.</summary>
     public double PictureAspectRatio { get; init; } = 1.0;
 
+    /// <summary>
+    /// The picture SFW mode shows (owner's decision, 2026-12-11): the first safe still of the shown version, else its
+    /// first safe picture (a video shows its poster), else the same through the other installed versions, newest first.
+    /// Null when no installed version has a safe picture: the tile shows "No preview", never an NSFW picture. The same
+    /// as <see cref="PictureId"/> when that one is safe. <see cref="PictureId"/> stays what NSFW mode shows.
+    /// </summary>
+    public int? SafePictureId { get; init; }
+
+    /// <summary>The safe picture's version token (<see cref="LibraryImageUrls"/>). Null exactly when <see cref="SafePictureId"/> is null.</summary>
+    public string? SafePictureVersion { get; init; }
+
+    /// <summary>Width / height of the safe picture; 1 when there is none or a dimension is missing.</summary>
+    public double SafePictureAspectRatio { get; init; } = 1.0;
+
     /// <summary>The shown version's trigger words, in their order.</summary>
     public required IReadOnlyList<string> TriggerWords { get; init; }
 

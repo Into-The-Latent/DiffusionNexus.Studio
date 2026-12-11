@@ -8,6 +8,10 @@ internal static class LoraFixtures
     /// <summary>The picture version token every fixture picture carries (<see cref="LibraryImageUrls"/>).</summary>
     public const string FixtureVersion = "fx";
 
+    /// <param name="primaryIsSafe">
+    /// True (the default): the primary picture is safe, so it is the safe picture too, as Data makes it. False: the safe
+    /// picture is <paramref name="safePictureId"/> (null: none) with <paramref name="safeRatio"/>.
+    /// </param>
     public static LoraCard Card(
         int id,
         string name,
@@ -19,7 +23,13 @@ internal static class LoraFixtures
         int? pageId = null,
         int? versionId = null,
         int versions = 1,
-        DateTimeOffset? addedAt = null) => new()
+        DateTimeOffset? addedAt = null,
+        bool primaryIsSafe = true,
+        int? safePictureId = null,
+        double safeRatio = 1.0)
+    {
+        var safeId = primaryIsSafe ? pictureId : safePictureId;
+        return new()
         {
             Key = $"model:{id}|x:\\fixture\\loras",
             ModelIds = [id],
@@ -29,6 +39,9 @@ internal static class LoraFixtures
             // Data gives a picture a token exactly when it has a picture.
             PictureVersion = pictureId is null ? null : FixtureVersion,
             PictureAspectRatio = ratio,
+            SafePictureId = safeId,
+            SafePictureVersion = safeId is null ? null : FixtureVersion,
+            SafePictureAspectRatio = primaryIsSafe ? ratio : safeId is null ? 1.0 : safeRatio,
             TriggerWords = triggerWords ?? [],
             FileName = name.Replace(' ', '_'),
             FilePath = $"X:\\Fixture\\Loras\\{name.Replace(' ', '_')}.safetensors",
@@ -39,6 +52,7 @@ internal static class LoraFixtures
             VersionCount = versions,
             Verdict = new NsfwVerdict(nsfw ? NsfwHideReason.RatedNsfwByYou : NsfwHideReason.None),
         };
+    }
 
     public static LoraDetail Detail(
         string name,

@@ -134,12 +134,14 @@ internal static class LoraCards
     /// The version a card shows: the newest installed one by publish date (unpublished ones last), then by creation
     /// date. The version ID breaks a last tie, so the choice never depends on the row order.
     /// </summary>
-    public static FileRow ShownVersion(IEnumerable<FileRow> rows) =>
+    public static FileRow ShownVersion(IEnumerable<FileRow> rows) => NewestFirst(rows).First();
+
+    /// <summary>The rows newest version first, in the order <see cref="ShownVersion"/> picks by.</summary>
+    private static IOrderedEnumerable<FileRow> NewestFirst(IEnumerable<FileRow> rows) =>
         rows.OrderByDescending(r => r.PublishedAt.HasValue)
             .ThenByDescending(r => r.PublishedAt)
             .ThenByDescending(r => r.VersionCreatedAt)
-            .ThenByDescending(r => r.VersionId)
-            .First();
+            .ThenByDescending(r => r.VersionId);
 
     /// <summary>The distinct base models, in ordinal order; no name, blanks and <c>???</c> are "Unknown".</summary>
     public static IReadOnlyList<string> BaseModels(IEnumerable<string?> raw) =>
@@ -153,12 +155,33 @@ internal static class LoraCards
         bool? userRating, FileRow shown, IEnumerable<PictureRow> versionPictures)
     {
         List<PictureRow> pictures = [.. versionPictures];
-        List<PictureFacts> facts = [.. pictures.Select(p => new PictureFacts(p.Rating, p.Url, MediaKinds.IsVideoLike(p.MediaType, p.Url)))];
+        var facts = Facts(pictures);
 
         var verdict = LoraNsfwRules.Judge(userRating, shown.CreatorFlag, facts, shown.VersionCivitaiId is not null, shown.ImagesChecked);
         var index = LoraNsfwRules.PrimaryPictureIndex(facts);
         return (verdict, index is { } i ? pictures[i] : null);
     }
+
+    /// <summary>
+    /// The picture SFW mode shows on a card (<see cref="LoraCard.SafePictureId"/>): the shown version's safe picture, else
+    /// the next installed version's, newest first; null when none has one. Each version's pictures are judged in that
+    /// version's own context, as the detail's strip judges them. Only the pictures already read: no query.
+    /// </summary>
+    /// <param name="versions">One row per installed version of the card.</param>
+    public static PictureRow? SafePicture(IEnumerable<FileRow> versions, ILookup<int, PictureRow> pictures)
+    {
+        foreach (var version in NewestFirst(versions))
+        {
+            List<PictureRow> rows = [.. pictures[version.VersionId]];
+            if (LoraNsfwRules.SafePictureIndex(Facts(rows)) is { } index)
+                return rows[index];
+        }
+
+        return null;
+    }
+
+    private static List<PictureFacts> Facts(IEnumerable<PictureRow> pictures) =>
+        [.. pictures.Select(p => new PictureFacts(p.Rating, p.Url, MediaKinds.IsVideoLike(p.MediaType, p.Url)))];
 
     /// <summary>Width / height; 1 when a dimension is missing.</summary>
     public static double AspectRatio(int width, int height) => width > 0 && height > 0 ? (double)width / height : 1.0;
@@ -197,6 +220,9 @@ internal static class LoraCards
         var (verdict, picture) = Judge(userRating, shown, pictures[shown.VersionId]);
         var versions = rows.GroupBy(r => r.VersionId).Select(g => g.First()).ToList();
 
+        // What SFW mode shows: the shown version comes first in the newest-first walk, so a safe primary is its own answer.
+        var safe = SafePicture(versions, pictures);
+
         return new LoraCard
         {
             Key = key,
@@ -206,6 +232,9 @@ internal static class LoraCards
             PictureId = picture?.Id,
             PictureVersion = picture is null ? null : PictureVersion(picture.ThumbnailFile, picture.Url),
             PictureAspectRatio = picture is null ? 1.0 : AspectRatio(picture.Width, picture.Height),
+            SafePictureId = safe?.Id,
+            SafePictureVersion = safe is null ? null : PictureVersion(safe.ThumbnailFile, safe.Url),
+            SafePictureAspectRatio = safe is null ? 1.0 : AspectRatio(safe.Width, safe.Height),
             TriggerWords = [.. triggerWords[shown.VersionId]],
             FileName = Path.GetFileNameWithoutExtension(file.LocalPath),
             FilePath = file.LocalPath,

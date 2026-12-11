@@ -87,8 +87,11 @@ public class LoraViewerPageTests : BunitContext
         int? pageId = null,
         int? versionId = null,
         int versions = 1,
-        DateTimeOffset? addedAt = null) =>
-        LoraFixtures.Card(id, name, nsfw, baseModels, triggerWords, pictureId, ratio, pageId, versionId, versions, addedAt);
+        DateTimeOffset? addedAt = null,
+        bool primaryIsSafe = true,
+        int? safePictureId = null,
+        double safeRatio = 1.0) =>
+        LoraFixtures.Card(id, name, nsfw, baseModels, triggerWords, pictureId, ratio, pageId, versionId, versions, addedAt, primaryIsSafe, safePictureId, safeRatio);
 
     // As MainLayout does: the header outlet (search, sort, layout switch) and the page.
     private IRenderedComponent<IComponent> RenderPage() =>
@@ -930,6 +933,97 @@ public class LoraViewerPageTests : BunitContext
 
         cut.FindAll(".sgrid-tile.sel").Should().BeEmpty();
         cut.Find(".sbar-count").TextContent.Should().Be("Nothing selected");
+    }
+
+    // ---------- owner's decision of 2026-12-11: in SFW mode a visible card never shows an NSFW picture ----------
+
+    [Fact]
+    public void Sfw_AVisibleCardWithAnNsfwPrimary_ShowsItsSafePicture()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _library.Cards = [Card(1, "Rated safe", pictureId: 42, primaryIsSafe: false, safePictureId: 43)];
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Rated safe"));
+        TileOf(cut, "Rated safe").QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/43?size=thumb&v=fx");
+        cut.Markup.Should().NotContain("library/images/42");
+    }
+
+    [Fact]
+    public void Sfw_AVisibleCardWithoutASafePicture_ShowsNoPreview()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _library.Cards = [Card(1, "Rated safe", pictureId: 42, primaryIsSafe: false)];
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Rated safe"));
+        var tile = TileOf(cut, "Rated safe");
+        tile.QuerySelector("img").Should().BeNull();
+        tile.QuerySelector(".lv-thumb")!.ClassList.Should().Contain("no-pic");
+        tile.QuerySelector(".lv-nopic")!.TextContent.Should().Be("No preview");
+    }
+
+    [Fact]
+    public void Nsfw_ShowsThePrimaryPicture()
+    {
+        _library.Cards = [Card(1, "Rated safe", pictureId: 42, primaryIsSafe: false, safePictureId: 43)];
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Rated safe"));
+        TileOf(cut, "Rated safe").QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/42?size=thumb&v=fx");
+    }
+
+    // The grid's render savings stay: a mode switch re-renders only the tiles whose two pictures differ.
+    [Fact]
+    public async Task AModeSwitch_RendersOnlyTheTilesWhosePicturesDiffer()
+    {
+        _library.Cards =
+        [
+            Card(1, "Two pictures", pictureId: 42, primaryIsSafe: false, safePictureId: 43),
+            Card(2, "One picture", pictureId: 44),
+            Card(3, "No picture"),
+            Card(4, "Nothing safe", pictureId: 45, primaryIsSafe: false),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(4));
+        var tiles = cut.FindComponents<LoraTile>().ToDictionary(t => t.Instance.Card.Name);
+        var renders = tiles.ToDictionary(t => t.Key, t => t.Value.RenderCount);
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => TileOf(cut, "Two pictures").QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/43?size=thumb&v=fx"));
+        TileOf(cut, "Nothing safe").QuerySelector("img").Should().BeNull();
+        tiles["Two pictures"].RenderCount.Should().BeGreaterThan(renders["Two pictures"]);
+        tiles["Nothing safe"].RenderCount.Should().BeGreaterThan(renders["Nothing safe"]);
+        tiles["One picture"].RenderCount.Should().Be(renders["One picture"]);
+        tiles["No picture"].RenderCount.Should().Be(renders["No picture"]);
+        TileOf(cut, "One picture").QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/44?size=thumb&v=fx");
+
+        renders = tiles.ToDictionary(t => t.Key, t => t.Value.RenderCount);
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => TileOf(cut, "Two pictures").QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/42?size=thumb&v=fx"));
+        TileOf(cut, "Nothing safe").QuerySelector("img")!.GetAttribute("src").Should().Be("library/images/45?size=thumb&v=fx");
+        tiles["One picture"].RenderCount.Should().Be(renders["One picture"]);
+        tiles["No picture"].RenderCount.Should().Be(renders["No picture"]);
+    }
+
+    [Fact]
+    public async Task Showcase_UsesTheRatioOfThePictureShownInTheMode()
+    {
+        _library.Cards = [Card(1, "Wide then tall", pictureId: 42, ratio: 1.5, primaryIsSafe: false, safePictureId: 43, safeRatio: 0.5)];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(1));
+        cut.FindAll(".seg button").Single(b => b.TextContent.Trim() == "Showcase").Click();
+
+        TileOf(cut, "Wide then tall").GetAttribute("style").Should().Be("width:270px;height:180px");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => TileOf(cut, "Wide then tall").GetAttribute("style").Should().Be("width:90px;height:180px"));
     }
 
     // Final review, addition to E3: another picture behind the same id (a new version token) gets the new URL. The tile

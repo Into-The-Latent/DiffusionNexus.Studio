@@ -7,19 +7,20 @@
 @* One LoRA card inside the shared grid's tile. The grid draws the checkbox and the outline; the buttons sit in
    TileTool, so they act on this card and never select it. *@
 @{
-    // What this render shows; ShouldRender compares the next card with it.
+    // What this render shows; ShouldRender compares the next card and picture with it.
+    var picture = _renderedPicture = Shown;
     _rendered = Card;
 }
 <div class="lv-tile">
-    @* Keyed by the picture and its version: when a reload gives the card another picture, or another picture behind the
-       same id, the element (and a "no-pic" class a failed load added to it) is new. *@
-    <div @key="(Card.PictureId, Card.PictureVersion)" class="lv-thumb @(Card.PictureId is null ? "no-pic" : null)">
-        @if (Card.PictureId is { } id)
+    @* Keyed by the picture shown and its version: when a reload or a mode switch gives the tile another picture, or
+       another picture behind the same id, the element (and a "no-pic" class a failed load added to it) is new. *@
+    <div @key="picture" class="lv-thumb @(picture.Id is null ? "no-pic" : null)">
+        @if (picture.Id is { } id)
         {
             @* A picture that fails to load shows "No preview" too. This is the one allowed inline handler next to
                shell.js (owner's decision on review of task 9, written into the docs later): a class swap only, nothing
                else. The app sets no Content-Security-Policy that would block it. *@
-            <img loading="lazy" alt="" src="@LibraryImageUrls.Thumb(id, Card.PictureVersion)" onerror="this.parentElement.classList.add('no-pic')" />
+            <img loading="lazy" alt="" src="@LibraryImageUrls.Thumb(id, picture.Version)" onerror="this.parentElement.classList.add('no-pic')" />
         }
         <span class="lv-nopic">No preview</span>
     </div>
@@ -59,14 +60,27 @@
 
     [Parameter, EditorRequired] public LoraCard Card { get; set; } = default!;
 
+    /// <summary>
+    /// SFW mode: the tile shows the card's safe picture, or "No preview" when it has none, never an NSFW picture (owner's
+    /// decision, 2026-12-11). Otherwise the primary picture.
+    /// </summary>
+    [Parameter] public bool SafeOnly { get; set; }
+
     private LoraCard? _rendered;
+    private (int? Id, string? Version) _renderedPicture;
+
+    /// <summary>The picture this tile shows in the current mode, and its version token.</summary>
+    private (int? Id, string? Version) Shown => SafeOnly
+        ? (Card.SafePictureId, Card.SafePictureVersion)
+        : (Card.PictureId, Card.PictureVersion);
 
     /// <summary>
-    /// Only a new card instance renders the tile again. A tile shows nothing but its card, and the grid renders every
-    /// tile on each key, click and selection change; with ~1,800 tiles that would cost every click. A reload brings
-    /// new instances, so its tiles do render.
+    /// Only a new card instance, or a mode switch that changes the picture, renders the tile again. A tile shows nothing
+    /// but its card, and the grid renders every tile on each key, click and selection change; with ~1,800 tiles that
+    /// would cost every click. A reload brings new instances, so its tiles do render; a mode switch renders only the
+    /// tiles whose safe picture is another than their primary one.
     /// </summary>
-    protected override bool ShouldRender() => !ReferenceEquals(Card, _rendered);
+    protected override bool ShouldRender() => !ReferenceEquals(Card, _rendered) || Shown != _renderedPicture;
 
     /// <summary>The card's Civitai page, on its shown version when that is known; null without a page ID.</summary>
     public static string? CivitaiUrl(LoraCard card)
