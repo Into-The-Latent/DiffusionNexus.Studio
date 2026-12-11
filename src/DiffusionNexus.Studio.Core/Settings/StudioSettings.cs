@@ -38,9 +38,17 @@ public interface IStudioSettingsStore
 
 public static class StudioPaths
 {
-    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\settings.json</c>. Per app: the installer keeps its own.</summary>
-    public static string SettingsFile { get; } = Path.Combine(
+    // First, so the properties below are initialized after it.
+    private static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DiffusionNexus.Studio",
-        "settings.json");
+        "DiffusionNexus.Studio");
+
+    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\settings.json</c>. Per app: the installer keeps its own.</summary>
+    public static string SettingsFile { get; } = Path.Combine(Folder, "settings.json");
+
+    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\studio.db</c>: Studio's own library database.</summary>
+    public static string DatabaseFile { get; } = Path.Combine(Folder, "studio.db");
+
+    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\cache\thumbnails</c>: the library's thumbnail files.</summary>
+    public static string ThumbnailFolder { get; } = Path.Combine(Folder, "cache", "thumbnails");
 }

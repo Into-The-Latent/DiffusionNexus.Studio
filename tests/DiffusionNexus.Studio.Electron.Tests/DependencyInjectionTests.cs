@@ -1,5 +1,7 @@
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -38,6 +40,11 @@ public class DependencyInjectionTests
     {
         var services = new ServiceCollection();
         services.AddStudioCore();
+
+        // A temp path that nothing creates (no test here initializes the database), never Studio's real file.
+        var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-di-{Guid.NewGuid():N}");
+        services.AddStudioData(new StudioDataOptions(Path.Combine(folder, "studio.db"), Path.Combine(folder, "thumbnails")));
+
         services.AddStudioHostServices();
         services.AddStudioMockups();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
@@ -49,6 +56,17 @@ public class DependencyInjectionTests
         using var provider = BuildAppContainer();
 
         provider.GetRequiredService<SearchIndex>().Find("anime", ContentMode.Nsfw).Entries.Should().ContainSingle(e => e.Kind == "Dataset");
+    }
+
+    [Fact]
+    public void The_library_database_resolves_without_touching_its_file()
+    {
+        using var provider = BuildAppContainer();
+
+        // Program.cs resolves it to initialize it; resolving alone must not open anything.
+        var database = provider.GetRequiredService<IStudioDatabase>();
+
+        database.Status.Should().Be(DatabaseStatus.NotInitialized);
     }
 
     [Theory]

@@ -1,6 +1,8 @@
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -27,6 +29,7 @@ builder.Services.AddRazorComponents()
 builder.Services.AddElectron();
 
 builder.Services.AddStudioCore();
+builder.Services.AddStudioData(new StudioDataOptions(StudioPaths.DatabaseFile, StudioPaths.ThumbnailFolder));
 
 // The host-owned services. In an extension method rather than loose statements here, because
 // nothing in this file is reachable from a test: it is top-level statements in an executable with
@@ -86,5 +89,9 @@ app.MapRazorComponents<BlazorApp>()
 // the circuit connects. Neither load throws for a bad file.
 await app.Services.GetRequiredService<IShellSettings>().LoadAsync();
 await app.Services.GetRequiredService<IContentModeService>().LoadAsync();
+
+// Create or migrate the library before the first page asks for it (backup first, restored on failure).
+// It never throws for a broken or locked file: the app still starts and the library pages show why.
+await app.Services.GetRequiredService<IStudioDatabase>().InitializeAsync();
 
 app.Run();
