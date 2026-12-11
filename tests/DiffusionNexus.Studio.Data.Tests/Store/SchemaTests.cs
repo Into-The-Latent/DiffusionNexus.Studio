@@ -74,6 +74,64 @@ public class SchemaTests : IDisposable
     }
 
     [Fact]
+    public async Task Dates_AcrossOffsets_CompareAndSortByInstant()
+    {
+        // 01:00 at +02:00 is 23:00 UTC the day before: earlier than midnight UTC, though its clock reads later.
+        // The extra tick checks that nothing below a millisecond is lost on the way.
+        var earlier = new DateTimeOffset(2026, 3, 1, 1, 0, 0, TimeSpan.FromHours(2)).AddTicks(1);
+        var later = new DateTimeOffset(2026, 3, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(1);
+        await using (var ctx = await MigratedContextAsync())
+        {
+            var a = NewModel("earlier");
+            a.CreatedAt = earlier;
+            var b = NewModel("later");
+            b.CreatedAt = later;
+            ctx.Models.AddRange(b, a);
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var read = NewContext();
+        var cutoff = new DateTimeOffset(2026, 2, 28, 23, 30, 0, TimeSpan.Zero);
+
+        (await read.Models.Where(m => m.CreatedAt > cutoff).Select(m => m.Name).ToListAsync())
+            .Should().Equal("later");
+        (await read.Models.OrderBy(m => m.CreatedAt).Select(m => m.Name).ToListAsync())
+            .Should().Equal("earlier", "later");
+        var stored = await read.Models.OrderBy(m => m.CreatedAt).Select(m => m.CreatedAt).ToListAsync();
+        stored[0].UtcTicks.Should().Be(earlier.UtcTicks);
+        stored[1].UtcTicks.Should().Be(later.UtcTicks);
+    }
+
+    [Fact]
+    public async Task AuditFields_AreFilledOnSave()
+    {
+        var explicitCreated = new DateTimeOffset(2025, 5, 5, 12, 0, 0, TimeSpan.Zero);
+        var before = DateTimeOffset.UtcNow;
+        await using (var ctx = await MigratedContextAsync())
+        {
+            var stamped = NewModel("stamped");
+            var kept = NewModel("kept");
+            kept.CreatedAt = explicitCreated;
+            ctx.Models.AddRange(stamped, kept);
+            await ctx.SaveChangesAsync();
+
+            stamped.CreatedAt.Should().BeOnOrAfter(before);
+            kept.CreatedAt.Should().Be(explicitCreated);
+            stamped.UpdatedAt.Should().BeNull();
+
+            // The other async overload must stamp too: callers and EF itself use both.
+            stamped.Name = "changed";
+            await ctx.SaveChangesAsync(acceptAllChangesOnSuccess: true);
+
+            stamped.UpdatedAt.Should().NotBeNull().And.BeOnOrAfter(before);
+            kept.UpdatedAt.Should().BeNull();
+        }
+
+        await using var read = NewContext();
+        (await read.Models.SingleAsync(m => m.Name == "kept")).CreatedAt.Should().Be(explicitCreated);
+    }
+
+    [Fact]
     public async Task Sha256_IsStoredLowerCase()
     {
         await using (var ctx = await MigratedContextAsync())
@@ -121,6 +179,29 @@ public class SchemaTests : IDisposable
 
         await using var dup = NewContext();
         dup.Models.AddRange(NewModel("first", civitaiId: 42), NewModel("second", civitaiId: 42));
+
+        var save = () => dup.SaveChangesAsync();
+
+        await save.Should().ThrowAsync<DbUpdateException>();
+    }
+
+    [Fact]
+    public async Task VersionCivitaiIds_AreUnique()
+    {
+        await using (var ctx = await MigratedContextAsync())
+        {
+            var model = NewModel("versions");
+            ctx.ModelVersions.AddRange(
+                new ModelVersion { Name = "no id 1", Model = model },
+                new ModelVersion { Name = "no id 2", Model = model });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var dup = NewContext();
+        var owner = await dup.Models.SingleAsync();
+        dup.ModelVersions.AddRange(
+            new ModelVersion { Name = "first", CivitaiId = 7, Model = owner },
+            new ModelVersion { Name = "second", CivitaiId = 7, Model = owner });
 
         var save = () => dup.SaveChangesAsync();
 

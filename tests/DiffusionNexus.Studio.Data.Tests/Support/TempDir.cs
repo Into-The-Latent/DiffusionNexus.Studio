@@ -20,6 +20,8 @@ internal sealed class TempDir : IDisposable
     public void Dispose()
     {
         // A file a test left open must not fail the test run; the temp folder is cleaned up later.
-        try { Directory.Delete(Path, recursive: true); } catch (IOException) { }
+        try { Directory.Delete(Path, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }

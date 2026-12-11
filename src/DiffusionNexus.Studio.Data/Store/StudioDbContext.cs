@@ -1,6 +1,5 @@
 using DiffusionNexus.Studio.Data.Store.Entities;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace DiffusionNexus.Studio.Data.Store;
 
@@ -36,9 +35,9 @@ internal sealed class StudioDbContext(DbContextOptions<StudioDbContext> options)
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
-        // SQLite has no date type. As a UTC number a date compares and sorts in SQL; as text it would not.
-        configurationBuilder.Properties<DateTimeOffset>().HaveConversion<DateTimeOffsetToBinaryConverter>();
-        configurationBuilder.Properties<DateTimeOffset?>().HaveConversion<DateTimeOffsetToBinaryConverter>();
+        // SQLite has no date type. As UTC ticks a date compares and sorts in SQL; as text it would not.
+        configurationBuilder.Properties<DateTimeOffset>().HaveConversion<UtcTicksConverter>();
+        configurationBuilder.Properties<DateTimeOffset?>().HaveConversion<UtcTicksConverter>();
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -47,11 +46,27 @@ internal sealed class StudioDbContext(DbContextOptions<StudioDbContext> options)
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(StudioDbContext).Assembly);
     }
 
+    // Every other SaveChanges / SaveChangesAsync overload ends in one of these two, so both stamp.
+
+    /// <inheritdoc />
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        StampAuditFields();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    /// <inheritdoc />
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampAuditFields();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
     /// <summary>
     /// Fills in the audit fields: <see cref="BaseEntity.CreatedAt"/> on a new row when it is still
     /// default (the import sets the old value, which is kept), <see cref="BaseEntity.UpdatedAt"/> on a changed row.
     /// </summary>
-    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    private void StampAuditFields()
     {
         var now = DateTimeOffset.UtcNow;
 
@@ -69,7 +84,5 @@ internal sealed class StudioDbContext(DbContextOptions<StudioDbContext> options)
                     break;
             }
         }
-
-        return await base.SaveChangesAsync(cancellationToken);
     }
 }
