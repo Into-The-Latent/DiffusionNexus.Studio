@@ -16,9 +16,6 @@ public interface ILoraLibrary
     /// <summary>One card per Civitai page (or model without a page) and LoRA folder, from the installed LoRA files.</summary>
     Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default);
 
-    /// <summary>How many LoRA files the last check found gone from disk.</summary>
-    Task<int> CountMissingFilesAsync(CancellationToken ct = default);
-
     /// <summary>The detail of one card; null when none of its models exists any more.</summary>
     Task<LoraDetail?> GetDetailAsync(LoraCard card, CancellationToken ct = default);
 
@@ -75,8 +72,6 @@ internal sealed class LoraLibrary(
 
         return LoraCards.Build(rows, pictures, triggerWords, folders);
     }
-
-    public Task<int> CountMissingFilesAsync(CancellationToken ct = default) => _missing.CountAsync(ct);
 
     public async Task<LoraDetail?> GetDetailAsync(LoraCard card, CancellationToken ct = default)
     {

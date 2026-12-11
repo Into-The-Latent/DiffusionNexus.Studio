@@ -28,12 +28,6 @@ internal sealed class MissingLoraFiles(
 
     private readonly LibraryDisk _disk = disk ?? LibraryDisk.Real;
 
-    public async Task<int> CountAsync(CancellationToken ct)
-    {
-        await using var context = await factory.CreateDbContextAsync(ct);
-        return await Missing(context).CountAsync(ct);
-    }
-
     public async Task<IReadOnlyList<MissingFile>> ListAsync(CancellationToken ct)
     {
         List<FileRow> rows;

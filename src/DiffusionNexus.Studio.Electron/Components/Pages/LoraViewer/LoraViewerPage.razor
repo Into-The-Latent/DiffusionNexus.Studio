@@ -102,8 +102,12 @@
 
     // One load's cards, kept as they are: the grid needs the same instances from render to render.
     private IReadOnlyList<LoraCard>? _cards;
-    private int _missing;
     private string? _loadError;
+
+    // The missing-files list of the same load, and its one number in the current mode (MissingFilesView, the same the
+    // missing-files page shows): worked out with the visible cards.
+    private IReadOnlyList<MissingFile> _missingFiles = [];
+    private int _missing;
 
     // What SFW leaves of the cards, and their base models: worked out when the cards or the mode change, not per render.
     private IReadOnlyList<LoraCard> _visible = [];
@@ -217,6 +221,11 @@
 
         var running = IsRunning(progress.Phase);
 
+        // The mode changed and its event is still on the way (it can come from another window): never a render of the
+        // previous mode's cards, nor of its missing count.
+        if (_visibleMode != ContentModes.Mode)
+            RefreshVisible();
+
         // No cards at all, counted before SFW, search and chips: the import surface instead of the grid.
         if (_cards.Count == 0)
         {
@@ -245,11 +254,6 @@
             return Surface(probed, null, progress, _missing);
         }
 
-        // The mode changed and its event is still on the way (it can come from another window): never a render of the
-        // previous mode's cards.
-        if (_visibleMode != ContentModes.Mode)
-            RefreshVisible();
-
         // Whatever path set it, a panel never shows a card that is not visible now.
         if (_openCard is not null && !_visible.Contains(_openCard))
             _openCard = null;
@@ -264,7 +268,8 @@
     /// <summary>
     /// What SFW leaves visible, and the chips for it, so a hidden card cannot even name its base model. A chip that is
     /// gone leaves the filter, and a detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing
-    /// of an NSFW card stays on screen in SFW mode. Run when the cards or the mode change.
+    /// of an NSFW card stays on screen in SFW mode. The missing note's number follows the mode too. Run when the cards
+    /// or the mode change.
     /// </summary>
     private void RefreshVisible()
     {
@@ -275,6 +280,7 @@
         _hiddenCount = visible.HiddenCount;
         _visibleBaseModels = LoraCardFilter.BaseModelsOf(visible.Items);
         _baseModels.IntersectWith(_visibleBaseModels);
+        _missing = MissingFilesView.Of(_missingFiles, mode).Count;
 
         // By key: a reload brings an equal card as a new instance, and the panel stays as it is.
         if (_openCard is not null && !_visible.Contains(_openCard))
@@ -324,9 +330,9 @@
         try
         {
             var cards = await Library.GetCardsAsync(_lifetime.Token);
-            var missing = await Library.CountMissingFilesAsync(_lifetime.Token);
+            var missing = await Library.GetMissingFilesAsync(_lifetime.Token);
             _cards = cards;
-            _missing = missing;
+            _missingFiles = missing;
             _loadError = null;
 
             // A new load reads the import log again (once), should the surface need it.

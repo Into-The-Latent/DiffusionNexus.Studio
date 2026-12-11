@@ -455,6 +455,8 @@ public class MissingFilesPageTests : BunitContext
         cut.WaitForAssertion(() => _library.RemoveCalls.Should().ContainSingle().Which.Should().Equal(1));
     }
 
+    // Final review E6 changed this test's heading expectation: a row on a drive that is not connected is counted only in
+    // its own note, so a list of only such rows has no "N files no longer on disk" heading (it said "1 file" before).
     [Fact]
     public void UnreachableRowsOnly_OneFile_IsSingular_AndThereIsNoRemoveAll()
     {
@@ -462,9 +464,38 @@ public class MissingFilesPageTests : BunitContext
 
         RowNames(cut).Should().Equal("Offline one");
         Text(cut, ".mf-offline-note").Should().Be("1 file is on a drive that is not connected. It is left alone.");
-        Text(cut, ".mf-title").Should().Be("1 file no longer on disk");
+        cut.FindAll(".mf-title").Should().BeEmpty();
         cut.FindAll("button.mf-remove-all, button.mf-remove").Should().BeEmpty();
         cut.FindAll(".mf-empty").Should().BeEmpty();
+    }
+
+    // Final review E6: the heading, "Remove all N" and the LoRA Viewer's note (LoraViewerPageTests.MissingNote_…) show one
+    // number: flagged missing, on a connected drive, visible in the mode.
+    [Theory]
+    [InlineData(ContentMode.Nsfw, "3 files no longer on disk", "Remove all 3 from the library")]
+    [InlineData(ContentMode.Sfw, "2 files no longer on disk", "Remove all 2 from the library")]
+    public void OneNumber_CountsOnlyVisibleRowsOnAConnectedDrive(ContentMode mode, string heading, string removeAll)
+    {
+        _mode.Mode = mode;
+
+        var cut = RenderList(LoraFixtures.MixedMissing());
+
+        Text(cut, ".mf-title").Should().Be(heading);
+        Text(cut, "button.mf-remove-all").Should().Be(removeAll);
+    }
+
+    [Theory]
+    [InlineData(ContentMode.Nsfw, 3, 2)]
+    [InlineData(ContentMode.Sfw, 2, 1)]
+    public void MissingFilesView_CountsOnlyVisibleRowsOnAConnectedDrive(ContentMode mode, int count, int unreachable)
+    {
+        var view = MissingFilesView.Of(LoraFixtures.MixedMissing(), mode);
+
+        view.Count.Should().Be(count);
+        view.Removable.Should().HaveCount(count);
+        view.Unreachable.Should().Be(unreachable);
+        view.HiddenCount.Should().Be(mode == ContentMode.Sfw ? 2 : 0);
+        view.Visible.Should().HaveCount(count + unreachable);
     }
 
     [Fact]

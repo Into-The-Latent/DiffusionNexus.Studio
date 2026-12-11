@@ -4,7 +4,7 @@ using DiffusionNexus.Studio.Data.Library;
 namespace DiffusionNexus.Studio.Electron.Tests.Support;
 
 /// <summary>
-/// An in-memory library: the test sets the cards and the missing count. It counts the card reads and how many ran at
+/// An in-memory library: the test sets the cards and the missing files. It counts the card reads and how many ran at
 /// once, and a test can hold a read open (<see cref="Gate"/>) to send events while it runs. For the missing-files page
 /// it holds the check, the list and the removal with gates the test completes.
 /// </summary>
@@ -14,8 +14,6 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     public IReadOnlyList<LoraCard> Cards { get; set; } = [];
 
-    public int MissingCount { get; set; }
-
     /// <summary>When set, every card read throws it.</summary>
     public Exception? CardsError { get; set; }
 
@@ -24,12 +22,10 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     public int CardReads { get; private set; }
 
-    public int MissingReads { get; private set; }
-
     public int MaxConcurrentCardReads { get; private set; }
 
     /// <summary>Every call that reads or writes the library, the missing-files page's included.</summary>
-    public int Calls => CardReads + MissingReads + VerifyCalls + MissingListReads + RemoveCalls.Count;
+    public int Calls => CardReads + VerifyCalls + MissingListReads + RemoveCalls.Count;
 
     public async Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default)
     {
@@ -50,12 +46,6 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
         {
             Interlocked.Decrement(ref _running);
         }
-    }
-
-    public Task<int> CountMissingFilesAsync(CancellationToken ct = default)
-    {
-        MissingReads++;
-        return Task.FromResult(MissingCount);
     }
 
     /// <summary>
@@ -93,9 +83,9 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     public Task<PictureSource?> GetPictureSourceAsync(int imageId, CancellationToken ct = default) => Task.FromResult<PictureSource?>(null);
 
-    // ---------- the missing-files page ----------
+    // ---------- the missing-files list (both pages) and the missing-files page ----------
 
-    /// <summary>What the missing-files list answers.</summary>
+    /// <summary>What the missing-files list answers; the LoRA Viewer's note counts it too.</summary>
     public IReadOnlyList<MissingFile> MissingFiles { get; set; } = [];
 
     /// <summary>

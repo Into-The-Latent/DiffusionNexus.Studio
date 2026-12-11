@@ -746,10 +746,11 @@ public class LoraLibraryTests : IAsyncLifetime
 
     // ---- Missing files ----
 
+    // Was MissingCount_UsesStoredFlags: the pages count the list now (final review E6), so the same rules are pinned on it.
     [Fact]
-    public async Task MissingCount_UsesStoredFlags()
+    public async Task MissingList_UsesStoredFlags()
     {
-        // Not restricted to the LoRA folders: a missing file elsewhere is counted too.
+        // Not restricted to the LoRA folders: a missing file elsewhere is listed too.
         _folders = [new(@"X:\Fixture\Somewhere\Else", true)];
         var vae = Lora("VAE missing", 5, Version("v1", [LoraFile(In(Loras, "vae.safetensors"), valid: false, verifiedAt: T0)]));
         vae.Type = ModelType.VAE;
@@ -761,7 +762,7 @@ public class LoraLibraryTests : IAsyncLifetime
             Lora("No path", 6, Version("v1", [LoraFile("", valid: false, verifiedAt: T0)])),
             vae);
 
-        (await Library().CountMissingFilesAsync()).Should().Be(2);
+        (await Library().GetMissingFilesAsync()).Select(r => r.LoraName).Should().BeEquivalentTo("Missing one", "Missing two");
     }
 
     [Fact]
@@ -835,7 +836,7 @@ public class LoraLibraryTests : IAsyncLifetime
             ["Online"] = false,
         });
         asked.Should().BeEquivalentTo(@"Q:\", @"R:\");
-        (await Library(rootReachable: _ => false).CountMissingFilesAsync()).Should().Be(2, "the count reads the stored flags only");
+        (await Library(rootReachable: _ => false).GetMissingFilesAsync()).Should().HaveCount(2, "the list reads the stored flags only");
     }
 
     [Fact]

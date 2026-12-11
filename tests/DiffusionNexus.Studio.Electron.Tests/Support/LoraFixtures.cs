@@ -81,4 +81,21 @@ internal static class LoraFixtures
         DateTimeOffset? lastCheckedAt = null,
         string folder = @"X:\Fixture\Loras") =>
         new(fileId, loraName, $"{loraName.Replace(' ', '_')}.safetensors", folder, lastCheckedAt, nsfw, unreachable);
+
+    /// <summary><paramref name="count"/> missing rows, SFW and on a connected drive: every one counts.</summary>
+    public static MissingFile[] ManyMissing(int count) =>
+        [.. Enumerable.Range(1, count).Select(i => Missing(i, $"Gone {i}"))];
+
+    /// <summary>
+    /// The same rows for both pages' "one number" tests: in NSFW mode 3 count (1, 2, 3), in SFW mode 2 (1, 2). The rows on
+    /// a drive that is not connected (5, 6) never count, nor does the NSFW row (3) in SFW mode.
+    /// </summary>
+    public static MissingFile[] MixedMissing() =>
+    [
+        Missing(1, "Safe one"),
+        Missing(2, "Safe two"),
+        Missing(3, "Spicy", nsfw: true),
+        Missing(5, "Offline safe", unreachable: true),
+        Missing(6, "Offline spicy", nsfw: true, unreachable: true),
+    ];
 }

@@ -689,7 +689,7 @@ public class LoraViewerPageTests : BunitContext
     public void Surface_ImportedNothing_AfterACompletedRun_IsNotAnOffer()
     {
         _import.LastRun = FakeLegacyImportService.Run("Completed");
-        _library.MissingCount = 4;
+        _library.MissingFiles = LoraFixtures.ManyMissing(4);
 
         var cut = RenderPage();
 
@@ -1054,7 +1054,7 @@ public class LoraViewerPageTests : BunitContext
     public void MissingNote_ShowsCount_LinksToMissingPage()
     {
         _library.Cards = [Card(1, "Neon")];
-        _library.MissingCount = 3;
+        _library.MissingFiles = LoraFixtures.ManyMissing(3);
 
         var cut = RenderPage();
 
@@ -1066,14 +1066,44 @@ public class LoraViewerPageTests : BunitContext
     public void MissingNote_OneFile_IsSingular_AndNoneShowsNothing()
     {
         _library.Cards = [Card(1, "Neon")];
-        _library.MissingCount = 1;
+        _library.MissingFiles = LoraFixtures.ManyMissing(1);
         var cut = RenderPage();
         cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().Be("1 file no longer on disk · Review and clean up"));
 
-        _library.MissingCount = 0;
+        _library.MissingFiles = LoraFixtures.ManyMissing(0);
         _import.RaiseBatchCommitted();
 
         cut.WaitForAssertion(() => cut.FindAll(".lv-missing-note").Should().BeEmpty());
+    }
+
+    // Final review E6: one number for the missing files, the same as the missing-files page's heading and its "Remove
+    // all" (MissingFilesPageTests.OneNumber_…): flagged missing, on a connected drive, visible in the mode.
+    [Theory]
+    [InlineData(ContentMode.Nsfw, "3 files no longer on disk · Review and clean up")]
+    [InlineData(ContentMode.Sfw, "2 files no longer on disk · Review and clean up")]
+    public void MissingNote_CountsOnlyVisibleRowsOnAConnectedDrive(ContentMode mode, string expected)
+    {
+        _mode.Mode = mode;
+        _library.Cards = [Card(1, "Neon")];
+        _library.MissingFiles = LoraFixtures.MixedMissing();
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().Be(expected));
+    }
+
+    [Fact]
+    public async Task MissingNote_FollowsTheMode_AndIsGoneWhenNothingCounts()
+    {
+        _library.Cards = [Card(1, "Neon")];
+        _library.MissingFiles = [LoraFixtures.Missing(3, "Spicy", nsfw: true), LoraFixtures.Missing(5, "Offline", unreachable: true)];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().StartWith("1 file no longer on disk"));
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.FindAll(".lv-missing-note").Should().BeEmpty());
+        _library.MissingListReads.Should().Be(1, "a mode change counts the list it has");
     }
 
     [Fact]
@@ -1084,7 +1114,7 @@ public class LoraViewerPageTests : BunitContext
         CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new CultureInfo("de-DE");
         try
         {
-            _library.MissingCount = 1500;
+            _library.MissingFiles = LoraFixtures.ManyMissing(1500);
             var cut = RenderPage();
 
             cut.WaitForAssertion(() => SurfaceLines(cut).Should().Contain("3,190 LoRAs · 26,557 preview pictures found"));
@@ -1112,7 +1142,7 @@ public class LoraViewerPageTests : BunitContext
 
         // New instances; the same key keeps the selection.
         _library.Cards = [Card(1, "First"), Card(2, "Second")];
-        _library.MissingCount = 2;
+        _library.MissingFiles = LoraFixtures.ManyMissing(2);
         _import.RaiseBatchCommitted();
 
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First", "Second"));

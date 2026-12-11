@@ -76,9 +76,11 @@
         }
 
         <div class="mf-head">
-            @if (_visible.Count > 0)
+            @* The one number of both library pages (MissingFilesView): rows on a drive that is not connected have their own
+               note below, rows SFW hides theirs above. *@
+            @if (_removable.Count > 0)
             {
-                <h2 class="mf-title">@LibraryText.Count(_visible.Count, "file", "files") no longer on disk</h2>
+                <h2 class="mf-title">@LibraryText.Count(_removable.Count, "file", "files") no longer on disk</h2>
             }
             <div class="mf-actions">
                 @if (_removable.Count > 0)
@@ -314,13 +316,13 @@
     private void RefreshVisible()
     {
         var mode = ContentModes.Mode;
-        var visible = ContentRules.Filter(_files ?? [], f => f.IsNsfw, mode);
-        _visible = visible.Items;
+        var view = MissingFilesView.Of(_files ?? [], mode);
+        _visible = view.Visible;
         _visibleMode = mode;
-        _hiddenCount = visible.HiddenCount;
-        _removable = [.. _visible.Where(f => !f.OnUnreachableDrive).Select(f => f.FileId)];
+        _hiddenCount = view.HiddenCount;
+        _removable = view.Removable;
         _removableIds = [.. _removable];
-        _unreachable = _visible.Count - _removable.Count;
+        _unreachable = view.Unreachable;
 
         if (_confirm is { } confirm && !confirm.Ids.All(_removableIds.Contains))
             _confirm = null;
