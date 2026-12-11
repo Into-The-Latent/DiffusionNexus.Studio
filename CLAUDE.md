@@ -21,7 +21,7 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 | `tests/DiffusionNexus.Studio.Core.Tests` | xUnit |
 | `tests/DiffusionNexus.Studio.Electron.Tests` | xUnit + bunit: updater, shell, pages, mockups |
 
-- .NET SDK pinned in `global.json` (10.0.404). All projects `net10.0`, Nullable + ImplicitUsings.
+- .NET SDK pinned in `global.json` (10.0.405). All projects `net10.0`, Nullable + ImplicitUsings.
 - Test packages: xUnit 2.9.3, Moq 4.20.72, bunit 2.8.6, FluentAssertions **7.2.2 (never 8.x: commercial licence)**.
 - After every change: build with 0 warnings, then run the tests.
 - `dotnet run` starts Electron and opens a window: move it to the BenQ monitor before looking at it.

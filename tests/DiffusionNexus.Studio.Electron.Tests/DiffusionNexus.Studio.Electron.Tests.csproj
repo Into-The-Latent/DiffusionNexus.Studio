@@ -10,6 +10,9 @@
     <!-- FluentAssertions stays on 7.x: 8.x is under a commercial licence (Scripts/license-data). -->
     <PackageReference Include="bunit" Version="2.15.2" />
     <PackageReference Include="FluentAssertions" Version="7.2.2" />
+    <!-- Not used directly: bunit 2.15.2 brings 10.0.13 in, which has the denial-of-service fault
+         GHSA-rqwp-67g9-2w53 (fixed in 10.0.16). Remove this line once bunit asks for 10.0.16 or newer. -->
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="xunit" Version="2.9.3" />

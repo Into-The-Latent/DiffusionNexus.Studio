@@ -55,7 +55,7 @@
     },
     {
       "title": ".NET SDK",
-      "version": "10.0.404",
+      "version": "10.0.405",
       "license": "MIT",
       "ships": false,
       "source": "build",

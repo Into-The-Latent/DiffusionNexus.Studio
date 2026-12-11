@@ -37,7 +37,8 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.Extensions.Configuration.FileExtensions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Configuration.Json | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.DependencyInjection | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.15 | MIT | nuget | DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.15 | MIT | nuget | DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests | no | allowed |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Diagnostics | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Diagnostics.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.FileProviders.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
@@ -46,10 +47,10 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.Extensions.Localization.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Logging | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Logging.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Options | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Options | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Primitives | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Validation | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Primitives | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Validation | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop.WebAssembly | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.NET.Test.Sdk | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
@@ -121,5 +122,5 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Electron | 44.10.0 | MIT | bundled | the installed app | yes | allowed |
 | 7-Zip nsis7z plugin | * | LGPL-2.1-only | setup.exe | the setup program | yes | exception: Unpacks the app inside the setup.exe; an unmodified separate plugin of electron-builder's NSIS resources, licence text shipped. |
 | NSIS | 3.0.4.1 | Zlib | setup.exe | the setup program | yes | allowed |
-| .NET SDK | 10.0.404 | MIT | build | the build | no | allowed |
+| .NET SDK | 10.0.405 | MIT | build | the build | no | allowed |
 | electron-builder | 26.0 | MIT | build | the build | no | allowed |
