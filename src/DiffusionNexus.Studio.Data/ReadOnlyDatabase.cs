@@ -21,7 +21,7 @@ namespace DiffusionNexus.Studio.Data;
 /// <item>a file another process has open.</item>
 /// </list>
 /// <para>
-/// The last two rules lean on Windows refusing to open or delete a file another process holds. Elsewhere a delete
+/// The last rule leans on Windows refusing to delete a file another process holds. Elsewhere a delete
 /// succeeds on an open file, so outside Windows nothing is removed at all (Studio is Windows-only; this keeps a port safe).
 /// </para>
 /// </remarks>
@@ -77,6 +77,13 @@ internal sealed class ReadOnlyDatabase : IAsyncDisposable
         RemoveCreatedSideFiles(_file, _walCreatedHere, _shmCreatedHere);
     }
 
+    /// <summary>
+    /// How the cleanup's handle shares a side file: read, write and delete. The old app must be able to open and write
+    /// its files at any moment; Studio never makes it wait or fail. (SQLite does not retry an open that hits a sharing
+    /// violation: it falls back to a read-only <c>-wal</c>, or fails on the <c>-shm</c>.)
+    /// </summary>
+    internal const FileShare CleanupShare = FileShare.ReadWrite | FileShare.Delete;
+
     private static string WalOf(string file) => $"{file}-wal";
 
     private static string ShmOf(string file) => $"{file}-shm";
@@ -87,7 +94,8 @@ internal sealed class ReadOnlyDatabase : IAsyncDisposable
         if (!OperatingSystem.IsWindows())
             return;
 
-        // A -wal with data holds another connection's commits: then nothing is deleted, not its -shm either.
+        // A -wal with data holds another connection's commits, and one Windows refused to delete is held by another
+        // process: either way nothing is deleted, not its -shm either.
         if (walCreatedHere && !TryDelete(WalOf(file), onlyIfEmpty: true))
             return;
 
@@ -104,14 +112,17 @@ internal sealed class ReadOnlyDatabase : IAsyncDisposable
     {
         try
         {
-            // FileShare.Delete only: while this handle is open no other process can open the file to read or write
-            // it, so what is checked here is still true when it is deleted. SQLite's Windows VFS retries an open that
-            // hits a sharing violation, so the old app waits for microseconds and does not fail.
-            using var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            // The handle never blocks the old app (see CleanupShare); it only lets the length be read and the file be
+            // deleted through one open.
+            using var handle = new FileStream(path, FileMode.Open, FileAccess.Read, CleanupShare);
             if (onlyIfEmpty && handle.Length > 0)
                 return false;
 
-            // Allowed by the handle's FileShare.Delete; the file is gone once the handle closes.
+            // Still safe if another process opened the file after the length check: while it holds the file, Windows
+            // refuses the delete (SQLite opens its files without delete sharing), and that refusal lands below. If it
+            // opened and closed again as the last connection, its SQLite checkpointed and removed or emptied the -wal
+            // itself, since this side's connection is already closed. What remains is a process that opens, commits and
+            // dies between the check and this line: a window of a few system calls.
             File.Delete(path);
             return true;
         }

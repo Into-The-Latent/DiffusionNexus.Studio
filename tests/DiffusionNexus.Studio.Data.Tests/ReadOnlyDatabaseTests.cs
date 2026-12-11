@@ -115,4 +115,27 @@ public class ReadOnlyDatabaseTests : IDisposable
         File.Exists($"{path}-wal").Should().BeFalse();
         File.Exists($"{path}-shm").Should().BeFalse();
     }
+
+    [Fact]
+    public async Task CleanupHandle_DoesNotKeepTheOldAppFromWriting()
+    {
+        // The cleanup holds a handle on the -wal while it decides. The old app may open and write at that very moment;
+        // it must neither wait nor fail (a SQLite connection that cannot open the -wal read-write falls back to read-only).
+        var path = Source(wal: true);
+        var wal = $"{path}-wal";
+        await File.WriteAllBytesAsync(wal, []);
+
+        await using (new FileStream(wal, FileMode.Open, FileAccess.Read, ReadOnlyDatabase.CleanupShare))
+        {
+            var write = () =>
+            {
+                using var writer = LegacyFixture.Open(path);
+                new LegacyFixtureBuilder(writer).AddModel(name: "Written beside the cleanup handle");
+            };
+
+            write.Should().NotThrow();
+        }
+
+        (await LegacyProber.ProbeAsync(path, CancellationToken.None)).LoraCount.Should().Be(4);
+    }
 }
