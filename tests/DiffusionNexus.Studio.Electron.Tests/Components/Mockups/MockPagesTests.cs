@@ -26,6 +26,12 @@ public class MockPagesTests : BunitContext
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>();
         Services.AddSingleton(new DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions());
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost>(new DiffusionNexus.Studio.Electron.Services.Viewer.NullViewerWindowHost());
+
+        // Slice 6: the Settings page carries the real "Data from DiffusionNexus" section.
+        Services.AddSingleton<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>(new FakeLegacyImportService());
+        Services.AddSingleton<DiffusionNexus.Studio.Data.Store.IStudioDatabase>(new FakeStudioDatabase());
+        Services.AddSingleton<DiffusionNexus.Studio.Core.Settings.IStudioSettingsStore>(new FakeStudioSettingsStore());
+        Services.AddSingleton<IDesktopShell>(new FakeDesktopShell());
     }
 
     private const string MockNamespace = "DiffusionNexus.Studio.Electron.Components.Mockups";

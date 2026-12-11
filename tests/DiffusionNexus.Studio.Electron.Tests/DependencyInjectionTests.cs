@@ -39,6 +39,7 @@ public class DependencyInjectionTests
         typeof(ILegacyImportService),
         typeof(IStudioDatabase),
         typeof(IDesktopShell),
+        typeof(IStudioSettingsStore),
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };

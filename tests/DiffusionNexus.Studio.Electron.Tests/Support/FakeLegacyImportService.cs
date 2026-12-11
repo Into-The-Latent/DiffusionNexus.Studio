@@ -99,7 +99,25 @@ internal sealed class FakeLegacyImportService : ILegacyImportService
         RaiseChanged();
     }
 
-    public Task<string> ResolveSourcePathAsync(CancellationToken ct = default) => Task.FromResult(Probe.Path);
+    /// <summary>
+    /// How <see cref="ResolveSourcePathAsync"/> answers; null: the probe's path. A Settings test points it at its
+    /// settings store, as the real service reads the chosen path from there.
+    /// </summary>
+    public Func<CancellationToken, Task<string>>? Resolver { get; set; }
+
+    /// <summary>When set, <see cref="ResolveSourcePathAsync"/> throws it.</summary>
+    public Exception? ResolveError { get; set; }
+
+    public int ResolveCalls { get; private set; }
+
+    public Task<string> ResolveSourcePathAsync(CancellationToken ct = default)
+    {
+        ResolveCalls++;
+        if (ResolveError is not null)
+            return Task.FromException<string>(ResolveError);
+
+        return Resolver is { } resolve ? resolve(ct) : Task.FromResult(Probe.Path);
+    }
 
     /// <summary>When set, a probe waits for it before it answers.</summary>
     public Task? ProbeGate { get; set; }

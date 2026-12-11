@@ -2049,6 +2049,139 @@ html, body {
     cursor: default;
 }
 
+/* ---------- Settings, "Data from DiffusionNexus" (slice 6): the one real section of the Settings page, above the
+   mockup. A plain panel like the Updates page's sections: a heading, small sub-headings and rows. ---------- */
+
+.li-section {
+    max-width: 820px;
+    margin: 1rem auto 0;
+    padding: 1rem 1.25rem;
+    box-sizing: border-box;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 13px;
+}
+
+.li-heading {
+    margin: 0 0 .25rem;
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+.li-part {
+    padding: .75rem 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.li-part:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.li-sub {
+    margin: 0 0 .4rem;
+    font-size: .75rem;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.li-section p {
+    margin: .25rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.li-quiet {
+    color: var(--muted);
+}
+
+.li-error,
+.li-run-error {
+    color: var(--text);
+}
+
+/* A path, then where it comes from; the path in the monospace the footer's version uses. */
+.li-path-line,
+.li-run-source {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+}
+
+.li-path {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12px;
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.li-origin {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.li-probe,
+.li-run-counts {
+    color: #cfcfcf;
+}
+
+.li-run-head {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.li-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: .6rem;
+}
+
+/* Quiet buttons as on the missing-files page; "Import again" is the one accent element. */
+.li-actions button {
+    font: inherit;
+    font-size: 12px;
+    color: #ddd;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 3px 10px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.li-actions button:hover:not(:disabled) {
+    border-color: #5a5a5a;
+}
+
+.li-actions button.li-import-again {
+    font-weight: 600;
+    color: #05221f;
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.li-actions button.li-import-again:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+}
+
+.li-actions button:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.li-import > .lv-progress {
+    padding: .1rem 0 0;
+}
+
+.li-import-help {
+    font-size: 12px;
+}
+
 /* ---------------------------------------------------------------------------
    MOCKUP pages (slice 2): the marker, the note, the placeholders and the
    dataset page. Goes with Components/Mockups when the real modules arrive.
