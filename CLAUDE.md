@@ -133,16 +133,31 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     ASCII only, so a path with an umlaut would not match in another case.
   - A new migration: `dotnet ef migrations add <Name> --project src/DiffusionNexus.Studio.Data
     --context StudioDbContext --output-dir Store/Migrations` (the assembly holds two contexts).
-- **Startup** (`StudioDatabase.InitializeAsync`, called in `Program.cs`): with a migration pending on an
-  existing file it first makes a backup (`studio.db.before-<migration id>.bak`, never replacing an
-  older one: the next is `.2.bak`), migrates, and restores the backup if migrating fails.
+- **Startup** (`StudioDatabase.InitializeAsync`): with a migration pending on an existing file it first
+  makes a backup (`studio.db.before-<migration id>.bak`, never replacing an older one: the next is
+  `.2.bak`), migrates, and restores the backup if migrating fails.
+  - **The opening runs in the background; the window never waits for it** (owner, 2026-12-11).
+    `Program.cs` calls `LibraryStartup.StartOpening` (thread pool, never throws) after the settings and
+    the content mode are loaded, then `app.Run()`. `InitializeAsync` runs once (a second call gets the
+    running task).
+  - The status goes `NotInitialized` → `Opening` → `Ready` or `Unavailable`; `IStudioDatabase.Changed`
+    is raised after each change, on the opening's thread. **`NotInitialized` and `Opening` both mean
+    "opening"** (`DatabaseStatus.IsOpening()`).
+  - While it opens, the LoRA Viewer, the missing-files page and the Settings section's "Last import" show
+    "Opening your library…" (`LibraryWaiting`: a `role="status"` line with three CSS-only dots, still
+    under `prefers-reduced-motion`; also their "Loading…" line). They subscribe to `Changed` through their
+    `Post` helper and load once it is `Ready`, without the user doing anything. The Settings section shows
+    the old database's path and probe meanwhile; "Import again" stays off until `Ready`. An import started
+    meanwhile fails with "Studio's library is still opening."
+  - **The picture endpoint answers 404 until the library is `Ready`**, without touching the file (it may
+    be mid-backup or mid-migration).
   - **Never stamp a migration, never add a column by hand, never silence
     `PendingModelChangesWarning`.** `SchemaTests.Model_HasNoPendingChanges` is the guard.
   - The app always starts. A library that cannot be opened is `Unavailable`, and every page that
     needs it says "Studio's library could not be opened: …" instead of its content.
   - **Library pages make no library call in the static prerender** (`RendererInfo.IsInteractive`): they
-    render their header and "Loading…" and read in the circuit, so a full reload is not held back and
-    reads (or checks the disk) once. Their bunit tests set an interactive `RendererInfo`.
+    render their header and the waiting line and read in the circuit, so a full reload is not held back
+    and reads (or checks the disk) once. Their bunit tests set an interactive `RendererInfo`.
 - **The local server answers only to localhost names** (`LocalHosts`: `AllowedHosts`
   "localhost;127.0.0.1;[::1]", set before `Build()`). A rebound domain in the user's browser gets 400.
   A new window must load one of these names.
@@ -170,8 +185,14 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   card per Civitai page and enabled LoRA folder; LoRA family only; files verified missing are left out.
   - The NSFW verdict is `LoraNsfwRules` in Core, a port of the old `NsfwPolicy` with its tests. The
     user's rating wins (the card's own row first), an unrated card is hidden.
-  - `LoraTile` renders only when it gets a new card instance, and the search box keeps its own text:
-    with about 1,800 cards a keystroke or a click must not re-render every tile.
+  - **In SFW mode a card shows its safe picture or "No preview", never an NSFW picture** (owner,
+    2026-12-11). `PictureId` is NSFW mode's (the old primary rule); `SafePictureId` is the shown
+    version's first safe still, else its first safe picture, else the same through the other installed
+    versions newest first, else none (`LoraNsfwRules.SafePictureIndex`, each picture judged in its own
+    version). The page passes `SafeOnly` to `LoraTile` and Showcase uses the shown picture's ratio.
+  - `LoraTile` renders only when it gets a new card instance, or when a mode switch changes the picture it
+    shows, and the search box keeps its own text: with about 1,800 cards a keystroke or a click must not
+    re-render every tile.
 - **Pictures** come from one endpoint, `GET /library/images/{id}?size=thumb|full&v={version}`
   (`LibraryImageEndpoint`). It serves only what a database row names, never a path or URL from the
   request: the thumbnail file, a local preview (picture and video types only), or a redirect to an

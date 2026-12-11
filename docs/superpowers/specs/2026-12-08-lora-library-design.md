@@ -680,6 +680,25 @@ reviews that led to it are in the PR.
 - **`shell.js` rule:** the "No preview" fallback is one inline `onerror` class swap on the picture, the
   one allowed inline handler (CLAUDE.md).
 
-**Kept from the old app on purpose**
-- A LoRA with no pictures, no creator flag and no rating of the owner's stays visible in SFW mode, as
-  in the old app (its rule calls a LoRA unrated only when it has an unrated picture).
+**Decided by the owner on 2026-12-11**
+- **In SFW mode a visible card never shows an NSFW picture.** "When the LoRA itself is safe for work, but
+  the image itself is not safe for work, then hide the image. Some LoRAs have multiple images. Pick a
+  safe-for-work image, and if there is none, show a placeholder." The card keeps its primary picture (the
+  rule above) for NSFW mode, and its NSFW verdict is unchanged. It gains a safe picture for SFW mode
+  (`SafePictureId`, `SafePictureVersion`, `SafePictureAspectRatio`): the shown version's first safe still,
+  else its first safe picture (a video shows its poster), else the same through the card's other installed
+  versions, newest first, else none ("No preview"). Each picture is judged in its own version's context, as
+  the detail's strip judges it. A mode switch re-renders only the tiles whose two pictures differ; Showcase
+  uses the ratio of the picture shown.
+- **The library opens in the background; the window never waits for it.** "Creating and migrating at
+  startup" above said `Program.cs` awaits it before `app.Run()`; now it only starts it
+  (`LibraryStartup.StartOpening`). The status has a fourth value, `Opening`, and `IStudioDatabase` a
+  `Changed` event. While the library opens (`NotInitialized` or `Opening`), the LoRA Viewer, the
+  missing-files page and the Settings section's "Last import" say "Opening your library…" with three
+  pulsing dots (CSS only, still under reduced motion) and load once it is ready; the Settings section shows
+  the old database's path and probe meanwhile, with "Import again" off. An import started meanwhile fails
+  with "Studio's library is still opening." The picture endpoint answers 404 until the library is ready,
+  without touching the file. A splash window before any window exists is its own issue.
+- **A LoRA without Civitai metadata** (no pictures, no creator flag) stays visible in SFW mode unless the
+  owner rates it NSFW, as in the old app (its rule calls a LoRA unrated only when it has an unrated
+  picture).
