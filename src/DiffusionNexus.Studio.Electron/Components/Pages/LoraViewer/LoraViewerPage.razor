@@ -240,6 +240,10 @@
         if (_visibleMode != ContentModes.Mode)
             RefreshVisible();
 
+        // Whatever path set it, a panel never shows a card that is not visible now.
+        if (_openCard is not null && !_visible.Contains(_openCard))
+            _openCard = null;
+
         var items = LoraCardFilter.Apply(_visible, _query, _baseModels, _sort);
         return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels);
     }
@@ -407,15 +411,39 @@
         return EnsureOfferAsync();
     }
 
-    // A double-click on a card; the grid's own selection is left as the click made it.
-    private void OpenDetail(LoraCard card) => _openCard = card;
+    /// <summary>
+    /// A double-click on a card; the grid's own selection is left as the click made it. Blazor keeps a removed tile's
+    /// handlers callable until the browser acknowledges the render that removed it, so a double-click that races an SFW
+    /// switch can still name a card SFW now hides: only a visible card opens.
+    /// </summary>
+    private void OpenDetail(LoraCard card)
+    {
+        RefreshVisibleIfModeChanged();
+        if (_visible.Contains(card))
+            _openCard = card;
+    }
 
     private void CloseDetail() => _openCard = null;
 
-    private void ToggleBaseModel(string baseModel)
+    /// <summary>
+    /// A base-model chip. Internal for the tests: a click on a chip SFW just removed can still arrive (see
+    /// <see cref="OpenDetail"/>), and a name that is not among the visible base models would be a filter nobody sees.
+    /// </summary>
+    internal void ToggleBaseModel(string baseModel)
     {
+        RefreshVisibleIfModeChanged();
+        if (!_visibleBaseModels.Contains(baseModel))
+            return;
+
         if (!_baseModels.Remove(baseModel))
             _baseModels.Add(baseModel);
+    }
+
+    // A handler that runs before the mode's event arrives judges by the new mode too.
+    private void RefreshVisibleIfModeChanged()
+    {
+        if (_cards is not null && _visibleMode != ContentModes.Mode)
+            RefreshVisible();
     }
 
     // The search box raises this once its wait is over; typing itself renders nothing.

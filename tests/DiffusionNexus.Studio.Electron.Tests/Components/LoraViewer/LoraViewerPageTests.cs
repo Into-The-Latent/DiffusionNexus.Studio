@@ -496,6 +496,30 @@ public class LoraViewerPageTests : BunitContext
         Chip(cut, "Pony").GetAttribute("aria-pressed").Should().Be("false");
     }
 
+    // Final review E10: a click on a chip SFW just removed can still arrive (Blazor keeps the removed button's handler
+    // until the browser acknowledges the render). It must not add a filter nobody can see.
+    [Fact]
+    public async Task BaseModelChips_AStaleClickOnAChipSfwRemoved_AddsNoFilter()
+    {
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "C", nsfw: true, baseModels: ["Pony"]),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "Pony", "SDXL 1.0"));
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "SDXL 1.0"));
+        var page = cut.FindComponent<LoraViewerPage>();
+
+        // What the removed "Pony" chip's handler does.
+        await cut.InvokeAsync(() => page.Instance.ToggleBaseModel("Pony"));
+        page.Render();
+
+        TileNames(cut).Should().Equal("A");
+        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("true");
+    }
+
     [Fact]
     public void Search_Filter_Sort_ChangeTheGrid()
     {

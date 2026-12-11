@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
 using DiffusionNexus.Studio.Electron.Services;
@@ -302,6 +303,45 @@ public class LoraDetailPanelTests : BunitContext
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
         cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Neon", "Spicy"));
         cut.FindAll(".lv-detail").Should().BeEmpty();
+    }
+
+    // Final review E1: Blazor keeps a removed tile's handlers callable until the browser acknowledges the render that
+    // removed it, so a double-click that races an SFW switch still reaches OnOpen with a card SFW now hides.
+    [Fact]
+    public async Task AStaleOpen_ForACardSfwHides_OpensNothing()
+    {
+        var spicy = Card(3, "Spicy", nsfw: true);
+        _library.Cards = [_neon, spicy];
+        _library.Details[spicy.Key] = Detail("Spicy", [Version(40, "v1", triggerWords: ["hot"])]);
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Neon"));
+        var grid = cut.FindComponent<SelectableGrid<LoraCard>>();
+
+        await cut.InvokeAsync(() => grid.Instance.OnOpen.InvokeAsync(spicy));
+
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Spicy");
+        _library.DetailReads.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnOpenPanel_WhoseCardSfwHides_IsGone_InARenderBeforeTheModeEventArrives()
+    {
+        var spicy = Card(3, "Spicy", nsfw: true);
+        _library.Cards = [_neon, spicy];
+        _library.Details[spicy.Key] = Detail("Spicy", [Version(40, "v1", triggerWords: ["hot"])]);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Neon", "Spicy"));
+        CardTile(cut, "Spicy").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-trigger-words").TextContent.Should().Contain("hot"));
+
+        // The service holds the new mode; its event has not reached the page yet.
+        _mode.Mode = ContentMode.Sfw;
+        cut.FindComponent<LoraViewerPage>().Render();
+
+        cut.FindAll(".lv-detail").Should().BeEmpty();
+        cut.Markup.Should().NotContain("hot");
     }
 
     [Fact]
