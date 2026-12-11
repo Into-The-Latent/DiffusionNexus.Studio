@@ -11,9 +11,9 @@
     _rendered = Card;
 }
 <div class="lv-tile">
-    @* Keyed by the picture: when a reload gives the card another picture, the element (and a "no-pic" class a failed
-       load added to it) is new. *@
-    <div @key="Card.PictureId" class="lv-thumb @(Card.PictureId is null ? "no-pic" : null)">
+    @* Keyed by the picture and its version: when a reload gives the card another picture, or another picture behind the
+       same id, the element (and a "no-pic" class a failed load added to it) is new. *@
+    <div @key="(Card.PictureId, Card.PictureVersion)" class="lv-thumb @(Card.PictureId is null ? "no-pic" : null)">
         @if (Card.PictureId is { } id)
         {
             @* A picture that fails to load shows "No preview" too. This is the one allowed inline handler next to
@@ -24,18 +24,13 @@
         <span class="lv-nopic">No preview</span>
     </div>
 
+    @* One TileTool for the four buttons, not one each: with ~1,800 cards that is ~5,400 components fewer in the grid. *@
     <div class="lv-tools">
         <TileTool>
             <button type="button" title="Copy trigger words" aria-label="Copy trigger words"
                     disabled="@(Card.TriggerWords.Count == 0)" @onclick="CopyTriggerWordsAsync"><NavIcon Svg="@TagIcon" /></button>
-        </TileTool>
-        <TileTool>
             <button type="button" title="Copy filename" aria-label="Copy filename" @onclick="CopyFileNameAsync"><NavIcon Svg="@CopyIcon" /></button>
-        </TileTool>
-        <TileTool>
             <button type="button" title="Open folder" aria-label="Open folder" @onclick="OpenFolderAsync"><NavIcon Svg="@FolderIcon" /></button>
-        </TileTool>
-        <TileTool>
             <button type="button" title="Open on Civitai" aria-label="Open on Civitai"
                     disabled="@(CivitaiUrl(Card) is null)" @onclick="OpenOnCivitaiAsync"><NavIcon Svg="@ExternalIcon" /></button>
         </TileTool>

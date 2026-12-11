@@ -925,6 +925,63 @@ public class LoraViewerPageTests : BunitContext
         cut.Find(".sbar-count").TextContent.Should().Be("Nothing selected");
     }
 
+    // Final review, addition to E3: another picture behind the same id (a new version token) gets the new URL. The tile
+    // keys its picture element by id and version, so the browser gets a new element without an earlier "no-pic" class;
+    // the key itself lives only in the render tree, which the markup does not show.
+    [Fact]
+    public void Tile_AnotherPictureBehindTheSameId_GetsTheNewUrl()
+    {
+        var card = Card(1, "Neon", pictureId: 42);
+        _library.Cards = [card];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(1));
+        cut.Find(".lv-thumb img").GetAttribute("src").Should().Be("library/images/42?size=thumb&v=fx");
+
+        _library.Cards = [new LoraCard { Key = card.Key, ModelIds = card.ModelIds, Name = card.Name, BaseModels = card.BaseModels,
+            PictureId = 42, PictureVersion = "other", PictureAspectRatio = 1, TriggerWords = [], FileName = card.FileName,
+            FilePath = card.FilePath, FolderPath = card.FolderPath, AddedAt = card.AddedAt, VersionCount = 1, Verdict = card.Verdict }];
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-thumb img").GetAttribute("src").Should().Be("library/images/42?size=thumb&v=other"));
+    }
+
+    // Final review E3: one TileTool per card for its four buttons, not four (about 5,400 fewer components in the grid).
+    [Fact]
+    public void CardButtons_ShareOneTileTool()
+    {
+        _library.Cards = [Card(1, "Neon", triggerWords: ["neon"], pageId: 5), Card(2, "Forest")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+
+        foreach (var tile in cut.FindAll(".sgrid-tile"))
+        {
+            tile.QuerySelectorAll(".tile-tool").Should().ContainSingle();
+            tile.QuerySelectorAll(".tile-tool button").Should().HaveCount(4);
+        }
+
+        cut.FindComponents<DiffusionNexus.Studio.Electron.Components.Grid.TileTool>().Should().HaveCount(2);
+    }
+
+    // Final review E3: a click re-renders the grid once and hands every untouched tile the handlers it had.
+    [Fact]
+    public void AClick_KeepsEveryTilesHandlers_AndRendersNoTile()
+    {
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest"), Card(3, "Desert")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
+        IReadOnlyList<string?> Ids() =>
+            [.. cut.FindAll(".sgrid-tile").SelectMany(t => new[] { t.GetAttribute("blazor:onclick"), t.GetAttribute("blazor:ondblclick") })];
+        var before = Ids();
+        var tiles = cut.FindComponents<LoraTile>().ToDictionary(t => t.Instance.Card.Name, t => t.RenderCount);
+
+        TileOf(cut, "Forest").Click();
+        TileOf(cut, "Neon").Click(new MouseEventArgs { CtrlKey = true });
+
+        cut.Find(".sbar-count").TextContent.Should().Be("2 selected");
+        Ids().Should().Equal(before);
+        cut.FindComponents<LoraTile>().Should().AllSatisfy(t => t.RenderCount.Should().Be(tiles[t.Instance.Card.Name]));
+    }
+
     [Fact]
     public void CopyTriggerWords_UsesClipboard_DisabledWhenNone()
     {
