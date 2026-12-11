@@ -1,0 +1,96 @@
+@using DiffusionNexus.Studio.Core.Library
+
+@* The import offer, painted where the grid would be while Studio has no LoRA cards (design: "The painted import
+   surface"). One large area that acts as a button in the states where a click does something. Never a dialog: no
+   overlay, no pop-up, no focus trap. It holds no services; the page gives it the state and the callbacks. *@
+<div class="lv-surface @(Clickable ? "clickable" : null)" data-state="@StateName"
+     role="@(Clickable ? "button" : null)" tabindex="@(Clickable ? "0" : null)"
+     @onclick="ActivateAsync" @onkeydown="OnKeyDownAsync" @onkeypress:preventDefault="Clickable">
+    @switch (State)
+    {
+        case ImportSurfaceState.Checking:
+            <p class="lv-quiet">Looking for your DiffusionNexus library…</p>
+            break;
+
+        case ImportSurfaceState.Found:
+            <p class="lv-title">Bring over your library from DiffusionNexus</p>
+            <p class="lv-counts">@LibraryText.Count(Probe?.LoraCount ?? 0, "LoRA", "LoRAs") · @LibraryText.Count(Probe?.PictureCount ?? 0, "preview picture", "preview pictures") found</p>
+            <p class="lv-quiet">DiffusionNexus itself stays untouched.</p>
+            <p class="lv-action">Click anywhere here to import</p>
+            break;
+
+        case ImportSurfaceState.Importing:
+            @if (Progress is not null)
+            {
+                <ImportProgressLine Progress="Progress" OnCancel="OnCancel" />
+            }
+            break;
+
+        case ImportSurfaceState.NotFound:
+            <p class="lv-title">No DiffusionNexus library found at @(Probe?.Path).</p>
+            <p class="lv-quiet">Choose its location in <a href="settings" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">Settings</a>.</p>
+            break;
+
+        case ImportSurfaceState.TooOld:
+            <p class="lv-title">Open DiffusionNexus once so it updates its database, then come back.</p>
+            break;
+
+        case ImportSurfaceState.Unreadable:
+            <p class="lv-title">@UnreadableText</p>
+            @* The link is its own way out: it must not also run the surface's check. *@
+            <p class="lv-quiet">Choose its location in <a href="settings" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">Settings</a>.</p>
+            break;
+
+        case ImportSurfaceState.Failed:
+            <p class="lv-title">The import stopped: @Message</p>
+            <p class="lv-action">Click to try again</p>
+            break;
+
+        case ImportSurfaceState.Unavailable:
+            <p class="lv-title">Studio's library could not be opened: @Message</p>
+            break;
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ImportSurfaceState State { get; set; }
+
+    /// <summary>What the probe found: the counts, the path and the reason for Found, Not found, Too old and Unreadable.</summary>
+    [Parameter] public LegacyProbe? Probe { get; set; }
+
+    /// <summary>The running import, for Importing.</summary>
+    [Parameter] public ImportProgress? Progress { get; set; }
+
+    /// <summary>The error of Failed and Unavailable.</summary>
+    [Parameter] public string? Message { get; set; }
+
+    /// <summary>A click on Found or Failed.</summary>
+    [Parameter] public EventCallback OnStart { get; set; }
+
+    /// <summary>A click on Too old or Unreadable: look at the old database again.</summary>
+    [Parameter] public EventCallback OnRecheck { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    // Only where a click does something is it a button: role, tab stop, and Space kept from scrolling the page
+    // (Chromium scrolls on the keypress, so Tab, a keydown, still moves the focus).
+    private bool Clickable => State is ImportSurfaceState.Found or ImportSurfaceState.Failed
+        or ImportSurfaceState.TooOld or ImportSurfaceState.Unreadable;
+
+    private string StateName => State.ToString().ToLowerInvariant();
+
+    private string UnreadableText => string.IsNullOrEmpty(Probe?.Path)
+        ? $"The DiffusionNexus library could not be read: {Probe?.Message}"
+        : $"The DiffusionNexus library at {Probe.Path} could not be read: {Probe.Message}";
+
+    private Task ActivateAsync() => State switch
+    {
+        ImportSurfaceState.Found or ImportSurfaceState.Failed => OnStart.InvokeAsync(),
+        ImportSurfaceState.TooOld or ImportSurfaceState.Unreadable => OnRecheck.InvokeAsync(),
+        _ => Task.CompletedTask,
+    };
+
+    // Enter and Space act like a click, as on a real button.
+    private Task OnKeyDownAsync(KeyboardEventArgs e) =>
+        e.Key is "Enter" or " " or "Spacebar" ? ActivateAsync() : Task.CompletedTask;
+}

@@ -1,0 +1,406 @@
+@page "/lora-viewer"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Data.Legacy
+@using DiffusionNexus.Studio.Data.Library
+@using DiffusionNexus.Studio.Data.Store
+@using Microsoft.AspNetCore.Components.Sections
+@inject ILoraLibrary Library
+@inject ILegacyImportService Import
+@inject IStudioDatabase Database
+@inject IContentModeService ContentModes
+
+@* The LoRA Viewer (slice 6, design "The LoRA Viewer page"): the import offer painted on the empty grid while Studio
+   has no cards, then the cards in the shared grid. View-only. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+@{
+    var view = BuildView();
+}
+
+<SectionContent SectionName="@MainLayout.HeaderSection">
+    <span class="crumb"><b>LoRA Viewer</b></span>
+    @if (view.ShowsGrid)
+    {
+        <input class="lv-search" type="search" placeholder="Search name, trigger word or file" aria-label="Search LoRAs"
+               value="@_searchText" @oninput="OnSearchInputAsync" />
+        <select class="lv-sort" aria-label="Sort" @bind="_sort">
+            <option value="@LoraSort.NameAsc">Name A–Z</option>
+            <option value="@LoraSort.RecentlyAdded">Recently added</option>
+            <option value="@LoraSort.RecentlyPublished">Recently published</option>
+        </select>
+        <div class="seg">
+            <button class="@(_layout == GridLayout.Grid ? "on" : null)" @onclick="() => _layout = GridLayout.Grid">Grid</button>
+            <button class="@(_layout == GridLayout.Showcase ? "on" : null)" @onclick="() => _layout = GridLayout.Showcase">Showcase</button>
+        </div>
+    }
+</SectionContent>
+
+<div class="lora-page">
+    @if (view.HiddenCount > 0 || view.Missing > 0)
+    {
+        <div class="lv-notes">
+            @if (view.HiddenCount > 0)
+            {
+                <p class="hidden-note">@LibraryText.Number(view.HiddenCount) hidden by SFW mode</p>
+            }
+            @if (view.Missing > 0)
+            {
+                <p class="lv-missing-note">@LibraryText.Count(view.Missing, "file", "files") no longer on disk · <a href="lora-viewer/missing">Review and clean up</a></p>
+            }
+        </div>
+    }
+
+    @if (view.Surface is { } state)
+    {
+        <ImportSurface State="state" Probe="_probe" Progress="view.Progress" Message="@view.Message"
+                       OnStart="StartImport" OnRecheck="RecheckAsync" OnCancel="Import.Cancel" />
+    }
+    else if (view.ShowsGrid)
+    {
+        @if (view.ShowsProgress)
+        {
+            <ImportProgressLine Progress="view.Progress" OnCancel="Import.Cancel" />
+        }
+
+        @if (view.BaseModels.Count > 0)
+        {
+            <div class="lv-filters" role="group" aria-label="Base model">
+                <button type="button" class="lv-chip @(_baseModels.Count == 0 ? "on" : null)"
+                        aria-pressed="@(_baseModels.Count == 0 ? "true" : "false")" @onclick="_baseModels.Clear">All</button>
+                @foreach (var baseModel in view.BaseModels)
+                {
+                    var on = _baseModels.Contains(baseModel);
+                    <button type="button" class="lv-chip @(on ? "on" : null)" aria-pressed="@(on ? "true" : "false")"
+                            @onclick="() => ToggleBaseModel(baseModel)">@baseModel</button>
+                }
+            </div>
+        }
+
+        <SelectionBar Selection="_selection" />
+
+        @* The grid's column; the read-only detail panel (next task) sits beside it and opens on OnOpen. *@
+        <div class="lv-main">
+            <SelectableGrid TItem="LoraCard" Items="view.Items" Selection="_selection" Layout="_layout"
+                            SelectionChanged="() => { }"
+                            Title="c => c.Name" AspectRatio="c => c.PictureAspectRatio">
+                <Tile Context="card">
+                    <LoraTile Card="card" />
+                </Tile>
+            </SelectableGrid>
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>How long the search waits after the last key. Settable so tests never wait on real time.</summary>
+    internal static TimeSpan SearchDelay { get; set; } = TimeSpan.FromMilliseconds(200);
+
+    // By the card's key, not by reference: a reload brings new instances, and the same LoRA stays selected.
+    private readonly SelectionModel<LoraCard> _selection = new(EqualityComparer<LoraCard>.Default);
+    private readonly HashSet<string> _baseModels = new(StringComparer.Ordinal);
+
+    // Cancelled when the page goes; never disposed, so a late read of its token cannot throw (it holds no timer).
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private GridLayout _layout = GridLayout.Grid;
+    private LoraSort _sort = LoraSort.NameAsc;
+    private string _searchText = "";
+    private string? _query;
+    private CancellationTokenSource? _search;
+
+    // One load's cards, kept as they are: the grid needs the same instances from render to render.
+    private IReadOnlyList<LoraCard>? _cards;
+    private int _missing;
+    private string? _loadError;
+    private LegacyProbe? _probe;
+
+    // Everything below runs on the page's dispatcher, one piece at a time: plain fields are enough.
+    private bool _loading;
+    private bool _reloadAgain;
+    private bool _probing;
+    private bool _disposed;
+
+    // The import's phase at the last event, to see a run end.
+    private ImportPhase _seenPhase;
+
+    /// <summary>What one render shows; built from the fields and the services' current state.</summary>
+    private sealed record PageView(
+        ImportSurfaceState? Surface,
+        string? Message,
+        ImportProgress Progress,
+        bool ShowsGrid,
+        bool ShowsProgress,
+        IReadOnlyList<LoraCard> Items,
+        int HiddenCount,
+        int Missing,
+        IReadOnlyList<string> BaseModels);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _seenPhase = Import.Current.Phase;
+        ContentModes.Changed += OnModeChanged;
+        Import.Changed += OnImportChanged;
+        Import.BatchCommitted += OnBatchCommitted;
+
+        // Unavailable: the page says why and asks the library nothing.
+        if (Database.Status != DatabaseStatus.Ready)
+            return;
+
+        await ReloadAsync();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ContentModes.Changed -= OnModeChanged;
+        Import.Changed -= OnImportChanged;
+        Import.BatchCommitted -= OnBatchCommitted;
+        _lifetime.Cancel();
+        _search?.Cancel();
+    }
+
+    private static bool IsRunning(ImportPhase phase) =>
+        phase is ImportPhase.CopyingDatabase or ImportPhase.ImportingLoras or ImportPhase.ImportingSettings;
+
+    private PageView BuildView()
+    {
+        var progress = Import.Current;
+
+        if (Database.Status != DatabaseStatus.Ready)
+            return Surface(ImportSurfaceState.Unavailable, Database.Error ?? "it has not been opened yet.", progress, missing: 0);
+
+        if (_loadError is not null)
+            return Surface(ImportSurfaceState.Unavailable, _loadError, progress, missing: 0);
+
+        // Still loading: only the header.
+        if (_cards is null)
+            return new PageView(null, null, progress, false, false, [], 0, 0, []);
+
+        var running = IsRunning(progress.Phase);
+
+        // No cards at all, counted before SFW, search and chips: the import offer instead of the grid.
+        if (_cards.Count == 0)
+        {
+            if (running)
+                return Surface(ImportSurfaceState.Importing, null, progress, _missing);
+
+            if (progress.Phase == ImportPhase.Failed)
+                return Surface(ImportSurfaceState.Failed, progress.Message ?? "no reason was given.", progress, _missing);
+
+            var probed = _probe?.Outcome switch
+            {
+                null => ImportSurfaceState.Checking,
+                LegacyProbeOutcome.Found => ImportSurfaceState.Found,
+                LegacyProbeOutcome.NotFound => ImportSurfaceState.NotFound,
+                LegacyProbeOutcome.TooOld => ImportSurfaceState.TooOld,
+                _ => ImportSurfaceState.Unreadable,
+            };
+            return Surface(probed, null, progress, _missing);
+        }
+
+        var visible = ContentRules.Filter(_cards, c => c.IsNsfw, ContentModes.Mode);
+
+        // Chips only for what SFW leaves visible, so a hidden card cannot even name its base model. A chip that is
+        // gone (a reload, a mode switch) leaves the filter.
+        var baseModels = LoraCardFilter.BaseModelsOf(visible.Items);
+        _baseModels.IntersectWith(baseModels);
+
+        var items = LoraCardFilter.Apply(visible.Items, _query, _baseModels, _sort);
+        return new PageView(null, null, progress, true, running, items, visible.HiddenCount, _missing, baseModels);
+    }
+
+    private static PageView Surface(ImportSurfaceState state, string? message, ImportProgress progress, int missing) =>
+        new(state, message, progress, false, false, [], 0, missing, []);
+
+    /// <summary>
+    /// Reads the cards and the missing count. Never two reads at once: a call while one runs asks for one more read
+    /// after it, however many calls arrive meanwhile.
+    /// </summary>
+    private async Task ReloadAsync()
+    {
+        if (Database.Status != DatabaseStatus.Ready)
+            return;
+
+        if (_loading)
+        {
+            _reloadAgain = true;
+            return;
+        }
+
+        _loading = true;
+        try
+        {
+            do
+            {
+                _reloadAgain = false;
+                await LoadAsync();
+                if (_disposed)
+                    return;
+
+                StateHasChanged();
+            }
+            while (_reloadAgain);
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        await EnsureProbeAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var cards = await Library.GetCardsAsync(_lifetime.Token);
+            var missing = await Library.CountMissingFilesAsync(_lifetime.Token);
+            _cards = cards;
+            _missing = missing;
+            _loadError = null;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The page went.
+        }
+        catch (Exception ex)
+        {
+            // Shown like an unavailable library; the circuit lives on.
+            _loadError = ex.Message;
+        }
+    }
+
+    /// <summary>Looks at the old database when the offer needs it: no cards, no import running, no failed run to show.</summary>
+    private async Task EnsureProbeAsync()
+    {
+        var needed = Database.Status == DatabaseStatus.Ready
+            && _loadError is null
+            && _cards is { Count: 0 }
+            && !IsRunning(Import.Current.Phase)
+            && Import.Current.Phase != ImportPhase.Failed;
+
+        if (!needed || _probe is not null || _probing || _disposed)
+            return;
+
+        _probing = true;
+        try
+        {
+            _probe = await Import.ProbeAsync(_lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            // The probe reports its own failures; this is one it could not (the settings file, say).
+            _probe = new LegacyProbe(LegacyProbeOutcome.Unreadable, "", 0, 0, ex.Message);
+        }
+        finally
+        {
+            _probing = false;
+        }
+
+        if (!_disposed)
+            StateHasChanged();
+    }
+
+    private void StartImport() => Import.Start();
+
+    private Task RecheckAsync()
+    {
+        _probe = null;
+        return EnsureProbeAsync();
+    }
+
+    private void ToggleBaseModel(string baseModel)
+    {
+        if (!_baseModels.Remove(baseModel))
+            _baseModels.Add(baseModel);
+    }
+
+    private async Task OnSearchInputAsync(ChangeEventArgs e)
+    {
+        _searchText = e.Value as string ?? "";
+
+        // Only the last text counts: an earlier one still waiting is dropped.
+        _search?.Cancel();
+        _search?.Dispose();
+        var search = _search = new CancellationTokenSource();
+
+        if (SearchDelay > TimeSpan.Zero)
+        {
+            try
+            {
+                await Task.Delay(SearchDelay, search.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        _query = _searchText;
+    }
+
+    // The import raises its events on its own thread, the mode on the caller's: both are marshalled. The grid's
+    // SelectionChanged re-renders on selection changes, so the page does not subscribe to the model.
+    private void OnModeChanged() => Post(() =>
+    {
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
+
+    private void OnImportChanged() => Post(async () =>
+    {
+        var phase = Import.Current.Phase;
+        var ended = IsRunning(_seenPhase) && !IsRunning(phase);
+        _seenPhase = phase;
+        StateHasChanged();
+
+        // The settings come last, after the final batch, and may set the LoRA folders that decide which cards exist:
+        // one more read once a run ends. It probes afterwards when the offer still needs it.
+        if (ended)
+            await ReloadAsync();
+        else
+            await EnsureProbeAsync();
+    });
+
+    private void OnBatchCommitted() => Post(ReloadAsync);
+
+    /// <summary>
+    /// Runs the work on the page's dispatcher. An event already on its way when the page went does nothing, and never
+    /// throws into the thread that raised it.
+    /// </summary>
+    private void Post(Func<Task> work)
+    {
+        if (_disposed)
+            return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    // Not lost in a discarded task: the circuit handles it like any other component error.
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+        }
+    }
+}

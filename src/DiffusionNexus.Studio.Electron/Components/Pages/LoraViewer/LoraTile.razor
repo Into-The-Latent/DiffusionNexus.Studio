@@ -1,0 +1,85 @@
+@using System.Globalization
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Electron.Services
+@inject IClipboard Clipboard
+@inject IDesktopShell Shell
+
+@* One LoRA card inside the shared grid's tile. The grid draws the checkbox and the outline; the buttons sit in
+   TileTool, so they act on this card and never select it. *@
+<div class="lv-tile">
+    @* Keyed by the picture: when a reload gives the card another picture, the element (and a "no-pic" class a failed
+       load added to it) is new. *@
+    <div @key="Card.PictureId" class="lv-thumb @(Card.PictureId is null ? "no-pic" : null)">
+        @if (Card.PictureId is { } id)
+        {
+            @* A picture that fails to load shows "No preview" too. Inline, so no script file: the app sets no
+               Content-Security-Policy that would block it. *@
+            <img loading="lazy" alt="" src="@PictureUrl(id)" onerror="this.parentElement.classList.add('no-pic')" />
+        }
+        <span class="lv-nopic">No preview</span>
+    </div>
+
+    <div class="lv-tools">
+        <TileTool>
+            <button type="button" title="Copy trigger words" aria-label="Copy trigger words"
+                    disabled="@(Card.TriggerWords.Count == 0)" @onclick="CopyTriggerWordsAsync"><NavIcon Svg="@TagIcon" /></button>
+        </TileTool>
+        <TileTool>
+            <button type="button" title="Copy filename" aria-label="Copy filename" @onclick="CopyFileNameAsync"><NavIcon Svg="@CopyIcon" /></button>
+        </TileTool>
+        <TileTool>
+            <button type="button" title="Open folder" aria-label="Open folder" @onclick="OpenFolderAsync"><NavIcon Svg="@FolderIcon" /></button>
+        </TileTool>
+        <TileTool>
+            <button type="button" title="Open on Civitai" aria-label="Open on Civitai"
+                    disabled="@(CivitaiUrl(Card) is null)" @onclick="OpenOnCivitaiAsync"><NavIcon Svg="@ExternalIcon" /></button>
+        </TileTool>
+    </div>
+
+    <div class="lv-info">
+        <span class="lv-name" title="@Card.Name">@Card.Name</span>
+        <span class="lv-meta">
+            @foreach (var baseModel in Card.BaseModels)
+            {
+                <span class="lv-tile-chip">@baseModel</span>
+            }
+            @if (Card.VersionCount > 1)
+            {
+                <span class="lv-versions">@LibraryText.Number(Card.VersionCount) versions</span>
+            }
+        </span>
+    </div>
+</div>
+
+@code {
+    private const string TagIcon = """<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>""";
+    private const string CopyIcon = """<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>""";
+    private const string FolderIcon = """<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>""";
+    private const string ExternalIcon = """<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>""";
+
+    [Parameter, EditorRequired] public LoraCard Card { get; set; } = default!;
+
+    /// <summary>The card's Civitai page, on its shown version when that is known; null without a page ID.</summary>
+    public static string? CivitaiUrl(LoraCard card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+
+        if (card.CivitaiPageId is not { } page)
+            return null;
+
+        return card.CivitaiVersionId is { } version
+            ? string.Create(CultureInfo.InvariantCulture, $"https://civitai.com/models/{page}?modelVersionId={version}")
+            : string.Create(CultureInfo.InvariantCulture, $"https://civitai.com/models/{page}");
+    }
+
+    private static string PictureUrl(int id) => string.Create(CultureInfo.InvariantCulture, $"library/images/{id}?size=thumb");
+
+    private Task CopyTriggerWordsAsync() =>
+        Card.TriggerWords.Count == 0 ? Task.CompletedTask : Clipboard.SetTextAsync(string.Join(", ", Card.TriggerWords));
+
+    private Task CopyFileNameAsync() => Clipboard.SetTextAsync(Card.FileName);
+
+    private Task OpenFolderAsync() => Shell.ShowItemInFolderAsync(Card.FilePath);
+
+    private Task OpenOnCivitaiAsync() => CivitaiUrl(Card) is { } url ? Shell.OpenExternalAsync(url) : Task.CompletedTask;
+}

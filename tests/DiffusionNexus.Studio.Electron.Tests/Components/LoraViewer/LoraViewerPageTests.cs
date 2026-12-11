@@ -1,0 +1,841 @@
+using System.Globalization;
+using Bunit;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Data.Legacy;
+using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Electron.Components.Layout;
+using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
+using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Sections;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
+
+/// <summary>
+/// The real LoRA Viewer: the painted import surface while Studio has no cards, then the grid with search, base-model
+/// chips, sort, layouts and the card buttons. Fakes only; no database, no time.
+/// </summary>
+public class LoraViewerPageTests : BunitContext
+{
+    private const string OldDatabase = @"X:\Fixture\Old\Diffusion_Nexus-core.db";
+
+    private static readonly string[] FoundLines =
+    [
+        "Bring over your library from DiffusionNexus",
+        "3,190 LoRAs · 26,557 preview pictures found",
+        "DiffusionNexus itself stays untouched.",
+        "Click anywhere here to import",
+    ];
+
+    private readonly FakeLoraLibrary _library = new();
+    private readonly FakeLegacyImportService _import = new();
+    private readonly FakeStudioDatabase _database = new();
+    private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
+    private readonly FakeClipboard _clipboard = new();
+    private readonly FakeDesktopShell _shell = new();
+
+    public LoraViewerPageTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        LoraViewerPage.SearchDelay = TimeSpan.Zero;
+
+        Services.AddSingleton<ILoraLibrary>(_library);
+        Services.AddSingleton<ILegacyImportService>(_import);
+        Services.AddSingleton<IStudioDatabase>(_database);
+        Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddSingleton<IClipboard>(_clipboard);
+        Services.AddSingleton<IDesktopShell>(_shell);
+    }
+
+    // ---------- helpers ----------
+
+    private static LoraCard Card(
+        int id,
+        string name,
+        bool nsfw = false,
+        string[]? baseModels = null,
+        string[]? triggerWords = null,
+        int? pictureId = null,
+        double ratio = 1.0,
+        int? pageId = null,
+        int? versionId = null,
+        int versions = 1,
+        DateTimeOffset? addedAt = null) => new()
+        {
+            Key = $"model:{id}|x:\\fixture\\loras",
+            ModelIds = [id],
+            Name = name,
+            BaseModels = baseModels ?? ["SDXL 1.0"],
+            PictureId = pictureId,
+            PictureAspectRatio = ratio,
+            TriggerWords = triggerWords ?? [],
+            FileName = name.Replace(' ', '_'),
+            FilePath = $"X:\\Fixture\\Loras\\{name.Replace(' ', '_')}.safetensors",
+            FolderPath = @"X:\Fixture\Loras",
+            CivitaiPageId = pageId,
+            CivitaiVersionId = versionId,
+            AddedAt = addedAt ?? new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            VersionCount = versions,
+            Verdict = new NsfwVerdict(nsfw ? NsfwHideReason.RatedNsfwByYou : NsfwHideReason.None),
+        };
+
+    // As MainLayout does: the header outlet (search, sort, layout switch) and the page.
+    private IRenderedComponent<IComponent> RenderPage() =>
+        Render(b =>
+        {
+            b.OpenComponent<SectionOutlet>(0);
+            b.AddAttribute(1, nameof(SectionOutlet.SectionName), MainLayout.HeaderSection);
+            b.CloseComponent();
+            b.OpenComponent<LoraViewerPage>(2);
+            b.CloseComponent();
+        });
+
+    private static IReadOnlyList<string> SurfaceLines(IRenderedComponent<IComponent> cut) =>
+        [.. cut.FindAll(".lv-surface p").Select(p => p.TextContent.Trim())];
+
+    private static IReadOnlyList<string> TileNames(IRenderedComponent<IComponent> cut) =>
+        [.. cut.FindAll(".sgrid-tile").Select(t => t.GetAttribute("aria-label")!)];
+
+    private static AngleSharp.Dom.IElement Surface(IRenderedComponent<IComponent> cut) => cut.Find(".lv-surface");
+
+    private static AngleSharp.Dom.IElement Chip(IRenderedComponent<IComponent> cut, string label) =>
+        cut.FindAll(".lv-filters button").Single(b => b.TextContent.Trim() == label);
+
+    private static IReadOnlyList<string> ChipLabels(IRenderedComponent<IComponent> cut) =>
+        [.. cut.FindAll(".lv-filters button").Select(b => b.TextContent.Trim())];
+
+    private static AngleSharp.Dom.IElement TileOf(IRenderedComponent<IComponent> cut, string name) =>
+        cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == name);
+
+    // ---------- the painted import surface: one test per state of the design's table ----------
+
+    [Fact]
+    public void Surface_Found_ShowsTheOfferWithExactCopy()
+    {
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        cut.FindAll(".sgrid").Should().BeEmpty();
+        _import.ProbeCalls.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(ImportPhase.CopyingDatabase, 0, 0, "Importing…", "copying the database")]
+    [InlineData(ImportPhase.ImportingLoras, 1200, 3190, "Importing… 1,200 of 3,190", "LoRAs")]
+    [InlineData(ImportPhase.ImportingSettings, 3190, 3190, "Importing… 3,190 of 3,190", "settings")]
+    public void Surface_Importing_ShowsProgressPhaseAndCancel(ImportPhase phase, int done, int total, string count, string phaseText)
+    {
+        _import.Current = new ImportProgress(phase, done, total, null);
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-surface .lv-progress-count").TextContent.Should().Be(count));
+        cut.Find(".lv-surface .lv-progress-phase").TextContent.Should().Be(phaseText);
+        Surface(cut).GetAttribute("data-state").Should().Be("importing");
+
+        // Cancel only: the surface itself does nothing, and no probe runs during an import.
+        Surface(cut).Click();
+        _import.StartCalls.Should().Be(0);
+        cut.Find(".lv-surface button.lv-cancel").Click();
+        _import.CancelCalls.Should().Be(1);
+        _import.ProbeCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Surface_NotFound_LinksToSettings_AndAClickDoesNothing()
+    {
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.NotFound, OldDatabase, 0, 0, null);
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(
+            $"No DiffusionNexus library found at {OldDatabase}.",
+            "Choose its location in Settings."));
+        cut.Find(".lv-surface a[href='settings']").TextContent.Should().Be("Settings");
+
+        Surface(cut).Click();
+        _import.ProbeCalls.Should().Be(1);
+        _import.StartCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Surface_TooOld_ClickChecksAgain()
+    {
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.TooOld, OldDatabase, 0, 0, "Models.LoraViewerFilterJson");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal("Open DiffusionNexus once so it updates its database, then come back."));
+
+        // The old app was opened meanwhile: the check now finds it.
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.Found, OldDatabase, 3190, 26557, null);
+        Surface(cut).Click();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        _import.ProbeCalls.Should().Be(2);
+        _import.StartCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Surface_Unreadable_SaysWhy_LinksToSettings_AndAClickChecksAgain()
+    {
+        _import.Probe = new LegacyProbe(LegacyProbeOutcome.Unreadable, OldDatabase, 0, 0, "file is not a database");
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(
+            $"The DiffusionNexus library at {OldDatabase} could not be read: file is not a database",
+            "Choose its location in Settings."));
+        Surface(cut).GetAttribute("role").Should().Be("button");
+
+        // The link is its own way out: it must not also run the surface's check. bunit throws when a click reaches
+        // no handler at all; without the stopped propagation it would reach the surface's.
+        var link = cut.Find(".lv-surface a[href='settings']");
+        link.Invoking(l => l.Click()).Should().Throw<MissingEventHandlerException>();
+        link.Invoking(l => l.KeyDown(new KeyboardEventArgs { Key = "Enter" })).Should().Throw<MissingEventHandlerException>();
+        _import.ProbeCalls.Should().Be(1);
+
+        Surface(cut).Click();
+        cut.WaitForAssertion(() => _import.ProbeCalls.Should().Be(2));
+    }
+
+    [Fact]
+    public void Surface_Failed_SaysWhy_AndAClickStartsTheImport()
+    {
+        _import.Current = new ImportProgress(ImportPhase.Failed, 10, 3190, "disk full");
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal("The import stopped: disk full", "Click to try again"));
+        Surface(cut).Click();
+        _import.StartCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public void Surface_LibraryUnavailable_ShowsTheError_AndCallsNothing()
+    {
+        _database.Status = DatabaseStatus.Unavailable;
+        _database.Error = "disk I/O error";
+
+        var cut = RenderPage();
+
+        SurfaceLines(cut).Should().Equal("Studio's library could not be opened: disk I/O error");
+        Surface(cut).GetAttribute("role").Should().BeNull();
+        _library.Calls.Should().Be(0);
+        _import.ProbeCalls.Should().Be(0);
+
+        Surface(cut).Click();
+        _import.StartCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Surface_ACardReadThatThrows_IsShownAsUnavailable()
+    {
+        _library.CardsError = new InvalidOperationException("database is locked");
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal("Studio's library could not be opened: database is locked"));
+        _import.ProbeCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Surface_ACancelledRun_OffersTheImportAgain()
+    {
+        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 100, 3190, null);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Surface(cut).GetAttribute("data-state").Should().Be("importing"));
+
+        _import.Publish(new ImportProgress(ImportPhase.Cancelled, 100, 3190, null));
+
+        // The user stopped it; nothing failed. The probe runs now that no import runs.
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        _import.ProbeCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public void Surface_ClickStartsImport()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+
+        Surface(cut).Click();
+
+        _import.StartCalls.Should().Be(1);
+        cut.WaitForAssertion(() => Surface(cut).GetAttribute("data-state").Should().Be("importing"));
+        Surface(cut).GetAttribute("role").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("Enter")]
+    [InlineData(" ")]
+    public void Surface_EnterStartsImport(string key)
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+
+        Surface(cut).KeyDown(new KeyboardEventArgs { Key = key });
+
+        _import.StartCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public void Surface_OtherKeys_DoNothing()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+
+        Surface(cut).KeyDown(new KeyboardEventArgs { Key = "Tab" });
+        Surface(cut).KeyDown(new KeyboardEventArgs { Key = "a" });
+
+        _import.StartCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Surface_HasButtonRole()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+
+        var surface = Surface(cut);
+        surface.GetAttribute("role").Should().Be("button");
+        surface.GetAttribute("tabindex").Should().Be("0");
+
+        // Painted on the page, never a dialog or an overlay.
+        cut.FindAll("[role=dialog], [aria-modal]").Should().BeEmpty();
+        cut.FindAll(".lv-surface").Should().ContainSingle();
+    }
+
+    public static TheoryData<string> InertStates => new() { "importing", "notfound", "unavailable" };
+
+    [Theory]
+    [MemberData(nameof(InertStates))]
+    public void Surface_WithoutAClick_HasNoButtonRoleAndNoTabStop(string state)
+    {
+        switch (state)
+        {
+            case "importing":
+                _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 1, 2, null);
+                break;
+            case "notfound":
+                _import.Probe = new LegacyProbe(LegacyProbeOutcome.NotFound, OldDatabase, 0, 0, null);
+                break;
+            case "unavailable":
+                _database.Status = DatabaseStatus.Unavailable;
+                _database.Error = "broken";
+                break;
+        }
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => Surface(cut).GetAttribute("data-state").Should().Be(state));
+        Surface(cut).GetAttribute("role").Should().BeNull();
+        Surface(cut).GetAttribute("tabindex").Should().BeNull();
+    }
+
+    // Review focus: the import is a singleton; leaving the page does not stop it, and coming back shows it.
+    [Fact]
+    public async Task Surface_ShowsRunningImport_AfterReopen()
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+        Surface(cut).Click();
+
+        // The page is left; the import goes on without it.
+        await DisposeComponentsAsync();
+        _import.ChangedSubscribers.Should().Be(0);
+        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 1200, 3190, null);
+
+        var reopened = RenderPage();
+
+        reopened.WaitForAssertion(() =>
+            reopened.Find(".lv-surface .lv-progress-count").TextContent.Should().Be("Importing… 1,200 of 3,190"));
+        reopened.Find(".lv-surface button.lv-cancel").Should().NotBeNull();
+        _import.CancelCalls.Should().Be(0);
+        _import.StartCalls.Should().Be(1);
+        _import.ProbeCalls.Should().Be(1);
+
+        // And it keeps following the run.
+        _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 1300, 3190, null));
+        reopened.WaitForAssertion(() =>
+            reopened.Find(".lv-progress-count").TextContent.Should().Be("Importing… 1,300 of 3,190"));
+    }
+
+    [Fact]
+    public void Progress_SitsAboveTheGrid_OnceCardsArrive()
+    {
+        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 0, 3190, null);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Surface(cut).GetAttribute("data-state").Should().Be("importing"));
+
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest")];
+        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 100, 3190, null);
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon"));
+        cut.FindAll(".lv-surface").Should().BeEmpty();
+        cut.Find(".lora-page > .lv-progress .lv-progress-count").TextContent.Should().Be("Importing… 100 of 3,190");
+
+        cut.Find(".lv-progress button.lv-cancel").Click();
+        _import.CancelCalls.Should().Be(1);
+
+        // Once it ends, the grid stands alone: from now on the import lives in Settings.
+        _import.Publish(new ImportProgress(ImportPhase.Completed, 3190, 3190, null));
+        cut.WaitForAssertion(() => cut.FindAll(".lv-progress").Should().BeEmpty());
+        _import.ProbeCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void Sfw_AllCardsHidden_IsAnEmptyGridWithTheCount_NotTheOffer()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _library.Cards = [Card(1, "A", nsfw: true), Card(2, "B", nsfw: true)];
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find("p.hidden-note").TextContent.Should().Be("2 hidden by SFW mode"));
+        cut.Find(".sgrid").Should().NotBeNull();
+        cut.FindAll(".sgrid-tile").Should().BeEmpty();
+        cut.FindAll(".lv-surface").Should().BeEmpty();
+        _import.ProbeCalls.Should().Be(0);
+    }
+
+    // ---------- the grid ----------
+
+    [Fact]
+    public void Cards_RenderInSelectableGrid()
+    {
+        _library.Cards = [Card(1, "Neon"), Card(2, "alpha"), Card(3, "Forest")];
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("alpha", "Forest", "Neon"));
+        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
+        cut.Find(".sbar-count").TextContent.Should().Be("Nothing selected");
+        cut.FindAll(".mockup-banner").Should().BeEmpty();
+        cut.FindAll(".lv-surface").Should().BeEmpty();
+        cut.Find(".crumb").TextContent.Should().Be("LoRA Viewer");
+
+        TileOf(cut, "Forest").Click();
+
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        TileOf(cut, "Forest").ClassList.Should().Contain("sel");
+    }
+
+    [Fact]
+    public async Task Sfw_HidesNsfwCards_AndShowsCount()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _library.Cards = [Card(1, "Safe one"), Card(2, "Spicy one", nsfw: true), Card(3, "Safe two")];
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Safe one", "Safe two"));
+        cut.Find("p.hidden-note").TextContent.Should().Be("1 hidden by SFW mode");
+        cut.Markup.Should().NotContain("Spicy one");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Safe one", "Safe two", "Spicy one"));
+        cut.FindAll(".hidden-note").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void BaseModelChips_ListOnlyVisibleCards_UnknownLast_AndAllClears()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+            Card(3, "C", nsfw: true, baseModels: ["Pony"]),
+            Card(4, "D", baseModels: ["Unknown"]),
+        ];
+
+        var cut = RenderPage();
+
+        // Pony only has a hidden card: SFW must not even name it.
+        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "Flux.1 D", "SDXL 1.0", "Unknown"));
+        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("true");
+
+        Chip(cut, "Flux.1 D").Click();
+        TileNames(cut).Should().Equal("B");
+        Chip(cut, "Flux.1 D").GetAttribute("aria-pressed").Should().Be("true");
+        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("false");
+
+        Chip(cut, "SDXL 1.0").Click();
+        TileNames(cut).Should().Equal("A", "B");
+
+        Chip(cut, "SDXL 1.0").Click();
+        TileNames(cut).Should().Equal("B");
+
+        Chip(cut, "All").Click();
+        TileNames(cut).Should().Equal("A", "B", "D");
+        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("true");
+    }
+
+    [Fact]
+    public async Task BaseModelChips_ASelectedBaseModelThatDisappears_LeavesTheFilter()
+    {
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "C", nsfw: true, baseModels: ["Pony"]),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "Pony", "SDXL 1.0"));
+        Chip(cut, "Pony").Click();
+        TileNames(cut).Should().Equal("C");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "SDXL 1.0"));
+        TileNames(cut).Should().Equal("A");
+        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("true");
+
+        // Back in NSFW the chip is there again, but no longer on.
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
+        Chip(cut, "Pony").GetAttribute("aria-pressed").Should().Be("false");
+    }
+
+    [Fact]
+    public void Search_Filter_Sort_ChangeTheGrid()
+    {
+        _library.Cards =
+        [
+            Card(1, "Neon Alley", baseModels: ["Flux.1 D"], addedAt: new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero)),
+            Card(2, "Forest", triggerWords: ["neon moss"], baseModels: ["SDXL 1.0"], addedAt: new DateTimeOffset(2026, 5, 1, 0, 0, 0, TimeSpan.Zero)),
+            Card(3, "Desert", baseModels: ["Flux.1 D"], addedAt: new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Desert", "Forest", "Neon Alley"));
+
+        // Search: the name or a trigger word.
+        cut.Find("input.lv-search").Input("NEON");
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon Alley"));
+
+        // Base model on top of the search.
+        Chip(cut, "Flux.1 D").Click();
+        TileNames(cut).Should().Equal("Neon Alley");
+
+        cut.Find("input.lv-search").Input("");
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Desert", "Neon Alley"));
+
+        // Sort.
+        cut.Find("select.lv-sort").Change(nameof(LoraSort.RecentlyAdded));
+        TileNames(cut).Should().Equal("Desert", "Neon Alley");
+        Chip(cut, "All").Click();
+        TileNames(cut).Should().Equal("Forest", "Desert", "Neon Alley");
+
+        cut.Find("select.lv-sort").Change(nameof(LoraSort.NameAsc));
+        TileNames(cut).Should().Equal("Desert", "Forest", "Neon Alley");
+    }
+
+    [Fact]
+    public void Search_TypingFast_OnlyTheLastTextCounts()
+    {
+        LoraViewerPage.SearchDelay = TimeSpan.FromMinutes(5);
+        try
+        {
+            _library.Cards = [Card(1, "Neon"), Card(2, "Forest")];
+            var cut = RenderPage();
+            cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+
+            // Within the delay nothing changes yet: the grid is not filtered on every key.
+            cut.Find("input.lv-search").Input("neo");
+            TileNames(cut).Should().Equal("Forest", "Neon");
+        }
+        finally
+        {
+            LoraViewerPage.SearchDelay = TimeSpan.Zero;
+        }
+    }
+
+    [Fact]
+    public void LayoutSwitch_GridAndShowcase()
+    {
+        _library.Cards = [Card(1, "Wide", ratio: 1.5, pictureId: 7), Card(2, "Tall", ratio: 0.5, pictureId: 8)];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+        cut.FindAll(".seg button").Single(b => b.TextContent.Trim() == "Grid").ClassList.Should().Contain("on");
+
+        TileOf(cut, "Wide").Click();
+        cut.FindAll(".seg button").Single(b => b.TextContent.Trim() == "Showcase").Click();
+
+        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-showcase");
+        TileOf(cut, "Wide").GetAttribute("style").Should().Be("width:270px;height:180px");
+        TileOf(cut, "Tall").GetAttribute("style").Should().Be("width:90px;height:180px");
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+
+        cut.FindAll(".seg button").Single(b => b.TextContent.Trim() == "Grid").Click();
+        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
+    }
+
+    [Fact]
+    public void Tile_ShowsPictureNameChipsAndVersions_OrNoPreview()
+    {
+        _library.Cards =
+        [
+            Card(1, "With picture", pictureId: 42, baseModels: ["Flux.1 D", "Unknown"], versions: 3),
+            Card(2, "Without picture"),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+
+        var with = TileOf(cut, "With picture");
+        var img = with.QuerySelector("img")!;
+        img.GetAttribute("src").Should().Be("library/images/42?size=thumb");
+        img.GetAttribute("loading").Should().Be("lazy");
+        // A picture that fails to load shows "No preview" too: a class swap in the markup, no script file.
+        img.GetAttribute("onerror").Should().Contain("no-pic");
+        with.QuerySelector(".lv-thumb")!.ClassList.Should().NotContain("no-pic");
+        with.QuerySelector(".lv-name")!.TextContent.Should().Be("With picture");
+        with.QuerySelectorAll(".lv-tile-chip").Select(c => c.TextContent).Should().Equal("Flux.1 D", "Unknown");
+        with.QuerySelector(".lv-versions")!.TextContent.Should().Be("3 versions");
+
+        var without = TileOf(cut, "Without picture");
+        without.QuerySelector("img").Should().BeNull();
+        without.QuerySelector(".lv-thumb")!.ClassList.Should().Contain("no-pic");
+        without.QuerySelector(".lv-nopic")!.TextContent.Should().Be("No preview");
+        without.QuerySelector(".lv-versions").Should().BeNull();
+    }
+
+    [Fact]
+    public void CardButtons_AreTileTools()
+    {
+        _library.Cards = [Card(1, "Neon", triggerWords: ["neon"], pageId: 5)];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(1));
+
+        var buttons = TileOf(cut, "Neon").QuerySelectorAll(".lv-tools button");
+        buttons.Select(b => b.GetAttribute("aria-label")).Should().Equal(
+            "Copy trigger words", "Copy filename", "Open folder", "Open on Civitai");
+        foreach (var button in buttons)
+        {
+            button.ParentElement!.ClassList.Should().Contain("tile-tool");
+            button.GetAttribute("title").Should().Be(button.GetAttribute("aria-label"));
+        }
+
+        // A tool acts on its card and never selects it.
+        foreach (var label in new[] { "Copy trigger words", "Copy filename", "Open folder", "Open on Civitai" })
+            cut.Find($".lv-tools button[aria-label='{label}']").Click();
+
+        cut.FindAll(".sgrid-tile.sel").Should().BeEmpty();
+        cut.Find(".sbar-count").TextContent.Should().Be("Nothing selected");
+    }
+
+    [Fact]
+    public void CopyTriggerWords_UsesClipboard_DisabledWhenNone()
+    {
+        _library.Cards = [Card(1, "With words", triggerWords: ["neon", "glowing eyes"]), Card(2, "No words")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+
+        TileOf(cut, "With words").QuerySelector("button[aria-label='Copy trigger words']")!.HasAttribute("disabled").Should().BeFalse();
+        TileOf(cut, "No words").QuerySelector("button[aria-label='Copy trigger words']")!.HasAttribute("disabled").Should().BeTrue();
+
+        cut.FindAll("button[aria-label='Copy trigger words']").First(b => !b.HasAttribute("disabled")).Click();
+
+        _clipboard.Copied.Should().Equal("neon, glowing eyes");
+    }
+
+    [Fact]
+    public void CopyFilename_UsesClipboard()
+    {
+        _library.Cards = [Card(1, "Neon Alley")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(1));
+
+        cut.Find("button[aria-label='Copy filename']").Click();
+
+        _clipboard.Copied.Should().Equal("Neon_Alley");
+    }
+
+    [Fact]
+    public void OpenFolder_CallsShell()
+    {
+        _library.Cards = [Card(1, "Neon Alley")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(1));
+
+        cut.Find("button[aria-label='Open folder']").Click();
+
+        _shell.ShownItems.Should().Equal(@"X:\Fixture\Loras\Neon_Alley.safetensors");
+    }
+
+    [Fact]
+    public void OpenOnCivitai_BuildsUrl_DisabledWithoutPage()
+    {
+        _library.Cards =
+        [
+            Card(1, "Both ids", pageId: 123, versionId: 456),
+            Card(2, "Page only", pageId: 77),
+            Card(3, "No page"),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
+
+        TileOf(cut, "Both ids").QuerySelector("button[aria-label='Open on Civitai']")!.Click();
+        TileOf(cut, "Page only").QuerySelector("button[aria-label='Open on Civitai']")!.Click();
+
+        _shell.OpenedUrls.Should().Equal("https://civitai.com/models/123?modelVersionId=456", "https://civitai.com/models/77");
+        TileOf(cut, "No page").QuerySelector("button[aria-label='Open on Civitai']")!.HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(123, 456, "https://civitai.com/models/123?modelVersionId=456")]
+    [InlineData(123, null, "https://civitai.com/models/123")]
+    [InlineData(null, 456, null)]
+    [InlineData(null, null, null)]
+    public void CivitaiUrl_IsThePageWithTheShownVersion(int? pageId, int? versionId, string? expected)
+    {
+        LoraTile.CivitaiUrl(Card(1, "x", pageId: pageId, versionId: versionId)).Should().Be(expected);
+    }
+
+    [Fact]
+    public void MissingNote_ShowsCount_LinksToMissingPage()
+    {
+        _library.Cards = [Card(1, "Neon")];
+        _library.MissingCount = 3;
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().Be("3 files no longer on disk · Review and clean up"));
+        cut.Find(".lv-missing-note a[href='lora-viewer/missing']").TextContent.Should().Be("Review and clean up");
+    }
+
+    [Fact]
+    public void MissingNote_OneFile_IsSingular_AndNoneShowsNothing()
+    {
+        _library.Cards = [Card(1, "Neon")];
+        _library.MissingCount = 1;
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().Be("1 file no longer on disk · Review and clean up"));
+
+        _library.MissingCount = 0;
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => cut.FindAll(".lv-missing-note").Should().BeEmpty());
+    }
+
+    [Fact]
+    public void Numbers_UseInvariantThousands_UnderAGermanLocale()
+    {
+        var culture = CultureInfo.CurrentCulture;
+        var uiCulture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new CultureInfo("de-DE");
+        try
+        {
+            _library.MissingCount = 1500;
+            var cut = RenderPage();
+
+            cut.WaitForAssertion(() => SurfaceLines(cut).Should().Contain("3,190 LoRAs · 26,557 preview pictures found"));
+            cut.Find(".lv-missing-note").TextContent.Should().StartWith("1,500 files no longer on disk");
+
+            _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 1200, 3190, null));
+            cut.WaitForAssertion(() => cut.Find(".lv-progress-count").TextContent.Should().Be("Importing… 1,200 of 3,190"));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = uiCulture;
+        }
+    }
+
+    // ---------- events ----------
+
+    [Fact]
+    public void BatchCommitted_ReloadsCards()
+    {
+        _library.Cards = [Card(1, "First")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+        TileOf(cut, "First").Click();
+
+        // New instances; the same key keeps the selection.
+        _library.Cards = [Card(1, "First"), Card(2, "Second")];
+        _library.MissingCount = 2;
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First", "Second"));
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        TileOf(cut, "First").ClassList.Should().Contain("sel");
+        cut.Find(".lv-missing-note").TextContent.Should().StartWith("2 files");
+    }
+
+    // The settings come after the last batch and may change the LoRA folders: a run that ends reads the cards again.
+    [Fact]
+    public void ARunThatEnds_ReloadsTheCards_ButProgressAloneDoesNot()
+    {
+        _library.Cards = [Card(1, "First")];
+        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 10, 3190, null);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+
+        _import.Publish(new ImportProgress(ImportPhase.ImportingSettings, 3190, 3190, null));
+        cut.WaitForAssertion(() => cut.Find(".lv-progress-phase").TextContent.Should().Be("settings"));
+        _library.CardReads.Should().Be(1);
+
+        _library.Cards = [Card(1, "First"), Card(2, "In a folder the settings added")];
+        _import.Publish(new ImportProgress(ImportPhase.Completed, 3190, 3190, null));
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First", "In a folder the settings added"));
+        _library.CardReads.Should().Be(2);
+    }
+
+    [Fact]
+    public void BatchCommitted_DuringAReload_EndsInOneMoreReload_NeverTwoAtOnce()
+    {
+        _library.Cards = [Card(1, "First")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+        _library.CardReads.Should().Be(1);
+
+        var gate = new TaskCompletionSource();
+        _library.Gate = gate.Task;
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => _library.CardReads.Should().Be(2));
+
+        // Three more batches while that read is still open.
+        _import.RaiseBatchCommitted();
+        _import.RaiseBatchCommitted();
+        _import.RaiseBatchCommitted();
+        _library.CardReads.Should().Be(2);
+
+        _library.Cards = [Card(1, "First"), Card(2, "Second")];
+        _library.Gate = null;
+        cut.InvokeAsync(gate.SetResult);
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First", "Second"));
+        _library.CardReads.Should().Be(3);
+        _library.MaxConcurrentCardReads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ALateEvent_AfterTheComponentWent_TouchesNothing()
+    {
+        _library.Cards = [Card(1, "First")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+        var handlers = _import.EverSubscribed.ToList();
+        handlers.Should().HaveCount(2);
+        var reads = _library.Calls;
+
+        await DisposeComponentsAsync();
+
+        _import.ChangedSubscribers.Should().Be(0);
+        _import.BatchCommittedSubscribers.Should().Be(0);
+
+        // An event already on its way when the page went, on the import's thread.
+        var act = () => Task.Run(() => handlers.ForEach(h => h()));
+        await act.Should().NotThrowAsync();
+        await Task.Yield();
+        _library.Calls.Should().Be(reads);
+    }
+}

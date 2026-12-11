@@ -303,6 +303,7 @@ html, body {
 .bar button,
 .bar a,
 .bar input,
+.bar select,
 .bar .ver,
 .bar .seg {
     -webkit-app-region: no-drag;
@@ -387,6 +388,61 @@ html, body {
 
 .crumb b:first-child {
     margin-left: 0;
+}
+
+/* A segmented switch in the header (Grid / Showcase, the dataset steps). Moved out of the mockup block in
+   slice 6: the real LoRA Viewer uses it. */
+.seg {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 10px;
+    background: #222;
+    border: 1px solid #333;
+    border-radius: 7px;
+    padding: 2px;
+    align-self: center;
+}
+
+.seg a {
+    font-size: 12px;
+    padding: 3px 12px;
+    border-radius: 5px;
+    color: var(--muted);
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.seg a:hover {
+    color: var(--text);
+}
+
+.seg button {
+    font: inherit;
+    font-size: 12px;
+    padding: 3px 12px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.seg button:hover {
+    color: var(--text);
+}
+
+.seg button.on {
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
+.seg a.on {
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 600;
 }
 
 /* ---------- SFW / NSFW switch ---------- */
@@ -1223,6 +1279,338 @@ html, body {
     color: var(--muted);
 }
 
+/* ---------- LoRA Viewer (slice 6): notes, chips, the import surface, the cards ---------- */
+
+.lora-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+/* The grid's column; the read-only detail panel sits beside it. */
+.lv-main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+}
+
+.lv-main .sgrid {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+}
+
+/* A card carries a name and chips: wider cells than the plain picture grid. */
+.lora-page .sgrid-grid {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+
+.bar .lv-search,
+.bar .lv-sort {
+    align-self: center;
+    height: 24px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    background: #1f1f1f;
+    border: 1px solid #3a3a3a;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+}
+
+.bar .lv-search {
+    width: 220px;
+    margin-left: 14px;
+    padding: 0 9px;
+}
+
+.bar .lv-sort {
+    margin-left: 8px;
+    padding: 0 6px;
+}
+
+.bar .lv-search:hover,
+.bar .lv-sort:hover {
+    border-color: #4a4a4a;
+}
+
+/* What SFW mode hid and which files are gone from disk: always said, with a count. */
+.lv-notes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    padding: 10px 14px 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.lv-notes p {
+    margin: 0;
+}
+
+.lv-notes a,
+.lv-surface a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.lv-notes a:hover,
+.lv-surface a:hover {
+    text-decoration: underline;
+}
+
+.lv-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 14px 2px;
+}
+
+.lv-chip {
+    font: inherit;
+    font-size: 12px;
+    color: #ddd;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 12px;
+    padding: 2px 10px;
+    cursor: pointer;
+}
+
+.lv-chip:hover {
+    border-color: #5a5a5a;
+}
+
+.lv-chip.on {
+    background: rgba(31, 184, 166, .14);
+    border-color: var(--accent);
+    color: #fff;
+}
+
+/* The running import: on the surface, or one line above the grid once cards are there. */
+.lv-progress {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text);
+}
+
+.lora-page > .lv-progress {
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+}
+
+.lv-progress-phase {
+    color: var(--muted);
+}
+
+.lv-progress-phase:not(:empty)::before {
+    content: "· ";
+}
+
+.lv-cancel {
+    font: inherit;
+    font-size: 12px;
+    color: var(--accent);
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+}
+
+.lv-cancel:hover {
+    text-decoration: underline;
+}
+
+/* The painted import surface: a large calm area where the grid would be. Not a dialog, no overlay. */
+.lv-surface {
+    flex: 1;
+    min-height: 240px;
+    margin: 14px;
+    padding: 2rem;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    text-align: center;
+    border: 1.5px dashed #3a3a3a;
+    border-radius: 10px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.lv-surface p {
+    margin: 0;
+    max-width: 640px;
+    overflow-wrap: anywhere;
+}
+
+.lv-surface .lv-title {
+    color: var(--text);
+    font-size: 17px;
+    font-weight: 600;
+}
+
+.lv-surface .lv-counts {
+    color: #cfcfcf;
+}
+
+.lv-surface .lv-action {
+    margin-top: 10px;
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.lv-surface .lv-progress {
+    font-size: 14px;
+}
+
+.lv-surface.clickable {
+    cursor: pointer;
+    transition: border-color .12s, background .12s;
+}
+
+.lv-surface.clickable:hover {
+    border-color: var(--accent);
+    background: rgba(31, 184, 166, .05);
+}
+
+.lv-surface.clickable:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-color: var(--accent);
+}
+
+/* One card. Off-screen cards skip their rendering; the grid gives each tile its size. */
+.lv-tile {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #1d1d1e;
+    content-visibility: auto;
+    contain-intrinsic-size: 180px 180px;
+}
+
+.lv-thumb {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.lv-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* "No preview": a card without a picture, or one whose picture failed to load (the img's onerror adds no-pic). */
+.lv-nopic {
+    display: none;
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+.lv-thumb.no-pic img {
+    display: none;
+}
+
+.lv-thumb.no-pic .lv-nopic {
+    display: block;
+}
+
+.lv-info {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 14px 7px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, .75));
+}
+
+.lv-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.lv-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.lv-tile-chip {
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: rgba(31, 184, 166, .22);
+    color: #9fe3d9;
+    white-space: nowrap;
+}
+
+.lv-versions {
+    font-size: 10px;
+    color: #cfcfcf;
+}
+
+/* The card buttons: on hover or keyboard focus, top right, clear of the grid's checkbox (top left). */
+.lv-tools {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    z-index: 2;
+    display: flex;
+    gap: 3px;
+    opacity: 0;
+    transition: opacity .1s;
+}
+
+.sgrid-tile:hover .lv-tools,
+.lv-tools:focus-within {
+    opacity: 1;
+}
+
+.lv-tools button {
+    display: flex;
+    padding: 4px;
+    border: 0;
+    border-radius: 5px;
+    background: rgba(0, 0, 0, .6);
+    color: #eee;
+    cursor: pointer;
+}
+
+.lv-tools button .icon {
+    width: 14px;
+    height: 14px;
+}
+
+.lv-tools button:hover:not(:disabled) {
+    background: var(--accent);
+    color: #05221f;
+}
+
+.lv-tools button:disabled {
+    opacity: .35;
+    cursor: default;
+}
+
 /* ---------------------------------------------------------------------------
    MOCKUP pages (slice 2): the marker, the note, the placeholders and the
    dataset page. Goes with Components/Mockups when the real modules arrive.
@@ -1448,59 +1836,6 @@ html, body {
     height: 1px;
     background: #3a3a3a;
     margin: 4px 2px;
-}
-
-.seg {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    margin-left: 10px;
-    background: #222;
-    border: 1px solid #333;
-    border-radius: 7px;
-    padding: 2px;
-    align-self: center;
-}
-
-.seg a {
-    font-size: 12px;
-    padding: 3px 12px;
-    border-radius: 5px;
-    color: var(--muted);
-    text-decoration: none;
-    white-space: nowrap;
-}
-
-.seg a:hover {
-    color: var(--text);
-}
-
-.seg button {
-    font: inherit;
-    font-size: 12px;
-    padding: 3px 12px;
-    border: 0;
-    border-radius: 5px;
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-    white-space: nowrap;
-}
-
-.seg button:hover {
-    color: var(--text);
-}
-
-.seg button.on {
-    background: var(--accent);
-    color: #05221f;
-    font-weight: 600;
-}
-
-.seg a.on {
-    background: var(--accent);
-    color: #05221f;
-    font-weight: 600;
 }
 
 /* ---------- Dataset page: steps ---------- */

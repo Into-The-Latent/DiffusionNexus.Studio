@@ -1,0 +1,99 @@
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Data.Legacy;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Support;
+
+/// <summary>
+/// An import the test drives: it sets <see cref="Current"/> and raises the events itself, from its own thread as the
+/// real service does from the import's. The handlers ever added are kept apart, so a test can call one that was
+/// removed (an event already on its way when the page went).
+/// </summary>
+internal sealed class FakeLegacyImportService : ILegacyImportService
+{
+    private readonly List<Action> _changed = [];
+    private readonly List<Action> _batchCommitted = [];
+
+    public ImportProgress Current { get; set; } = new(ImportPhase.Idle, 0, 0, null);
+
+    /// <summary>What the next probe answers.</summary>
+    public LegacyProbe Probe { get; set; } = new(LegacyProbeOutcome.Found, @"X:\Fixture\Old\Diffusion_Nexus-core.db", 3190, 26557, null);
+
+    /// <summary>When set, the probe throws it.</summary>
+    public Exception? ProbeError { get; set; }
+
+    public int ProbeCalls { get; private set; }
+
+    public int StartCalls { get; private set; }
+
+    public int CancelCalls { get; private set; }
+
+    public List<Action> EverSubscribed { get; } = [];
+
+    public int ChangedSubscribers => _changed.Count;
+
+    public int BatchCommittedSubscribers => _batchCommitted.Count;
+
+    public event Action? Changed
+    {
+        add
+        {
+            if (value is null) return;
+            _changed.Add(value);
+            EverSubscribed.Add(value);
+        }
+        remove
+        {
+            if (value is not null) _changed.Remove(value);
+        }
+    }
+
+    public event Action? BatchCommitted
+    {
+        add
+        {
+            if (value is null) return;
+            _batchCommitted.Add(value);
+            EverSubscribed.Add(value);
+        }
+        remove
+        {
+            if (value is not null) _batchCommitted.Remove(value);
+        }
+    }
+
+    public void RaiseChanged()
+    {
+        foreach (var handler in _changed.ToList()) handler();
+    }
+
+    public void RaiseBatchCommitted()
+    {
+        foreach (var handler in _batchCommitted.ToList()) handler();
+    }
+
+    /// <summary>Sets the state and raises <see cref="Changed"/>, as the import does at each step.</summary>
+    public void Publish(ImportProgress progress)
+    {
+        Current = progress;
+        RaiseChanged();
+    }
+
+    public Task<string> ResolveSourcePathAsync(CancellationToken ct = default) => Task.FromResult(Probe.Path);
+
+    public Task<LegacyProbe> ProbeAsync(CancellationToken ct = default)
+    {
+        ProbeCalls++;
+        return ProbeError is null ? Task.FromResult(Probe) : Task.FromException<LegacyProbe>(ProbeError);
+    }
+
+    /// <summary>As the real service: the run's first state is set at once.</summary>
+    public void Start()
+    {
+        StartCalls++;
+        Current = new ImportProgress(ImportPhase.CopyingDatabase, 0, 0, null);
+    }
+
+    public void Cancel() => CancelCalls++;
+
+    public Task<ImportRunSummary?> GetLastRunAsync(CancellationToken ct = default) => Task.FromResult<ImportRunSummary?>(null);
+}

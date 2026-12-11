@@ -35,6 +35,10 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost),
+        typeof(ILoraLibrary),
+        typeof(ILegacyImportService),
+        typeof(IStudioDatabase),
+        typeof(IDesktopShell),
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };

@@ -49,7 +49,7 @@ public class MockPagesTests : BunitContext
     {
         MockPageTypes().Should().Contain(
         [
-            typeof(LoraViewerPage), typeof(GalleryPage), typeof(ImageComparerPage), typeof(ImageEditorPage),
+            typeof(GalleryPage), typeof(ImageComparerPage), typeof(ImageEditorPage),
             typeof(WorkflowsPage), typeof(InstallerManagerPage), typeof(SettingsPage), typeof(DatasetList), typeof(DatasetPage),
         ]);
     }
@@ -79,10 +79,20 @@ public class MockPagesTests : BunitContext
     [Fact]
     public void Placeholder_says_it_comes_later()
     {
-        var cut = RenderPage(typeof(LoraViewerPage));
+        var cut = RenderPage(typeof(ImageComparerPage));
 
-        cut.Find("h1").TextContent.Should().Be("LoRA Viewer");
+        cut.Find("h1").TextContent.Should().Be("Image Comparer");
         cut.Markup.Should().Contain("Comes in a later slice.");
+    }
+
+    // Slice 6: the LoRA Viewer is a real module now; its route must not be served by a mock page.
+    [Fact]
+    public void No_mock_page_serves_the_lora_viewer()
+    {
+        MockPageTypes()
+            .SelectMany(t => t.GetCustomAttributes(typeof(RouteAttribute), false).Cast<RouteAttribute>())
+            .Select(r => r.Template)
+            .Should().NotContain("/lora-viewer");
     }
 
     [Fact]
