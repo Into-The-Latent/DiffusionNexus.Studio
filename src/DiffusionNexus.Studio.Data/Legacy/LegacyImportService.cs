@@ -1,0 +1,250 @@
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Store;
+using Microsoft.EntityFrameworkCore;
+
+namespace DiffusionNexus.Studio.Data.Legacy;
+
+/// <summary>
+/// The one import from the old app that the LoRA grid and Settings both show: its state, its start and its cancel.
+/// A singleton; an interface so page tests can fake it.
+/// </summary>
+public interface ILegacyImportService
+{
+    /// <summary>Where the import stands. Safe to read from any thread.</summary>
+    ImportProgress Current { get; }
+
+    /// <summary>
+    /// Raised after every change of <see cref="Current"/>, from the import's background thread: handlers marshal to
+    /// their own sync context (a page through <c>InvokeAsync</c>).
+    /// </summary>
+    event Action? Changed;
+
+    /// <summary>Raised after a batch of models is saved, from the background thread, so the grid can reload its cards.</summary>
+    event Action? BatchCommitted;
+
+    /// <summary>The old app's database: the <c>legacyDatabasePath</c> setting when it is set, else the default path.</summary>
+    Task<string> ResolveSourcePathAsync(CancellationToken ct = default);
+
+    /// <summary>Looks at the old app's database (<see cref="ResolveSourcePathAsync"/>) without importing anything.</summary>
+    Task<LegacyProbe> ProbeAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Starts an import on a background thread and returns at once. Ignored while one runs; after one ended (completed,
+    /// failed or cancelled) it starts a fresh run. Never throws: a failure ends in <see cref="ImportPhase.Failed"/>.
+    /// </summary>
+    void Start();
+
+    /// <summary>
+    /// Asks the running import to stop. The batches already saved stay; one not yet committed is rolled back with its
+    /// thumbnail files. Does nothing when none runs.
+    /// </summary>
+    void Cancel();
+
+    /// <summary>The newest run from Studio's <c>LegacyImports</c> table; null when there is none or the library is not open.</summary>
+    Task<ImportRunSummary?> GetLastRunAsync(CancellationToken ct = default);
+}
+
+/// <summary>
+/// Holds the import's state and runs <see cref="LegacyImporter"/>, one run at a time. Follows the pattern of the
+/// updater's <c>UpdaterLog</c>: a singleton with a state and a <see cref="Changed"/> event that pages subscribe to.
+/// It keeps no database context: each run and each query makes its own.
+/// </summary>
+public sealed class LegacyImportService : ILegacyImportService
+{
+    private static readonly ImportProgress Idle = new(ImportPhase.Idle, 0, 0, null);
+
+    private readonly IDbContextFactory<StudioDbContext> _factory;
+    private readonly StudioDataOptions _options;
+    private readonly IStudioSettingsStore _settings;
+    private readonly IStudioDatabase _database;
+    private readonly int _batchSize;
+
+    // Guards the start of a run and its end: _run is set while a run is active, so only one starts.
+    private readonly Lock _gate = new();
+    private CancellationTokenSource? _run;
+    private ImportProgress _current = Idle;
+
+    internal LegacyImportService(
+        IDbContextFactory<StudioDbContext> factory,
+        StudioDataOptions options,
+        IStudioSettingsStore settings,
+        IStudioDatabase database,
+        int batchSize = 100)
+    {
+        _factory = factory;
+        _options = options;
+        _settings = settings;
+        _database = database;
+        _batchSize = batchSize;
+    }
+
+    public ImportProgress Current => Volatile.Read(ref _current);
+
+    public event Action? Changed;
+
+    public event Action? BatchCommitted;
+
+    public async Task<string> ResolveSourcePathAsync(CancellationToken ct = default)
+    {
+        var load = await _settings.LoadAsync(ct);
+        var picked = load.Settings.LegacyDatabasePath;
+        if (!string.IsNullOrWhiteSpace(picked))
+            return picked;
+
+        return string.IsNullOrWhiteSpace(_options.LegacyDefaultDatabaseFile)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiffusionNexus", "Data", "Diffusion_Nexus-core.db")
+            : _options.LegacyDefaultDatabaseFile;
+    }
+
+    public async Task<LegacyProbe> ProbeAsync(CancellationToken ct = default) =>
+        await LegacyProber.ProbeAsync(await ResolveSourcePathAsync(ct), ct);
+
+    public void Start()
+    {
+        CancellationTokenSource run;
+        lock (_gate)
+        {
+            if (_run is not null)
+                return;
+
+            _run = run = new CancellationTokenSource();
+
+            // Set here, not on the background thread, so a caller sees the run at once and never a stale end state.
+            Volatile.Write(ref _current, new ImportProgress(ImportPhase.CopyingDatabase, 0, 0, null));
+        }
+
+        _ = Task.Run(() => RunAsync(run));
+    }
+
+    public void Cancel()
+    {
+        CancellationTokenSource? run;
+        lock (_gate)
+            run = _run;
+
+        // CancelAsync runs the token's callbacks on the thread pool, so the import never goes on on the caller's
+        // thread (a page's), and the events stay on the background thread.
+        _ = run?.CancelAsync();
+    }
+
+    public async Task<ImportRunSummary?> GetLastRunAsync(CancellationToken ct = default)
+    {
+        if (_database.Status != DatabaseStatus.Ready)
+            return null;
+
+        await using var context = await _factory.CreateDbContextAsync(ct);
+        var row = await context.LegacyImports.AsNoTracking().OrderByDescending(r => r.Id).FirstOrDefaultAsync(ct);
+
+        return row is null
+            ? null
+            : new ImportRunSummary(
+                row.StartedAt,
+                row.FinishedAt,
+                row.SourcePath,
+                row.Added,
+                row.Skipped,
+                row.Pictures,
+                row.Thumbnails,
+                row.Outcome,
+                row.Error,
+                row.SettingsWritten?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? []);
+    }
+
+    /// <summary>The background run. Catches everything: nothing may escape a fire-and-forget task.</summary>
+    /// <remarks>
+    /// The token source is not disposed: without a timer or linked tokens it holds nothing to release, and a dispose
+    /// could race a <see cref="Cancel"/> that just read it.
+    /// </remarks>
+    private async Task RunAsync(CancellationTokenSource run)
+    {
+        ImportProgress end;
+        try
+        {
+            Raise(Changed);
+            end = await ImportAsync(run.Token);
+        }
+        catch (Exception ex)
+        {
+            // The importer reports its own failures; this is what it could not: an unreadable settings file, or a
+            // run whose log row could not be written.
+            end = run.IsCancellationRequested
+                ? Current with { Phase = ImportPhase.Cancelled, Message = null }
+                : Current with { Phase = ImportPhase.Failed, Message = StudioDatabase.Describe(ex) };
+        }
+
+        // The end state and the free slot together: a Start() right after sees the end, and its own run's first
+        // state is never overwritten by this one's end.
+        lock (_gate)
+        {
+            Volatile.Write(ref _current, end);
+            _run = null;
+        }
+
+        Raise(Changed);
+    }
+
+    private async Task<ImportProgress> ImportAsync(CancellationToken ct)
+    {
+        if (_database.Status != DatabaseStatus.Ready)
+        {
+            var message = _database.Status == DatabaseStatus.Unavailable
+                ? $"Studio's library could not be opened: {_database.Error}"
+                : "Studio's library is not open yet.";
+            return Current with { Phase = ImportPhase.Failed, Message = message };
+        }
+
+        var source = await ResolveSourcePathAsync(ct);
+        var importer = new LegacyImporter(_factory, _options, _settings, _batchSize);
+        var summary = await importer.RunAsync(source, new Reporter(this), () => Raise(BatchCommitted), ct);
+
+        return summary.Outcome switch
+        {
+            LegacyImporter.Completed => Current with { Phase = ImportPhase.Completed, Message = null },
+            LegacyImporter.Cancelled => Current with { Phase = ImportPhase.Cancelled, Message = null },
+            _ => Current with { Phase = ImportPhase.Failed, Message = summary.Error },
+        };
+    }
+
+    /// <summary>A new state from the running import; an unchanged one raises nothing.</summary>
+    private void Publish(ImportProgress progress)
+    {
+        if (Current == progress)
+            return;
+
+        Volatile.Write(ref _current, progress);
+        Raise(Changed);
+    }
+
+    /// <summary>
+    /// Calls each handler on its own: one that throws (a page that went away) must not stop the import or keep the
+    /// others from hearing about it.
+    /// </summary>
+    private static void Raise(Action? handlers)
+    {
+        if (handlers is null)
+            return;
+
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((Action)handler)();
+            }
+            catch (Exception)
+            {
+                // The import goes on; the page that threw has its own error handling.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Publishes progress at once, on the reporting thread. <see cref="Progress{T}"/> would post it to the thread
+    /// pool, so states could arrive out of order or after the end.
+    /// </summary>
+    private sealed class Reporter(LegacyImportService owner) : IProgress<ImportProgress>
+    {
+        public void Report(ImportProgress value) => owner.Publish(value);
+    }
+}

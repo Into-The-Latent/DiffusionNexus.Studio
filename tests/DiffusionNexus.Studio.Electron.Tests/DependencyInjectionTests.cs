@@ -1,6 +1,8 @@
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data;
+using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
@@ -43,7 +45,8 @@ public class DependencyInjectionTests
 
         // A temp path that nothing creates (no test here initializes the database), never Studio's real file.
         var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-di-{Guid.NewGuid():N}");
-        services.AddStudioData(new StudioDataOptions(Path.Combine(folder, "studio.db"), Path.Combine(folder, "thumbnails")));
+        services.AddStudioData(new StudioDataOptions(
+            Path.Combine(folder, "studio.db"), Path.Combine(folder, "thumbnails"), Path.Combine(folder, "old", "Diffusion_Nexus-core.db")));
 
         services.AddStudioHostServices();
         services.AddStudioMockups();
@@ -67,6 +70,18 @@ public class DependencyInjectionTests
         var database = provider.GetRequiredService<IStudioDatabase>();
 
         database.Status.Should().Be(DatabaseStatus.NotInitialized);
+    }
+
+    [Fact]
+    public void The_import_service_resolves_as_one_idle_singleton()
+    {
+        using var provider = BuildAppContainer();
+
+        // Resolving reads nothing and starts nothing: the import runs only when a page starts it.
+        var import = provider.GetRequiredService<ILegacyImportService>();
+
+        import.Should().BeSameAs(provider.GetRequiredService<ILegacyImportService>());
+        import.Current.Phase.Should().Be(ImportPhase.Idle);
     }
 
     [Theory]

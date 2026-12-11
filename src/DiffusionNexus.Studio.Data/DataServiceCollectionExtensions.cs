@@ -1,3 +1,5 @@
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Store;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +19,14 @@ public static class DataServiceCollectionExtensions
         // A factory, never a context: every operation makes its own context and disposes it before it returns.
         services.AddDbContextFactory<StudioDbContext>(o => o.UseSqlite(StudioDatabase.ConnectionString(options.DatabaseFile)));
         services.AddSingleton<IStudioDatabase, StudioDatabase>();
+
+        // One import state for the whole app. Built by hand: its constructor names the internal context factory.
+        // IStudioSettingsStore comes from AddStudioCore.
+        services.AddSingleton<ILegacyImportService>(sp => new LegacyImportService(
+            sp.GetRequiredService<IDbContextFactory<StudioDbContext>>(),
+            options,
+            sp.GetRequiredService<IStudioSettingsStore>(),
+            sp.GetRequiredService<IStudioDatabase>()));
 
         return services;
     }
