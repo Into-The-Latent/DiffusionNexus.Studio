@@ -56,8 +56,13 @@ internal sealed class LegacyDbContext(string connectionString) : DbContext
     /// </summary>
     internal static IReadOnlyList<(string Table, string Column)> RequiredColumns => s_requiredColumns.Value;
 
-    /// <summary><c>Mode=ReadOnly;Pooling=False</c> for <paramref name="file"/>: the way this context opens a file.</summary>
-    internal static string ReadOnlyConnectionString(string file) => ReadOnlyDatabase.ConnectionString(file);
+    /// <summary>
+    /// <c>Mode=ReadOnly;Pooling=False</c> for a snapshot copy made by <see cref="LegacySnapshot.CopyAsync"/>, the only
+    /// file this context may open. Never pass the old app's own file: EF would leave a <c>-wal</c> and a <c>-shm</c>
+    /// beside it. Only <see cref="LegacyProber"/> and <see cref="LegacySnapshot"/> touch that file, through
+    /// <see cref="ReadOnlyDatabase"/>, which cleans up after itself.
+    /// </summary>
+    internal static string SnapshotConnectionString(string snapshotCopy) => ReadOnlyDatabase.ConnectionString(snapshotCopy);
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) => optionsBuilder
         .UseSqlite(connectionString)
@@ -175,7 +180,7 @@ internal sealed class LegacyDbContext(string connectionString) : DbContext
     private static IReadOnlyList<(string Table, string Column)> ReadRequiredColumns()
     {
         // Never opened: building the model needs no file.
-        using var context = new LegacyDbContext(ReadOnlyConnectionString("legacy-model-only.db"));
+        using var context = new LegacyDbContext(SnapshotConnectionString("legacy-model-only.db"));
 
         return
         [

@@ -13,7 +13,8 @@ public class LegacyDbContextTests : IDisposable
 
     public void Dispose() => _dir.Dispose();
 
-    private LegacyDbContext Context(string path) => new(LegacyDbContext.ReadOnlyConnectionString(path));
+    // A rollback-journal fixture stands in for a snapshot copy: like the copy, it is one file and leaves nothing beside it.
+    private LegacyDbContext Context(string path) => new(LegacyDbContext.SnapshotConnectionString(path));
 
     [Fact]
     public void RequiredColumns_AreWhatTheModelMaps()
