@@ -1,4 +1,3 @@
-@using System.Globalization
 @using DiffusionNexus.Studio.Core.Library
 
 @* One row of the missing-files list, or its confirmation in the row's place. *@
@@ -9,7 +8,7 @@
 <li class="mf-row @(Confirming ? "confirming" : null)" data-file-id="@File.FileId">
     @if (Confirming)
     {
-        <RemoveConfirmation Count="1" Busy="Busy" OnRemove="OnConfirm" OnCancel="OnCancel" />
+        <RemoveConfirmation Count="1" Busy="Busy" OnRemove="OnConfirm" OnCancel="CancelAsync" />
     }
     else
     {
@@ -24,7 +23,8 @@
         }
         else
         {
-            <button type="button" class="mf-remove" disabled="@Busy" @onclick="AskAsync">Remove</button>
+            <button type="button" class="mf-remove" disabled="@Busy" aria-label="@($"Remove {File.FileName} from the library")"
+                    @ref="_remove" @onclick="AskAsync">Remove</button>
         }
     }
 </li>
@@ -47,6 +47,11 @@
 
     private (MissingFile? File, bool Confirming, bool Busy) _rendered;
 
+    private ElementReference _remove;
+
+    // Set by this row's Cancel: once the question is gone, the focus goes back to the Remove that asked it.
+    private bool _returnFocus;
+
     /// <summary>
     /// Only the row's own data or state renders it again. The page renders on every click; with ~1,100 rows a question
     /// on one row must not render all of them. A reload brings new instances, so its rows do render.
@@ -54,9 +59,25 @@
     protected override bool ShouldRender() =>
         !ReferenceEquals(File, _rendered.File) || Confirming != _rendered.Confirming || Busy != _rendered.Busy;
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_returnFocus || Confirming)
+            return;
+
+        _returnFocus = false;
+        if (!File.OnUnreachableDrive)
+            await _remove.FocusAsync();
+    }
+
     /// <summary>When the check last looked, in local time; "never" when it has not.</summary>
-    private static string CheckedText(DateTimeOffset? at) =>
-        at is { } value ? value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : "never";
+    private static string CheckedText(DateTimeOffset? at) => at is { } value ? LibraryText.Moment(value) : "never";
 
     private Task AskAsync() => OnRemove.InvokeAsync(File);
+
+    // A removal that runs keeps the question (its Cancel is disabled then), and no focus is owed.
+    private Task CancelAsync()
+    {
+        _returnFocus = !Busy;
+        return OnCancel.InvokeAsync();
+    }
 }

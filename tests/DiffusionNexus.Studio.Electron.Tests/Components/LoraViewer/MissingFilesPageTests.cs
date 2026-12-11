@@ -637,6 +637,220 @@ public class MissingFilesPageTests : BunitContext
         _library.MissingListReads.Should().Be(1);
     }
 
+    // ---------- final review E4: keyboard focus through a removal ----------
+
+    private const string FocusIdentifier = "Blazor._internal.domWrapper.focus";
+
+    /// <summary>The element reference ID the last FocusAsync call went to.</summary>
+    private string? LastFocused() =>
+        JSInterop.Invocations[FocusIdentifier].LastOrDefault().Arguments is [ElementReference target, ..] ? target.Id : null;
+
+    /// <summary>
+    /// An element's reference ID, as bunit writes it into the markup. Only in the render that created the element: a
+    /// later render of its component keeps the element but writes an empty ID, so read it before.
+    /// </summary>
+    private static string? RefOf(AngleSharp.Dom.IElement element) => element.GetAttribute("blazor:elementReference");
+
+    [Fact]
+    public void AConfirmation_IsAGroupNamedByItsQuestion_AndFocusesItsCancel()
+    {
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Forest"));
+
+        Row(cut, 2).QuerySelector("button.mf-remove")!.GetAttribute("aria-label").Should().Be("Remove Forest.safetensors from the library");
+        Row(cut, 2).QuerySelector("button.mf-remove")!.Click();
+
+        var group = Row(cut, 2).QuerySelector(".mf-confirm")!;
+        group.GetAttribute("role").Should().Be("group");
+        var text = group.QuerySelector(".mf-confirm-text")!;
+        text.Id.Should().NotBeNullOrEmpty();
+        group.GetAttribute("aria-labelledby").Should().Be(text.Id);
+        LastFocused().Should().NotBeNull().And.Be(RefOf(group.QuerySelector("button.mf-confirm-cancel")!));
+
+        // "Remove all" too.
+        cut.Find("button.mf-remove-all").Click();
+        LastFocused().Should().Be(RefOf(cut.Find(".mf-listing > .mf-confirm button.mf-confirm-cancel")));
+    }
+
+    [Fact]
+    public void Cancel_ReturnsTheFocusToTheButtonThatAsked()
+    {
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Forest"));
+        var removeAll = RefOf(cut.Find("button.mf-remove-all"));
+        removeAll.Should().NotBeNullOrEmpty();
+
+        Row(cut, 2).QuerySelector("button.mf-remove")!.Click();
+        Row(cut, 2).QuerySelector("button.mf-confirm-cancel")!.Click();
+
+        // The row drew its Remove anew, so its ID is in this render's markup.
+        LastFocused().Should().NotBeNull().And.Be(RefOf(Row(cut, 2).QuerySelector("button.mf-remove")!));
+
+        cut.Find("button.mf-remove-all").Click();
+        cut.Find("button.mf-confirm-cancel").Click();
+        LastFocused().Should().Be(removeAll);
+    }
+
+    [Fact]
+    public void ARemoval_FocusesTheResultLine()
+    {
+        _library.RemoveAnswer = new RemoveResult(1, 0, 0);
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Forest"));
+
+        Row(cut, 1).QuerySelector("button.mf-remove")!.Click();
+        _library.MissingFiles = [Missing(2, "Forest")];
+        Row(cut, 1).QuerySelector("button.mf-confirm-remove")!.Click();
+
+        cut.WaitForAssertion(() => Text(cut, ".mf-result").Should().Be("Removed 1 entry."));
+        cut.Find(".mf-result").GetAttribute("tabindex").Should().Be("-1");
+        LastFocused().Should().NotBeNull().And.Be(RefOf(cut.Find(".mf-result")));
+    }
+
+    // ---------- final review E8: the destructive path against stale handlers ----------
+
+    [Fact]
+    public async Task AStaleConfirm_OfAQuestionThatWasReplaced_RemovesNothing()
+    {
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Forest"));
+        cut.Find("button.mf-remove-all").Click();
+        var staleRemove = cut.FindComponent<RemoveConfirmation>().Instance.OnRemove;
+        cut.Find("button.mf-confirm-cancel").Click();
+        Row(cut, 1).QuerySelector("button.mf-remove")!.Click();
+
+        // The first question's Remove, clicked before the browser saw it go.
+        await cut.InvokeAsync(() => staleRemove.InvokeAsync());
+
+        _library.RemoveCalls.Should().BeEmpty();
+        Row(cut, 1).QuerySelector(".mf-confirm").Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task AStaleRemove_WhileACheckRuns_AsksNothing()
+    {
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Forest"));
+        var row = cut.FindComponents<MissingFileRow>().Single(r => r.Instance.File.FileId == 1).Instance;
+        var (staleAsk, staleFile) = (row.OnRemove, row.File);
+        var gate = HoldCheck();
+        cut.Find("button.mf-recheck").Click();
+        cut.WaitForAssertion(() => _library.VerifyCalls.Should().Be(2));
+
+        await cut.InvokeAsync(() => staleAsk.InvokeAsync(staleFile));
+        await cut.InvokeAsync(gate.SetResult);
+
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("Desert", "Forest"));
+        cut.FindAll(".mf-confirm").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AStaleRemove_OfARowNowOnADriveThatIsNotConnected_AsksNothing()
+    {
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Forest"));
+        var row = cut.FindComponents<MissingFileRow>().Single(r => r.Instance.File.FileId == 1).Instance;
+        var (staleAsk, staleFile) = (row.OnRemove, row.File);
+
+        // The next check finds the drive gone.
+        _library.MissingFiles = [Missing(1, "Desert", unreachable: true), Missing(2, "Forest")];
+        cut.Find("button.mf-recheck").Click();
+        cut.WaitForAssertion(() => Row(cut, 1).QuerySelector(".mf-offline").Should().NotBeNull());
+
+        await cut.InvokeAsync(() => staleAsk.InvokeAsync(staleFile));
+
+        cut.FindAll(".mf-confirm").Should().BeEmpty();
+    }
+
+    // A question opened by a stale click during a check, whose row the check then finds on a drive that is gone: the
+    // list closes it, because only removable rows can be asked about.
+    [Fact]
+    public async Task AQuestion_WhoseRowIsNoLongerRemovable_Closes()
+    {
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Forest"));
+        var row = cut.FindComponents<MissingFileRow>().Single(r => r.Instance.File.FileId == 1).Instance;
+        var (staleAsk, staleFile) = (row.OnRemove, row.File);
+        var gate = HoldCheck();
+        cut.Find("button.mf-recheck").Click();
+        cut.WaitForAssertion(() => _library.VerifyCalls.Should().Be(2));
+        await cut.InvokeAsync(() => staleAsk.InvokeAsync(staleFile));
+
+        _library.MissingFiles = [Missing(1, "Desert", unreachable: true), Missing(2, "Forest")];
+        await cut.InvokeAsync(gate.SetResult);
+
+        cut.WaitForAssertion(() => Row(cut, 1).QuerySelector(".mf-offline").Should().NotBeNull());
+        cut.FindAll(".mf-confirm").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AListReadThatFails_AfterARemoval_KeepsTheResult_AndSaysWhyBesideIt()
+    {
+        _library.RemoveAnswer = new RemoveResult(1, 0, 0);
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Forest"));
+        Row(cut, 1).QuerySelector("button.mf-remove")!.Click();
+        _library.MissingListError = new InvalidOperationException("database is locked");
+
+        Row(cut, 1).QuerySelector("button.mf-confirm-remove")!.Click();
+
+        cut.WaitForAssertion(() => Text(cut, ".mf-result").Should().Be("Removed 1 entry."));
+        Text(cut, ".mf-list-error").Should().Be("The list could not be read again: database is locked");
+        cut.FindAll(".mf-head").Should().ContainSingle();
+        cut.FindAll(".mf-error:not(.mf-list-error)").Should().BeEmpty();
+
+        // The next action clears it.
+        _library.MissingListError = null;
+        Row(cut, 2).QuerySelector("button.mf-remove")!.Click();
+        cut.FindAll(".mf-list-error, .mf-result").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WhileTheListIsReadAfterAFinishedCheck_ThereIsNoCancel()
+    {
+        var list = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.MissingListGate = list;
+        _library.MissingFiles = [Missing(1, "Desert")];
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => _library.MissingListReads.Should().Be(1));
+        cut.FindAll(".mf-check").Should().ContainSingle();
+        cut.FindAll(".mf-check button.lv-cancel").Should().BeEmpty();
+
+        list.SetResult();
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("Desert"));
+    }
+
+    [Fact]
+    public async Task AStaleReport_AfterTheNewChecksReport_IsDropped()
+    {
+        var first = HoldCheck();
+        _library.MissingFiles = [Missing(1, "Desert")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => _library.VerifyCalls.Should().Be(1));
+        cut.Find(".mf-check button.lv-cancel").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".mf-stopped").Should().ContainSingle());
+        var firstProgress = _library.VerifyProgress!;
+
+        HoldCheck();
+        cut.Find("button.mf-recheck").Click();
+        cut.WaitForAssertion(() => _library.VerifyCalls.Should().Be(2));
+
+        _library.VerifyProgress!.Report((200, 900));
+        await Task.Run(() => firstProgress.Report((600, 900)));
+        await SettleAsync(null);
+
+        Text(cut, ".mf-check .lv-progress-count").Should().Be("Checking 200 of 900 files…");
+        first.Task.IsCanceled.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Confirming_AfterTheModeChangedWithoutItsEvent_SendsNothing()
+    {
+        var cut = RenderList(Missing(1, "Desert"), Missing(2, "Spicy", nsfw: true));
+        Row(cut, 2).QuerySelector("button.mf-remove")!.Click();
+
+        // The service holds the new mode; its event has not reached the page yet. The button is still on screen.
+        _mode.Mode = ContentMode.Sfw;
+        Row(cut, 2).QuerySelector("button.mf-confirm-remove")!.Click();
+
+        _library.RemoveCalls.Should().BeEmpty();
+        cut.Markup.Should().NotContain("Spicy");
+    }
+
     // With ~1,100 rows, a confirmation on one row must not render the others.
     [Fact]
     public void OpeningAConfirmation_RendersOnlyItsRow()

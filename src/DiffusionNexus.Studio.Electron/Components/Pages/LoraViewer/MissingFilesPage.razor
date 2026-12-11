@@ -43,7 +43,8 @@
         @* No list while the check runs: it would be the one the check is about to change. *@
         <div class="lv-progress mf-check" role="status">
             <span class="lv-progress-count">@CheckText</span>
-            @if (_checking)
+            @* Only while the disk check itself runs: once it finished, the list is being read and there is nothing to stop. *@
+            @if (_check is not null)
             {
                 <button type="button" class="lv-cancel" @onclick="CancelCheck">Cancel</button>
             }
@@ -60,7 +61,13 @@
 
         @if (_result is not null)
         {
-            <p class="mf-result" role="status">@_result</p>
+            @* Focused after a removal, so the keyboard is not left on a button that is gone. *@
+            <p class="mf-result" role="status" tabindex="-1" @ref="_resultLine">@_result</p>
+        }
+
+        @if (_listError is not null)
+        {
+            <p class="mf-error mf-list-error">@_listError</p>
         }
 
         @if (_stopped)
@@ -76,7 +83,7 @@
             <div class="mf-actions">
                 @if (_removable.Count > 0)
                 {
-                    <button type="button" class="mf-remove-all" disabled="@_removing" @onclick="AskAll">Remove all @LibraryText.Number(_removable.Count) from the library</button>
+                    <button type="button" class="mf-remove-all" disabled="@_removing" @ref="_removeAllButton" @onclick="AskAll">Remove all @LibraryText.Number(_removable.Count) from the library</button>
                 }
                 <button type="button" class="mf-recheck" disabled="@_removing" @onclick="CheckAsync">Check again</button>
             </div>
@@ -94,9 +101,11 @@
         else if (_visible.Count > 0)
         {
             <div class="mf-listing">
+                @* Each question's Remove names the question it belongs to: a click on one that is already gone (Blazor keeps
+                   its handler until the browser acknowledges the render) never removes what another question is for. *@
                 @if (_confirm is { RowId: null } all)
                 {
-                    <RemoveConfirmation Count="all.Ids.Count" Busy="_removing" OnRemove="ConfirmAsync" OnCancel="CancelConfirm" />
+                    <RemoveConfirmation Count="all.Ids.Count" Busy="_removing" OnRemove="() => ConfirmAsync(all)" OnCancel="CancelConfirm" />
                 }
 
                 <div class="mf-cols" aria-hidden="true">
@@ -105,8 +114,10 @@
                 <ul class="mf-list">
                     @foreach (var file in _visible)
                     {
-                        <MissingFileRow @key="file.FileId" File="file" Confirming="_confirm?.RowId == file.FileId" Busy="_removing"
-                                        OnRemove="AskRow" OnConfirm="ConfirmAsync" OnCancel="CancelConfirm" />
+                        var asking = _confirm is { } open && open.RowId == file.FileId ? open : null;
+                        <MissingFileRow @key="file.FileId" File="file" Confirming="asking is not null" Busy="_removing"
+                                        OnRemove="AskRow" OnConfirm="@(asking is null ? default : EventCallback.Factory.Create(this, () => ConfirmAsync(asking)))"
+                                        OnCancel="CancelConfirm" />
                     }
                 </ul>
             </div>
@@ -127,8 +138,8 @@
 
     // What SFW leaves of the list: worked out when the list or the mode changes, not per render.
     private IReadOnlyList<MissingFile> _visible = [];
-    private HashSet<int> _visibleIds = [];
     private IReadOnlyList<int> _removable = [];
+    private HashSet<int> _removableIds = [];
     private int _hiddenCount;
     private int _unreachable;
     private ContentMode? _visibleMode;
@@ -139,6 +150,21 @@
     private string? _error;
     private string? _result;
     private bool _stopped;
+
+    // A list read that failed after a removal: said beside the result, the page stays.
+    private string? _listError;
+
+    // Where the keyboard focus goes after the next render: the element that had it is gone by then.
+    private FocusTarget _focus;
+    private ElementReference _resultLine;
+    private ElementReference _removeAllButton;
+
+    private enum FocusTarget
+    {
+        None,
+        Result,
+        RemoveAll,
+    }
 
     // Everything below runs on the page's dispatcher, one piece at a time: plain fields are enough.
     private bool _checking;
@@ -175,6 +201,18 @@
         await CheckAsync();
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var focus = _focus;
+        _focus = FocusTarget.None;
+
+        // Only an element this render drew: the reference of one that is gone would fail in the browser.
+        if (focus == FocusTarget.Result && _result is not null && !_checking)
+            await _resultLine.FocusAsync();
+        else if (focus == FocusTarget.RemoveAll && _removable.Count > 0 && !_checking)
+            await _removeAllButton.FocusAsync();
+    }
+
     public void Dispose()
     {
         _disposed = true;
@@ -200,6 +238,7 @@
         _progress = null;
         _stopped = false;
         _result = null;
+        _listError = null;
         _confirm = null;
         _error = null;
         try
@@ -227,8 +266,12 @@
             if (_disposed)
                 return;
 
+            // The check is over: nothing left to cancel while the list is read, and a late report of it is dropped.
+            _check = null;
+
             // The progress stays until the list is read: no "No missing files" in between.
-            await LoadAsync();
+            if (await LoadAsync() is { } error)
+                _error = $"Studio's library could not be opened: {error}";
         }
         finally
         {
@@ -240,32 +283,33 @@
 
     private void CancelCheck() => _check?.Cancel();
 
-    /// <summary>Reads the list from the stored flags; no check of its own.</summary>
-    private async Task LoadAsync()
+    /// <summary>Reads the list from the stored flags; no check of its own. Returns why it could not, or null.</summary>
+    private async Task<string?> LoadAsync()
     {
         try
         {
             var files = await Library.GetMissingFilesAsync(_lifetime.Token);
             if (_disposed)
-                return;
+                return null;
 
             _files = files;
             RefreshVisible();
+            return null;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
             // The page went.
+            return null;
         }
         catch (Exception ex)
         {
-            if (!_disposed)
-                _error = $"Studio's library could not be opened: {ex.Message}";
+            return _disposed ? null : ex.Message;
         }
     }
 
     /// <summary>
-    /// What SFW leaves visible, which of it can be removed, and the counts. A question whose rows are no longer all
-    /// visible closes: nothing hidden by SFW can be removed. Run when the list or the mode changes.
+    /// What SFW leaves visible, which of it can be removed, and the counts. A question for a row that can no longer be
+    /// removed (hidden by SFW, or on a drive that is not connected now) closes. Run when the list or the mode changes.
     /// </summary>
     private void RefreshVisible()
     {
@@ -274,57 +318,89 @@
         _visible = visible.Items;
         _visibleMode = mode;
         _hiddenCount = visible.HiddenCount;
-        _visibleIds = [.. _visible.Select(f => f.FileId)];
         _removable = [.. _visible.Where(f => !f.OnUnreachableDrive).Select(f => f.FileId)];
+        _removableIds = [.. _removable];
         _unreachable = _visible.Count - _removable.Count;
 
-        if (_confirm is { } confirm && !confirm.Ids.All(_visibleIds.Contains))
+        if (_confirm is { } confirm && !confirm.Ids.All(_removableIds.Contains))
             _confirm = null;
     }
 
+    // A handler may run before the mode's event arrives: it judges by the new mode too.
+    private void RefreshVisibleIfModeChanged()
+    {
+        if (_files is not null && _visibleMode != ContentModes.Mode)
+            RefreshVisible();
+    }
+
+    /// <summary>
+    /// A row's Remove. The row is looked up by its ID in the current list, never trusted as it was rendered: a click on
+    /// a button that is already gone can name a row a later check found on a drive that is not connected.
+    /// </summary>
     private void AskRow(MissingFile file)
     {
-        if (_removing || file.OnUnreachableDrive || !_visibleIds.Contains(file.FileId))
+        if (_removing || _checking || _disposed)
+            return;
+
+        RefreshVisibleIfModeChanged();
+        if (!_removableIds.Contains(file.FileId))
+            return;
+
+        // Already asking for this row: that question stays, its row holds its Remove.
+        if (_confirm?.RowId == file.FileId)
             return;
 
         _confirm = new Confirmation(file.FileId, [file.FileId]);
         _result = null;
+        _listError = null;
     }
 
     // The rows visible and removable now: rows that become visible later are not part of it.
     private void AskAll()
     {
-        if (_removing || _removable.Count == 0)
+        if (_removing || _checking || _disposed)
+            return;
+
+        RefreshVisibleIfModeChanged();
+        if (_removable.Count == 0)
             return;
 
         _confirm = new Confirmation(null, [.. _removable]);
         _result = null;
+        _listError = null;
     }
 
+    // "Remove all"'s own Cancel gives the focus back to "Remove all"; a row's gives it back to its Remove (the row).
     private void CancelConfirm()
     {
-        if (!_removing)
-            _confirm = null;
+        if (_removing || _confirm is not { } confirm)
+            return;
+
+        _confirm = null;
+        if (confirm.RowId is null)
+            _focus = FocusTarget.RemoveAll;
     }
 
     /// <summary>
-    /// Removes exactly the entries the open question is for, then reads the list again (no new full check). The question
-    /// stays, its buttons disabled, until the removal is done, so a double click cannot start a second one.
+    /// Removes exactly the entries of <paramref name="clicked"/>, the question whose Remove was clicked, and only while it
+    /// is the one open: a click on a question that is already gone does nothing. Then reads the list again (no new full
+    /// check). The question stays, its buttons disabled, until the removal is done, so a double click cannot start a
+    /// second one.
     /// </summary>
-    private async Task ConfirmAsync()
+    private async Task ConfirmAsync(Confirmation clicked)
     {
-        if (_removing || _disposed)
+        if (_removing || _checking || _disposed)
             return;
 
         // A mode change still on its way closes a question whose rows it hides, before anything is sent.
-        if (_visibleMode != ContentModes.Mode)
-            RefreshVisible();
+        RefreshVisibleIfModeChanged();
 
-        if (_confirm is not { } confirm)
+        if (_confirm is not { } confirm || !ReferenceEquals(confirm, clicked))
             return;
 
         _removing = true;
         _result = null;
+        _listError = null;
         try
         {
             RemoveResult result;
@@ -339,6 +415,7 @@
                 {
                     _confirm = null;
                     _result = $"The entries could not be removed: {ex.Message}";
+                    _focus = FocusTarget.Result;
                 }
 
                 return;
@@ -349,7 +426,11 @@
 
             _confirm = null;
             _result = ResultText(result);
-            await LoadAsync();
+            _focus = FocusTarget.Result;
+
+            // The removal is done whatever the read says: its line stays, the read's error goes beside it.
+            if (await LoadAsync() is { } error)
+                _listError = $"The list could not be read again: {error}";
         }
         finally
         {

@@ -1,10 +1,11 @@
 @* The question before a removal from the missing-files list: inline, in the list, never a pop-up (design "Missing files:
-   a list and a cleanup"). *@
-<div class="mf-confirm">
-    <p class="mf-confirm-text">@Text(Count)</p>
+   a list and a cleanup"). A group named by its question; the keyboard focus goes to Cancel when it appears, because the
+   button that asked is gone then. *@
+<div class="mf-confirm" role="group" aria-labelledby="@_textId">
+    <p class="mf-confirm-text" id="@_textId">@Text(Count)</p>
     <div class="mf-confirm-actions">
         <button type="button" class="mf-confirm-remove" disabled="@Busy" @onclick="OnRemove">Remove</button>
-        <button type="button" class="mf-confirm-cancel" disabled="@Busy" @onclick="OnCancel">Cancel</button>
+        <button type="button" class="mf-confirm-cancel" disabled="@Busy" @ref="_cancel" @onclick="OnCancel">Cancel</button>
     </div>
 </div>
 
@@ -18,6 +19,18 @@
     [Parameter] public EventCallback OnRemove { get; set; }
 
     [Parameter] public EventCallback OnCancel { get; set; }
+
+    // One per question on screen; the page shows one at a time, but an ID must never repeat.
+    private readonly string _textId = "mf-confirm-" + Guid.NewGuid().ToString("N");
+
+    private ElementReference _cancel;
+
+    // Cancel, the safe answer, rather than Remove.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await _cancel.FocusAsync();
+    }
 
     /// <summary>The design's quote, with the count filled in.</summary>
     private static string Text(int count) => count == 1
