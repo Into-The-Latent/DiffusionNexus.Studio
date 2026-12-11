@@ -16,8 +16,25 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string SidebarCollapsedKey = "sidebarCollapsed";
     private const string ContentModeKey = "contentMode";
     private const string StartModeKey = "startMode";
+    private const string LegacyDatabasePathKey = "legacyDatabasePath";
+    private const string LoraFoldersKey = "loraFolders";
+    private const string GalleryFoldersKey = "galleryFolders";
+    private const string BaseModelFoldersKey = "baseModelFolders";
+    private const string DatasetStoragePathKey = "datasetStoragePath";
+    private const string DatasetCategoriesKey = "datasetCategories";
+    private const string CivitaiApiKeyProtectedKey = "civitaiApiKeyProtected";
+    private const string HuggingfaceApiKeyProtectedKey = "huggingfaceApiKeyProtected";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    // The imported lists: camelCase like the other keys. Strict when reading, so an entry without a
+    // path or with a text for "enabled" makes the whole list unusable (null) instead of a half-read one.
+    private static readonly JsonSerializerOptions ListOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+    };
 
     // One writer at a time: a save is a read-change-write, and the store is a singleton shared by
     // every service that keeps a field in this file.
@@ -59,7 +76,10 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadEnum(settingsObject, ContentModeKey, missing: ContentMode.Sfw, unusable: ContentMode.Sfw),
             // Missing (older files): as it was left. There but unusable (a newer build's value, a
             // damaged file): SFW, so an unreadable start setting never starts in NSFW by surprise.
-            ReadEnum(settingsObject, StartModeKey, missing: StartMode.AsLeft, unusable: StartMode.Sfw));
+            ReadEnum(settingsObject, StartModeKey, missing: StartMode.AsLeft, unusable: StartMode.Sfw),
+            // The legacy path and the imported keys never count as a reset either: unusable means null.
+            ReadText(settingsObject, LegacyDatabasePathKey),
+            ReadImported(settingsObject));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -78,16 +98,63 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     public Task SaveStartModeAsync(StartMode start, CancellationToken ct = default) =>
         SaveKeyAsync(StartModeKey, start.ToString(), replaceUnusableFile: false, ct);
 
+    public Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default) =>
+        path is null
+            ? UpdateAsync(document => document.Remove(LegacyDatabasePathKey), replaceUnusableFile: false, ct)
+            : SaveKeyAsync(LegacyDatabasePathKey, path, replaceUnusableFile: false, ct);
+
+    public async Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        // In the order of the design's table, which is also the order of the keys returned.
+        (string Key, JsonNode? Value)[] candidates =
+        [
+            (LoraFoldersKey, ToNode(settings.LoraFolders)),
+            (GalleryFoldersKey, ToNode(settings.GalleryFolders)),
+            (BaseModelFoldersKey, ToNode(settings.BaseModelFolders)),
+            (DatasetStoragePathKey, ToNode(settings.DatasetStoragePath)),
+            (DatasetCategoriesKey, ToNode(settings.DatasetCategories)),
+            (CivitaiApiKeyProtectedKey, ToNode(settings.CivitaiApiKeyProtected)),
+            (HuggingfaceApiKeyProtectedKey, ToNode(settings.HuggingfaceApiKeyProtected)),
+        ];
+
+        var written = new List<string>();
+        // One read-change-write for all keys: checking and adding each key under the same lock is what
+        // makes "only where absent" hold against a save that runs at the same time.
+        await UpdateAsync(document =>
+        {
+            foreach (var (key, value) in candidates)
+            {
+                // Present counts, whatever it holds: null or an empty list may be the user's choice.
+                if (value is null || document.ContainsKey(key)) continue;
+
+                document[key] = value;
+                written.Add(key);
+            }
+
+            return written.Count > 0;
+        }, replaceUnusableFile: false, ct).ConfigureAwait(false);
+        return written;
+    }
+
     // Writes one key and keeps every other key as it is in the file, whatever its value: a channel
-    // this build cannot read survives a sidebar save. The file is read once, inside the lock, and a
-    // file that cannot be read fails the save instead of being written over from defaults.
-    private async Task SaveKeyAsync(string key, JsonNode value, bool replaceUnusableFile, CancellationToken ct)
+    // this build cannot read survives a sidebar save.
+    private Task SaveKeyAsync(string key, JsonNode value, bool replaceUnusableFile, CancellationToken ct) =>
+        UpdateAsync(document =>
+        {
+            document[key] = value;
+            return true;
+        }, replaceUnusableFile, ct);
+
+    // The one read-change-write. The file is read once, inside the lock, and a file that cannot be read
+    // fails the save instead of being written over from defaults. The change says whether it changed
+    // anything; when not, the file is left alone (no file is created for nothing).
+    private async Task UpdateAsync(Func<JsonObject, bool> change, bool replaceUnusableFile, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-
             var document = await ReadExistingObjectAsync(ct).ConfigureAwait(false);
             if (document is null)
             {
@@ -99,8 +166,9 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
                 document = new JsonObject();
             }
 
-            document[key] = value;
+            if (!change(document)) return;
 
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
             var temp = path + ".tmp";
             await File.WriteAllTextAsync(temp, document.ToJsonString(Indented), ct).ConfigureAwait(false);
             File.Move(temp, path, overwrite: true);
@@ -134,6 +202,41 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     private static bool ReadSidebarCollapsed(JsonObject document) =>
         document[SidebarCollapsedKey] is JsonValue value && value.TryGetValue<bool>(out var collapsed) && collapsed;
+
+    private static string? ReadText(JsonObject document, string key) =>
+        document[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static ImportedSettings ReadImported(JsonObject document) => new(
+        ReadList<FolderSetting>(document, LoraFoldersKey),
+        ReadList<FolderSetting>(document, GalleryFoldersKey),
+        ReadList<BaseModelFolderSetting>(document, BaseModelFoldersKey),
+        ReadText(document, DatasetStoragePathKey),
+        ReadList<DatasetCategorySetting>(document, DatasetCategoriesKey),
+        ReadText(document, CivitaiApiKeyProtectedKey),
+        ReadText(document, HuggingfaceApiKeyProtectedKey));
+
+    // Like ReadEnum, per key: anything but a list of whole entries is null, never a reset, and the
+    // other keys are read as usual.
+    private static IReadOnlyList<T>? ReadList<T>(JsonObject document, string key) where T : class
+    {
+        if (document[key] is not JsonArray array) return null;
+
+        try
+        {
+            var items = array.Deserialize<List<T>>(ListOptions);
+            // The nullable annotations reach the entries' fields, not the entries: [null] is checked here.
+            return items is null || items.Any(item => item is null) ? null : items;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static JsonNode? ToNode<T>(IReadOnlyList<T>? list) =>
+        list is null ? null : JsonSerializer.SerializeToNode(list, ListOptions);
+
+    private static JsonNode? ToNode(string? text) => text is null ? null : JsonValue.Create(text);
 
     private static StudioSettings Defaults => new(UpdateChannel.Stable);
 

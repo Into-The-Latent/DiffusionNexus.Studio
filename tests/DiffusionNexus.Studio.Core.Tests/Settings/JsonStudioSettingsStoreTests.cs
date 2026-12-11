@@ -398,4 +398,229 @@ public class JsonStudioSettingsStoreTests : IDisposable
         saved["contentMode"]!.GetValue<string>().Should().Be("Nope");
         saved["startMode"]!.GetValue<string>().Should().Be("AsLeft");
     }
+
+    // Slice 6: the settings the import brings over from the old app, and the old database's path.
+    private static ImportedSettings AllImported() => new(
+        LoraFolders: [new FolderSetting(@"X:\Fixture\Loras", Enabled: true)],
+        GalleryFolders: [new FolderSetting(@"X:\Fixture\Gallery", Enabled: false), new FolderSetting(@"X:\Fixture\Renders", Enabled: true)],
+        BaseModelFolders: [new BaseModelFolderSetting(@"X:\Fixture\Checkpoints", Enabled: true, IsDefault: true)],
+        DatasetStoragePath: @"X:\Fixture\Datasets",
+        DatasetCategories:
+        [
+            new DatasetCategorySetting("Character", "People and creatures", IsDefault: true),
+            new DatasetCategorySetting("Style", null, IsDefault: false),
+        ],
+        CivitaiApiKeyProtected: "fixture-protected-civitai",
+        HuggingfaceApiKeyProtected: "fixture-protected-huggingface");
+
+    private static readonly ImportedSettings NothingImported = new(null, null, null, null, null, null, null);
+
+    [Fact]
+    public async Task SaveImportedIfAbsent_WritesOnlyAbsentKeys()
+    {
+        const string mine = """[{"path":"X:\\Fixture\\Mine","enabled":false}]""";
+        WriteFile("{\"channel\":\"Preview\",\"futureKey\":42,\"loraFolders\":" + mine + "}");
+
+        var written = await Store().SaveImportedIfAbsentAsync(AllImported());
+
+        written.Should().Equal(
+            "galleryFolders", "baseModelFolders", "datasetStoragePath", "datasetCategories",
+            "civitaiApiKeyProtected", "huggingfaceApiKeyProtected");
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["loraFolders"]!.ToJsonString().Should().Be(mine);
+        saved["channel"]!.GetValue<string>().Should().Be("Preview");
+        saved["futureKey"]!.GetValue<int>().Should().Be(42);
+        // The shapes of the design's table, camelCase like the other keys.
+        saved["galleryFolders"]!.ToJsonString().Should().Be(
+            """[{"path":"X:\\Fixture\\Gallery","enabled":false},{"path":"X:\\Fixture\\Renders","enabled":true}]""");
+        saved["baseModelFolders"]!.ToJsonString().Should().Be(
+            """[{"path":"X:\\Fixture\\Checkpoints","enabled":true,"isDefault":true}]""");
+        saved["datasetCategories"]!.ToJsonString().Should().Be(
+            """[{"name":"Character","description":"People and creatures","isDefault":true},{"name":"Style","description":null,"isDefault":false}]""");
+        saved["datasetStoragePath"]!.GetValue<string>().Should().Be(@"X:\Fixture\Datasets");
+        saved["civitaiApiKeyProtected"]!.GetValue<string>().Should().Be("fixture-protected-civitai");
+        saved["huggingfaceApiKeyProtected"]!.GetValue<string>().Should().Be("fixture-protected-huggingface");
+
+        var load = await Store().LoadAsync();
+        load.WasReset.Should().BeFalse();
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        var imported = load.Settings.Imported;
+        var expected = AllImported();
+        imported.LoraFolders.Should().Equal(new FolderSetting(@"X:\Fixture\Mine", Enabled: false));
+        imported.GalleryFolders.Should().Equal(expected.GalleryFolders);
+        imported.BaseModelFolders.Should().Equal(expected.BaseModelFolders);
+        imported.DatasetStoragePath.Should().Be(expected.DatasetStoragePath);
+        imported.DatasetCategories.Should().Equal(expected.DatasetCategories);
+        imported.CivitaiApiKeyProtected.Should().Be(expected.CivitaiApiKeyProtected);
+        imported.HuggingfaceApiKeyProtected.Should().Be(expected.HuggingfaceApiKeyProtected);
+    }
+
+    [Fact]
+    public async Task SaveImportedIfAbsent_NullFieldsWriteNothing()
+    {
+        const string content = "{\"channel\":\"Preview\"}";
+        WriteFile(content);
+
+        var written = await Store().SaveImportedIfAbsentAsync(NothingImported);
+
+        written.Should().BeEmpty();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
+    [Fact]
+    public async Task SaveImportedIfAbsent_with_nothing_to_write_creates_no_file()
+    {
+        var written = await Store().SaveImportedIfAbsentAsync(NothingImported);
+
+        written.Should().BeEmpty();
+        Directory.Exists(_dir).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveImportedIfAbsent_on_a_fresh_install_writes_every_key()
+    {
+        var written = await Store().SaveImportedIfAbsentAsync(AllImported());
+
+        written.Should().Equal(
+            "loraFolders", "galleryFolders", "baseModelFolders", "datasetStoragePath", "datasetCategories",
+            "civitaiApiKeyProtected", "huggingfaceApiKeyProtected");
+        var load = await Store().LoadAsync();
+        load.WasReset.Should().BeFalse();
+        load.Settings.Imported.LoraFolders.Should().Equal(AllImported().LoraFolders);
+        Directory.GetFiles(_dir).Should().Equal(SettingsPath);
+    }
+
+    // Present counts as set, whatever the value: the user may have cleared a list on purpose, and a
+    // value this build cannot read may belong to a later one.
+    [Fact]
+    public async Task SaveImportedIfAbsent_leaves_keys_that_are_present_but_null_empty_or_odd()
+    {
+        WriteFile("""{"loraFolders":null,"galleryFolders":[],"baseModelFolders":7,"datasetStoragePath":null,"civitaiApiKeyProtected":""}""");
+
+        var written = await Store().SaveImportedIfAbsentAsync(AllImported());
+
+        written.Should().Equal("datasetCategories", "huggingfaceApiKeyProtected");
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved["loraFolders"].Should().BeNull();
+        saved.ContainsKey("loraFolders").Should().BeTrue();
+        saved["galleryFolders"]!.ToJsonString().Should().Be("[]");
+        saved["baseModelFolders"]!.GetValue<int>().Should().Be(7);
+        saved["datasetStoragePath"].Should().BeNull();
+        saved.ContainsKey("datasetStoragePath").Should().BeTrue();
+        saved["civitaiApiKeyProtected"]!.GetValue<string>().Should().BeEmpty();
+
+        var imported = (await Store().LoadAsync()).Settings.Imported;
+        imported.LoraFolders.Should().BeNull();
+        imported.GalleryFolders.Should().BeEmpty();
+        imported.BaseModelFolders.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("7")]
+    [InlineData("\"X:\\\\Fixture\\\\Loras\"")]
+    [InlineData("{}")]
+    [InlineData("[7]")]
+    [InlineData("[null]")]
+    [InlineData("[{\"path\":null,\"enabled\":true}]")]
+    [InlineData("[{\"enabled\":true}]")]
+    [InlineData("[{\"path\":\"X:\\\\Fixture\\\\Loras\"}]")]
+    [InlineData("[{\"path\":\"X:\\\\Fixture\\\\Loras\",\"enabled\":\"yes\"}]")]
+    public async Task Load_ReadsImportedKeys_AndToleratesBadShapes(string loraFolders)
+    {
+        WriteFile("{\"channel\":\"Preview\",\"loraFolders\":" + loraFolders
+            + ",\"galleryFolders\":[{\"path\":\"X:\\\\Fixture\\\\Gallery\",\"enabled\":true}]"
+            + ",\"datasetStoragePath\":5,\"legacyDatabasePath\":[\"X:\\\\Fixture\\\\old.db\"]"
+            + ",\"civitaiApiKeyProtected\":\"fixture-protected-civitai\"}");
+
+        var load = await Store().LoadAsync();
+
+        load.WasReset.Should().BeFalse();
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.Settings.LegacyDatabasePath.Should().BeNull();
+        load.Settings.Imported.Should().BeEquivalentTo(NothingImported with
+        {
+            GalleryFolders = [new FolderSetting(@"X:\Fixture\Gallery", Enabled: true)],
+            CivitaiApiKeyProtected = "fixture-protected-civitai",
+        }, options => options.ComparingByMembers<ImportedSettings>().WithStrictOrdering());
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"channel\":\"Preview\"}")]
+    public async Task Load_without_imported_keys_gives_an_imported_record_of_nulls(string content)
+    {
+        WriteFile(content);
+
+        var settings = (await Store().LoadAsync()).Settings;
+
+        settings.Imported.Should().Be(NothingImported);
+        settings.LegacyDatabasePath.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Legacy_database_path_round_trips_and_keeps_the_other_keys()
+    {
+        WriteFile("""{"channel":"Preview","futureKey":42,"loraFolders":[{"path":"X:\\Fixture\\Loras","enabled":true}]}""");
+
+        await Store().SaveLegacyDatabasePathAsync(@"X:\Fixture\old.db");
+
+        var load = await Store().LoadAsync();
+        load.Settings.LegacyDatabasePath.Should().Be(@"X:\Fixture\old.db");
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(@"X:\Fixture\Loras", Enabled: true));
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["futureKey"]!.GetValue<int>().Should().Be(42);
+        saved["legacyDatabasePath"]!.GetValue<string>().Should().Be(@"X:\Fixture\old.db");
+    }
+
+    [Fact]
+    public async Task SaveLegacyDatabasePath_NullRemovesKey()
+    {
+        WriteFile("""{"channel":"Preview","futureKey":42,"legacyDatabasePath":"X:\\Fixture\\old.db"}""");
+
+        await Store().SaveLegacyDatabasePathAsync(null);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved.ContainsKey("legacyDatabasePath").Should().BeFalse();
+        saved["channel"]!.GetValue<string>().Should().Be("Preview");
+        saved["futureKey"]!.GetValue<int>().Should().Be(42);
+        (await Store().LoadAsync()).Settings.LegacyDatabasePath.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    [InlineData("{\"channel\":\"Preview\",\"channel\":\"Preview\"}")]
+    public async Task SaveImportedIfAbsent_UnusableFile_Throws(string content)
+    {
+        WriteFile(content);
+
+        var import = () => Store().SaveImportedIfAbsentAsync(AllImported());
+        var legacy = () => Store().SaveLegacyDatabasePathAsync(@"X:\Fixture\old.db");
+        var clearLegacy = () => Store().SaveLegacyDatabasePathAsync(null);
+
+        await import.Should().ThrowAsync<InvalidDataException>();
+        await legacy.Should().ThrowAsync<InvalidDataException>();
+        await clearLegacy.Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+        (await Store().LoadAsync()).WasReset.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Concurrent_import_and_channel_saves_keep_both()
+    {
+        var store = Store();
+
+        await Task.WhenAll(
+            Task.Run(() => store.SaveImportedIfAbsentAsync(AllImported())),
+            Task.Run(() => store.SaveChannelAsync(UpdateChannel.Preview)),
+            Task.Run(() => store.SaveLegacyDatabasePathAsync(@"X:\Fixture\old.db")));
+
+        var settings = (await store.LoadAsync()).Settings;
+        settings.Channel.Should().Be(UpdateChannel.Preview);
+        settings.LegacyDatabasePath.Should().Be(@"X:\Fixture\old.db");
+        settings.Imported.LoraFolders.Should().Equal(AllImported().LoraFolders);
+        settings.Imported.HuggingfaceApiKeyProtected.Should().Be("fixture-protected-huggingface");
+    }
 }

@@ -7,11 +7,52 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="SidebarCollapsed">Whether the sidebar shows only its icons (slice 2). Absent in slice 1 files: open.</param>
 /// <param name="ContentMode">The SFW / NSFW mode it was left in (slice 3). Missing or unusable: SFW.</param>
 /// <param name="StartMode">The mode Studio starts in (slice 3). Missing: as it was left. There but unusable: SFW.</param>
+/// <param name="LegacyDatabasePath">The old app's database, when the user picked one (slice 6). Missing or unusable: null, so the default path applies.</param>
+/// <param name="Imported">The settings brought over from the old app (slice 6). Null here means none: the property is never null.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
     ContentMode ContentMode = ContentMode.Sfw,
-    StartMode StartMode = StartMode.AsLeft);
+    StartMode StartMode = StartMode.AsLeft,
+    string? LegacyDatabasePath = null,
+    ImportedSettings? Imported = null)
+{
+    /// <summary>Never null, so readers need no check: a file without these keys gives a record of nulls.</summary>
+    public ImportedSettings Imported { get; init; } = Imported ?? ImportedSettings.None;
+}
+
+/// <summary>
+/// The settings the import brings over from the old app, one field per key. Null means the key is
+/// absent or holds a value this build cannot read.
+/// </summary>
+/// <param name="LoraFolders"><c>loraFolders</c>: the LoRA source folders, in the old app's order.</param>
+/// <param name="GalleryFolders"><c>galleryFolders</c>: the image gallery folders, in the old app's order.</param>
+/// <param name="BaseModelFolders"><c>baseModelFolders</c>: the base model folders, in the old app's order.</param>
+/// <param name="DatasetStoragePath"><c>datasetStoragePath</c>: where datasets are kept.</param>
+/// <param name="DatasetCategories"><c>datasetCategories</c>: the dataset categories, in the old app's order.</param>
+/// <param name="CivitaiApiKeyProtected"><c>civitaiApiKeyProtected</c>: the Civitai key as the old app's DPAPI text, unchanged.</param>
+/// <param name="HuggingfaceApiKeyProtected"><c>huggingfaceApiKeyProtected</c>: the HuggingFace key as the old app's DPAPI text, unchanged.</param>
+public sealed record ImportedSettings(
+    IReadOnlyList<FolderSetting>? LoraFolders,
+    IReadOnlyList<FolderSetting>? GalleryFolders,
+    IReadOnlyList<BaseModelFolderSetting>? BaseModelFolders,
+    string? DatasetStoragePath,
+    IReadOnlyList<DatasetCategorySetting>? DatasetCategories,
+    string? CivitaiApiKeyProtected,
+    string? HuggingfaceApiKeyProtected)
+{
+    /// <summary>No key set.</summary>
+    public static ImportedSettings None { get; } = new(null, null, null, null, null, null, null);
+}
+
+/// <summary>A source folder: <c>{ path, enabled }</c>.</summary>
+public sealed record FolderSetting(string Path, bool Enabled);
+
+/// <summary>A base model folder: <c>{ path, enabled, isDefault }</c>.</summary>
+public sealed record BaseModelFolderSetting(string Path, bool Enabled, bool IsDefault);
+
+/// <summary>A dataset category: <c>{ name, description, isDefault }</c>.</summary>
+public sealed record DatasetCategorySetting(string Name, string? Description, bool IsDefault);
 
 /// <summary>A load result. <paramref name="WasReset"/>: the file, or the channel in it, could not be used, so Stable applies.</summary>
 public sealed record SettingsLoad(StudioSettings Settings, bool WasReset);
@@ -21,7 +62,8 @@ public interface IStudioSettingsStore
     /// <summary>Never throws for a missing, unreadable or invalid file: those load as defaults.</summary>
     Task<SettingsLoad> LoadAsync(CancellationToken ct = default);
 
-    // One save per field, each writing only its own key under one lock: the update channel and the
+    // One save per field, each writing only its own key under one lock (the import's save is the one
+    // exception: it adds all of its keys at once, so "only where absent" holds): the update channel and the
     // sidebar state are saved by different services and must never overwrite each other, also not
     // when a field holds a value this build cannot read. Both throw when the file cannot be read or
     // written; the caller decides what that means. A file that is there but unusable is replaced only
@@ -34,6 +76,17 @@ public interface IStudioSettingsStore
     Task SaveContentModeAsync(ContentMode mode, CancellationToken ct = default);
 
     Task SaveStartModeAsync(StartMode start, CancellationToken ct = default);
+
+    /// <summary>Sets the old app's database path; null removes the key, so the default path applies again.</summary>
+    Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default);
+
+    /// <summary>
+    /// The import's one save: writes each non-null field whose key is absent from the file, all in one
+    /// read-change-write under the lock, and returns the keys it wrote. A key that is there, even null,
+    /// empty or unreadable, is the user's and stays as it is. Like the other saves except the channel,
+    /// it throws InvalidDataException for a file that is there but unusable.
+    /// </summary>
+    Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default);
 }
 
 public static class StudioPaths
