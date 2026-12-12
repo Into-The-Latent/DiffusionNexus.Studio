@@ -58,20 +58,6 @@
             <ImportProgressLine Progress="view.Progress" OnCancel="Import.Cancel" />
         }
 
-        @if (view.BaseModels.Count > 0)
-        {
-            <div class="lv-filters" role="group" aria-label="Base model">
-                <button type="button" class="lv-chip @(_baseModels.Count == 0 ? "on" : null)"
-                        aria-pressed="@(_baseModels.Count == 0 ? "true" : "false")" @onclick="_baseModels.Clear">All</button>
-                @foreach (var baseModel in view.BaseModels)
-                {
-                    var on = _baseModels.Contains(baseModel);
-                    <button type="button" class="lv-chip @(on ? "on" : null)" aria-pressed="@(on ? "true" : "false")"
-                            @onclick="() => ToggleBaseModel(baseModel)">@baseModel</button>
-                }
-            </div>
-        }
-
         <SelectionBar Selection="_selection" />
 
         @* The grid's column, and the read-only detail panel beside it: a double-click opens it, another switches it. *@
@@ -123,7 +109,7 @@
     private ContentMode? _visibleMode;
 
     // The card the detail panel shows; null while it is closed. Only SFW or a reload that loses the card close it by
-    // themselves: the search and the chips only narrow the grid.
+    // themselves: the search and the base-model filter only narrow the grid.
     private LoraCard? _openCard;
 
     // The cards' grid, and whether the next render gives it the focus: ✕ or Esc closed the panel that had it.
@@ -160,6 +146,10 @@
         @if (_view.ShowsGrid)
         {
             <LoraSearchBox Query="@_query" OnQueryChanged="OnQueryChanged" />
+            @if (_view.BaseModels.Count > 0)
+            {
+                <BaseModelFilter Options="_view.BaseModels" Selected="_baseModels" OnToggle="ToggleBaseModel" OnClear="ClearBaseModels" />
+            }
             <select class="lv-sort" aria-label="Sort" @bind="_sort">
                 <option value="@LoraSort.NameAsc">Name A–Z</option>
                 <option value="@LoraSort.RecentlyAdded">Recently added</option>
@@ -262,7 +252,7 @@
         if (_visibleMode != ContentModes.Mode)
             RefreshVisible();
 
-        // No cards at all, counted before SFW, search and chips: the import surface instead of the grid.
+        // No cards at all, counted before SFW, search and the base-model filter: the import surface instead of the grid.
         if (_cards.Count == 0)
         {
             if (running)
@@ -304,8 +294,8 @@
         new(state, message, progress, false, false, [], 0, missing, []);
 
     /// <summary>
-    /// What SFW leaves visible, and the chips for it, so a hidden card cannot even name its base model. A chip that is
-    /// gone leaves the filter, and a detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing
+    /// What SFW leaves visible, and the base-model filter's options for it, so a hidden card cannot even name its base
+    /// model. A base model that is gone leaves the filter, and a detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing
     /// of an NSFW card stays on screen in SFW mode. The missing note's number follows the mode too. Run when the cards
     /// or the mode change.
     /// </summary>
@@ -513,7 +503,7 @@
     }
 
     /// <summary>
-    /// A base-model chip. Internal for the tests: a click on a chip SFW just removed can still arrive (see
+    /// A row of the base-model filter. Internal for the tests: a click on a row SFW just removed can still arrive (see
     /// <see cref="OpenDetail"/>), and a name that is not among the visible base models would be a filter nobody sees.
     /// </summary>
     internal void ToggleBaseModel(string baseModel)
@@ -525,6 +515,9 @@
         if (!_baseModels.Remove(baseModel))
             _baseModels.Add(baseModel);
     }
+
+    // The filter's "Clear": every base model again.
+    private void ClearBaseModels() => _baseModels.Clear();
 
     // A handler that runs before the mode's event arrives judges by the new mode too.
     private void RefreshVisibleIfModeChanged()

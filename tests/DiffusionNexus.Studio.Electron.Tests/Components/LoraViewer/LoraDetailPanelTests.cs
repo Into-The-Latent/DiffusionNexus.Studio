@@ -426,7 +426,7 @@ public class LoraDetailPanelTests : BunitContext
     }
 
     [Fact]
-    public void Panel_StaysOpen_WhenOnlyTheSearchOrAChipHidesItsCard()
+    public void Panel_StaysOpen_WhenOnlyTheSearchOrTheBaseModelFilterHidesItsCard()
     {
         _library.Cards = [Card(1, "Neon", baseModels: ["SDXL 1.0"]), Card(2, "Forest", baseModels: ["Flux.1 D"])];
         var cut = OpenNeon();
@@ -437,7 +437,7 @@ public class LoraDetailPanelTests : BunitContext
 
         cut.Find("input.lv-search").Input("");
         cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
-        cut.FindAll(".lv-filters button").Single(b => b.TextContent.Trim() == "Flux.1 D").Click();
+        ClickFilterRow(cut, "Flux.1 D");
         CardNames(cut).Should().Equal("Forest");
         cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley");
         _library.DetailReads.Should().ContainSingle();

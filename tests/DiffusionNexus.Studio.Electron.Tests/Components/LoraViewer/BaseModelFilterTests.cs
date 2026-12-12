@@ -1,0 +1,227 @@
+using Bunit;
+using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components.Web;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
+
+/// <summary>
+/// The LoRA Viewer's base-model filter on its own: one button with a count, a panel with a search box and a tick list.
+/// The page owns the selection; these tests hand it in and record what the filter reports.
+/// </summary>
+public class BaseModelFilterTests : BunitContext
+{
+    private static readonly string[] Options = ["Flux.1 D", "Illustrious", "Pony", "SDXL 1.0", "Unknown"];
+
+    private readonly List<string> _toggled = [];
+    private int _cleared;
+
+    public BaseModelFilterTests()
+    {
+        // The search box takes the focus when the panel opens.
+        JSInterop.Mode = JSRuntimeMode.Loose;
+    }
+
+    private IRenderedComponent<BaseModelFilter> RenderFilter(params string[] selected) =>
+        Render<BaseModelFilter>(p => p
+            .Add(c => c.Options, (IReadOnlyList<string>)Options)
+            .Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>(selected, StringComparer.Ordinal))
+            .Add(c => c.OnToggle, name => _toggled.Add(name))
+            .Add(c => c.OnClear, () => _cleared++));
+
+    private static AngleSharp.Dom.IElement Button(IRenderedComponent<BaseModelFilter> cut) => cut.Find("button.bmf-btn");
+
+    private static IReadOnlyList<string> Rows(IRenderedComponent<BaseModelFilter> cut) =>
+        [.. cut.FindAll(".bmf-item span").Select(s => s.TextContent.Trim())];
+
+    private static AngleSharp.Dom.IElement Row(IRenderedComponent<BaseModelFilter> cut, string name) =>
+        cut.FindAll(".bmf-item").Single(r => r.QuerySelector("span")!.TextContent.Trim() == name);
+
+    private static IReadOnlyList<string> Ticked(IRenderedComponent<BaseModelFilter> cut) =>
+        [.. cut.FindAll(".bmf-item").Where(r => r.QuerySelector("input")!.HasAttribute("checked")).Select(r => r.QuerySelector("span")!.TextContent.Trim())];
+
+    private static string? Search(IRenderedComponent<BaseModelFilter> cut) => cut.Find("input.bmf-search").GetAttribute("value");
+
+    [Fact]
+    public void ClosedAtFirst_TheButtonSaysBaseModel_WithoutACount()
+    {
+        var cut = RenderFilter();
+
+        cut.FindAll(".bmf-panel").Should().BeEmpty();
+        cut.FindAll(".bmf-backdrop").Should().BeEmpty();
+        Button(cut).TextContent.Should().Contain("Base Model");
+        Button(cut).GetAttribute("aria-expanded").Should().Be("false");
+        Button(cut).GetAttribute("aria-haspopup").Should().Be("dialog");
+        Button(cut).GetAttribute("title").Should().Be("Filter by base model");
+        Button(cut).ClassList.Should().NotContain("on");
+        cut.FindAll(".bmf-count").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TwoSelected_TheButtonShowsTwo_AndIsOn()
+    {
+        var cut = RenderFilter("Pony", "SDXL 1.0");
+
+        cut.Find(".bmf-count").TextContent.Should().Be("2");
+        Button(cut).ClassList.Should().Contain("on");
+    }
+
+    [Fact]
+    public void ASelectedNameThatIsNotAnOption_DoesNotCount()
+    {
+        var cut = RenderFilter("Pony", "Hunyuan Video");
+
+        cut.Find(".bmf-count").TextContent.Should().Be("1");
+
+        Button(cut).Click();
+        cut.Find(".bmf-head").TextContent.Should().Contain("1 selected");
+    }
+
+    [Fact]
+    public void Opening_ListsTheOptionsInOrder_WithTheSelectedOnesTicked()
+    {
+        var cut = RenderFilter("Pony", "Unknown");
+
+        Button(cut).Click();
+
+        Button(cut).GetAttribute("aria-expanded").Should().Be("true");
+        var panel = cut.Find(".bmf-panel");
+        panel.GetAttribute("role").Should().Be("dialog");
+        panel.GetAttribute("aria-label").Should().Be("Filter by base model");
+        Rows(cut).Should().Equal(Options);
+        Ticked(cut).Should().Equal("Pony", "Unknown");
+        Row(cut, "Pony").ClassList.Should().Contain("on");
+        Row(cut, "Flux.1 D").ClassList.Should().NotContain("on");
+        Search(cut).Should().BeNullOrEmpty();
+        cut.Find("input.bmf-search").GetAttribute("placeholder").Should().Be("Search base models");
+    }
+
+    [Fact]
+    public void Opening_PutsTheFocusInTheSearchBox()
+    {
+        var cut = RenderFilter();
+
+        Button(cut).Click();
+
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Search_NarrowsTheList_CaseAndSurroundingSpacesIgnored()
+    {
+        var cut = RenderFilter();
+        Button(cut).Click();
+
+        cut.Find("input.bmf-search").Input("  sDxL ");
+        Rows(cut).Should().Equal("SDXL 1.0");
+
+        cut.Find("input.bmf-search").Input("o");
+        Rows(cut).Should().Equal("Illustrious", "Pony", "Unknown");
+
+        cut.Find("input.bmf-search").Input("Chroma");
+        Rows(cut).Should().BeEmpty();
+        cut.Find(".bmf-none").TextContent.Should().Be("No base model matches");
+
+        cut.Find("input.bmf-search").Input("");
+        Rows(cut).Should().Equal(Options);
+        cut.FindAll(".bmf-none").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ARowClick_RaisesOnToggle_AndThePanelStaysOpenWithItsSearch()
+    {
+        var cut = RenderFilter();
+        Button(cut).Click();
+        cut.Find("input.bmf-search").Input("pon");
+
+        Row(cut, "Pony").QuerySelector("input")!.Change(true);
+
+        _toggled.Should().Equal("Pony");
+        cut.FindAll(".bmf-panel").Should().ContainSingle();
+        Search(cut).Should().Be("pon");
+        Rows(cut).Should().Equal("Pony");
+    }
+
+    [Fact]
+    public void ClearAndTheSelectedLine_OnlyWithASelection()
+    {
+        var cut = RenderFilter();
+        Button(cut).Click();
+
+        cut.FindAll(".bmf-clear").Should().BeEmpty();
+        cut.Find(".bmf-head").TextContent.Trim().Should().BeEmpty();
+
+        cut.Render(p => p.Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>(["Pony", "SDXL 1.0"])));
+
+        cut.Find(".bmf-head").TextContent.Should().Contain("2 selected");
+        cut.Find(".bmf-clear").TextContent.Should().Be("Clear");
+    }
+
+    [Fact]
+    public void Clear_RaisesOnClear_AndThePanelStaysOpenWithItsSearch()
+    {
+        var cut = RenderFilter("Pony");
+        Button(cut).Click();
+        cut.Find("input.bmf-search").Input("p");
+
+        cut.Find(".bmf-clear").Click();
+
+        _cleared.Should().Be(1);
+        _toggled.Should().BeEmpty();
+        cut.FindAll(".bmf-panel").Should().ContainSingle();
+        Search(cut).Should().Be("p");
+    }
+
+    [Fact]
+    public void TheButton_ClosesAnOpenPanel()
+    {
+        var cut = RenderFilter();
+        Button(cut).Click();
+
+        Button(cut).Click();
+
+        cut.FindAll(".bmf-panel").Should().BeEmpty();
+        Button(cut).GetAttribute("aria-expanded").Should().Be("false");
+    }
+
+    [Fact]
+    public void TheBackdrop_Closes_AndTheNextOpeningShowsTheFullList()
+    {
+        var cut = RenderFilter();
+        Button(cut).Click();
+        cut.Find("input.bmf-search").Input("flux");
+        Rows(cut).Should().Equal("Flux.1 D");
+
+        cut.Find(".bmf-backdrop").Click();
+
+        cut.FindAll(".bmf-panel").Should().BeEmpty();
+        cut.FindAll(".bmf-backdrop").Should().BeEmpty();
+
+        Button(cut).Click();
+        Search(cut).Should().BeNullOrEmpty();
+        Rows(cut).Should().Equal(Options);
+    }
+
+    [Fact]
+    public void Escape_Closes_AndTheNextOpeningShowsTheFullList()
+    {
+        var cut = RenderFilter();
+        Button(cut).Click();
+        cut.Find("input.bmf-search").Input("flux");
+
+        // Another key does nothing.
+        cut.Find(".bmf-panel").KeyDown(new KeyboardEventArgs { Key = "a" });
+        cut.FindAll(".bmf-panel").Should().ContainSingle();
+
+        cut.Find(".bmf-panel").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        cut.FindAll(".bmf-panel").Should().BeEmpty();
+        Button(cut).GetAttribute("aria-expanded").Should().Be("false");
+
+        Button(cut).Click();
+        Search(cut).Should().BeNullOrEmpty();
+        Rows(cut).Should().Equal(Options);
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(2);
+    }
+}

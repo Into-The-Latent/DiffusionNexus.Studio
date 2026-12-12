@@ -1,0 +1,129 @@
+@* The LoRA Viewer's base-model filter: one "Base Model" button in the header that opens a panel with a search box and
+   a tick list. The owner asked for it on 2026-12-12 in place of the chip row (about 40 chips, three rows high), as the
+   old app has it. The page owns the selection: this only reports clicks, and the page drops a click on a name that is
+   no longer visible. *@
+
+<div class="bmf-wrap">
+    <button type="button" class="bmf-btn @(SelectedCount > 0 ? "on" : null)" aria-haspopup="dialog"
+            aria-expanded="@(_open ? "true" : "false")" title="Filter by base model" @onclick="Toggle">
+        Base Model
+        @if (SelectedCount > 0)
+        {
+            <span class="bmf-count">@SelectedCount</span>
+        }
+        <span class="bmf-caret">▾</span>
+    </button>
+
+    @if (_open)
+    {
+        <div class="bmf-backdrop" @onclick="Close"></div>
+        <div class="bmf-panel" role="dialog" aria-label="Filter by base model" @onkeydown="OnKeyDown">
+            <input @ref="_search" class="bmf-search" type="search" placeholder="Search base models"
+                   aria-label="Search base models" value="@_query" @oninput="OnSearch" />
+
+            <div class="bmf-head">
+                @if (SelectedCount > 0)
+                {
+                    <span>@SelectedCount selected</span>
+                    <button type="button" class="bmf-clear" @onclick="OnClear">Clear</button>
+                }
+            </div>
+
+            @{
+                var matches = Matches();
+            }
+            @if (matches.Count == 0)
+            {
+                <p class="bmf-none">No base model matches</p>
+            }
+            else
+            {
+                <div class="bmf-list">
+                    @foreach (var name in matches)
+                    {
+                        var on = Selected.Contains(name);
+                        <label @key="name" class="bmf-item @(on ? "on" : null)">
+                            <input type="checkbox" checked="@on" @onchange="() => OnToggle.InvokeAsync(name)" />
+                            <span>@name</span>
+                        </label>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>The base models to offer, already in display order.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> Options { get; set; } = [];
+
+    /// <summary>The base models that are on. Never changed here: the page owns the set.</summary>
+    [Parameter, EditorRequired] public IReadOnlySet<string> Selected { get; set; } = new HashSet<string>();
+
+    /// <summary>One option was clicked.</summary>
+    [Parameter] public EventCallback<string> OnToggle { get; set; }
+
+    /// <summary>"Clear" was clicked.</summary>
+    [Parameter] public EventCallback OnClear { get; set; }
+
+    private bool _open;
+    private string _query = "";
+    private bool _focusPending;
+    private ElementReference _search;
+
+    // Only names in the list count, so the number always equals the ticked rows one can find there.
+    private int SelectedCount => Options.Count(Selected.Contains);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Once per opening, so typing can start at once; only in the render that drew the box.
+        if (!_focusPending || !_open)
+            return;
+
+        _focusPending = false;
+        try
+        {
+            await _search.FocusAsync();
+        }
+        catch (JSException)
+        {
+            // The panel closed again before the browser got the call: nothing to focus.
+        }
+    }
+
+    private void Toggle()
+    {
+        if (_open)
+        {
+            Close();
+            return;
+        }
+
+        _open = true;
+        _focusPending = true;
+    }
+
+    // However it closes, the next opening shows the full list.
+    private void Close()
+    {
+        _open = false;
+        _query = "";
+        _focusPending = false;
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            Close();
+    }
+
+    private void OnSearch(ChangeEventArgs e) => _query = e.Value as string ?? "";
+
+    private List<string> Matches()
+    {
+        var text = _query.Trim();
+        return text.Length == 0
+            ? [.. Options]
+            : [.. Options.Where(o => o.Contains(text, StringComparison.OrdinalIgnoreCase))];
+    }
+}
