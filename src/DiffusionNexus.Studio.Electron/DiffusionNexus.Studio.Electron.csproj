@@ -87,6 +87,22 @@
     <Content Include="Assets\Branding\*.ico;Assets\Branding\*.bmp" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!--
+    The start-up screen (#28). Between the double-click and the main window there are one to three
+    seconds in which Studio has no window: Electron starts, then starts the .NET part, which starts its
+    web server, and only then is the main window created. Electron.NET shows the page named here in a
+    small window of its own as soon as Electron is up and closes it when the first real window is
+    created, so the desktop is never empty.
+
+    Electron.NET copies only this one file next to its host and writes its name into the host's
+    package.json, so the page is self-contained: the cat is embedded (how it is cut is in the page's
+    own comment), and it has no script. For an .html file the host opens a transparent, frameless
+    800 x 600 window that ignores the mouse; the page paints only its card in the middle.
+  -->
+  <PropertyGroup>
+    <ElectronSplashScreen>Assets\Branding\splash.html</ElectronSplashScreen>
+  </PropertyGroup>
+
   <PropertyGroup>
     <!--
       electron-builder AUTO-PUBLISHES whenever the config carries a publish provider; it does

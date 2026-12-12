@@ -36,6 +36,16 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **The window's title bar is the app header** (`Services/MainWindowOptions.cs`: hidden title bar +
   title-bar overlay, 38 px). The header drags the window (`-webkit-app-region: drag`); anything
   clickable in it must be `no-drag` (see `.bar` in `wwwroot/app.css`), or the click moves the window.
+- **Start-up screen (#28):** something is on screen from the moment Electron is up.
+  - `Assets/Branding/splash.html` is named by `ElectronSplashScreen` in the csproj. Electron.NET copies
+    **only that one file** next to its host and shows it in a transparent 800 × 600 window until the
+    first window is created. So the page carries everything itself: the cat is embedded as data, and it
+    has no script, style sheet or link (`StartUpScreenTests`).
+  - Electron.NET closes it the moment the main window is **created**, not when it is ready. The main
+    window is therefore created visible, in the page's background colour
+    (`MainWindowOptions.PageBackground` = `--bg` in `app.css`; keep the two the same). Hidden until
+    ready, it left the desktop empty for 0.6 s. The undocked viewer window has no start-up screen
+    before it and stays hidden until its page is painted.
 - **Layout:** `Components/Layout/` holds `MainLayout`, `Sidebar`, `SearchPalette` and `ShellFooter`.
   - The header's middle part belongs to the page: `<PageHeader Title="…" />`, or a page's own
     `<SectionContent SectionName="@MainLayout.HeaderSection">`.
