@@ -729,6 +729,6 @@ reviews that led to it are in the PR.
   the selection to the settings file (`loraViewerBaseModels`, in the list's order); the viewer reads it once
   per visit, on its first successful card load, and it becomes the ticks. The ticks are the user's selection
   in every mode: a mode switch or a reload never changes them. SFW hides a tick it cannot show and does not
-  count it or filter by it; "Unselect all" removes the visible ticks; "Save filter" saves the selection as it
+  count it or filter by it; "Unselect all" removes the visible ticks and the ticks for names no LoRA has (a saved name whose LoRAs are gone or not imported yet); "Save filter" saves the selection as it
   is, dropping names no LoRA of the library has any more. "Show only selected", the search text and the sort
   order are not saved. Follow-up issues: one search box for the whole app; remembering the sort order.
