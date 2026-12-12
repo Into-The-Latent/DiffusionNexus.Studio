@@ -1954,6 +1954,37 @@ html, body {
     }
 }
 
+/* A whole page waiting for the library: the line stands in the middle of the page and is large enough to be
+   seen at once, so the window never looks as if nothing is happening (owner, 2026-12-11; seen too small in
+   the corner in the real window on 2026-12-12). Inside a section or the detail panel the line stays small. */
+.lv-waiting.lv-opening,
+.lv-waiting.lv-loading,
+.lv-waiting.mf-opening,
+.lv-waiting.mf-loading {
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    min-height: 55vh;
+    margin: 0;
+    font-size: 17px;
+    color: var(--text);
+}
+
+.lv-waiting.lv-opening .lv-waiting-dots,
+.lv-waiting.lv-loading .lv-waiting-dots,
+.lv-waiting.mf-opening .lv-waiting-dots,
+.lv-waiting.mf-loading .lv-waiting-dots {
+    gap: 5px;
+}
+
+.lv-waiting.lv-opening .lv-waiting-dots > span,
+.lv-waiting.lv-loading .lv-waiting-dots > span,
+.lv-waiting.mf-opening .lv-waiting-dots > span,
+.lv-waiting.mf-loading .lv-waiting-dots > span {
+    width: 7px;
+    height: 7px;
+}
+
 .mf-head {
     display: flex;
     align-items: center;
