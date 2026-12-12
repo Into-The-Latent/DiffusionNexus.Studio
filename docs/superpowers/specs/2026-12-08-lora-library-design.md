@@ -712,7 +712,7 @@ reviews that led to it are in the PR.
 - **The base-model filter is one button, not a row of chips.** The chip row (about 40 chips, three rows
   high) looked bloated; the owner asked for the old app's search box with multi-select. `BaseModelFilter`
   is a "Base Model" button in the header with a count; its panel has a search box (it narrows the list as
-  you type, case ignored), "N selected" with "Clear", and a tick list. The panel closes on a click outside
+  you type, case ignored), "N of M selected" with "Unselect all", "Show only selected", and a tick list. The panel closes on a click outside
   or Esc, and the next opening shows the whole list again. The page still owns the selection and drops a
   click on a base model SFW just hid. Not taken over from the old app: "Only models I have installed"
   (Studio's list already holds only the base models of LoRAs in the library) and "Save filter" (the filter

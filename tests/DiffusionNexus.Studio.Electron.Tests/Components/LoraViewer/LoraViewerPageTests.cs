@@ -596,7 +596,7 @@ public class LoraViewerPageTests : BunitContext
     }
 
     [Fact]
-    public void BaseModelFilter_ListsOnlyVisibleCards_UnknownLast_AndClearTurnsItOff()
+    public void BaseModelFilter_ListsOnlyVisibleCards_UnknownLast_AndUnselectAllTurnsItOff()
     {
         _mode.Mode = ContentMode.Sfw;
         _library.Cards =
@@ -657,6 +657,33 @@ public class LoraViewerPageTests : BunitContext
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
         FilterTicked(cut, "Pony").Should().BeFalse();
         FilterCount(cut).Should().BeNull();
+    }
+
+    // The page hands the filter one set and changes it in place. "Show only selected" must go off when SFW takes
+    // the last selected base model away, or the panel would show an empty list.
+    [Fact]
+    public async Task BaseModelFilter_ShowOnlySelected_GoesOff_WhenSfwTakesTheLastSelectedBaseModel()
+    {
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+            Card(3, "C", nsfw: true, baseModels: ["Pony"]),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Flux.1 D", "Pony", "SDXL 1.0"));
+        ClickFilterRow(cut, "Pony");
+        cut.Find(".bmf-only input").Change(true);
+        FilterOptions(cut).Should().Equal("Pony");
+        cut.Find(".bmf-sel").TextContent.Should().Be("1 of 3 selected");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Flux.1 D", "SDXL 1.0"));
+        cut.Find(".bmf-only input").HasAttribute("checked").Should().BeFalse();
+        cut.Find(".bmf-only input").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".bmf-sel").TextContent.Should().Be("0 of 2 selected");
+        TileNames(cut).Should().Equal("A", "B");
     }
 
     // Final review E10: a click on a row SFW just removed can still arrive (Blazor keeps the removed element's handler

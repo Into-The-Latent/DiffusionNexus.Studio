@@ -23,8 +23,8 @@
                    aria-label="Search base models" value="@_query" @oninput="OnSearch" />
 
             <div class="bmf-head">
-                <span class="bmf-sel @(SelectedCount > 0 ? "on" : null)">@SelectedCount of @Options.Count selected</span>
-                <button type="button" class="bmf-clear" disabled="@(SelectedCount == 0)" @onclick="OnClear">Unselect all</button>
+                <span class="bmf-sel @(SelectedCount > 0 ? "on" : null)" aria-live="polite">@SelectedCount of @Options.Count selected</span>
+                <button type="button" class="bmf-clear" disabled="@(SelectedCount == 0)" @onclick="UnselectAllAsync">Unselect all</button>
             </div>
 
             <label class="bmf-only @(SelectedCount == 0 ? "off" : null)">
@@ -37,7 +37,8 @@
             }
             @if (matches.Count == 0)
             {
-                <p class="bmf-none">No base model matches</p>
+                @* With "Show only selected" on, a name that is not ticked is not found: it exists all the same. *@
+                <p class="bmf-none">@(_onlySelected ? "No selected base model matches" : "No base model matches")</p>
             }
             else
             {
@@ -46,7 +47,7 @@
                     {
                         var on = Selected.Contains(name);
                         <label @key="name" class="bmf-item @(on ? "on" : null)">
-                            <input type="checkbox" checked="@on" @onchange="() => OnToggle.InvokeAsync(name)" />
+                            <input type="checkbox" checked="@on" @onchange="() => ToggleRowAsync(name)" />
                             <span>@name</span>
                         </label>
                     }
@@ -93,8 +94,9 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Once per opening the search box, so typing can start at once; only in the render that drew the box. Once
-        // per Esc or click outside the button: the box that had the focus went with the panel.
+        // The search box once per opening, so typing can start at once (only in the render that drew the box), and
+        // when the element that had the focus went or was disabled. Once per Esc or click outside the button: the
+        // box that had the focus went with the panel.
         ElementReference target;
         if (_focusPending && _open)
         {
@@ -159,7 +161,25 @@
 
     private void OnSearch(ChangeEventArgs e) => _query = e.Value as string ?? "";
 
-    private void OnOnlySelected(ChangeEventArgs e) => _onlySelected = e.Value is true;
+    // Never on for an empty selection: a click on the switch can still arrive after the last tick went.
+    private void OnOnlySelected(ChangeEventArgs e) => _onlySelected = e.Value is true && SelectedCount > 0;
+
+    // A row unticked while only the selected ones show leaves the list, and the browser drops the focus its tick had
+    // to the page: Esc would no longer reach the panel. The search box takes it.
+    private Task ToggleRowAsync(string name)
+    {
+        if (_onlySelected && Selected.Contains(name))
+            _focusPending = true;
+
+        return OnToggle.InvokeAsync(name);
+    }
+
+    // The button is disabled the moment it worked, and a disabled button holds no focus either.
+    private Task UnselectAllAsync()
+    {
+        _focusPending = true;
+        return OnClear.InvokeAsync();
+    }
 
     // The search and "Show only selected" narrow together. A row unticked while only the selected ones show leaves
     // the list at once.
