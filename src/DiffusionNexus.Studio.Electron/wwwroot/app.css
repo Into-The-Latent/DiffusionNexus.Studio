@@ -364,8 +364,10 @@ html, body {
     white-space: nowrap;
 }
 
+/* Takes the room that is left, and asks for its content's width: when the window is too narrow for a page's
+   header (the LoRA Viewer: search, base-model filter, sort, layout switch), the "Search…" box gives way first. */
 .bar .center {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -545,10 +547,14 @@ html, body {
     color: var(--muted);
 }
 
+/* 250 px wide where there is room. It shrinks long before the page's own part of the header does (see .center),
+   down to its icon, its word and its key. */
 .bar .search-box {
     align-self: center;
-    flex: none;
-    width: 250px;
+    flex: 0 100 250px;
+    min-width: 140px;
+    overflow: hidden;
+    white-space: nowrap;
     height: 26px;
     margin-left: 12px;
     border-radius: 6px;
@@ -1334,13 +1340,19 @@ html, body {
     font-size: 12px;
 }
 
+/* The one part of the page's header that gives way in a narrow window, after the shell's "Search…" box. An input's
+   own smallest width is about 165 px, so the limit is said here. The width is a width, not a flex-basis: the
+   header's .center asks for its content's width, and a shrinkable item counts there with its own content size. */
 .bar .lv-search {
+    flex: 0 1 auto;
     width: 220px;
+    min-width: 110px;
     margin-left: 14px;
     padding: 0 9px;
 }
 
 .bar .lv-sort {
+    flex: none;
     margin-left: 8px;
     padding: 0 6px;
 }
