@@ -93,7 +93,7 @@ public class BaseModelFilterTests : BunitContext
         cut.Find(".bmf-count").TextContent.Should().Be("1");
 
         Button(cut).Click();
-        cut.Find(".bmf-head").TextContent.Should().Contain("1 selected");
+        cut.Find(".bmf-sel").TextContent.Should().Be("1 of 5 selected");
     }
 
     [Fact]
@@ -163,22 +163,117 @@ public class BaseModelFilterTests : BunitContext
     }
 
     [Fact]
-    public void ClearAndTheSelectedLine_OnlyWithASelection()
+    public void ThePanel_AlwaysSaysHowManyAreSelected_AndUnselectAllIsOffForNone()
     {
         var cut = RenderFilter();
         Button(cut).Click();
 
-        cut.FindAll(".bmf-clear").Should().BeEmpty();
-        cut.Find(".bmf-head").TextContent.Trim().Should().BeEmpty();
+        // The owner missed the number while nothing was ticked (2026-12-12): it is said for none too.
+        cut.Find(".bmf-sel").TextContent.Should().Be("0 of 5 selected");
+        cut.Find(".bmf-sel").ClassList.Should().NotContain("on");
+        cut.Find(".bmf-clear").TextContent.Should().Be("Unselect all");
+        cut.Find(".bmf-clear").HasAttribute("disabled").Should().BeTrue();
 
         cut.Render(p => p.Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>(["Pony", "SDXL 1.0"])));
 
-        cut.Find(".bmf-head").TextContent.Should().Contain("2 selected");
-        cut.Find(".bmf-clear").TextContent.Should().Be("Clear");
+        cut.Find(".bmf-sel").TextContent.Should().Be("2 of 5 selected");
+        cut.Find(".bmf-sel").ClassList.Should().Contain("on");
+        cut.Find(".bmf-clear").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    private static AngleSharp.Dom.IElement OnlySelected(IRenderedComponent<BaseModelFilter> cut) => cut.Find(".bmf-only input");
+
+    [Fact]
+    public void ShowOnlySelected_ListsTheTickedOnesInOrder_AndTheSearchNarrowsThem()
+    {
+        var cut = RenderFilter("Unknown", "Illustrious", "Pony");
+        Button(cut).Click();
+        cut.Find(".bmf-only").TextContent.Trim().Should().Be("Show only selected");
+        OnlySelected(cut).HasAttribute("checked").Should().BeFalse();
+
+        OnlySelected(cut).Change(true);
+
+        Rows(cut).Should().Equal("Illustrious", "Pony", "Unknown");
+        Ticked(cut).Should().Equal("Illustrious", "Pony", "Unknown");
+        OnlySelected(cut).HasAttribute("checked").Should().BeTrue();
+
+        // Together with the search; a name that is not selected is not found.
+        cut.Find("input.bmf-search").Input("o");
+        Rows(cut).Should().Equal("Illustrious", "Pony", "Unknown");
+        cut.Find("input.bmf-search").Input("pon");
+        Rows(cut).Should().Equal("Pony");
+        cut.Find("input.bmf-search").Input("flux");
+        Rows(cut).Should().BeEmpty();
+        cut.Find(".bmf-none").TextContent.Should().Be("No base model matches");
+
+        // Off again: the whole list, the search still applied.
+        cut.Find("input.bmf-search").Input("");
+        OnlySelected(cut).Change(false);
+        Rows(cut).Should().Equal(Options);
     }
 
     [Fact]
-    public void Clear_RaisesOnClear_AndThePanelStaysOpenWithItsSearch()
+    public void ShowOnlySelected_ARowUnticked_LeavesTheList()
+    {
+        var cut = RenderFilter("Illustrious", "Pony");
+        Button(cut).Click();
+        OnlySelected(cut).Change(true);
+
+        Row(cut, "Pony").QuerySelector("input")!.Change(false);
+        _toggled.Should().Equal("Pony");
+
+        // The page takes it out of the selection.
+        cut.Render(p => p.Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>(["Illustrious"])));
+
+        Rows(cut).Should().Equal("Illustrious");
+        cut.Find(".bmf-sel").TextContent.Should().Be("1 of 5 selected");
+    }
+
+    [Fact]
+    public void ShowOnlySelected_IsOffForNone_AndGoesOffWithTheLastTick()
+    {
+        var cut = RenderFilter();
+        Button(cut).Click();
+
+        // Nothing selected: it would be an empty list.
+        OnlySelected(cut).HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".bmf-only").ClassList.Should().Contain("off");
+
+        cut.Render(p => p.Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>(["Pony"])));
+        OnlySelected(cut).HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".bmf-only").ClassList.Should().NotContain("off");
+        OnlySelected(cut).Change(true);
+        Rows(cut).Should().Equal("Pony");
+
+        // "Unselect all" (or the last untick): the whole list again, and the switch is off.
+        cut.Render(p => p.Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>()));
+        Rows(cut).Should().Equal(Options);
+        OnlySelected(cut).HasAttribute("checked").Should().BeFalse();
+        OnlySelected(cut).HasAttribute("disabled").Should().BeTrue();
+
+        // It does not come back on by itself with the next tick.
+        cut.Render(p => p.Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>(["SDXL 1.0"])));
+        Rows(cut).Should().Equal(Options);
+        OnlySelected(cut).HasAttribute("checked").Should().BeFalse();
+    }
+
+    [Fact]
+    public void ShowOnlySelected_IsOffAgain_AfterThePanelClosed()
+    {
+        var cut = RenderFilter("Pony");
+        Button(cut).Click();
+        OnlySelected(cut).Change(true);
+        Rows(cut).Should().Equal("Pony");
+
+        cut.Find(".bmf-backdrop").Click();
+        Button(cut).Click();
+
+        OnlySelected(cut).HasAttribute("checked").Should().BeFalse();
+        Rows(cut).Should().Equal(Options);
+    }
+
+    [Fact]
+    public void UnselectAll_RaisesOnClear_AndThePanelStaysOpenWithItsSearch()
     {
         var cut = RenderFilter("Pony");
         Button(cut).Click();

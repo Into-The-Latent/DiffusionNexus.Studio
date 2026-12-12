@@ -1,7 +1,8 @@
 @* The LoRA Viewer's base-model filter: one "Base Model" button in the header that opens a panel with a search box and
    a tick list. The owner asked for it on 2026-12-12 in place of the chip row (about 40 chips, three rows high), as the
-   old app has it. The page owns the selection: this only reports clicks, and the page drops a click on a name that is
-   no longer visible. *@
+   old app has it, and then for three things he missed in it: how many are selected (always said, also for none),
+   "Unselect all" (always there), and "Show only selected". The page owns the selection: this only reports clicks,
+   and the page drops a click on a name that is no longer visible. *@
 
 <div class="bmf-wrap">
     <button @ref="_button" type="button" class="bmf-btn @(SelectedCount > 0 ? "on" : null)" aria-haspopup="dialog"
@@ -22,12 +23,14 @@
                    aria-label="Search base models" value="@_query" @oninput="OnSearch" />
 
             <div class="bmf-head">
-                @if (SelectedCount > 0)
-                {
-                    <span>@SelectedCount selected</span>
-                    <button type="button" class="bmf-clear" @onclick="OnClear">Clear</button>
-                }
+                <span class="bmf-sel @(SelectedCount > 0 ? "on" : null)">@SelectedCount of @Options.Count selected</span>
+                <button type="button" class="bmf-clear" disabled="@(SelectedCount == 0)" @onclick="OnClear">Unselect all</button>
             </div>
+
+            <label class="bmf-only @(SelectedCount == 0 ? "off" : null)">
+                <input type="checkbox" checked="@_onlySelected" disabled="@(SelectedCount == 0)" @onchange="OnOnlySelected" />
+                <span>Show only selected</span>
+            </label>
 
             @{
                 var matches = Matches();
@@ -63,11 +66,12 @@
     /// <summary>One option was clicked.</summary>
     [Parameter] public EventCallback<string> OnToggle { get; set; }
 
-    /// <summary>"Clear" was clicked.</summary>
+    /// <summary>"Unselect all" was clicked.</summary>
     [Parameter] public EventCallback OnClear { get; set; }
 
     private bool _open;
     private string _query = "";
+    private bool _onlySelected;
     private bool _focusPending;
     private bool _focusButton;
     private ElementReference _search;
@@ -78,6 +82,14 @@
 
     // What a screen reader says for the button: the bare number and the caret mean nothing when read out.
     private string ButtonLabel => SelectedCount > 0 ? $"Base Model, {SelectedCount} selected" : "Base Model";
+
+    // "Show only selected" with nothing selected would be an empty list: it goes off with the last tick (and
+    // "Unselect all"), and cannot be put on until something is ticked.
+    protected override void OnParametersSet()
+    {
+        if (SelectedCount == 0)
+            _onlySelected = false;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -127,6 +139,7 @@
     {
         _open = false;
         _query = "";
+        _onlySelected = false;
         _focusPending = false;
     }
 
@@ -146,11 +159,18 @@
 
     private void OnSearch(ChangeEventArgs e) => _query = e.Value as string ?? "";
 
+    private void OnOnlySelected(ChangeEventArgs e) => _onlySelected = e.Value is true;
+
+    // The search and "Show only selected" narrow together. A row unticked while only the selected ones show leaves
+    // the list at once.
     private List<string> Matches()
     {
         var text = _query.Trim();
-        return text.Length == 0
-            ? [.. Options]
-            : [.. Options.Where(o => o.Contains(text, StringComparison.OrdinalIgnoreCase))];
+        return
+        [
+            .. Options.Where(o =>
+                (text.Length == 0 || o.Contains(text, StringComparison.OrdinalIgnoreCase))
+                && (!_onlySelected || Selected.Contains(o))),
+        ];
     }
 }
