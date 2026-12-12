@@ -1,0 +1,604 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Data.Legacy
+@using DiffusionNexus.Studio.Data.Store
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Library
+@inject ILegacyImportService Import
+@inject IStudioDatabase Database
+@inject IStudioSettingsStore SettingsStore
+@inject IDesktopShell Desktop
+
+@* Settings, "Data from DiffusionNexus" (slice 6, design "Settings: "Data from DiffusionNexus""): where the old database
+   is, what an import would find there, what the last import did, what it brought into the settings, and "Import again".
+   Real, not a mockup: it injects what it needs, so a later real Settings page hosts it unchanged. It shares the one
+   import service with the LoRA Viewer, so both show the same run. *@
+
+@{
+    // Read once: the library opens in the background and its status can change on another thread.
+    var status = Database.Status;
+}
+
+<section class="li-section" aria-labelledby="li-heading">
+    <h2 class="li-heading" id="li-heading">Data from DiffusionNexus</h2>
+
+    @if (!_loaded)
+    {
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+    else
+    {
+        <div class="li-part li-source">
+            <h3 class="li-sub">Database</h3>
+            @if (_pathError is not null)
+            {
+                <p class="li-error">The location could not be read: @_pathError</p>
+            }
+            else
+            {
+                <p class="li-path-line">
+                    <span class="li-path">@_path</span>
+                    <span class="li-origin">@(_chosen ? "chosen by you" : "default location")</span>
+                </p>
+            }
+
+            @if (_saveError is not null)
+            {
+                <p class="li-error li-save-error">@_saveError</p>
+            }
+
+            @if (ProbeText is { } probeText)
+            {
+                <p class="li-probe" data-outcome="@ProbeOutcomeName">@probeText</p>
+            }
+
+            <div class="li-actions">
+                <button type="button" class="li-choose" disabled="@(Running || _saving)" @onclick="ChooseAsync">Choose file…</button>
+                @if (_chosen)
+                {
+                    <button type="button" class="li-default" disabled="@(Running || _saving)" @onclick="UseDefaultAsync">Use default</button>
+                }
+                <button type="button" class="li-recheck" disabled="@(Running || _saving)" @onclick="CheckAgainAsync">Check again</button>
+            </div>
+        </div>
+
+        <div class="li-part li-last">
+            <h3 class="li-sub">Last import</h3>
+            @* The library opens in the background; the path and the probe above do not need it. *@
+            @if (status.IsOpening())
+            {
+                <LibraryWaiting Class="li-quiet li-opening" Text="@LibraryWaiting.OpeningText" />
+            }
+            else if (status != DatabaseStatus.Ready)
+            {
+                <p class="li-error">Studio's library could not be opened: @(Database.Error ?? "no reason was given.")</p>
+            }
+            else if (_lastRunError is not null)
+            {
+                <p class="li-error">The last import could not be read: @_lastRunError</p>
+            }
+            else if (_lastRun is not { } run)
+            {
+                <p class="li-quiet li-none">Nothing has been imported yet.</p>
+            }
+            else
+            {
+                <p class="li-run-head">@RunHead(run)</p>
+                <p class="li-run-counts">@RunCounts(run)</p>
+                @if (run.Outcome == ImportOutcomes.Failed)
+                {
+                    <p class="li-run-error">The import stopped: @(run.Error ?? "no reason was given.")</p>
+                }
+                <p class="li-run-source"><span class="li-quiet">Read from</span><span class="li-path">@run.SourcePath</span></p>
+            }
+        </div>
+
+        <div class="li-part li-brought">
+            <h3 class="li-sub">Settings in Studio that came from DiffusionNexus</h3>
+            @if (_settingsError is not null)
+            {
+                <p class="li-error">The settings could not be read: @_settingsError</p>
+            }
+            else
+            {
+                <p class="li-brought-line">@BroughtOverText(_imported)</p>
+            }
+        </div>
+    }
+
+    <div class="li-part li-import">
+        @if (Running)
+        {
+            <ImportProgressLine Progress="Import.Current" OnCancel="Import.Cancel" />
+        }
+        @if (_runError is not null && !LastImportShowsTheSameFailure)
+        {
+            <p class="li-error li-import-error">@_runError</p>
+        }
+        <div class="li-actions">
+            <button type="button" class="li-import-again" disabled="@(!CanImport)" @onclick="StartImport">Import again</button>
+        </div>
+        <p class="li-quiet li-import-help">Adds LoRAs that are new in DiffusionNexus. LoRAs already in Studio are not changed.</p>
+    </div>
+</section>
+
+@code {
+    /// <summary>What a refresh reads. The path part is the settings file and the resolved path, read together.</summary>
+    [Flags]
+    private enum Parts
+    {
+        None = 0,
+        Path = 1,
+        Probe = 2,
+        LastRun = 4,
+        All = Path | Probe | LastRun,
+    }
+
+    // Cancelled when the section goes; never disposed, so a late read of its token cannot throw (it holds no timer).
+    private readonly CancellationTokenSource _lifetime = new();
+
+    // Everything below runs on the renderer's dispatcher, one piece at a time: plain fields are enough.
+    private bool _loaded;
+    private bool _disposed;
+    private bool _saving;
+
+    // Whether the first reads have started (the first interactive render), and whether the import log was read from an
+    // open library: the library's Changed event reads the log once, only when neither did it already.
+    private bool _started;
+    private bool _lastRunRead;
+
+    // Whether the pass that runs now still has the import log to read: then it reads the log as the library is when it
+    // gets there, and the Changed event asks for no second read.
+    private bool _lastRunInPass;
+
+    // The reads asked for and not yet done, and whether the one reader loop runs: reads never overlap, and the newest
+    // request is always read after the change that caused it.
+    private Parts _pending;
+    private bool _refreshing;
+
+    private string? _path;
+    private bool _chosen;
+    private string? _pathError;
+    private string? _saveError;
+
+    private LegacyProbe? _probe;
+
+    private ImportRunSummary? _lastRun;
+    private string? _lastRunError;
+
+    private ImportedSettings _imported = ImportedSettings.None;
+    private string? _settingsError;
+
+    // Counts the saved paths: a path or a probe read that started before the latest save answers for an older path and
+    // is dropped, so an older answer never overwrites a newer state.
+    private int _generation;
+
+    // "The import stopped: …" of a run that just failed, until the next action: a failure that wrote no log row would
+    // otherwise only make the progress line vanish. _runFailure is the run's own message, to compare with the log.
+    private string? _runError;
+    private string? _runFailure;
+
+    /// <summary>
+    /// "Last import" already says why the run stopped: the log's newest run is a failure with the same message (the run
+    /// wrote its row). The import area then does not say it a second time.
+    /// </summary>
+    private bool LastImportShowsTheSameFailure =>
+        Database.Status == DatabaseStatus.Ready
+        && _lastRunError is null
+        && _lastRun is { Outcome: ImportOutcomes.Failed } run
+        && string.Equals(run.Error, _runFailure, StringComparison.Ordinal);
+
+    // Sees each run's end once, however little of the run reached the section. Made with the section, in OnInitialized.
+    private ImportRunWatcher _runs = null!;
+
+    private bool Running => _runs.IsRunning;
+
+    /// <summary>
+    /// Only for an answer that is current: no import running, no save, no read running or waiting, Studio's library open,
+    /// and a Found probe for exactly the path on screen (the service imports from the path it resolves at Start()).
+    /// </summary>
+    private bool CanImport =>
+        !Running
+        && !_saving
+        && !_refreshing
+        && _pending == Parts.None
+        && Database.Status == DatabaseStatus.Ready
+        && _pathError is null
+        && _path is not null
+        && _probe is { Outcome: LegacyProbeOutcome.Found } probe
+        && string.Equals(probe.Path, _path, StringComparison.OrdinalIgnoreCase);
+
+    protected override void OnInitialized()
+    {
+        _runs = new ImportRunWatcher(Import);
+        Import.Changed += OnImportChanged;
+        Database.Changed += OnDatabaseChanged;
+    }
+
+    // Only once the section is interactive: the static prerender never gets here, so a page load neither opens the old
+    // database twice nor waits for it before the first HTML.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        _started = true;
+        await RefreshAsync(Parts.All);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Import.Changed -= OnImportChanged;
+        Database.Changed -= OnDatabaseChanged;
+
+        // Stops this section's reads only: leaving the page never cancels the import.
+        _lifetime.Cancel();
+    }
+
+    /// <summary>
+    /// Reads the parts asked for, one loop at a time. A request while the loop runs is read in its next pass, so a probe
+    /// after a new path never answers for the old one.
+    /// </summary>
+    private async Task RefreshAsync(Parts parts)
+    {
+        _pending |= parts;
+        if (_refreshing || _disposed)
+            return;
+
+        _refreshing = true;
+        try
+        {
+            while (_pending != Parts.None && !_disposed)
+            {
+                var now = _pending;
+                _pending = Parts.None;
+                _lastRunInPass = now.HasFlag(Parts.LastRun);
+
+                if (now.HasFlag(Parts.Path))
+                {
+                    await ReadPathAsync();
+
+                    // A new path shows at once, while its probe still runs ("Import again" stays off until it answers).
+                    if (_loaded && !_disposed)
+                        StateHasChanged();
+                }
+                if (now.HasFlag(Parts.Probe) && !_disposed)
+                    await ReadProbeAsync();
+                _lastRunInPass = false;
+                if (now.HasFlag(Parts.LastRun) && !_disposed)
+                    await ReadLastRunAsync();
+
+                if (_disposed)
+                    return;
+
+                _loaded = true;
+
+                // A pass with more to read shows what it has; the last one renders below, once the loop is no longer
+                // running, so "Import again" can be enabled by it.
+                if (_pending != Parts.None)
+                    StateHasChanged();
+            }
+        }
+        finally
+        {
+            _refreshing = false;
+            _lastRunInPass = false;
+        }
+
+        if (!_disposed)
+            StateHasChanged();
+    }
+
+    /// <summary>The settings file (the chosen path and the imported keys), then the path the import would read.</summary>
+    private async Task ReadPathAsync()
+    {
+        var generation = _generation;
+        try
+        {
+            var settings = (await SettingsStore.LoadAsync(_lifetime.Token)).Settings;
+            if (generation != _generation)
+                return;
+
+            _chosen = !string.IsNullOrWhiteSpace(settings.LegacyDatabasePath);
+            _imported = settings.Imported;
+            _settingsError = null;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (generation != _generation)
+                return;
+
+            _settingsError = ex.Message;
+        }
+
+        try
+        {
+            var path = await Import.ResolveSourcePathAsync(_lifetime.Token);
+            if (generation != _generation)
+                return;
+
+            _path = path;
+            _pathError = null;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (generation == _generation)
+                _pathError = ex.Message;
+        }
+    }
+
+    /// <summary>Looks at the old database, unless an import runs: that reads it already, and its end probes again.</summary>
+    private async Task ReadProbeAsync()
+    {
+        if (Running)
+            return;
+
+        var generation = _generation;
+        try
+        {
+            var probe = await Import.ProbeAsync(_lifetime.Token);
+            if (generation == _generation)
+                _probe = probe;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            // A failure of a probe for an older path is dropped like its answer would be.
+            if (generation != _generation)
+                return;
+
+            // The probe reports its own failures; this is one it could not (the settings file, say).
+            _probe = new LegacyProbe(LegacyProbeOutcome.Unreadable, _pathError is null ? _path ?? "" : "", 0, 0, ex.Message);
+        }
+    }
+
+    /// <summary>The import log's newest run. Not asked while Studio's library is unavailable: the part says why.</summary>
+    private async Task ReadLastRunAsync()
+    {
+        if (Database.Status != DatabaseStatus.Ready)
+            return;
+
+        _lastRunRead = true;
+        try
+        {
+            _lastRun = await Import.GetLastRunAsync(_lifetime.Token);
+            _lastRunError = null;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _lastRunError = ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// The open-file dialog, then the save and a fresh look. A cancelled dialog (or one outside Electron) and a blank
+    /// answer change nothing: a blank path is never saved.
+    /// </summary>
+    private async Task ChooseAsync()
+    {
+        if (Running || _saving || _disposed)
+            return;
+
+        _saving = true;
+        _runError = null;
+        try
+        {
+            string? picked;
+            try
+            {
+                picked = await Desktop.PickDatabaseFileAsync();
+            }
+            catch (Exception)
+            {
+                // The shell promises not to throw; a dialog that failed anyway counts as cancelled.
+                picked = null;
+            }
+
+            if (_disposed || string.IsNullOrWhiteSpace(picked))
+                return;
+
+            await SaveAsync(picked);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task UseDefaultAsync()
+    {
+        if (Running || _saving || _disposed)
+            return;
+
+        _saving = true;
+        _runError = null;
+        try
+        {
+            await SaveAsync(null);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    /// <summary>Saves the chosen path (null: the default again), then reads the path and probes it.</summary>
+    private async Task SaveAsync(string? path)
+    {
+        _saveError = null;
+        try
+        {
+            await SettingsStore.SaveLegacyDatabasePathAsync(path, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            // The shown path stays: it is still the one in use.
+            _saveError = $"The location could not be saved: {ex.Message}";
+            return;
+        }
+
+        // A new path: every read still on its way is for the old one. The old answer goes too: none until the new one
+        // is in.
+        _generation++;
+        _probe = null;
+        await RefreshAsync(Parts.Path | Parts.Probe);
+    }
+
+    // The path too: a settings file changed from outside must not leave a stale path beside the new path's answer.
+    private Task CheckAgainAsync()
+    {
+        if (Running || _saving)
+            return Task.CompletedTask;
+
+        _runError = null;
+        return RefreshAsync(Parts.Path | Parts.Probe);
+    }
+
+    // A run that ends before Start() returns is still seen ending: its end is a new end state (ImportRunWatcher).
+    private void StartImport()
+    {
+        if (!CanImport)
+            return;
+
+        _runError = null;
+        Import.Start();
+    }
+
+    // The import raises its events on its own thread: marshalled. A progress step only re-renders the progress line;
+    // the end of a run, however little of it was seen here, reads the log, the settings and the probe again, once.
+    private void OnImportChanged() => Post(async () =>
+    {
+        var end = _runs.TakeEnded();
+        if (end is not null)
+        {
+            var failed = end.Phase == ImportPhase.Failed && !string.IsNullOrEmpty(end.Message);
+            _runFailure = failed ? end.Message : null;
+            _runError = failed ? $"The import stopped: {end.Message}" : null;
+        }
+
+        StateHasChanged();
+
+        if (end is not null)
+            await RefreshAsync(Parts.All);
+    });
+
+    /// <summary>
+    /// The library opens in the background (owner's decision, 2026-12-11). Each change of its status renders the section
+    /// again ("Import again" follows it); once it is ready the import log is read, once, unless the first reads still
+    /// to come or already done read it. The path and the probe do not need the library and are not read again.
+    /// </summary>
+    private void OnDatabaseChanged() => Post(async () =>
+    {
+        StateHasChanged();
+
+        // Not when the pass running now still reads the log: it reads it from the open library, once.
+        if (_started && !_lastRunRead && !_lastRunInPass && Database.Status == DatabaseStatus.Ready)
+            await RefreshAsync(Parts.LastRun);
+    });
+
+    /// <summary>
+    /// Runs the work on the section's dispatcher. An event already on its way when the section went does nothing, and
+    /// never throws into the thread that raised it.
+    /// </summary>
+    private void Post(Func<Task> work)
+    {
+        if (_disposed)
+            return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    // Not lost in a discarded task: the circuit handles it like any other component error.
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the section.
+        }
+    }
+
+    // ---------- texts ----------
+
+    private string? ProbeOutcomeName => _probe?.Outcome.ToString().ToLowerInvariant();
+
+    /// <summary>The import surface's words for the probe's answer; null before the first answer.</summary>
+    private string? ProbeText => _probe switch
+    {
+        null => null,
+        { Outcome: LegacyProbeOutcome.Found } p =>
+            $"{LibraryText.Count(p.LoraCount, "LoRA", "LoRAs")} · {LibraryText.Count(p.PictureCount, "preview picture", "preview pictures")} found",
+        { Outcome: LegacyProbeOutcome.NotFound } p => $"No DiffusionNexus library found at {p.Path}.",
+        { Outcome: LegacyProbeOutcome.TooOld } => "Open DiffusionNexus once so it updates its database, then come back.",
+        { } p => string.IsNullOrEmpty(p.Path)
+            ? $"The DiffusionNexus library could not be read: {p.Message}"
+            : $"The DiffusionNexus library at {p.Path} could not be read: {p.Message}",
+    };
+
+    /// <summary>When the run ended (or started, without an end), local time, and its outcome.</summary>
+    private static string RunHead(ImportRunSummary run)
+    {
+        return $"{LibraryText.Moment(run.FinishedAt ?? run.StartedAt)} · {run.Outcome}";
+    }
+
+    private static string RunCounts(ImportRunSummary run) => string.Join(" · ",
+        $"{LibraryText.Count(run.Added, "LoRA", "LoRAs")} added",
+        $"{LibraryText.Number(run.Skipped)} already in Studio",
+        LibraryText.Count(run.Pictures, "picture", "pictures"),
+        LibraryText.Count(run.Thumbnails, "thumbnail", "thumbnails"));
+
+    /// <summary>
+    /// What the settings file holds of the imported keys, in the order of the design's table: counts and names only. The
+    /// two keys are only checked for being there; their text never reaches the page.
+    /// </summary>
+    private static string BroughtOverText(ImportedSettings imported)
+    {
+        List<string> parts = [];
+        if (imported.LoraFolders is { Count: > 0 } lora)
+            parts.Add(LibraryText.Count(lora.Count, "LoRA folder", "LoRA folders"));
+        if (imported.GalleryFolders is { Count: > 0 } gallery)
+            parts.Add(LibraryText.Count(gallery.Count, "gallery folder", "gallery folders"));
+        if (imported.BaseModelFolders is { Count: > 0 } baseModel)
+            parts.Add(LibraryText.Count(baseModel.Count, "base model folder", "base model folders"));
+        if (!string.IsNullOrEmpty(imported.DatasetStoragePath))
+            parts.Add("dataset storage folder");
+        if (imported.DatasetCategories is { Count: > 0 } categories)
+            parts.Add(LibraryText.Count(categories.Count, "dataset category", "dataset categories"));
+        if (!string.IsNullOrEmpty(imported.CivitaiApiKeyProtected))
+            parts.Add("Civitai key");
+        if (!string.IsNullOrEmpty(imported.HuggingfaceApiKeyProtected))
+            parts.Add("HuggingFace key");
+
+        return parts.Count == 0 ? "No settings have been brought over yet." : string.Join(", ", parts);
+    }
+}

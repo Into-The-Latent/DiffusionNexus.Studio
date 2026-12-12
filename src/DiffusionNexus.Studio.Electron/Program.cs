@@ -1,8 +1,11 @@
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Updates;
 using ElectronNET.API;
 using ElectronNET.API.Entities;
@@ -27,6 +30,7 @@ builder.Services.AddRazorComponents()
 builder.Services.AddElectron();
 
 builder.Services.AddStudioCore();
+builder.Services.AddStudioData(new StudioDataOptions(StudioPaths.DatabaseFile, StudioPaths.ThumbnailFolder));
 
 // The host-owned services. In an extension method rather than loose statements here, because
 // nothing in this file is reachable from a test: it is top-level statements in an executable with
@@ -67,6 +71,10 @@ builder.UseElectron(args, async (IServiceProvider services) =>
     _ = Task.Run(appUpdates.CheckAsync);
 });
 
+// The server listens on loopback only; host filtering also turns away a page whose domain was rebound to 127.0.0.1.
+// Only the names Studio's windows load (LocalHosts says which and why).
+builder.AnswerOnlyLocalHosts();
+
 var app = builder.Build();
 
 if (!app.Environment.IsDevelopment())
@@ -81,10 +89,17 @@ app.MapStaticAssets();
 app.MapRazorComponents<BlazorApp>()
     .AddInteractiveServerRenderMode();
 
+// The library's pictures, by ID only (/library/images/{id}?size=thumb|full).
+LibraryImageEndpoint.Map(app);
+
 // Read the remembered settings before anything renders. The prerender would otherwise draw the
 // first page with the defaults (SFW, sidebar open) while the file is still being read, and flip after
 // the circuit connects. Neither load throws for a bad file.
 await app.Services.GetRequiredService<IShellSettings>().LoadAsync();
 await app.Services.GetRequiredService<IContentModeService>().LoadAsync();
+
+// Create or migrate the library in the background (backup first, restored on failure): the window never waits for it.
+// The library pages say "Opening your library…" until it is ready, and why when it cannot be opened.
+_ = LibraryStartup.StartOpening(app.Services.GetRequiredService<IStudioDatabase>());
 
 app.Run();

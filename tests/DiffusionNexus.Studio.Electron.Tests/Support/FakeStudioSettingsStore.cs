@@ -1,0 +1,107 @@
+using DiffusionNexus.Studio.Core.Settings;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Support;
+
+/// <summary>
+/// An in-memory settings file for the Settings section and the LoRA Viewer: the test sets what a load answers and counts
+/// loads and saves. Only the old database's path (the section) and the viewer's base-model filter are saved here.
+/// </summary>
+internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
+{
+    public StudioSettings Settings { get; set; } = new(UpdateChannel.Stable);
+
+    /// <summary>When set, <see cref="LoadAsync"/> throws it.</summary>
+    public Exception? LoadError { get; set; }
+
+    public int LoadCalls { get; private set; }
+
+    /// <summary>
+    /// When set, a load waits for it; the load's token cancels the wait, as the real store's read stops. A test makes it
+    /// with <see cref="TaskCreationOptions.RunContinuationsAsynchronously"/>, so nothing runs inside its call.
+    /// </summary>
+    public TaskCompletionSource? LoadGate { get; set; }
+
+    /// <summary>
+    /// When set, <see cref="SaveLegacyDatabasePathAsync"/> and <see cref="SaveLoraViewerBaseModelsAsync"/> throw it and
+    /// change nothing.
+    /// </summary>
+    public Exception? SaveError { get; set; }
+
+    /// <summary>Every path saved, in order; null for a removed key.</summary>
+    public List<string?> SavedPaths { get; } = [];
+
+    /// <summary>Every base-model filter saved, in order; an empty list removed the key.</summary>
+    public List<IReadOnlyList<string>> SavedBaseModels { get; } = [];
+
+    public Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
+    {
+        LoadCalls++;
+        return LoadGate is { } gate ? LoadAfterAsync(gate, ct) : Load();
+    }
+
+    private async Task<SettingsLoad> LoadAfterAsync(TaskCompletionSource gate, CancellationToken ct)
+    {
+        await gate.Task.WaitAsync(ct);
+        return await Load();
+    }
+
+    private Task<SettingsLoad> Load() =>
+        LoadError is null
+            ? Task.FromResult(new SettingsLoad(Settings, WasReset: false))
+            : Task.FromException<SettingsLoad>(LoadError);
+
+    public Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            return Task.FromException(SaveError);
+
+        SavedPaths.Add(path);
+        Settings = Settings with { LegacyDatabasePath = path };
+        return Task.CompletedTask;
+    }
+
+    // A copy, as the file would hold it; an empty list removes the key and an empty name is refused, as the real store
+    // does.
+    public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            return Task.FromException(SaveError);
+
+        if (baseModels.Any(string.IsNullOrEmpty)) throw new ArgumentException("A base model name is null or empty.", nameof(baseModels));
+        IReadOnlyList<string> saved = [.. baseModels];
+        return SaveGate is { } gate ? WriteBaseModelsAfterAsync(gate, saved, ct) : WriteBaseModels(saved);
+    }
+
+    /// <summary>
+    /// When set, a base-model filter save takes its names at once and writes them only after it, as the real store's
+    /// write takes a moment; the save's token cancels the wait. Made with
+    /// <see cref="TaskCreationOptions.RunContinuationsAsynchronously"/>, like <see cref="LoadGate"/>.
+    /// </summary>
+    public TaskCompletionSource? SaveGate { get; set; }
+
+    private async Task WriteBaseModelsAfterAsync(TaskCompletionSource gate, IReadOnlyList<string> saved, CancellationToken ct)
+    {
+        await gate.Task.WaitAsync(ct);
+        await WriteBaseModels(saved);
+    }
+
+    private Task WriteBaseModels(IReadOnlyList<string> saved)
+    {
+        SavedBaseModels.Add(saved);
+        Settings = Settings with { LoraViewerBaseModels = saved.Count == 0 ? null : saved };
+        return Task.CompletedTask;
+    }
+
+    public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task SaveContentModeAsync(DiffusionNexus.Studio.Core.Content.ContentMode mode, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task SaveStartModeAsync(DiffusionNexus.Studio.Core.Content.StartMode start, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+}

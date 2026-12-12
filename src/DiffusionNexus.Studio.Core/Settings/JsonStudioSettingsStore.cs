@@ -8,7 +8,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// The settings file. Read and written as a JSON object rather than a fixed type, so keys a later
 /// build adds survive being saved by an older one (a user who goes back to Stable keeps them).
 /// Written to a temp file and moved into place, so a crash mid-write leaves the old file whole.
-/// Register one instance per file: the write lock lives in it.
+/// Register one instance per file: the lock lives in it, and it serialises the reads with the writes.
 /// </summary>
 public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 {
@@ -16,21 +16,62 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string SidebarCollapsedKey = "sidebarCollapsed";
     private const string ContentModeKey = "contentMode";
     private const string StartModeKey = "startMode";
+    private const string LegacyDatabasePathKey = "legacyDatabasePath";
+    private const string LoraFoldersKey = "loraFolders";
+    private const string GalleryFoldersKey = "galleryFolders";
+    private const string BaseModelFoldersKey = "baseModelFolders";
+    private const string DatasetStoragePathKey = "datasetStoragePath";
+    private const string DatasetCategoriesKey = "datasetCategories";
+    private const string CivitaiApiKeyProtectedKey = "civitaiApiKeyProtected";
+    private const string HuggingfaceApiKeyProtectedKey = "huggingfaceApiKeyProtected";
+    private const string LoraViewerBaseModelsKey = "loraViewerBaseModels";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    // The imported lists: camelCase like the other keys. Strict when reading, so an entry without a
+    // path or with a text for "enabled" makes the whole list unusable (null) instead of a half-read one.
+    private static readonly JsonSerializerOptions ListOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+    };
 
     // One writer at a time: a save is a read-change-write, and the store is a singleton shared by
     // every service that keeps a field in this file.
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    /// <summary>Waits before try <c>n</c> (1-based) of a move or read another process blocked. Tests pass their own.</summary>
+    internal Func<int, CancellationToken, Task> RetryWait { get; init; } = (_, ct) => Task.Delay(RetryDelay, ct);
+
+    // How often a move into place or a read is tried while another process (antivirus, a second Studio) holds
+    // the file, and how long it waits between: about a quarter of a second in all, then the original error.
+    private const int Attempts = 5;
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(60);
+
     public async Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
+    {
+        // Under the saves' gate: a read that meets a save's move into place fails the save (Windows will not replace
+        // a file that is open) or reads as a reset.
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await LoadUnderGateAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<SettingsLoad> LoadUnderGateAsync(CancellationToken ct)
     {
         if (!File.Exists(path)) return new SettingsLoad(Defaults, WasReset: false);
 
         JsonNode? document;
         try
         {
-            document = JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false));
+            document = JsonNode.Parse(await ReadTextAsync(ct).ConfigureAwait(false));
             // JsonObject builds its key table on first use, and only then throws for a duplicate key.
             if (document is JsonObject o) _ = o.Count;
         }
@@ -59,7 +100,11 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadEnum(settingsObject, ContentModeKey, missing: ContentMode.Sfw, unusable: ContentMode.Sfw),
             // Missing (older files): as it was left. There but unusable (a newer build's value, a
             // damaged file): SFW, so an unreadable start setting never starts in NSFW by surprise.
-            ReadEnum(settingsObject, StartModeKey, missing: StartMode.AsLeft, unusable: StartMode.Sfw));
+            ReadEnum(settingsObject, StartModeKey, missing: StartMode.AsLeft, unusable: StartMode.Sfw),
+            // The legacy path and the imported keys never count as a reset either: unusable means null.
+            ReadText(settingsObject, LegacyDatabasePathKey),
+            ReadImported(settingsObject),
+            ReadNames(settingsObject, LoraViewerBaseModelsKey));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -78,16 +123,77 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     public Task SaveStartModeAsync(StartMode start, CancellationToken ct = default) =>
         SaveKeyAsync(StartModeKey, start.ToString(), replaceUnusableFile: false, ct);
 
+    public Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default) =>
+        path is null
+            ? UpdateAsync(document => document.Remove(LegacyDatabasePathKey), replaceUnusableFile: false, ct)
+            : SaveKeyAsync(LegacyDatabasePathKey, path, replaceUnusableFile: false, ct);
+
+    // An empty filter is no saved filter: the key goes, as the legacy path's does for null. A null or empty name is
+    // refused before anything is written: ReadNames would drop the whole list on the next load.
+    public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(baseModels);
+        if (baseModels.Any(string.IsNullOrEmpty))
+            throw new ArgumentException("A base model name is null or empty.", nameof(baseModels));
+
+        return baseModels.Count == 0
+            ? UpdateAsync(document => document.Remove(LoraViewerBaseModelsKey), replaceUnusableFile: false, ct)
+            : SaveKeyAsync(LoraViewerBaseModelsKey, new JsonArray([.. baseModels.Select(name => (JsonNode?)JsonValue.Create(name))]),
+                replaceUnusableFile: false, ct);
+    }
+
+    public async Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        // In the order of the design's table, which is also the order of the keys returned.
+        (string Key, JsonNode? Value)[] candidates =
+        [
+            (LoraFoldersKey, ToNode(settings.LoraFolders)),
+            (GalleryFoldersKey, ToNode(settings.GalleryFolders)),
+            (BaseModelFoldersKey, ToNode(settings.BaseModelFolders)),
+            (DatasetStoragePathKey, ToNode(settings.DatasetStoragePath)),
+            (DatasetCategoriesKey, ToNode(settings.DatasetCategories)),
+            (CivitaiApiKeyProtectedKey, ToNode(settings.CivitaiApiKeyProtected)),
+            (HuggingfaceApiKeyProtectedKey, ToNode(settings.HuggingfaceApiKeyProtected)),
+        ];
+
+        var written = new List<string>();
+        // One read-change-write for all keys: checking and adding each key under the same lock is what
+        // makes "only where absent" hold against a save that runs at the same time.
+        await UpdateAsync(document =>
+        {
+            foreach (var (key, value) in candidates)
+            {
+                // Present counts, whatever it holds: null or an empty list may be the user's choice.
+                if (value is null || document.ContainsKey(key)) continue;
+
+                document[key] = value;
+                written.Add(key);
+            }
+
+            return written.Count > 0;
+        }, replaceUnusableFile: false, ct).ConfigureAwait(false);
+        return written;
+    }
+
     // Writes one key and keeps every other key as it is in the file, whatever its value: a channel
-    // this build cannot read survives a sidebar save. The file is read once, inside the lock, and a
-    // file that cannot be read fails the save instead of being written over from defaults.
-    private async Task SaveKeyAsync(string key, JsonNode value, bool replaceUnusableFile, CancellationToken ct)
+    // this build cannot read survives a sidebar save.
+    private Task SaveKeyAsync(string key, JsonNode value, bool replaceUnusableFile, CancellationToken ct) =>
+        UpdateAsync(document =>
+        {
+            document[key] = value;
+            return true;
+        }, replaceUnusableFile, ct);
+
+    // The one read-change-write. The file is read once, inside the lock, and a file that cannot be read
+    // fails the save instead of being written over from defaults. The change says whether it changed
+    // anything; when not, the file is left alone (no file is created for nothing).
+    private async Task UpdateAsync(Func<JsonObject, bool> change, bool replaceUnusableFile, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-
             var document = await ReadExistingObjectAsync(ct).ConfigureAwait(false);
             if (document is null)
             {
@@ -99,15 +205,84 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
                 document = new JsonObject();
             }
 
-            document[key] = value;
+            if (!change(document)) return;
 
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
             var temp = path + ".tmp";
             await File.WriteAllTextAsync(temp, document.ToJsonString(Indented), ct).ConfigureAwait(false);
-            File.Move(temp, path, overwrite: true);
+            await MoveIntoPlaceAsync(temp, ct).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    // Another process may hold the file a moment (antivirus, the installed Studio reading it): Windows then refuses
+    // to replace it, with UnauthorizedAccessException even when the reader shares delete. Tried a few times; when it
+    // still fails, the original error is thrown and the temp file is removed.
+    private async Task MoveIntoPlaceAsync(string temp, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(temp, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < Attempts && await WaitAsync(attempt, ct).ConfigureAwait(false))
+                    continue;
+
+                TryDelete(temp);
+                throw;
+            }
+        }
+    }
+
+    // The whole file, tried again while another process holds it without sharing read.
+    private async Task<string> ReadTextAsync(CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
+            }
+            catch (IOException ex) when (IsSharingViolation(ex) && attempt < Attempts)
+            {
+                await RetryWait(attempt, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    // False when the wait was cancelled: the caller then gives up with its own error, not a cancel.
+    private async Task<bool> WaitAsync(int attempt, CancellationToken ct)
+    {
+        try
+        {
+            await RetryWait(attempt, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    // ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33).
+    private static bool IsSharingViolation(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33;
+
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A stray temp file is overwritten by the next save.
         }
     }
 
@@ -135,6 +310,59 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private static bool ReadSidebarCollapsed(JsonObject document) =>
         document[SidebarCollapsedKey] is JsonValue value && value.TryGetValue<bool>(out var collapsed) && collapsed;
 
+    private static string? ReadText(JsonObject document, string key) =>
+        document[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static ImportedSettings ReadImported(JsonObject document) => new(
+        ReadList<FolderSetting>(document, LoraFoldersKey),
+        ReadList<FolderSetting>(document, GalleryFoldersKey),
+        ReadList<BaseModelFolderSetting>(document, BaseModelFoldersKey),
+        ReadText(document, DatasetStoragePathKey),
+        ReadList<DatasetCategorySetting>(document, DatasetCategoriesKey),
+        ReadText(document, CivitaiApiKeyProtectedKey),
+        ReadText(document, HuggingfaceApiKeyProtectedKey));
+
+    // Like ReadEnum, per key: anything but a list of whole entries is null, never a reset, and the
+    // other keys are read as usual.
+    private static IReadOnlyList<T>? ReadList<T>(JsonObject document, string key) where T : class
+    {
+        if (document[key] is not JsonArray array) return null;
+
+        try
+        {
+            var items = array.Deserialize<List<T>>(ListOptions);
+            // The nullable annotations reach the entries' fields, not the entries: [null] is checked here.
+            return items is null || items.Any(item => item is null) ? null : items;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // A list of names: every element a non-empty string, at least one. Anything else is null (no saved list), never a
+    // reset, and never half a list.
+    private static IReadOnlyList<string>? ReadNames(JsonObject document, string key)
+    {
+        if (document[key] is not JsonArray { Count: > 0 } array) return null;
+
+        var names = new List<string>(array.Count);
+        foreach (var element in array)
+        {
+            if (element is not JsonValue value || !value.TryGetValue<string>(out var name) || name.Length == 0)
+                return null;
+
+            names.Add(name);
+        }
+
+        return names;
+    }
+
+    private static JsonNode? ToNode<T>(IReadOnlyList<T>? list) =>
+        list is null ? null : JsonSerializer.SerializeToNode(list, ListOptions);
+
+    private static JsonNode? ToNode(string? text) => text is null ? null : JsonValue.Create(text);
+
     private static StudioSettings Defaults => new(UpdateChannel.Stable);
 
     // The current file's keys; a fresh object when there is no file; null when there is a file but it
@@ -145,7 +373,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
         try
         {
-            if (JsonNode.Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false)) is JsonObject existing)
+            if (JsonNode.Parse(await ReadTextAsync(ct).ConfigureAwait(false)) is JsonObject existing)
             {
                 // JsonObject builds its key table on first use, and only then throws for a duplicate key.
                 // Touch it here, inside the try, rather than in the caller.

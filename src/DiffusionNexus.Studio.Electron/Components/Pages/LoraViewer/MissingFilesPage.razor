@@ -1,0 +1,562 @@
+@page "/lora-viewer/missing"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Data.Library
+@using DiffusionNexus.Studio.Data.Store
+@using Microsoft.AspNetCore.Components.Sections
+@inject ILoraLibrary Library
+@inject IStudioDatabase Database
+@inject IContentModeService ContentModes
+
+@* The missing-files page (slice 6, design "Missing files: a list and a cleanup"): a fresh check first, then the library
+   entries whose LoRA file is gone from disk, and a cleanup that removes those entries from Studio's library. Nothing on
+   disk and nothing in DiffusionNexus is changed. No sidebar entry: the LoRA Viewer's note links here. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+<SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
+
+@{
+    // The mode changed and its event is still on the way (it can come from another window): never a render of the
+    // previous mode's rows, nor of a confirmation it no longer shows.
+    if (_files is not null && _visibleMode != ContentModes.Mode)
+        RefreshVisible();
+
+    // Read once: the library opens in the background and its status can change on another thread.
+    var status = Database.Status;
+}
+
+<div class="mf-page">
+    @if (status.IsOpening())
+    {
+        @* The library opens in the background: OnDatabaseChanged checks once it is ready. *@
+        <LibraryWaiting Class="mf-opening" Text="@LibraryWaiting.OpeningText" />
+    }
+    else if (status != DatabaseStatus.Ready)
+    {
+        <p class="mf-error">Studio's library could not be opened: @(Database.Error ?? "no reason was given.")</p>
+    }
+    else if (!RendererInfo.IsInteractive)
+    {
+        @* The static prerender of a full load: the circuit's own instance does the check, once. *@
+        <LibraryWaiting Class="mf-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+    else if (_error is not null)
+    {
+        <p class="mf-error">@_error</p>
+    }
+    else if (_checking || _files is null)
+    {
+        @* No list while the check runs: it would be the one the check is about to change. *@
+        <div class="lv-progress mf-check" role="status">
+            <span class="lv-progress-count">@CheckText</span>
+            @* Only while the disk check itself runs: once it finished, the list is being read and there is nothing to stop. *@
+            @if (_check is not null)
+            {
+                <button type="button" class="lv-cancel" @onclick="CancelCheck">Cancel</button>
+            }
+        </div>
+    }
+    else
+    {
+        @if (_hiddenCount > 0)
+        {
+            <div class="lv-notes">
+                <p class="hidden-note">@LibraryText.Number(_hiddenCount) hidden by SFW mode</p>
+            </div>
+        }
+
+        @if (_result is not null)
+        {
+            @* Focused after a removal, so the keyboard is not left on a button that is gone. *@
+            <p class="mf-result" role="status" tabindex="-1" @ref="_resultLine">@_result</p>
+        }
+
+        @if (_listError is not null)
+        {
+            <p class="mf-error mf-list-error">@_listError</p>
+        }
+
+        @if (_stopped)
+        {
+            <p class="mf-stopped">The check was stopped. This list is from the last finished check.</p>
+        }
+
+        <div class="mf-head">
+            @* The one number of both library pages (MissingFilesView): rows on a drive that is not connected have their own
+               note below, rows SFW hides theirs above. *@
+            @if (_removable.Count > 0)
+            {
+                <h2 class="mf-title">@LibraryText.Count(_removable.Count, "file", "files") no longer on disk</h2>
+            }
+            <div class="mf-actions">
+                @if (_removable.Count > 0)
+                {
+                    <button type="button" class="mf-remove-all" disabled="@_removing" @ref="_removeAllButton" @onclick="AskAll">Remove all @LibraryText.Number(_removable.Count) from the library</button>
+                }
+                <button type="button" class="mf-recheck" disabled="@_removing" @onclick="CheckAsync">Check again</button>
+            </div>
+        </div>
+
+        @if (_unreachable > 0)
+        {
+            <p class="mf-offline-note">@UnreachableNote(_unreachable)</p>
+        }
+
+        @if (_files.Count == 0)
+        {
+            <p class="mf-empty">No missing files. Every LoRA file in the library was found on disk.</p>
+        }
+        else if (_visible.Count > 0)
+        {
+            <div class="mf-listing">
+                @* Each question's Remove names the question it belongs to: a click on one that is already gone (Blazor keeps
+                   its handler until the browser acknowledges the render) never removes what another question is for. *@
+                @if (_confirm is { RowId: null } all)
+                {
+                    <RemoveConfirmation Count="all.Ids.Count" Busy="_removing" OnRemove="() => ConfirmAsync(all)" OnCancel="CancelConfirm" />
+                }
+
+                <div class="mf-cols" aria-hidden="true">
+                    <span>LoRA</span><span>File</span><span>Folder</span><span>Last checked</span>
+                </div>
+                <ul class="mf-list">
+                    @foreach (var file in _visible)
+                    {
+                        var asking = _confirm is { } open && open.RowId == file.FileId ? open : null;
+                        <MissingFileRow @key="file.FileId" File="file" Confirming="asking is not null" Busy="_removing"
+                                        OnRemove="AskRow" OnConfirm="@(asking is null ? default : EventCallback.Factory.Create(this, () => ConfirmAsync(asking)))"
+                                        OnCancel="CancelConfirm" />
+                    }
+                </ul>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    // Cancelled when the page goes; never disposed, so a late read of its token cannot throw (it holds no timer).
+    private readonly CancellationTokenSource _lifetime = new();
+
+    // The running check's own source (linked to the lifetime), so Cancel stops it; null while none runs.
+    private CancellationTokenSource? _check;
+    private (int Done, int Total)? _progress;
+
+    // The list of the last read, kept as it is: the rows render again only for new instances.
+    private IReadOnlyList<MissingFile>? _files;
+
+    // What SFW leaves of the list: worked out when the list or the mode changes, not per render.
+    private IReadOnlyList<MissingFile> _visible = [];
+    private IReadOnlyList<int> _removable = [];
+    private HashSet<int> _removableIds = [];
+    private int _hiddenCount;
+    private int _unreachable;
+    private ContentMode? _visibleMode;
+
+    // The one open question, and the file IDs it is for: fixed when it opens.
+    private Confirmation? _confirm;
+
+    private string? _error;
+    private string? _result;
+    private bool _stopped;
+
+    // A list read that failed after a removal: said beside the result, the page stays.
+    private string? _listError;
+
+    // Where the keyboard focus goes after the next render: the element that had it is gone by then.
+    private FocusTarget _focus;
+    private ElementReference _resultLine;
+    private ElementReference _removeAllButton;
+
+    private enum FocusTarget
+    {
+        None,
+        Result,
+        RemoveAll,
+    }
+
+    // Everything below runs on the page's dispatcher, one piece at a time: plain fields are enough.
+    private bool _checking;
+    private bool _removing;
+    private bool _disposed;
+
+    // Whether the page's first check has started: once, on open or when the library becomes ready.
+    private bool _started;
+
+    private RenderFragment? _header;
+
+    /// <summary>A question before a removal: one row's (<see cref="RowId"/>) or "Remove all" (null).</summary>
+    private sealed record Confirmation(int? RowId, IReadOnlyList<int> Ids);
+
+    /// <summary>
+    /// The page's part of the header, one fragment for the page's life: SectionOutlet keys its content by the fragment
+    /// instance, and markup written inside SectionContent is a new fragment on every render.
+    /// </summary>
+    private RenderFragment Header => _header ??= @<text>
+        <span class="crumb"><a href="lora-viewer">LoRA Viewer</a>&nbsp;›<b>Missing files</b></span>
+    </text>;
+
+    // The total is known with the first report; "0 of 0" would say nothing.
+    private string CheckText => _progress is { Total: > 0 } p
+        ? $"Checking {LibraryText.Number(p.Done)} of {LibraryText.Number(p.Total)} files…"
+        : "Checking…";
+
+    protected override async Task OnInitializedAsync()
+    {
+        ContentModes.Changed += OnModeChanged;
+        Database.Changed += OnDatabaseChanged;
+
+        // Still opening: OnDatabaseChanged checks once it is ready. Unavailable: the page says why and asks the library
+        // nothing. The static prerender of a full load (Ctrl+R) checks nothing: it would hold the HTML back, and the
+        // circuit's own instance would check the disk again.
+        if (Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
+            return;
+
+        _started = true;
+        await CheckAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var focus = _focus;
+        _focus = FocusTarget.None;
+
+        // Only an element this render drew: the reference of one that is gone would fail in the browser.
+        if (focus == FocusTarget.Result && _result is not null && !_checking)
+            await _resultLine.FocusAsync();
+        else if (focus == FocusTarget.RemoveAll && _removable.Count > 0 && !_checking)
+            await _removeAllButton.FocusAsync();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ContentModes.Changed -= OnModeChanged;
+        Database.Changed -= OnDatabaseChanged;
+
+        // Stops a running check. A running removal is not stopped: it is one short transaction, saved whole or not at all.
+        _lifetime.Cancel();
+    }
+
+    /// <summary>
+    /// Checks every LoRA file on disk, then reads the list. The stored flags come from the last check (maybe the old
+    /// app's), and a file may have come back or gone since. A stopped check lists what the finished batches and the
+    /// checks before them stored.
+    /// </summary>
+    private async Task CheckAsync()
+    {
+        if (_checking || _removing || _disposed || Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
+            return;
+
+        var check = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _check = check;
+        _checking = true;
+        _progress = null;
+        _stopped = false;
+        _result = null;
+        _listError = null;
+        _confirm = null;
+        _error = null;
+        try
+        {
+            try
+            {
+                await Library.VerifyFilesAsync(new CheckProgress(this, check), check.Token);
+            }
+            catch (OperationCanceledException) when (check.IsCancellationRequested)
+            {
+                // Left: nothing more. Stopped with Cancel: the stored list, with a note.
+                if (_disposed)
+                    return;
+
+                _stopped = true;
+            }
+            catch (Exception ex)
+            {
+                // Shown on the page; the circuit lives on.
+                if (!_disposed)
+                    _error = $"Studio's library could not be opened: {ex.Message}";
+                return;
+            }
+
+            if (_disposed)
+                return;
+
+            // The check is over: nothing left to cancel while the list is read, and a late report of it is dropped.
+            _check = null;
+
+            // The progress stays until the list is read: no "No missing files" in between.
+            if (await LoadAsync() is { } error)
+                _error = $"Studio's library could not be opened: {error}";
+        }
+        finally
+        {
+            _checking = false;
+            _check = null;
+            check.Dispose();
+        }
+    }
+
+    private void CancelCheck() => _check?.Cancel();
+
+    /// <summary>Reads the list from the stored flags; no check of its own. Returns why it could not, or null.</summary>
+    private async Task<string?> LoadAsync()
+    {
+        try
+        {
+            var files = await Library.GetMissingFilesAsync(_lifetime.Token);
+            if (_disposed)
+                return null;
+
+            _files = files;
+            RefreshVisible();
+            return null;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The page went.
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return _disposed ? null : ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// What SFW leaves visible, which of it can be removed, and the counts. A question for a row that can no longer be
+    /// removed (hidden by SFW, or on a drive that is not connected now) closes. Run when the list or the mode changes.
+    /// </summary>
+    private void RefreshVisible()
+    {
+        var mode = ContentModes.Mode;
+        var view = MissingFilesView.Of(_files ?? [], mode);
+        _visible = view.Visible;
+        _visibleMode = mode;
+        _hiddenCount = view.HiddenCount;
+        _removable = view.Removable;
+        _removableIds = [.. _removable];
+        _unreachable = view.Unreachable;
+
+        if (_confirm is { } confirm && !confirm.Ids.All(_removableIds.Contains))
+            _confirm = null;
+    }
+
+    // A handler may run before the mode's event arrives: it judges by the new mode too.
+    private void RefreshVisibleIfModeChanged()
+    {
+        if (_files is not null && _visibleMode != ContentModes.Mode)
+            RefreshVisible();
+    }
+
+    /// <summary>
+    /// A row's Remove. The row is looked up by its ID in the current list, never trusted as it was rendered: a click on
+    /// a button that is already gone can name a row a later check found on a drive that is not connected.
+    /// </summary>
+    private void AskRow(MissingFile file)
+    {
+        if (_removing || _checking || _disposed)
+            return;
+
+        RefreshVisibleIfModeChanged();
+        if (!_removableIds.Contains(file.FileId))
+            return;
+
+        // Already asking for this row: that question stays, its row holds its Remove.
+        if (_confirm?.RowId == file.FileId)
+            return;
+
+        _confirm = new Confirmation(file.FileId, [file.FileId]);
+        _result = null;
+        _listError = null;
+    }
+
+    // The rows visible and removable now: rows that become visible later are not part of it.
+    private void AskAll()
+    {
+        if (_removing || _checking || _disposed)
+            return;
+
+        RefreshVisibleIfModeChanged();
+        if (_removable.Count == 0)
+            return;
+
+        _confirm = new Confirmation(null, [.. _removable]);
+        _result = null;
+        _listError = null;
+    }
+
+    // "Remove all"'s own Cancel gives the focus back to "Remove all"; a row's gives it back to its Remove (the row).
+    private void CancelConfirm()
+    {
+        if (_removing || _confirm is not { } confirm)
+            return;
+
+        _confirm = null;
+        if (confirm.RowId is null)
+            _focus = FocusTarget.RemoveAll;
+    }
+
+    /// <summary>
+    /// Removes exactly the entries of <paramref name="clicked"/>, the question whose Remove was clicked, and only while it
+    /// is the one open: a click on a question that is already gone does nothing. Then reads the list again (no new full
+    /// check). The question stays, its buttons disabled, until the removal is done, so a double click cannot start a
+    /// second one.
+    /// </summary>
+    private async Task ConfirmAsync(Confirmation clicked)
+    {
+        if (_removing || _checking || _disposed)
+            return;
+
+        // A mode change still on its way closes a question whose rows it hides, before anything is sent.
+        RefreshVisibleIfModeChanged();
+
+        if (_confirm is not { } confirm || !ReferenceEquals(confirm, clicked))
+            return;
+
+        _removing = true;
+        _result = null;
+        _listError = null;
+        try
+        {
+            RemoveResult result;
+            try
+            {
+                // Not cancelled by leaving the page: one short transaction, saved whole or not at all.
+                result = await Library.RemoveMissingFilesAsync(confirm.Ids, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                {
+                    _confirm = null;
+                    _result = $"The entries could not be removed: {ex.Message}";
+                    _focus = FocusTarget.Result;
+                }
+
+                return;
+            }
+
+            if (_disposed)
+                return;
+
+            _confirm = null;
+            _result = ResultText(result);
+            _focus = FocusTarget.Result;
+
+            // The removal is done whatever the read says: its line stays, the read's error goes beside it.
+            if (await LoadAsync() is { } error)
+                _listError = $"The list could not be read again: {error} The list below is from before the removal.";
+        }
+        finally
+        {
+            _removing = false;
+        }
+    }
+
+    private static string ResultText(RemoveResult result)
+    {
+        List<string> parts =
+        [
+            result.Removed == 1 ? "Removed 1 entry." : $"Removed {LibraryText.Number(result.Removed)} entries.",
+        ];
+
+        if (result.CameBack > 0)
+        {
+            parts.Add(result.CameBack == 1
+                ? "1 file is back on disk and was kept."
+                : $"{LibraryText.Number(result.CameBack)} files are back on disk and were kept.");
+        }
+
+        if (result.Unreachable > 0)
+        {
+            parts.Add(result.Unreachable == 1
+                ? "1 file is on a drive that is not connected and was kept."
+                : $"{LibraryText.Number(result.Unreachable)} files are on a drive that is not connected and were kept.");
+        }
+
+        return string.Join(" ", parts);
+    }
+
+    private static string UnreachableNote(int count) => count == 1
+        ? "1 file is on a drive that is not connected. It is left alone."
+        : $"{LibraryText.Number(count)} files are on a drive that is not connected. They are left alone.";
+
+    private void OnCheckProgress(CancellationTokenSource check, (int Done, int Total) value) => Post(() =>
+    {
+        // A report of a check that ended, or of an earlier one, changes nothing.
+        if (!ReferenceEquals(_check, check))
+            return Task.CompletedTask;
+
+        _progress = value;
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// The library opens in the background (owner's decision, 2026-12-11). Each change of its status renders the page
+    /// again; once it is ready the page checks, once, as it does on open when the library is already there.
+    /// </summary>
+    private void OnDatabaseChanged() => Post(async () =>
+    {
+        StateHasChanged();
+
+        if (_started || Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
+            return;
+
+        _started = true;
+        await CheckAsync();
+
+        // Not an event callback: nothing renders the end of the check by itself.
+        if (!_disposed)
+            StateHasChanged();
+    });
+
+    // The mode can come from another window, on its thread: marshalled.
+    private void OnModeChanged() => Post(() =>
+    {
+        RefreshVisible();
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// Runs the work on the page's dispatcher. A report or event already on its way when the page went does nothing, and
+    /// never throws into the thread that raised it.
+    /// </summary>
+    private void Post(Func<Task> work)
+    {
+        if (_disposed)
+            return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    // Not lost in a discarded task: the circuit handles it like any other component error.
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+        }
+    }
+
+    /// <summary>The check's progress: reported on the check's thread, shown on the page's.</summary>
+    private sealed class CheckProgress(MissingFilesPage page, CancellationTokenSource check) : IProgress<(int Done, int Total)>
+    {
+        public void Report((int Done, int Total) value) => page.OnCheckProgress(check, value);
+    }
+}

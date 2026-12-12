@@ -1,0 +1,28 @@
+@using DiffusionNexus.Studio.Core.Library
+
+@* The running import: on the surface while there are no cards, above the grid once there are. *@
+<div class="lv-progress" role="status">
+    <span class="lv-progress-count">@CountText</span>
+    <span class="lv-progress-phase">@PhaseText</span>
+    @* Its own action: the click and the keys must not reach a surface around it. *@
+    <button type="button" class="lv-cancel" @onclick="OnCancel" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">Cancel</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ImportProgress Progress { get; set; } = default!;
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    // The total is unknown until the copy is read; "0 of 0" would say nothing.
+    private string CountText => Progress.Total > 0
+        ? $"Importing… {LibraryText.Number(Progress.Done)} of {LibraryText.Number(Progress.Total)}"
+        : "Importing…";
+
+    private string PhaseText => Progress.Phase switch
+    {
+        ImportPhase.CopyingDatabase => "copying the database",
+        ImportPhase.ImportingLoras => "LoRAs",
+        ImportPhase.ImportingSettings => "settings",
+        _ => "",
+    };
+}

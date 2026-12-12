@@ -1,0 +1,233 @@
+@* The LoRA Viewer's base-model filter: one "Base Model" button in the header that opens a panel with a search box and
+   a tick list. The owner asked for it on 2026-12-12 in place of the chip row (about 40 chips, three rows high), as the
+   old app has it, and then for three things he missed in it: how many are selected (always said, also for none),
+   "Unselect all" (always there), and "Show only selected". The page owns the selection: this only reports clicks,
+   and the page drops a click on a name that is no longer visible. On 2026-12-12 he decided that the filter is saved
+   with a "Save filter" button, as in the old app, and the viewer opens with it; "Show only selected" is not saved. *@
+
+<div class="bmf-wrap">
+    <button @ref="_button" type="button" class="bmf-btn @(SelectedCount > 0 ? "on" : null)" aria-haspopup="dialog"
+            aria-expanded="@(_open ? "true" : "false")" aria-label="@ButtonLabel" title="Filter by base model" @onclick="Toggle">
+        Base Model
+        @if (SelectedCount > 0)
+        {
+            <span class="bmf-count">@SelectedCount</span>
+        }
+        <span class="bmf-caret" aria-hidden="true">▾</span>
+    </button>
+
+    @if (_open)
+    {
+        <div class="bmf-backdrop" @onclick="CloseToButton"></div>
+        <div class="bmf-panel" role="dialog" aria-label="Filter by base model" @onkeydown="OnKeyDown">
+            <input @ref="_search" class="bmf-search" type="search" placeholder="Search base models"
+                   aria-label="Search base models" value="@_query" @oninput="OnSearch" />
+
+            <div class="bmf-head">
+                <span class="bmf-sel @(SelectedCount > 0 ? "on" : null)" aria-live="polite">@SelectedCount of @Options.Count selected</span>
+                <button type="button" class="bmf-clear" disabled="@(SelectedCount == 0)" @onclick="UnselectAllAsync">Unselect all</button>
+            </div>
+
+            <label class="bmf-only @(SelectedCount == 0 ? "off" : null)">
+                <input type="checkbox" checked="@_onlySelected" disabled="@(SelectedCount == 0)" @onchange="OnOnlySelected" />
+                <span>Show only selected</span>
+            </label>
+
+            @{
+                var matches = Matches();
+            }
+            @if (matches.Count == 0)
+            {
+                @* With "Show only selected" on, a name that is not ticked is not found: it exists all the same. *@
+                <p class="bmf-none">@(_onlySelected ? "No selected base model matches" : "No base model matches")</p>
+            }
+            else
+            {
+                <div class="bmf-list">
+                    @foreach (var name in matches)
+                    {
+                        var on = Selected.Contains(name);
+                        <label @key="name" class="bmf-item @(on ? "on" : null)">
+                            <input type="checkbox" checked="@on" @onchange="() => ToggleRowAsync(name)" />
+                            <span>@name</span>
+                        </label>
+                    }
+                </div>
+            }
+
+            @* Off while the selection is the saved filter. With nothing ticked that the user can see it is on when the
+               selection differs from the saved filter; a save writes the selection, which may still hold base models SFW
+               hides. *@
+            <div class="bmf-foot">
+                @* One element whatever it says, like the count line: a live region is read out only when it was there first. *@
+                <span class="bmf-saved @(ShowsFailure ? "err" : null)" aria-live="polite">@SaveNote</span>
+                <button type="button" class="bmf-save" disabled="@IsSaved"
+                        title="The LoRA Viewer opens with the saved filter next time" @onclick="SaveAsync">Save filter</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>The base models to offer, already in display order.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> Options { get; set; } = [];
+
+    /// <summary>
+    /// The base models that are on. Never changed here: the page owns the set. It may hold names that are not
+    /// <see cref="Options"/> (ticks SFW hides): those are never named, counted or ticked here.
+    /// </summary>
+    [Parameter, EditorRequired] public IReadOnlySet<string> Selected { get; set; } = new HashSet<string>();
+
+    /// <summary>One option was clicked.</summary>
+    [Parameter] public EventCallback<string> OnToggle { get; set; }
+
+    /// <summary>"Unselect all" was clicked.</summary>
+    [Parameter] public EventCallback OnClear { get; set; }
+
+    /// <summary>The selection is the saved filter (also: nothing saved and nothing ticked). Turns "Save filter" off.</summary>
+    [Parameter] public bool IsSaved { get; set; }
+
+    /// <summary>The last save failed: the note says so while <see cref="IsSaved"/> is false.</summary>
+    [Parameter] public bool SaveFailed { get; set; }
+
+    /// <summary>"Save filter" was clicked.</summary>
+    [Parameter] public EventCallback OnSave { get; set; }
+
+    private bool _open;
+    private string _query = "";
+    private bool _onlySelected;
+    private bool _focusPending;
+    private bool _focusButton;
+    private ElementReference _search;
+    private ElementReference _button;
+
+    // Only names in the list count, so the number always equals the ticked rows one can find there.
+    private int SelectedCount => Options.Count(Selected.Contains);
+
+    // What a screen reader says for the button: the bare number and the caret mean nothing when read out.
+    private string ButtonLabel => SelectedCount > 0 ? $"Base Model, {SelectedCount} selected" : "Base Model";
+
+    // A failure is news only while the button is still on: a selection that is the saved filter again (a reload took
+    // away the only name that differed) has nothing left to save. Nothing saved and nothing ticked is "saved" too (the button is off), but there is no
+    // filter to name.
+    private bool ShowsFailure => SaveFailed && !IsSaved;
+
+    private string? SaveNote => ShowsFailure ? "Could not save the filter" : IsSaved && SelectedCount > 0 ? "Saved filter" : null;
+
+    // "Show only selected" with nothing selected would be an empty list: it goes off with the last tick (and
+    // "Unselect all"), and cannot be put on until something is ticked.
+    protected override void OnParametersSet()
+    {
+        if (SelectedCount == 0)
+            _onlySelected = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // The search box once per opening, so typing can start at once (only in the render that drew the box), and
+        // when the element that had the focus went or was disabled. Once per Esc or click outside the button: the
+        // box that had the focus went with the panel.
+        ElementReference target;
+        if (_focusPending && _open)
+        {
+            _focusPending = false;
+            target = _search;
+        }
+        else if (_focusButton && !_open)
+        {
+            _focusButton = false;
+            target = _button;
+        }
+        else
+        {
+            return;
+        }
+
+        try
+        {
+            await target.FocusAsync();
+        }
+        catch (JSException)
+        {
+            // The element went again before the browser got the call: nothing to focus.
+        }
+    }
+
+    private void Toggle()
+    {
+        if (_open)
+        {
+            Close();
+            return;
+        }
+
+        _open = true;
+        _focusPending = true;
+        _focusButton = false;
+    }
+
+    // However it closes, the next opening shows the full list.
+    private void Close()
+    {
+        _open = false;
+        _query = "";
+        _onlySelected = false;
+        _focusPending = false;
+    }
+
+    // Esc or a click outside: closed, and the keyboard goes back to the button. A click on the button itself closes
+    // too, and the button has the focus already.
+    private void CloseToButton()
+    {
+        Close();
+        _focusButton = true;
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            CloseToButton();
+    }
+
+    private void OnSearch(ChangeEventArgs e) => _query = e.Value as string ?? "";
+
+    // Never on for an empty selection: a click on the switch can still arrive after the last tick went.
+    private void OnOnlySelected(ChangeEventArgs e) => _onlySelected = e.Value is true && SelectedCount > 0;
+
+    // A row unticked while only the selected ones show leaves the list, and the browser drops the focus its tick had
+    // to the page: Esc would no longer reach the panel. The search box takes it.
+    private Task ToggleRowAsync(string name)
+    {
+        if (_onlySelected && Selected.Contains(name))
+            _focusPending = true;
+
+        return OnToggle.InvokeAsync(name);
+    }
+
+    // The button is disabled the moment it worked, and a disabled button holds no focus either.
+    private Task UnselectAllAsync()
+    {
+        _focusPending = true;
+        return OnClear.InvokeAsync();
+    }
+
+    // The same for "Save filter": disabled the moment it worked. The panel stays open with its search and switch.
+    private Task SaveAsync()
+    {
+        _focusPending = true;
+        return OnSave.InvokeAsync();
+    }
+
+    // The search and "Show only selected" narrow together. A row unticked while only the selected ones show leaves
+    // the list at once.
+    private List<string> Matches()
+    {
+        var text = _query.Trim();
+        return
+        [
+            .. Options.Where(o =>
+                (text.Length == 0 || o.Contains(text, StringComparison.OrdinalIgnoreCase))
+                && (!_onlySelected || Selected.Contains(o))),
+        ];
+    }
+}

@@ -1,5 +1,6 @@
 @typeparam TItem where TItem : notnull
 @implements IDisposable
+@implements IHandleEvent
 @using System.Globalization
 @using DiffusionNexus.Studio.Core.Selection
 
@@ -17,11 +18,12 @@
     @foreach (var item in Items)
     {
         var selected = Selection.IsSelected(item);
+        var handlers = HandlersOf(item);
         <div @key="item" class="sgrid-tile @(selected ? "sel" : null)" style="@TileStyle(item)"
              role="option" aria-selected="@(selected ? "true" : "false")" aria-label="@Title(item)"
-             @onclick="e => OnTileClickAsync(item, e)" @ondblclick="() => OnOpen.InvokeAsync(item)">
+             @onclick="handlers.Click" @ondblclick="handlers.Open">
             <span class="sgrid-check @(selected ? "on" : null)" aria-hidden="true"
-                  @onclick="() => Selection.Toggle(item)" @onclick:stopPropagation="true"
+                  @onclick="handlers.Toggle" @onclick:stopPropagation="true"
                   @ondblclick:stopPropagation="true"></span>
             <div class="sgrid-body">@Tile(item)</div>
         </div>
@@ -66,6 +68,16 @@
     private ElementReference _root;
     private SelectionModel<TItem>? _subscribed;
 
+    // Each item's event handlers, made once and reused while the item is in Items. A render that hands a tile the same
+    // delegates sends no new handler IDs: with new closures on every render, each grid render replaced three handlers
+    // per tile (~5,400 attribute edits and as many disposed IDs for ~1,800 LoRA cards). Keyed by reference for classes,
+    // as the selection's default: a new instance (a reload) gets its own handlers, so a click never names a stale one.
+    private Dictionary<TItem, TileHandlers> _handlers = new(ItemComparer());
+    private IReadOnlyList<TItem>? _handlersFor;
+
+    /// <summary>For the tests: how many items' handlers are kept.</summary>
+    internal int CachedHandlerCount => _handlers.Count;
+
     private string LayoutClass => Layout == GridLayout.Showcase ? "sgrid-showcase" : "sgrid-grid";
 
     protected override void OnParametersSet()
@@ -79,6 +91,7 @@
 
         // The page decides what is visible; the selection follows (hidden items leave it).
         Selection.SetItems(Items);
+        DropHandlersOfItemsThatLeft();
     }
 
     public void Dispose()
@@ -86,12 +99,35 @@
         if (_subscribed is not null) _subscribed.Changed -= OnSelectionChanged;
     }
 
+    /// <summary>Puts the keyboard focus on the grid, so Ctrl+A, Esc and Ctrl+C reach it (e.g. after a side panel closed).</summary>
+    public ValueTask FocusAsync() => _root.FocusAsync();
+
+    /// <summary>
+    /// The grid renders when the selection changed (<see cref="OnSelectionChanged"/>) or the page hands it new
+    /// parameters, never merely because one of its own handlers ran: a click that changes nothing draws nothing, and the
+    /// end of the focus call after a click no longer costs a render of every tile.
+    /// </summary>
+    Task IHandleEvent.HandleEventAsync(EventCallbackWorkItem callback, object? arg) => callback.InvokeAsync(arg);
+
     private void OnSelectionChanged() => _ = InvokeAsync(async () =>
     {
-        StateHasChanged();
         try
         {
-            await SelectionChanged.InvokeAsync();
+            // The page first: its render hands the grid its parameters while the grid's own render already waits in the
+            // queue behind it, so both make one render of the grid (ComponentBase skips a StateHasChanged while a render
+            // is queued). The other way round the grid rendered, then rendered again for the page's parameters. The
+            // grid's own call stays, for a page whose SelectionChanged renders nothing.
+            Task page;
+            try
+            {
+                page = SelectionChanged.InvokeAsync();
+            }
+            finally
+            {
+                StateHasChanged();
+            }
+
+            await page;
         }
         catch (Exception ex)
         {
@@ -99,6 +135,53 @@
             await DispatchExceptionAsync(ex);
         }
     });
+
+    private TileHandlers HandlersOf(TItem item)
+    {
+        if (!_handlers.TryGetValue(item, out var handlers))
+        {
+            handlers = new TileHandlers(this, item);
+            _handlers.Add(item, handlers);
+        }
+
+        return handlers;
+    }
+
+    /// <summary>
+    /// Keeps the handlers of the items still in <see cref="Items"/> only. A page hands a new list instance on every render
+    /// (its filter makes one); the same items keep everything.
+    /// </summary>
+    private void DropHandlersOfItemsThatLeft()
+    {
+        if (ReferenceEquals(_handlersFor, Items))
+            return;
+
+        _handlersFor = Items;
+        if (_handlers.Count == Items.Count && Items.All(_handlers.ContainsKey))
+            return;
+
+        var kept = new Dictionary<TItem, TileHandlers>(_handlers.Comparer);
+        foreach (var item in Items)
+        {
+            if (_handlers.TryGetValue(item, out var handlers))
+                kept.TryAdd(item, handlers);
+        }
+
+        _handlers = kept;
+    }
+
+    private static IEqualityComparer<TItem> ItemComparer() =>
+        typeof(TItem).IsValueType ? EqualityComparer<TItem>.Default : (IEqualityComparer<TItem>)(object)ReferenceEqualityComparer.Instance;
+
+    /// <summary>One tile's handlers, made once per item. They read the grid's parameters when they run, not when made.</summary>
+    private sealed class TileHandlers(SelectableGrid<TItem> grid, TItem item)
+    {
+        public Func<MouseEventArgs, Task> Click { get; } = e => grid.OnTileClickAsync(item, e);
+
+        public Func<Task> Open { get; } = () => grid.OnOpen.InvokeAsync(item);
+
+        public Action Toggle { get; } = () => grid.Selection.Toggle(item);
+    }
 
     private string? TileStyle(TItem item)
     {
@@ -118,7 +201,7 @@
         else Selection.Click(item);
 
         // So Ctrl+A, Esc and Ctrl+C work right after a click.
-        await _root.FocusAsync();
+        await FocusAsync();
     }
 
     // A tile has no text box today. If one ever gets one, these keys must skip it (and so must the

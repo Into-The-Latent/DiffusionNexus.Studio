@@ -1,3 +1,4 @@
+using System.Text;
 using DiffusionNexus.Studio.Core.Content;
 
 namespace DiffusionNexus.Studio.Core.Settings;
@@ -7,11 +8,71 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="SidebarCollapsed">Whether the sidebar shows only its icons (slice 2). Absent in slice 1 files: open.</param>
 /// <param name="ContentMode">The SFW / NSFW mode it was left in (slice 3). Missing or unusable: SFW.</param>
 /// <param name="StartMode">The mode Studio starts in (slice 3). Missing: as it was left. There but unusable: SFW.</param>
+/// <param name="LegacyDatabasePath">The old app's database, when the user picked one (slice 6). Missing or unusable: null, so the default path applies.</param>
+/// <param name="Imported">The settings brought over from the old app (slice 6). Null here means none: the property is never null.</param>
+/// <param name="LoraViewerBaseModels">The LoRA Viewer's saved base-model filter (slice 6), in the order saved. Missing or unusable: null, no saved filter.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
     ContentMode ContentMode = ContentMode.Sfw,
-    StartMode StartMode = StartMode.AsLeft);
+    StartMode StartMode = StartMode.AsLeft,
+    string? LegacyDatabasePath = null,
+    ImportedSettings? Imported = null,
+    IReadOnlyList<string>? LoraViewerBaseModels = null)
+{
+    /// <summary>Never null, so readers need no check: a file without these keys gives a record of nulls.</summary>
+    public ImportedSettings Imported { get; init; } = Imported ?? ImportedSettings.None;
+}
+
+/// <summary>
+/// The settings the import brings over from the old app, one field per key. Null means the key is
+/// absent or holds a value this build cannot read.
+/// </summary>
+/// <param name="LoraFolders"><c>loraFolders</c>: the LoRA source folders, in the old app's order.</param>
+/// <param name="GalleryFolders"><c>galleryFolders</c>: the image gallery folders, in the old app's order.</param>
+/// <param name="BaseModelFolders"><c>baseModelFolders</c>: the base model folders, in the old app's order.</param>
+/// <param name="DatasetStoragePath"><c>datasetStoragePath</c>: where datasets are kept.</param>
+/// <param name="DatasetCategories"><c>datasetCategories</c>: the dataset categories, in the old app's order.</param>
+/// <param name="CivitaiApiKeyProtected"><c>civitaiApiKeyProtected</c>: the Civitai key as the old app's DPAPI text, unchanged.</param>
+/// <param name="HuggingfaceApiKeyProtected"><c>huggingfaceApiKeyProtected</c>: the HuggingFace key as the old app's DPAPI text, unchanged.</param>
+public sealed record ImportedSettings(
+    IReadOnlyList<FolderSetting>? LoraFolders,
+    IReadOnlyList<FolderSetting>? GalleryFolders,
+    IReadOnlyList<BaseModelFolderSetting>? BaseModelFolders,
+    string? DatasetStoragePath,
+    IReadOnlyList<DatasetCategorySetting>? DatasetCategories,
+    string? CivitaiApiKeyProtected,
+    string? HuggingfaceApiKeyProtected)
+{
+    /// <summary>No key set.</summary>
+    public static ImportedSettings None { get; } = new(null, null, null, null, null, null, null);
+
+    // A record prints every member, and a settings object can end up in a log line or an error message: the two
+    // protected key texts print as *** when set, and as nothing when not. StudioSettings and SettingsLoad print
+    // their Imported through this.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(nameof(LoraFolders)).Append(" = ").Append(LoraFolders);
+        builder.Append(", ").Append(nameof(GalleryFolders)).Append(" = ").Append(GalleryFolders);
+        builder.Append(", ").Append(nameof(BaseModelFolders)).Append(" = ").Append(BaseModelFolders);
+        builder.Append(", ").Append(nameof(DatasetStoragePath)).Append(" = ").Append(DatasetStoragePath);
+        builder.Append(", ").Append(nameof(DatasetCategories)).Append(" = ").Append(DatasetCategories);
+        builder.Append(", ").Append(nameof(CivitaiApiKeyProtected)).Append(" = ").Append(Masked(CivitaiApiKeyProtected));
+        builder.Append(", ").Append(nameof(HuggingfaceApiKeyProtected)).Append(" = ").Append(Masked(HuggingfaceApiKeyProtected));
+        return true;
+    }
+
+    private static string? Masked(string? key) => key is null ? null : "***";
+}
+
+/// <summary>A source folder: <c>{ path, enabled }</c>.</summary>
+public sealed record FolderSetting(string Path, bool Enabled);
+
+/// <summary>A base model folder: <c>{ path, enabled, isDefault }</c>.</summary>
+public sealed record BaseModelFolderSetting(string Path, bool Enabled, bool IsDefault);
+
+/// <summary>A dataset category: <c>{ name, description, isDefault }</c>. The description may be left out.</summary>
+public sealed record DatasetCategorySetting(string Name, string? Description = null, bool IsDefault = false);
 
 /// <summary>A load result. <paramref name="WasReset"/>: the file, or the channel in it, could not be used, so Stable applies.</summary>
 public sealed record SettingsLoad(StudioSettings Settings, bool WasReset);
@@ -21,7 +82,8 @@ public interface IStudioSettingsStore
     /// <summary>Never throws for a missing, unreadable or invalid file: those load as defaults.</summary>
     Task<SettingsLoad> LoadAsync(CancellationToken ct = default);
 
-    // One save per field, each writing only its own key under one lock: the update channel and the
+    // One save per field, each writing only its own key under one lock (the import's save is the one
+    // exception: it adds all of its keys at once, so "only where absent" holds): the update channel and the
     // sidebar state are saved by different services and must never overwrite each other, also not
     // when a field holds a value this build cannot read. Both throw when the file cannot be read or
     // written; the caller decides what that means. A file that is there but unusable is replaced only
@@ -34,13 +96,39 @@ public interface IStudioSettingsStore
     Task SaveContentModeAsync(ContentMode mode, CancellationToken ct = default);
 
     Task SaveStartModeAsync(StartMode start, CancellationToken ct = default);
+
+    /// <summary>Sets the old app's database path; null removes the key, so the default path applies again.</summary>
+    Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default);
+
+    /// <summary>
+    /// Sets the LoRA Viewer's saved base-model filter, in the order given; an empty list removes the key, so nothing
+    /// is saved. Throws InvalidDataException for a file that is there but unusable, and ArgumentException, before
+    /// anything is written, for a null or empty name (a load would not read such a list back).
+    /// </summary>
+    Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default);
+
+    /// <summary>
+    /// The import's one save: writes each non-null field whose key is absent from the file, all in one
+    /// read-change-write under the lock, and returns the keys it wrote. A key that is there, even null,
+    /// empty or unreadable, is the user's and stays as it is. Like the other saves except the channel,
+    /// it throws InvalidDataException for a file that is there but unusable.
+    /// </summary>
+    Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default);
 }
 
 public static class StudioPaths
 {
-    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\settings.json</c>. Per app: the installer keeps its own.</summary>
-    public static string SettingsFile { get; } = Path.Combine(
+    // First, so the properties below are initialized after it.
+    private static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DiffusionNexus.Studio",
-        "settings.json");
+        "DiffusionNexus.Studio");
+
+    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\settings.json</c>. Per app: the installer keeps its own.</summary>
+    public static string SettingsFile { get; } = Path.Combine(Folder, "settings.json");
+
+    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\studio.db</c>: Studio's own library database.</summary>
+    public static string DatabaseFile { get; } = Path.Combine(Folder, "studio.db");
+
+    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\cache\thumbnails</c>: the library's thumbnail files.</summary>
+    public static string ThumbnailFolder { get; } = Path.Combine(Folder, "cache", "thumbnails");
 }

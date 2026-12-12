@@ -1,0 +1,709 @@
+@page "/lora-viewer"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Data.Legacy
+@using DiffusionNexus.Studio.Data.Library
+@using DiffusionNexus.Studio.Data.Store
+@using DiffusionNexus.Studio.Electron.Services.Library
+@using Microsoft.AspNetCore.Components.Sections
+@inject ILoraLibrary Library
+@inject ILegacyImportService Import
+@inject IStudioDatabase Database
+@inject IContentModeService ContentModes
+@inject IStudioSettingsStore SettingsStore
+
+@* The LoRA Viewer (slice 6, design "The LoRA Viewer page"): the import offer painted on the empty grid while Studio
+   has no cards, then the cards in the shared grid. View-only. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+@{
+    var view = _view = BuildView();
+}
+
+<SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
+
+<div class="lora-page">
+    @if (view.HiddenCount > 0 || view.Missing > 0)
+    {
+        <div class="lv-notes">
+            @if (view.HiddenCount > 0)
+            {
+                <p class="hidden-note">@LibraryText.Number(view.HiddenCount) hidden by SFW mode</p>
+            }
+            @if (view.Missing > 0)
+            {
+                <p class="lv-missing-note">@LibraryText.Count(view.Missing, "file", "files") no longer on disk · <a href="lora-viewer/missing">Review and clean up</a></p>
+            }
+        </div>
+    }
+
+    @if (view.Opening)
+    {
+        <LibraryWaiting Class="lv-opening" Text="@LibraryWaiting.OpeningText" />
+    }
+    else if (view.Loading)
+    {
+        <LibraryWaiting Class="lv-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+    else if (view.Surface is { } state)
+    {
+        <ImportSurface State="state" Probe="_probe" Progress="view.Progress" Message="@view.Message"
+                       OnStart="StartImport" OnRecheck="RecheckAsync" OnCancel="Import.Cancel" />
+    }
+    else if (view.ShowsGrid)
+    {
+        @if (view.ShowsProgress)
+        {
+            <ImportProgressLine Progress="view.Progress" OnCancel="Import.Cancel" />
+        }
+
+        <SelectionBar Selection="_selection" />
+
+        @* The grid's column, and the read-only detail panel beside it: a double-click opens it, another switches it. *@
+        <div class="lv-main @(_openCard is not null ? "with-detail" : null)">
+            @* SFW mode shows each card's safe picture (or none), so Showcase sizes the tile by that picture. *@
+            <SelectableGrid @ref="_grid" TItem="LoraCard" Items="view.Items" Selection="_selection" Layout="_layout"
+                            SelectionChanged="() => { }" OnOpen="OpenDetail"
+                            Title="c => c.Name" AspectRatio="view.SafeOnly ? SafeRatio : PrimaryRatio">
+                <Tile Context="card">
+                    <LoraTile Card="card" SafeOnly="view.SafeOnly" />
+                </Tile>
+            </SelectableGrid>
+
+            @if (_openCard is { } open)
+            {
+                <LoraDetailPanel Card="open" OnClose="CloseDetail" />
+            }
+        </div>
+    }
+</div>
+
+@code {
+    // By the card's key, not by reference: a reload brings new instances, and the same LoRA stays selected.
+    private readonly SelectionModel<LoraCard> _selection = new(EqualityComparer<LoraCard>.Default);
+
+    // The base-model ticks: the user's selection in every mode (owner, review of 2026-12-12). A mode switch or a reload
+    // never changes them; SFW only hides a tick it cannot show: the panel neither lists nor counts it, and the grid
+    // filters by the visible ticks alone (ActiveBaseModels). Only a click, "Unselect all" or the saved filter's read
+    // change them.
+    private readonly HashSet<string> _baseModels = new(StringComparer.Ordinal);
+
+    // The saved base-model filter (owner, 2026-12-12: saved with a button, as in the old app). Empty: nothing saved.
+    // Read once per page, on the first successful card load, where it becomes the ticks.
+    private readonly HashSet<string> _savedBaseModels = new(StringComparer.Ordinal);
+    private bool _savedRead;
+    private bool _saveFailed;
+
+    // The base models of every card of the library, in every mode, in the filter's order: a tick or a saved name that
+    // no card has is not part of the selection. Worked out when the cards change, not per render.
+    private IReadOnlyList<string> _allBaseModels = [];
+
+    // Cancelled when the page goes; never disposed, so a late read of its token cannot throw (it holds no timer).
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private GridLayout _layout = GridLayout.Grid;
+    private LoraSort _sort = LoraSort.NameAsc;
+    private string? _query;
+
+    // One load's cards, kept as they are: the grid needs the same instances from render to render.
+    private IReadOnlyList<LoraCard>? _cards;
+    private string? _loadError;
+
+    // The missing-files list of the same load, and its one number in the current mode (MissingFilesView, the same the
+    // missing-files page shows): worked out with the visible cards.
+    private IReadOnlyList<MissingFile> _missingFiles = [];
+    private int _missing;
+
+    // What SFW leaves of the cards, and their base models: worked out when the cards or the mode change, not per render.
+    private IReadOnlyList<LoraCard> _visible = [];
+    private int _hiddenCount;
+    private IReadOnlyList<string> _visibleBaseModels = [];
+
+    // The mode those were worked out for: a render that runs before the mode's event arrives works them out again.
+    private ContentMode? _visibleMode;
+
+    // The card the detail panel shows; null while it is closed. Only SFW or a reload that loses the card close it by
+    // themselves: the search and the base-model filter only narrow the grid.
+    private LoraCard? _openCard;
+
+    // The cards' grid, and whether the next render gives it the focus: ✕ or Esc closed the panel that had it.
+    private SelectableGrid<LoraCard>? _grid;
+    private bool _focusGrid;
+
+    // For the offer: the import log's newest run (read once per load) and the probe.
+    private ImportRunSummary? _lastRun;
+    private bool _lastRunRead;
+    private LegacyProbe? _probe;
+
+    // Everything below runs on the page's dispatcher, one piece at a time: plain fields are enough.
+    private bool _loading;
+    private bool _read;
+    private bool _reloadAgain;
+    private bool _checking;
+    private bool _disposed;
+
+    // Sees each run's end once, however little of the run reached the page. Made with the page, in OnInitializedAsync.
+    private ImportRunWatcher _runs = null!;
+
+    // The view of the last render; the header reads it.
+    private PageView _view = new(null, null, new ImportProgress(ImportPhase.Idle, 0, 0, null), false, false, [], 0, 0, [], Loading: true);
+
+    private RenderFragment? _header;
+
+    /// <summary>
+    /// The page's part of the header, one fragment for the page's life. SectionOutlet keys its content by the fragment
+    /// instance, and markup written inside SectionContent is a new fragment on every render: the header (the search
+    /// box with its text, its focus and its wait) would be rebuilt on each click. This one is only re-rendered.
+    /// </summary>
+    private RenderFragment Header => _header ??= @<text>
+        <span class="crumb"><b>LoRA Viewer</b></span>
+        @if (_view.ShowsGrid)
+        {
+            <LoraSearchBox Query="@_query" OnQueryChanged="OnQueryChanged" />
+            @if (_view.BaseModels.Count > 0)
+            {
+                <BaseModelFilter Options="_view.BaseModels" Selected="_baseModels" OnToggle="ToggleBaseModel" OnClear="ClearBaseModels"
+                                 IsSaved="IsFilterSaved" SaveFailed="_saveFailed" OnSave="SaveFilterAsync" />
+            }
+            <select class="lv-sort" aria-label="Sort" @bind="_sort">
+                <option value="@LoraSort.NameAsc">Name A–Z</option>
+                <option value="@LoraSort.RecentlyAdded">Recently added</option>
+                <option value="@LoraSort.RecentlyPublished">Recently published</option>
+            </select>
+            <div class="seg">
+                <button class="@(_layout == GridLayout.Grid ? "on" : null)" @onclick="() => _layout = GridLayout.Grid">Grid</button>
+                <button class="@(_layout == GridLayout.Showcase ? "on" : null)" @onclick="() => _layout = GridLayout.Showcase">Showcase</button>
+            </div>
+        }
+    </text>;
+
+    /// <summary>What one render shows; built from the fields and the services' current state.</summary>
+    private sealed record PageView(
+        ImportSurfaceState? Surface,
+        string? Message,
+        ImportProgress Progress,
+        bool ShowsGrid,
+        bool ShowsProgress,
+        IReadOnlyList<LoraCard> Items,
+        int HiddenCount,
+        int Missing,
+        IReadOnlyList<string> BaseModels,
+        bool Loading = false,
+        bool SafeOnly = false,
+        bool Opening = false);
+
+    // One delegate each for the page's life: Showcase's ratio of the picture the tiles show in the mode.
+    private static readonly Func<LoraCard, double> PrimaryRatio = c => c.PictureAspectRatio;
+    private static readonly Func<LoraCard, double> SafeRatio = c => c.SafePictureAspectRatio;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _runs = new ImportRunWatcher(Import);
+        ContentModes.Changed += OnModeChanged;
+        Import.Changed += OnImportChanged;
+        Import.BatchCommitted += OnBatchCommitted;
+        Database.Changed += OnDatabaseChanged;
+
+        // Still opening: "Opening your library…", and OnDatabaseChanged reads once it is ready. Unavailable: the page says
+        // why and asks the library nothing.
+        if (Database.Status != DatabaseStatus.Ready)
+            return;
+
+        // The static prerender of a full load (Ctrl+R) reads nothing: it would hold the HTML back, and the circuit's own
+        // instance reads it all again. It shows the header and "Loading…".
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        await ReloadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusGrid)
+            return;
+
+        _focusGrid = false;
+        if (_grid is not null && _view.ShowsGrid)
+            await _grid.FocusAsync();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ContentModes.Changed -= OnModeChanged;
+        Import.Changed -= OnImportChanged;
+        Import.BatchCommitted -= OnBatchCommitted;
+        Database.Changed -= OnDatabaseChanged;
+        _lifetime.Cancel();
+    }
+
+    private static bool IsRunning(ImportPhase phase) => ImportRunWatcher.IsRunningPhase(phase);
+
+    private PageView BuildView()
+    {
+        var progress = Import.Current;
+
+        // Read once: the library opens in the background and its status can change on another thread.
+        var status = Database.Status;
+
+        // Still opening: the header and "Opening your library…" (also in the static prerender).
+        if (status.IsOpening())
+            return new PageView(null, null, progress, false, false, [], 0, 0, [], Opening: true);
+
+        if (status != DatabaseStatus.Ready)
+            return Surface(ImportSurfaceState.Unavailable, Database.Error ?? "no reason was given.", progress, missing: 0);
+
+        if (_loadError is not null)
+            return Surface(ImportSurfaceState.Unavailable, _loadError, progress, missing: 0);
+
+        // Still loading (or the static prerender, which never loads): the header and "Loading…".
+        if (_cards is null)
+            return new PageView(null, null, progress, false, false, [], 0, 0, [], Loading: true);
+
+        var running = IsRunning(progress.Phase);
+
+        // The mode changed and its event is still on the way (it can come from another window): never a render of the
+        // previous mode's cards, nor of its missing count.
+        if (_visibleMode != ContentModes.Mode)
+            RefreshVisible();
+
+        // No cards at all, counted before SFW, search and the base-model filter: the import surface instead of the grid.
+        if (_cards.Count == 0)
+        {
+            if (running)
+                return Surface(ImportSurfaceState.Importing, null, progress, _missing);
+
+            // This session's own failure is the newest word; it comes before the log.
+            if (progress.Phase == ImportPhase.Failed)
+                return Surface(ImportSurfaceState.Failed, progress.Message ?? "no reason was given.", progress, _missing);
+
+            if (!_lastRunRead)
+                return Surface(ImportSurfaceState.Checking, null, progress, _missing);
+
+            // Imported, but none of its LoRA files is here: not an offer to run it all again.
+            if (_lastRun?.Outcome == ImportOutcomes.Completed)
+                return Surface(ImportSurfaceState.ImportedNothing, null, progress, _missing);
+
+            var probed = _probe?.Outcome switch
+            {
+                null => ImportSurfaceState.Checking,
+                LegacyProbeOutcome.Found => ImportSurfaceState.Found,
+                LegacyProbeOutcome.NotFound => ImportSurfaceState.NotFound,
+                LegacyProbeOutcome.TooOld => ImportSurfaceState.TooOld,
+                _ => ImportSurfaceState.Unreadable,
+            };
+            return Surface(probed, null, progress, _missing);
+        }
+
+        // Whatever path set it, a panel never shows a card that is not visible now.
+        if (_openCard is not null && !_visible.Contains(_openCard))
+            _openCard = null;
+
+        var items = LoraCardFilter.Apply(_visible, _query, ActiveBaseModels(), _sort);
+        // The tiles follow the mode the visible cards were worked out for.
+        return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels,
+            SafeOnly: _visibleMode == ContentMode.Sfw);
+    }
+
+    private static PageView Surface(ImportSurfaceState state, string? message, ImportProgress progress, int missing) =>
+        new(state, message, progress, false, false, [], 0, missing, []);
+
+    // The ticks the grid filters by: the visible ones. A tick SFW hides must not narrow the grid, and with only hidden
+    // ticks the set is empty, which Apply takes as "all". At most about 40 names, once per render.
+    private HashSet<string> ActiveBaseModels() => new(_visibleBaseModels.Where(_baseModels.Contains), StringComparer.Ordinal);
+
+    /// <summary>
+    /// What SFW leaves visible, and the base-model filter's options for it, so a hidden card cannot even name its base
+    /// model. A detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing of an NSFW card stays
+    /// on screen in SFW mode. The missing note's number follows the mode too. Run when the cards or the mode change. The
+    /// ticks are left as they are: a tick SFW hides is kept, and it counts again back in NSFW.
+    /// </summary>
+    private void RefreshVisible()
+    {
+        var mode = ContentModes.Mode;
+        var visible = ContentRules.Filter(_cards ?? [], c => c.IsNsfw, mode);
+        _visible = visible.Items;
+        _visibleMode = mode;
+        _hiddenCount = visible.HiddenCount;
+        _visibleBaseModels = LoraCardFilter.BaseModelsOf(visible.Items);
+        _missing = MissingFilesView.Of(_missingFiles, mode).Count;
+
+        // By key: a reload brings an equal card as a new instance, and the panel stays as it is.
+        if (_openCard is not null && !_visible.Contains(_openCard))
+            _openCard = null;
+    }
+
+    /// <summary>
+    /// Reads the cards and the missing count. Never two reads at once: a call while one runs asks for one more read
+    /// after it, however many calls arrive meanwhile.
+    /// </summary>
+    private async Task ReloadAsync()
+    {
+        // An import event during the static prerender reads nothing either.
+        if (Database.Status != DatabaseStatus.Ready || !RendererInfo.IsInteractive)
+            return;
+
+        // The library's first read in this page has started: its Changed event no longer needs to start one.
+        _read = true;
+
+        if (_loading)
+        {
+            _reloadAgain = true;
+            return;
+        }
+
+        _loading = true;
+        try
+        {
+            do
+            {
+                _reloadAgain = false;
+                await LoadAsync();
+                if (_disposed)
+                    return;
+
+                StateHasChanged();
+            }
+            while (_reloadAgain);
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        await EnsureOfferAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var cards = await Library.GetCardsAsync(_lifetime.Token);
+
+            // The saved filter, once per page, before the cards are set: no render shows them unfiltered first.
+            if (!_savedRead)
+                await ReadSavedFilterAsync();
+
+            _cards = cards;
+            _allBaseModels = LoraCardFilter.BaseModelsOf(cards);
+            _loadError = null;
+
+            // A new load reads the import log again (once), should the surface need it.
+            _lastRunRead = false;
+            RefreshVisible();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The page went.
+            return;
+        }
+        catch (Exception ex)
+        {
+            // Shown like an unavailable library; the circuit lives on.
+            _loadError = ex.Message;
+            return;
+        }
+
+        if (_disposed)
+            return;
+
+        // The cards show now. The missing list asks the disk whether each file's drive is there, and for a
+        // network share that is switched off Windows takes about 20 seconds to say no: the grid never waits
+        // for that, only the note does.
+        StateHasChanged();
+
+        try
+        {
+            _missingFiles = await Library.GetMissingFilesAsync(_lifetime.Token);
+            RefreshVisible();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The page went.
+        }
+        catch (Exception)
+        {
+            // The note keeps its last number. The cards are read and shown; a list that cannot be read is
+            // reported where it matters, on the missing-files page.
+        }
+    }
+
+    /// <summary>
+    /// Reads the saved base-model filter, and it becomes the ticks: the user cannot have ticked anything before the
+    /// first card load. A name the cards of this load lack is kept and counts once cards with it arrive (a first load
+    /// without cards uses nothing up). A read that fails counts as nothing saved and never fails the load.
+    /// </summary>
+    private async Task ReadSavedFilterAsync()
+    {
+        try
+        {
+            var saved = (await SettingsStore.LoadAsync(_lifetime.Token)).Settings.LoraViewerBaseModels ?? [];
+            _savedBaseModels.UnionWith(saved);
+            _baseModels.UnionWith(saved);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
+        {
+            // The store never throws for a bad file; anything else is no saved filter.
+        }
+
+        _savedRead = true;
+    }
+
+    /// <summary>
+    /// The selection is the saved filter: the same in every mode, so a tick SFW hides counts. Only names some card of the
+    /// library has are compared, so a dead name never turns the button on. Nothing saved and nothing ticked counts as
+    /// saved: there is nothing to save.
+    /// </summary>
+    private bool IsFilterSaved => _allBaseModels.All(name => _baseModels.Contains(name) == _savedBaseModels.Contains(name));
+
+    /// <summary>
+    /// "Save filter": the selection as it is, also the ticks SFW hides, without names no card of the library has any
+    /// more: those leave the ticks too, so a card that brings such a name back later is not filtered by a tick nobody
+    /// could see. In the order of the filter's list, so the file is stable. The names are taken before the write; a tick
+    /// changed meanwhile stays, and the button turns on again by itself. A failure says so and keeps the button.
+    /// </summary>
+    private async Task SaveFilterAsync()
+    {
+        if (_cards is null)
+            return;
+
+        _baseModels.IntersectWith(_allBaseModels);
+        List<string> names = [.. _allBaseModels.Where(_baseModels.Contains)];
+
+        try
+        {
+            await SettingsStore.SaveLoraViewerBaseModelsAsync(names, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The page went.
+            return;
+        }
+        catch (Exception)
+        {
+            // The settings file is locked or unusable: the note says so, and the button stays for another try. Not
+            // when a tick changed while the write ran: the note would be about a selection nobody tried to save.
+            _saveFailed = _allBaseModels.Where(_baseModels.Contains).SequenceEqual(names);
+            return;
+        }
+
+        _savedBaseModels.Clear();
+        _savedBaseModels.UnionWith(names);
+        _saveFailed = false;
+    }
+
+    /// <summary>
+    /// What the surface needs when there is no card, no import running and no failed run to show: the import log's
+    /// newest run (once per load), then, unless that run completed, the probe.
+    /// </summary>
+    private async Task EnsureOfferAsync()
+    {
+        var needed = RendererInfo.IsInteractive
+            && Database.Status == DatabaseStatus.Ready
+            && _loadError is null
+            && _cards is { Count: 0 }
+            && !IsRunning(Import.Current.Phase)
+            && Import.Current.Phase != ImportPhase.Failed;
+
+        if (!needed || _checking || _disposed)
+            return;
+
+        _checking = true;
+        try
+        {
+            if (!_lastRunRead)
+            {
+                try
+                {
+                    _lastRun = await Import.GetLastRunAsync(_lifetime.Token);
+                }
+                catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception)
+                {
+                    // Counts as no last run: the probe states show.
+                    _lastRun = null;
+                }
+
+                _lastRunRead = true;
+            }
+
+            if (_lastRun?.Outcome != ImportOutcomes.Completed && _probe is null)
+            {
+                try
+                {
+                    _probe = await Import.ProbeAsync(_lifetime.Token);
+                }
+                catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // The probe reports its own failures; this is one it could not (the settings file, say).
+                    _probe = new LegacyProbe(LegacyProbeOutcome.Unreadable, "", 0, 0, ex.Message);
+                }
+            }
+        }
+        finally
+        {
+            _checking = false;
+        }
+
+        // A load that landed while this waited asked for a fresh read of the log, and its own call returned at
+        // _checking: read it now. Bounded: each pass marks the log read (a failed read too) or ends with the page;
+        // only another load can ask again.
+        if (!_lastRunRead && !_disposed)
+            await EnsureOfferAsync();
+
+        if (!_disposed)
+            StateHasChanged();
+    }
+
+    // A run that ends before Start() returns is still seen ending: its end is a new end state (ImportRunWatcher).
+    private void StartImport() => Import.Start();
+
+    private Task RecheckAsync()
+    {
+        _probe = null;
+        return EnsureOfferAsync();
+    }
+
+    /// <summary>
+    /// A double-click on a card; the grid's own selection is left as the click made it. Blazor keeps a removed tile's
+    /// handlers callable until the browser acknowledges the render that removed it, so a double-click that races an SFW
+    /// switch can still name a card SFW now hides: only a visible card opens.
+    /// </summary>
+    private void OpenDetail(LoraCard card)
+    {
+        RefreshVisibleIfModeChanged();
+        if (_visible.Contains(card))
+            _openCard = card;
+    }
+
+    // ✕ or Esc: the panel and the focus in it go, so the keyboard goes back to the cards (Ctrl+A, Esc, Ctrl+C). A panel
+    // that SFW or a reload closes leaves the focus alone: the user may be typing in the search box.
+    private void CloseDetail()
+    {
+        _openCard = null;
+        _focusGrid = true;
+    }
+
+    /// <summary>
+    /// A row of the base-model filter. Internal for the tests: a click on a row SFW just removed can still arrive (see
+    /// <see cref="OpenDetail"/>), and a name that is not among the visible base models is one the user cannot see: it
+    /// must neither become a tick nor lose one.
+    /// </summary>
+    internal void ToggleBaseModel(string baseModel)
+    {
+        RefreshVisibleIfModeChanged();
+        if (!_visibleBaseModels.Contains(baseModel))
+            return;
+
+        // A new selection: an old save failure is no longer what the note is about.
+        _saveFailed = false;
+        if (!_baseModels.Remove(baseModel))
+            _baseModels.Add(baseModel);
+    }
+
+    // The filter's "Unselect all": every base model the user can see again. A tick SFW hides can be neither seen nor
+    // unticked there, so it stays; a tick for a name no card has (a saved name whose LoRAs are gone or not imported
+    // yet) goes, or it would filter the grid by itself when such a card arrives. Judged in the current mode, as a
+    // row click is.
+    private void ClearBaseModels()
+    {
+        RefreshVisibleIfModeChanged();
+        _saveFailed = false;
+        _baseModels.RemoveWhere(name => _visibleBaseModels.Contains(name) || !_allBaseModels.Contains(name));
+    }
+
+    // A handler that runs before the mode's event arrives judges by the new mode too.
+    private void RefreshVisibleIfModeChanged()
+    {
+        if (_cards is not null && _visibleMode != ContentModes.Mode)
+            RefreshVisible();
+    }
+
+    // The search box raises this once its wait is over; typing itself renders nothing.
+    private void OnQueryChanged(string query) => _query = query;
+
+    // The import raises its events on its own thread, the mode on the caller's: both are marshalled. The grid's
+    // SelectionChanged re-renders on selection changes, so the page does not subscribe to the model.
+    private void OnModeChanged() => Post(() =>
+    {
+        RefreshVisible();
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
+
+    private void OnImportChanged() => Post(async () =>
+    {
+        // Once per run, also for a run this page never saw going.
+        var ended = _runs.TakeEnded() is not null;
+        StateHasChanged();
+
+        if (ended)
+        {
+            // One more read, so the grid shows the run's last batch whatever events were missed. The counts on the
+            // surface must not be from before the run: a fresh probe.
+            _probe = null;
+            await ReloadAsync();
+        }
+        else
+        {
+            await EnsureOfferAsync();
+        }
+    });
+
+    private void OnBatchCommitted() => Post(ReloadAsync);
+
+    /// <summary>
+    /// The library opens in the background (owner's decision, 2026-12-11). Each change of its status renders the page
+    /// again; once it is ready the page reads, once, as it does on open when the library is already there.
+    /// </summary>
+    private void OnDatabaseChanged() => Post(async () =>
+    {
+        StateHasChanged();
+
+        if (!_read)
+            await ReloadAsync();
+    });
+
+    /// <summary>
+    /// Runs the work on the page's dispatcher. An event already on its way when the page went does nothing, and never
+    /// throws into the thread that raised it.
+    /// </summary>
+    private void Post(Func<Task> work)
+    {
+        if (_disposed)
+            return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    // Not lost in a discarded task: the circuit handles it like any other component error.
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+        }
+    }
+}

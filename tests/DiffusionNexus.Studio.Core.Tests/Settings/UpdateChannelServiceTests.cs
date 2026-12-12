@@ -198,5 +198,14 @@ public class UpdateChannelServiceTests
 
         public Task SaveStartModeAsync(DiffusionNexus.Studio.Core.Content.StartMode start, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the start mode.");
+
+        public Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the legacy database path.");
+
+        public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the LoRA Viewer's filter.");
+
+        public Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save imported settings.");
     }
 }

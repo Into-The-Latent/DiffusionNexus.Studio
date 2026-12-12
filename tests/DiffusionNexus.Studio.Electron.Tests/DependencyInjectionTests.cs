@@ -1,5 +1,10 @@
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Data;
+using DiffusionNexus.Studio.Data.Legacy;
+using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -30,14 +35,28 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost),
+        typeof(ILoraLibrary),
+        typeof(ILegacyImportService),
+        typeof(IStudioDatabase),
+        typeof(IDesktopShell),
+        typeof(IStudioSettingsStore),
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };
 
-    private static ServiceProvider BuildAppContainer()
+    private static ServiceProvider BuildAppContainer() => BuildAppContainer(out _);
+
+    /// <param name="folder">The temp folder the container's files would go into.</param>
+    private static ServiceProvider BuildAppContainer(out string folder)
     {
         var services = new ServiceCollection();
         services.AddStudioCore();
+
+        // A temp path that nothing creates (no test here initializes the database), never Studio's real file.
+        folder = Path.Combine(Path.GetTempPath(), $"dn-studio-di-{Guid.NewGuid():N}");
+        services.AddStudioData(new StudioDataOptions(
+            Path.Combine(folder, "studio.db"), Path.Combine(folder, "thumbnails"), Path.Combine(folder, "old", "Diffusion_Nexus-core.db")));
+
         services.AddStudioHostServices();
         services.AddStudioMockups();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
@@ -49,6 +68,79 @@ public class DependencyInjectionTests
         using var provider = BuildAppContainer();
 
         provider.GetRequiredService<SearchIndex>().Find("anime", ContentMode.Nsfw).Entries.Should().ContainSingle(e => e.Kind == "Dataset");
+    }
+
+    [Fact]
+    public void The_library_database_resolves_without_touching_its_file()
+    {
+        using var provider = BuildAppContainer(out var folder);
+
+        // Program.cs resolves it to start its opening in the background; resolving alone must not open anything.
+        var database = provider.GetRequiredService<IStudioDatabase>();
+
+        database.Status.Should().Be(DatabaseStatus.NotInitialized);
+        Directory.Exists(folder).Should().BeFalse("resolving creates neither the folder nor the file");
+    }
+
+    [Fact]
+    public void The_import_service_resolves_as_one_idle_singleton()
+    {
+        using var provider = BuildAppContainer();
+
+        // Resolving reads nothing and starts nothing: the import runs only when a page starts it.
+        var import = provider.GetRequiredService<ILegacyImportService>();
+
+        import.Should().BeSameAs(provider.GetRequiredService<ILegacyImportService>());
+        import.Current.Phase.Should().Be(ImportPhase.Idle);
+    }
+
+    [Fact]
+    public void The_lora_library_resolves_as_one_singleton()
+    {
+        using var provider = BuildAppContainer();
+
+        // Resolving opens nothing: each query makes its own context when a page calls it.
+        var library = provider.GetRequiredService<ILoraLibrary>();
+
+        library.Should().BeSameAs(provider.GetRequiredService<ILoraLibrary>());
+    }
+
+    [Fact]
+    public void The_desktop_shell_resolves_as_the_null_shell_outside_Electron()
+    {
+        using var provider = BuildAppContainer();
+
+        // The test runner is not Electron: the shell's actions must do nothing instead of calling the bridge.
+        provider.GetRequiredService<IDesktopShell>().Should().BeOfType<NullDesktopShell>();
+    }
+
+    [Fact]
+    public void The_library_does_not_log_every_sql_command()
+    {
+        using var provider = BuildAppContainer();
+
+        // One import runs tens of thousands of commands, and EF Core logs each at Information by default.
+        var rules = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.Extensions.Logging.LoggerFilterOptions>>().Value.Rules;
+
+        rules.Should().ContainSingle(r => r.CategoryName == "Microsoft.EntityFrameworkCore")
+            .Which.LogLevel.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
+    }
+
+    [Fact]
+    public void The_web_server_does_not_log_every_picture_request()
+    {
+        using var provider = BuildAppContainer();
+
+        // A grid of ~1,800 lazy pictures asks the picture endpoint once each, and ASP.NET Core logs about five lines per
+        // request at Information by default.
+        var rules = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.Extensions.Logging.LoggerFilterOptions>>().Value.Rules;
+
+        rules.Should().ContainSingle(r => r.CategoryName == "Microsoft.AspNetCore")
+            .Which.LogLevel.Should().Be(Microsoft.Extensions.Logging.LogLevel.Warning);
+
+        // "Now listening on …" stays: no rule covers the host's lifetime category.
+        rules.Should().NotContain(r => r.CategoryName != null
+            && "Microsoft.Hosting.Lifetime".StartsWith(r.CategoryName, StringComparison.Ordinal));
     }
 
     [Theory]

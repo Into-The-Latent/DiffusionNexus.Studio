@@ -16,13 +16,15 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 
 | Project | Role |
 |---|---|
-| `src/DiffusionNexus.Studio.Core` | Framework-free: settings (update channel, sidebar state) |
+| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`) |
+| `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
 | `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, the shell, pages |
 | `tests/DiffusionNexus.Studio.Core.Tests` | xUnit |
+| `tests/DiffusionNexus.Studio.Data.Tests` | xUnit, on temp-file SQLite databases |
 | `tests/DiffusionNexus.Studio.Electron.Tests` | xUnit + bunit: updater, shell, pages, mockups |
 
-- .NET SDK pinned in `global.json` (10.0.404). All projects `net10.0`, Nullable + ImplicitUsings.
-- Test packages: xUnit 2.9.3, Moq 4.20.72, bunit 2.8.6, FluentAssertions **7.2.2 (never 8.x: commercial licence)**.
+- .NET SDK pinned in `global.json` (10.0.405). All projects `net10.0`, Nullable + ImplicitUsings.
+- Test packages: xUnit 2.9.3, Moq 4.21.0, bunit 2.15.2, FluentAssertions **7.2.2 (never 8.x: commercial licence)**.
 - After every change: build with 0 warnings, then run the tests.
 - `dotnet run` starts Electron and opens a window: move it to the BenQ monitor before looking at it.
 - Branches: `main` plus `feature/`, `bugfix/`, `hotfix/`, merged by PR. There is no `develop`.
@@ -37,6 +39,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Layout:** `Components/Layout/` holds `MainLayout`, `Sidebar`, `SearchPalette` and `ShellFooter`.
   - The header's middle part belongs to the page: `<PageHeader Title="…" />`, or a page's own
     `<SectionContent SectionName="@MainLayout.HeaderSection">`.
+  - A page that keeps state in its header (a search box) passes **one stable `RenderFragment`**
+    (`ChildContent="Header"`, a property that makes the fragment once and keeps it in `_header`, as
+    `LoraViewerPage` does). The section outlet keys its content by the fragment instance, and inline
+    markup makes a new one on every render, which rebuilds the whole header: the input loses its focus
+    and text.
   - The shell CSS is global in `wwwroot/app.css`, because section content and `NavLink`'s `<a>` never
     carry a scope attribute.
 - **Studio's look is the goggles cat, never the installer's artwork**, so the two apps can be told
@@ -46,12 +53,20 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the Ctrl K search
   (`SearchIndex` over every registered `ISearchSource`) both read it. A planned entry is shown
   dimmed, is not a link and is not in search.
-- **`wwwroot/shell.js` is the only JavaScript:** Ctrl K (search), Ctrl+Shift+N (content mode), and
+- **`wwwroot/shell.js` is the only JavaScript file:** Ctrl K (search), Ctrl+Shift+N (content mode), and
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#).
+  - The one allowed inline handler is the `onerror` class swap on a library picture (`LoraTile`,
+    `LoraPictureStrip`), which shows "No preview" when a picture fails to load. A Blazor handler would
+    cost one event handler per tile and a round trip per failed picture. No other inline script.
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
   the channel and the sidebar state never overwrite each other, not even a channel value this build
   cannot read. A file without a channel key is Stable without a reset.
+  - The one save that writes several keys is the import's `SaveImportedIfAbsentAsync`: one locked
+    write that fills only keys that are absent, so "only where absent" is atomic.
+  - Reads take the same lock as the saves, so this process never reads while it moves the new file
+    into place (Windows refuses the move then). A save retries a short moment when another process
+    holds the file (antivirus, a second Studio), and so does a read that meets a sharing violation.
 - **Content mode (SFW / NSFW)** (slice 3, design `docs/superpowers/specs/2026-12-07-content-mode-switch-design.md`):
   **one switch for the whole app, no per-module toggles or overrides, ever** (owner decision).
   - `IContentModeService` (Core) holds the mode and the start setting (`contentMode` / `startMode` in
@@ -68,7 +83,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     checkbox; Ctrl+A, Esc, Ctrl+C; double-click opens; a click on empty space does nothing.
   - The grid gets the visible items (already through `ContentRules`) and calls `SetItems`, so hidden
     items leave the selection. Layouts: Grid, Showcase (masonry comes in slice 7).
-  - Buttons inside a tile go in `TileTool`, so they never select the tile.
+  - Buttons inside a tile go in `TileTool`, so they never select the tile. A tile's buttons share one
+    `TileTool` (with ~1,800 LoRA cards, one per button was ~5,400 components more).
+  - The grid caches each item's click, double-click and checkbox handlers while the item is in `Items`
+    (by reference, pruned when `Items` changes), so a render sends no new handler IDs for untouched
+    tiles, and it renders only for a selection change or new parameters: one grid render per click.
   - The bar takes the model (`<SelectionBar Selection="_selection">`) and reads count and total from
     it. The page re-renders through the grid's required `SelectionChanged` (`"() => { }"`), never by
     subscribing to the model. Items must be distinct (comparer and `Equals`) and the same instances
@@ -93,6 +112,103 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     `Program.cs` and `DependencyInjectionTests`.
   - A real module replaces its mock page; when none are left, delete both folders, that call, and
     the "MOCKUP pages" block at the end of `wwwroot/app.css`.
+
+## Library data
+
+Slice 6 (design `docs/superpowers/specs/2026-12-08-lora-library-design.md`, with an "As built" list at
+its end). Studio has its own SQLite library, `%LocalAppData%\DiffusionNexus.Studio\studio.db`, and
+thumbnails as files in `…\cache\thumbnails`. It never shares a database file with the old app.
+
+- **No database context outside `DiffusionNexus.Studio.Data`.** `StudioDbContext`, its entities and
+  `LegacyDbContext` are `internal`; pages get plain data objects (Core, `Library/LibraryModels.cs`)
+  from public singleton services (`IStudioDatabase`, `ILegacyImportService`, `ILoraLibrary`).
+  - Every method opens its own context (`await factory.CreateDbContextAsync(ct)`) and disposes it
+    before it returns. **Never inject or keep a context in a component or a field:** a Blazor scope
+    lives as long as the window, and a long-lived context shows rows that are already deleted.
+  - A read of several statements that feeds an NSFW verdict runs in one deferred read transaction
+    (`LoraCards.BeginReadAsync`), so cards and their pictures come from one snapshot.
+  - Dates are stored as UTC ticks (`UtcTicksConverter`), so SQLite compares and sorts them. EF's own
+    `DateTimeOffsetToBinaryConverter` orders by local clock time and must not be used.
+  - File paths are compared in memory with `OrdinalIgnoreCase`, never in SQL: SQLite's `NOCASE` folds
+    ASCII only, so a path with an umlaut would not match in another case.
+  - A new migration: `dotnet ef migrations add <Name> --project src/DiffusionNexus.Studio.Data
+    --context StudioDbContext --output-dir Store/Migrations` (the assembly holds two contexts).
+- **Startup** (`StudioDatabase.InitializeAsync`): with a migration pending on an existing file it first
+  makes a backup (`studio.db.before-<migration id>.bak`, never replacing an older one: the next is
+  `.2.bak`), migrates, and restores the backup if migrating fails.
+  - **The opening runs in the background; the window never waits for it** (owner, 2026-12-11).
+    `Program.cs` calls `LibraryStartup.StartOpening` (thread pool, never throws) after the settings and
+    the content mode are loaded, then `app.Run()`. `InitializeAsync` runs once (a second call gets the
+    running task).
+  - The status goes `NotInitialized` → `Opening` → `Ready` or `Unavailable`; `IStudioDatabase.Changed`
+    is raised after each change, on the opening's thread. **`NotInitialized` and `Opening` both mean
+    "opening"** (`DatabaseStatus.IsOpening()`).
+  - While it opens, the LoRA Viewer, the missing-files page and the Settings section's "Last import" show
+    "Opening your library" (`LibraryWaiting`: a `role="status"` line whose three CSS-only dots are its
+    ellipsis, still under `prefers-reduced-motion`; the `aria-label` keeps the "…". Also every "Loading"
+    line, the detail panel's too). They subscribe to `Changed` through their `Post` helper and load once
+    it is `Ready`, without the user doing anything. The Settings section shows the old database's path
+    and probe meanwhile; "Import again" stays off until `Ready`. An import started meanwhile fails with
+    "Studio's library is still opening." and touches no file (no log row).
+  - **The picture endpoint answers 404 until the library is `Ready`**, without touching the file (it may
+    be mid-backup or mid-migration).
+  - **Never stamp a migration, never add a column by hand, never silence
+    `PendingModelChangesWarning`.** `SchemaTests.Model_HasNoPendingChanges` is the guard.
+  - The app always starts. A library that cannot be opened is `Unavailable`, and every page that
+    needs it says "Studio's library could not be opened: …" instead of its content.
+  - **Library pages make no library call in the static prerender** (`RendererInfo.IsInteractive`): they
+    render their header and the waiting line and read in the circuit, so a full reload is not held back
+    and reads (or checks the disk) once. Their bunit tests set an interactive `RendererInfo`.
+- **The local server answers only to localhost names** (`LocalHosts`: `AllowedHosts`
+  "localhost;127.0.0.1;[::1]", set before `Build()`). A rebound domain in the user's browser gets 400.
+  A new window must load one of these names.
+- **The old app's database is only ever read**, and its file stays byte for byte as it was.
+  - Only `LegacyProber` and `LegacySnapshot` touch it, through `ReadOnlyDatabase` (`Mode=ReadOnly`,
+    no pooling). The importer reads only a backup-API copy in a temp folder.
+  - `ReadOnlyDatabase` removes the empty `-wal` / `-shm` its own open created, never a `-wal` with
+    data and **never a `-journal`**: those belong to the old app, and deleting one corrupts its file.
+- **The import is add-only** (`LegacyImporter`, one run at a time through `LegacyImportService`).
+  - Studio's state is read once before the first batch. An old model is skipped when Studio already
+    has its legacy id, one of its file paths (case ignored), its Civitai model id or one of its
+    version ids, or when it is in `DismissedLegacyModels`. A matching hash alone never skips.
+  - Settings come first, after the copy and before any model, and only into keys that are absent: the
+    cards that fill in during a first import already follow the imported LoRA folders. A failing
+    settings step fails the run before any model is brought over. The two protected API key texts are
+    passed through as they are and must never reach a page, a log line or an error message
+    (`ImportedSettings` prints them as `***`).
+  - 100 models per batch, each in its own context and transaction. Thumbnail files are written before
+    the batch is saved and deleted again if it fails.
+  - Every run writes a `LegacyImports` row, also one that ends before the importer starts (except one
+    started while the library still opens: it touches no file); its outcome
+    is one of `ImportOutcomes`. A run whose row cannot be written ends `Failed`.
+  - A page learns that a run ended from `ImportRunWatcher` (a new end state of the service), never
+    from having seen it running: a short run, or one started from another window, would be missed.
+- **Cards** (`ILoraLibrary.GetCardsAsync`) follow the old viewer's rules; the design lists them. One
+  card per Civitai page and enabled LoRA folder; LoRA family only; files verified missing are left out.
+  - The NSFW verdict is `LoraNsfwRules` in Core, a port of the old `NsfwPolicy` with its tests. The
+    user's rating wins (the card's own row first), an unrated card is hidden.
+  - **In SFW mode a card shows its safe picture or "No preview", never an NSFW picture** (owner,
+    2026-12-11). `PictureId` is NSFW mode's (the old primary rule); `SafePictureId` is the shown
+    version's first safe still, else its first safe picture, else the same through the other installed
+    versions newest first, else none (`LoraNsfwRules.SafePictureIndex`, each picture judged in its own
+    version). The page passes `SafeOnly` to `LoraTile` and Showcase uses the shown picture's ratio.
+  - `LoraTile` renders only when it gets a new card instance, or when a mode switch changes the picture it
+    shows, and the search box keeps its own text: with about 1,800 cards a keystroke or a click must not
+    re-render every tile.
+- **Pictures** come from one endpoint, `GET /library/images/{id}?size=thumb|full&v={version}`
+  (`LibraryImageEndpoint`). It serves only what a database row names, never a path or URL from the
+  request: the thumbnail file, a local preview (picture and video types only), or a redirect to an
+  http(s) address. A file that is gone or locked falls through to the next source, never a 500.
+  - Picture URLs carry a version token and are built only by `LibraryImageUrls` (Core). A library
+    started over counts its ids from 1 again, so an id alone never names a picture for good: an answer
+    is cached for good (`immutable`) only when the request's token matches the row's; every other file
+    answer is `no-cache` with an ETag of the token and the file.
+- **Missing files** (`/lora-viewer/missing`): the cleanup removes rows from Studio's library, never a
+  file on disk and nothing in the old app. A file on a drive that is not reachable right now is
+  "unknown": it is neither flagged nor removed. So is a file under a junction or symbolic link whose
+  target is offline, and one whose drive dropped out during the check (the roots of the files found
+  absent are asked once more before anything is written). A model removed completely is remembered in
+  `DismissedLegacyModels`, so "Import again" does not bring it back.
 
 ## Releasing: the release button
 

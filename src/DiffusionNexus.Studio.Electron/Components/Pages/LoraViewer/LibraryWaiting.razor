@@ -1,0 +1,20 @@
+@* The quiet waiting line of the library: "Opening your library" while Studio's library opens in the background (owner's
+   decision, 2026-12-11), and "Loading" on the pages and the detail panel, so all look alike. The three dots that pulse
+   after the text are its ellipsis (CSS only, app.css, .lv-waiting); under reduced motion they stand still and still read
+   as one. The accessible name keeps the written ellipsis; the dots are hidden from assistive tools. On one line: the
+   text is the line's whole text content. *@
+<p class="lv-waiting @Class" role="status" aria-label="@($"{Text}…")">@Text<span class="lv-waiting-dots" aria-hidden="true"><span></span><span></span><span></span></span></p>
+
+@code {
+    /// <summary>What the library pages say while the library opens; the dots are its ellipsis.</summary>
+    public const string OpeningText = "Opening your library";
+
+    /// <summary>What the library pages say before their first read; the dots are its ellipsis.</summary>
+    public const string LoadingText = "Loading";
+
+    /// <summary>The words, without an ellipsis: the dots are it.</summary>
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    /// <summary>The page's own class for the line (its spacing, and what tests find it by).</summary>
+    [Parameter] public string? Class { get; set; }
+}
