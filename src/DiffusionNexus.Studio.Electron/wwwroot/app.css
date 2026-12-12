@@ -1416,7 +1416,8 @@ html, body {
     color: var(--muted);
 }
 
-/* Above the docked viewer (35), as the SFW menu. */
+/* The SFW menu's numbers. Unlike that menu this one lives in the header's .center, which is dimmed and takes no
+   clicks while the docked viewer is open: it is never above the viewer. */
 .bmf-backdrop {
     position: fixed;
     inset: 0;

@@ -19,7 +19,7 @@ internal static class LoraFixtures
             cut.Find("button.bmf-btn").Click();
     }
 
-    /// <summary>The filter's rows as the panel lists them, with an empty search (opens the panel).</summary>
+    /// <summary>The filter's rows as the panel lists them now (opens the panel when it is closed; a search typed before stays).</summary>
     public static IReadOnlyList<string> FilterOptions(IRenderedComponent<IComponent> cut)
     {
         OpenFilter(cut);
