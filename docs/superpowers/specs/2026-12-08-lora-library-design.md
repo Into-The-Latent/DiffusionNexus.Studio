@@ -726,11 +726,12 @@ reviews that led to it are in the PR.
   (Studio's list already holds only the base models of LoRAs in the library).
 - **The base-model filter is saved with a button, as in the old app.** "Save filter" in the panel writes
   the ticks to the settings file (`loraViewerBaseModels`, in the list's order); the viewer reads it once per
-  visit, on its first successful card load. While the ticks are exactly what the saved filter gives in the
-  current view, they stay what it gives in the new view: SFW and back, or a reload that brings the cards
-  (a first load without any, an import batch), ticks again what SFW or a missing card took away. Once the
-  user changed a tick, nothing is re-applied, and the ticks only lose what is no longer visible. A save in
-  SFW mode keeps a saved base model that only NSFW LoRAs have, since SFW can
+  visit, on its first successful card load. The ticks follow the saved filter until the user changes one;
+  they follow it again once the user's ticks are the saved filter again or after a save. While they follow
+  it, SFW and back, or a reload that brings the cards (a first load without any, an import batch), ticks
+  again what SFW or a missing card took away. Ticks the user changed are never put back by the saved
+  filter (also not after a mode switch in which they happen to look like it); they only lose what is no
+  longer visible. A save in SFW mode keeps a saved base model that only NSFW LoRAs have, since SFW can
   neither show nor untick it; a saved name that no LoRA of the library has any more is dropped by the next
   save. "Show only selected", the search text and the sort order are not saved. Follow-up issues: one
   search box for the whole app; remembering the sort order.

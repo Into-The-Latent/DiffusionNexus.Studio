@@ -1083,6 +1083,81 @@ public class LoraViewerPageTests : BunitContext
         _settings.SavedBaseModels.Should().BeEmpty();
     }
 
+    // Review round 2: after the user unticked Pony, the ticks look like the saved filter in SFW (Pony is hidden there),
+    // but they are the user's. Back in NSFW Pony stays unticked.
+    [Fact]
+    public async Task SavedFilter_AnUntickSfwHides_IsNotPutBackInNsfw()
+    {
+        SaveBaseModels("Pony", "SDXL 1.0");
+        _library.Cards = PonyOnlyNsfwCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
+
+        ClickFilterRow(cut, "Pony");
+        TileNames(cut).Should().Equal("A");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        // True in this view: the ticks are what the saved filter gives here.
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Flux.1 D", "SDXL 1.0"));
+        FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
+        SaveFilterNote(cut).Should().Be("Saved filter");
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Flux.1 D", "Pony", "SDXL 1.0"));
+        FilterTicked(cut, "Pony").Should().BeFalse();
+        FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
+        TileNames(cut).Should().Equal("A");
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeFalse();
+        SaveFilterNote(cut).Should().BeEmpty();
+        _settings.SavedBaseModels.Should().BeEmpty();
+    }
+
+    // Ticked back to exactly the saved filter: the ticks follow it again.
+    [Fact]
+    public async Task SavedFilter_TickedBackToTheSavedFilter_FollowsItAgain()
+    {
+        SaveBaseModels("Pony", "SDXL 1.0");
+        _library.Cards = PonyOnlyNsfwCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
+
+        ClickFilterRow(cut, "Pony");
+        ClickFilterRow(cut, "Pony");
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A"));
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
+        FilterTicked(cut, "Pony").Should().BeTrue();
+        FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    // After a save the ticks are the saved filter: they follow it into the other view.
+    [Fact]
+    public async Task SaveFilter_AfterASave_TheTicksFollowTheSavedFilter()
+    {
+        _library.Cards = PonyOnlyNsfwCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "B", "C"));
+        ClickFilterRow(cut, "Pony");
+        ClickFilterRow(cut, "SDXL 1.0");
+        SaveFilterButton(cut).Click();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A"));
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
+        FilterTicked(cut, "Pony").Should().BeTrue();
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
     // The first load found no card (an empty library, an import that has not brought any yet): the saved filter is not
     // used up; the cards that arrive later come filtered.
     [Fact]
