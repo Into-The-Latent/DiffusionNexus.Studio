@@ -3,8 +3,8 @@ using DiffusionNexus.Studio.Core.Settings;
 namespace DiffusionNexus.Studio.Electron.Tests.Support;
 
 /// <summary>
-/// An in-memory settings file for the Settings section: the test sets what a load answers and counts loads and saves.
-/// Only the old database's path is saved here; the section saves nothing else.
+/// An in-memory settings file for the Settings section and the LoRA Viewer: the test sets what a load answers and counts
+/// loads and saves. Only the old database's path (the section) and the viewer's base-model filter are saved here.
 /// </summary>
 internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 {
@@ -15,11 +15,17 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
     public int LoadCalls { get; private set; }
 
-    /// <summary>When set, <see cref="SaveLegacyDatabasePathAsync"/> throws it and changes nothing.</summary>
+    /// <summary>
+    /// When set, <see cref="SaveLegacyDatabasePathAsync"/> and <see cref="SaveLoraViewerBaseModelsAsync"/> throw it and
+    /// change nothing.
+    /// </summary>
     public Exception? SaveError { get; set; }
 
     /// <summary>Every path saved, in order; null for a removed key.</summary>
     public List<string?> SavedPaths { get; } = [];
+
+    /// <summary>Every base-model filter saved, in order; an empty list removed the key.</summary>
+    public List<IReadOnlyList<string>> SavedBaseModels { get; } = [];
 
     public Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
     {
@@ -36,6 +42,18 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
         SavedPaths.Add(path);
         Settings = Settings with { LegacyDatabasePath = path };
+        return Task.CompletedTask;
+    }
+
+    // A copy, as the file would hold it; an empty list removes the key, as the real store does.
+    public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            return Task.FromException(SaveError);
+
+        IReadOnlyList<string> saved = [.. baseModels];
+        SavedBaseModels.Add(saved);
+        Settings = Settings with { LoraViewerBaseModels = saved.Count == 0 ? null : saved };
         return Task.CompletedTask;
     }
 

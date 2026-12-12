@@ -10,13 +10,15 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="StartMode">The mode Studio starts in (slice 3). Missing: as it was left. There but unusable: SFW.</param>
 /// <param name="LegacyDatabasePath">The old app's database, when the user picked one (slice 6). Missing or unusable: null, so the default path applies.</param>
 /// <param name="Imported">The settings brought over from the old app (slice 6). Null here means none: the property is never null.</param>
+/// <param name="LoraViewerBaseModels">The LoRA Viewer's saved base-model filter (slice 6), in the order saved. Missing or unusable: null, no saved filter.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
     ContentMode ContentMode = ContentMode.Sfw,
     StartMode StartMode = StartMode.AsLeft,
     string? LegacyDatabasePath = null,
-    ImportedSettings? Imported = null)
+    ImportedSettings? Imported = null,
+    IReadOnlyList<string>? LoraViewerBaseModels = null)
 {
     /// <summary>Never null, so readers need no check: a file without these keys gives a record of nulls.</summary>
     public ImportedSettings Imported { get; init; } = Imported ?? ImportedSettings.None;
@@ -97,6 +99,12 @@ public interface IStudioSettingsStore
 
     /// <summary>Sets the old app's database path; null removes the key, so the default path applies again.</summary>
     Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default);
+
+    /// <summary>
+    /// Sets the LoRA Viewer's saved base-model filter, in the order given; an empty list removes the key, so nothing
+    /// is saved. Throws InvalidDataException for a file that is there but unusable.
+    /// </summary>
+    Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default);
 
     /// <summary>
     /// The import's one save: writes each non-null field whose key is absent from the file, all in one
