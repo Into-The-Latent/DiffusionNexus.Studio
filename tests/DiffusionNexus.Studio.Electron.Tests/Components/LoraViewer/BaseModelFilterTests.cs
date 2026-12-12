@@ -204,11 +204,50 @@ public class BaseModelFilterTests : BunitContext
         Rows(cut).Should().Equal("Pony");
         cut.Find("input.bmf-search").Input("flux");
         Rows(cut).Should().BeEmpty();
-        cut.Find(".bmf-none").TextContent.Should().Be("No base model matches");
+        // Flux.1 D exists, it is only not selected: the line says so.
+        cut.Find(".bmf-none").TextContent.Should().Be("No selected base model matches");
 
-        // Off again: the whole list, the search still applied.
-        cut.Find("input.bmf-search").Input("");
+        // Off again: the search still applies, now to the whole list.
         OnlySelected(cut).Change(false);
+        Rows(cut).Should().Equal("Flux.1 D");
+        cut.Find("input.bmf-search").Input("");
+        Rows(cut).Should().Equal(Options);
+    }
+
+    // Review of the switch: the row that leaves takes the keyboard focus with it, and "Unselect all" is disabled the
+    // moment it worked. Esc is heard on the panel only, so the focus goes to the search box.
+    [Fact]
+    public void ShowOnlySelected_ARowThatLeaves_AndUnselectAll_PutTheFocusInTheSearchBox()
+    {
+        var cut = RenderFilter("Illustrious", "Pony");
+        Button(cut).Click();
+        // The opening focused the search box: the later calls must go to the same element.
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().ContainSingle();
+
+        // A row unticked with the switch off stays where it is, with its focus: nothing is focused.
+        Row(cut, "Pony").QuerySelector("input")!.Change(false);
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().ContainSingle();
+
+        OnlySelected(cut).Change(true);
+        Row(cut, "Pony").QuerySelector("input")!.Change(false);
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(2);
+        FocusedId(1).Should().Be(FocusedId(0));
+
+        cut.Find(".bmf-clear").Click();
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(3);
+        FocusedId(2).Should().Be(FocusedId(0));
+    }
+
+    // Review of the switch: its click can still arrive after the last tick went.
+    [Fact]
+    public void ShowOnlySelected_AClickThatArrivesWithNothingSelected_StaysOff()
+    {
+        var cut = RenderFilter();
+        Button(cut).Click();
+
+        OnlySelected(cut).Change(true);
+
+        OnlySelected(cut).HasAttribute("checked").Should().BeFalse();
         Rows(cut).Should().Equal(Options);
     }
 
