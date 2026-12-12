@@ -635,8 +635,10 @@ public class LoraViewerPageTests : BunitContext
         FilterTicked(cut, "Flux.1 D").Should().BeFalse();
     }
 
+    // The ticks are the user's in every mode (owner, review of 2026-12-12): SFW hides a tick it cannot show, it does not
+    // drop it.
     [Fact]
-    public async Task BaseModelFilter_ASelectedBaseModelThatDisappears_LeavesTheFilter()
+    public async Task BaseModelFilter_ATickSfwHides_IsNotShownThere_AndIsTickedAgainInNsfw()
     {
         _library.Cards =
         [
@@ -651,15 +653,17 @@ public class LoraViewerPageTests : BunitContext
 
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
 
+        // Not listed, not counted, and it does not narrow the grid.
         cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("SDXL 1.0"));
         TileNames(cut).Should().Equal("A");
         FilterCount(cut).Should().BeNull();
+        cut.Markup.Should().NotContain("Pony");
 
-        // Back in NSFW the row is there again, but not ticked.
+        // Back in NSFW the row is ticked again and filters again.
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
-        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
-        FilterTicked(cut, "Pony").Should().BeFalse();
-        FilterCount(cut).Should().BeNull();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("C"));
+        FilterTicked(cut, "Pony").Should().BeTrue();
+        FilterCount(cut).Should().Be("1");
     }
 
     // The page hands the filter one set and changes it in place. "Show only selected" must go off when SFW takes
@@ -897,8 +901,9 @@ public class LoraViewerPageTests : BunitContext
         SaveFilterNote(cut).Should().BeEmpty();
     }
 
-    // In SFW mode a base model only NSFW LoRAs have can be neither seen nor unticked: a save there keeps it. A saved
-    // name no card has at all is dropped by the save.
+    // In SFW mode a base model only NSFW LoRAs have can be neither seen nor unticked, but it is still a tick of the
+    // selection, so a save there writes it. A saved name no card has at all is not part of the selection and is
+    // dropped by the save.
     [Fact]
     public void SaveFilter_InSfw_KeepsASavedNameOnlyNsfwCardsHave_AndDropsOneNoCardHas()
     {
@@ -917,7 +922,7 @@ public class LoraViewerPageTests : BunitContext
         FilterOptions(cut).Should().Equal("Flux.1 D", "SDXL 1.0");
         FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
 
-        // What the saved filter gives in this mode is ticked: "saved", and SFW does not even name Pony.
+        // The selection is the saved filter (Pony is a hidden tick): "saved", and SFW does not even name Pony.
         SaveFilterNote(cut).Should().Be("Saved filter");
         SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
         cut.Markup.Should().NotContain("Pony");
@@ -997,7 +1002,7 @@ public class LoraViewerPageTests : BunitContext
         _settings.SavedBaseModels.Should().ContainSingle().Which.Should().Equal("Flux.1 D");
     }
 
-    // ---------- review round 1: ticks that are the saved filter follow it into the other view ----------
+    // ---------- the ticks are kept in every mode: SFW hides what it cannot show, it does not drop it ----------
 
     // Pony only has an NSFW card, so SFW can neither show nor untick it.
     private static LoraCard[] PonyOnlyNsfwCards() =>
@@ -1051,10 +1056,9 @@ public class LoraViewerPageTests : BunitContext
         SaveFilterNote(cut).Should().Be("Saved filter");
     }
 
-    // A changed selection is never overwritten by the saved one. SFW takes Pony out of the changed ticks (as before the
-    // saved filter existed), and back in NSFW nothing ticks it again.
+    // The user unticked SDXL and never Pony: SFW shows no tick (Pony is hidden), and back in NSFW Pony is still ticked.
     [Fact]
-    public async Task SavedFilter_TicksTheUserChanged_AreNotOverwrittenBySfwAndBack()
+    public async Task SavedFilter_TicksTheUserChanged_AreKeptThroughSfwAndBack()
     {
         SaveBaseModels("Pony", "SDXL 1.0");
         _library.Cards = PonyOnlyNsfwCards();
@@ -1067,7 +1071,7 @@ public class LoraViewerPageTests : BunitContext
 
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
 
-        // Pony is not visible: the changed ticks lose it and are empty, which is not what the saved filter gives here.
+        // No visible tick: every SFW tile. The selection ({Pony}) still differs from the saved filter.
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "B"));
         FilterCount(cut).Should().BeNull();
         FilterTicked(cut, "SDXL 1.0").Should().BeFalse();
@@ -1075,16 +1079,16 @@ public class LoraViewerPageTests : BunitContext
 
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
 
-        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "B", "C"));
-        FilterTicked(cut, "Pony").Should().BeFalse();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("C"));
+        FilterTicked(cut, "Pony").Should().BeTrue();
         FilterTicked(cut, "SDXL 1.0").Should().BeFalse();
-        FilterCount(cut).Should().BeNull();
+        FilterCount(cut).Should().Be("1");
         SaveFilterButton(cut).HasAttribute("disabled").Should().BeFalse();
         _settings.SavedBaseModels.Should().BeEmpty();
     }
 
-    // Review round 2: after the user unticked Pony, the ticks look like the saved filter in SFW (Pony is hidden there),
-    // but they are the user's. Back in NSFW Pony stays unticked.
+    // An untick of a base model SFW hides is the user's: SFW and back never put it back. In SFW the selection
+    // ({SDXL}) differs from the saved filter ({Pony, SDXL}), so the button is on there too.
     [Fact]
     public async Task SavedFilter_AnUntickSfwHides_IsNotPutBackInNsfw()
     {
@@ -1098,11 +1102,10 @@ public class LoraViewerPageTests : BunitContext
 
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
 
-        // True in this view: the ticks are what the saved filter gives here.
         cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Flux.1 D", "SDXL 1.0"));
         FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
-        SaveFilterNote(cut).Should().Be("Saved filter");
-        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+        SaveFilterNote(cut).Should().BeEmpty();
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeFalse();
 
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
 
@@ -1115,9 +1118,133 @@ public class LoraViewerPageTests : BunitContext
         _settings.SavedBaseModels.Should().BeEmpty();
     }
 
-    // Ticked back to exactly the saved filter: the ticks follow it again.
+    // The re-review's sequence: unticked Pony in NSFW, then in SFW SDXL unticked and ticked again. Back in NSFW Pony
+    // is still unticked.
     [Fact]
-    public async Task SavedFilter_TickedBackToTheSavedFilter_FollowsItAgain()
+    public async Task SavedFilter_AnUntickSfwHides_StaysAfterAnSfwUntickAndRetick()
+    {
+        SaveBaseModels("Pony", "SDXL 1.0");
+        _library.Cards = PonyOnlyNsfwCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
+        ClickFilterRow(cut, "Pony");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Flux.1 D", "SDXL 1.0"));
+        ClickFilterRow(cut, "SDXL 1.0");
+        ClickFilterRow(cut, "SDXL 1.0");
+        FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Flux.1 D", "Pony", "SDXL 1.0"));
+        FilterTicked(cut, "Pony").Should().BeFalse();
+        FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
+        TileNames(cut).Should().Equal("A");
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    // Opened in SFW, the user unticks SDXL: Pony, which SFW hides, was never unticked and is ticked in NSFW. A save
+    // there writes it.
+    [Fact]
+    public async Task SavedFilter_OpenedInSfw_AnUntickThere_KeepsTheHiddenTickForNsfw()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        SaveBaseModels("Pony", "SDXL 1.0");
+        _library.Cards = PonyOnlyNsfwCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A"));
+        ClickFilterRow(cut, "SDXL 1.0");
+        TileNames(cut).Should().Equal("A", "B");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("C"));
+        FilterTicked(cut, "Pony").Should().BeTrue();
+        FilterTicked(cut, "SDXL 1.0").Should().BeFalse();
+
+        SaveFilterButton(cut).Click();
+
+        _settings.SavedBaseModels.Should().ContainSingle().Which.Should().Equal("Pony");
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    // The selection is the same in every mode: a hidden untick made in NSFW makes it differ from the saved filter in SFW
+    // too, and a save there writes what the user left ticked.
+    [Fact]
+    public async Task SaveFilter_InSfw_AfterUntickingAHiddenBaseModelInNsfw_WritesTheSelection()
+    {
+        SaveBaseModels("Pony", "SDXL 1.0");
+        _library.Cards = PonyOnlyNsfwCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
+        ClickFilterRow(cut, "Pony");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A"));
+
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeFalse();
+        SaveFilterButton(cut).Click();
+
+        _settings.SavedBaseModels.Should().ContainSingle().Which.Should().Equal("SDXL 1.0");
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+        SaveFilterNote(cut).Should().Be("Saved filter");
+    }
+
+    // A tick SFW hides must not empty the grid: Apply takes an empty set as "all", and the hidden tick is not counted.
+    [Fact]
+    public void SavedFilter_AHiddenOnlyTickInSfw_ShowsEverySfwTile()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        SaveBaseModels("Pony");
+        _library.Cards = PonyOnlyNsfwCards();
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "B"));
+        FilterCount(cut).Should().BeNull();
+        FilterOptions(cut).Should().Equal("Flux.1 D", "SDXL 1.0");
+        cut.Find(".bmf-sel").TextContent.Should().Be("0 of 2 selected");
+        cut.Markup.Should().NotContain("Pony");
+
+        // The selection is the saved filter, but no tick the user can see: no note to name.
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+        SaveFilterNote(cut).Should().BeEmpty();
+    }
+
+    // The names are taken before the write; a tick changed while it runs stays, and the button turns on again.
+    [Fact]
+    public void SaveFilter_ATickChangedWhileTheSaveRuns_StaysAndTurnsTheButtonOn()
+    {
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "B"));
+        ClickFilterRow(cut, "Flux.1 D");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _settings.SaveGate = gate;
+
+        SaveFilterButton(cut).Click();
+        ClickFilterRow(cut, "SDXL 1.0");
+
+        // The write is still open while the tick changes.
+        _settings.SavedBaseModels.Should().BeEmpty();
+        cut.InvokeAsync(gate.SetResult);
+
+        cut.WaitForAssertion(() => _settings.SavedBaseModels.Should().ContainSingle().Which.Should().Equal("Flux.1 D"));
+        cut.WaitForAssertion(() => SaveFilterButton(cut).HasAttribute("disabled").Should().BeFalse());
+        FilterTicked(cut, "Flux.1 D").Should().BeTrue();
+        FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
+        TileNames(cut).Should().Equal("A", "B");
+        SaveFilterNote(cut).Should().BeEmpty();
+    }
+
+    // Unticked and ticked again: the selection is the saved filter again, and SFW and back keep it.
+    [Fact]
+    public async Task SavedFilter_UntickedAndTickedAgain_IsKeptThroughSfwAndBack()
     {
         SaveBaseModels("Pony", "SDXL 1.0");
         _library.Cards = PonyOnlyNsfwCards();
@@ -1138,9 +1265,9 @@ public class LoraViewerPageTests : BunitContext
         SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
     }
 
-    // After a save the ticks are the saved filter: they follow it into the other view.
+    // After a save, SFW and back keep the ticks, and the selection stays the saved filter.
     [Fact]
-    public async Task SaveFilter_AfterASave_TheTicksFollowTheSavedFilter()
+    public async Task SaveFilter_AfterASave_SfwAndBack_KeepTheTicks()
     {
         _library.Cards = PonyOnlyNsfwCards();
         var cut = RenderPage();
@@ -1158,8 +1285,8 @@ public class LoraViewerPageTests : BunitContext
         SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
     }
 
-    // The first load found no card (an empty library, an import that has not brought any yet): the saved filter is not
-    // used up; the cards that arrive later come filtered.
+    // The first load found no card (an empty library, an import that has not brought any yet): the ticks keep the saved
+    // names, and the cards that arrive later come filtered.
     [Fact]
     public void SavedFilter_AFirstLoadWithoutCards_AppliesItWhenTheCardsArrive()
     {
@@ -1230,7 +1357,7 @@ public class LoraViewerPageTests : BunitContext
         cut.Find(".bmf-foot .bmf-saved").ClassList.Should().NotContain("err");
     }
 
-    // A save in SFW keeps what SFW hides (decided): with everything unticked, only the hidden saved name is left.
+    // "Unselect all" removes the ticks the user can see; Pony, which SFW hides, stays a tick, so the save writes it.
     [Fact]
     public void SaveFilter_InSfw_UnselectAll_KeepsOnlyTheSavedNamesSfwHides()
     {

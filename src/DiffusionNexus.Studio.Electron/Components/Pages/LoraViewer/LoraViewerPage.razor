@@ -84,20 +84,22 @@
 @code {
     // By the card's key, not by reference: a reload brings new instances, and the same LoRA stays selected.
     private readonly SelectionModel<LoraCard> _selection = new(EqualityComparer<LoraCard>.Default);
+
+    // The base-model ticks: the user's selection in every mode (owner, review of 2026-12-12). A mode switch or a reload
+    // never changes them; SFW only hides a tick it cannot show: the panel neither lists nor counts it, and the grid
+    // filters by the visible ticks alone (ActiveBaseModels). Only a click, "Unselect all" or the saved filter's read
+    // change them.
     private readonly HashSet<string> _baseModels = new(StringComparer.Ordinal);
 
-    // The saved base-model filter (owner, 2026-12-12: saved with a button, as in the old app), in every mode: SFW drops
-    // a name only NSFW cards have from _baseModels, never from here. Empty: nothing saved. Read once per page, on the
-    // first successful card load.
+    // The saved base-model filter (owner, 2026-12-12: saved with a button, as in the old app). Empty: nothing saved.
+    // Read once per page, on the first successful card load, where it becomes the ticks.
     private readonly HashSet<string> _savedBaseModels = new(StringComparer.Ordinal);
     private bool _savedRead;
     private bool _saveFailed;
 
-    // The ticks follow the saved filter (into each new view, see RefreshVisible) until the user changes one; they follow
-    // it again once the user's ticks are the saved filter again, or after a save. A flag of the user's own changes, not
-    // a comparison at the switch: ticks that only look like the saved filter in SFW (the user unticked a base model SFW
-    // hides) must not get it back in NSFW.
-    private bool _followSaved = true;
+    // The base models of every card of the library, in every mode, in the filter's order: a tick or a saved name that
+    // no card has is not part of the selection. Worked out when the cards change, not per render.
+    private IReadOnlyList<string> _allBaseModels = [];
 
     // Cancelled when the page goes; never disposed, so a late read of its token cannot throw (it holds no timer).
     private readonly CancellationTokenSource _lifetime = new();
@@ -300,7 +302,7 @@
         if (_openCard is not null && !_visible.Contains(_openCard))
             _openCard = null;
 
-        var items = LoraCardFilter.Apply(_visible, _query, _baseModels, _sort);
+        var items = LoraCardFilter.Apply(_visible, _query, ActiveBaseModels(), _sort);
         // The tiles follow the mode the visible cards were worked out for.
         return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels,
             SafeOnly: _visibleMode == ContentMode.Sfw);
@@ -309,14 +311,15 @@
     private static PageView Surface(ImportSurfaceState state, string? message, ImportProgress progress, int missing) =>
         new(state, message, progress, false, false, [], 0, missing, []);
 
+    // The ticks the grid filters by: the visible ones. A tick SFW hides must not narrow the grid, and with only hidden
+    // ticks the set is empty, which Apply takes as "all". At most about 40 names, once per render.
+    private HashSet<string> ActiveBaseModels() => new(_visibleBaseModels.Where(_baseModels.Contains), StringComparer.Ordinal);
+
     /// <summary>
     /// What SFW leaves visible, and the base-model filter's options for it, so a hidden card cannot even name its base
-    /// model. A base model that is gone leaves the filter, and a detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing
-    /// of an NSFW card stays on screen in SFW mode. The missing note's number follows the mode too. Run when the cards
-    /// or the mode change.
-    /// The ticks follow the saved filter until the user changes one (owner's rule, review round 1): SFW and back, or a
-    /// reload that brings the cards, ticks again what SFW or a missing card took away. Ticks the user changed are never
-    /// overwritten by the saved filter; they only lose what is no longer visible.
+    /// model. A detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing of an NSFW card stays
+    /// on screen in SFW mode. The missing note's number follows the mode too. Run when the cards or the mode change. The
+    /// ticks are left as they are: a tick SFW hides is kept, and it counts again back in NSFW.
     /// </summary>
     private void RefreshVisible()
     {
@@ -326,16 +329,6 @@
         _visibleMode = mode;
         _hiddenCount = visible.HiddenCount;
         _visibleBaseModels = LoraCardFilter.BaseModelsOf(visible.Items);
-        if (_followSaved)
-        {
-            _baseModels.Clear();
-            _baseModels.UnionWith(_savedBaseModels.Where(_visibleBaseModels.Contains));
-        }
-        else
-        {
-            _baseModels.IntersectWith(_visibleBaseModels);
-        }
-
         _missing = MissingFilesView.Of(_missingFiles, mode).Count;
 
         // By key: a reload brings an equal card as a new instance, and the panel stays as it is.
@@ -395,6 +388,7 @@
                 await ReadSavedFilterAsync();
 
             _cards = cards;
+            _allBaseModels = LoraCardFilter.BaseModelsOf(cards);
             _loadError = null;
 
             // A new load reads the import log again (once), should the surface need it.
@@ -438,9 +432,9 @@
     }
 
     /// <summary>
-    /// Reads the saved base-model filter. The user cannot have changed a tick before the first card load, so the ticks
-    /// still follow it, and the load's RefreshVisible ticks what it gives in that view. A read that fails counts as
-    /// nothing saved and never fails the load.
+    /// Reads the saved base-model filter, and it becomes the ticks: the user cannot have ticked anything before the
+    /// first card load. A name the cards of this load lack is kept and counts once cards with it arrive (a first load
+    /// without cards uses nothing up). A read that fails counts as nothing saved and never fails the load.
     /// </summary>
     private async Task ReadSavedFilterAsync()
     {
@@ -448,6 +442,7 @@
         {
             var saved = (await SettingsStore.LoadAsync(_lifetime.Token)).Settings.LoraViewerBaseModels ?? [];
             _savedBaseModels.UnionWith(saved);
+            _baseModels.UnionWith(saved);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
         {
@@ -458,27 +453,23 @@
     }
 
     /// <summary>
-    /// The ticks are exactly what the saved filter gives in the current mode. Nothing saved and nothing ticked counts:
-    /// there is nothing to save.
+    /// The selection is the saved filter: the same in every mode, so a tick SFW hides counts. Only names some card of the
+    /// library has are compared, so a dead name never turns the button on. Nothing saved and nothing ticked counts as
+    /// saved: there is nothing to save.
     /// </summary>
-    private bool IsFilterSaved => _baseModels.SetEquals(_savedBaseModels.Where(_visibleBaseModels.Contains));
+    private bool IsFilterSaved => _allBaseModels.All(name => _baseModels.Contains(name) == _savedBaseModels.Contains(name));
 
     /// <summary>
-    /// "Save filter": the ticks, plus each saved name the mode hides now that a card of the library still has. In SFW a
-    /// base model only NSFW LoRAs have cannot be seen or unticked, so a save there must not drop it; a name no card has
-    /// any more goes. In the order of the filter's list, so the file is stable. A failure says so and keeps the button.
+    /// "Save filter": the selection as it is, also the ticks SFW hides, without names no card of the library has any
+    /// more. In the order of the filter's list, so the file is stable. The names are taken before the write; a tick
+    /// changed meanwhile stays, and the button turns on again by itself. A failure says so and keeps the button.
     /// </summary>
     private async Task SaveFilterAsync()
     {
-        RefreshVisibleIfModeChanged();
         if (_cards is null)
             return;
 
-        List<string> names =
-        [
-            .. LoraCardFilter.BaseModelsOf(_cards).Where(name =>
-                _baseModels.Contains(name) || (_savedBaseModels.Contains(name) && !_visibleBaseModels.Contains(name))),
-        ];
+        List<string> names = [.. _allBaseModels.Where(_baseModels.Contains)];
 
         try
         {
@@ -499,7 +490,6 @@
         _savedBaseModels.Clear();
         _savedBaseModels.UnionWith(names);
         _saveFailed = false;
-        _followSaved = true;
     }
 
     /// <summary>
@@ -603,7 +593,8 @@
 
     /// <summary>
     /// A row of the base-model filter. Internal for the tests: a click on a row SFW just removed can still arrive (see
-    /// <see cref="OpenDetail"/>), and a name that is not among the visible base models would be a filter nobody sees.
+    /// <see cref="OpenDetail"/>), and a name that is not among the visible base models is one the user cannot see: it
+    /// must neither become a tick nor lose one.
     /// </summary>
     internal void ToggleBaseModel(string baseModel)
     {
@@ -615,18 +606,15 @@
         _saveFailed = false;
         if (!_baseModels.Remove(baseModel))
             _baseModels.Add(baseModel);
-
-        // The user's change: the ticks follow the saved filter only if they are it again.
-        _followSaved = IsFilterSaved;
     }
 
-    // The filter's "Unselect all": every base model again. Judged in the current mode, as a row click is.
+    // The filter's "Unselect all": every base model the user can see again. A tick SFW hides can be neither seen nor
+    // unticked there, so it stays. Judged in the current mode, as a row click is.
     private void ClearBaseModels()
     {
         RefreshVisibleIfModeChanged();
         _saveFailed = false;
-        _baseModels.Clear();
-        _followSaved = IsFilterSaved;
+        _baseModels.ExceptWith(_visibleBaseModels);
     }
 
     // A handler that runs before the mode's event arrives judges by the new mode too.

@@ -69,6 +69,24 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
         if (baseModels.Any(string.IsNullOrEmpty)) throw new ArgumentException("A base model name is null or empty.", nameof(baseModels));
         IReadOnlyList<string> saved = [.. baseModels];
+        return SaveGate is { } gate ? WriteBaseModelsAfterAsync(gate, saved, ct) : WriteBaseModels(saved);
+    }
+
+    /// <summary>
+    /// When set, a base-model filter save takes its names at once and writes them only after it, as the real store's
+    /// write takes a moment; the save's token cancels the wait. Made with
+    /// <see cref="TaskCreationOptions.RunContinuationsAsynchronously"/>, like <see cref="LoadGate"/>.
+    /// </summary>
+    public TaskCompletionSource? SaveGate { get; set; }
+
+    private async Task WriteBaseModelsAfterAsync(TaskCompletionSource gate, IReadOnlyList<string> saved, CancellationToken ct)
+    {
+        await gate.Task.WaitAsync(ct);
+        await WriteBaseModels(saved);
+    }
+
+    private Task WriteBaseModels(IReadOnlyList<string> saved)
+    {
         SavedBaseModels.Add(saved);
         Settings = Settings with { LoraViewerBaseModels = saved.Count == 0 ? null : saved };
         return Task.CompletedTask;

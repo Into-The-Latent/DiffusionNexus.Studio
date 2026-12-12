@@ -55,8 +55,9 @@
                 </div>
             }
 
-            @* Off while the ticks are what is saved. With a saved filter and nothing ticked it is on: saving then removes
-               the saved filter. *@
+            @* Off while the selection is the saved filter. With nothing ticked that the user can see it is on when the
+               selection differs from the saved filter; a save writes the selection, which may still hold base models SFW
+               hides. *@
             <div class="bmf-foot">
                 @* One element whatever it says, like the count line: a live region is read out only when it was there first. *@
                 <span class="bmf-saved @(ShowsFailure ? "err" : null)" aria-live="polite">@SaveNote</span>
@@ -71,7 +72,10 @@
     /// <summary>The base models to offer, already in display order.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<string> Options { get; set; } = [];
 
-    /// <summary>The base models that are on. Never changed here: the page owns the set.</summary>
+    /// <summary>
+    /// The base models that are on. Never changed here: the page owns the set. It may hold names that are not
+    /// <see cref="Options"/> (ticks SFW hides): those are never named, counted or ticked here.
+    /// </summary>
     [Parameter, EditorRequired] public IReadOnlySet<string> Selected { get; set; } = new HashSet<string>();
 
     /// <summary>One option was clicked.</summary>
@@ -80,7 +84,7 @@
     /// <summary>"Unselect all" was clicked.</summary>
     [Parameter] public EventCallback OnClear { get; set; }
 
-    /// <summary>The ticks are what the saved filter gives (also: nothing saved and nothing ticked). Turns "Save filter" off.</summary>
+    /// <summary>The selection is the saved filter (also: nothing saved and nothing ticked). Turns "Save filter" off.</summary>
     [Parameter] public bool IsSaved { get; set; }
 
     /// <summary>The last save failed: the note says so while <see cref="IsSaved"/> is false.</summary>
@@ -103,8 +107,8 @@
     // What a screen reader says for the button: the bare number and the caret mean nothing when read out.
     private string ButtonLabel => SelectedCount > 0 ? $"Base Model, {SelectedCount} selected" : "Base Model";
 
-    // A failure is news only while the button is still on: ticks that became the saved filter again (a mode switch)
-    // have nothing left to save. Nothing saved and nothing ticked is "saved" too (the button is off), but there is no
+    // A failure is news only while the button is still on: a selection that is the saved filter again (a reload took
+    // away the only name that differed) has nothing left to save. Nothing saved and nothing ticked is "saved" too (the button is off), but there is no
     // filter to name.
     private bool ShowsFailure => SaveFailed && !IsSaved;
 
