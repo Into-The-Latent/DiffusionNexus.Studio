@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
 using DiffusionNexus.Studio.Electron.Services;
@@ -16,12 +17,13 @@ using Microsoft.AspNetCore.Components.Sections;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using static DiffusionNexus.Studio.Electron.Tests.Support.LoraFixtures;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
 
 /// <summary>
 /// The real LoRA Viewer: the painted import surface while Studio has no cards, then the grid with search, base-model
-/// chips, sort, layouts and the card buttons. Fakes only; no database, no time.
+/// filter, sort, layouts and the card buttons. Fakes only; no database, no time.
 /// </summary>
 [Collection(LoraSearchBoxCollection.Name)]
 public class LoraViewerPageTests : BunitContext
@@ -111,12 +113,6 @@ public class LoraViewerPageTests : BunitContext
         [.. cut.FindAll(".sgrid-tile").Select(t => t.GetAttribute("aria-label")!)];
 
     private static AngleSharp.Dom.IElement Surface(IRenderedComponent<IComponent> cut) => cut.Find(".lv-surface");
-
-    private static AngleSharp.Dom.IElement Chip(IRenderedComponent<IComponent> cut, string label) =>
-        cut.FindAll(".lv-filters button").Single(b => b.TextContent.Trim() == label);
-
-    private static IReadOnlyList<string> ChipLabels(IRenderedComponent<IComponent> cut) =>
-        [.. cut.FindAll(".lv-filters button").Select(b => b.TextContent.Trim())];
 
     private static AngleSharp.Dom.IElement TileOf(IRenderedComponent<IComponent> cut, string name) =>
         cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == name);
@@ -600,7 +596,7 @@ public class LoraViewerPageTests : BunitContext
     }
 
     [Fact]
-    public void BaseModelChips_ListOnlyVisibleCards_UnknownLast_AndAllClears()
+    public void BaseModelFilter_ListsOnlyVisibleCards_UnknownLast_AndClearTurnsItOff()
     {
         _mode.Mode = ContentMode.Sfw;
         _library.Cards =
@@ -613,28 +609,31 @@ public class LoraViewerPageTests : BunitContext
 
         var cut = RenderPage();
 
-        // Pony only has a hidden card: SFW must not even name it.
-        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "Flux.1 D", "SDXL 1.0", "Unknown"));
-        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("true");
+        // Pony only has a hidden card: SFW must not even name it. Nothing ticked is "all": no count on the button.
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Flux.1 D", "SDXL 1.0", "Unknown"));
+        FilterCount(cut).Should().BeNull();
+        cut.Markup.Should().NotContain("Pony");
 
-        Chip(cut, "Flux.1 D").Click();
+        ClickFilterRow(cut, "Flux.1 D");
         TileNames(cut).Should().Equal("B");
-        Chip(cut, "Flux.1 D").GetAttribute("aria-pressed").Should().Be("true");
-        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("false");
+        FilterTicked(cut, "Flux.1 D").Should().BeTrue();
+        FilterCount(cut).Should().Be("1");
 
-        Chip(cut, "SDXL 1.0").Click();
+        ClickFilterRow(cut, "SDXL 1.0");
         TileNames(cut).Should().Equal("A", "B");
+        FilterCount(cut).Should().Be("2");
 
-        Chip(cut, "SDXL 1.0").Click();
+        ClickFilterRow(cut, "SDXL 1.0");
         TileNames(cut).Should().Equal("B");
 
-        Chip(cut, "All").Click();
+        cut.Find(".bmf-clear").Click();
         TileNames(cut).Should().Equal("A", "B", "D");
-        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("true");
+        FilterCount(cut).Should().BeNull();
+        FilterTicked(cut, "Flux.1 D").Should().BeFalse();
     }
 
     [Fact]
-    public async Task BaseModelChips_ASelectedBaseModelThatDisappears_LeavesTheFilter()
+    public async Task BaseModelFilter_ASelectedBaseModelThatDisappears_LeavesTheFilter()
     {
         _library.Cards =
         [
@@ -642,26 +641,28 @@ public class LoraViewerPageTests : BunitContext
             Card(2, "C", nsfw: true, baseModels: ["Pony"]),
         ];
         var cut = RenderPage();
-        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "Pony", "SDXL 1.0"));
-        Chip(cut, "Pony").Click();
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Pony", "SDXL 1.0"));
+        ClickFilterRow(cut, "Pony");
         TileNames(cut).Should().Equal("C");
+        FilterCount(cut).Should().Be("1");
 
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
 
-        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "SDXL 1.0"));
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("SDXL 1.0"));
         TileNames(cut).Should().Equal("A");
-        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("true");
+        FilterCount(cut).Should().BeNull();
 
-        // Back in NSFW the chip is there again, but no longer on.
+        // Back in NSFW the row is there again, but not ticked.
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "C"));
-        Chip(cut, "Pony").GetAttribute("aria-pressed").Should().Be("false");
+        FilterTicked(cut, "Pony").Should().BeFalse();
+        FilterCount(cut).Should().BeNull();
     }
 
-    // Final review E10: a click on a chip SFW just removed can still arrive (Blazor keeps the removed button's handler
+    // Final review E10: a click on a row SFW just removed can still arrive (Blazor keeps the removed element's handler
     // until the browser acknowledges the render). It must not add a filter nobody can see.
     [Fact]
-    public async Task BaseModelChips_AStaleClickOnAChipSfwRemoved_AddsNoFilter()
+    public async Task BaseModelFilter_AStaleClickOnARowSfwRemoved_AddsNoFilter()
     {
         _library.Cards =
         [
@@ -669,17 +670,46 @@ public class LoraViewerPageTests : BunitContext
             Card(2, "C", nsfw: true, baseModels: ["Pony"]),
         ];
         var cut = RenderPage();
-        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "Pony", "SDXL 1.0"));
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("Pony", "SDXL 1.0"));
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
-        cut.WaitForAssertion(() => ChipLabels(cut).Should().Equal("All", "SDXL 1.0"));
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Equal("SDXL 1.0"));
         var page = cut.FindComponent<LoraViewerPage>();
 
-        // What the removed "Pony" chip's handler does.
+        // What the removed "Pony" row's handler does.
         await cut.InvokeAsync(() => page.Instance.ToggleBaseModel("Pony"));
         page.Render();
 
         TileNames(cut).Should().Equal("A");
-        Chip(cut, "All").GetAttribute("aria-pressed").Should().Be("true");
+        FilterCount(cut).Should().BeNull();
+    }
+
+    // The button sits in the header, which the section outlet only re-renders: its count must follow a change the page
+    // makes, not only one the panel's own click makes.
+    [Fact]
+    public async Task BaseModelFilter_TheButtonsCount_FollowsAToggleMadeThroughThePage()
+    {
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "B"));
+        FilterCount(cut).Should().BeNull();
+        var page = cut.FindComponent<LoraViewerPage>();
+
+        await cut.InvokeAsync(() => page.Instance.ToggleBaseModel("Flux.1 D"));
+        page.Render();
+
+        TileNames(cut).Should().Equal("B");
+        FilterCount(cut).Should().Be("1");
+        cut.Find("button.bmf-btn").ClassList.Should().Contain("on");
+        FilterTicked(cut, "Flux.1 D").Should().BeTrue();
+
+        await cut.InvokeAsync(() => page.Instance.ToggleBaseModel("SDXL 1.0"));
+        page.Render();
+
+        FilterCount(cut).Should().Be("2");
     }
 
     [Fact]
@@ -699,7 +729,7 @@ public class LoraViewerPageTests : BunitContext
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon Alley"));
 
         // Base model on top of the search.
-        Chip(cut, "Flux.1 D").Click();
+        ClickFilterRow(cut, "Flux.1 D");
         TileNames(cut).Should().Equal("Neon Alley");
 
         cut.Find("input.lv-search").Input("");
@@ -708,7 +738,8 @@ public class LoraViewerPageTests : BunitContext
         // Sort.
         cut.Find("select.lv-sort").Change(nameof(LoraSort.RecentlyAdded));
         TileNames(cut).Should().Equal("Desert", "Neon Alley");
-        Chip(cut, "All").Click();
+        OpenFilter(cut);
+        cut.Find(".bmf-clear").Click();
         TileNames(cut).Should().Equal("Forest", "Desert", "Neon Alley");
 
         cut.Find("select.lv-sort").Change(nameof(LoraSort.NameAsc));
@@ -776,11 +807,14 @@ public class LoraViewerPageTests : BunitContext
         cut.FindComponent<LoraSearchBox>().Instance.Should().BeSameAs(box);
         waits.Should().ContainSingle().Which.Task.IsCanceled.Should().BeFalse();
 
-        // The query changes once the wait is over: the page renders, the tiles that stay do not.
-        pageRenders = page.RenderCount;
+        // The query changes once the wait is over: the page renders once, the tiles that stay do not. Counted on the grid,
+        // which gets new parameters in every page render: bunit adds the renders of the header's components (the
+        // base-model filter) to the page's own count, because their section content belongs to the page.
+        var grid = cut.FindComponent<SelectableGrid<LoraCard>>();
+        var gridRenders = grid.RenderCount;
         cut.InvokeAsync(() => waits[0].TrySetResult());
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon"));
-        page.RenderCount.Should().Be(pageRenders + 1);
+        grid.RenderCount.Should().Be(gridRenders + 1);
         tiles["Forest"].RenderCount.Should().Be(tileRenders["Forest"]);
         tiles["Neon"].RenderCount.Should().Be(tileRenders["Neon"]);
 

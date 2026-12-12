@@ -1,10 +1,51 @@
+using Bunit;
 using DiffusionNexus.Studio.Core.Library;
+using Microsoft.AspNetCore.Components;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Support;
 
-/// <summary>Made-up library values for the LoRA Viewer tests: cards, details, versions, files, pictures and missing files.</summary>
+/// <summary>
+/// Made-up library values for the LoRA Viewer tests: cards, details, versions, files, pictures and missing files; and
+/// the helpers both page test classes use to work the header's base-model filter.
+/// </summary>
 internal static class LoraFixtures
 {
+    // ---------- the header's base-model filter ----------
+
+    /// <summary>Opens the base-model filter's panel unless it is open already.</summary>
+    public static void OpenFilter(IRenderedComponent<IComponent> cut)
+    {
+        if (cut.FindAll(".bmf-panel").Count == 0)
+            cut.Find("button.bmf-btn").Click();
+    }
+
+    /// <summary>The filter's rows as the panel lists them, with an empty search (opens the panel).</summary>
+    public static IReadOnlyList<string> FilterOptions(IRenderedComponent<IComponent> cut)
+    {
+        OpenFilter(cut);
+        return [.. cut.FindAll(".bmf-item span").Select(s => s.TextContent.Trim())];
+    }
+
+    /// <summary>The checkbox of one row (opens the panel).</summary>
+    public static AngleSharp.Dom.IElement FilterRow(IRenderedComponent<IComponent> cut, string name)
+    {
+        OpenFilter(cut);
+        return cut.FindAll(".bmf-item").Single(r => r.QuerySelector("span")!.TextContent.Trim() == name).QuerySelector("input")!;
+    }
+
+    /// <summary>Whether a row is ticked (opens the panel).</summary>
+    public static bool FilterTicked(IRenderedComponent<IComponent> cut, string name) => FilterRow(cut, name).HasAttribute("checked");
+
+    /// <summary>A click on a row: ticks it when it is off, unticks it when it is on (opens the panel).</summary>
+    public static void ClickFilterRow(IRenderedComponent<IComponent> cut, string name) =>
+        FilterRow(cut, name).Change(!FilterTicked(cut, name));
+
+    /// <summary>The count on the filter's button, or null when nothing is selected.</summary>
+    public static string? FilterCount(IRenderedComponent<IComponent> cut) =>
+        cut.FindAll("button.bmf-btn .bmf-count").SingleOrDefault()?.TextContent.Trim();
+
+    // ---------- library values ----------
+
     /// <summary>The picture version token every fixture picture carries (<see cref="LibraryImageUrls"/>).</summary>
     public const string FixtureVersion = "fx";
 

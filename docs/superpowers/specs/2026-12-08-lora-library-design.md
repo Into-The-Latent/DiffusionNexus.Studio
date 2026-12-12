@@ -373,12 +373,13 @@ These rules copy the old viewer's tile building (`LoraViewerViewModel.BuildPerLo
 The old tests for these rules are ported along with the rules.
 
 **The page:**
-- **Header** (`SectionContent`): the crumb "LoRA Viewer", the search box, the sort menu and the Grid /
-  Showcase switch. Showcase uses the picture's aspect ratio.
+- **Header** (`SectionContent`): the crumb "LoRA Viewer", the search box, the "Base Model" filter button,
+  the sort menu and the Grid / Showcase switch. Showcase uses the picture's aspect ratio.
 - **Search:** case-insensitive, matching the name, any trigger word or the file name. It updates while
   typing, debounced to 200 ms.
-- **Base-model filter:** chips for every base model among the visible cards, plus "Unknown". Several may be
-  on, and a card matches when it has any of them. "All" turns the filter off.
+- **Base-model filter:** one "Base Model" button in the header, with a count of the base models that are on.
+  It opens a panel with a search box and a tick list of every base model among the visible cards, "Unknown"
+  last. Several may be on, and a card matches when it has any of them. "Clear" turns the filter off.
 - **Sort:** Name A–Z (default), Recently added, Recently published.
 - **Grid:** `SelectableGrid<LoraCard>` with `SelectionBar` (frame only, no module tools in this slice).
 - **Tile:**
@@ -704,3 +705,13 @@ reviews that led to it are in the PR.
 - **A LoRA without Civitai metadata** (no pictures, no creator flag) stays visible in SFW mode unless the
   owner rates it NSFW, as in the old app (its rule calls a LoRA unrated only when it has an unrated
   picture).
+
+**Decided by the owner on 2026-12-12**
+- **The base-model filter is one button, not a row of chips.** The chip row (about 40 chips, three rows
+  high) looked bloated; the owner asked for the old app's search box with multi-select. `BaseModelFilter`
+  is a "Base Model" button in the header with a count; its panel has a search box (it narrows the list as
+  you type, case ignored), "N selected" with "Clear", and a tick list. The panel closes on a click outside
+  or Esc, and the next opening shows the whole list again. The page still owns the selection and drops a
+  click on a base model SFW just hid. Not taken over from the old app: "Only models I have installed"
+  (Studio's list already holds only the base models of LoRAs in the library) and "Save filter" (the filter
+  is not kept between visits; an open decision for the owner).
