@@ -46,8 +46,9 @@ builder.Services.AddStudioMockups();
 // useful for UI work without paying Electron startup on every iteration.
 builder.UseElectron(args, async (IServiceProvider services) =>
 {
+    // The window is created visible (see MainWindowOptions): the start-up screen closes the moment it
+    // exists, so it must be on screen from then on.
     var window = await Electron.WindowManager.CreateWindowAsync(MainWindowOptions.Create());
-    window.OnReadyToShow += () => window.Show();
 
     // The main window is the app: closing it quits, undocked viewer windows included. Without this an
     // open viewer window keeps Electron (and this process) alive until Blazor drops the main window's

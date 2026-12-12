@@ -38,13 +38,17 @@ public class MainWindowOptionsTests
         options.Title.Should().Be("DiffusionNexus Studio");
     }
 
+    // #28: the start-up screen closes the moment the main window is created. A window that stayed hidden until
+    // its page was ready left the desktop empty for about 0.6 s in between (measured 2026-12-12), so the main
+    // window shows at once, in the page's own background colour, and the page paints into it.
     [Fact]
-    public void Create_waits_for_Blazor_before_showing_the_window()
+    public void Create_shows_the_main_window_at_once_in_the_pages_background_colour()
     {
         var options = MainWindowOptions.Create();
 
         options.IsRunningBlazor.Should().BeTrue();
-        options.Show.Should().BeFalse();
+        options.Show.Should().BeTrue();
+        options.BackgroundColor.Should().Be("#232324");
     }
 
     // Slice 5: the undocked viewer's window.
@@ -57,6 +61,9 @@ public class MainWindowOptionsTests
         (options.Width, options.Height, options.MinWidth, options.MinHeight).Should().Be((1100, 800, 700, 500));
         options.TitleBarStyle.Should().Be(TitleBarStyle.hidden);
         options.TitleBarOverlay!.Height.Should().Be(38);
+
+        // No start-up screen stands in for this window: it stays hidden until its page is painted.
         options.Show.Should().BeFalse();
+        options.BackgroundColor.Should().Be("#232324");
     }
 }

@@ -13,6 +13,12 @@ public static class MainWindowOptions
     /// <summary>The header row's height; the overlay's caption buttons are drawn at the same height.</summary>
     public const int HeaderHeight = 38;
 
+    /// <summary>
+    /// The content area's colour, <c>--bg</c> in app.css. A window shows it until its page has painted,
+    /// so nothing flashes white.
+    /// </summary>
+    public const string PageBackground = "#232324";
+
     public static BrowserWindowOptions Create()
     {
         var options = new BrowserWindowOptions
@@ -30,12 +36,17 @@ public static class MainWindowOptions
 
             TitleBarStyle = TitleBarStyle.hidden,
 
-            // Blazor negotiates its own SignalR circuit after first paint; without this the window
-            // is shown before the circuit is live and the user sees a blank frame.
+            // Makes Electron.NET load its Blazor preload script (scripts/blazor-preload.js), which takes
+            // Node's `process` and `module` out of the page's globals: Electron.NET's setting for a
+            // Blazor page. It has no say in when the window is shown.
             IsRunningBlazor = true,
 
-            // Shown from OnReadyToShow instead, so the window never appears unpainted.
-            Show = false
+            // Shown at once (#28). Electron.NET closes the start-up screen the moment this window is
+            // created; a window kept hidden until its page was ready left the desktop empty for about
+            // 0.6 s in between (measured 2026-12-12). The window comes up in the page's own background
+            // colour instead, and the page paints into it.
+            Show = true,
+            BackgroundColor = PageBackground
         };
 
         // The app is Windows-only; the guard is what the platform analyzer needs to see.
@@ -56,10 +67,15 @@ public static class MainWindowOptions
         return options;
     }
 
-    /// <summary>The undocked image viewer's window: the same title-bar overlay, its own size and title.</summary>
+    /// <summary>
+    /// The undocked image viewer's window: the same title-bar overlay, its own size and title. No
+    /// start-up screen stands in for it, so it stays hidden until its page is painted (the host shows
+    /// it from OnReadyToShow).
+    /// </summary>
     public static BrowserWindowOptions ForViewer()
     {
         var options = Create();
+        options.Show = false;
         options.Title = "DiffusionNexus Studio · Viewer";
         options.Width = 1100;
         options.Height = 800;
