@@ -9,6 +9,11 @@
   It is Assets/Branding/source/app-icon.png, cut and rounded like the logo inside the window (see the Icons
   comment in the .csproj) and scaled to 192 px. No script: the dots are CSS, as in the app (.lv-waiting).
   The window is transparent, frameless and ignores the mouse; only the card is painted.
+
+  The card gives up after 60 seconds (it fades out). Electron.NET closes this window only when the main
+  window is created, and the window cannot be closed, stays above every other window and has no taskbar
+  button. If the .NET part never gets as far as its window, the card would otherwise sit in the middle of
+  the screen for good. Faded out, the window is invisible and lets every click through.
 -->
 <head>
 <meta charset="utf-8">
@@ -25,7 +30,9 @@
     padding: 30px 46px 26px;
     background: #181818; border: 1px solid #333; border-radius: 14px;
     box-shadow: 0 14px 40px rgba(0, 0, 0, .55);
+    animation: give-up .4s 60s forwards;
   }
+  @keyframes give-up { to { opacity: 0; visibility: hidden; } }
   img { width: 96px; height: 96px; display: block; }
   .name { font-size: 19px; font-weight: 600; letter-spacing: .2px; }
   .dots { display: flex; gap: 6px; height: 8px; }

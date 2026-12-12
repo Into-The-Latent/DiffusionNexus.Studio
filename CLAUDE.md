@@ -46,6 +46,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     (`MainWindowOptions.PageBackground` = `--bg` in `app.css`; keep the two the same). Hidden until
     ready, it left the desktop empty for 0.6 s. The undocked viewer window has no start-up screen
     before it and stays hidden until its page is painted.
+  - **The card fades out by itself after 60 s** (`give-up` in the page). Electron.NET's window for it
+    cannot be closed, stays above every window and goes away only when the main window is created;
+    without the fade, a .NET part that fails before its window would leave the card on screen for good.
+  - Not in our hands (Electron.NET's `main.js` builds that window): it can take the keyboard focus for
+    the moment it is up, and it is centred on the primary screen.
 - **Layout:** `Components/Layout/` holds `MainLayout`, `Sidebar`, `SearchPalette` and `ShellFooter`.
   - The header's middle part belongs to the page: `<PageHeader Title="…" />`, or a page's own
     `<SectionContent SectionName="@MainLayout.HeaderSection">`.

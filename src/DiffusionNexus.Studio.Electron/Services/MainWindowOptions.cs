@@ -36,8 +36,9 @@ public static class MainWindowOptions
 
             TitleBarStyle = TitleBarStyle.hidden,
 
-            // Blazor negotiates its own SignalR circuit after first paint; without this the window
-            // is shown before the circuit is live and the user sees a blank frame.
+            // Makes Electron.NET load its Blazor preload script (scripts/blazor-preload.js), which takes
+            // Node's `process` and `module` out of the page's globals: Electron.NET's setting for a
+            // Blazor page. It has no say in when the window is shown.
             IsRunningBlazor = true,
 
             // Shown at once (#28). Electron.NET closes the start-up screen the moment this window is
