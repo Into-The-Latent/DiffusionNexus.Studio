@@ -43,6 +43,19 @@ public class BaseModelFilterTests : BunitContext
 
     private static string? Search(IRenderedComponent<BaseModelFilter> cut) => cut.Find("input.bmf-search").GetAttribute("value");
 
+    // The id of the button's element reference. Read before the first click: bunit writes it into the markup of the
+    // first render only.
+    private static string ButtonReferenceId(IRenderedComponent<BaseModelFilter> cut)
+    {
+        var id = Button(cut).GetAttribute("blazor:elementreference");
+        id.Should().NotBeNullOrEmpty();
+        return id!;
+    }
+
+    // Which element the n-th focus call went to.
+    private string FocusedId(int call) =>
+        ((Microsoft.AspNetCore.Components.ElementReference)JSInterop.Invocations["Blazor._internal.domWrapper.focus"][call].Arguments[0]!).Id;
+
     [Fact]
     public void ClosedAtFirst_TheButtonSaysBaseModel_WithoutACount()
     {
@@ -54,6 +67,8 @@ public class BaseModelFilterTests : BunitContext
         Button(cut).GetAttribute("aria-expanded").Should().Be("false");
         Button(cut).GetAttribute("aria-haspopup").Should().Be("dialog");
         Button(cut).GetAttribute("title").Should().Be("Filter by base model");
+        Button(cut).GetAttribute("aria-label").Should().Be("Base Model");
+        cut.Find(".bmf-caret").GetAttribute("aria-hidden").Should().Be("true");
         Button(cut).ClassList.Should().NotContain("on");
         cut.FindAll(".bmf-count").Should().BeEmpty();
     }
@@ -65,6 +80,9 @@ public class BaseModelFilterTests : BunitContext
 
         cut.Find(".bmf-count").TextContent.Should().Be("2");
         Button(cut).ClassList.Should().Contain("on");
+
+        // Read out, the bare number would mean nothing.
+        Button(cut).GetAttribute("aria-label").Should().Be("Base Model, 2 selected");
     }
 
     [Fact]
@@ -104,7 +122,8 @@ public class BaseModelFilterTests : BunitContext
 
         Button(cut).Click();
 
-        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().ContainSingle();
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().ContainSingle()
+            .Which.Arguments[0].ShouldBeElementReferenceTo(cut.Find("input.bmf-search"));
     }
 
     [Fact]
@@ -183,12 +202,16 @@ public class BaseModelFilterTests : BunitContext
 
         cut.FindAll(".bmf-panel").Should().BeEmpty();
         Button(cut).GetAttribute("aria-expanded").Should().Be("false");
+
+        // The button was clicked: it has the focus already, nothing is focused again.
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().ContainSingle();
     }
 
     [Fact]
     public void TheBackdrop_Closes_AndTheNextOpeningShowsTheFullList()
     {
         var cut = RenderFilter();
+        var button = ButtonReferenceId(cut);
         Button(cut).Click();
         cut.Find("input.bmf-search").Input("flux");
         Rows(cut).Should().Equal("Flux.1 D");
@@ -197,6 +220,10 @@ public class BaseModelFilterTests : BunitContext
 
         cut.FindAll(".bmf-panel").Should().BeEmpty();
         cut.FindAll(".bmf-backdrop").Should().BeEmpty();
+
+        // The search box went with the panel: the keyboard goes back to the button.
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(2);
+        FocusedId(1).Should().Be(button);
 
         Button(cut).Click();
         Search(cut).Should().BeNullOrEmpty();
@@ -207,21 +234,29 @@ public class BaseModelFilterTests : BunitContext
     public void Escape_Closes_AndTheNextOpeningShowsTheFullList()
     {
         var cut = RenderFilter();
+        var button = ButtonReferenceId(cut);
         Button(cut).Click();
         cut.Find("input.bmf-search").Input("flux");
 
-        // Another key does nothing.
-        cut.Find(".bmf-panel").KeyDown(new KeyboardEventArgs { Key = "a" });
+        // The keys are pressed where the focus is, in the search box, and reach the panel from there. Another key
+        // does nothing.
+        cut.Find("input.bmf-search").KeyDown(new KeyboardEventArgs { Key = "a" });
         cut.FindAll(".bmf-panel").Should().ContainSingle();
 
-        cut.Find(".bmf-panel").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        cut.Find("input.bmf-search").KeyDown(new KeyboardEventArgs { Key = "Escape" });
 
         cut.FindAll(".bmf-panel").Should().BeEmpty();
         Button(cut).GetAttribute("aria-expanded").Should().Be("false");
 
+        // The search box went with the panel: the keyboard goes back to the button.
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(2);
+        FocusedId(1).Should().Be(button);
+
         Button(cut).Click();
         Search(cut).Should().BeNullOrEmpty();
         Rows(cut).Should().Equal(Options);
-        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(2);
+
+        // The search box again, once.
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(3);
     }
 }

@@ -808,8 +808,8 @@ public class LoraViewerPageTests : BunitContext
         waits.Should().ContainSingle().Which.Task.IsCanceled.Should().BeFalse();
 
         // The query changes once the wait is over: the page renders once, the tiles that stay do not. Counted on the grid,
-        // which gets new parameters in every page render: bunit adds the renders of the header's components (the
-        // base-model filter) to the page's own count, because their section content belongs to the page.
+        // which gets a new list of cards in every page render. The page's own count does not say it: when a render
+        // changes nothing in the page's own markup, bunit adds one to it for every child that rendered.
         var grid = cut.FindComponent<SelectableGrid<LoraCard>>();
         var gridRenders = grid.RenderCount;
         cut.InvokeAsync(() => waits[0].TrySetResult());

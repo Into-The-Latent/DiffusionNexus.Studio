@@ -4,19 +4,19 @@
    no longer visible. *@
 
 <div class="bmf-wrap">
-    <button type="button" class="bmf-btn @(SelectedCount > 0 ? "on" : null)" aria-haspopup="dialog"
-            aria-expanded="@(_open ? "true" : "false")" title="Filter by base model" @onclick="Toggle">
+    <button @ref="_button" type="button" class="bmf-btn @(SelectedCount > 0 ? "on" : null)" aria-haspopup="dialog"
+            aria-expanded="@(_open ? "true" : "false")" aria-label="@ButtonLabel" title="Filter by base model" @onclick="Toggle">
         Base Model
         @if (SelectedCount > 0)
         {
             <span class="bmf-count">@SelectedCount</span>
         }
-        <span class="bmf-caret">▾</span>
+        <span class="bmf-caret" aria-hidden="true">▾</span>
     </button>
 
     @if (_open)
     {
-        <div class="bmf-backdrop" @onclick="Close"></div>
+        <div class="bmf-backdrop" @onclick="CloseToButton"></div>
         <div class="bmf-panel" role="dialog" aria-label="Filter by base model" @onkeydown="OnKeyDown">
             <input @ref="_search" class="bmf-search" type="search" placeholder="Search base models"
                    aria-label="Search base models" value="@_query" @oninput="OnSearch" />
@@ -69,25 +69,43 @@
     private bool _open;
     private string _query = "";
     private bool _focusPending;
+    private bool _focusButton;
     private ElementReference _search;
+    private ElementReference _button;
 
     // Only names in the list count, so the number always equals the ticked rows one can find there.
     private int SelectedCount => Options.Count(Selected.Contains);
 
+    // What a screen reader says for the button: the bare number and the caret mean nothing when read out.
+    private string ButtonLabel => SelectedCount > 0 ? $"Base Model, {SelectedCount} selected" : "Base Model";
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Once per opening, so typing can start at once; only in the render that drew the box.
-        if (!_focusPending || !_open)
+        // Once per opening the search box, so typing can start at once; only in the render that drew the box. Once
+        // per Esc or click outside the button: the box that had the focus went with the panel.
+        ElementReference target;
+        if (_focusPending && _open)
+        {
+            _focusPending = false;
+            target = _search;
+        }
+        else if (_focusButton && !_open)
+        {
+            _focusButton = false;
+            target = _button;
+        }
+        else
+        {
             return;
+        }
 
-        _focusPending = false;
         try
         {
-            await _search.FocusAsync();
+            await target.FocusAsync();
         }
         catch (JSException)
         {
-            // The panel closed again before the browser got the call: nothing to focus.
+            // The element went again before the browser got the call: nothing to focus.
         }
     }
 
@@ -101,6 +119,7 @@
 
         _open = true;
         _focusPending = true;
+        _focusButton = false;
     }
 
     // However it closes, the next opening shows the full list.
@@ -111,10 +130,18 @@
         _focusPending = false;
     }
 
+    // Esc or a click outside: closed, and the keyboard goes back to the button. A click on the button itself closes
+    // too, and the button has the focus already.
+    private void CloseToButton()
+    {
+        Close();
+        _focusButton = true;
+    }
+
     private void OnKeyDown(KeyboardEventArgs e)
     {
         if (e.Key == "Escape")
-            Close();
+            CloseToButton();
     }
 
     private void OnSearch(ChangeEventArgs e) => _query = e.Value as string ?? "";
