@@ -16,6 +16,12 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     public int LoadCalls { get; private set; }
 
     /// <summary>
+    /// When set, a load waits for it; the load's token cancels the wait, as the real store's read stops. A test makes it
+    /// with <see cref="TaskCreationOptions.RunContinuationsAsynchronously"/>, so nothing runs inside its call.
+    /// </summary>
+    public TaskCompletionSource? LoadGate { get; set; }
+
+    /// <summary>
     /// When set, <see cref="SaveLegacyDatabasePathAsync"/> and <see cref="SaveLoraViewerBaseModelsAsync"/> throw it and
     /// change nothing.
     /// </summary>
@@ -30,10 +36,19 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     public Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
     {
         LoadCalls++;
-        return LoadError is null
+        return LoadGate is { } gate ? LoadAfterAsync(gate, ct) : Load();
+    }
+
+    private async Task<SettingsLoad> LoadAfterAsync(TaskCompletionSource gate, CancellationToken ct)
+    {
+        await gate.Task.WaitAsync(ct);
+        return await Load();
+    }
+
+    private Task<SettingsLoad> Load() =>
+        LoadError is null
             ? Task.FromResult(new SettingsLoad(Settings, WasReset: false))
             : Task.FromException<SettingsLoad>(LoadError);
-    }
 
     public Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default)
     {
@@ -45,12 +60,14 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         return Task.CompletedTask;
     }
 
-    // A copy, as the file would hold it; an empty list removes the key, as the real store does.
+    // A copy, as the file would hold it; an empty list removes the key and an empty name is refused, as the real store
+    // does.
     public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default)
     {
         if (SaveError is not null)
             return Task.FromException(SaveError);
 
+        if (baseModels.Any(string.IsNullOrEmpty)) throw new ArgumentException("A base model name is null or empty.", nameof(baseModels));
         IReadOnlyList<string> saved = [.. baseModels];
         SavedBaseModels.Add(saved);
         Settings = Settings with { LoraViewerBaseModels = saved.Count == 0 ? null : saved };

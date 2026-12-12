@@ -128,10 +128,13 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ? UpdateAsync(document => document.Remove(LegacyDatabasePathKey), replaceUnusableFile: false, ct)
             : SaveKeyAsync(LegacyDatabasePathKey, path, replaceUnusableFile: false, ct);
 
-    // An empty filter is no saved filter: the key goes, as the legacy path's does for null.
+    // An empty filter is no saved filter: the key goes, as the legacy path's does for null. A null or empty name is
+    // refused before anything is written: ReadNames would drop the whole list on the next load.
     public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(baseModels);
+        if (baseModels.Any(string.IsNullOrEmpty))
+            throw new ArgumentException("A base model name is null or empty.", nameof(baseModels));
 
         return baseModels.Count == 0
             ? UpdateAsync(document => document.Remove(LoraViewerBaseModelsKey), replaceUnusableFile: false, ct)

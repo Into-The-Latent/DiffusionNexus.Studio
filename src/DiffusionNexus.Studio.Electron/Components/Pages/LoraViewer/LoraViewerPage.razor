@@ -88,7 +88,8 @@
 
     // The saved base-model filter (owner, 2026-12-12: saved with a button, as in the old app), in every mode: SFW drops
     // a name only NSFW cards have from _baseModels, never from here. Empty: nothing saved. Read once per page, on the
-    // first card load; a later reload never applies it again.
+    // first successful card load. While the ticks are exactly what it gives, they follow it into the next view (see
+    // RefreshVisible); once the user changed a tick, it is never applied again.
     private readonly HashSet<string> _savedBaseModels = new(StringComparer.Ordinal);
     private bool _savedRead;
     private bool _saveFailed;
@@ -308,16 +309,31 @@
     /// model. A base model that is gone leaves the filter, and a detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing
     /// of an NSFW card stays on screen in SFW mode. The missing note's number follows the mode too. Run when the cards
     /// or the mode change.
+    /// Ticks that are exactly the saved filter stay the saved filter in the new view (owner's rule, review round 1):
+    /// SFW and back, or a reload that brings the cards, ticks again what SFW or a missing card took away. Ticks the
+    /// user changed are never overwritten by the saved filter; they only lose what is no longer visible.
     /// </summary>
     private void RefreshVisible()
     {
+        // Judged against the view that is about to be replaced.
+        var followSaved = IsFilterSaved;
+
         var mode = ContentModes.Mode;
         var visible = ContentRules.Filter(_cards ?? [], c => c.IsNsfw, mode);
         _visible = visible.Items;
         _visibleMode = mode;
         _hiddenCount = visible.HiddenCount;
         _visibleBaseModels = LoraCardFilter.BaseModelsOf(visible.Items);
-        _baseModels.IntersectWith(_visibleBaseModels);
+        if (followSaved)
+        {
+            _baseModels.Clear();
+            _baseModels.UnionWith(_savedBaseModels.Where(_visibleBaseModels.Contains));
+        }
+        else
+        {
+            _baseModels.IntersectWith(_visibleBaseModels);
+        }
+
         _missing = MissingFilesView.Of(_missingFiles, mode).Count;
 
         // By key: a reload brings an equal card as a new instance, and the panel stays as it is.
@@ -420,8 +436,9 @@
     }
 
     /// <summary>
-    /// The saved base-model filter into the selection. The load's RefreshVisible then drops what the mode does not show
-    /// from the ticks; the saved set keeps it all. A read that fails counts as nothing saved and never fails the load.
+    /// Reads the saved base-model filter. Nothing is ticked and nothing is visible before the first load, which is
+    /// what an empty saved filter gives, so the load's RefreshVisible ticks what the saved filter gives in its view. A
+    /// read that fails counts as nothing saved and never fails the load.
     /// </summary>
     private async Task ReadSavedFilterAsync()
     {
@@ -429,7 +446,6 @@
         {
             var saved = (await SettingsStore.LoadAsync(_lifetime.Token)).Settings.LoraViewerBaseModels ?? [];
             _savedBaseModels.UnionWith(saved);
-            _baseModels.UnionWith(saved);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
         {

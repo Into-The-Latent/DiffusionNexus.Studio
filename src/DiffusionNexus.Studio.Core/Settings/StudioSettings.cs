@@ -102,7 +102,8 @@ public interface IStudioSettingsStore
 
     /// <summary>
     /// Sets the LoRA Viewer's saved base-model filter, in the order given; an empty list removes the key, so nothing
-    /// is saved. Throws InvalidDataException for a file that is there but unusable.
+    /// is saved. Throws InvalidDataException for a file that is there but unusable, and ArgumentException, before
+    /// anything is written, for a null or empty name (a load would not read such a list back).
     /// </summary>
     Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default);
 

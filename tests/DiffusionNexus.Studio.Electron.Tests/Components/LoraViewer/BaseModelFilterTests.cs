@@ -472,6 +472,24 @@ public class BaseModelFilterTests : BunitContext
         SaveButton(cut).HasAttribute("disabled").Should().BeFalse();
     }
 
+    // Review round 1: a save failed, then the ticks became the saved filter again (a mode switch). Nothing is left to
+    // save, so the failure is no longer news.
+    [Fact]
+    public void Footer_SaveFailedButSavedAgain_ShowsNoFailure()
+    {
+        var cut = RenderFilter(isSaved: true, saveFailed: true, "Pony");
+        Button(cut).Click();
+
+        SaveNote(cut).TextContent.Trim().Should().Be("Saved filter");
+        SaveNote(cut).ClassList.Should().NotContain("err");
+        SaveButton(cut).HasAttribute("disabled").Should().BeTrue();
+
+        cut.Render(p => p.Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>()));
+
+        SaveNote(cut).TextContent.Trim().Should().BeEmpty();
+        SaveNote(cut).ClassList.Should().NotContain("err");
+    }
+
     [Fact]
     public void Footer_IsUnderTheNoMatchLine_TooWhenTheSearchFindsNothing()
     {

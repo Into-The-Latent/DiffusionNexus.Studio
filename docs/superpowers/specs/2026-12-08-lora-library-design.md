@@ -299,6 +299,7 @@ existing keys):
 | `civitaiApiKeyProtected` | the DPAPI text |
 | `huggingfaceApiKeyProtected` | the DPAPI text |
 | `legacyDatabasePath` | text |
+| `loraViewerBaseModels` | list of base model names (the LoRA Viewer's saved filter; not imported, written by "Save filter") |
 
 **The log of the run:** one `LegacyImports` row per run, completed or failed.
 
@@ -383,10 +384,12 @@ The old tests for these rules are ported along with the rules.
   last. Several may be on, and a card matches when it has any of them. The panel always says how many are on
   ("3 of 38 selected"), "Unselect all" turns the filter off, and "Show only selected" narrows the list to the
   ticked ones (it goes off by itself when nothing is ticked, and with the panel). A "Save filter" button
-  under the list saves the ticks in Studio's settings file under `loraViewerBaseModels` (nothing ticked
-  removes the key), and the viewer opens with them the next time; it is off while the ticks are what is
-  saved, and the note beside it says "Saved filter" (or "Could not save the filter"). "Show only selected",
-  the search text and the sort order are not saved.
+  under the list saves the ticks in Studio's settings file under `loraViewerBaseModels`, and the viewer
+  opens with them the next time. Nothing ticked removes the key, unless SFW mode hides saved base models:
+  those stay saved. The button is off while the ticks are what is saved; the note beside it says "Saved
+  filter" when the ticks are what is saved and something is ticked, and "Could not save the filter" after
+  a failed save while the button is still on. "Show only selected", the search text and the sort order are
+  not saved.
 - **Sort:** Name A–Z (default), Recently added, Recently published.
 - **Grid:** `SelectableGrid<LoraCard>` with `SelectionBar` (frame only, no module tools in this slice).
 - **Tile:**
@@ -722,9 +725,12 @@ reviews that led to it are in the PR.
   click on a base model SFW just hid. Not taken over from the old app: "Only models I have installed"
   (Studio's list already holds only the base models of LoRAs in the library).
 - **The base-model filter is saved with a button, as in the old app.** "Save filter" in the panel writes
-  the ticks to the settings file (`loraViewerBaseModels`, in the list's order); the viewer applies the saved
-  filter once per visit, on its first card load, and a later reload (an import batch, a run's end) never
-  applies it again. A save in SFW mode keeps a saved base model that only NSFW LoRAs have, since SFW can
+  the ticks to the settings file (`loraViewerBaseModels`, in the list's order); the viewer reads it once per
+  visit, on its first successful card load. While the ticks are exactly what the saved filter gives in the
+  current view, they stay what it gives in the new view: SFW and back, or a reload that brings the cards
+  (a first load without any, an import batch), ticks again what SFW or a missing card took away. Once the
+  user changed a tick, nothing is re-applied, and the ticks only lose what is no longer visible. A save in
+  SFW mode keeps a saved base model that only NSFW LoRAs have, since SFW can
   neither show nor untick it; a saved name that no LoRA of the library has any more is dropped by the next
   save. "Show only selected", the search text and the sort order are not saved. Follow-up issues: one
   search box for the whole app; remembering the sort order.

@@ -801,6 +801,22 @@ public class JsonStudioSettingsStoreTests : IDisposable
         saved["loraViewerBaseModels"]!.ToJsonString().Should().Be("""["Pony"]""");
     }
 
+    // Review round 1: a list with an empty name would be written, then read back as no saved filter at all.
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task SaveLoraViewerBaseModels_refuses_an_empty_name_and_writes_nothing(string? name)
+    {
+        const string content = """{"channel":"Preview","loraViewerBaseModels":["Pony"]}""";
+        WriteFile(content);
+
+        var save = () => Store().SaveLoraViewerBaseModelsAsync(["SDXL 1.0", name!]);
+
+        await save.Should().ThrowAsync<ArgumentException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+        (await Store().LoadAsync()).Settings.LoraViewerBaseModels.Should().Equal("Pony");
+    }
+
     [Theory]
     [InlineData("{\"channel\":")]
     [InlineData("[]")]

@@ -59,7 +59,7 @@
                the saved filter. *@
             <div class="bmf-foot">
                 @* One element whatever it says, like the count line: a live region is read out only when it was there first. *@
-                <span class="bmf-saved @(SaveFailed ? "err" : null)" aria-live="polite">@SaveNote</span>
+                <span class="bmf-saved @(ShowsFailure ? "err" : null)" aria-live="polite">@SaveNote</span>
                 <button type="button" class="bmf-save" disabled="@IsSaved"
                         title="The LoRA Viewer opens with the saved filter next time" @onclick="SaveAsync">Save filter</button>
             </div>
@@ -83,7 +83,7 @@
     /// <summary>The ticks are what the saved filter gives (also: nothing saved and nothing ticked). Turns "Save filter" off.</summary>
     [Parameter] public bool IsSaved { get; set; }
 
-    /// <summary>The last save failed: the note says so.</summary>
+    /// <summary>The last save failed: the note says so while <see cref="IsSaved"/> is false.</summary>
     [Parameter] public bool SaveFailed { get; set; }
 
     /// <summary>"Save filter" was clicked.</summary>
@@ -103,8 +103,12 @@
     // What a screen reader says for the button: the bare number and the caret mean nothing when read out.
     private string ButtonLabel => SelectedCount > 0 ? $"Base Model, {SelectedCount} selected" : "Base Model";
 
-    // Nothing saved and nothing ticked is "saved" too (the button is off), but there is no filter to name.
-    private string? SaveNote => SaveFailed ? "Could not save the filter" : IsSaved && SelectedCount > 0 ? "Saved filter" : null;
+    // A failure is news only while the button is still on: ticks that became the saved filter again (a mode switch)
+    // have nothing left to save. Nothing saved and nothing ticked is "saved" too (the button is off), but there is no
+    // filter to name.
+    private bool ShowsFailure => SaveFailed && !IsSaved;
+
+    private string? SaveNote => ShowsFailure ? "Could not save the filter" : IsSaved && SelectedCount > 0 ? "Saved filter" : null;
 
     // "Show only selected" with nothing selected would be an empty list: it goes off with the last tick (and
     // "Unselect all"), and cannot be put on until something is ticked.
