@@ -24,6 +24,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string DatasetCategoriesKey = "datasetCategories";
     private const string CivitaiApiKeyProtectedKey = "civitaiApiKeyProtected";
     private const string HuggingfaceApiKeyProtectedKey = "huggingfaceApiKeyProtected";
+    private const string LoraViewerBaseModelsKey = "loraViewerBaseModels";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -102,7 +103,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadEnum(settingsObject, StartModeKey, missing: StartMode.AsLeft, unusable: StartMode.Sfw),
             // The legacy path and the imported keys never count as a reset either: unusable means null.
             ReadText(settingsObject, LegacyDatabasePathKey),
-            ReadImported(settingsObject));
+            ReadImported(settingsObject),
+            ReadNames(settingsObject, LoraViewerBaseModelsKey));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -125,6 +127,20 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         path is null
             ? UpdateAsync(document => document.Remove(LegacyDatabasePathKey), replaceUnusableFile: false, ct)
             : SaveKeyAsync(LegacyDatabasePathKey, path, replaceUnusableFile: false, ct);
+
+    // An empty filter is no saved filter: the key goes, as the legacy path's does for null. A null or empty name is
+    // refused before anything is written: ReadNames would drop the whole list on the next load.
+    public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(baseModels);
+        if (baseModels.Any(string.IsNullOrEmpty))
+            throw new ArgumentException("A base model name is null or empty.", nameof(baseModels));
+
+        return baseModels.Count == 0
+            ? UpdateAsync(document => document.Remove(LoraViewerBaseModelsKey), replaceUnusableFile: false, ct)
+            : SaveKeyAsync(LoraViewerBaseModelsKey, new JsonArray([.. baseModels.Select(name => (JsonNode?)JsonValue.Create(name))]),
+                replaceUnusableFile: false, ct);
+    }
 
     public async Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default)
     {
@@ -322,6 +338,24 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         {
             return null;
         }
+    }
+
+    // A list of names: every element a non-empty string, at least one. Anything else is null (no saved list), never a
+    // reset, and never half a list.
+    private static IReadOnlyList<string>? ReadNames(JsonObject document, string key)
+    {
+        if (document[key] is not JsonArray { Count: > 0 } array) return null;
+
+        var names = new List<string>(array.Count);
+        foreach (var element in array)
+        {
+            if (element is not JsonValue value || !value.TryGetValue<string>(out var name) || name.Length == 0)
+                return null;
+
+            names.Add(name);
+        }
+
+        return names;
     }
 
     private static JsonNode? ToNode<T>(IReadOnlyList<T>? list) =>

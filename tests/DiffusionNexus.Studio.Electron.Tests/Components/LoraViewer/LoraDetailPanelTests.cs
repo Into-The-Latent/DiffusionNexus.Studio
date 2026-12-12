@@ -1,6 +1,7 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
@@ -48,6 +49,7 @@ public class LoraDetailPanelTests : BunitContext
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IDesktopShell>(new FakeDesktopShell());
+        Services.AddSingleton<IStudioSettingsStore>(new FakeStudioSettingsStore());
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());

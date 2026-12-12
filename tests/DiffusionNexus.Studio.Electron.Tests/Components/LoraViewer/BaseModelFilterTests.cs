@@ -16,6 +16,7 @@ public class BaseModelFilterTests : BunitContext
 
     private readonly List<string> _toggled = [];
     private int _cleared;
+    private int _saved;
 
     public BaseModelFilterTests()
     {
@@ -29,6 +30,21 @@ public class BaseModelFilterTests : BunitContext
             .Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>(selected, StringComparer.Ordinal))
             .Add(c => c.OnToggle, name => _toggled.Add(name))
             .Add(c => c.OnClear, () => _cleared++));
+
+    // With the save's state as the page hands it in.
+    private IRenderedComponent<BaseModelFilter> RenderFilter(bool isSaved, bool saveFailed, params string[] selected) =>
+        Render<BaseModelFilter>(p => p
+            .Add(c => c.Options, (IReadOnlyList<string>)Options)
+            .Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>(selected, StringComparer.Ordinal))
+            .Add(c => c.OnToggle, name => _toggled.Add(name))
+            .Add(c => c.OnClear, () => _cleared++)
+            .Add(c => c.IsSaved, isSaved)
+            .Add(c => c.SaveFailed, saveFailed)
+            .Add(c => c.OnSave, () => _saved++));
+
+    private static AngleSharp.Dom.IElement SaveButton(IRenderedComponent<BaseModelFilter> cut) => cut.Find(".bmf-foot button.bmf-save");
+
+    private static AngleSharp.Dom.IElement SaveNote(IRenderedComponent<BaseModelFilter> cut) => cut.Find(".bmf-foot .bmf-saved");
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<BaseModelFilter> cut) => cut.Find("button.bmf-btn");
 
@@ -392,5 +408,132 @@ public class BaseModelFilterTests : BunitContext
 
         // The search box again, once.
         JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(3);
+    }
+
+    // ---------- "Save filter" (owner, 2026-12-12: saved with a button, as in the old app) ----------
+
+    [Fact]
+    public void Footer_SavedWithASelection_SaysSavedFilter_AndTheButtonIsOff()
+    {
+        var cut = RenderFilter(isSaved: true, saveFailed: false, "Pony", "SDXL 1.0");
+        Button(cut).Click();
+
+        SaveNote(cut).TextContent.Trim().Should().Be("Saved filter");
+        SaveNote(cut).ClassList.Should().NotContain("err");
+        SaveNote(cut).GetAttribute("aria-live").Should().Be("polite");
+        SaveButton(cut).TextContent.Trim().Should().Be("Save filter");
+        SaveButton(cut).HasAttribute("disabled").Should().BeTrue();
+        SaveButton(cut).GetAttribute("title").Should().Be("The LoRA Viewer opens with the saved filter next time");
+
+        // The header's button keeps its count only.
+        cut.Find(".bmf-count").TextContent.Should().Be("2");
+        Button(cut).TextContent.Should().NotContain("Saved");
+    }
+
+    [Fact]
+    public void Footer_NotSaved_HasNoNote_AndTheButtonIsOn()
+    {
+        var cut = RenderFilter(isSaved: false, saveFailed: false, "Pony");
+        Button(cut).Click();
+
+        SaveNote(cut).TextContent.Trim().Should().BeEmpty();
+        SaveButton(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void Footer_NothingSavedAndNothingTicked_HasNoNote_AndTheButtonIsOff()
+    {
+        var cut = RenderFilter(isSaved: true, saveFailed: false);
+        Button(cut).Click();
+
+        SaveNote(cut).TextContent.Trim().Should().BeEmpty();
+        SaveButton(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    // A saved filter exists and the user unticked everything: saving then removes it.
+    [Fact]
+    public void Footer_NothingTickedButNotSaved_TheButtonIsOn()
+    {
+        var cut = RenderFilter(isSaved: false, saveFailed: false);
+        Button(cut).Click();
+
+        SaveNote(cut).TextContent.Trim().Should().BeEmpty();
+        SaveButton(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void Footer_SaveFailed_SaysSo_AndTheButtonStaysOn()
+    {
+        var cut = RenderFilter(isSaved: false, saveFailed: true, "Pony");
+        Button(cut).Click();
+
+        SaveNote(cut).TextContent.Trim().Should().Be("Could not save the filter");
+        SaveNote(cut).ClassList.Should().Contain("err");
+        SaveButton(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    // Review round 1: a save failed, then the ticks became the saved filter again (a mode switch). Nothing is left to
+    // save, so the failure is no longer news.
+    [Fact]
+    public void Footer_SaveFailedButSavedAgain_ShowsNoFailure()
+    {
+        var cut = RenderFilter(isSaved: true, saveFailed: true, "Pony");
+        Button(cut).Click();
+
+        SaveNote(cut).TextContent.Trim().Should().Be("Saved filter");
+        SaveNote(cut).ClassList.Should().NotContain("err");
+        SaveButton(cut).HasAttribute("disabled").Should().BeTrue();
+
+        cut.Render(p => p.Add(c => c.Selected, (IReadOnlySet<string>)new HashSet<string>()));
+
+        SaveNote(cut).TextContent.Trim().Should().BeEmpty();
+        SaveNote(cut).ClassList.Should().NotContain("err");
+    }
+
+    [Fact]
+    public void Footer_IsUnderTheNoMatchLine_TooWhenTheSearchFindsNothing()
+    {
+        var cut = RenderFilter(isSaved: false, saveFailed: false, "Pony");
+        Button(cut).Click();
+
+        cut.Find("input.bmf-search").Input("Chroma");
+
+        cut.FindAll(".bmf-none").Should().ContainSingle();
+        cut.Find(".bmf-panel").Children.Last().ClassList.Should().Contain("bmf-foot");
+        SaveButton(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void SaveFilter_RaisesOnSaveOnce_AndThePanelStaysOpenWithItsSearchAndSwitch()
+    {
+        var cut = RenderFilter(isSaved: false, saveFailed: false, "Pony", "SDXL 1.0");
+        Button(cut).Click();
+        cut.Find(".bmf-only input").Change(true);
+        cut.Find("input.bmf-search").Input("pon");
+
+        SaveButton(cut).Click();
+
+        _saved.Should().Be(1);
+        _toggled.Should().BeEmpty();
+        _cleared.Should().Be(0);
+        cut.FindAll(".bmf-panel").Should().ContainSingle();
+        Search(cut).Should().Be("pon");
+        cut.Find(".bmf-only input").HasAttribute("checked").Should().BeTrue();
+        Rows(cut).Should().Equal("Pony");
+    }
+
+    // The button is disabled the moment the save worked, and a disabled button holds no focus: Esc must still reach the
+    // panel, so the focus goes to the search box.
+    [Fact]
+    public void SaveFilter_PutsTheFocusInTheSearchBox()
+    {
+        var cut = RenderFilter(isSaved: false, saveFailed: false, "Pony");
+        Button(cut).Click();
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().ContainSingle();
+
+        SaveButton(cut).Click();
+
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Should().HaveCount(2);
+        FocusedId(1).Should().Be(FocusedId(0));
     }
 }

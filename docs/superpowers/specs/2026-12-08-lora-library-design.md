@@ -69,7 +69,8 @@ replaces the mock slice 6 that was planned, because real data is available. Its 
   Civitai's CDN by its stored URL is not an API call and is in scope.)
 - Scanning the LoRA folders for new files. Until that slice, the library grows only through the import.
 - The duplicate finder, the LoRA Sorter, the masonry layout (slice 7), video playback, remembering the
-  filter between sessions, LoRAs in the Ctrl K search.
+  search text and the sort order between sessions, LoRAs in the Ctrl K search. (The base-model filter is
+  saved with "Save filter": see "As built".)
 - Importing the image tag index and the rating overrides (they come with the Gallery slice).
 - A real Settings page. Only the new "Data from DiffusionNexus" section is real; the rest stays a mockup.
 
@@ -298,6 +299,7 @@ existing keys):
 | `civitaiApiKeyProtected` | the DPAPI text |
 | `huggingfaceApiKeyProtected` | the DPAPI text |
 | `legacyDatabasePath` | text |
+| `loraViewerBaseModels` | list of base model names (the LoRA Viewer's saved filter; not imported, written by "Save filter") |
 
 **The log of the run:** one `LegacyImports` row per run, completed or failed.
 
@@ -381,7 +383,13 @@ The old tests for these rules are ported along with the rules.
   It opens a panel with a search box and a tick list of every base model among the visible cards, "Unknown"
   last. Several may be on, and a card matches when it has any of them. The panel always says how many are on
   ("3 of 38 selected"), "Unselect all" turns the filter off, and "Show only selected" narrows the list to the
-  ticked ones (it goes off by itself when nothing is ticked, and with the panel).
+  ticked ones (it goes off by itself when nothing is ticked, and with the panel). A "Save filter" button
+  under the list saves the ticks in Studio's settings file under `loraViewerBaseModels`, and the viewer
+  opens with them the next time. Nothing ticked removes the key, unless SFW mode hides saved base models:
+  those stay saved. The button is off while the ticks are what is saved; the note beside it says "Saved
+  filter" when the ticks are what is saved and something is ticked, and "Could not save the filter" after
+  a failed save while the button is still on. "Show only selected", the search text and the sort order are
+  not saved.
 - **Sort:** Name A–Z (default), Recently added, Recently published.
 - **Grid:** `SelectableGrid<LoraCard>` with `SelectionBar` (frame only, no module tools in this slice).
 - **Tile:**
@@ -715,5 +723,15 @@ reviews that led to it are in the PR.
   you type, case ignored), "N of M selected" with "Unselect all", "Show only selected", and a tick list. The panel closes on a click outside
   or Esc, and the next opening shows the whole list again. The page still owns the selection and drops a
   click on a base model SFW just hid. Not taken over from the old app: "Only models I have installed"
-  (Studio's list already holds only the base models of LoRAs in the library) and "Save filter" (the filter
-  is not kept between visits; an open decision for the owner).
+  (Studio's list already holds only the base models of LoRAs in the library).
+- **The base-model filter is saved with a button, as in the old app.** "Save filter" in the panel writes
+  the ticks to the settings file (`loraViewerBaseModels`, in the list's order); the viewer reads it once per
+  visit, on its first successful card load. The ticks follow the saved filter until the user changes one;
+  they follow it again once the user's ticks are the saved filter again or after a save. While they follow
+  it, SFW and back, or a reload that brings the cards (a first load without any, an import batch), ticks
+  again what SFW or a missing card took away. Ticks the user changed are never put back by the saved
+  filter (also not after a mode switch in which they happen to look like it); they only lose what is no
+  longer visible. A save in SFW mode keeps a saved base model that only NSFW LoRAs have, since SFW can
+  neither show nor untick it; a saved name that no LoRA of the library has any more is dropped by the next
+  save. "Show only selected", the search text and the sort order are not saved. Follow-up issues: one
+  search box for the whole app; remembering the sort order.

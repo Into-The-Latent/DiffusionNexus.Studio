@@ -1556,6 +1556,48 @@ html, body {
     color: var(--muted);
 }
 
+/* Under the list: whether the ticks are the saved filter, and "Save filter". */
+.bmf-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 4px;
+    padding: 6px 4px 2px;
+    border-top: 1px solid #3a3a3a;
+    font-size: 11.5px;
+}
+
+.bmf-saved {
+    color: var(--muted);
+}
+
+/* The colour of the updater's "could not save the channel" note. */
+.bmf-saved.err {
+    color: #f0a35e;
+}
+
+.bmf-save {
+    margin-left: auto;
+    padding: 2px 8px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+}
+
+.bmf-save:hover {
+    background: #333;
+}
+
+.bmf-save:disabled {
+    color: #666;
+    background: none;
+    border-color: #444;
+    cursor: default;
+}
+
 /* What SFW mode hid and which files are gone from disk: always said, with a count. */
 .lv-notes {
     display: flex;

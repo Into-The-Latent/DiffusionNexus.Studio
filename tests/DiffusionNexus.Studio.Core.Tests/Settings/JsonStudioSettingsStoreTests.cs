@@ -716,4 +716,121 @@ public class JsonStudioSettingsStoreTests : IDisposable
         settings.Imported.LoraFolders.Should().Equal(AllImported().LoraFolders);
         settings.Imported.HuggingfaceApiKeyProtected.Should().Be("fixture-protected-huggingface");
     }
+
+    // The LoRA Viewer's saved base-model filter (owner, 2026-12-12).
+    [Fact]
+    public async Task LoraViewerBaseModels_round_trip_in_the_order_given()
+    {
+        await Store().SaveLoraViewerBaseModelsAsync(["SDXL 1.0", "Flux.1 D", "Unknown"]);
+
+        (await Store().LoadAsync()).Settings.LoraViewerBaseModels.Should().Equal("SDXL 1.0", "Flux.1 D", "Unknown");
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["loraViewerBaseModels"]!.ToJsonString()
+            .Should().Be("""["SDXL 1.0","Flux.1 D","Unknown"]""");
+    }
+
+    [Fact]
+    public async Task LoraViewerBaseModels_missing_loads_null()
+    {
+        WriteFile("{\"channel\":\"Preview\"}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.LoraViewerBaseModels.Should().BeNull();
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("\"SDXL 1.0\"")]
+    [InlineData("7")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("[\"SDXL 1.0\",7]")]
+    [InlineData("[\"SDXL 1.0\",null]")]
+    [InlineData("[\"SDXL 1.0\",\"\"]")]
+    [InlineData("[[\"SDXL 1.0\"]]")]
+    public async Task LoraViewerBaseModels_that_are_not_a_list_of_names_load_null_without_reset(string value)
+    {
+        WriteFile("{\"channel\":\"Preview\",\"loraViewerBaseModels\":" + value + "}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.LoraViewerBaseModels.Should().BeNull();
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveLoraViewerBaseModels_empty_removes_the_key()
+    {
+        WriteFile("""{"channel":"Preview","futureKey":42,"loraViewerBaseModels":["Pony"]}""");
+
+        await Store().SaveLoraViewerBaseModelsAsync([]);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved.ContainsKey("loraViewerBaseModels").Should().BeFalse();
+        saved["channel"]!.GetValue<string>().Should().Be("Preview");
+        saved["futureKey"]!.GetValue<int>().Should().Be(42);
+        (await Store().LoadAsync()).Settings.LoraViewerBaseModels.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SaveLoraViewerBaseModels_empty_on_a_fresh_install_creates_no_file()
+    {
+        await Store().SaveLoraViewerBaseModelsAsync([]);
+
+        Directory.Exists(_dir).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveLoraViewerBaseModels_keeps_every_other_key_as_it_was()
+    {
+        const string folders = """[{"path":"X:\\Fixture\\Loras","enabled":true}]""";
+        WriteFile("{\"channel\":\"Nope\",\"sidebarCollapsed\":true,\"contentMode\":\"Nsfw\",\"legacyDatabasePath\":\"X:\\\\Fixture\\\\old.db\","
+            + "\"loraFolders\":" + folders + ",\"futureKey\":{\"a\":[1,2]}}");
+
+        await Store().SaveLoraViewerBaseModelsAsync(["Pony"]);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+        saved["sidebarCollapsed"]!.GetValue<bool>().Should().BeTrue();
+        saved["contentMode"]!.GetValue<string>().Should().Be("Nsfw");
+        saved["legacyDatabasePath"]!.GetValue<string>().Should().Be(@"X:\Fixture\old.db");
+        saved["loraFolders"]!.ToJsonString().Should().Be(folders);
+        saved["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
+        saved["loraViewerBaseModels"]!.ToJsonString().Should().Be("""["Pony"]""");
+    }
+
+    // Review round 1: a list with an empty name would be written, then read back as no saved filter at all.
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task SaveLoraViewerBaseModels_refuses_an_empty_name_and_writes_nothing(string? name)
+    {
+        const string content = """{"channel":"Preview","loraViewerBaseModels":["Pony"]}""";
+        WriteFile(content);
+
+        var save = () => Store().SaveLoraViewerBaseModelsAsync(["SDXL 1.0", name!]);
+
+        await save.Should().ThrowAsync<ArgumentException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+        (await Store().LoadAsync()).Settings.LoraViewerBaseModels.Should().Equal("Pony");
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    [InlineData("{\"channel\":\"Preview\",\"channel\":\"Preview\"}")]
+    public async Task SaveLoraViewerBaseModels_never_replaces_an_unusable_file(string content)
+    {
+        WriteFile(content);
+
+        var save = () => Store().SaveLoraViewerBaseModelsAsync(["Pony"]);
+        var clear = () => Store().SaveLoraViewerBaseModelsAsync([]);
+
+        await save.Should().ThrowAsync<InvalidDataException>();
+        await clear.Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+        (await Store().LoadAsync()).WasReset.Should().BeTrue();
+    }
 }

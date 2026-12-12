@@ -2,7 +2,8 @@
    a tick list. The owner asked for it on 2026-12-12 in place of the chip row (about 40 chips, three rows high), as the
    old app has it, and then for three things he missed in it: how many are selected (always said, also for none),
    "Unselect all" (always there), and "Show only selected". The page owns the selection: this only reports clicks,
-   and the page drops a click on a name that is no longer visible. *@
+   and the page drops a click on a name that is no longer visible. On 2026-12-12 he decided that the filter is saved
+   with a "Save filter" button, as in the old app, and the viewer opens with it; "Show only selected" is not saved. *@
 
 <div class="bmf-wrap">
     <button @ref="_button" type="button" class="bmf-btn @(SelectedCount > 0 ? "on" : null)" aria-haspopup="dialog"
@@ -53,6 +54,15 @@
                     }
                 </div>
             }
+
+            @* Off while the ticks are what is saved. With a saved filter and nothing ticked it is on: saving then removes
+               the saved filter. *@
+            <div class="bmf-foot">
+                @* One element whatever it says, like the count line: a live region is read out only when it was there first. *@
+                <span class="bmf-saved @(ShowsFailure ? "err" : null)" aria-live="polite">@SaveNote</span>
+                <button type="button" class="bmf-save" disabled="@IsSaved"
+                        title="The LoRA Viewer opens with the saved filter next time" @onclick="SaveAsync">Save filter</button>
+            </div>
         </div>
     }
 </div>
@@ -70,6 +80,15 @@
     /// <summary>"Unselect all" was clicked.</summary>
     [Parameter] public EventCallback OnClear { get; set; }
 
+    /// <summary>The ticks are what the saved filter gives (also: nothing saved and nothing ticked). Turns "Save filter" off.</summary>
+    [Parameter] public bool IsSaved { get; set; }
+
+    /// <summary>The last save failed: the note says so while <see cref="IsSaved"/> is false.</summary>
+    [Parameter] public bool SaveFailed { get; set; }
+
+    /// <summary>"Save filter" was clicked.</summary>
+    [Parameter] public EventCallback OnSave { get; set; }
+
     private bool _open;
     private string _query = "";
     private bool _onlySelected;
@@ -83,6 +102,13 @@
 
     // What a screen reader says for the button: the bare number and the caret mean nothing when read out.
     private string ButtonLabel => SelectedCount > 0 ? $"Base Model, {SelectedCount} selected" : "Base Model";
+
+    // A failure is news only while the button is still on: ticks that became the saved filter again (a mode switch)
+    // have nothing left to save. Nothing saved and nothing ticked is "saved" too (the button is off), but there is no
+    // filter to name.
+    private bool ShowsFailure => SaveFailed && !IsSaved;
+
+    private string? SaveNote => ShowsFailure ? "Could not save the filter" : IsSaved && SelectedCount > 0 ? "Saved filter" : null;
 
     // "Show only selected" with nothing selected would be an empty list: it goes off with the last tick (and
     // "Unselect all"), and cannot be put on until something is ticked.
@@ -179,6 +205,13 @@
     {
         _focusPending = true;
         return OnClear.InvokeAsync();
+    }
+
+    // The same for "Save filter": disabled the moment it worked. The panel stays open with its search and switch.
+    private Task SaveAsync()
+    {
+        _focusPending = true;
+        return OnSave.InvokeAsync();
     }
 
     // The search and "Show only selected" narrow together. A row unticked while only the selected ones show leaves

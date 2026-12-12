@@ -2,6 +2,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Data.Legacy
 @using DiffusionNexus.Studio.Data.Library
 @using DiffusionNexus.Studio.Data.Store
@@ -11,6 +12,7 @@
 @inject ILegacyImportService Import
 @inject IStudioDatabase Database
 @inject IContentModeService ContentModes
+@inject IStudioSettingsStore SettingsStore
 
 @* The LoRA Viewer (slice 6, design "The LoRA Viewer page"): the import offer painted on the empty grid while Studio
    has no cards, then the cards in the shared grid. View-only. *@
@@ -84,6 +86,19 @@
     private readonly SelectionModel<LoraCard> _selection = new(EqualityComparer<LoraCard>.Default);
     private readonly HashSet<string> _baseModels = new(StringComparer.Ordinal);
 
+    // The saved base-model filter (owner, 2026-12-12: saved with a button, as in the old app), in every mode: SFW drops
+    // a name only NSFW cards have from _baseModels, never from here. Empty: nothing saved. Read once per page, on the
+    // first successful card load.
+    private readonly HashSet<string> _savedBaseModels = new(StringComparer.Ordinal);
+    private bool _savedRead;
+    private bool _saveFailed;
+
+    // The ticks follow the saved filter (into each new view, see RefreshVisible) until the user changes one; they follow
+    // it again once the user's ticks are the saved filter again, or after a save. A flag of the user's own changes, not
+    // a comparison at the switch: ticks that only look like the saved filter in SFW (the user unticked a base model SFW
+    // hides) must not get it back in NSFW.
+    private bool _followSaved = true;
+
     // Cancelled when the page goes; never disposed, so a late read of its token cannot throw (it holds no timer).
     private readonly CancellationTokenSource _lifetime = new();
 
@@ -148,7 +163,8 @@
             <LoraSearchBox Query="@_query" OnQueryChanged="OnQueryChanged" />
             @if (_view.BaseModels.Count > 0)
             {
-                <BaseModelFilter Options="_view.BaseModels" Selected="_baseModels" OnToggle="ToggleBaseModel" OnClear="ClearBaseModels" />
+                <BaseModelFilter Options="_view.BaseModels" Selected="_baseModels" OnToggle="ToggleBaseModel" OnClear="ClearBaseModels"
+                                 IsSaved="IsFilterSaved" SaveFailed="_saveFailed" OnSave="SaveFilterAsync" />
             }
             <select class="lv-sort" aria-label="Sort" @bind="_sort">
                 <option value="@LoraSort.NameAsc">Name A–Z</option>
@@ -298,6 +314,9 @@
     /// model. A base model that is gone leaves the filter, and a detail panel whose card is gone (hidden by SFW, or no longer read) closes: nothing
     /// of an NSFW card stays on screen in SFW mode. The missing note's number follows the mode too. Run when the cards
     /// or the mode change.
+    /// The ticks follow the saved filter until the user changes one (owner's rule, review round 1): SFW and back, or a
+    /// reload that brings the cards, ticks again what SFW or a missing card took away. Ticks the user changed are never
+    /// overwritten by the saved filter; they only lose what is no longer visible.
     /// </summary>
     private void RefreshVisible()
     {
@@ -307,7 +326,16 @@
         _visibleMode = mode;
         _hiddenCount = visible.HiddenCount;
         _visibleBaseModels = LoraCardFilter.BaseModelsOf(visible.Items);
-        _baseModels.IntersectWith(_visibleBaseModels);
+        if (_followSaved)
+        {
+            _baseModels.Clear();
+            _baseModels.UnionWith(_savedBaseModels.Where(_visibleBaseModels.Contains));
+        }
+        else
+        {
+            _baseModels.IntersectWith(_visibleBaseModels);
+        }
+
         _missing = MissingFilesView.Of(_missingFiles, mode).Count;
 
         // By key: a reload brings an equal card as a new instance, and the panel stays as it is.
@@ -360,7 +388,13 @@
     {
         try
         {
-            _cards = await Library.GetCardsAsync(_lifetime.Token);
+            var cards = await Library.GetCardsAsync(_lifetime.Token);
+
+            // The saved filter, once per page, before the cards are set: no render shows them unfiltered first.
+            if (!_savedRead)
+                await ReadSavedFilterAsync();
+
+            _cards = cards;
             _loadError = null;
 
             // A new load reads the import log again (once), should the surface need it.
@@ -401,6 +435,71 @@
             // The note keeps its last number. The cards are read and shown; a list that cannot be read is
             // reported where it matters, on the missing-files page.
         }
+    }
+
+    /// <summary>
+    /// Reads the saved base-model filter. The user cannot have changed a tick before the first card load, so the ticks
+    /// still follow it, and the load's RefreshVisible ticks what it gives in that view. A read that fails counts as
+    /// nothing saved and never fails the load.
+    /// </summary>
+    private async Task ReadSavedFilterAsync()
+    {
+        try
+        {
+            var saved = (await SettingsStore.LoadAsync(_lifetime.Token)).Settings.LoraViewerBaseModels ?? [];
+            _savedBaseModels.UnionWith(saved);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
+        {
+            // The store never throws for a bad file; anything else is no saved filter.
+        }
+
+        _savedRead = true;
+    }
+
+    /// <summary>
+    /// The ticks are exactly what the saved filter gives in the current mode. Nothing saved and nothing ticked counts:
+    /// there is nothing to save.
+    /// </summary>
+    private bool IsFilterSaved => _baseModels.SetEquals(_savedBaseModels.Where(_visibleBaseModels.Contains));
+
+    /// <summary>
+    /// "Save filter": the ticks, plus each saved name the mode hides now that a card of the library still has. In SFW a
+    /// base model only NSFW LoRAs have cannot be seen or unticked, so a save there must not drop it; a name no card has
+    /// any more goes. In the order of the filter's list, so the file is stable. A failure says so and keeps the button.
+    /// </summary>
+    private async Task SaveFilterAsync()
+    {
+        RefreshVisibleIfModeChanged();
+        if (_cards is null)
+            return;
+
+        List<string> names =
+        [
+            .. LoraCardFilter.BaseModelsOf(_cards).Where(name =>
+                _baseModels.Contains(name) || (_savedBaseModels.Contains(name) && !_visibleBaseModels.Contains(name))),
+        ];
+
+        try
+        {
+            await SettingsStore.SaveLoraViewerBaseModelsAsync(names, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The page went.
+            return;
+        }
+        catch (Exception)
+        {
+            // The settings file is locked or unusable: the note says so, and the button stays for another try.
+            _saveFailed = true;
+            return;
+        }
+
+        _savedBaseModels.Clear();
+        _savedBaseModels.UnionWith(names);
+        _saveFailed = false;
+        _followSaved = true;
     }
 
     /// <summary>
@@ -512,12 +611,23 @@
         if (!_visibleBaseModels.Contains(baseModel))
             return;
 
+        // A new selection: an old save failure is no longer what the note is about.
+        _saveFailed = false;
         if (!_baseModels.Remove(baseModel))
             _baseModels.Add(baseModel);
+
+        // The user's change: the ticks follow the saved filter only if they are it again.
+        _followSaved = IsFilterSaved;
     }
 
-    // The filter's "Unselect all": every base model again.
-    private void ClearBaseModels() => _baseModels.Clear();
+    // The filter's "Unselect all": every base model again. Judged in the current mode, as a row click is.
+    private void ClearBaseModels()
+    {
+        RefreshVisibleIfModeChanged();
+        _saveFailed = false;
+        _baseModels.Clear();
+        _followSaved = IsFilterSaved;
+    }
 
     // A handler that runs before the mode's event arrives judges by the new mode too.
     private void RefreshVisibleIfModeChanged()

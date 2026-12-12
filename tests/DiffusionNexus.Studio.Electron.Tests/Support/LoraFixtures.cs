@@ -44,6 +44,20 @@ internal static class LoraFixtures
     public static string? FilterCount(IRenderedComponent<IComponent> cut) =>
         cut.FindAll("button.bmf-btn .bmf-count").SingleOrDefault()?.TextContent.Trim();
 
+    /// <summary>"Save filter" in the panel's footer (opens the panel).</summary>
+    public static AngleSharp.Dom.IElement SaveFilterButton(IRenderedComponent<IComponent> cut)
+    {
+        OpenFilter(cut);
+        return cut.Find(".bmf-foot button.bmf-save");
+    }
+
+    /// <summary>The footer's note: "Saved filter", "Could not save the filter" or empty (opens the panel).</summary>
+    public static string SaveFilterNote(IRenderedComponent<IComponent> cut)
+    {
+        OpenFilter(cut);
+        return cut.Find(".bmf-foot .bmf-saved").TextContent.Trim();
+    }
+
     // ---------- library values ----------
 
     /// <summary>The picture version token every fixture picture carries (<see cref="LibraryImageUrls"/>).</summary>

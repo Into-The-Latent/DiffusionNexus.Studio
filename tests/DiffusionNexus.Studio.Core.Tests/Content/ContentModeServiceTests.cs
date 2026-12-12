@@ -177,6 +177,7 @@ public class ContentModeServiceTests : IDisposable
         public Task SaveContentModeAsync(ContentMode mode, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveStartModeAsync(StartMode start, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<string>>([]);
     }
