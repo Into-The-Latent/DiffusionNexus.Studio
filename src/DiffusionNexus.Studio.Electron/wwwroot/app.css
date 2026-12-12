@@ -1460,15 +1460,20 @@ html, body {
     border-color: var(--accent);
 }
 
-/* Holds its height while empty, so the list does not jump when the first row is ticked. */
+/* How many are selected, always said, and "Unselect all" beside it. */
 .bmf-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     min-height: 24px;
-    padding: 2px 4px;
-    font-size: 11px;
+    padding: 4px 4px 0;
+    font-size: 11.5px;
     color: var(--muted);
+}
+
+.bmf-head .bmf-sel.on {
+    color: var(--accent);
+    font-weight: 600;
 }
 
 .bmf-head .bmf-clear {
@@ -1484,6 +1489,36 @@ html, body {
 
 .bmf-head .bmf-clear:hover {
     background: #333;
+}
+
+.bmf-head .bmf-clear:disabled {
+    color: #666;
+    background: none;
+    cursor: default;
+}
+
+/* "Show only selected": a row of its own between the head and the list, with a line under it. */
+.bmf-only {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+    padding: 5px 8px 7px;
+    border-bottom: 1px solid #3a3a3a;
+    font-size: 11.5px;
+    color: #ddd;
+    cursor: pointer;
+}
+
+.bmf-only.off {
+    color: #666;
+    cursor: default;
+}
+
+.bmf-only input {
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: inherit;
 }
 
 .bmf-list {

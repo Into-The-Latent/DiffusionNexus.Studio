@@ -379,7 +379,9 @@ The old tests for these rules are ported along with the rules.
   typing, debounced to 200 ms.
 - **Base-model filter:** one "Base Model" button in the header, with a count of the base models that are on.
   It opens a panel with a search box and a tick list of every base model among the visible cards, "Unknown"
-  last. Several may be on, and a card matches when it has any of them. "Clear" turns the filter off.
+  last. Several may be on, and a card matches when it has any of them. The panel always says how many are on
+  ("3 of 38 selected"), "Unselect all" turns the filter off, and "Show only selected" narrows the list to the
+  ticked ones (it goes off by itself when nothing is ticked, and with the panel).
 - **Sort:** Name A–Z (default), Recently added, Recently published.
 - **Grid:** `SelectableGrid<LoraCard>` with `SelectionBar` (frame only, no module tools in this slice).
 - **Tile:**
