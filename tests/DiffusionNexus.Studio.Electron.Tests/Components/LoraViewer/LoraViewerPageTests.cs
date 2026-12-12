@@ -1242,6 +1242,107 @@ public class LoraViewerPageTests : BunitContext
         SaveFilterNote(cut).Should().BeEmpty();
     }
 
+    // Final review: a write that fails after the user changed a tick says nothing. The note would be about a selection
+    // nobody tried to save; the button is on anyway.
+    [Fact]
+    public void SaveFilter_ThatFailsAfterATickChanged_ShowsNoFailureNote()
+    {
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "B"));
+        ClickFilterRow(cut, "Flux.1 D");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _settings.SaveGate = gate;
+
+        SaveFilterButton(cut).Click();
+        ClickFilterRow(cut, "SDXL 1.0");
+        cut.InvokeAsync(() => gate.SetException(new IOException("the file is in use")));
+
+        cut.WaitForAssertion(() => gate.Task.IsFaulted.Should().BeTrue());
+        cut.WaitForAssertion(() => SaveFilterButton(cut).HasAttribute("disabled").Should().BeFalse());
+        SaveFilterNote(cut).Should().BeEmpty();
+        _settings.SavedBaseModels.Should().BeEmpty();
+        FilterTicked(cut, "Flux.1 D").Should().BeTrue();
+        FilterTicked(cut, "SDXL 1.0").Should().BeTrue();
+
+        // The same failure with the ticks unchanged does say so.
+        var again = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _settings.SaveGate = again;
+        SaveFilterButton(cut).Click();
+        cut.InvokeAsync(() => again.SetException(new IOException("the file is in use")));
+        cut.WaitForAssertion(() => SaveFilterNote(cut).Should().Be("Could not save the filter"));
+    }
+
+    // Final review: a saved name no card has yet (its LoRAs are imported later) is a tick nobody can see. "Unselect
+    // all" takes it too, and a save drops it from the ticks as it drops it from the file: the card that brings the
+    // name later is not filtered by it.
+    [Fact]
+    public void SavedFilter_ANameNoCardHasYet_GoesWithUnselectAll_AndDoesNotFilterWhenItsCardArrives()
+    {
+        SaveBaseModels("Pony", "SDXL 1.0");
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A"));
+
+        OpenFilter(cut);
+        cut.Find(".bmf-clear").Click();
+        TileNames(cut).Should().Equal("A", "B");
+        SaveFilterButton(cut).Click();
+        cut.WaitForAssertion(() => _settings.Settings.LoraViewerBaseModels.Should().BeNull());
+
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+            Card(3, "C", baseModels: ["Pony"]),
+        ];
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A", "B", "C"));
+        FilterTicked(cut, "Pony").Should().BeFalse();
+        FilterCount(cut).Should().BeNull();
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void SaveFilter_DropsATickForANameNoCardHas_SoItsCardDoesNotFilterLater()
+    {
+        SaveBaseModels("Pony", "SDXL 1.0");
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+        ];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("A"));
+
+        ClickFilterRow(cut, "Flux.1 D");
+        SaveFilterButton(cut).Click();
+        cut.WaitForAssertion(() => _settings.Settings.LoraViewerBaseModels.Should().Equal("Flux.1 D", "SDXL 1.0"));
+
+        _library.Cards =
+        [
+            Card(1, "A", baseModels: ["SDXL 1.0"]),
+            Card(2, "B", baseModels: ["Flux.1 D"]),
+            Card(3, "C", baseModels: ["Pony"]),
+        ];
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => FilterOptions(cut).Should().Contain("Pony"));
+        TileNames(cut).Should().Equal("A", "B");
+        FilterTicked(cut, "Pony").Should().BeFalse();
+        SaveFilterButton(cut).HasAttribute("disabled").Should().BeTrue();
+        SaveFilterNote(cut).Should().Be("Saved filter");
+    }
+
     // Unticked and ticked again: the selection is the saved filter again, and SFW and back keep it.
     [Fact]
     public async Task SavedFilter_UntickedAndTickedAgain_IsKeptThroughSfwAndBack()

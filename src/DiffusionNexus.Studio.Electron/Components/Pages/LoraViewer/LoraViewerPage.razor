@@ -461,7 +461,8 @@
 
     /// <summary>
     /// "Save filter": the selection as it is, also the ticks SFW hides, without names no card of the library has any
-    /// more. In the order of the filter's list, so the file is stable. The names are taken before the write; a tick
+    /// more: those leave the ticks too, so a card that brings such a name back later is not filtered by a tick nobody
+    /// could see. In the order of the filter's list, so the file is stable. The names are taken before the write; a tick
     /// changed meanwhile stays, and the button turns on again by itself. A failure says so and keeps the button.
     /// </summary>
     private async Task SaveFilterAsync()
@@ -469,6 +470,7 @@
         if (_cards is null)
             return;
 
+        _baseModels.IntersectWith(_allBaseModels);
         List<string> names = [.. _allBaseModels.Where(_baseModels.Contains)];
 
         try
@@ -482,8 +484,9 @@
         }
         catch (Exception)
         {
-            // The settings file is locked or unusable: the note says so, and the button stays for another try.
-            _saveFailed = true;
+            // The settings file is locked or unusable: the note says so, and the button stays for another try. Not
+            // when a tick changed while the write ran: the note would be about a selection nobody tried to save.
+            _saveFailed = _allBaseModels.Where(_baseModels.Contains).SequenceEqual(names);
             return;
         }
 
@@ -609,12 +612,14 @@
     }
 
     // The filter's "Unselect all": every base model the user can see again. A tick SFW hides can be neither seen nor
-    // unticked there, so it stays. Judged in the current mode, as a row click is.
+    // unticked there, so it stays; a tick for a name no card has (a saved name whose LoRAs are gone or not imported
+    // yet) goes, or it would filter the grid by itself when such a card arrives. Judged in the current mode, as a
+    // row click is.
     private void ClearBaseModels()
     {
         RefreshVisibleIfModeChanged();
         _saveFailed = false;
-        _baseModels.ExceptWith(_visibleBaseModels);
+        _baseModels.RemoveWhere(name => _visibleBaseModels.Contains(name) || !_allBaseModels.Contains(name));
     }
 
     // A handler that runs before the mode's event arrives judges by the new mode too.
