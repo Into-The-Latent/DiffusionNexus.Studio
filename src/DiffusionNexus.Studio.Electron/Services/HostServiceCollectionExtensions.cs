@@ -38,6 +38,9 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<ISearchSource, LoraSearchSource>();
         services.AddSingleton<SearchIndex>();
 
+        // Scoped: one per window.
+        services.AddScoped<PageSearch>();
+
         // Open image viewers, found by id from an undocked viewer window.
         services.AddSingleton<ViewerSessions>();
         services.AddScoped<DockedViewerHost>();

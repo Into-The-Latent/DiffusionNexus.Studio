@@ -31,6 +31,7 @@ public class DependencyInjectionTests
         typeof(IShellSettings),
         typeof(IContentModeService),
         typeof(SearchIndex),
+        typeof(PageSearch),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IClipboard),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost),
@@ -44,6 +45,11 @@ public class DependencyInjectionTests
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };
+
+    private sealed class FixedNavigation : Microsoft.AspNetCore.Components.NavigationManager
+    {
+        public FixedNavigation() => Initialize("http://localhost/", "http://localhost/");
+    }
 
     private static ServiceProvider BuildAppContainer() => BuildAppContainer(out _);
 
@@ -60,6 +66,9 @@ public class DependencyInjectionTests
 
         services.AddStudioHostServices();
         services.AddStudioMockups();
+
+        // Blazor's own, registered by AddRazorComponents in the app.
+        services.AddScoped<Microsoft.AspNetCore.Components.NavigationManager, FixedNavigation>();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 

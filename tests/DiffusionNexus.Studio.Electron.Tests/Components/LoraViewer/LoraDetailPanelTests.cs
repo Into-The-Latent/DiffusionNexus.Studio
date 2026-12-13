@@ -27,7 +27,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
 /// Esc; its versions, files, trigger words, tags, description and picture strip, and the image viewer the strip opens.
 /// Fakes only; every wait is held by the test.
 /// </summary>
-[Collection(LoraSearchBoxCollection.Name)]
+[Collection(SearchDelayCollection.Name)]
 public class LoraDetailPanelTests : BunitContext
 {
     private readonly FakeLoraLibrary _library = new();

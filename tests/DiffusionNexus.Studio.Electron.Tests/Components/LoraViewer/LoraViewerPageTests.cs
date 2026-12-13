@@ -27,7 +27,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
 /// The real LoRA Viewer: the painted import surface while Studio has no cards, then the grid with search, base-model
 /// filter, sort, layouts and the card buttons. Fakes only; no database, no time.
 /// </summary>
-[Collection(LoraSearchBoxCollection.Name)]
+[Collection(SearchDelayCollection.Name)]
 public class LoraViewerPageTests : BunitContext
 {
     private const string OldDatabase = @"X:\Fixture\Old\Diffusion_Nexus-core.db";
