@@ -12,6 +12,11 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 {
     private int _running;
 
+    public event Action? CardsChanged;
+
+    /// <summary>As the real library after a check or a cleanup; the fake's own check and removal raise it when they end.</summary>
+    public void RaiseCardsChanged() => CardsChanged?.Invoke();
+
     public IReadOnlyList<LoraCard> Cards { get; set; } = [];
 
     /// <summary>When set, every card read throws it.</summary>
@@ -143,14 +148,21 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     private async Task RunVerifyAsync(TaskCompletionSource? gate, CancellationToken ct)
     {
-        if (gate is not null)
+        try
         {
-            using (ct.Register(() => gate.TrySetCanceled(ct)))
-                await gate.Task;
-        }
+            if (gate is not null)
+            {
+                using (ct.Register(() => gate.TrySetCanceled(ct)))
+                    await gate.Task;
+            }
 
-        if (VerifyError is not null)
-            throw VerifyError;
+            if (VerifyError is not null)
+                throw VerifyError;
+        }
+        finally
+        {
+            RaiseCardsChanged();
+        }
     }
 
     public async Task<IReadOnlyList<MissingFile>> GetMissingFilesAsync(CancellationToken ct = default)
@@ -176,12 +188,19 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     private async Task<RemoveResult> RunRemoveAsync(TaskCompletionSource? gate)
     {
-        if (gate is not null)
-            await gate.Task;
+        try
+        {
+            if (gate is not null)
+                await gate.Task;
 
-        if (RemoveError is not null)
-            throw RemoveError;
+            if (RemoveError is not null)
+                throw RemoveError;
 
-        return RemoveAnswer;
+            return RemoveAnswer;
+        }
+        finally
+        {
+            RaiseCardsChanged();
+        }
     }
 }

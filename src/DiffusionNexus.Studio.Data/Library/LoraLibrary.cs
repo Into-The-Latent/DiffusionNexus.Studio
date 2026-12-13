@@ -13,6 +13,13 @@ namespace DiffusionNexus.Studio.Data.Library;
 /// </summary>
 public interface ILoraLibrary
 {
+    /// <summary>
+    /// Which cards there are may have changed: raised when a check or a cleanup ended, before its task completes, also
+    /// when it was cancelled or failed (the batches written before stay). The shared card list reads again after it;
+    /// whoever adds another way to change cards raises it too. Raised on any thread.
+    /// </summary>
+    event Action? CardsChanged;
+
     /// <summary>One card per Civitai page (or model without a page) and LoRA folder, from the installed LoRA files.</summary>
     Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default);
 
@@ -51,6 +58,8 @@ internal sealed class LoraLibrary(
 {
     // disk: tests only; null is the real disk (MissingLoraFiles).
     private readonly MissingLoraFiles _missing = new(factory, options, disk);
+
+    public event Action? CardsChanged;
 
     public async Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default)
     {
@@ -160,13 +169,31 @@ internal sealed class LoraLibrary(
             LoraCards.PictureVersion(row.ThumbnailFile, row.Url));
     }
 
-    public Task VerifyFilesAsync(IProgress<(int Done, int Total)>? progress, CancellationToken ct = default) =>
-        _missing.VerifyAsync(progress, ct);
+    public async Task VerifyFilesAsync(IProgress<(int Done, int Total)>? progress, CancellationToken ct = default)
+    {
+        try
+        {
+            await _missing.VerifyAsync(progress, ct);
+        }
+        finally
+        {
+            CardsChanged?.Invoke();
+        }
+    }
 
     public Task<IReadOnlyList<MissingFile>> GetMissingFilesAsync(CancellationToken ct = default) => _missing.ListAsync(ct);
 
-    public Task<RemoveResult> RemoveMissingFilesAsync(IReadOnlyCollection<int> fileIds, CancellationToken ct = default) =>
-        _missing.RemoveAsync(fileIds, ct);
+    public async Task<RemoveResult> RemoveMissingFilesAsync(IReadOnlyCollection<int> fileIds, CancellationToken ct = default)
+    {
+        try
+        {
+            return await _missing.RemoveAsync(fileIds, ct);
+        }
+        finally
+        {
+            CardsChanged?.Invoke();
+        }
+    }
 
     private async Task<LoraFolderMatcher> FoldersAsync(CancellationToken ct) =>
         LoraFolderMatcher.From((await settings.LoadAsync(ct)).Settings.Imported.LoraFolders);

@@ -36,6 +36,7 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost),
         typeof(ILoraLibrary),
+        typeof(DiffusionNexus.Studio.Electron.Services.Library.ILoraCardList),
         typeof(ILegacyImportService),
         typeof(IStudioDatabase),
         typeof(IDesktopShell),

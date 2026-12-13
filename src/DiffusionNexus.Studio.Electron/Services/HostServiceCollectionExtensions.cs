@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Updates;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +28,9 @@ public static class HostServiceCollectionExtensions
             sp.GetRequiredService<IAppUpdaterShell>(),
             sp.GetRequiredService<UpdaterLog>(),
             sp.GetRequiredService<IAppReleaseFeed>()));
+
+        // The one list of LoRA cards: the LoRA Viewer and the search read it.
+        services.AddSingleton<ILoraCardList, LoraCardList>();
 
         // The Ctrl K search. Every ISearchSource registered anywhere feeds it; the pages' source is
         // here, the datasets' comes with whatever provides datasets.
