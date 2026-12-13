@@ -980,6 +980,32 @@ public class LoraLibraryTests : IAsyncLifetime
         (await ctx.ModelFiles.CountAsync(f => !f.IsLocalFileValid)).Should().Be(200);
     }
 
+    // The shared card list reads again after it: whoever changes which cards there are must say so.
+    [Fact]
+    public async Task CardsChanged_IsRaised_AfterACheck_ACancelledCheck_AndARemoval()
+    {
+        var gone = Lora("Gone", null, Version("v1", [LoraFile(_dir.File("gone.safetensors"), valid: false, verifiedAt: T0)]));
+        await SeedAsync(gone);
+        var library = Library();
+        var raised = 0;
+        library.CardsChanged += () => raised++;
+
+        await library.GetCardsAsync();
+        await library.GetMissingFilesAsync();
+        raised.Should().Be(0);
+
+        await library.VerifyFilesAsync(null);
+        raised.Should().Be(1);
+
+        await library.Invoking(l => l.VerifyFilesAsync(null, new CancellationToken(canceled: true)))
+            .Should().ThrowAsync<OperationCanceledException>();
+        raised.Should().Be(2);
+
+        var file = (await library.GetMissingFilesAsync()).Single();
+        await library.RemoveMissingFilesAsync([file.FileId]);
+        raised.Should().Be(3);
+    }
+
     [Fact]
     public async Task Verify_CancelInsideBatch_WritesNothingOfThatBatch()
     {

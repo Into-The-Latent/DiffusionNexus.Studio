@@ -51,25 +51,42 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     without the fade, a .NET part that fails before its window would leave the card on screen for good.
   - Not in our hands (Electron.NET's `main.js` builds that window): it can take the keyboard focus for
     the moment it is up, and it is centred on the primary screen.
-- **Layout:** `Components/Layout/` holds `MainLayout`, `Sidebar`, `SearchPalette` and `ShellFooter`.
+- **Layout:** `Components/Layout/` holds `MainLayout`, `Sidebar`, `AppSearchBox` and `ShellFooter`.
   - The header's middle part belongs to the page: `<PageHeader Title="…" />`, or a page's own
     `<SectionContent SectionName="@MainLayout.HeaderSection">`.
-  - A page that keeps state in its header (a search box) passes **one stable `RenderFragment`**
+  - A page that keeps state in its header (the base-model filter) passes **one stable `RenderFragment`**
     (`ChildContent="Header"`, a property that makes the fragment once and keeps it in `_header`, as
     `LoraViewerPage` does). The section outlet keys its content by the fragment instance, and inline
-    markup makes a new one on every render, which rebuilds the whole header: the input loses its focus
-    and text.
+    markup makes a new one on every render, which rebuilds the whole header: the open panel goes, and its
+    input loses its focus and text.
+  - Header parts with the class `gives-way` disappear below 1,090 px with the sidebar open. The header must
+    fit 1,000 px (the smallest window), sidebar open or collapsed.
   - The shell CSS is global in `wwwroot/app.css`, because section content and `NavLink`'s `<a>` never
     carry a scope attribute.
 - **Studio's look is the goggles cat, never the installer's artwork**, so the two apps can be told
   apart: the app icon, the setup wizard's pictures (`Assets/Branding/`, how they are made is in the
   Icons comment of the `.csproj`) and `<AppLogo />` beside the app name in every window's header.
   A new window puts `<AppLogo />` in its header too.
-- **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the Ctrl K search
-  (`SearchIndex` over every registered `ISearchSource`) both read it. A planned entry is shown
-  dimmed, is not a link and is not in search.
-- **`wwwroot/shell.js` is the only JavaScript file:** Ctrl K (search), Ctrl+Shift+N (content mode), and
-  Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#).
+- **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the search both read
+  it. A planned entry is shown dimmed, is not a link and is not in search.
+- **One search box for the whole app** (#29, design `docs/superpowers/specs/2026-12-13-one-search-box-design.md`;
+  owner decision): `AppSearchBox` in the header. **A page with a list registers for narrowing and never draws a
+  search box of its own.**
+  - It does two things at once: the list under it finds pages, datasets and LoRAs from everywhere, and 200 ms after
+    the last key the page in front is narrowed, if it has a list.
+  - `SearchIndex` asks every registered `ISearchSource` (one per kind), applies the content mode centrally and
+    answers in groups. The list is complete on every page, also for what the page shows itself.
+  - `PageSearch` (scoped: one per window) links the box and the page. The page calls `Register(kind)` in
+    `OnInitialized`, before its first render, filters by `Text`, and shows `SearchNote` while there is a text. Another
+    path clears the search; `Open` hands a text ("Show all") or a picked item over to the opened page.
+  - **The same match rule in the source and on the page** (`LoraCardFilter.Matches`): the number in the list and the
+    one in the page's note must agree. What else hides matches (the base-model filter) is said in the note.
+  - The input uses `@bind:get` / `@bind:set`, never `value` + `@oninput`: only a bind tells the renderer what the
+    browser shows, so a late answer cannot put an older text back. A key renders the box alone. The prerendered box is
+    disabled: the circuit's first render replaces it, and what was typed into it would be lost.
+- **`wwwroot/shell.js` is the only JavaScript file:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
+  Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), and scrolling a row or
+  a tile into view. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a library picture (`LoraTile`,
     `LoraPictureStrip`), which shows "No preview" when a picture fails to load. A Blazor handler would
     cost one event handler per tile and a round trip per failed picture. No other inline script.
@@ -90,7 +107,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     means for its items. SFW **hides** (never blurs), so hidden items cannot be selected or sent.
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
-  - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally.
+  - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts.
 - **Selection** (slice 4, design `docs/superpowers/specs/2026-12-07-shared-selection-design.md`):
   every selectable list uses `SelectableGrid<TItem>` + `SelectionModel<T>` (Core) + `SelectionBar`
   (`Components/Grid/`). **No module handles selection clicks or keys itself.**
@@ -198,6 +215,13 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     is one of `ImportOutcomes`. A run whose row cannot be written ends `Failed`.
   - A page learns that a run ended from `ImportRunWatcher` (a new end state of the service), never
     from having seen it running: a short run, or one started from another window, would be missed.
+- **One list of cards** (`ILoraCardList`, singleton, `Services/Library/`, #29): the only caller of
+  `ILoraLibrary.GetCardsAsync`. The LoRA Viewer and the search both read it, unfiltered; each applies the content mode.
+  - Read on demand (the viewer opens, the search box gets the focus), never at startup, on the thread pool, one read at
+    a time with at most one more after it.
+  - Out of date after an import batch, a run's end and `ILoraLibrary.CardsChanged` (a missing-files check or cleanup).
+    **Whoever adds another way to change cards raises `CardsChanged`.** `GetAsync` never answers with cards from before
+    the last change; an open page keeps its cards until the new ones are there.
 - **Cards** (`ILoraLibrary.GetCardsAsync`) follow the old viewer's rules; the design lists them. One
   card per Civitai page and enabled LoRA folder; LoRA family only; files verified missing are left out.
   - The NSFW verdict is `LoraNsfwRules` in Core, a port of the old `NsfwPolicy` with its tests. The
@@ -208,8 +232,7 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     versions newest first, else none (`LoraNsfwRules.SafePictureIndex`, each picture judged in its own
     version). The page passes `SafeOnly` to `LoraTile` and Showcase uses the shown picture's ratio.
   - `LoraTile` renders only when it gets a new card instance, or when a mode switch changes the picture it
-    shows, and the search box keeps its own text: with about 1,800 cards a keystroke or a click must not
-    re-render every tile.
+    shows: with about 1,800 cards a keystroke or a click must not re-render every tile.
 - **Pictures** come from one endpoint, `GET /library/images/{id}?size=thumb|full&v={version}`
   (`LibraryImageEndpoint`). It serves only what a database row names, never a path or URL from the
   request: the thumbnail file, a local preview (picture and video types only), or a redirect to an

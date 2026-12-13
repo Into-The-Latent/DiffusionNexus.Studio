@@ -1,6 +1,7 @@
 @typeparam TItem where TItem : notnull
 @implements IDisposable
 @implements IHandleEvent
+@inject IJSRuntime JS
 @using System.Globalization
 @using DiffusionNexus.Studio.Core.Selection
 
@@ -101,6 +102,18 @@
 
     /// <summary>Puts the keyboard focus on the grid, so Ctrl+A, Esc and Ctrl+C reach it (e.g. after a side panel closed).</summary>
     public ValueTask FocusAsync() => _root.FocusAsync();
+
+    /// <summary>Brings an item's tile into view; an item that is not in <see cref="Items"/> does nothing.</summary>
+    public ValueTask ScrollToAsync(TItem item)
+    {
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (EqualityComparer<TItem>.Default.Equals(Items[i], item))
+                return JS.InvokeVoidAsync("dnShell.scrollToTile", _root, i);
+        }
+
+        return ValueTask.CompletedTask;
+    }
 
     /// <summary>
     /// The grid renders when the selection changed (<see cref="OnSelectionChanged"/>) or the page hands it new

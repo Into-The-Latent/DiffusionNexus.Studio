@@ -1,66 +1,160 @@
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
 
 namespace DiffusionNexus.Studio.Electron.Services;
 
-/// <summary>One thing the Ctrl K palette can open.</summary>
-/// <param name="Href">Relative, no leading slash.</param>
-/// <param name="Kind"><c>"Page"</c> or <c>"Dataset"</c>; pages are listed first.</param>
-/// <param name="IsNsfw">The source's verdict; whether that hides it is the content mode's, through ContentRules.</param>
-public sealed record SearchEntry(string Title, string Href, string Kind, bool IsNsfw = false);
+/// <summary>What the search can find. The order here is the order of the groups in the list, on every page.</summary>
+public enum SearchKind
+{
+    Pages,
+    Datasets,
+    Loras
+}
 
-/// <summary>What the palette shows, and how many matches the content mode hid (for its note).</summary>
-public sealed record SearchResults(IReadOnlyList<SearchEntry> Entries, int HiddenCount);
+/// <summary>The words for each kind.</summary>
+public static class SearchKinds
+{
+    /// <summary>The headline of the kind's group.</summary>
+    public static string Heading(SearchKind kind) => kind switch
+    {
+        SearchKind.Pages => "Pages",
+        SearchKind.Datasets => "Datasets",
+        _ => "LoRAs",
+    };
+
+    /// <summary>The kind inside a sentence ("Show all 7 LoRAs", "Search datasets…").</summary>
+    public static string Noun(SearchKind kind) => kind switch
+    {
+        SearchKind.Pages => "pages",
+        SearchKind.Datasets => "datasets",
+        _ => "LoRAs",
+    };
+}
+
+/// <summary>One thing the search can open.</summary>
+/// <param name="Href">Relative, no leading slash.</param>
+/// <param name="IsNsfw">The source's verdict; whether that hides it is the content mode's, through ContentRules.</param>
+/// <param name="Picture">Its small picture in the asked mode; null shows the grey icon in a group with pictures.</param>
+/// <param name="ItemKey">What the opened page selects (a LoRA card's key); null when <paramref name="Href"/> says it all.</param>
+public sealed record SearchEntry(string Title, string Href, bool IsNsfw = false, ViewerPicture? Picture = null, string? ItemKey = null);
+
+/// <summary>What a source answers.</summary>
+/// <param name="Entries">Every match, NSFW ones included with their verdict, in the order of the list.</param>
+/// <param name="Message">Why the source cannot answer right now; then there are no entries.</param>
+public sealed record SearchAnswer(IReadOnlyList<SearchEntry> Entries, string? Message = null);
 
 /// <summary>
-/// Something that contributes entries to the search. Pages register one source; datasets another,
-/// so a real dataset source can replace the mockup's without the palette changing.
+/// Contributes one kind to the search. Pages are one source and LoRAs another; a real dataset source can replace the
+/// mockup's without the search changing.
 /// </summary>
 public interface ISearchSource
 {
-    IEnumerable<SearchEntry> Entries { get; }
+    SearchKind Kind { get; }
+
+    /// <summary>The page that shows this kind and can be narrowed to a text; null when there is none (pages).</summary>
+    string? HomeHref { get; }
+
+    bool HasPictures { get; }
+
+    /// <summary>The matches of a text that is not blank and has no spaces around it. The mode only picks the pictures.</summary>
+    SearchAnswer Find(string text, ContentMode mode);
+
+    /// <summary>The search box got the focus: get ready to answer. Never throws and never blocks.</summary>
+    void Prepare()
+    {
+    }
+
+    /// <summary>The same text may have another answer now. Raised on any thread.</summary>
+    event Action? Changed
+    {
+        add { }
+        remove { }
+    }
 }
+
+/// <summary>One headline of the list and what is under it.</summary>
+/// <param name="Count">All matches the content mode shows, not only the ones in <paramref name="Shown"/>.</param>
+/// <param name="Shown">The first matches; all of them when the kind has no page of its own to show the rest.</param>
+/// <param name="Message">Why this kind cannot be searched right now.</param>
+public sealed record SearchGroup(
+    SearchKind Kind, string? HomeHref, bool HasPictures, int Count, IReadOnlyList<SearchEntry> Shown, string? Message)
+{
+    /// <summary>Whether "Show all" belongs under the matches.</summary>
+    public bool HasMore => Count > Shown.Count;
+}
+
+/// <summary>What the list shows, and how many matches the content mode hid (for its last line).</summary>
+public sealed record SearchResults(IReadOnlyList<SearchGroup> Groups, int HiddenCount);
 
 /// <summary>Every sidebar page that can be opened, plus the Licences page, which has no sidebar entry.</summary>
 public sealed class PageSearchSource : ISearchSource
 {
-    public IEnumerable<SearchEntry> Entries =>
-        NavItems.All
-            .Where(i => !i.Planned)
-            .Select(i => new SearchEntry(i.Title, i.Href, "Page"))
-            .Append(new SearchEntry("Third-party licences", "licenses", "Page"));
+    private static readonly IReadOnlyList<SearchEntry> Pages =
+    [
+        .. NavItems.All.Where(i => !i.Planned).Select(i => new SearchEntry(i.Title, i.Href)),
+        new SearchEntry("Third-party licences", "licenses"),
+    ];
+
+    public SearchKind Kind => SearchKind.Pages;
+
+    public string? HomeHref => null;
+
+    public bool HasPictures => false;
+
+    public SearchAnswer Find(string text, ContentMode mode) =>
+        new([.. Pages.Where(p => p.Title.Contains(text, StringComparison.OrdinalIgnoreCase))]);
 }
 
-/// <summary>The search behind the Ctrl K palette.</summary>
-public sealed class SearchIndex(IEnumerable<ISearchSource> sources)
+/// <summary>The search behind the header's box: asks every source and applies the content mode, in this one place.</summary>
+public sealed class SearchIndex
 {
-    public const int MaxResults = 8;
+    /// <summary>How many matches a group shows before "Show all".</summary>
+    public const int PerGroup = 3;
 
-    public const string PageKind = "Page";
+    private readonly IReadOnlyList<ISearchSource> _sources;
+
+    public SearchIndex(IEnumerable<ISearchSource> sources)
+    {
+        // By kind, not by registration: the list looks the same wherever a source was registered.
+        _sources = [.. sources.OrderBy(s => s.Kind)];
+        foreach (var source in _sources)
+            source.Changed += () => Changed?.Invoke();
+    }
+
+    /// <summary>A source's answer may have changed. Raised on any thread.</summary>
+    public event Action? Changed;
+
+    /// <summary>The search box got the focus.</summary>
+    public void Prepare()
+    {
+        foreach (var source in _sources)
+            source.Prepare();
+    }
 
     /// <summary>
-    /// Case-insensitive "contains" on the title. Pages first, then everything else, each kind in the
-    /// order its sources gave it, at most <see cref="MaxResults"/>. A blank query lists every page and
-    /// nothing else, so the palette opens on "where can I go" rather than on every dataset.
-    /// The content mode filters centrally, before the cap, so a hidden match never takes a result
-    /// slot and every source follows the mode without code of its own.
+    /// The groups with matches, or with a reason why they cannot answer. A blank query finds nothing. The content mode
+    /// filters centrally, before the count and the cap, so a hidden match takes no place and no number names it.
     /// </summary>
     public SearchResults Find(string? query, ContentMode mode)
     {
         var text = query?.Trim() ?? "";
-        var all = sources.SelectMany(s => s.Entries).ToList();
-
         if (text.Length == 0)
+            return new SearchResults([], 0);
+
+        var groups = new List<SearchGroup>();
+        var hidden = 0;
+        foreach (var source in _sources)
         {
-            // Pages are never NSFW; filtered anyway, so the rule has no exception.
-            var pages = ContentRules.Filter(all.Where(e => e.Kind == PageKind), e => e.IsNsfw, mode);
-            return new SearchResults(pages.Items, pages.HiddenCount);
+            var answer = source.Find(text, mode);
+            var visible = ContentRules.Filter(answer.Entries, e => e.IsNsfw, mode);
+            hidden += visible.HiddenCount;
+            if (visible.Items.Count == 0 && answer.Message is null)
+                continue;
+
+            var shown = source.HomeHref is null ? visible.Items : [.. visible.Items.Take(PerGroup)];
+            groups.Add(new SearchGroup(source.Kind, source.HomeHref, source.HasPictures, visible.Items.Count, shown, answer.Message));
         }
 
-        var matches = ContentRules.Filter(
-            all.Where(e => e.Title.Contains(text, StringComparison.OrdinalIgnoreCase)), e => e.IsNsfw, mode);
-
-        // OrderBy is stable, so the source order survives within each kind.
-        var shown = matches.Items.OrderBy(e => e.Kind == PageKind ? 0 : 1).Take(MaxResults).ToList();
-        return new SearchResults(shown, matches.HiddenCount);
+        return new SearchResults(groups, hidden);
     }
 }

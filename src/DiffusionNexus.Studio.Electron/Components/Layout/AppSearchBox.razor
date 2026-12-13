@@ -1,0 +1,276 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Electron.Services
+@inject SearchIndex Index
+@inject PageSearch Search
+@inject IContentModeService ContentModes
+
+@* The one search box (#29), at the same place on every page. Typing lists what matches under it at once and, 200 ms
+   after the last key, narrows the page in front when that page has a list (PageSearch). A key renders this component
+   only: not the layout, not the page, not one of the ~1,800 tiles. *@
+<div class="app-search @(Search.Narrows is not null && HasText ? "narrowing" : null)">
+    <div class="app-search-field">
+        <NavIcon Svg="@SearchIcon" />
+        @* bind, not value + oninput: it tells the renderer that the browser already shows the typed text, so an answer
+           that arrives late never puts an older text back into the box. *@
+        <input class="app-search-input" type="text" placeholder="@Placeholder" aria-label="Search" autocomplete="off" spellcheck="false"
+               role="combobox" aria-autocomplete="list" aria-expanded="@(IsOpen ? "true" : "false")" aria-controls="@SearchResultList.Id"
+               aria-activedescendant="@(IsOpen && _marked >= 0 ? SearchResultList.RowId(_marked) : null)" disabled="@(!CanType)"
+               @bind:get="_text" @bind:set="OnTextAsync" @bind:event="oninput"
+               @onkeydown="OnKeyDown" @onfocus="OnFocus" @onblur="OnBlur" @onclick="Reopen" />
+        @if (_text.Length > 0)
+        {
+            <button class="app-search-clear" type="button" title="Clear (Esc)" aria-label="Clear the search" tabindex="-1"
+                    @onmousedown:preventDefault="true" @onclick="Clear">✕</button>
+        }
+        else
+        {
+            <span class="kbd">Ctrl K</span>
+        }
+    </div>
+    @if (IsOpen)
+    {
+        @* Pressing the mouse on the list must not take the focus from the box: the list would close before the click. *@
+        <div class="app-search-drop" @onmousedown:preventDefault="true">
+            <SearchResultList Results="_results" Text="@_text.Trim()" Narrows="Search.Narrows" Marked="_marked" OnOpen="Open" />
+        </div>
+    }
+</div>
+
+@code {
+    private const string SearchIcon = """<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>""";
+
+    /// <summary>The real wait after a key: 200 ms. A test that replaces <see cref="Delay"/> puts this back when it ends.</summary>
+    internal static readonly Func<CancellationToken, Task> DefaultDelay = ct => Task.Delay(TimeSpan.FromMilliseconds(200), ct);
+
+    /// <summary>
+    /// The wait after a key before the text narrows the page. Tests replace it so they never wait on real time, or hold it
+    /// to type several keys inside one wait.
+    /// </summary>
+    internal static Func<CancellationToken, Task> Delay { get; set; } = DefaultDelay;
+
+    /// <summary>
+    /// The docked image viewer covers the page the search would narrow or leave. Ctrl K (shell.js) respects it too.
+    /// </summary>
+    [Parameter] public bool Disabled { get; set; }
+
+    private string _text = "";
+    private bool _focused;
+
+    // Closed by Esc, Enter or a pick although the box still has the focus; the next text, click or ↓ opens it again. Not
+    // the focus alone: it also comes back by itself when the window does, after a look at another program.
+    private bool _closed;
+
+    private SearchResults _results = new([], 0);
+    private IReadOnlyList<SearchRow> _rows = [];
+    private int _marked = -1;
+
+    // The user went to the marked row with an arrow key: then the mark is theirs and stays on that row or goes with it.
+    // Until then it is where the page in front wants it (First).
+    private bool _moved;
+    private CancellationTokenSource? _pending;
+    private bool _disposed;
+
+    private bool HasText => !string.IsNullOrWhiteSpace(_text);
+
+    // Not in the prerendered page either: the circuit's first render replaces it, and a text typed before would be lost.
+    private bool CanType => !Disabled && RendererInfo.IsInteractive;
+
+    private bool IsOpen => _focused && !_closed && CanType && HasText;
+
+    private string Placeholder => Search.Narrows is { } kind ? $"Search {SearchKinds.Noun(kind)}…" : "Search Studio…";
+
+    protected override void OnInitialized()
+    {
+        Index.Changed += OnAnswersChanged;
+        ContentModes.Changed += OnAnswersChanged;
+        Search.Changed += OnSearchChanged;
+        Search.TextReplaced += OnTextReplaced;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Index.Changed -= OnAnswersChanged;
+        ContentModes.Changed -= OnAnswersChanged;
+        Search.Changed -= OnSearchChanged;
+        Search.TextReplaced -= OnTextReplaced;
+        StopWaiting();
+    }
+
+    // ---------- typing ----------
+
+    private async Task OnTextAsync(string? text)
+    {
+        _text = text ?? "";
+        _focused = true;
+        _closed = false;
+        Answer(startOver: true);
+
+        // Only the last text counts: an earlier one still waiting is dropped, even if its wait ends anyway.
+        StopWaiting();
+        var pending = _pending = new CancellationTokenSource();
+        try
+        {
+            await Delay(pending.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!pending.IsCancellationRequested)
+            Search.SetText(_text);
+    }
+
+    private void StopWaiting()
+    {
+        _pending?.Cancel();
+        _pending?.Dispose();
+        _pending = null;
+    }
+
+    /// <summary>The text counts now, without the rest of the wait.</summary>
+    private void Apply()
+    {
+        StopWaiting();
+        Search.SetText(_text);
+    }
+
+    private void Clear()
+    {
+        _text = "";
+        Apply();
+    }
+
+    private void OnFocus()
+    {
+        _focused = true;
+        Index.Prepare();
+        Answer(startOver: true);
+    }
+
+    private void OnBlur() => _focused = false;
+
+    private void Reopen()
+    {
+        _closed = false;
+        Answer(startOver: true);
+    }
+
+    // ---------- the list ----------
+
+    /// <summary>
+    /// Asks the index. On a page without a list the first row is marked, so typing and Enter opens it; on a page with one
+    /// Enter keeps the narrowed page until an arrow key marked a row. An answer that only changed keeps the user's mark on
+    /// its row, wherever that is now; when the row is gone, none is marked rather than another one.
+    /// </summary>
+    private void Answer(bool startOver)
+    {
+        if (!IsOpen)
+            return;
+
+        _moved &= !startOver;
+        var marked = _moved && _marked >= 0 && _marked < _rows.Count ? _rows[_marked] : null;
+        _results = Index.Find(_text, ContentModes.Mode);
+        _rows = SearchRow.Of(_results);
+        _marked = _moved ? -1 : First;
+        for (var i = 0; marked is not null && i < _rows.Count; i++)
+        {
+            if (_rows[i].IsSameAs(marked))
+            {
+                _marked = i;
+                break;
+            }
+        }
+    }
+
+    private int First => Search.Narrows is null && _rows.Count > 0 ? 0 : -1;
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "ArrowDown" when !IsOpen:
+                Reopen();
+                break;
+            case "ArrowDown":
+                _marked = Math.Min(_marked + 1, _rows.Count - 1);
+                _moved = true;
+                break;
+            case "ArrowUp" when IsOpen:
+                _marked = Math.Max(_marked - 1, First);
+                _moved = true;
+                break;
+            case "Enter" when IsOpen && _marked >= 0:
+                Open(_rows[_marked]);
+                break;
+            case "Enter" when Search.Narrows is not null:
+                _closed = true;
+                Apply();
+                break;
+            case "Escape" when IsOpen && Search.Narrows is not null:
+                _closed = true;
+                break;
+            case "Escape":
+                Clear();
+                break;
+        }
+    }
+
+    private void Open(SearchRow row)
+    {
+        _closed = true;
+
+        // The text counts now: a LoRA is picked on the narrowed page, and "Show all" of the page in front is that page.
+        Apply();
+
+        if (row.Entry is { } entry)
+            Search.Open(entry.Href, pick: entry.ItemKey);
+        else
+            Search.Open(row.Group.HomeHref!, _text);
+    }
+
+    // ---------- events ----------
+
+    // Navigation, a hand-over or a page's "Clear search": what was typed here is over.
+    private void OnTextReplaced()
+    {
+        StopWaiting();
+        _text = Search.Text;
+        _closed = true;
+        StateHasChanged();
+    }
+
+    // Another page can be narrowed, or the one in front can now: the placeholder, the border, and where the mark starts.
+    private void OnSearchChanged()
+    {
+        if (!_moved)
+            _marked = First;
+
+        StateHasChanged();
+    }
+
+    // The library opened or was read again, or the content mode changed, on any thread. The text stays.
+    private void OnAnswersChanged()
+    {
+        if (_disposed)
+            return;
+
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (_disposed || !IsOpen)
+                    return;
+
+                Answer(startOver: false);
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the window.
+        }
+    }
+}

@@ -1,0 +1,129 @@
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+
+@* What the search box found: a headline per kind with the number of its matches, the first of them, and "Show all".
+   The keyboard is the box's; this only draws the marked row and says which row was clicked. *@
+<div id="@Id" class="app-search-list" role="listbox" aria-label="Search results" @ref="_root">
+    @{
+        var index = 0;
+    }
+    @foreach (var group in Results.Groups)
+    {
+        <div class="sr-group">
+            <div class="sr-head">
+                <span class="sr-heading">@SearchKinds.Heading(group.Kind)</span>
+                @if (group.Message is null)
+                {
+                    <span class="sr-count">@LibraryText.Number(group.Count)</span>
+                    @if (group.Kind == Narrows)
+                    {
+                        <span class="sr-here">also on this page</span>
+                    }
+                }
+            </div>
+            @if (group.Message is not null)
+            {
+                <p class="sr-message">@group.Message</p>
+            }
+            @foreach (var row in SearchRow.Of(group))
+            {
+                var marked = index == Marked;
+                <div id="@RowId(index++)" class="sr-row @(row.Entry is null ? "sr-all" : null)" role="option"
+                     aria-selected="@(marked ? "true" : "false")" @onclick="() => OnOpen.InvokeAsync(row)">
+                    @if (row.Entry is { } entry)
+                    {
+                        @if (group.HasPictures)
+                        {
+                            @* The grey icon lies underneath: it shows when there is no picture, and when one fails to load. *@
+                            <span class="sr-pic">
+                                <NavIcon Svg="@PictureIcon" />
+                                @if (Picture(entry) is { } style)
+                                {
+                                    <span style="@style"></span>
+                                }
+                            </span>
+                        }
+                        <span class="sr-title" title="@entry.Title">@Title(entry.Title)</span>
+                    }
+                    else
+                    {
+                        <span class="sr-title">Show all @LibraryText.Number(group.Count) @SearchKinds.Noun(group.Kind)</span>
+                    }
+                </div>
+            }
+        </div>
+    }
+    @if (Results.Groups.Count == 0)
+    {
+        <p class="sr-empty">Nothing found</p>
+    }
+    @if (Results.HiddenCount > 0)
+    {
+        @* Nothing disappears silently: SFW mode says how much it hid. "Matches", because a page's own note counts its
+           whole list. *@
+        <p class="sr-hidden">@LibraryText.Count(Results.HiddenCount, "match", "matches") hidden by SFW mode</p>
+    }
+</div>
+
+@code {
+    /// <summary>The list's ID, for the box's <c>aria-controls</c>.</summary>
+    public const string Id = "app-search-results";
+
+    private const string PictureIcon = """<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/>""";
+
+    [Parameter, EditorRequired] public SearchResults Results { get; set; } = new([], 0);
+
+    /// <summary>The text searched for, without surrounding spaces: its place in each name is marked.</summary>
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    /// <summary>What the page in front shows narrowed; its group says so.</summary>
+    [Parameter] public SearchKind? Narrows { get; set; }
+
+    /// <summary>The row the arrow keys are on, counted over all groups; −1 for none.</summary>
+    [Parameter] public int Marked { get; set; } = -1;
+
+    [Parameter] public EventCallback<SearchRow> OnOpen { get; set; }
+
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+
+    private ElementReference _root;
+    private int _scrolledTo = -1;
+
+    /// <summary>The ID of a row, for the box's <c>aria-activedescendant</c>.</summary>
+    public static string RowId(int index) => $"{Id}-{index}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // A long list scrolls inside itself: the marked row stays in view.
+        if (Marked == _scrolledTo)
+            return;
+
+        _scrolledTo = Marked;
+        if (Marked >= 0)
+            await JS.InvokeVoidAsync("dnShell.scrollToMarkedRow", _root);
+    }
+
+    // Only URLs LibraryImageUrls built, or a sample colour.
+    private static string? Picture(SearchEntry entry) => entry.Picture switch
+    {
+        { Url: { } url } => $"background-image:url('{url}')",
+        { PlaceholderHue: { } hue } => $"--hue:{hue}",
+        _ => null,
+    };
+
+    private RenderFragment Title(string title) => builder =>
+    {
+        var at = title.IndexOf(Text, StringComparison.OrdinalIgnoreCase);
+        if (at < 0 || Text.Length == 0)
+        {
+            builder.AddContent(0, title);
+            return;
+        }
+
+        builder.AddContent(1, title[..at]);
+        builder.OpenElement(2, "mark");
+        builder.AddContent(3, title.Substring(at, Text.Length));
+        builder.CloseElement();
+        builder.AddContent(4, title[(at + Text.Length)..]);
+    };
+}

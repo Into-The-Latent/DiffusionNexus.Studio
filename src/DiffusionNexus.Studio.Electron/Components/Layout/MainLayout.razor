@@ -8,7 +8,6 @@
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
 @inject IJSRuntime JS
-@inject NavigationManager Navigation
 
 @* One header row: the window's own title bar is hidden (MainWindowOptions) and Windows draws its
    caption buttons over the right end of this header, which stays draggable in CSS. *@
@@ -28,11 +27,8 @@
 
         <ContentModeSwitch />
 
-        <button class="search-box" @onclick="OpenSearch">
-            <NavIcon Svg="@SearchIcon" />
-            <span>Search…</span>
-            <span class="kbd">Ctrl K</span>
-        </button>
+        @* Off while the docked viewer is open: the search would narrow or leave the list behind it. *@
+        <AppSearchBox Disabled="DockedViewer.Session is not null" />
 
         @* Keeps the search box clear of the caption buttons Windows draws on top. *@
         <div class="caption-space"></div>
@@ -54,8 +50,6 @@
     }
 
     <ShellFooter />
-
-    <SearchPalette IsOpen="_searchOpen" OnClose="CloseSearch" />
 </div>
 
 <div id="blazor-error-ui" data-nosnippet>
@@ -69,14 +63,12 @@
     public const string HeaderSection = "header-center";
 
     private const string BurgerIcon = """<path d="M4 6h16M4 12h16M4 18h16"/>""";
-    private const string SearchIcon = """<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>""";
 
     // No flash of an open sidebar: the prerender awaits this load before it writes any HTML, and the
     // settings service is a singleton, so in the interactive render that follows the load is already
     // done and completes at once. (ComponentBase would render before an unfinished load.)
     protected override Task OnInitializedAsync()
     {
-        Navigation.LocationChanged += OnLocationChanged;
         ShellSettings.Changed += OnShellSettingsChanged;
         DockedViewer.Changed += OnShellSettingsChanged;
 
@@ -87,21 +79,8 @@
 
     private void OnShellSettingsChanged() => _ = InvokeAsync(StateHasChanged);
 
-    // A new page closes the palette: a sidebar link, Back, or a result it opened itself.
-    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
-    {
-        if (!_searchOpen) return;
-
-        _ = InvokeAsync(() =>
-        {
-            _searchOpen = false;
-            StateHasChanged();
-        });
-    }
-
     private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);
 
-    private bool _searchOpen;
     private DotNetObjectReference<MainLayout>? _self;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -114,18 +93,6 @@
         }
     }
 
-    /// <summary>Opens the search palette: the header's search box, and Ctrl K through shell.js.</summary>
-    [JSInvokable]
-    public Task OpenSearch() => InvokeAsync(() =>
-    {
-        // Not over an open docked viewer: search would navigate away from the list behind it.
-        if (DockedViewer.Session is not null) return;
-        _searchOpen = true;
-        StateHasChanged();
-    });
-
-    private void CloseSearch() => _searchOpen = false;
-
     /// <summary>Ctrl+Shift+N, through shell.js: flips the app-wide SFW / NSFW mode.</summary>
     [JSInvokable]
     public Task ToggleContentMode() => InvokeAsync(() =>
@@ -133,7 +100,6 @@
 
     public async ValueTask DisposeAsync()
     {
-        Navigation.LocationChanged -= OnLocationChanged;
         ShellSettings.Changed -= OnShellSettingsChanged;
         DockedViewer.Changed -= OnShellSettingsChanged;
 

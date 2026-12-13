@@ -17,6 +17,7 @@ using IndexPage = DiffusionNexus.Studio.Electron.Components.Pages.Index;
 namespace DiffusionNexus.Studio.Electron.Tests.Components;
 
 /// <summary>The shell: one header row, the hamburger sidebar, the footer, and the start route.</summary>
+[Collection(SearchDelayCollection.Name)]
 public class ShellTests : BunitContext
 {
     private readonly FakeShellSettings _shell = new();
@@ -33,6 +34,8 @@ public class ShellTests : BunitContext
         Services.AddSingleton<IClipboard>(new NullClipboard());
         Services.AddSingleton(_log);
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
+        Services.AddScoped<PageSearch>();
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
     private IRenderedComponent<MainLayout> RenderLayout() =>
@@ -167,7 +170,8 @@ public class ShellTests : BunitContext
 
         cut.Find("header.bar button.burger").GetAttribute("aria-label").Should().Be("Toggle sidebar");
         cut.Find("header.bar .name").TextContent.Should().Be("DiffusionNexus Studio");
-        cut.Find("header.bar button.search-box").TextContent.Should().Contain("Search").And.Contain("Ctrl K");
+        cut.Find("header.bar input.app-search-input").GetAttribute("placeholder").Should().Be("Search Studio…");
+        cut.Find("header.bar .app-search .kbd").TextContent.Should().Be("Ctrl K");
     }
 
     [Fact]
@@ -205,38 +209,19 @@ public class ShellTests : BunitContext
             .Should().BeTrue();
     }
 
+    // A key renders the box alone: not the layout, and with it not the page and its tiles.
     [Fact]
-    public async Task OpenSearch_opens_the_palette()
+    public void Typing_RendersNeitherTheLayoutNorThePage()
     {
-        var cut = RenderLayout();
-        cut.FindAll(".palette").Should().BeEmpty();
+        var renders = 0;
+        var cut = Render<MainLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => renders++)));
+        var before = renders;
 
-        await cut.InvokeAsync(() => cut.Instance.OpenSearch());
+        cut.Find("input.app-search-input").Focus();
+        cut.Find("input.app-search-input").Input("gallery");
 
-        cut.WaitForAssertion(() => cut.FindAll(".palette").Should().HaveCount(1));
-    }
-
-    [Fact]
-    public void Search_box_opens_the_palette_and_Escape_closes_it()
-    {
-        var cut = RenderLayout();
-
-        cut.Find("button.search-box").Click();
-        cut.Find("input.palette-input").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
-
-        cut.FindAll(".palette").Should().BeEmpty();
-    }
-
-    // Found on screen: a sidebar link or Back left the palette open over the new page.
-    [Fact]
-    public async Task Navigating_closes_the_palette()
-    {
-        var cut = RenderLayout();
-        await cut.InvokeAsync(() => cut.Instance.OpenSearch());
-
-        await cut.InvokeAsync(() => Services.GetRequiredService<NavigationManager>().NavigateTo("gallery"));
-
-        cut.WaitForAssertion(() => cut.FindAll(".palette").Should().BeEmpty());
+        cut.FindAll(".app-search-list").Should().HaveCount(1);
+        renders.Should().Be(before);
     }
 
     [Fact]
@@ -293,10 +278,10 @@ public class ShellTests : BunitContext
     [Fact]
     public void Header_has_the_content_switch_before_the_search_box()
     {
-        var buttons = RenderLayout().FindAll("header.bar button").ToList();
+        var parts = RenderLayout().Find("header.bar").Children.ToList();
 
-        var pill = buttons.FindIndex(b => b.ClassList.Contains("content-pill"));
-        var search = buttons.FindIndex(b => b.ClassList.Contains("search-box"));
+        var pill = parts.FindIndex(b => b.ClassList.Contains("mode-wrap"));
+        var search = parts.FindIndex(b => b.ClassList.Contains("app-search"));
         pill.Should().BeGreaterThan(-1);
         pill.Should().BeLessThan(search);
     }
@@ -332,12 +317,12 @@ public class ShellTests : BunitContext
     [Fact]
     public async Task Ctrl_K_does_nothing_while_the_viewer_is_open()
     {
+        // shell.js puts the focus into the box unless it is disabled.
         var cut = RenderLayout();
+        cut.Find("input.app-search-input").HasAttribute("disabled").Should().BeFalse();
         await cut.InvokeAsync(() => Services.GetRequiredService<DockedViewerHost>().Open(ViewerOn()));
 
-        await cut.InvokeAsync(() => cut.Instance.OpenSearch());
-
-        cut.FindAll(".palette").Should().BeEmpty();
+        cut.WaitForAssertion(() => cut.Find("input.app-search-input").HasAttribute("disabled").Should().BeTrue());
     }
 
     [Fact]

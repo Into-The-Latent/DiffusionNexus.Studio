@@ -70,7 +70,8 @@ replaces the mock slice 6 that was planned, because real data is available. Its 
 - Scanning the LoRA folders for new files. Until that slice, the library grows only through the import.
 - The duplicate finder, the LoRA Sorter, the masonry layout (slice 7), video playback, remembering the
   search text and the sort order between sessions, LoRAs in the Ctrl K search. (The base-model filter is
-  saved with "Save filter": see "As built".)
+  saved with "Save filter": see "As built". LoRAs in the search came with #29, which also replaced the viewer's own
+  search box: `2026-12-13-one-search-box-design.md`.)
 - Importing the image tag index and the rating overrides (they come with the Gallery slice).
 - A real Settings page. Only the new "Data from DiffusionNexus" section is real; the rest stays a mockup.
 

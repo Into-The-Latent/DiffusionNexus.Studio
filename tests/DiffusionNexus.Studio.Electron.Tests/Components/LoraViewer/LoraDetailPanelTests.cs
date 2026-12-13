@@ -27,7 +27,6 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
 /// Esc; its versions, files, trigger words, tags, description and picture strip, and the image viewer the strip opens.
 /// Fakes only; every wait is held by the test.
 /// </summary>
-[Collection(LoraSearchBoxCollection.Name)]
 public class LoraDetailPanelTests : BunitContext
 {
     private readonly FakeLoraLibrary _library = new();
@@ -41,15 +40,17 @@ public class LoraDetailPanelTests : BunitContext
     public LoraDetailPanelTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
-        LoraSearchBox.Delay = _ => Task.CompletedTask;
 
         Services.AddSingleton<ILoraLibrary>(_library);
+        var database = new FakeStudioDatabase();
+        Services.AddSingleton<ILoraCardList>(new LoraCardList(_library, _import, database, read => read()));
         Services.AddSingleton<ILegacyImportService>(_import);
-        Services.AddSingleton<IStudioDatabase>(new FakeStudioDatabase());
+        Services.AddSingleton<IStudioDatabase>(database);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IDesktopShell>(new FakeDesktopShell());
         Services.AddSingleton<IStudioSettingsStore>(new FakeStudioSettingsStore());
+        Services.AddScoped<PageSearch>();
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
@@ -60,13 +61,6 @@ public class LoraDetailPanelTests : BunitContext
         _library.Cards = [_neon, _forest];
         _library.Details[_neon.Key] = NeonDetail();
         _library.Details[_forest.Key] = Detail("Forest", [Version(30, "Forest v1", triggerWords: ["moss"])], creator: null);
-    }
-
-    // The search box's wait is a static hook: the next class in the collection starts from the real one.
-    protected override void Dispose(bool disposing)
-    {
-        LoraSearchBox.Delay = LoraSearchBox.DefaultDelay;
-        base.Dispose(disposing);
     }
 
     // ---------- helpers ----------
@@ -433,11 +427,11 @@ public class LoraDetailPanelTests : BunitContext
         _library.Cards = [Card(1, "Neon", baseModels: ["SDXL 1.0"]), Card(2, "Forest", baseModels: ["Flux.1 D"])];
         var cut = OpenNeon();
 
-        cut.Find("input.lv-search").Input("Forest");
+        cut.InvokeAsync(() => Services.GetRequiredService<PageSearch>().SetText("Forest"));
         cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Forest"));
         cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley");
 
-        cut.Find("input.lv-search").Input("");
+        cut.InvokeAsync(() => Services.GetRequiredService<PageSearch>().SetText(""));
         cut.WaitForAssertion(() => CardNames(cut).Should().HaveCount(2));
         ClickFilterRow(cut, "Flux.1 D");
         CardNames(cut).Should().Equal("Forest");

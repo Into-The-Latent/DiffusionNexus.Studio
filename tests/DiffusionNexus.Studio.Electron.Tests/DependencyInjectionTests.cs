@@ -31,11 +31,13 @@ public class DependencyInjectionTests
         typeof(IShellSettings),
         typeof(IContentModeService),
         typeof(SearchIndex),
+        typeof(PageSearch),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IClipboard),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost),
         typeof(ILoraLibrary),
+        typeof(DiffusionNexus.Studio.Electron.Services.Library.ILoraCardList),
         typeof(ILegacyImportService),
         typeof(IStudioDatabase),
         typeof(IDesktopShell),
@@ -43,6 +45,11 @@ public class DependencyInjectionTests
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };
+
+    private sealed class FixedNavigation : Microsoft.AspNetCore.Components.NavigationManager
+    {
+        public FixedNavigation() => Initialize("http://localhost/", "http://localhost/");
+    }
 
     private static ServiceProvider BuildAppContainer() => BuildAppContainer(out _);
 
@@ -59,6 +66,9 @@ public class DependencyInjectionTests
 
         services.AddStudioHostServices();
         services.AddStudioMockups();
+
+        // Blazor's own, registered by AddRazorComponents in the app.
+        services.AddScoped<Microsoft.AspNetCore.Components.NavigationManager, FixedNavigation>();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 
@@ -67,7 +77,17 @@ public class DependencyInjectionTests
     {
         using var provider = BuildAppContainer();
 
-        provider.GetRequiredService<SearchIndex>().Find("anime", ContentMode.Nsfw).Entries.Should().ContainSingle(e => e.Kind == "Dataset");
+        provider.GetRequiredService<SearchIndex>().Find("anime", ContentMode.Nsfw).Groups.Should().Contain(g => g.Kind == SearchKind.Datasets);
+    }
+
+    [Fact]
+    public void The_loras_feed_the_search()
+    {
+        using var provider = BuildAppContainer();
+
+        // Nothing opens the library here, and the group says so.
+        provider.GetRequiredService<SearchIndex>().Find("zzz", ContentMode.Nsfw).Groups.Should().ContainSingle()
+            .Which.Should().Match<SearchGroup>(g => g.Kind == SearchKind.Loras && g.Message == "Opening your library…");
     }
 
     [Fact]

@@ -365,7 +365,7 @@ html, body {
 }
 
 /* Takes the room that is left, and asks for its content's width: when the window is too narrow for a page's
-   header (the LoRA Viewer: search, base-model filter, sort, layout switch), the "Search…" box gives way first. */
+   header (the LoRA Viewer: search, base-model filter, sort, layout switch), the search box gives way first. */
 .bar .center {
     flex: 1 1 auto;
     min-width: 0;
@@ -380,12 +380,25 @@ html, body {
     font-size: 12.5px;
     color: var(--muted);
     white-space: nowrap;
+    min-width: 0;
 }
 
+/* A long name (a dataset's) ends in an ellipsis rather than pushing the rest of the header away. */
 .crumb b {
     color: #fff;
     font-weight: 600;
     margin-left: 6px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* What the header can do without when the window is too narrow for all of it: the sidebar, open beside it, marks the
+   page already. The sidebar collapsed, there is room enough down to the smallest window (1,000 px). */
+@media (max-width: 1090px) {
+    .app:not(.collapsed) .bar .gives-way {
+        display: none;
+    }
 }
 
 .crumb b:first-child {
@@ -547,36 +560,200 @@ html, body {
     color: var(--muted);
 }
 
-/* 250 px wide where there is room. It shrinks long before the page's own part of the header does (see .center),
-   down to its icon, its word and its key. */
-.bar .search-box {
+/* The one search box (#29). 360 px wide where there is room. It takes all of the shrinking down to its icon and a short
+   word before the page's own part of the header (.center) loses a pixel: the factor is that large because a factor of
+   100 still cut the last letters off the page's title. */
+.bar .app-search {
+    position: relative;
     align-self: center;
-    flex: 0 100 250px;
+    flex: 0 100000 360px;
     min-width: 140px;
-    overflow: hidden;
-    white-space: nowrap;
-    height: 26px;
     margin-left: 12px;
-    border-radius: 6px;
-    background: #1f1f1f;
-    border: 1px solid #3a3a3a;
-    color: var(--muted);
-    font: inherit;
-    font-size: 12px;
+    -webkit-app-region: no-drag;
+}
+
+.app-search-field {
+    height: 26px;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 0 9px;
-    cursor: pointer;
+    border-radius: 6px;
+    background: #1f1f1f;
+    border: 1px solid #3a3a3a;
+    color: var(--muted);
 }
 
-.bar .search-box .icon {
+.app-search-field:hover {
+    border-color: #4a4a4a;
+}
+
+/* The focus, and a search that narrows the page: both in the accent colour, as the base-model button. */
+.app-search-field:focus-within,
+.app-search.narrowing .app-search-field {
+    border-color: var(--accent);
+}
+
+.app-search-field .icon {
     width: 14px;
     height: 14px;
 }
 
-.bar .search-box:hover {
-    border-color: #4a4a4a;
+.app-search-input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    background: none;
+    border: 0;
+    outline: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    text-overflow: ellipsis;
+}
+
+.app-search-clear {
+    padding: 0 2px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.app-search-clear:hover {
+    color: #fff;
+}
+
+.app-search .kbd {
+    flex: none;
+}
+
+/* Its list: right-aligned with the box, over the page, above the dataset version menu (29/30). */
+.app-search-drop {
+    position: absolute;
+    top: 31px;
+    right: 0;
+    width: max(100%, 320px);
+    max-height: 70vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+    background: #262626;
+    border: 1px solid #3d3d3d;
+    border-radius: 8px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
+    z-index: 41;
+    user-select: none;
+    -webkit-app-region: no-drag;
+}
+
+.app-search-list {
+    padding: 4px;
+    font-size: 13px;
+}
+
+.app-search-list p {
+    margin: 0;
+    padding: 6px 10px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.sr-group + .sr-group {
+    margin-top: 4px;
+    border-top: 1px solid #3a3a3a;
+}
+
+.sr-group + .sr-hidden {
+    margin-top: 4px;
+    border-top: 1px solid #3a3a3a;
+}
+
+.sr-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 8px 10px 3px;
+    font-size: 10px;
+    color: var(--muted);
+}
+
+.sr-heading {
+    letter-spacing: .07em;
+    text-transform: uppercase;
+}
+
+.sr-here {
+    margin-left: auto;
+    font-size: 11px;
+}
+
+.sr-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    color: #ddd;
+    cursor: pointer;
+}
+
+.sr-row:hover {
+    background: #303030;
+}
+
+.sr-row[aria-selected="true"] {
+    background: rgba(31, 184, 166, .18);
+    color: #fff;
+}
+
+.sr-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sr-title mark {
+    background: none;
+    color: var(--accent-hover);
+    font-weight: 600;
+}
+
+.sr-all {
+    font-size: 12px;
+    color: var(--accent);
+}
+
+.sr-pic {
+    position: relative;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    overflow: hidden;
+    background: #1a1a1b;
+    color: #666;
+}
+
+.sr-pic .icon {
+    width: 16px;
+    height: 16px;
+}
+
+.sr-pic > span {
+    position: absolute;
+    inset: 0;
+    /* A sample colour (--hue); a real picture sets its own background-image on the element. */
+    background-image: linear-gradient(135deg, hsl(var(--hue) 30% 34%), hsl(var(--hue) 22% 20%));
+    background-position: center;
+    background-size: cover;
 }
 
 .kbd {
@@ -1191,7 +1368,7 @@ html, body {
 }
 
 .app.viewer-open .bar .center,
-.app.viewer-open .bar .search-box,
+.app.viewer-open .bar .app-search,
 .app.viewer-open .bar .burger {
     pointer-events: none;
     opacity: .35;
@@ -1211,87 +1388,6 @@ html, body {
 
 .viewer-gone {
     padding: 2rem;
-    color: var(--muted);
-}
-
-/* ---------- Search palette (Ctrl K) ---------- */
-
-.palette-backdrop {
-    position: fixed;
-    inset: 38px 0 0 0;
-    background: rgba(0, 0, 0, .35);
-    /* Above the dataset version menu (29/30), which can still be open when Ctrl K is pressed. */
-    z-index: 40;
-}
-
-.palette {
-    position: fixed;
-    top: 44px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 520px;
-    max-width: calc(100vw - 40px);
-    background: #262626;
-    border: 1px solid #3d3d3d;
-    border-radius: 10px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
-    z-index: 41;
-    overflow: hidden;
-}
-
-.palette-input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 12px 14px;
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid #3a3a3a;
-    color: var(--text);
-    font: inherit;
-    font-size: 14px;
-    outline: none;
-}
-
-.palette-results {
-    list-style: none;
-    margin: 0;
-    padding: 4px;
-}
-
-.palette-results .result {
-    display: flex;
-    align-items: center;
-    padding: 8px 10px;
-    border-radius: 6px;
-    font-size: 13px;
-    color: #ddd;
-    cursor: pointer;
-}
-
-.palette-results .result:hover {
-    background: #303030;
-}
-
-.palette-results .result.sel {
-    background: rgba(31, 184, 166, .18);
-    color: #fff;
-}
-
-.palette-results .kind {
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--muted);
-}
-
-.palette-results .hidden-note {
-    padding: 6px 10px;
-    font-size: 11.5px;
-    color: var(--muted);
-}
-
-.palette-results .empty {
-    padding: 10px;
-    font-size: 13px;
     color: var(--muted);
 }
 
@@ -1327,7 +1423,6 @@ html, body {
     grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
 }
 
-.bar .lv-search,
 .bar .lv-sort {
     align-self: center;
     height: 24px;
@@ -1340,34 +1435,22 @@ html, body {
     font-size: 12px;
 }
 
-/* The one part of the page's header that gives way in a narrow window, after the shell's "Search…" box. An input's
-   own smallest width is about 165 px, so the limit is said here. The width is a width, not a flex-basis: the
-   header's .center asks for its content's width, and a shrinkable item counts there with its own content size. */
-.bar .lv-search {
-    flex: 0 1 auto;
-    width: 220px;
-    min-width: 110px;
-    margin-left: 14px;
-    padding: 0 9px;
-}
-
 .bar .lv-sort {
     flex: none;
     margin-left: 8px;
     padding: 0 6px;
 }
 
-.bar .lv-search:hover,
 .bar .lv-sort:hover {
     border-color: #4a4a4a;
 }
 
-/* The base-model filter: one button beside the search box, its panel opens below it like the SFW menu. */
+/* The base-model filter: one button beside the page's title, its panel opens below it like the SFW menu. */
 .bmf-wrap {
     position: relative;
     align-self: center;
     flex: none;
-    margin-left: 8px;
+    margin-left: 14px;
     -webkit-app-region: no-drag;
 }
 
@@ -1621,6 +1704,28 @@ html, body {
 .lv-notes a:hover,
 .lv-surface a:hover {
     text-decoration: underline;
+}
+
+/* A button that reads as a link inside a line of text ("Clear search", "Show them"). */
+.text-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+}
+
+.text-button:hover {
+    text-decoration: underline;
+}
+
+/* The search found nothing, or the base-model filter hides it all: the line stands where the cards were. */
+.lv-nomatch {
+    padding: 56px 20px 0;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
 }
 
 /* The running import: on the surface, or one line above the grid once cards are there. */
@@ -2582,6 +2687,16 @@ html, body {
     grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
     gap: 12px;
     margin-top: 14px;
+}
+
+.dataset-note {
+    margin-bottom: 12px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.dataset-note .search-note {
+    margin: 0;
 }
 
 .dataset-card {

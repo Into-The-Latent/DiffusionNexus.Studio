@@ -1,6 +1,6 @@
 @* The dataset page's part of the header row: where you are, which version, which step. *@
 
-<span class="crumb"><a href="datasets">Datasets</a>&nbsp;›<b>@Dataset.Name</b></span>
+<span class="crumb"><span class="gives-way"><a href="datasets">Datasets</a>&nbsp;›</span><b title="@Dataset.Name">@Dataset.Name</b></span>
 
 <div class="ver-wrap">
     <button class="ver" @onclick="() => _open = !_open">V@(Version.Number) <span class="caret">▾</span></button>

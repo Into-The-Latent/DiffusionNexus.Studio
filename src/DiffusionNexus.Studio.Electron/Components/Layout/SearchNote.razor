@@ -1,0 +1,43 @@
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@inject PageSearch Search
+
+@* What the header's search box did to this page, and the way back: "7 of 1,815 LoRAs match …". Every page the box
+   narrows shows it, above its list or, when nothing is left, in the list's place. *@
+<p class="search-note" role="status">@Sentence@Separator@Own<button type="button" class="text-button" @onclick="Search.Clear">Clear search</button></p>
+
+@code {
+    private const string Separator = " · ";
+
+    /// <summary>The text the page is narrowed by.</summary>
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    /// <summary>How many the text finds: the number the search box's list shows too.</summary>
+    [Parameter, EditorRequired] public int Matches { get; set; }
+
+    /// <summary>How many the content mode shows without a search.</summary>
+    [Parameter, EditorRequired] public int Total { get; set; }
+
+    [Parameter, EditorRequired] public SearchKind Kind { get; set; }
+
+    /// <summary>What the page has to add, e.g. that its own filter hides some of them.</summary>
+    [Parameter] public RenderFragment? Middle { get; set; }
+
+    private RenderFragment? Own => Middle is null ? null : @<text>@Middle@Separator</text>;
+
+    private string Sentence
+    {
+        get
+        {
+            var noun = SearchKinds.Noun(Kind);
+            var total = LibraryText.Number(Total);
+            return (Matches, Total) switch
+            {
+                (_, 0) => $"There are no {noun} to search",
+                (0, _) => $"None of the {total} {noun} matches \"{Text}\"",
+                (1, _) => $"1 of {total} {noun} matches \"{Text}\"",
+                _ => $"{LibraryText.Number(Matches)} of {total} {noun} match \"{Text}\"",
+            };
+        }
+    }
+}

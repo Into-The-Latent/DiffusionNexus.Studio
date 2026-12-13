@@ -33,6 +33,67 @@ public class LoraCardFilterTests
 
     private static IReadOnlyList<string> Names(IReadOnlyList<LoraCard> cards) => [.. cards.Select(c => c.Name)];
 
+    // #29: the search box's list counts with the same rule the page filters by.
+    [Theory]
+    [InlineData("neon", true, true)]
+    [InlineData("  NEON ", true, true)]
+    [InlineData("glow", true, false)]
+    [InlineData("styleone", true, false)]
+    [InlineData("desert", false, false)]
+    [InlineData("", true, true)]
+    [InlineData("  ", true, true)]
+    [InlineData(null, true, true)]
+    public void Matches_IsTheRuleApplyFiltersBy(string? text, bool matches, bool byName)
+    {
+        var card = Card("Neon Alley", triggerWords: ["glowing eyes"], fileName: "styleOne_v2");
+
+        LoraCardFilter.Matches(card, text).Should().Be(matches);
+        LoraCardFilter.MatchesName(card, text).Should().Be(byName);
+        LoraCardFilter.Apply([card], text, AllBaseModels, LoraSort.NameAsc).Should().HaveCount(matches ? 1 : 0);
+    }
+
+    // ---------- what the page's note says (#29) ----------
+
+    private static readonly LoraCard[] Neons =
+    [
+        Card("Neon A", baseModels: ["Flux.1 D"]),
+        Card("Neon B"),
+        Card("Moss", triggerWords: ["neon"]),
+        Card("Desert", baseModels: ["Flux.1 D"]),
+        Card("Forest"),
+    ];
+
+    [Theory]
+    [InlineData("neon", "", 3, 0)]
+    [InlineData("neon", "Flux.1 D", 3, 2)]
+    [InlineData("neon", "Pony", 3, 3)]
+    [InlineData("", "Flux.1 D", 5, 3)]
+    [InlineData("xyz", "Flux.1 D", 0, 0)]
+    public void TheGrid_AndTheSummary_Agree(string text, string baseModel, int matches, int hidden)
+    {
+        var baseModels = baseModel.Length == 0 ? AllBaseModels : new HashSet<string> { baseModel };
+
+        var summary = LoraCardFilter.Summarize(Neons, text, baseModels);
+
+        summary.Should().Be(new LoraSearchSummary(5, matches, hidden, AlwaysShownIsFiltered: false));
+        LoraCardFilter.Apply(Neons, text, baseModels, LoraSort.NameAsc).Should().HaveCount(matches - hidden);
+    }
+
+    // A LoRA picked in the search is shown whatever the filter says, at its place in the order, and counts as shown.
+    [Fact]
+    public void AnAlwaysShownCard_IsShown_AndNotCountedAsHidden()
+    {
+        var flux = new HashSet<string> { "Flux.1 D" };
+        var picked = Neons[1].Key;
+
+        Names(LoraCardFilter.Apply(Neons, "neon", flux, LoraSort.NameAsc, picked)).Should().Equal("Neon A", "Neon B");
+        LoraCardFilter.Summarize(Neons, "neon", flux, picked).Should().Be(new LoraSearchSummary(5, 3, 1, AlwaysShownIsFiltered: true));
+
+        // One the filter shows anyway is nothing special, and neither is one that is not there.
+        LoraCardFilter.Summarize(Neons, "neon", flux, Neons[0].Key).Should().Be(new LoraSearchSummary(5, 3, 2, AlwaysShownIsFiltered: false));
+        LoraCardFilter.Summarize(Neons, "neon", flux, "gone").Should().Be(new LoraSearchSummary(5, 3, 2, AlwaysShownIsFiltered: false));
+    }
+
     [Fact]
     public void Search_MatchesTheName_IgnoringCase()
     {
