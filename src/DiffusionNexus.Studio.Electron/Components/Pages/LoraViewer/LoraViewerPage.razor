@@ -123,6 +123,8 @@
     private readonly CancellationTokenSource _lifetime = new();
 
     private GridLayout _layout = GridLayout.Grid;
+
+    // Remembered (#30): read with the saved filter, saved by itself on every change of the menu.
     private LoraSort _sort = LoraSort.NameAsc;
 
     // What the header's search box narrows this page by, as of the last render; and the registration that lets it.
@@ -197,7 +199,7 @@
                 <BaseModelFilter Options="_view.BaseModels" Selected="_baseModels" OnToggle="ToggleBaseModel" OnClear="ClearBaseModels"
                                  IsSaved="IsFilterSaved" SaveFailed="_saveFailed" OnSave="SaveFilterAsync" />
             }
-            <select class="lv-sort" aria-label="Sort" @bind="_sort">
+            <select class="lv-sort" aria-label="Sort" @bind="_sort" @bind:after="SaveSortAsync">
                 <option value="@LoraSort.NameAsc">Name A–Z</option>
                 <option value="@LoraSort.RecentlyAdded">Recently added</option>
                 <option value="@LoraSort.RecentlyPublished">Recently published</option>
@@ -496,9 +498,10 @@
         {
             cards = await CardList.GetAsync(_lifetime.Token);
 
-            // The saved filter, once per page, before the cards are set: no render shows them unfiltered first.
+            // The saved filter and sort order, once per page, before the cards are set: no render shows them unfiltered
+            // or in another order first.
             if (!_savedRead)
-                await ReadSavedFilterAsync();
+                await ReadSavedViewAsync();
 
             _cards = cards;
             _allBaseModels = LoraCardFilter.BaseModelsOf(cards);
@@ -526,24 +529,43 @@
     }
 
     /// <summary>
-    /// Reads the saved base-model filter, and it becomes the ticks: the user cannot have ticked anything before the
-    /// first card load. A name the cards of this load lack is kept and counts once cards with it arrive (a first load
-    /// without cards uses nothing up). A read that fails counts as nothing saved and never fails the load.
+    /// Reads the saved sort order and the saved base-model filter, which becomes the ticks: the user cannot have sorted
+    /// or ticked anything before the first card load. A name the cards of this load lack is kept and counts once cards
+    /// with it arrive (a first load without cards uses nothing up). A read that fails counts as nothing saved and never
+    /// fails the load.
     /// </summary>
-    private async Task ReadSavedFilterAsync()
+    private async Task ReadSavedViewAsync()
     {
         try
         {
-            var saved = (await SettingsStore.LoadAsync(_lifetime.Token)).Settings.LoraViewerBaseModels ?? [];
+            var settings = (await SettingsStore.LoadAsync(_lifetime.Token)).Settings;
+            _sort = settings.LoraViewerSort;
+            var saved = settings.LoraViewerBaseModels ?? [];
             _savedBaseModels.UnionWith(saved);
             _baseModels.UnionWith(saved);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested)
         {
-            // The store never throws for a bad file; anything else is no saved filter.
+            // The store never throws for a bad file; anything else is nothing saved.
         }
 
         _savedRead = true;
+    }
+
+    /// <summary>
+    /// After a change of the sort menu. Without the page's token: an order picked just before leaving the page is saved
+    /// all the same. A failed save is ignored, as the sidebar's is: the order holds for this visit.
+    /// </summary>
+    private async Task SaveSortAsync()
+    {
+        try
+        {
+            await SettingsStore.SaveLoraViewerSortAsync(_sort, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Not worth interrupting anyone over.
+        }
     }
 
     /// <summary>

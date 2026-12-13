@@ -94,6 +94,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
   the channel and the sidebar state never overwrite each other, not even a channel value this build
   cannot read. A file without a channel key is Stable without a reset.
+  - The LoRA Viewer's sort order (`loraViewerSort`, #30) saves itself on every change, like the sidebar and the
+    content mode; only its base-model filter has a button ("Save filter"). Both owner decisions.
   - The one save that writes several keys is the import's `SaveImportedIfAbsentAsync`: one locked
     write that fills only keys that are absent, so "only where absent" is atomic.
   - Reads take the same lock as the saves, so this process never reads while it moves the new file

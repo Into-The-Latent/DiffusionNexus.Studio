@@ -70,7 +70,7 @@ replaces the mock slice 6 that was planned, because real data is available. Its 
 - Scanning the LoRA folders for new files. Until that slice, the library grows only through the import.
 - The duplicate finder, the LoRA Sorter, the masonry layout (slice 7), video playback, remembering the
   search text and the sort order between sessions, LoRAs in the Ctrl K search. (The base-model filter is
-  saved with "Save filter": see "As built". LoRAs in the search came with #29, which also replaced the viewer's own
+  saved with "Save filter": see "As built". The sort order is saved since #30. LoRAs in the search came with #29, which also replaced the viewer's own
   search box: `2026-12-13-one-search-box-design.md`.)
 - Importing the image tag index and the rating overrides (they come with the Gallery slice).
 - A real Settings page. Only the new "Data from DiffusionNexus" section is real; the rest stays a mockup.
@@ -301,6 +301,7 @@ existing keys):
 | `huggingfaceApiKeyProtected` | the DPAPI text |
 | `legacyDatabasePath` | text |
 | `loraViewerBaseModels` | list of base model names (the LoRA Viewer's saved filter; not imported, written by "Save filter") |
+| `loraViewerSort` | `NameAsc`, `RecentlyAdded` or `RecentlyPublished` (#30; not imported, written on every change of the sort menu) |
 
 **The log of the run:** one `LegacyImports` row per run, completed or failed.
 
@@ -391,7 +392,7 @@ The old tests for these rules are ported along with the rules.
   `loraViewerBaseModels`, and the viewer opens with it the next time; an empty selection removes the key.
   The button is off while the selection is what is saved; the note beside it says "Saved filter" when it is
   and something visible is ticked, and "Could not save the filter" after a failed save while the button is
-  still on. "Show only selected", the search text and the sort order are not saved.
+  still on. "Show only selected" and the search text are not saved; the sort order saves itself (#30).
 - **Sort:** Name A–Z (default), Recently added, Recently published.
 - **Grid:** `SelectableGrid<LoraCard>` with `SelectionBar` (frame only, no module tools in this slice).
 - **Tile:**
@@ -731,5 +732,5 @@ reviews that led to it are in the PR.
   per visit, on its first successful card load, and it becomes the ticks. The ticks are the user's selection
   in every mode: a mode switch or a reload never changes them. SFW hides a tick it cannot show and does not
   count it or filter by it; "Unselect all" removes the visible ticks and the ticks for names no LoRA has (a saved name whose LoRAs are gone or not imported yet); "Save filter" saves the selection as it
-  is, dropping names no LoRA of the library has any more. "Show only selected", the search text and the sort
-  order are not saved. Follow-up issues: one search box for the whole app; remembering the sort order.
+  is, dropping names no LoRA of the library has any more. "Show only selected" and the search text are not
+  saved. Follow-ups, both built: one search box for the whole app (#29); remembering the sort order (#30).
