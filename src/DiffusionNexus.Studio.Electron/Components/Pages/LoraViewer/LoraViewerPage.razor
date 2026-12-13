@@ -187,7 +187,7 @@
     /// filter with its open panel, its text and its focus) would be rebuilt on each click. This one is only re-rendered.
     /// </summary>
     private RenderFragment Header => _header ??= @<text>
-        <span class="crumb"><b>LoRA Viewer</b></span>
+        <span class="crumb gives-way"><b>LoRA Viewer</b></span>
         @if (_view.ShowsGrid)
         {
             @if (_view.BaseModels.Count > 0)

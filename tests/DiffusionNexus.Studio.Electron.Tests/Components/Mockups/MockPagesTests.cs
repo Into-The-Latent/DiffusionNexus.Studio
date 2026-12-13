@@ -24,6 +24,7 @@ public class MockPagesTests : BunitContext
         Services.AddSingleton(new MockDatasetStore());
         Services.AddSingleton(new MockGalleryStore());
         Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddScoped<PageSearch>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>();
         Services.AddSingleton(new DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions());
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Viewer.IViewerWindowHost>(new DiffusionNexus.Studio.Electron.Services.Viewer.NullViewerWindowHost());
@@ -166,6 +167,59 @@ public class MockPagesTests : BunitContext
         portraits.Groups.Should().BeEmpty();
         portraits.HiddenCount.Should().Be(1);
         index.Find("portraits", ContentMode.Nsfw).Groups.Single().Shown.Should().ContainSingle(e => e.Title == "Studio Portraits");
+    }
+
+    // ---------- #29: the header's search box narrows the Datasets page ----------
+
+    private static IReadOnlyList<string> DatasetNames(IRenderedComponent<DatasetList> cut) =>
+        [.. cut.FindAll("a.dataset-card .dc-name").Select(n => n.TextContent)];
+
+    [Fact]
+    public void Datasets_AreNarrowedByTheSearchBox_WithTheNote()
+    {
+        var search = Services.GetRequiredService<PageSearch>();
+        var cut = Render<DatasetList>();
+        search.Narrows.Should().Be(SearchKind.Datasets);
+        cut.FindAll(".search-note").Should().BeEmpty();
+
+        cut.InvokeAsync(() => search.SetText("CYBER"));
+
+        DatasetNames(cut).Should().Equal("Cyberpunk City");
+        cut.Find(".search-note").TextContent.Should().Be("1 of 4 datasets matches \"CYBER\" · Clear search");
+        cut.FindAll(".new-dataset").Should().BeEmpty("it is no search result");
+
+        cut.Find(".search-note button").Click();
+        DatasetNames(cut).Should().HaveCount(4);
+        cut.FindAll(".new-dataset").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Datasets_NoMatch_SaysSo()
+    {
+        var cut = Render<DatasetList>();
+
+        cut.InvokeAsync(() => Services.GetRequiredService<PageSearch>().SetText("xyz"));
+
+        DatasetNames(cut).Should().BeEmpty();
+        cut.Find(".search-note").TextContent.Should().Be("None of the 4 datasets matches \"xyz\" · Clear search");
+    }
+
+    [Theory]
+    [InlineData(ContentMode.Sfw, 1, 1)]
+    [InlineData(ContentMode.Nsfw, 2, 0)]
+    public void Datasets_TheListAndTheNote_CountTheSame(ContentMode mode, int expected, int hidden)
+    {
+        _mode.Mode = mode;
+        var cut = Render<DatasetList>();
+
+        // "ts": Product Shots and Studio Portraits.
+        cut.InvokeAsync(() => Services.GetRequiredService<PageSearch>().SetText("ts"));
+
+        var found = new SearchIndex([new MockDatasetSearchSource(new MockDatasetStore())]).Find("ts", mode);
+        found.Groups.Single().Count.Should().Be(expected);
+        found.HiddenCount.Should().Be(hidden);
+        DatasetNames(cut).Should().HaveCount(expected);
+        cut.Find(".search-note").TextContent.Should().StartWith($"{expected} of ");
     }
 
     [Fact]

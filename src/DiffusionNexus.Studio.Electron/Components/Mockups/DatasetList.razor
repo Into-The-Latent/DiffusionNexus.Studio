@@ -1,8 +1,10 @@
 @page "/datasets"
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Electron.Services
 @inject MockDatasetStore Store
 @inject IContentModeService ContentModes
+@inject PageSearch Search
 
 <PageTitle>DiffusionNexus Studio</PageTitle>
 <PageHeader Title="Datasets" />
@@ -10,13 +12,24 @@
 @{
     var mode = ContentModes.Mode;
     var datasets = ContentRules.Filter(Store.All, d => d.IsNsfw, mode);
+
+    // The header's search box: the same rule as MockDatasetSearchSource, so its list and this page count the same.
+    var text = Search.Text;
+    var shown = datasets.Items.Where(d => d.Name.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList();
 }
 
 <div class="mock-page wide">
     <MockupBanner />
 
+    @if (text.Length > 0)
+    {
+        <div class="@(shown.Count == 0 ? "lv-nomatch" : "dataset-note")">
+            <SearchNote Text="@text" Matches="shown.Count" Total="datasets.Items.Count" Kind="SearchKind.Datasets" />
+        </div>
+    }
+
     <div class="dataset-cards">
-        @foreach (var dataset in datasets.Items)
+        @foreach (var dataset in shown)
         {
             var versions = ContentRules.Filter(dataset.Versions, v => v.Nsfw, mode);
             var latest = versions.Items.MaxBy(v => v.Number)!;
@@ -27,10 +40,13 @@
             </a>
         }
 
-        <button class="dataset-card new-dataset" @onclick='() => _notes.Show("create a new dataset")'>
-            <span class="plus">+</span>
-            <span>New dataset</span>
-        </button>
+        @if (text.Length == 0)
+        {
+            <button class="dataset-card new-dataset" @onclick='() => _notes.Show("create a new dataset")'>
+                <span class="plus">+</span>
+                <span>New dataset</span>
+            </button>
+        }
     </div>
 
     @if (datasets.HiddenCount > 0)
@@ -44,9 +60,23 @@
 @code {
     private readonly MockNotes _notes = new();
 
-    protected override void OnInitialized() => ContentModes.Changed += OnContentModeChanged;
+    private IDisposable? _narrowing;
 
-    public void Dispose() => ContentModes.Changed -= OnContentModeChanged;
+    protected override void OnInitialized()
+    {
+        ContentModes.Changed += OnContentModeChanged;
+
+        // First: registering settles whether the search's text is meant for this page.
+        _narrowing = Search.Register(SearchKind.Datasets);
+        Search.Changed += StateHasChanged;
+    }
+
+    public void Dispose()
+    {
+        ContentModes.Changed -= OnContentModeChanged;
+        Search.Changed -= StateHasChanged;
+        _narrowing?.Dispose();
+    }
 
     private void OnContentModeChanged() => _ = InvokeAsync(StateHasChanged);
 
