@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using FluentAssertions;
 using Xunit;
@@ -204,6 +205,9 @@ public class UpdateChannelServiceTests
 
         public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the LoRA Viewer's filter.");
+
+        public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the LoRA Viewer's sort order.");
 
         public Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save imported settings.");

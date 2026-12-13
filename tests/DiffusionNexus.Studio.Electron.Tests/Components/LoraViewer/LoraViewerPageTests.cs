@@ -1566,6 +1566,164 @@ public class LoraViewerPageTests : BunitContext
         TileNames(cut).Should().Equal("Desert", "Forest", "Neon Alley");
     }
 
+    // ---------- the sort order is remembered (#30): every change saves itself ----------
+
+    // By name: Desert, Forest, Neon. By the date added: Forest, Desert, Neon.
+    private static LoraCard[] SortCards() =>
+    [
+        Card(1, "Neon", baseModels: ["Flux.1 D"], addedAt: new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero)),
+        Card(2, "Forest", baseModels: ["SDXL 1.0"], addedAt: new DateTimeOffset(2026, 5, 1, 0, 0, 0, TimeSpan.Zero)),
+        Card(3, "Desert", baseModels: ["Flux.1 D"], addedAt: new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)),
+    ];
+
+    private static void SortBy(IRenderedComponent<IComponent> cut, LoraSort sort) =>
+        cut.Find("select.lv-sort").Change(sort.ToString());
+
+    private static string? SortMenu(IRenderedComponent<IComponent> cut) => cut.Find("select.lv-sort").GetAttribute("value");
+
+    [Fact]
+    public void SavedSort_TheViewerOpensWithIt_AndNoRenderShowsNameOrderFirst()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, LoraViewerSort: LoraSort.RecentlyAdded);
+        _library.Cards = SortCards();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _settings.LoadGate = gate;
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => _settings.LoadCalls.Should().Be(1));
+        cut.FindAll(".sgrid-tile").Should().BeEmpty();
+
+        gate.SetResult();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Desert", "Neon"));
+        SortMenu(cut).Should().Be(nameof(LoraSort.RecentlyAdded));
+        _settings.LoadCalls.Should().Be(1);
+        _settings.SavedSorts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Sort_AChange_IsSavedByItself_AndTheNextVisitOpensWithIt()
+    {
+        _library.Cards = SortCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Desert", "Forest", "Neon"));
+
+        SortBy(cut, LoraSort.RecentlyAdded);
+
+        TileNames(cut).Should().Equal("Forest", "Desert", "Neon");
+        _settings.SavedSorts.Should().Equal(LoraSort.RecentlyAdded);
+
+        // A new visit: a new page instance.
+        await DisposeComponentsAsync();
+        var again = RenderPage();
+
+        again.WaitForAssertion(() => TileNames(again).Should().Equal("Forest", "Desert", "Neon"));
+        SortMenu(again).Should().Be(nameof(LoraSort.RecentlyAdded));
+    }
+
+    // The page's own token is cancelled when it goes; the save must not be.
+    [Fact]
+    public async Task Sort_ChangedJustBeforeLeaving_IsStillSaved()
+    {
+        _library.Cards = SortCards();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _settings.SaveGate = gate;
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
+
+        SortBy(cut, LoraSort.RecentlyPublished);
+        var dispose = () => DisposeComponentsAsync();
+        await dispose.Should().NotThrowAsync();
+        _settings.SavedSorts.Should().BeEmpty();
+        gate.SetResult();
+
+        for (var i = 0; i < 100 && _settings.SavedSorts.Count == 0; i++)
+            await Task.Delay(10);
+        _settings.SavedSorts.Should().Equal(LoraSort.RecentlyPublished);
+    }
+
+    // Review round 1: the end of the write changes nothing on screen, so it must not render ~1,800 tiles' grid again.
+    [Fact]
+    public async Task Sort_AChange_RendersTheGridOnce_NotAgainWhenTheSaveEnds()
+    {
+        _library.Cards = SortCards();
+
+        // A plain source on purpose: the save goes on inside SetResult, on the dispatcher.
+        var gate = new TaskCompletionSource();
+        _settings.SaveGate = gate;
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
+        var grid = cut.FindComponent<SelectableGrid<LoraCard>>();
+
+        SortBy(cut, LoraSort.RecentlyAdded);
+        TileNames(cut).Should().Equal("Forest", "Desert", "Neon");
+        var rendered = grid.RenderCount;
+
+        // On the page's dispatcher, where the save goes on: a render it asks for has run when this returns.
+        await cut.InvokeAsync(gate.SetResult);
+        await cut.InvokeAsync(() => { });
+
+        _settings.SavedSorts.Should().Equal(LoraSort.RecentlyAdded);
+        grid.RenderCount.Should().Be(rendered);
+    }
+
+    [Fact]
+    public void Sort_ASaveThatFails_StillSorts()
+    {
+        _settings.SaveError = new IOException("The settings file is locked.");
+        _library.Cards = SortCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
+
+        SortBy(cut, LoraSort.RecentlyAdded);
+
+        TileNames(cut).Should().Equal("Forest", "Desert", "Neon");
+        SortMenu(cut).Should().Be(nameof(LoraSort.RecentlyAdded));
+        cut.Markup.Should().NotContain("locked");
+        _settings.SavedSorts.Should().BeEmpty();
+
+        // The next change is tried again.
+        _settings.SaveError = null;
+        SortBy(cut, LoraSort.RecentlyPublished);
+        _settings.SavedSorts.Should().Equal(LoraSort.RecentlyPublished);
+    }
+
+    [Fact]
+    public void SavedSort_AFirstLoadWithoutCards_AppliesWhenTheCardsArrive()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, LoraViewerSort: LoraSort.RecentlyAdded);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+
+        _library.Cards = SortCards();
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Desert", "Neon"));
+        SortMenu(cut).Should().Be(nameof(LoraSort.RecentlyAdded));
+        _settings.LoadCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public void SaveFilter_LeavesTheSavedSortAlone()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, LoraViewerSort: LoraSort.RecentlyAdded);
+        _library.Cards = SortCards();
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
+
+        // Both base models: the two orders differ for what is left.
+        ClickFilterRow(cut, "Flux.1 D");
+        ClickFilterRow(cut, "SDXL 1.0");
+        SaveFilterButton(cut).Click();
+
+        TileNames(cut).Should().Equal("Forest", "Desert", "Neon");
+        SortMenu(cut).Should().Be(nameof(LoraSort.RecentlyAdded));
+        _settings.SavedBaseModels.Should().ContainSingle();
+        _settings.SavedSorts.Should().BeEmpty();
+        _settings.Settings.LoraViewerSort.Should().Be(LoraSort.RecentlyAdded);
+    }
+
     // Review round 1: a key or a selection click must not re-render ~1,800 tiles; only new card instances do.
     [Fact]
     public void Typing_AndSelecting_RenderNoTile_OnlyNewCardsDo()

@@ -1,6 +1,6 @@
 namespace DiffusionNexus.Studio.Core.Library;
 
-/// <summary>The LoRA Viewer's sort orders.</summary>
+/// <summary>The LoRA Viewer's sort orders. The names are written to the settings file (#30): never rename one.</summary>
 public enum LoraSort
 {
     /// <summary>Name A–Z, case ignored. The default.</summary>

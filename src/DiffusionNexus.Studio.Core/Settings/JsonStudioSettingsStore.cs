@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Library;
 
 namespace DiffusionNexus.Studio.Core.Settings;
 
@@ -25,6 +26,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string CivitaiApiKeyProtectedKey = "civitaiApiKeyProtected";
     private const string HuggingfaceApiKeyProtectedKey = "huggingfaceApiKeyProtected";
     private const string LoraViewerBaseModelsKey = "loraViewerBaseModels";
+    private const string LoraViewerSortKey = "loraViewerSort";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -104,7 +106,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             // The legacy path and the imported keys never count as a reset either: unusable means null.
             ReadText(settingsObject, LegacyDatabasePathKey),
             ReadImported(settingsObject),
-            ReadNames(settingsObject, LoraViewerBaseModelsKey));
+            ReadNames(settingsObject, LoraViewerBaseModelsKey),
+            ReadEnum(settingsObject, LoraViewerSortKey, missing: LoraSort.NameAsc, unusable: LoraSort.NameAsc));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -141,6 +144,9 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             : SaveKeyAsync(LoraViewerBaseModelsKey, new JsonArray([.. baseModels.Select(name => (JsonNode?)JsonValue.Create(name))]),
                 replaceUnusableFile: false, ct);
     }
+
+    public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
+        SaveKeyAsync(LoraViewerSortKey, sort.ToString(), replaceUnusableFile: false, ct);
 
     public async Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default)
     {
