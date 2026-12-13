@@ -44,8 +44,10 @@ public class LoraDetailPanelTests : BunitContext
         LoraSearchBox.Delay = _ => Task.CompletedTask;
 
         Services.AddSingleton<ILoraLibrary>(_library);
+        var database = new FakeStudioDatabase();
+        Services.AddSingleton<ILoraCardList>(new LoraCardList(_library, _import, database, read => read()));
         Services.AddSingleton<ILegacyImportService>(_import);
-        Services.AddSingleton<IStudioDatabase>(new FakeStudioDatabase());
+        Services.AddSingleton<IStudioDatabase>(database);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IDesktopShell>(new FakeDesktopShell());

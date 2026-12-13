@@ -10,6 +10,7 @@ using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
@@ -47,14 +48,19 @@ public class LoraViewerPageTests : BunitContext
     private readonly FakeDesktopShell _shell = new();
     private readonly FakeStudioSettingsStore _settings = new();
 
+    // The real shared list over the fakes; its reads run inline, so no test waits for the thread pool.
+    private readonly LoraCardList _cardList;
+
     public LoraViewerPageTests()
     {
+        _cardList = new LoraCardList(_library, _import, _database, read => read());
         JSInterop.Mode = JSRuntimeMode.Loose;
 
         // No real time: the search box's wait is over at once unless a test holds it.
         LoraSearchBox.Delay = _ => Task.CompletedTask;
 
         Services.AddSingleton<ILoraLibrary>(_library);
+        Services.AddSingleton<ILoraCardList>(_cardList);
         Services.AddSingleton<ILegacyImportService>(_import);
         Services.AddSingleton<IStudioDatabase>(_database);
         Services.AddSingleton<IContentModeService>(_mode);
@@ -501,7 +507,7 @@ public class LoraViewerPageTests : BunitContext
 
         // The page is left; the import goes on without it.
         await DisposeComponentsAsync();
-        _import.ChangedSubscribers.Should().Be(0);
+        _import.ChangedSubscribers.Should().Be(1, "only the shared list still listens");
         _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 1200, 3190, null);
 
         var reopened = RenderPage();
@@ -2301,6 +2307,43 @@ public class LoraViewerPageTests : BunitContext
         cut.FindAll(".lv-missing-note").Should().BeEmpty();
     }
 
+    // ---------- the shared card list (#29) ----------
+
+    [Fact]
+    public async Task ASecondVisit_ReadsNoCardsAgain()
+    {
+        _library.Cards = [Card(1, "First")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
+        await DisposeComponentsAsync();
+
+        var again = RenderPage();
+
+        again.WaitForAssertion(() => TileNames(again).Should().Equal("First"));
+        _library.CardReads.Should().Be(1);
+    }
+
+    // The missing-files page removed LoRAs meanwhile: going back must not show them for a moment.
+    [Fact]
+    public async Task AVisit_AfterACleanup_WaitsForTheNewCards()
+    {
+        _library.Cards = [Card(1, "Kept"), Card(2, "Removed")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+        await DisposeComponentsAsync();
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.Gate = gate.Task;
+        _library.Cards = [Card(1, "Kept")];
+        _library.RaiseCardsChanged();
+        var again = RenderPage();
+
+        again.Find(".lv-loading").TextContent.Should().Be("Loading");
+        again.Markup.Should().NotContain("Removed");
+        gate.SetResult();
+        again.WaitForAssertion(() => TileNames(again).Should().Equal("Kept"));
+    }
+
     [Fact]
     public void BatchCommitted_DuringAReload_EndsInOneMoreReload_NeverTwoAtOnce()
     {
@@ -2335,14 +2378,21 @@ public class LoraViewerPageTests : BunitContext
         _library.Cards = [Card(1, "First")];
         var cut = RenderPage();
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
-        var handlers = _import.EverSubscribed.ToList();
-        handlers.Should().HaveCount(2);
+        // The page's own handler; the shared list keeps its two for the app's life.
+        var handlers = _import.EverSubscribed.Where(h => h.Target is LoraViewerPage).ToList();
+        handlers.Should().ContainSingle();
         var reads = _library.Calls;
 
         await DisposeComponentsAsync();
 
-        _import.ChangedSubscribers.Should().Be(0);
-        _import.BatchCommittedSubscribers.Should().Be(0);
+        _import.ChangedSubscribers.Should().Be(1);
+        _import.BatchCommittedSubscribers.Should().Be(1);
+
+        // A batch after the page went: the shared list reads for the next visit, the page asks for nothing.
+        var missingReads = _library.MissingListReads;
+        _import.RaiseBatchCommitted();
+        _library.MissingListReads.Should().Be(missingReads);
+        reads++;
 
         // An event already on its way when the page went, on the import's thread.
         var act = () => Task.Run(() => handlers.ForEach(h => h()));

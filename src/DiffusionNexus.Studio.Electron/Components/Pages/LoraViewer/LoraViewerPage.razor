@@ -8,6 +8,7 @@
 @using DiffusionNexus.Studio.Data.Store
 @using DiffusionNexus.Studio.Electron.Services.Library
 @using Microsoft.AspNetCore.Components.Sections
+@inject ILoraCardList CardList
 @inject ILoraLibrary Library
 @inject ILegacyImportService Import
 @inject IStudioDatabase Database
@@ -204,7 +205,7 @@
         _runs = new ImportRunWatcher(Import);
         ContentModes.Changed += OnModeChanged;
         Import.Changed += OnImportChanged;
-        Import.BatchCommitted += OnBatchCommitted;
+        CardList.OutOfDate += OnCardsOutOfDate;
         Database.Changed += OnDatabaseChanged;
 
         // Still opening: "Opening your library…", and OnDatabaseChanged reads once it is ready. Unavailable: the page says
@@ -235,7 +236,7 @@
         _disposed = true;
         ContentModes.Changed -= OnModeChanged;
         Import.Changed -= OnImportChanged;
-        Import.BatchCommitted -= OnBatchCommitted;
+        CardList.OutOfDate -= OnCardsOutOfDate;
         Database.Changed -= OnDatabaseChanged;
         _lifetime.Cancel();
     }
@@ -337,8 +338,9 @@
     }
 
     /// <summary>
-    /// Reads the cards and the missing count. Never two reads at once: a call while one runs asks for one more read
-    /// after it, however many calls arrive meanwhile.
+    /// Takes the cards from the shared list, which reads them only when they are out of date, and reads the missing
+    /// count. Never two loads at once: a call while one runs asks for one more after it, however many calls arrive
+    /// meanwhile.
     /// </summary>
     private async Task ReloadAsync()
     {
@@ -381,7 +383,7 @@
     {
         try
         {
-            var cards = await Library.GetCardsAsync(_lifetime.Token);
+            var cards = await CardList.GetAsync(_lifetime.Token);
 
             // The saved filter, once per page, before the cards are set: no render shows them unfiltered first.
             if (!_savedRead)
@@ -660,7 +662,16 @@
         }
     });
 
-    private void OnBatchCommitted() => Post(ReloadAsync);
+    // An import batch, a run's end, a missing-files check or cleanup: the shared list says so, and already reads. A run's
+    // end usually arrives here before the import's own event does: the run is taken as ended now, so that event finds
+    // nothing left to do and the library is not loaded and the old app's database not probed twice.
+    private void OnCardsOutOfDate() => Post(() =>
+    {
+        if (_runs.TakeEnded() is not null)
+            _probe = null;
+
+        return ReloadAsync();
+    });
 
     /// <summary>
     /// The library opens in the background (owner's decision, 2026-12-11). Each change of its status renders the page
