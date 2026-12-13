@@ -276,6 +276,17 @@ that file is on `main`. From a terminal: `gh workflow run release.yml --ref main
   "publish never" to get `app-update.yml` and `latest.yml`. The workflow uploads with gh.
 - **There is no version in the repository** (`0.0.0-dev` locally). The tag is the only record.
 
+## The stable build on the owner's PC
+
+`Scripts/build.ps1` (`build.cmd`) puts the merged `main` into `E:\StableVersion\DiffusionNexusStudio-<version>`, the
+same way the owner's other apps do it. `Scripts/README.md` has the details, `Scripts/Tests/Build.Tests.ps1` the tests.
+- **Never run it without `-InstallDir` yourself:** it changes the owner's daily app and Start Menu. To try it, give it a
+  folder outside the repo.
+- The version is the next release number plus the commit count of `main`. It is stamped, never committed.
+- CodeSwitchX reads the settings at the top of `Scripts/_common.ps1` as text: keep them plain quoted strings. The Start
+  Menu entry must not get the installed release's name.
+- A packaged build made with it has no `app-update.yml`, so it never updates itself.
+
 ## Updater
 
 Copied from the installer on 2026-12-07 (`DiffusionNexus.Installer.Electron/Services/AppUpdateChecker.cs`,
