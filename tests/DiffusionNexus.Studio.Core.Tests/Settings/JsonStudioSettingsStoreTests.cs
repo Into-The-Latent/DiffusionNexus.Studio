@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using FluentAssertions;
 using Xunit;
@@ -832,5 +833,76 @@ public class JsonStudioSettingsStoreTests : IDisposable
         await clear.Should().ThrowAsync<InvalidDataException>();
         File.ReadAllText(SettingsPath).Should().Be(content);
         (await Store().LoadAsync()).WasReset.Should().BeTrue();
+    }
+
+    // The LoRA Viewer's sort order (#30).
+    [Theory]
+    [InlineData(LoraSort.NameAsc)]
+    [InlineData(LoraSort.RecentlyAdded)]
+    [InlineData(LoraSort.RecentlyPublished)]
+    public async Task LoraViewerSort_round_trips(LoraSort sort)
+    {
+        await Store().SaveLoraViewerSortAsync(sort);
+
+        (await Store().LoadAsync()).Settings.LoraViewerSort.Should().Be(sort);
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["loraViewerSort"]!.GetValue<string>().Should().Be(sort.ToString());
+    }
+
+    [Fact]
+    public async Task LoraViewerSort_missing_loads_name_order()
+    {
+        WriteFile("{\"channel\":\"Preview\"}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.LoraViewerSort.Should().Be(LoraSort.NameAsc);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("\"Nope\"")]
+    [InlineData("\"recentlyadded\"")]
+    [InlineData("\"1\"")]
+    [InlineData("1")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    public async Task LoraViewerSort_unusable_loads_name_order_without_reset(string value)
+    {
+        WriteFile("{\"channel\":\"Preview\",\"loraViewerSort\":" + value + "}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.LoraViewerSort.Should().Be(LoraSort.NameAsc);
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveLoraViewerSort_keeps_every_other_key_as_it_was()
+    {
+        WriteFile("""{"channel":"Nope","loraViewerBaseModels":["Pony"],"futureKey":{"a":[1,2]}}""");
+
+        await Store().SaveLoraViewerSortAsync(LoraSort.RecentlyAdded);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+        saved["loraViewerBaseModels"]!.ToJsonString().Should().Be("""["Pony"]""");
+        saved["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
+        saved["loraViewerSort"]!.GetValue<string>().Should().Be("RecentlyAdded");
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    [InlineData("{\"channel\":\"Preview\",\"channel\":\"Preview\"}")]
+    public async Task SaveLoraViewerSort_never_replaces_an_unusable_file(string content)
+    {
+        WriteFile(content);
+
+        var save = () => Store().SaveLoraViewerSortAsync(LoraSort.RecentlyAdded);
+
+        await save.Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
     }
 }

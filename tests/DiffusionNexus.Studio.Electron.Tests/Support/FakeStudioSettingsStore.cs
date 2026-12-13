@@ -1,10 +1,12 @@
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Support;
 
 /// <summary>
 /// An in-memory settings file for the Settings section and the LoRA Viewer: the test sets what a load answers and counts
-/// loads and saves. Only the old database's path (the section) and the viewer's base-model filter are saved here.
+/// loads and saves. Only the old database's path (the section) and the viewer's base-model filter and sort order are
+/// saved here.
 /// </summary>
 internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 {
@@ -22,8 +24,8 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     public TaskCompletionSource? LoadGate { get; set; }
 
     /// <summary>
-    /// When set, <see cref="SaveLegacyDatabasePathAsync"/> and <see cref="SaveLoraViewerBaseModelsAsync"/> throw it and
-    /// change nothing.
+    /// When set, <see cref="SaveLegacyDatabasePathAsync"/>, <see cref="SaveLoraViewerBaseModelsAsync"/> and
+    /// <see cref="SaveLoraViewerSortAsync"/> throw it and change nothing.
     /// </summary>
     public Exception? SaveError { get; set; }
 
@@ -32,6 +34,9 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
     /// <summary>Every base-model filter saved, in order; an empty list removed the key.</summary>
     public List<IReadOnlyList<string>> SavedBaseModels { get; } = [];
+
+    /// <summary>Every sort order saved, in order.</summary>
+    public List<LoraSort> SavedSorts { get; } = [];
 
     public Task<SettingsLoad> LoadAsync(CancellationToken ct = default)
     {
@@ -73,8 +78,8 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     }
 
     /// <summary>
-    /// When set, a base-model filter save takes its names at once and writes them only after it, as the real store's
-    /// write takes a moment; the save's token cancels the wait. Made with
+    /// When set, a save of the viewer's filter or sort order takes its value at once and writes it only after it, as the
+    /// real store's write takes a moment; the save's token cancels the wait. Made with
     /// <see cref="TaskCreationOptions.RunContinuationsAsynchronously"/>, like <see cref="LoadGate"/>.
     /// </summary>
     public TaskCompletionSource? SaveGate { get; set; }
@@ -90,6 +95,18 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         SavedBaseModels.Add(saved);
         Settings = Settings with { LoraViewerBaseModels = saved.Count == 0 ? null : saved };
         return Task.CompletedTask;
+    }
+
+    public async Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            throw SaveError;
+
+        if (SaveGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        SavedSorts.Add(sort);
+        Settings = Settings with { LoraViewerSort = sort };
     }
 
     public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default) => throw new NotSupportedException();

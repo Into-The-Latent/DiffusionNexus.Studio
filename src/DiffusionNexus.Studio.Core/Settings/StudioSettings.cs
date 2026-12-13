@@ -1,5 +1,6 @@
 using System.Text;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Library;
 
 namespace DiffusionNexus.Studio.Core.Settings;
 
@@ -11,6 +12,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="LegacyDatabasePath">The old app's database, when the user picked one (slice 6). Missing or unusable: null, so the default path applies.</param>
 /// <param name="Imported">The settings brought over from the old app (slice 6). Null here means none: the property is never null.</param>
 /// <param name="LoraViewerBaseModels">The LoRA Viewer's saved base-model filter (slice 6), in the order saved. Missing or unusable: null, no saved filter.</param>
+/// <param name="LoraViewerSort">The sort order the LoRA Viewer was left in (#30). Missing or unusable: by name.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -18,7 +20,8 @@ public sealed record StudioSettings(
     StartMode StartMode = StartMode.AsLeft,
     string? LegacyDatabasePath = null,
     ImportedSettings? Imported = null,
-    IReadOnlyList<string>? LoraViewerBaseModels = null)
+    IReadOnlyList<string>? LoraViewerBaseModels = null,
+    LoraSort LoraViewerSort = LoraSort.NameAsc)
 {
     /// <summary>Never null, so readers need no check: a file without these keys gives a record of nulls.</summary>
     public ImportedSettings Imported { get; init; } = Imported ?? ImportedSettings.None;
@@ -106,6 +109,9 @@ public interface IStudioSettingsStore
     /// anything is written, for a null or empty name (a load would not read such a list back).
     /// </summary>
     Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default);
+
+    /// <summary>Sets the LoRA Viewer's sort order. Throws InvalidDataException for a file that is there but unusable.</summary>
+    Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default);
 
     /// <summary>
     /// The import's one save: writes each non-null field whose key is absent from the file, all in one
