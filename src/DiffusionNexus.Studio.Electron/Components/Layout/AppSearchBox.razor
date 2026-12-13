@@ -57,7 +57,8 @@
     private string _text = "";
     private bool _focused;
 
-    // Closed by Esc, Enter or a pick although the box still has the focus; the next text, click or ↓ opens it again.
+    // Closed by Esc, Enter or a pick although the box still has the focus; the next text, click or ↓ opens it again. Not
+    // the focus alone: it also comes back by itself when the window does, after a look at another program.
     private bool _closed;
 
     private SearchResults _results = new([], 0);
@@ -142,7 +143,7 @@
     {
         _focused = true;
         Index.Prepare();
-        Reopen();
+        Answer(startOver: true);
     }
 
     private void OnBlur() => _focused = false;
@@ -157,16 +158,26 @@
 
     /// <summary>
     /// Asks the index. On a page without a list the first row is marked, so typing and Enter opens it; on a page with one
-    /// Enter keeps the narrowed page until an arrow key marked a row.
+    /// Enter keeps the narrowed page until an arrow key marked a row. An answer that only changed keeps the mark on its
+    /// row, wherever that is now; when it is gone, the mark starts over rather than land on another row.
     /// </summary>
     private void Answer(bool startOver)
     {
         if (!IsOpen)
             return;
 
+        var marked = !startOver && _marked >= 0 && _marked < _rows.Count ? _rows[_marked] : null;
         _results = Index.Find(_text, ContentModes.Mode);
         _rows = SearchRow.Of(_results);
-        _marked = startOver ? First : Math.Clamp(_marked, First, Math.Max(First, _rows.Count - 1));
+        _marked = First;
+        for (var i = 0; marked is not null && i < _rows.Count; i++)
+        {
+            if (_rows[i].IsSameAs(marked))
+            {
+                _marked = i;
+                break;
+            }
+        }
     }
 
     private int First => Search.Narrows is null && _rows.Count > 0 ? 0 : -1;

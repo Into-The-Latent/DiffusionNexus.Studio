@@ -510,6 +510,49 @@ public class AppSearchBoxTests : BunitContext
         Marked(cut).Should().Be("Cyberpunk City");
     }
 
+    // Review round 1: an import adds a name before the marked one. Enter opens what the user marked, not what slid into
+    // its place.
+    [Fact]
+    public void TheMark_StaysOnItsRow_WhenTheAnswerChanges()
+    {
+        var cut = RenderBox();
+        Type(cut, "cyber");
+        Key(cut, "ArrowDown", 3);
+        Marked(cut).Should().Be("Cyber 2");
+
+        _loras.Entries.Insert(0, new SearchEntry("Cyber 0", "lora-viewer", ItemKey: "key-0"));
+        cut.InvokeAsync(_loras.RaiseChanged);
+        Marked(cut).Should().Be("Cyber 2");
+
+        // Pushed behind "Show all": no row is marked rather than another one.
+        _loras.Entries.Insert(0, new SearchEntry("Cyber 00", "lora-viewer", ItemKey: "key-00"));
+        cut.InvokeAsync(_loras.RaiseChanged);
+        Marked(cut).Should().BeNull();
+
+        // "Show all" is a row like any other, also when its number changes.
+        Key(cut, "ArrowDown", 9);
+        Marked(cut).Should().Be("Show all 9 LoRAs");
+        _loras.Entries.Insert(0, new SearchEntry("Cyber 000", "lora-viewer", ItemKey: "key-000"));
+        cut.InvokeAsync(_loras.RaiseChanged);
+        Marked(cut).Should().Be("Show all 10 LoRAs");
+    }
+
+    // Review round 1: coming back from another program focuses the box again. A list closed on purpose stays closed.
+    [Theory]
+    [InlineData("Enter")]
+    [InlineData("Escape")]
+    public void AListClosedByAKey_StaysClosed_WhenTheWindowComesBack(string key)
+    {
+        var cut = RenderBox();
+        Type(cut, "cyber");
+        Key(cut, key);
+
+        Input(cut).Blur();
+        Input(cut).Focus();
+
+        (ListIsOpen(cut), Text(cut)).Should().Be((false, "cyber"));
+    }
+
     [Fact]
     public void Enter_OnAMarkedRow_OpensIt()
     {

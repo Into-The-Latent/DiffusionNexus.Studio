@@ -163,6 +163,20 @@ public class PageSearchTests : BunitContext
         search.Pick.Should().BeNull();
     }
 
+    // Review round 1: a pick still waiting for the cards is over once the user searches for something else.
+    [Fact]
+    public void ANewText_ForgetsAPickNobodyTook()
+    {
+        var search = On("settings");
+        search.Open("lora-viewer", pick: "card-1");
+        search.SetText("");
+        search.Pick.Should().Be("card-1", "the text did not change");
+
+        search.SetText("forest");
+
+        search.Pick.Should().BeNull();
+    }
+
     // The old page is disposed after the new one registered.
     [Fact]
     public void AnOldRegistrationsDispose_DoesNotUnregisterTheNewPage()

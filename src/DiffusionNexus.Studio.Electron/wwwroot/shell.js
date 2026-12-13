@@ -13,6 +13,12 @@ window.dnShell = (() => {
         registerHotkeys(dotNetRef) {
             if (handler) document.removeEventListener('keydown', handler);
             handler = e => {
+                // ↑ and ↓ walk the search box's list; the browser would also move the text cursor, ↑ to the start.
+                if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.target && e.target.classList
+                    && e.target.classList.contains('app-search-input')) {
+                    e.preventDefault();
+                    return;
+                }
                 if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
                 const key = e.key.toLowerCase();
                 if (!e.shiftKey && key === 'k') {

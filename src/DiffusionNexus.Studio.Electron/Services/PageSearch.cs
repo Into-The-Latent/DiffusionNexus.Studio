@@ -64,7 +64,9 @@ public sealed class PageSearch : IDisposable
         if (trimmed == Text)
             return;
 
+        // Another search: a pick still waiting for its page's cards is over.
         Text = trimmed;
+        Pick = null;
         Changed?.Invoke();
     }
 
@@ -72,6 +74,7 @@ public sealed class PageSearch : IDisposable
     public void Clear()
     {
         Text = "";
+        Pick = null;
         TextReplaced?.Invoke();
         Changed?.Invoke();
     }

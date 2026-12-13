@@ -2587,6 +2587,65 @@ public class LoraViewerPageTests : BunitContext
         Note(cut).Should().StartWith($"{expected} of ");
     }
 
+    // Review round 1: the search box's focus reads again after a failed read. The page in front recovers with it, or the
+    // window says "LoRAs 2" and "could not be opened" at once, and neither "Show all" nor a pick does anything.
+    [Fact]
+    public void AFailedRead_ThatTheSearchRepairs_RepairsThePageToo()
+    {
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest")];
+        _library.CardsError = new InvalidOperationException("database is locked");
+        var cut = RenderPageAtItsPath();
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("database is locked"));
+        Search.Narrows.Should().BeNull();
+
+        _library.CardsError = null;
+        new LoraSearchSource(_cardList, _database).Prepare();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon"));
+        Search.Narrows.Should().Be(SearchKind.Loras);
+        _library.CardReads.Should().Be(2);
+    }
+
+    // And a read that keeps failing is not asked again by the page itself.
+    [Fact]
+    public void AReadThatKeepsFailing_DoesNotLoop()
+    {
+        _library.CardsError = new InvalidOperationException("database is locked");
+        var cut = RenderPageAtItsPath();
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("database is locked"));
+
+        new LoraSearchSource(_cardList, _database).Prepare();
+
+        _library.CardReads.Should().Be(2);
+        cut.Markup.Should().Contain("database is locked");
+    }
+
+    // Review round 1: the missing-files list can wait 20 s for a switched-off network drive. The cards of a batch that
+    // lands meanwhile must not wait with it: the search lists them already.
+    [Fact]
+    public void TheMissingListThatWaits_DoesNotHoldBackTheNextCards()
+    {
+        _library.Cards = [Card(1, "Neon")];
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.MissingListGate = gate;
+        var cut = RenderPageAtItsPath();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Neon"));
+
+        _library.Cards = [Card(1, "Neon"), Card(2, "Neon Night")];
+        _library.MissingFiles = LoraFixtures.ManyMissing(2);
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Neon", "Neon Night"));
+        PickHere(cut, KeyOf("Neon Night"));
+        cut.WaitForAssertion(() => SelectedTile(cut).Should().Be("Neon Night"));
+        _library.MissingListReads.Should().Be(1, "never two at once");
+
+        // One more read after the one that waited: it began before the batch.
+        gate.SetResult();
+        cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().StartWith("2 files"));
+        cut.WaitForAssertion(() => _library.MissingListReads.Should().Be(2));
+    }
+
     // ---------- the shared card list (#29) ----------
 
     [Fact]
