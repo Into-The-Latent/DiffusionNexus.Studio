@@ -2406,6 +2406,163 @@ public class LoraViewerPageTests : BunitContext
         cut!.FindAll(".search-note").Should().BeEmpty();
     }
 
+    // ---------- a LoRA picked in the search box's list (#29) ----------
+
+    private string KeyOf(string name) => _library.Cards.Single(c => c.Name == name).Key;
+
+    private void PickHere(IRenderedComponent<IComponent> cut, string key) => cut.InvokeAsync(() => Search.Open("lora-viewer", pick: key));
+
+    private static string? SelectedTile(IRenderedComponent<IComponent> cut) =>
+        cut.FindAll(".sgrid-tile.sel").SingleOrDefault()?.GetAttribute("aria-label");
+
+    private IReadOnlyList<int> ScrolledTo() =>
+        [.. JSInterop.Invocations.Where(i => i.Identifier == "dnShell.scrollToTile").Select(i => (int)i.Arguments[1]!)];
+
+    /// <summary>The page in front is the LoRA Viewer, as after a click in the sidebar.</summary>
+    private IRenderedComponent<IComponent> RenderPageAtItsPath()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo("lora-viewer");
+        return RenderPage();
+    }
+
+    [Fact]
+    public void APick_FromAnotherPage_SelectsTheCard_AndScrollsToIt()
+    {
+        _library.Cards = SevenNeons(flux: 3);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.Gate = gate.Task;
+        Services.GetRequiredService<NavigationManager>().NavigateTo("settings");
+        Search.Open("lora-viewer", pick: KeyOf("Neon 4"));
+
+        var cut = RenderPage();
+        ScrolledTo().Should().BeEmpty();
+        gate.SetResult();
+
+        // Desert, Forest, Neon 1 …: Neon 4 is the sixth tile.
+        cut.WaitForAssertion(() => ScrolledTo().Should().Equal(5));
+        SelectedTile(cut).Should().Be("Neon 4");
+        TileNames(cut).Should().HaveCount(9);
+        cut.FindAll(".search-note, .lv-picked-note").Should().BeEmpty();
+        Search.Pick.Should().BeNull();
+    }
+
+    [Fact]
+    public void APick_OnThePage_KeepsTheSearch()
+    {
+        _library.Cards = SevenNeons(flux: 3);
+        var cut = RenderPageAtItsPath();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(9));
+        SearchFor(cut, "neon");
+        TileOf(cut, "Neon 1").Click();
+
+        PickHere(cut, KeyOf("Neon 4"));
+
+        cut.WaitForAssertion(() => SelectedTile(cut).Should().Be("Neon 4"));
+        ScrolledTo().Should().Equal(3);
+        TileNames(cut).Should().HaveCount(7);
+        Note(cut).Should().Be("7 of 9 LoRAs match \"neon\" · Clear search");
+    }
+
+    [Fact]
+    public void APick_TheFilterHides_IsShown_WithItsNote_AndTheTicksStay()
+    {
+        SaveBaseModels("Flux.1 D");
+        _library.Cards = SevenNeons(flux: 3);
+        var cut = RenderPageAtItsPath();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(4));
+        SearchFor(cut, "neon");
+        Note(cut).Should().Contain(" · 4 hidden by the base-model filter · ");
+
+        PickHere(cut, KeyOf("Neon 5"));
+
+        cut.WaitForAssertion(() => SelectedTile(cut).Should().Be("Neon 5"));
+        TileNames(cut).Should().Equal("Neon 1", "Neon 2", "Neon 3", "Neon 5");
+        Note(cut).Should().Contain("7 of 9 LoRAs match").And.Contain(" · 3 hidden by the base-model filter · ");
+        cut.Find(".lv-picked-note").TextContent.Should().Be("\"Neon 5\" is shown although the base-model filter hides it");
+        FilterTicked(cut, "Flux.1 D").Should().BeTrue();
+        FilterTicked(cut, "SDXL 1.0").Should().BeFalse();
+        _settings.SavedBaseModels.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("tick")]
+    [InlineData("pick")]
+    public void ThePickedCard_LeavesAgain(string after)
+    {
+        SaveBaseModels("Flux.1 D");
+        _library.Cards = [.. SevenNeons(flux: 3), Card(10, "Pony", baseModels: ["Pony"])];
+        var cut = RenderPageAtItsPath();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(4));
+        PickHere(cut, KeyOf("Neon 5"));
+        cut.WaitForAssertion(() => TileNames(cut).Should().Contain("Neon 5"));
+
+        switch (after)
+        {
+            case "text": SearchFor(cut, "neon"); break;
+            case "tick": ClickFilterRow(cut, "Pony"); break;
+            default: PickHere(cut, KeyOf("Neon 1")); break;
+        }
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().NotContain("Neon 5"));
+        cut.FindAll(".lv-picked-note").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ThePickedCard_StaysThroughAReload()
+    {
+        SaveBaseModels("Flux.1 D");
+        _library.Cards = SevenNeons(flux: 3);
+        var cut = RenderPageAtItsPath();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(4));
+        PickHere(cut, KeyOf("Neon 5"));
+        cut.WaitForAssertion(() => SelectedTile(cut).Should().Be("Neon 5"));
+
+        _library.Cards = [.. SevenNeons(flux: 3), Card(10, "New", baseModels: ["Flux.1 D"])];
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Contain("New").And.Contain("Neon 5"));
+        SelectedTile(cut).Should().Be("Neon 5");
+        ScrolledTo().Should().ContainSingle("a reload must not move the page under the user");
+    }
+
+    // Review focus: removed meanwhile, or hidden by a mode switch after it was listed.
+    [Theory]
+    [InlineData("gone", ContentMode.Nsfw)]
+    [InlineData("Spicy", ContentMode.Sfw)]
+    public void APick_OfACardThatIsGoneOrHidden_IsDropped(string picked, ContentMode mode)
+    {
+        _mode.Mode = mode;
+        _library.Cards = [Card(1, "Neon"), Card(2, "Spicy", nsfw: true)];
+        Services.GetRequiredService<NavigationManager>().NavigateTo("settings");
+        Search.Open("lora-viewer", pick: picked == "gone" ? "gone" : KeyOf(picked));
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Contain("Neon"));
+        (SelectedTile(cut), Search.Pick).Should().Be(((string?)null, (string?)null));
+        ScrolledTo().Should().BeEmpty();
+        cut.FindAll(".lv-picked-note").Should().BeEmpty();
+        if (mode == ContentMode.Sfw)
+            cut.Markup.Should().NotContain("Spicy");
+    }
+
+    [Fact]
+    public async Task SfwSwitchedOn_HidesThePickedCard_AndItsNote()
+    {
+        SaveBaseModels("Flux.1 D");
+        _library.Cards = [Card(1, "Neon", baseModels: ["Flux.1 D"]), Card(2, "Spicy", nsfw: true, baseModels: ["SDXL 1.0"])];
+        var cut = RenderPageAtItsPath();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Neon"));
+        PickHere(cut, KeyOf("Spicy"));
+        cut.WaitForAssertion(() => cut.FindAll(".lv-picked-note").Should().ContainSingle());
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Neon"));
+        cut.Markup.Should().NotContain("Spicy");
+    }
+
     // The owner's rule: the same unit and scope everywhere. The list, the note and the tiles count the same.
     [Theory]
     [InlineData(ContentMode.Sfw, 2)]

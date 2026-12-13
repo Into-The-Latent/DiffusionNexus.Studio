@@ -29,12 +29,16 @@
 <SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
 
 <div class="lora-page">
-    @if (view.HiddenCount > 0 || view.Missing > 0 || (view.Found is not null && view.Items.Count > 0))
+    @if (view.HiddenCount > 0 || view.Missing > 0 || view.PickedThoughFiltered is not null || (view.Found is not null && view.Items.Count > 0))
     {
         <div class="lv-notes">
             @if (view.Found is { } found && view.Items.Count > 0)
             {
                 @SearchLine(found)
+            }
+            @if (view.PickedThoughFiltered is { } picked)
+            {
+                <p class="lv-picked-note">"@picked" is shown although the base-model filter hides it</p>
             }
             @if (view.HiddenCount > 0)
             {
@@ -124,6 +128,13 @@
     // What the header's search box narrows this page by, as of the last render; and the registration that lets it.
     private string _query = "";
     private IDisposable? _narrowing;
+
+    // The LoRA picked in the search box's list: shown also when the base-model filter hides it (the ticks are the
+    // user's and never change by a pick), until the next pick, another text or another tick. By key: a reload keeps it.
+    private string? _pickedKey;
+
+    // Set with a pick: the next render's tile is selected and brought into view, once.
+    private bool _showPicked;
 
     // One load's cards, kept as they are: the grid needs the same instances from render to render.
     private IReadOnlyList<LoraCard>? _cards;
@@ -217,7 +228,8 @@
         bool Loading = false,
         bool SafeOnly = false,
         bool Opening = false,
-        LoraSearchSummary? Found = null)
+        LoraSearchSummary? Found = null,
+        string? PickedThoughFiltered = null)
     {
         /// <summary>Whether the search box has a list to narrow here, now or once it is read; not on the import surface.</summary>
         public bool CanBeNarrowed => ShowsGrid || Loading || Opening;
@@ -260,6 +272,7 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         FollowWhatCanBeNarrowed();
+        await ShowPickedAsync();
 
         if (!_focusGrid)
             return;
@@ -344,11 +357,15 @@
             _openCard = null;
 
         var baseModels = ActiveBaseModels();
-        var items = LoraCardFilter.Apply(_visible, _query, baseModels, _sort);
-        var found = _query.Length > 0 ? LoraCardFilter.Summarize(_visible, _query, baseModels) : null;
+        var items = LoraCardFilter.Apply(_visible, _query, baseModels, _sort, _pickedKey);
+        var summary = _query.Length > 0 || _pickedKey is not null
+            ? LoraCardFilter.Summarize(_visible, _query, baseModels, _pickedKey)
+            : null;
         // The tiles follow the mode the visible cards were worked out for.
         return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels,
-            SafeOnly: _visibleMode == ContentMode.Sfw, Found: found);
+            SafeOnly: _visibleMode == ContentMode.Sfw,
+            Found: _query.Length > 0 ? summary : null,
+            PickedThoughFiltered: summary is { AlwaysShownIsFiltered: true } ? items.First(c => c.Key == _pickedKey).Name : null);
     }
 
     private static PageView Surface(ImportSurfaceState state, string? message, ImportProgress progress, int missing) =>
@@ -438,6 +455,7 @@
             // A new load reads the import log again (once), should the surface need it.
             _lastRunRead = false;
             RefreshVisible();
+            TakePick();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -651,6 +669,7 @@
 
         // A new selection: an old save failure is no longer what the note is about.
         _saveFailed = false;
+        _pickedKey = null;
         if (!_baseModels.Remove(baseModel))
             _baseModels.Add(baseModel);
     }
@@ -663,6 +682,7 @@
     {
         RefreshVisibleIfModeChanged();
         _saveFailed = false;
+        _pickedKey = null;
         _baseModels.RemoveWhere(name => _visibleBaseModels.Contains(name) || !_allBaseModels.Contains(name));
     }
 
@@ -676,11 +696,47 @@
     // The header's search box, once its wait is over; typing itself renders nothing here. On the page's dispatcher.
     private void OnSearchChanged()
     {
-        if (Search.Text == _query)
+        var narrowed = Search.Text != _query;
+        if (narrowed)
+        {
+            _query = Search.Text;
+            _pickedKey = null;
+        }
+
+        if (TakePick() || narrowed)
+            StateHasChanged();
+    }
+
+    /// <summary>
+    /// Takes a LoRA picked in the search box's list, once the cards are here. One that is gone meanwhile, or that SFW
+    /// hides, is dropped: nothing is selected and nothing names it.
+    /// </summary>
+    private bool TakePick()
+    {
+        if (_cards is null || Search.Pick is null)
+            return false;
+
+        RefreshVisibleIfModeChanged();
+        var key = Search.TakePick();
+        _pickedKey = _visible.Any(c => c.Key == key) ? key : null;
+        _showPicked = _pickedKey is not null;
+        return true;
+    }
+
+    /// <summary>After the render that has its tile: selects the picked card, gives the grid the keyboard and scrolls to it.</summary>
+    private async Task ShowPickedAsync()
+    {
+        if (!_showPicked || _grid is null || !_view.ShowsGrid)
             return;
 
-        _query = Search.Text;
-        StateHasChanged();
+        // Once, whatever comes of it: a card SFW took away meanwhile must not be jumped to when it comes back.
+        _showPicked = false;
+        if (_view.Items.FirstOrDefault(c => c.Key == _pickedKey) is not { } card)
+            return;
+
+        _selection.Click(card);
+        await _grid.FocusAsync();
+        await _grid.ScrollToAsync(card);
     }
 
     // The import surface and an unavailable library have no list: the search box then says "Search Studio…".

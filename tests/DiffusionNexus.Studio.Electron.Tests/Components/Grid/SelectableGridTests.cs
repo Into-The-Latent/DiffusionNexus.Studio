@@ -63,6 +63,27 @@ public class SelectableGridTests : BunitContext
     private static IEnumerable<bool> SelectedFlags<T>(IRenderedComponent<T> cut) where T : IComponent =>
         cut.FindAll(".sgrid-tile").Select(t => t.GetAttribute("aria-selected") == "true");
 
+    // A page brings an item into view (a LoRA picked in the search). "Leading" is no tile and does not count.
+    [Fact]
+    public async Task ScrollTo_CallsTheScript_WithTheItemsIndex()
+    {
+        var cut = RenderGrid();
+
+        await cut.InvokeAsync(() => cut.Instance.ScrollToAsync(Items[2]).AsTask());
+
+        JSInterop.VerifyInvoke("dnShell.scrollToTile").Arguments[1].Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ScrollTo_AnUnknownItem_DoesNothing()
+    {
+        var cut = RenderGrid();
+
+        await cut.InvokeAsync(() => cut.Instance.ScrollToAsync("not here").AsTask());
+
+        JSInterop.VerifyNotInvoke("dnShell.scrollToTile");
+    }
+
     [Fact]
     public void Click_selects_one_and_marks_it()
     {

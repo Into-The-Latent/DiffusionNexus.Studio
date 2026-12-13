@@ -54,6 +54,11 @@ window.dnShell = (() => {
         scrollToMarkedRow(list) {
             const row = list && list.querySelector('[aria-selected="true"]');
             if (row) row.scrollIntoView({ block: 'nearest' });
+        },
+
+        scrollToTile(grid, index) {
+            const tile = grid && grid.querySelectorAll(':scope > .sgrid-tile')[index];
+            if (tile) tile.scrollIntoView({ block: 'center' });
         }
     };
 })();
