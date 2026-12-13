@@ -130,7 +130,8 @@ list has just counted. The search finds **all** LoRAs, and the page says what th
   - When the filter hides every match, the same line stands in place of the cards.
 - **A LoRA picked in the list is always shown,** also when the filter hides it: it joins the grid, selected, and the
   note says "Shown although the base-model filter hides it". It stays until the next pick, a changed search or a changed
-  tick. The ticks are never changed by a pick (owner's rule of 2026-12-12: only a click, "Unselect all" or the saved
+  tick. It no longer counts as hidden: with 4 hidden and one of them picked, the note says "3 hidden by the base-model
+  filter". SFW mode still hides it like any other card. The ticks are never changed by a pick (owner's rule of 2026-12-12: only a click, "Unselect all" or the saved
   filter change them).
 
 ### Keys
@@ -181,11 +182,14 @@ A singleton in `Services/Library/` (Electron project) that holds the last read o
   its finished batches are kept) and a missing-files cleanup.
   - The last two are announced by a new event on `ILoraLibrary`, raised by the library itself after it wrote, so no
     page has to remember it.
-  - Once the cards were read, being out of date starts a new read at once. Before the first read it starts nothing.
+  - Once somebody has asked for the cards, being out of date starts a new read at once, also after a failed read: an
+    open LoRA Viewer recovers by itself with the next import batch, as today
+    (`SavedFilter_AFirstCardLoadThatFails_ThenOneThatWorks_AppliesIt`). Before anybody asked it starts nothing.
 - **One read at a time.** Requests during a read cause exactly one more read after it, as `ReloadAsync` does today.
 - **A page that opens while the cards are out of date waits** for the new read ("Loading…", as today), so it never shows
   removed LoRAs for a moment. A page that is already open keeps its cards until the new ones are there.
-- **A failed read** sets the error and keeps nothing; the next opening or focus tries again.
+- **A failed read** sets the error, and readers show it instead of the cards; the next opening, focus or out-of-date
+  signal tries again.
 - A read belongs to the list, not to a page: leaving a page does not cancel it.
 - It holds all cards, unfiltered. **The content mode is applied by each reader through `ContentRules`,** never in the
   list: two windows and a mode switch share it.
