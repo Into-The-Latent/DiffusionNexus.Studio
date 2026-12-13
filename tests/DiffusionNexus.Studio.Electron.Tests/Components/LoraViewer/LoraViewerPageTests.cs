@@ -1643,6 +1643,29 @@ public class LoraViewerPageTests : BunitContext
         _settings.SavedSorts.Should().Equal(LoraSort.RecentlyPublished);
     }
 
+    // Review round 1: the end of the write changes nothing on screen, so it must not render ~1,800 tiles' grid again.
+    [Fact]
+    public async Task Sort_AChange_RendersTheGridOnce_NotAgainWhenTheSaveEnds()
+    {
+        _library.Cards = SortCards();
+        var gate = new TaskCompletionSource();
+        _settings.SaveGate = gate;
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
+        var grid = cut.FindComponent<SelectableGrid<LoraCard>>();
+
+        SortBy(cut, LoraSort.RecentlyAdded);
+        TileNames(cut).Should().Equal("Forest", "Desert", "Neon");
+        var rendered = grid.RenderCount;
+
+        // On the page's dispatcher, where the save goes on: a render it asks for has run when this returns.
+        await cut.InvokeAsync(gate.SetResult);
+        await cut.InvokeAsync(() => { });
+
+        _settings.SavedSorts.Should().Equal(LoraSort.RecentlyAdded);
+        grid.RenderCount.Should().Be(rendered);
+    }
+
     [Fact]
     public void Sort_ASaveThatFails_StillSorts()
     {
@@ -1687,10 +1710,13 @@ public class LoraViewerPageTests : BunitContext
         var cut = RenderPage();
         cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
 
+        // Both base models: the two orders differ for what is left.
         ClickFilterRow(cut, "Flux.1 D");
+        ClickFilterRow(cut, "SDXL 1.0");
         SaveFilterButton(cut).Click();
 
-        TileNames(cut).Should().Equal("Desert", "Neon");
+        TileNames(cut).Should().Equal("Forest", "Desert", "Neon");
+        SortMenu(cut).Should().Be(nameof(LoraSort.RecentlyAdded));
         _settings.SavedBaseModels.Should().ContainSingle();
         _settings.SavedSorts.Should().BeEmpty();
         _settings.Settings.LoraViewerSort.Should().Be(LoraSort.RecentlyAdded);

@@ -199,7 +199,7 @@
                 <BaseModelFilter Options="_view.BaseModels" Selected="_baseModels" OnToggle="ToggleBaseModel" OnClear="ClearBaseModels"
                                  IsSaved="IsFilterSaved" SaveFailed="_saveFailed" OnSave="SaveFilterAsync" />
             }
-            <select class="lv-sort" aria-label="Sort" @bind="_sort" @bind:after="SaveSortAsync">
+            <select class="lv-sort" aria-label="Sort" @bind="_sort" @bind:after="SaveSort">
                 <option value="@LoraSort.NameAsc">Name A–Z</option>
                 <option value="@LoraSort.RecentlyAdded">Recently added</option>
                 <option value="@LoraSort.RecentlyPublished">Recently published</option>
@@ -552,8 +552,12 @@
         _savedRead = true;
     }
 
+    // After a change of the sort menu. Not awaited: the event would render the page, and its grid, again when the write
+    // ends, with nothing new to show. SaveSortAsync takes the order at once and never throws.
+    private void SaveSort() => _ = SaveSortAsync();
+
     /// <summary>
-    /// After a change of the sort menu. Without the page's token: an order picked just before leaving the page is saved
+    /// Saves the order as it is now. Without the page's token: an order picked just before leaving the page is saved
     /// all the same. A failed save is ignored, as the sidebar's is: the order holds for this visit.
     /// </summary>
     private async Task SaveSortAsync()

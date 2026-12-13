@@ -848,6 +848,24 @@ public class JsonStudioSettingsStoreTests : IDisposable
         JsonNode.Parse(File.ReadAllText(SettingsPath))!["loraViewerSort"]!.GetValue<string>().Should().Be(sort.ToString());
     }
 
+    // Review round 1: the page does not wait for one save before the next; the last order picked is the one kept.
+    [Fact]
+    public async Task SaveLoraViewerSort_several_at_once_keep_the_last_one()
+    {
+        var store = Store();
+
+        for (var round = 0; round < 20; round++)
+        {
+            await Task.WhenAll(
+                store.SaveLoraViewerSortAsync(LoraSort.RecentlyAdded),
+                store.SaveLoraViewerSortAsync(LoraSort.NameAsc),
+                store.SaveLoraViewerSortAsync(LoraSort.RecentlyAdded),
+                store.SaveLoraViewerSortAsync(LoraSort.RecentlyPublished));
+
+            (await store.LoadAsync()).Settings.LoraViewerSort.Should().Be(LoraSort.RecentlyPublished);
+        }
+    }
+
     [Fact]
     public async Task LoraViewerSort_missing_loads_name_order()
     {
