@@ -30,7 +30,7 @@
     current link does not move, and any branch is fine, also with uncommitted changes. The build is
     stamped <next release>-oneoff.g<commit> so it cannot be mistaken for a stable one. Must be outside
     the repo and the stable root, and must be empty or a folder this script made a one-off build in
-    before: that one is replaced.
+    before: that build is replaced. If anything else lies beside it, the script stops.
 
 .PARAMETER SkipTests
     Skip the test run. For when you have just run the suite.
@@ -63,6 +63,8 @@ $InstallRoot = Resolve-FullPath $DefaultInstallRoot
 $stable = -not $PSBoundParameters.ContainsKey('InstallDir')
 if (-not $stable -and -not $InstallDir.Trim()) { Fail "-InstallDir is empty." @("Give it a folder, or leave it out for the next stable version.") }
 if (-not $stable) { $InstallDir = Resolve-FullPath $InstallDir }
+$drive = [System.IO.Path]::GetPathRoot($(if ($stable) { $InstallRoot } else { $InstallDir }))
+if (-not (Test-Path -LiteralPath $drive)) { Fail "There is no $drive on this PC right now, so nothing can be installed there." }
 
 Write-Host ""
 Write-Host "  DiffusionNexus Studio - Release build" -ForegroundColor White
@@ -91,13 +93,9 @@ if ($stable) {
     Assert-ReleaseReady
     $version    = "$(Get-NextReleaseVersion).$(Get-CommitCount)"
     $InstallDir = Get-VersionedInstallDir -InstallRoot $InstallRoot -Version $version
-    # All that can be missing from a finished build: its Start Menu entry, after a failed write or a
-    # -NoShortcut. CodeSwitchX starts the app through it, so it must not have to wait for a new commit.
-    if (-not $NoShortcut -and (Test-InstallComplete $InstallDir) -and (Test-InstallCurrent $InstallDir) -and
-        -not (Test-Path -LiteralPath (Get-ShortcutPath))) {
-        Write-Ok "$version is already installed; only its Start Menu entry is missing"
-        Set-StartMenuShortcut (Get-CurrentLinkPath $InstallRoot)
-        exit $(if (Test-Path -LiteralPath (Get-ShortcutPath)) { 0 } else { 1 })
+    if ((Test-StableInstalled $InstallDir) -and (Repair-StableInstall $InstallRoot $InstallDir -NoShortcut:$NoShortcut)) {
+        Write-Ok "$version was already installed, so nothing was built"
+        exit $(if ($NoShortcut -or (Test-Path -LiteralPath (Get-ShortcutPath))) { 0 } else { 1 })
     }
     Assert-StableTargetFree -InstallDir $InstallDir -Version $version
 }
@@ -127,8 +125,15 @@ if ((Test-DirectoryHasContent $InstallDir) -and -not (Test-OurInstall $InstallDi
     )
 }
 
-$drive = [System.IO.Path]::GetPathRoot($InstallDir)
-if (-not (Test-Path -LiteralPath $drive)) { Fail "There is no $drive on this PC right now, so nothing can be installed into $InstallDir." }
+function Assert-NothingForeign {
+    $foreign = @(Get-ForeignItem $InstallDir)
+    if ($foreign.Count -eq 0) { return }
+    Fail "$InstallDir holds more than the build that is in it: $(($foreign | Select-Object -First 5) -join ', ')." @(
+        "A new build replaces that folder, so these would be deleted. Nothing in it was touched.",
+        "Move them out of the folder, or give the build a folder of its own."
+    )
+}
+Assert-NothingForeign
 
 # A one-off build replaces its folder, and the packaging empties the publish folder. A running Studio
 # holds its files. It is not closed for you.
@@ -189,6 +194,7 @@ if (Test-DirectoryHasContent $InstallDir) {
     if (-not (Test-OurInstall $InstallDir -OneOff:(-not $stable))) {
         Fail "Refusing to clean $InstallDir - it carries no Studio install marker." @("Only a folder this script made is ever deleted.")
     }
+    Assert-NothingForeign
     try { Clear-InstallFolder $InstallDir }
     catch { Fail "Could not clean $InstallDir - $($_.Exception.Message)" @("Something is probably still holding a file there. Close it and try again.") }
     Write-Ok "the earlier build there is removed"
@@ -197,16 +203,24 @@ if (Test-DirectoryHasContent $InstallDir) {
 # Claimed before the first file goes in: a copy interrupted part-way would otherwise leave a folder full
 # of files and no marker, which every later run refuses to clean. "complete" is false until a one-off is
 # copied or a stable build is current; a complete stable folder is never cleaned again.
+$contents = @(Get-ChildItem -LiteralPath $packaged -Force | ForEach-Object { $_.Name })
+$current  = "The current version is unchanged."
+if ($stable -and (Test-InstallCurrent $InstallDir)) {
+    # The current version was deleted by hand and is rebuilt here. Its link leads nowhere, and left alone it
+    # would make a copy that stops half-way look like the installed version.
+    Remove-DirectoryLink (Get-CurrentLinkPath $InstallRoot)
+    $current = "The current version had been deleted before, so the Start Menu entry opens nothing until a build succeeds."
+}
 try {
-    Write-InstallMarker -InstallDir $InstallDir -Version $version -Commit $commit
+    Write-InstallMarker -InstallDir $InstallDir -Version $version -Commit $commit -Contents $contents
     Get-ChildItem -LiteralPath $packaged -Force | Copy-Item -Destination $InstallDir -Recurse -Force
 }
 catch {
-    $hints = if ($stable) { @("The current version is unchanged.", "$InstallDir may hold a part of this build. The next run of this commit cleans it; after a new commit, delete it by hand.") }
+    $hints = if ($stable) { @($current, "$InstallDir may hold a part of this build. The next run of this commit cleans it; after a new commit, delete it by hand.") }
              else         { @("$InstallDir may hold a part of this build; the next run into it cleans it.") }
     Fail "Could not copy the app into $InstallDir - $($_.Exception.Message)" $hints
 }
-if (-not $stable) { Write-InstallMarker -InstallDir $InstallDir -Version $version -Commit $commit -Complete }
+if (-not $stable) { Write-InstallMarker -InstallDir $InstallDir -Version $version -Commit $commit -Contents $contents -Complete }
 $size = (Get-ChildItem -LiteralPath $InstallDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Ok ("{0:N0} MB" -f $size)
 
@@ -223,7 +237,7 @@ if ($stable) {
     }
     # Only now. Marked before the link moved, a build whose link failed would be finished on paper, never
     # used, and refused by every later run.
-    Write-InstallMarker -InstallDir $InstallDir -Version $version -Commit $commit -Complete
+    Write-InstallMarker -InstallDir $InstallDir -Version $version -Commit $commit -Contents $contents -Complete
 
     if ($NoShortcut) { Write-Ok "Start Menu entry left as it is, as asked" }
     else             { Set-StartMenuShortcut $startDir }

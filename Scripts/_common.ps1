@@ -410,8 +410,9 @@ function Read-InstallMarker {
     return $marker
 }
 
+# $Contents: the names the build puts directly into the folder. Get-ForeignItem tells the rest by them.
 function Write-InstallMarker {
-    param([string]$InstallDir, [string]$Version, [string]$Commit, [switch]$Complete)
+    param([string]$InstallDir, [string]$Version, [string]$Commit, [string[]]$Contents, [switch]$Complete)
     [void][IO.Directory]::CreateDirectory($InstallDir)
     [ordered]@{
         app         = $AppName
@@ -419,6 +420,7 @@ function Write-InstallMarker {
         complete    = [bool]$Complete
         installedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
         commit      = $Commit
+        contents    = @($Contents)
         note        = 'Written by Scripts/build.ps1. Without this file the script refuses to clean this folder.'
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $InstallDir $InstallMarkerName) -Encoding utf8
 }
@@ -440,23 +442,56 @@ function Test-InstallComplete {
     return ($null -ne $marker) -and ($marker.complete -is [bool]) -and $marker.complete
 }
 
-# True when the current link beside this folder points at it - the folder the Start Menu opens. A folder
-# the user deleted is not installed, although the link still names it: the next run has to rebuild it.
+# What lies directly in an install folder that no build put there, by the marker's own list. Cleaning takes
+# the whole folder, so a clone or notes somebody keeps beside a one-off build must stop it.
+function Get-ForeignItem {
+    param([string]$InstallDir)
+    $ours = @((Read-InstallMarker $InstallDir).contents) + $InstallMarkerName
+    return @(Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $ours } | ForEach-Object { $_.Name })
+}
+
+# True when the current link beside this folder names it, also when the folder is gone.
 function Test-InstallCurrent {
     param([string]$InstallDir)
-    if (-not (Test-Path -LiteralPath $InstallDir)) { return $false }
     $target = Get-DirectoryLinkTarget (Get-CurrentLinkPath (Split-Path -Parent $InstallDir))
     return [bool]$target -and (Test-SamePath $target $InstallDir)
 }
 
-# A stable build never republishes over a version folder that was made current. Both signs are asked, the
-# marker and the link itself, so a run that died between moving the link and marking the folder is still
-# caught. A folder that never became current - an interrupted copy, a link that could not be made - is
-# neither, so build.ps1 cleans that one; unless somebody started Studio from it by hand, in which case
-# the clean would stop at the locked exe with half the folder gone.
+# True for a version that was made current and is still there. Both signs are asked, the marker and the link,
+# so a run that died between moving the link and marking the folder is still caught. A version the user
+# deleted, or half deleted, is not installed, although the link may still name it.
+function Test-StableInstalled {
+    param([string]$InstallDir)
+    return (Test-OurInstall $InstallDir) -and (Test-Path -LiteralPath (Join-Path $InstallDir $AppExeName)) -and
+        ((Test-InstallComplete $InstallDir) -or (Test-InstallCurrent $InstallDir))
+}
+
+# Puts back what can be missing from an installed version: the current link, and the Start Menu entry after
+# a failed write or a -NoShortcut. CodeSwitchX starts the app through them, so they must not have to wait
+# for a new commit. A link that leads to another version stays: somebody went back to that one. Returns
+# $true when something was missing.
+function Repair-StableInstall {
+    param([string]$InstallRoot, [string]$InstallDir, [switch]$NoShortcut)
+    $linkPath = Get-CurrentLinkPath $InstallRoot
+    $repaired = $false
+    if (-not (Test-Path -LiteralPath $linkPath)) {
+        [void](Set-CurrentLink -InstallRoot $InstallRoot -Target $InstallDir)
+        Write-Ok "$linkPath was missing and leads to $InstallDir again"
+        $repaired = $true
+    }
+    if (-not $NoShortcut -and -not (Test-Path -LiteralPath (Get-ShortcutPath))) {
+        Set-StartMenuShortcut $(if (Get-DirectoryLinkTarget $linkPath) { $linkPath } else { $InstallDir })
+        $repaired = $true
+    }
+    return $repaired
+}
+
+# A stable build never republishes over an installed version. A folder that never became current - an
+# interrupted copy, a link that could not be made - is cleaned by build.ps1; unless somebody started Studio
+# from it by hand, in which case the clean would stop at the locked exe with half the folder gone.
 function Assert-StableTargetFree {
     param([string]$InstallDir, [string]$Version)
-    if ((Test-InstallComplete $InstallDir) -or (Test-InstallCurrent $InstallDir)) {
+    if (Test-StableInstalled $InstallDir) {
         Fail "$Version is already installed in $InstallDir." @(
             "A finished stable folder is never published over - it may be the version the Start Menu opens right now.",
             "The number comes from the last release and the commits on $ReleaseBranch, and neither has moved since that build.",
@@ -545,7 +580,7 @@ function Set-StartMenuShortcut {
     try { Write-ShortcutFile $InstallDir }
     catch {
         Write-Warn "the Start Menu entry could not be written - $($_.Exception.Message)"
-        Write-Warn "the build itself is installed; run this script again to write only the entry"
+        Write-Warn "the build itself is installed; if there is no entry at all, run this script again to write only that"
         return
     }
     Write-Ok "Start Menu entry at $(Get-ShortcutPath)"

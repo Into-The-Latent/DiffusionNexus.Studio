@@ -28,8 +28,9 @@ Older versions stay beside the new one. Delete them by hand when you like.
 It is the patch after the highest release tag, as the release button counts it, plus the number of commits
 on `main`: `0.1.4.170`. It is stamped for this build only. Nothing is committed, tagged or pushed, so the
 repository still holds no version and the tags stay the only record. A version that is already installed is
-refused: the number only moves with a new commit or a new release. If just its Start Menu entry is missing,
-the script writes that and stops.
+refused: the number only moves with a new commit or a new release. If just its Start Menu entry or the
+current link is missing, the script puts that back and stops. If you deleted the version's folder, it is
+built again.
 
 ### What it refuses
 
@@ -37,7 +38,8 @@ the script writes that and stops.
   origin**. The stable folder only ever holds merged code. To try a branch, use `-InstallDir` (below).
 - **A shallow clone.** Its commit count is not the real one: `git fetch --unshallow`.
 - **A folder that is not ours.** Every folder the script fills gets a `diffusionnexusstudio-install.json`
-  marker, and nothing is ever deleted from a folder without one.
+  marker, and nothing is ever deleted from a folder without one. The marker lists what the build put there:
+  if anything else lies beside it, the script stops.
 
 If a build fails before the copy, `E:\StableVersion` is as it was. If the copy or the link fails, the
 current version still opens. The next run of the same commit cleans up the half-made folder; once `main` has
@@ -56,7 +58,7 @@ moved on, delete that folder by hand.
 
 | Parameter | What it does |
 |---|---|
-| `-InstallDir <path>` | A one-off build into a folder of your own, from any branch, also with uncommitted changes. The version is `<next release>-oneoff.g<commit>`. It must be outside the repo and the stable root. No Start Menu entry, and the current link does not move. An earlier one-off build in that folder is replaced. |
+| `-InstallDir <path>` | A one-off build into a folder of your own, from any branch, also with uncommitted changes. The version is `<next release>-oneoff.g<commit>`. It must be outside the repo and the stable root. No Start Menu entry, and the current link does not move. An earlier one-off build in that folder is replaced, unless something else lies beside it. |
 | `-SkipTests` | Skip the tests, for when you just ran them. |
 | `-NoShortcut` | Leave the Start Menu entry as it is. |
 

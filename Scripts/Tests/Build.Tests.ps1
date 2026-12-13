@@ -40,6 +40,12 @@ function dotnet {
     }
 }
 function npm { }
+if ($env:FAKE_COPY_FAILS) {
+    function Copy-Item { [CmdletBinding()] param([Parameter(ValueFromPipeline)]$Item, [string]$Destination, [switch]$Recurse, [switch]$Force)
+        process { if ($Item.Name -ne 'resources') { Microsoft.PowerShell.Management\Copy-Item -LiteralPath $Item.FullName -Destination $Destination -Recurse } }
+        end { throw 'the disk is full' }
+    }
+}
 if ($env:FAKE_JUNCTION_FAILS) {
     function New-Junction { param([string]$Path, [string]$Target)
         if ($Target -like $env:FAKE_JUNCTION_FAILS) { throw 'the scanner holds it' }
@@ -163,10 +169,24 @@ try {
     Assert-True ($r.ExitCode -eq 0 -and (Get-Log $f).Contains("shortcut $($f.Link)")) 'the next run writes it' $r.Output
     Assert-True ((Get-Log $f) -notmatch 'dotnet (build|publish)') 'and builds nothing' (Get-Log $f)
 
-    Write-Host 'The current version was deleted by hand'
-    Remove-Item -LiteralPath $first -Recurse -Force
+    Write-Host 'Only the current link is missing'
+    [IO.Directory]::Delete($f.Link, $false)
+    [IO.File]::WriteAllText($f.Log, '')
     $r = Invoke-Build $f
-    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$($f.Link)\$studio")) 'the next run rebuilds it' $r.Output
+    Assert-True ($r.ExitCode -eq 0 -and (Get-LinkTarget $f.Link) -eq $first) 'the next run puts it back' $r.Output
+    Assert-True ((Get-Log $f) -notmatch 'dotnet (build|publish)') 'and builds nothing' (Get-Log $f)
+
+    Write-Host 'The current version was deleted by hand'
+    Get-ChildItem -LiteralPath $first -Force | Remove-Item -Recurse -Force
+    $r = Invoke-Build $f @() @{ FAKE_COPY_FAILS = '1' }
+    Assert-True ($r.ExitCode -eq 1 -and $r.Output -match 'the disk is full') 'a rebuild that stops half-way (exit 1)' $r.Output
+    Assert-True ($r.Output -notmatch 'current version is unchanged') 'does not claim the current version still opens' $r.Output
+    Assert-True (Test-Path -LiteralPath "$first\$studio") 'the exe is already in the half copy'
+    $r = Invoke-Build $f
+    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$($f.Link)\resources\app.asar")) 'the next run rebuilds it' $r.Output
+    Remove-Item -LiteralPath "$first\$studio"
+    $r = Invoke-Build $f
+    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$($f.Link)\$studio")) 'also when only the exe is gone and the marker still says complete' $r.Output
     [IO.File]::WriteAllText($f.Log, '')
 
     Write-Host 'The next commit'
@@ -259,10 +279,10 @@ try {
     Assert-Match $r.Output 'There was no current link before' 'the first build (does not claim one was lost)'
     $first = "$($f.Root)\DiffusionNexusStudio-0.2.1.2"
     Assert-True ((Read-Marker $first).complete -eq $false) 'the folder is not marked complete'
-    [IO.File]::WriteAllText("$first\leftover.dll", 'old')
+    [IO.File]::WriteAllText("$first\resources\leftover.dll", 'old')
     $r = Invoke-Build $f
     Assert-True ($r.ExitCode -eq 0) 'the next run rebuilds it' $r.Output
-    Assert-True (-not (Test-Path -LiteralPath "$first\leftover.dll")) 'from an empty folder'
+    Assert-True (-not (Test-Path -LiteralPath "$first\resources\leftover.dll")) 'from an empty folder'
     Push-Commit $f 'three'
     $r = Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*.3' }
     Assert-True ($r.ExitCode -eq 1) 'a later build (exit 1)' $r.Output
@@ -291,10 +311,16 @@ try {
     Assert-Equal @(Get-ChildItem -LiteralPath $f.Root).Count 0 'leaves the stable root alone'
     Assert-True ((Get-Log $f) -notmatch 'shortcut') 'writes no Start Menu entry'
     [IO.File]::WriteAllText("$($f.Repo)\new.cs", '')
-    [IO.File]::WriteAllText("$oneOff\leftover.dll", 'old')
+    [IO.File]::WriteAllText("$oneOff\resources\leftover.dll", 'old')
     $r = Invoke-Build $f @('-InstallDir', $oneOff)
     Assert-Equal (Read-Marker $oneOff).version "0.2.1-oneoff.g$sha.dirty" 'says when it holds uncommitted changes'
-    Assert-True (-not (Test-Path -LiteralPath "$oneOff\leftover.dll")) 'replaces an earlier one-off'
+    Assert-True (-not (Test-Path -LiteralPath "$oneOff\resources\leftover.dll")) 'replaces an earlier one-off'
+    [void][IO.Directory]::CreateDirectory("$oneOff\my clone")
+    [IO.File]::WriteAllText("$oneOff\my clone\work.txt", 'keep')
+    [IO.File]::WriteAllText($f.Log, '')
+    Assert-BuildRefused (Invoke-Build $f @('-InstallDir', $oneOff)) $f 'holds more than the build that is in it: my clone' 'with something else beside it'
+    Assert-True ((Test-Path -LiteralPath "$oneOff\my clone\work.txt") -and (Test-Path -LiteralPath "$oneOff\$studio")) 'and nothing in it is touched'
+    Remove-Item -LiteralPath "$oneOff\my clone" -Recurse
 
     Write-Host 'A one-off build through a junction'
     $far = "$($f.Base)\far"
