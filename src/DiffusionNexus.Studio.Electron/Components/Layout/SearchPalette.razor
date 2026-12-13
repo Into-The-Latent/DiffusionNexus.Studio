@@ -23,7 +23,7 @@
                     var entry = _results[i];
                     <li class="result @(i == _selected ? "sel" : null)" @onclick="() => OpenAsync(entry)">
                         <span class="title">@entry.Title</span>
-                        <span class="kind">@entry.Kind</span>
+                        <span class="kind">@_kinds[i]</span>
                     </li>
                 }
             }
@@ -45,6 +45,7 @@
     private ElementReference _input;
     private string _query = "";
     private IReadOnlyList<SearchEntry> _results = [];
+    private IReadOnlyList<string> _kinds = [];
     private int _hidden;
     private int _selected;
     private bool _wasOpen;
@@ -122,7 +123,8 @@
     private void Search()
     {
         var found = Index.Find(_query, ContentModes.Mode);
-        _results = found.Entries;
+        _results = [.. found.Groups.SelectMany(g => g.Shown)];
+        _kinds = [.. found.Groups.SelectMany(g => g.Shown.Select(_ => SearchKinds.Heading(g.Kind)))];
         _hidden = found.HiddenCount;
     }
 }

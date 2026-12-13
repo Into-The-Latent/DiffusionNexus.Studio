@@ -2,6 +2,7 @@ using Bunit;
 using DiffusionNexus.Studio.Electron.Components.Mockups;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
@@ -151,13 +152,20 @@ public class MockPagesTests : BunitContext
     {
         var index = new SearchIndex([new PageSearchSource(), new MockDatasetSearchSource(new MockDatasetStore())]);
 
-        index.Find("anime", ContentMode.Nsfw).Entries.Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
-        index.Find("anime", ContentMode.Sfw).Entries.Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset"));
+        // With the cover the Datasets page shows: the first image of the newest version the mode shows.
+        var store = new MockDatasetStore();
+        var cover = new ViewerPicture(null, store.Find("anime-girl")!.Versions.Single(v => v.Number == 3).Images[0].Hue);
+        foreach (var mode in new[] { ContentMode.Sfw, ContentMode.Nsfw })
+        {
+            var anime = index.Find("anime", mode).Groups.Should().ContainSingle().Subject;
+            (anime.Kind, anime.HomeHref, anime.HasPictures, anime.Count).Should().Be((SearchKind.Datasets, "datasets", true, 1));
+            anime.Shown.Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", Picture: cover));
+        }
 
         var portraits = index.Find("portraits", ContentMode.Sfw);
-        portraits.Entries.Should().BeEmpty();
+        portraits.Groups.Should().BeEmpty();
         portraits.HiddenCount.Should().Be(1);
-        index.Find("portraits", ContentMode.Nsfw).Entries.Should().ContainSingle(e => e.Title == "Studio Portraits");
+        index.Find("portraits", ContentMode.Nsfw).Groups.Single().Shown.Should().ContainSingle(e => e.Title == "Studio Portraits");
     }
 
     [Fact]

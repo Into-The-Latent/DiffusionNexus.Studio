@@ -1,112 +1,174 @@
-using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Electron.Services;
 using FluentAssertions;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Services;
 
-/// <summary>What the Ctrl K palette finds: pages first, then datasets, case-insensitive "contains".</summary>
+/// <summary>What the search box finds (#29): one group per kind, in a fixed order, with the number of all its matches.</summary>
 public class SearchIndexTests
 {
-    private sealed class FakeSource(params SearchEntry[] entries) : ISearchSource
+    private sealed class FakeSource(SearchKind kind, params SearchEntry[] entries) : ISearchSource
     {
-        public IEnumerable<SearchEntry> Entries => entries;
+        public SearchKind Kind => kind;
+
+        public string? HomeHref => kind == SearchKind.Pages ? null : "home";
+
+        public bool HasPictures => true;
+
+        public string? Message { get; init; }
+
+        public int Prepared { get; private set; }
+
+        public event Action? Changed;
+
+        public SearchAnswer Find(string text, ContentMode mode) => Message is not null
+            ? new SearchAnswer([], Message)
+            : new SearchAnswer([.. entries.Where(e => e.Title.Contains(text, StringComparison.OrdinalIgnoreCase))]);
+
+        public void Prepare() => Prepared++;
+
+        public void RaiseChanged() => Changed?.Invoke();
     }
 
+    private static SearchEntry Dataset(string name, bool nsfw = false) => new(name, $"datasets/{name}", nsfw);
+
+    private static SearchEntry[] Sets(int count, string name = "Set", bool nsfw = false) =>
+        [.. Enumerable.Range(1, count).Select(i => Dataset($"{name} {i}", nsfw))];
+
     private static SearchIndex Index(params SearchEntry[] datasets) =>
-        new([new PageSearchSource(), new FakeSource(datasets)]);
+        new([new PageSearchSource(), new FakeSource(SearchKind.Datasets, datasets)]);
+
+    private static IReadOnlyList<string> Titles(SearchResults results) => [.. results.Groups.SelectMany(g => g.Shown).Select(e => e.Title)];
 
     [Fact]
     public void Search_is_case_insensitive_contains()
     {
-        Index().Find("lora", ContentMode.Nsfw).Entries.Select(e => e.Title).Should().Equal("LoRA Viewer");
-        Index().Find("IMAGE", ContentMode.Nsfw).Entries.Select(e => e.Title).Should().Equal("Image Comparer", "Image Editor");
+        Titles(Index().Find("lora", ContentMode.Nsfw)).Should().Equal("LoRA Viewer");
+        Titles(Index().Find("IMAGE", ContentMode.Nsfw)).Should().Equal("Image Comparer", "Image Editor");
     }
 
     [Fact]
-    public void Search_never_lists_Training()
-    {
-        Index().Find("train", ContentMode.Nsfw).Entries.Should().BeEmpty();
-    }
+    public void Surrounding_spaces_are_ignored() =>
+        Titles(Index().Find("  gallery ", ContentMode.Nsfw)).Should().Equal("Gallery");
 
     [Fact]
-    public void Search_finds_the_licences_page()
-    {
-        Index().Find("licen", ContentMode.Nsfw).Entries.Should().Equal(new SearchEntry("Third-party licences", "licenses", "Page"));
-    }
+    public void Search_never_lists_Training() =>
+        Index().Find("train", ContentMode.Nsfw).Groups.Should().BeEmpty();
+
+    [Fact]
+    public void Search_finds_the_licences_page() =>
+        Index().Find("licen", ContentMode.Nsfw).Groups.Single().Shown.Should().Equal(new SearchEntry("Third-party licences", "licenses"));
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("  ")]
-    public void Blank_query_lists_pages_only(string? query)
+    public void Blank_query_finds_nothing_and_hides_nothing(string? query)
     {
-        var results = Index(new SearchEntry("Anime Girl", "datasets/anime-girl", "Dataset")).Find(query, ContentMode.Nsfw).Entries;
+        var results = Index(Dataset("Night Set", nsfw: true)).Find(query, ContentMode.Sfw);
 
-        results.Should().OnlyContain(e => e.Kind == "Page");
-        results[0].Title.Should().Be("Datasets");
-
-        // Review round 2 of PR #9: every page, not the first eight (Settings and Licences were cut).
-        results.Should().HaveCount(10);
-        results.Select(e => e.Title).Should().Contain(["Settings", "Third-party licences"]);
+        results.Groups.Should().BeEmpty();
+        results.HiddenCount.Should().Be(0);
     }
 
     [Fact]
-    public void Pages_come_before_datasets()
+    public void Groups_come_in_one_order_whatever_the_sources_order()
     {
-        // The dataset source is listed first on purpose: the order is by kind, not by source.
-        var index = new SearchIndex([new FakeSource(new SearchEntry("Gallery Set", "datasets/x", "Dataset")), new PageSearchSource()]);
+        var index = new SearchIndex(
+        [
+            new FakeSource(SearchKind.Loras, new SearchEntry("Gallery Style", "lora-viewer")),
+            new FakeSource(SearchKind.Datasets, Dataset("Gallery Set")),
+            new PageSearchSource(),
+        ]);
 
-        index.Find("gallery", ContentMode.Nsfw).Entries.Select(e => e.Title).Should().Equal("Gallery", "Gallery Set");
+        var groups = index.Find("gallery", ContentMode.Nsfw).Groups;
+
+        groups.Select(g => g.Kind).Should().Equal(SearchKind.Pages, SearchKind.Datasets, SearchKind.Loras);
+        groups.Select(g => g.HomeHref).Should().Equal(null, "home", "home");
     }
 
     [Fact]
-    public void Results_are_capped_at_8()
-    {
-        var many = Enumerable.Range(1, 20).Select(i => new SearchEntry($"Set {i}", $"datasets/s{i}", "Dataset")).ToArray();
+    public void A_group_without_matches_is_left_out() =>
+        Index(Dataset("Gallery Set")).Find("settings", ContentMode.Nsfw).Groups.Select(g => g.Kind).Should().Equal(SearchKind.Pages);
 
-        Index(many).Find("set", ContentMode.Nsfw).Entries.Should().HaveCount(SearchIndex.MaxResults);
-        SearchIndex.MaxResults.Should().Be(8);
+    [Theory]
+    [InlineData(3, 3, false)]
+    [InlineData(4, 3, true)]
+    [InlineData(20, 3, true)]
+    public void A_group_shows_three_and_counts_all(int matches, int shown, bool more)
+    {
+        var group = Index(Sets(matches)).Find("set ", ContentMode.Nsfw).Groups.Single(g => g.Kind == SearchKind.Datasets);
+
+        group.Shown.Should().HaveCount(shown);
+        group.Count.Should().Be(matches);
+        group.HasMore.Should().Be(more);
     }
 
+    // There is no page that could show "all pages", so nothing is held back.
     [Fact]
-    public void Surrounding_spaces_are_ignored()
+    public void Pages_are_all_listed()
     {
-        Index().Find("  gallery ", ContentMode.Nsfw).Entries.Select(e => e.Title).Should().Equal("Gallery");
+        var group = Index().Find("e", ContentMode.Nsfw).Groups.Single();
+
+        group.Count.Should().BeGreaterThan(SearchIndex.PerGroup);
+        group.Shown.Should().HaveCount(group.Count);
+        group.HasMore.Should().BeFalse();
     }
 
-    // Slice 3: the search follows the content mode and counts what it hid.
+    // Slice 3: the search follows the content mode and counts what it hid, before the count and the cap.
     [Fact]
-    public void Sfw_hides_nsfw_matches_and_counts_them()
+    public void Sfw_hides_nsfw_matches_before_the_count_and_the_cap()
     {
-        var index = Index(new SearchEntry("Night Set", "datasets/n", "Dataset", IsNsfw: true), new SearchEntry("Night Walk", "datasets/w", "Dataset"));
+        var index = new SearchIndex(
+        [
+            new FakeSource(SearchKind.Datasets, [.. Sets(8, "Shoot", nsfw: true), Dataset("Shoot A"), Dataset("Shoot B")]),
+            new FakeSource(SearchKind.Loras, new SearchEntry("Shoot Style", "lora-viewer", IsNsfw: true)),
+        ]);
 
-        var sfw = index.Find("night", ContentMode.Sfw);
-        sfw.Entries.Select(e => e.Title).Should().Equal("Night Walk");
-        sfw.HiddenCount.Should().Be(1);
+        var sfw = index.Find("shoot", ContentMode.Sfw);
+        var group = sfw.Groups.Single();
+        group.Shown.Select(e => e.Title).Should().Equal("Shoot A", "Shoot B");
+        group.Count.Should().Be(2);
+        sfw.HiddenCount.Should().Be(9);
 
-        var nsfw = index.Find("night", ContentMode.Nsfw);
-        nsfw.Entries.Select(e => e.Title).Should().Equal("Night Set", "Night Walk");
+        var nsfw = index.Find("shoot", ContentMode.Nsfw);
+        nsfw.Groups.Select(g => g.Count).Should().Equal(10, 1);
         nsfw.HiddenCount.Should().Be(0);
     }
 
     [Fact]
-    public void Hidden_matches_do_not_take_a_result_slot()
+    public void A_source_that_cannot_answer_keeps_its_group_with_the_reason()
     {
-        var entries = Enumerable.Range(1, 8).Select(i => new SearchEntry($"Shoot {i}", $"datasets/n{i}", "Dataset", IsNsfw: true))
-            .Append(new SearchEntry("Shoot A", "datasets/a", "Dataset"))
-            .Append(new SearchEntry("Shoot B", "datasets/b", "Dataset"))
-            .ToArray();
+        var index = new SearchIndex([new PageSearchSource(), new FakeSource(SearchKind.Loras) { Message = "Loading LoRAs…" }]);
 
-        var result = Index(entries).Find("shoot", ContentMode.Sfw);
+        var group = index.Find("zzz", ContentMode.Nsfw).Groups.Single();
 
-        result.Entries.Select(e => e.Title).Should().Equal("Shoot A", "Shoot B");
-        result.HiddenCount.Should().Be(8);
+        group.Should().BeEquivalentTo(new SearchGroup(SearchKind.Loras, "home", true, 0, [], "Loading LoRAs…"));
     }
 
     [Fact]
-    public void Blank_query_hides_nothing()
+    public void Prepare_and_Changed_pass_between_the_box_and_the_sources()
     {
-        Index(new SearchEntry("Night Set", "datasets/n", "Dataset", IsNsfw: true)).Find("", ContentMode.Sfw).HiddenCount.Should().Be(0);
+        var source = new FakeSource(SearchKind.Loras);
+        var index = new SearchIndex([new PageSearchSource(), source]);
+        var changes = 0;
+        index.Changed += () => changes++;
+
+        index.Prepare();
+        source.RaiseChanged();
+
+        source.Prepared.Should().Be(1);
+        changes.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(SearchKind.Pages, "Pages", "pages")]
+    [InlineData(SearchKind.Datasets, "Datasets", "datasets")]
+    [InlineData(SearchKind.Loras, "LoRAs", "LoRAs")]
+    public void Every_kind_has_its_words(SearchKind kind, string heading, string noun)
+    {
+        SearchKinds.Heading(kind).Should().Be(heading);
+        SearchKinds.Noun(kind).Should().Be(noun);
     }
 }

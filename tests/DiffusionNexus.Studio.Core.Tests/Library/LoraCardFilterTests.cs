@@ -33,6 +33,25 @@ public class LoraCardFilterTests
 
     private static IReadOnlyList<string> Names(IReadOnlyList<LoraCard> cards) => [.. cards.Select(c => c.Name)];
 
+    // #29: the search box's list counts with the same rule the page filters by.
+    [Theory]
+    [InlineData("neon", true, true)]
+    [InlineData("  NEON ", true, true)]
+    [InlineData("glow", true, false)]
+    [InlineData("styleone", true, false)]
+    [InlineData("desert", false, false)]
+    [InlineData("", true, true)]
+    [InlineData("  ", true, true)]
+    [InlineData(null, true, true)]
+    public void Matches_IsTheRuleApplyFiltersBy(string? text, bool matches, bool byName)
+    {
+        var card = Card("Neon Alley", triggerWords: ["glowing eyes"], fileName: "styleOne_v2");
+
+        LoraCardFilter.Matches(card, text).Should().Be(matches);
+        LoraCardFilter.MatchesName(card, text).Should().Be(byName);
+        LoraCardFilter.Apply([card], text, AllBaseModels, LoraSort.NameAsc).Should().HaveCount(matches ? 1 : 0);
+    }
+
     [Fact]
     public void Search_MatchesTheName_IgnoringCase()
     {

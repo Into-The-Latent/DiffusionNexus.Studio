@@ -32,9 +32,10 @@ public static class HostServiceCollectionExtensions
         // The one list of LoRA cards: the LoRA Viewer and the search read it.
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
-        // The Ctrl K search. Every ISearchSource registered anywhere feeds it; the pages' source is
-        // here, the datasets' comes with whatever provides datasets.
+        // The search. Every ISearchSource registered anywhere feeds it; the pages' and the LoRAs' sources
+        // are here, the datasets' comes with whatever provides datasets.
         services.AddSingleton<ISearchSource, PageSearchSource>();
+        services.AddSingleton<ISearchSource, LoraSearchSource>();
         services.AddSingleton<SearchIndex>();
 
         // Open image viewers, found by id from an undocked viewer window.

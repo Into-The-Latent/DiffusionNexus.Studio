@@ -68,7 +68,17 @@ public class DependencyInjectionTests
     {
         using var provider = BuildAppContainer();
 
-        provider.GetRequiredService<SearchIndex>().Find("anime", ContentMode.Nsfw).Entries.Should().ContainSingle(e => e.Kind == "Dataset");
+        provider.GetRequiredService<SearchIndex>().Find("anime", ContentMode.Nsfw).Groups.Should().Contain(g => g.Kind == SearchKind.Datasets);
+    }
+
+    [Fact]
+    public void The_loras_feed_the_search()
+    {
+        using var provider = BuildAppContainer();
+
+        // Nothing opens the library here, and the group says so.
+        provider.GetRequiredService<SearchIndex>().Find("zzz", ContentMode.Nsfw).Groups.Should().ContainSingle()
+            .Which.Should().Match<SearchGroup>(g => g.Kind == SearchKind.Loras && g.Message == "Opening your library…");
     }
 
     [Fact]
