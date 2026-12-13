@@ -59,7 +59,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     `LoraViewerPage` does). The section outlet keys its content by the fragment instance, and inline
     markup makes a new one on every render, which rebuilds the whole header: the open panel goes, and its
     input loses its focus and text.
-  - Header parts with the class `gives-way` disappear below 1,140 px with the sidebar open. The header must
+  - Header parts with the class `gives-way` disappear below 1,090 px with the sidebar open. The header must
     fit 1,000 px (the smallest window), sidebar open or collapsed.
   - The shell CSS is global in `wwwroot/app.css`, because section content and `NavLink`'s `<a>` never
     carry a scope attribute.
@@ -82,10 +82,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - **The same match rule in the source and on the page** (`LoraCardFilter.Matches`): the number in the list and the
     one in the page's note must agree. What else hides matches (the base-model filter) is said in the note.
   - The input uses `@bind:get` / `@bind:set`, never `value` + `@oninput`: only a bind tells the renderer what the
-    browser shows, so a late answer cannot put an older text back. A key renders the box alone.
+    browser shows, so a late answer cannot put an older text back. A key renders the box alone. The prerendered box is
+    disabled: the circuit's first render replaces it, and what was typed into it would be lost.
 - **`wwwroot/shell.js` is the only JavaScript file:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
-  Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), and the small helpers
-  C# cannot do: select the box's text, scroll a row or a tile into view.
+  Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), and scrolling a row or
+  a tile into view. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a library picture (`LoraTile`,
     `LoraPictureStrip`), which shows "No preview" when a picture fails to load. A Blazor handler would
     cost one event handler per tile and a round trip per failed picture. No other inline script.

@@ -76,6 +76,7 @@ public class AppSearchBoxTests : BunitContext
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton(new SearchIndex([new PageSearchSource(), new FakeDatasets(), _loras]));
         Services.AddScoped<PageSearch>();
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
     protected override void Dispose(bool disposing)
@@ -199,8 +200,11 @@ public class AppSearchBoxTests : BunitContext
     }
 
     [Fact]
-    public void Disabled_ItTakesNoText() =>
+    public void Disabled_ItTakesNoText()
+    {
+        Input(RenderBox()).HasAttribute("disabled").Should().BeFalse();
         Render<AppSearchBox>(p => p.Add(b => b.Disabled, true)).Find("input").HasAttribute("disabled").Should().BeTrue();
+    }
 
     // ---------- the wait ----------
 
@@ -610,13 +614,13 @@ public class AppSearchBoxTests : BunitContext
         Input(cut).GetAttribute("aria-activedescendant").Should().Be(cut.Find(".sr-row[aria-selected='true']").Id);
     }
 
+    // Found in the real window: the circuit's first render replaces the prerendered page, and what was typed into the
+    // prerendered box was gone. It takes text only once it keeps it.
     [Fact]
-    public async Task FocusAsync_FocusesAndSelects_ThroughTheScript()
+    public void Prerendered_ItTakesNoTextYet()
     {
-        var cut = RenderBox();
+        SetRendererInfo(new RendererInfo("Static", isInteractive: false));
 
-        await cut.InvokeAsync(() => cut.Instance.FocusAsync());
-
-        JSInterop.VerifyInvoke("dnShell.focusSearch");
+        Render<AppSearchBox>().Find("input").HasAttribute("disabled").Should().BeTrue();
     }
 }

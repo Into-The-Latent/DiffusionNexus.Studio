@@ -4,7 +4,7 @@
 //                                Held down, it flips once, not at key-repeat rate.
 //   Ctrl A inside a selectable grid only stops the browser from selecting the page's text; the grid
 //                                itself (C#) selects all its tiles.
-// And three things C# cannot do: select a box's text, and scroll a row or a tile into view.
+// And what C# cannot do: scroll a marked row or a tile into view.
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
 window.dnShell = (() => {
     let handler = null;
@@ -17,7 +17,13 @@ window.dnShell = (() => {
                 const key = e.key.toLowerCase();
                 if (!e.shiftKey && key === 'k') {
                     e.preventDefault();
-                    dotNetRef.invokeMethodAsync('FocusSearch');
+                    // Here and at once, not through C#: a key typed during the round trip would go nowhere.
+                    // The text is selected, so typing starts a new search. Disabled: a docked viewer is open.
+                    const box = document.querySelector('.app-search-input:not(:disabled)');
+                    if (box) {
+                        box.focus();
+                        box.select();
+                    }
                 } else if (!e.shiftKey && key === 'a') {
                     const t = e.target;
                     const editable = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
@@ -43,12 +49,6 @@ window.dnShell = (() => {
         unregisterHotkeys() {
             if (handler) document.removeEventListener('keydown', handler);
             handler = null;
-        },
-
-        focusSearch(input) {
-            if (!input) return;
-            input.focus();
-            input.select();
         },
 
         scrollToMarkedRow(list) {

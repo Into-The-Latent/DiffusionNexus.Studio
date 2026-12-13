@@ -395,7 +395,7 @@ html, body {
 
 /* What the header can do without when the window is too narrow for all of it: the sidebar, open beside it, marks the
    page already. The sidebar collapsed, there is room enough down to the smallest window (1,000 px). */
-@media (max-width: 1140px) {
+@media (max-width: 1090px) {
     .app:not(.collapsed) .bar .gives-way {
         display: none;
     }
@@ -560,12 +560,13 @@ html, body {
     color: var(--muted);
 }
 
-/* The one search box (#29). 360 px wide where there is room. It shrinks long before the page's own part of the header
-   does (see .center), down to its icon and a short word. */
+/* The one search box (#29). 360 px wide where there is room. It takes all of the shrinking down to its icon and a short
+   word before the page's own part of the header (.center) loses a pixel: the factor is that large because a factor of
+   100 still cut the last letters off the page's title. */
 .bar .app-search {
     position: relative;
     align-self: center;
-    flex: 0 100 360px;
+    flex: 0 100000 360px;
     min-width: 140px;
     margin-left: 12px;
     -webkit-app-region: no-drag;

@@ -4,7 +4,6 @@
 @inject SearchIndex Index
 @inject PageSearch Search
 @inject IContentModeService ContentModes
-@inject IJSRuntime JS
 
 @* The one search box (#29), at the same place on every page. Typing lists what matches under it at once and, 200 ms
    after the last key, narrows the page in front when that page has a list (PageSearch). A key renders this component
@@ -16,9 +15,9 @@
            that arrives late never puts an older text back into the box. *@
         <input class="app-search-input" type="text" placeholder="@Placeholder" aria-label="Search" autocomplete="off" spellcheck="false"
                role="combobox" aria-autocomplete="list" aria-expanded="@(IsOpen ? "true" : "false")" aria-controls="@SearchResultList.Id"
-               aria-activedescendant="@(IsOpen && _marked >= 0 ? SearchResultList.RowId(_marked) : null)" disabled="@Disabled"
+               aria-activedescendant="@(IsOpen && _marked >= 0 ? SearchResultList.RowId(_marked) : null)" disabled="@(!CanType)"
                @bind:get="_text" @bind:set="OnTextAsync" @bind:event="oninput"
-               @onkeydown="OnKeyDown" @onfocus="OnFocus" @onblur="OnBlur" @onclick="Reopen" @ref="_input" />
+               @onkeydown="OnKeyDown" @onfocus="OnFocus" @onblur="OnBlur" @onclick="Reopen" />
         @if (_text.Length > 0)
         {
             <button class="app-search-clear" type="button" title="Clear (Esc)" aria-label="Clear the search" tabindex="-1"
@@ -50,10 +49,11 @@
     /// </summary>
     internal static Func<CancellationToken, Task> Delay { get; set; } = DefaultDelay;
 
-    /// <summary>The docked image viewer covers the page the search would narrow or leave.</summary>
+    /// <summary>
+    /// The docked image viewer covers the page the search would narrow or leave. Ctrl K (shell.js) respects it too.
+    /// </summary>
     [Parameter] public bool Disabled { get; set; }
 
-    private ElementReference _input;
     private string _text = "";
     private bool _focused;
 
@@ -68,12 +68,12 @@
 
     private bool HasText => !string.IsNullOrWhiteSpace(_text);
 
-    private bool IsOpen => _focused && !_closed && !Disabled && HasText;
+    // Not in the prerendered page either: the circuit's first render replaces it, and a text typed before would be lost.
+    private bool CanType => !Disabled && RendererInfo.IsInteractive;
+
+    private bool IsOpen => _focused && !_closed && CanType && HasText;
 
     private string Placeholder => Search.Narrows is { } kind ? $"Search {SearchKinds.Noun(kind)}…" : "Search Studio…";
-
-    /// <summary>Ctrl K: the focus goes into the box and its text is selected, so typing starts a new search.</summary>
-    public async Task FocusAsync() => await JS.InvokeVoidAsync("dnShell.focusSearch", _input);
 
     protected override void OnInitialized()
     {

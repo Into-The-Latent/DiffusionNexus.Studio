@@ -264,3 +264,17 @@ mockup therefore stays out of it.
 ## Size
 
 One PR for #29, on `feature/29-one-search-box`.
+
+## As built (2026-12-13)
+
+Where the code differs from the text above, or settles what it left open:
+
+- **Ctrl K focuses the box in `shell.js` itself.** Through C#, the first letter typed right after Ctrl K was lost.
+- **The box takes text only once the window is live.** The circuit's first render replaces the prerendered page, and a
+  text typed in that first moment was gone. Until then it is disabled.
+- ↓ or a click in the box opens a list closed by Esc or Enter again.
+- The note about a picked LoRA names it: `"Neon Alley" is shown although the base-model filter hides it`.
+- With SFW hiding every item of a page the note says "There are no LoRAs to search".
+- The page's title gives way below 1,090 px with the sidebar open; on a dataset page that is the "Datasets ›" link.
+- Measured in the real window with the owner's library (755 cards in SFW mode): the list answers within 10 ms of a key,
+  the grid about 230 ms after it, the 200 ms wait included.

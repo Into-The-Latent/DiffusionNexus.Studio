@@ -28,7 +28,7 @@
         <ContentModeSwitch />
 
         @* Off while the docked viewer is open: the search would narrow or leave the list behind it. *@
-        <AppSearchBox @ref="_search" Disabled="DockedViewer.Session is not null" />
+        <AppSearchBox Disabled="DockedViewer.Session is not null" />
 
         @* Keeps the search box clear of the caption buttons Windows draws on top. *@
         <div class="caption-space"></div>
@@ -81,7 +81,6 @@
 
     private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);
 
-    private AppSearchBox? _search;
     private DotNetObjectReference<MainLayout>? _self;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -93,11 +92,6 @@
             await JS.InvokeVoidAsync("dnShell.registerHotkeys", _self);
         }
     }
-
-    /// <summary>Ctrl K, through shell.js: into the search box. Not while a docked viewer is open.</summary>
-    [JSInvokable]
-    public Task FocusSearch() => InvokeAsync(() =>
-        DockedViewer.Session is null && _search is not null ? _search.FocusAsync() : Task.CompletedTask);
 
     /// <summary>Ctrl+Shift+N, through shell.js: flips the app-wide SFW / NSFW mode.</summary>
     [JSInvokable]

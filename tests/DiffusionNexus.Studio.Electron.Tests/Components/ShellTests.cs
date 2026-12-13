@@ -35,6 +35,7 @@ public class ShellTests : BunitContext
         Services.AddSingleton(_log);
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
         Services.AddScoped<PageSearch>();
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
     private IRenderedComponent<MainLayout> RenderLayout() =>
@@ -208,16 +209,6 @@ public class ShellTests : BunitContext
             .Should().BeTrue();
     }
 
-    [Fact]
-    public async Task FocusSearch_FocusesTheBox()
-    {
-        var cut = RenderLayout();
-
-        await cut.InvokeAsync(() => cut.Instance.FocusSearch());
-
-        JSInterop.VerifyInvoke("dnShell.focusSearch");
-    }
-
     // A key renders the box alone: not the layout, and with it not the page and its tiles.
     [Fact]
     public void Typing_RendersNeitherTheLayoutNorThePage()
@@ -326,13 +317,12 @@ public class ShellTests : BunitContext
     [Fact]
     public async Task Ctrl_K_does_nothing_while_the_viewer_is_open()
     {
+        // shell.js puts the focus into the box unless it is disabled.
         var cut = RenderLayout();
+        cut.Find("input.app-search-input").HasAttribute("disabled").Should().BeFalse();
         await cut.InvokeAsync(() => Services.GetRequiredService<DockedViewerHost>().Open(ViewerOn()));
 
-        await cut.InvokeAsync(() => cut.Instance.FocusSearch());
-
-        JSInterop.VerifyNotInvoke("dnShell.focusSearch");
-        cut.Find("input.app-search-input").HasAttribute("disabled").Should().BeTrue();
+        cut.WaitForAssertion(() => cut.Find("input.app-search-input").HasAttribute("disabled").Should().BeTrue());
     }
 
     [Fact]
