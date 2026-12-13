@@ -1409,7 +1409,6 @@ html, body {
     grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
 }
 
-.bar .lv-search,
 .bar .lv-sort {
     align-self: center;
     height: 24px;
@@ -1422,34 +1421,22 @@ html, body {
     font-size: 12px;
 }
 
-/* The one part of the page's header that gives way in a narrow window, after the shell's "Search…" box. An input's
-   own smallest width is about 165 px, so the limit is said here. The width is a width, not a flex-basis: the
-   header's .center asks for its content's width, and a shrinkable item counts there with its own content size. */
-.bar .lv-search {
-    flex: 0 1 auto;
-    width: 220px;
-    min-width: 110px;
-    margin-left: 14px;
-    padding: 0 9px;
-}
-
 .bar .lv-sort {
     flex: none;
     margin-left: 8px;
     padding: 0 6px;
 }
 
-.bar .lv-search:hover,
 .bar .lv-sort:hover {
     border-color: #4a4a4a;
 }
 
-/* The base-model filter: one button beside the search box, its panel opens below it like the SFW menu. */
+/* The base-model filter: one button beside the page's title, its panel opens below it like the SFW menu. */
 .bmf-wrap {
     position: relative;
     align-self: center;
     flex: none;
-    margin-left: 8px;
+    margin-left: 14px;
     -webkit-app-region: no-drag;
 }
 
@@ -1703,6 +1690,28 @@ html, body {
 .lv-notes a:hover,
 .lv-surface a:hover {
     text-decoration: underline;
+}
+
+/* A button that reads as a link inside a line of text ("Clear search", "Show them"). */
+.text-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+}
+
+.text-button:hover {
+    text-decoration: underline;
+}
+
+/* The search found nothing, or the base-model filter hides it all: the line stands where the cards were. */
+.lv-nomatch {
+    padding: 56px 20px 0;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
 }
 
 /* The running import: on the surface, or one line above the grid once cards are there. */

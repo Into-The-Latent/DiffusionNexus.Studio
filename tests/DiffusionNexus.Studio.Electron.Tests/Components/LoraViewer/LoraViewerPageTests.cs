@@ -27,7 +27,6 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.LoraViewer;
 /// The real LoRA Viewer: the painted import surface while Studio has no cards, then the grid with search, base-model
 /// filter, sort, layouts and the card buttons. Fakes only; no database, no time.
 /// </summary>
-[Collection(SearchDelayCollection.Name)]
 public class LoraViewerPageTests : BunitContext
 {
     private const string OldDatabase = @"X:\Fixture\Old\Diffusion_Nexus-core.db";
@@ -56,9 +55,6 @@ public class LoraViewerPageTests : BunitContext
         _cardList = new LoraCardList(_library, _import, _database, read => read());
         JSInterop.Mode = JSRuntimeMode.Loose;
 
-        // No real time: the search box's wait is over at once unless a test holds it.
-        LoraSearchBox.Delay = _ => Task.CompletedTask;
-
         Services.AddSingleton<ILoraLibrary>(_library);
         Services.AddSingleton<ILoraCardList>(_cardList);
         Services.AddSingleton<ILegacyImportService>(_import);
@@ -68,6 +64,9 @@ public class LoraViewerPageTests : BunitContext
         Services.AddSingleton<IDesktopShell>(_shell);
         Services.AddSingleton<IStudioSettingsStore>(_settings);
 
+        // The header's search box narrows the page through it.
+        Services.AddScoped<PageSearch>();
+
         // The detail panel's picture strip opens the image viewer.
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions());
@@ -76,13 +75,6 @@ public class LoraViewerPageTests : BunitContext
         // The page as the circuit renders it; the static prerender reads nothing (its own test). After the services:
         // this resolves the renderer.
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
-    }
-
-    // The search box's wait is a static hook: the next class in the collection starts from the real one.
-    protected override void Dispose(bool disposing)
-    {
-        LoraSearchBox.Delay = LoraSearchBox.DefaultDelay;
-        base.Dispose(disposing);
     }
 
     // ---------- helpers ----------
@@ -114,6 +106,13 @@ public class LoraViewerPageTests : BunitContext
             b.OpenComponent<LoraViewerPage>(2);
             b.CloseComponent();
         });
+
+    private PageSearch Search => Services.GetRequiredService<PageSearch>();
+
+    /// <summary>What the search box does once its wait is over.</summary>
+    private void SearchFor(IRenderedComponent<IComponent> cut, string text) => cut.InvokeAsync(() => Search.SetText(text));
+
+    private static string Note(IRenderedComponent<IComponent> cut) => cut.Find(".search-note").TextContent.Trim();
 
     private static IReadOnlyList<string> SurfaceLines(IRenderedComponent<IComponent> cut) =>
         [.. cut.FindAll(".lv-surface p").Select(p => p.TextContent.Trim())];
@@ -1546,14 +1545,14 @@ public class LoraViewerPageTests : BunitContext
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Desert", "Forest", "Neon Alley"));
 
         // Search: the name or a trigger word.
-        cut.Find("input.lv-search").Input("NEON");
+        SearchFor(cut, "NEON");
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon Alley"));
 
         // Base model on top of the search.
         ClickFilterRow(cut, "Flux.1 D");
         TileNames(cut).Should().Equal("Neon Alley");
 
-        cut.Find("input.lv-search").Input("");
+        SearchFor(cut, "");
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Desert", "Neon Alley"));
 
         // Sort.
@@ -1567,73 +1566,30 @@ public class LoraViewerPageTests : BunitContext
         TileNames(cut).Should().Equal("Desert", "Forest", "Neon Alley");
     }
 
-    /// <summary>Holds every wait of the search box until the test releases it; a cancelled wait ends cancelled.</summary>
-    private List<TaskCompletionSource> HoldSearchDelays()
-    {
-        var waits = new List<TaskCompletionSource>();
-        LoraSearchBox.Delay = ct =>
-        {
-            var wait = new TaskCompletionSource();
-            ct.Register(() => wait.TrySetCanceled());
-            waits.Add(wait);
-            return wait.Task;
-        };
-        return waits;
-    }
-
-    [Fact]
-    public void Search_TypingFast_OnlyTheLastTextCounts()
-    {
-        var waits = HoldSearchDelays();
-        _library.Cards = [Card(1, "Cat"), Card(2, "Abby"), Card(3, "Dog")];
-        var cut = RenderPage();
-        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Abby", "Cat", "Dog"));
-
-        cut.Find("input.lv-search").Input("a");
-        cut.Find("input.lv-search").Input("ab");
-        waits.Should().HaveCount(2);
-
-        // The wait for "a" ends: it was overtaken, so the grid is never filtered by "a".
-        cut.InvokeAsync(() => waits[0].TrySetResult());
-        TileNames(cut).Should().Equal("Abby", "Cat", "Dog");
-
-        cut.InvokeAsync(() => waits[1].TrySetResult());
-        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Abby"));
-    }
-
     // Review round 1: a key or a selection click must not re-render ~1,800 tiles; only new card instances do.
     [Fact]
     public void Typing_AndSelecting_RenderNoTile_OnlyNewCardsDo()
     {
-        var waits = HoldSearchDelays();
         _library.Cards = [Card(1, "Neon"), Card(2, "Forest"), Card(3, "Desert")];
         var cut = RenderPage();
         cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(3));
-        var page = cut.FindComponent<LoraViewerPage>();
         var tiles = cut.FindComponents<LoraTile>().ToDictionary(t => t.Instance.Card.Name);
         var tileRenders = tiles.ToDictionary(t => t.Key, t => t.Value.RenderCount);
-        var pageRenders = page.RenderCount;
 
-        // Typing, still within the wait: nothing renders, not even the page.
-        cut.Find("input.lv-search").Input("o");
-        page.RenderCount.Should().Be(pageRenders);
-        tiles.Should().AllSatisfy(t => t.Value.RenderCount.Should().Be(tileRenders[t.Key]));
-
-        // A selection click renders the grid and the page, but no tile. Nor does it rebuild the header: the search box
-        // (its text, its focus, its running wait) is the same one.
-        var box = cut.FindComponent<LoraSearchBox>().Instance;
+        // A selection click renders the grid and the page, but no tile. Nor does it rebuild the header: the base-model
+        // filter (its open panel, its own search, its focus) is the same one.
+        var filter = cut.FindComponent<BaseModelFilter>().Instance;
         TileOf(cut, "Forest").Click();
         cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
         tiles.Should().AllSatisfy(t => t.Value.RenderCount.Should().Be(tileRenders[t.Key]));
-        cut.FindComponent<LoraSearchBox>().Instance.Should().BeSameAs(box);
-        waits.Should().ContainSingle().Which.Task.IsCanceled.Should().BeFalse();
+        cut.FindComponent<BaseModelFilter>().Instance.Should().BeSameAs(filter);
 
-        // The query changes once the wait is over: the page renders once, the tiles that stay do not. Counted on the grid,
+        // The search changes: the page renders once, the tiles that stay do not. Counted on the grid,
         // which gets a new list of cards in every page render. The page's own count does not say it: when a render
         // changes nothing in the page's own markup, bunit adds one to it for every child that rendered.
         var grid = cut.FindComponent<SelectableGrid<LoraCard>>();
         var gridRenders = grid.RenderCount;
-        cut.InvokeAsync(() => waits[0].TrySetResult());
+        SearchFor(cut, "o");
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Forest", "Neon"));
         grid.RenderCount.Should().Be(gridRenders + 1);
         tiles["Forest"].RenderCount.Should().Be(tileRenders["Forest"]);
@@ -2305,6 +2261,173 @@ public class LoraViewerPageTests : BunitContext
         cut.WaitForAssertion(() => TileNames(cut).Should().Equal("First"));
         cut.Markup.Should().NotContain("could not be opened");
         cut.FindAll(".lv-missing-note").Should().BeEmpty();
+    }
+
+    // ---------- narrowed by the header's search box (#29) ----------
+
+    private LoraCard[] SevenNeons(int flux) =>
+    [
+        .. Enumerable.Range(1, 7).Select(i => Card(i, $"Neon {i}", baseModels: [i <= flux ? "Flux.1 D" : "SDXL 1.0"])),
+        Card(8, "Desert", baseModels: ["Flux.1 D"]),
+        Card(9, "Forest", baseModels: ["SDXL 1.0"]),
+    ];
+
+    [Fact]
+    public void TheNote_SaysWhatMatched_AndClears()
+    {
+        _library.Cards = SevenNeons(flux: 3);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(9));
+        cut.FindAll(".search-note").Should().BeEmpty();
+        Search.Narrows.Should().Be(SearchKind.Loras);
+
+        SearchFor(cut, "neon");
+
+        TileNames(cut).Should().HaveCount(7);
+        Note(cut).Should().Be("7 of 9 LoRAs match \"neon\" · Clear search");
+        cut.Find(".lv-notes .search-note button").Click();
+        TileNames(cut).Should().HaveCount(9);
+        cut.FindAll(".search-note").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NoMatch_SaysSo_InPlaceOfTheCards_AndEmptiesTheSelection()
+    {
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+        TileOf(cut, "Neon").Click();
+
+        SearchFor(cut, "xyz");
+
+        TileNames(cut).Should().BeEmpty();
+        cut.Find(".lv-nomatch .search-note").TextContent.Trim().Should().Be("None of the 2 LoRAs matches \"xyz\" · Clear search");
+        cut.FindAll(".lv-notes .search-note").Should().BeEmpty();
+        cut.Find(".sbar-count").TextContent.Should().Be("Nothing selected");
+    }
+
+    [Fact]
+    public void TheFilterHidesMatches_TheNoteSaysHowMany_AndShowThemUnticks_NotTheSavedFilter()
+    {
+        SaveBaseModels("Flux.1 D");
+        _library.Cards = SevenNeons(flux: 3);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(4));
+        cut.FindAll(".search-note").Should().BeEmpty("the filter alone needs no note");
+
+        SearchFor(cut, "neon");
+        TileNames(cut).Should().Equal("Neon 1", "Neon 2", "Neon 3");
+        Note(cut).Should().Be("7 of 9 LoRAs match \"neon\" · 4 hidden by the base-model filter · Show them · Clear search");
+
+        cut.Find(".search-note button.search-note-show").Click();
+
+        TileNames(cut).Should().HaveCount(7);
+        Note(cut).Should().Be("7 of 9 LoRAs match \"neon\" · Clear search");
+        FilterTicked(cut, "Flux.1 D").Should().BeFalse();
+        _settings.SavedBaseModels.Should().BeEmpty("nothing was written: the saved filter applies on the next visit");
+    }
+
+    [Fact]
+    public void TheFilterHidesEveryMatch_TheLineStandsInPlaceOfTheCards()
+    {
+        SaveBaseModels("Flux.1 D");
+        _library.Cards = SevenNeons(flux: 0);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Desert"));
+
+        SearchFor(cut, "neon");
+
+        TileNames(cut).Should().BeEmpty();
+        cut.Find(".lv-nomatch .search-note").TextContent.Trim()
+            .Should().Be("7 of 9 LoRAs match \"neon\" · 7 hidden by the base-model filter · Show them · Clear search");
+    }
+
+    [Fact]
+    public void AnImportSurface_CannotBeNarrowed()
+    {
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => SurfaceLines(cut).Should().Equal(FoundLines));
+
+        Search.Narrows.Should().BeNull();
+        _library.Cards = [Card(1, "Neon")];
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Neon"));
+        Search.Narrows.Should().Be(SearchKind.Loras);
+    }
+
+    [Fact]
+    public async Task ThePageThatWent_IsNarrowedNoLonger()
+    {
+        _library.Cards = [Card(1, "Neon")];
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Neon"));
+
+        await DisposeComponentsAsync();
+
+        Search.Narrows.Should().BeNull();
+    }
+
+    // "Show all 7 LoRAs" on another page: the first grid is narrowed already, also while the cards are still read.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AHandedOverText_NarrowsTheFirstGrid(bool cardsAreReadLater)
+    {
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest")];
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (cardsAreReadLater)
+            _library.Gate = gate.Task;
+        Services.GetRequiredService<NavigationManager>().NavigateTo("settings");
+        Search.Open("lora-viewer", "neon");
+
+        var cut = RenderPage();
+        gate.SetResult();
+
+        cut.WaitForAssertion(() => TileNames(cut).Should().Equal("Neon"));
+        cut.FindAll(".sgrid-tile").Should().ContainSingle();
+        Note(cut).Should().Be("1 of 2 LoRAs matches \"neon\" · Clear search");
+    }
+
+    // The old page's search must not flash on the new page: the router renders it before the box hears of the navigation.
+    [Fact]
+    public void ASearchOfAnotherPage_NeverNarrowsThisOne()
+    {
+        _library.Cards = [Card(1, "Neon"), Card(2, "Forest")];
+        var navigation = Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("datasets");
+        IRenderedComponent<IComponent>? cut = null;
+        navigation.LocationChanged += (_, _) => cut = RenderPage();
+        Search.SetText("neon");
+
+        navigation.NavigateTo("lora-viewer");
+
+        cut!.WaitForAssertion(() => TileNames(cut!).Should().Equal("Forest", "Neon"));
+        cut!.FindAll(".search-note").Should().BeEmpty();
+    }
+
+    // The owner's rule: the same unit and scope everywhere. The list, the note and the tiles count the same.
+    [Theory]
+    [InlineData(ContentMode.Sfw, 2)]
+    [InlineData(ContentMode.Nsfw, 4)]
+    public void TheListAndTheNote_CountTheSame(ContentMode mode, int expected)
+    {
+        _mode.Mode = mode;
+        _library.Cards =
+        [
+            Card(1, "Neon"), Card(2, "Abby", triggerWords: ["neon moss"]), Card(3, "Neon Night", nsfw: true),
+            Card(4, "Spicy", nsfw: true, triggerWords: ["neon"]), Card(5, "Forest"),
+        ];
+        var cut = RenderPage();
+        var index = new SearchIndex([new PageSearchSource(), new LoraSearchSource(_cardList, _database)]);
+
+        SearchFor(cut, " NEON ");
+
+        var found = index.Find(" NEON ", mode);
+        found.Groups.Single(g => g.Kind == SearchKind.Loras).Count.Should().Be(expected);
+        found.HiddenCount.Should().Be(4 - expected);
+        TileNames(cut).Should().HaveCount(expected);
+        Note(cut).Should().StartWith($"{expected} of ");
     }
 
     // ---------- the shared card list (#29) ----------

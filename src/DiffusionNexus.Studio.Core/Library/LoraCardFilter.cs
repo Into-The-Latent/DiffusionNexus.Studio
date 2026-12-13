@@ -13,6 +13,13 @@ public enum LoraSort
     RecentlyPublished,
 }
 
+/// <summary>What the search box's text finds on the LoRA Viewer (#29).</summary>
+/// <param name="Total">The cards without any search or filter.</param>
+/// <param name="Matches">The cards the text finds, whatever their base model: the number the search box's list shows.</param>
+/// <param name="HiddenByFilter">How many of those the base-model filter hides.</param>
+/// <param name="AlwaysShownIsFiltered">Whether the always-shown card is one the base-model filter would hide.</param>
+public sealed record LoraSearchSummary(int Total, int Matches, int HiddenByFilter, bool AlwaysShownIsFiltered);
+
 /// <summary>
 /// The LoRA Viewer's search, base-model filter and sort. Pure, so it is tested without a page. It runs on the cards
 /// the page already passed through <c>ContentRules</c>, so a hidden card never reaches it.
@@ -26,14 +33,15 @@ public static class LoraCardFilter
     /// The cards that match <paramref name="query"/> (name, any trigger word or file name, case ignored) and have any of
     /// <paramref name="baseModels"/> (an empty set means all), in <paramref name="sort"/> order.
     /// </summary>
-    public static IReadOnlyList<LoraCard> Apply(IEnumerable<LoraCard> cards, string? query, IReadOnlySet<string> baseModels, LoraSort sort)
+    /// <param name="alwaysShow">The key of a card that is shown whatever the query and the base models say.</param>
+    public static IReadOnlyList<LoraCard> Apply(
+        IEnumerable<LoraCard> cards, string? query, IReadOnlySet<string> baseModels, LoraSort sort, string? alwaysShow = null)
     {
         ArgumentNullException.ThrowIfNull(cards);
         ArgumentNullException.ThrowIfNull(baseModels);
 
         var matching = cards.Where(c =>
-            Matches(c, query)
-            && (baseModels.Count == 0 || BaseModels(c).Any(baseModels.Contains)));
+            (Matches(c, query) && HasAny(c, baseModels)) || IsCard(c, alwaysShow));
 
         // The name, then the key, after every sort: equal values must not swap places from one render to the next.
         var sorted = sort switch
@@ -47,6 +55,34 @@ public static class LoraCardFilter
         };
 
         return [.. sorted.ThenBy(c => c.Key, StringComparer.Ordinal)];
+    }
+
+    /// <summary>The numbers of the page's note, counted by the rules of <see cref="Apply"/>.</summary>
+    /// <param name="cards">The cards the content mode shows.</param>
+    public static LoraSearchSummary Summarize(
+        IReadOnlyCollection<LoraCard> cards, string? query, IReadOnlySet<string> baseModels, string? alwaysShow = null)
+    {
+        ArgumentNullException.ThrowIfNull(cards);
+        ArgumentNullException.ThrowIfNull(baseModels);
+
+        var matches = 0;
+        var hidden = 0;
+        var alwaysShownIsFiltered = false;
+        foreach (var card in cards)
+        {
+            var filtered = !HasAny(card, baseModels);
+            var always = IsCard(card, alwaysShow);
+            alwaysShownIsFiltered |= always && filtered;
+
+            if (!Matches(card, query))
+                continue;
+
+            matches++;
+            if (filtered && !always)
+                hidden++;
+        }
+
+        return new LoraSearchSummary(cards.Count, matches, hidden, alwaysShownIsFiltered);
     }
 
     /// <summary>The distinct base models of the cards, sorted with case ignored, <see cref="UnknownBaseModel"/> last.</summary>
@@ -94,6 +130,11 @@ public static class LoraCardFilter
 
     private static bool Contains(string where, ReadOnlySpan<char> wanted) =>
         where.AsSpan().Contains(wanted, StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasAny(LoraCard card, IReadOnlySet<string> baseModels) =>
+        baseModels.Count == 0 || BaseModels(card).Any(baseModels.Contains);
+
+    private static bool IsCard(LoraCard card, string? key) => key is not null && card.Key == key;
 
     // The card rule never leaves the list empty; if one ever is, it is still a card of an unnamed base model.
     private static IReadOnlyList<string> BaseModels(LoraCard card) =>

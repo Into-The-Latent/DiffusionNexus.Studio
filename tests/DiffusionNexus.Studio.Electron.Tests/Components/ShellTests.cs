@@ -17,6 +17,7 @@ using IndexPage = DiffusionNexus.Studio.Electron.Components.Pages.Index;
 namespace DiffusionNexus.Studio.Electron.Tests.Components;
 
 /// <summary>The shell: one header row, the hamburger sidebar, the footer, and the start route.</summary>
+[Collection(SearchDelayCollection.Name)]
 public class ShellTests : BunitContext
 {
     private readonly FakeShellSettings _shell = new();

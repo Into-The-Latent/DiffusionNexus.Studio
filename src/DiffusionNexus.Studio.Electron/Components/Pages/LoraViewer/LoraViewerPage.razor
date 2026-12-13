@@ -6,6 +6,7 @@
 @using DiffusionNexus.Studio.Data.Legacy
 @using DiffusionNexus.Studio.Data.Library
 @using DiffusionNexus.Studio.Data.Store
+@using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Library
 @using Microsoft.AspNetCore.Components.Sections
 @inject ILoraCardList CardList
@@ -14,6 +15,7 @@
 @inject IStudioDatabase Database
 @inject IContentModeService ContentModes
 @inject IStudioSettingsStore SettingsStore
+@inject PageSearch Search
 
 @* The LoRA Viewer (slice 6, design "The LoRA Viewer page"): the import offer painted on the empty grid while Studio
    has no cards, then the cards in the shared grid. View-only. *@
@@ -27,9 +29,13 @@
 <SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
 
 <div class="lora-page">
-    @if (view.HiddenCount > 0 || view.Missing > 0)
+    @if (view.HiddenCount > 0 || view.Missing > 0 || (view.Found is not null && view.Items.Count > 0))
     {
         <div class="lv-notes">
+            @if (view.Found is { } found && view.Items.Count > 0)
+            {
+                @SearchLine(found)
+            }
             @if (view.HiddenCount > 0)
             {
                 <p class="hidden-note">@LibraryText.Number(view.HiddenCount) hidden by SFW mode</p>
@@ -62,6 +68,13 @@
         }
 
         <SelectionBar Selection="_selection" />
+
+        @* Nothing left: the line stands where the cards were. The grid stays, empty: it is what takes the cards that
+           went out of the selection. *@
+        @if (view.Found is { } nothing && view.Items.Count == 0)
+        {
+            <div class="lv-nomatch">@SearchLine(nothing)</div>
+        }
 
         @* The grid's column, and the read-only detail panel beside it: a double-click opens it, another switches it. *@
         <div class="lv-main @(_openCard is not null ? "with-detail" : null)">
@@ -107,7 +120,10 @@
 
     private GridLayout _layout = GridLayout.Grid;
     private LoraSort _sort = LoraSort.NameAsc;
-    private string? _query;
+
+    // What the header's search box narrows this page by, as of the last render; and the registration that lets it.
+    private string _query = "";
+    private IDisposable? _narrowing;
 
     // One load's cards, kept as they are: the grid needs the same instances from render to render.
     private IReadOnlyList<LoraCard>? _cards;
@@ -156,14 +172,13 @@
 
     /// <summary>
     /// The page's part of the header, one fragment for the page's life. SectionOutlet keys its content by the fragment
-    /// instance, and markup written inside SectionContent is a new fragment on every render: the header (the search
-    /// box with its text, its focus and its wait) would be rebuilt on each click. This one is only re-rendered.
+    /// instance, and markup written inside SectionContent is a new fragment on every render: the header (the base-model
+    /// filter with its open panel, its text and its focus) would be rebuilt on each click. This one is only re-rendered.
     /// </summary>
     private RenderFragment Header => _header ??= @<text>
         <span class="crumb"><b>LoRA Viewer</b></span>
         @if (_view.ShowsGrid)
         {
-            <LoraSearchBox Query="@_query" OnQueryChanged="OnQueryChanged" />
             @if (_view.BaseModels.Count > 0)
             {
                 <BaseModelFilter Options="_view.BaseModels" Selected="_baseModels" OnToggle="ToggleBaseModel" OnClear="ClearBaseModels"
@@ -181,6 +196,13 @@
         }
     </text>;
 
+    /// <summary>"7 of 1,815 LoRAs match …", with what the base-model filter holds back of them.</summary>
+    private RenderFragment SearchLine(LoraSearchSummary found) => @<SearchNote Text="@_query" Matches="found.Matches" Total="found.Total"
+        Kind="SearchKind.Loras" Middle="found.HiddenByFilter > 0 ? HiddenByFilter(found.HiddenByFilter) : null" />;
+
+    // "Show them" is the filter's own "Unselect all": the saved filter stays and applies on the next visit.
+    private RenderFragment HiddenByFilter(int count) => @<text>@LibraryText.Number(count) hidden by the base-model filter · <button type="button" class="text-button search-note-show" @onclick="ClearBaseModels">Show them</button></text>;
+
     /// <summary>What one render shows; built from the fields and the services' current state.</summary>
     private sealed record PageView(
         ImportSurfaceState? Surface,
@@ -194,7 +216,12 @@
         IReadOnlyList<string> BaseModels,
         bool Loading = false,
         bool SafeOnly = false,
-        bool Opening = false);
+        bool Opening = false,
+        LoraSearchSummary? Found = null)
+    {
+        /// <summary>Whether the search box has a list to narrow here, now or once it is read; not on the import surface.</summary>
+        public bool CanBeNarrowed => ShowsGrid || Loading || Opening;
+    }
 
     // One delegate each for the page's life: Showcase's ratio of the picture the tiles show in the mode.
     private static readonly Func<LoraCard, double> PrimaryRatio = c => c.PictureAspectRatio;
@@ -207,6 +234,15 @@
         Import.Changed += OnImportChanged;
         CardList.OutOfDate += OnCardsOutOfDate;
         Database.Changed += OnDatabaseChanged;
+
+        // Before the first render: registering also settles whether the search's text is meant for this page, so the
+        // text of the page before never narrows this one, and one handed over ("Show all") narrows its first grid.
+        if (RendererInfo.IsInteractive)
+        {
+            _narrowing = Search.Register(SearchKind.Loras);
+            _query = Search.Text;
+            Search.Changed += OnSearchChanged;
+        }
 
         // Still opening: "Opening your library…", and OnDatabaseChanged reads once it is ready. Unavailable: the page says
         // why and asks the library nothing.
@@ -223,6 +259,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        FollowWhatCanBeNarrowed();
+
         if (!_focusGrid)
             return;
 
@@ -238,6 +276,8 @@
         Import.Changed -= OnImportChanged;
         CardList.OutOfDate -= OnCardsOutOfDate;
         Database.Changed -= OnDatabaseChanged;
+        Search.Changed -= OnSearchChanged;
+        _narrowing?.Dispose();
         _lifetime.Cancel();
     }
 
@@ -303,10 +343,12 @@
         if (_openCard is not null && !_visible.Contains(_openCard))
             _openCard = null;
 
-        var items = LoraCardFilter.Apply(_visible, _query, ActiveBaseModels(), _sort);
+        var baseModels = ActiveBaseModels();
+        var items = LoraCardFilter.Apply(_visible, _query, baseModels, _sort);
+        var found = _query.Length > 0 ? LoraCardFilter.Summarize(_visible, _query, baseModels) : null;
         // The tiles follow the mode the visible cards were worked out for.
         return new PageView(null, null, progress, true, running, items, _hiddenCount, _missing, _visibleBaseModels,
-            SafeOnly: _visibleMode == ContentMode.Sfw);
+            SafeOnly: _visibleMode == ContentMode.Sfw, Found: found);
     }
 
     private static PageView Surface(ImportSurfaceState state, string? message, ImportProgress progress, int missing) =>
@@ -589,7 +631,7 @@
     }
 
     // ✕ or Esc: the panel and the focus in it go, so the keyboard goes back to the cards (Ctrl+A, Esc, Ctrl+C). A panel
-    // that SFW or a reload closes leaves the focus alone: the user may be typing in the search box.
+    // that SFW or a reload closes leaves the focus alone: the user may be typing in the header's search box.
     private void CloseDetail()
     {
         _openCard = null;
@@ -631,8 +673,32 @@
             RefreshVisible();
     }
 
-    // The search box raises this once its wait is over; typing itself renders nothing.
-    private void OnQueryChanged(string query) => _query = query;
+    // The header's search box, once its wait is over; typing itself renders nothing here. On the page's dispatcher.
+    private void OnSearchChanged()
+    {
+        if (Search.Text == _query)
+            return;
+
+        _query = Search.Text;
+        StateHasChanged();
+    }
+
+    // The import surface and an unavailable library have no list: the search box then says "Search Studio…".
+    private void FollowWhatCanBeNarrowed()
+    {
+        if (_disposed || _view.CanBeNarrowed == (_narrowing is not null))
+            return;
+
+        if (_view.CanBeNarrowed)
+        {
+            _narrowing = Search.Register(SearchKind.Loras);
+        }
+        else
+        {
+            _narrowing!.Dispose();
+            _narrowing = null;
+        }
+    }
 
     // The import raises its events on its own thread, the mode on the caller's: both are marshalled. The grid's
     // SelectionChanged re-renders on selection changes, so the page does not subscribe to the model.
