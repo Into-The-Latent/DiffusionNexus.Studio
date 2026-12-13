@@ -468,15 +468,17 @@ function Test-StableInstalled {
 
 # Puts back what can be missing from an installed version: the current link, and the Start Menu entry after
 # a failed write or a -NoShortcut. CodeSwitchX starts the app through them, so they must not have to wait
-# for a new commit. A link that leads to another version stays: somebody went back to that one. Returns
-# $true when something was missing.
+# for a new commit. A link that leads to another version stays: somebody went back to that one. A link to a
+# folder that is gone counts as missing. Returns $true when something was missing.
 function Repair-StableInstall {
     param([string]$InstallRoot, [string]$InstallDir, [switch]$NoShortcut)
     $linkPath = Get-CurrentLinkPath $InstallRoot
     $repaired = $false
-    if (-not (Test-Path -LiteralPath $linkPath)) {
+    # Test-Path is true for a junction whose target is gone, so the target is asked as well.
+    $leadsTo = Get-DirectoryLinkTarget $linkPath
+    if (-not (Test-Path -LiteralPath $linkPath) -or ($leadsTo -and -not (Test-Path -LiteralPath $leadsTo))) {
         [void](Set-CurrentLink -InstallRoot $InstallRoot -Target $InstallDir)
-        Write-Ok "$linkPath was missing and leads to $InstallDir again"
+        Write-Ok "$linkPath led nowhere and opens $InstallDir again"
         $repaired = $true
     }
     if (-not $NoShortcut -and -not (Test-Path -LiteralPath (Get-ShortcutPath))) {
@@ -545,7 +547,7 @@ function Set-CurrentLink {
     catch {
         $reason = $_.Exception.Message
         if (-not $existingTarget) {
-            $state = "There was no current link before, and there is none now."
+            $state = "There is no current link now, so the Start Menu entry cannot start Studio until a run succeeds."
         }
         else {
             try {
@@ -558,7 +560,7 @@ function Set-CurrentLink {
         }
         Fail "Could not point $linkPath at $targetPath - $reason" @(
             $state,
-            "$targetPath is published but not current; the next run of this commit rebuilds it.",
+            "$targetPath holds the new build, but it is not current. Run the build again for this commit.",
             "If something holds $linkPath or $targetPath (a virus scanner, an Explorer window inside one), close it, then run the build again."
         )
     }

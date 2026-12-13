@@ -176,7 +176,20 @@ try {
     Assert-True ($r.ExitCode -eq 0 -and (Get-LinkTarget $f.Link) -eq $first) 'the next run puts it back' $r.Output
     Assert-True ((Get-Log $f) -notmatch 'dotnet (build|publish)') 'and builds nothing' (Get-Log $f)
 
+    Write-Host 'The current link leads to a deleted version'
+    [IO.Directory]::Delete($f.Link, $false)
+    $gone = "$($f.Root)\DiffusionNexusStudio-0.2.1.1"
+    [void][IO.Directory]::CreateDirectory($gone)
+    New-Item -ItemType Junction -Path $f.Link -Target $gone | Out-Null
+    Assert-BuildRefused (Invoke-Build $f) $f 'already installed' 'a version somebody went back to stays'
+    [IO.Directory]::Delete($gone)
+    $r = Invoke-Build $f
+    Assert-True ($r.ExitCode -eq 0 -and (Get-LinkTarget $f.Link) -eq $first) 'a deleted one gives way to the installed version' $r.Output
+
     Write-Host 'The current version was deleted by hand'
+    Remove-Item -LiteralPath $first -Recurse -Force
+    $r = Invoke-Build $f
+    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$($f.Link)\$studio")) 'the next run builds it again' $r.Output
     Get-ChildItem -LiteralPath $first -Force | Remove-Item -Recurse -Force
     $r = Invoke-Build $f @() @{ FAKE_COPY_FAILS = '1' }
     Assert-True ($r.ExitCode -eq 1 -and $r.Output -match 'the disk is full') 'a rebuild that stops half-way (exit 1)' $r.Output
@@ -276,7 +289,7 @@ try {
     $f = New-BuildFixture
     $r = Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*' }
     Assert-True ($r.ExitCode -eq 1) 'the first build (exit 1)' $r.Output
-    Assert-Match $r.Output 'There was no current link before' 'the first build (does not claim one was lost)'
+    Assert-Match $r.Output 'There is no current link now' 'the first build (says that there is none)'
     $first = "$($f.Root)\DiffusionNexusStudio-0.2.1.2"
     Assert-True ((Read-Marker $first).complete -eq $false) 'the folder is not marked complete'
     [IO.File]::WriteAllText("$first\resources\leftover.dll", 'old')
