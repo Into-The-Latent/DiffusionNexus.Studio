@@ -1648,6 +1648,8 @@ public class LoraViewerPageTests : BunitContext
     public async Task Sort_AChange_RendersTheGridOnce_NotAgainWhenTheSaveEnds()
     {
         _library.Cards = SortCards();
+
+        // A plain source on purpose: the save goes on inside SetResult, on the dispatcher.
         var gate = new TaskCompletionSource();
         _settings.SaveGate = gate;
         var cut = RenderPage();
