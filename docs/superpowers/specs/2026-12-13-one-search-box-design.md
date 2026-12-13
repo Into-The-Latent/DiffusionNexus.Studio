@@ -1,6 +1,6 @@
 # DiffusionNexus Studio: one search box for the whole app (#29)
 
-Date: 2026-12-13. Status: draft, waiting for the owner's approval.
+Date: 2026-12-13. Status: approved by the owner on 2026-12-13.
 
 ## Intent
 
@@ -120,7 +120,7 @@ never shown while LoRAs are still missing. The results appear by themselves once
 - The LoRA Viewer and the sample Datasets page can be narrowed.
 - The LoRA Viewer's detail panel stays open when the search hides its card, as today.
 
-### The base-model filter and the search (proposed, to be confirmed by the owner)
+### The base-model filter and the search (owner, 2026-12-13)
 
 The LoRA Viewer opens with the saved base-model filter. Both apply together, as today, so the filter can hide LoRAs the
 list has just counted. The search finds **all** LoRAs, and the page says what the filter holds back:
