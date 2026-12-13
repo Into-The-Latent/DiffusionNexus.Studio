@@ -2646,6 +2646,26 @@ public class LoraViewerPageTests : BunitContext
         cut.WaitForAssertion(() => _library.MissingListReads.Should().Be(2));
     }
 
+    // Review round 2: the read asked for while one waited still runs when that one fails.
+    [Fact]
+    public void AMissingListThatFails_DoesNotDropTheReadAskedForMeanwhile()
+    {
+        _library.Cards = [Card(1, "Neon")];
+        _library.MissingFiles = LoraFixtures.ManyMissing(2);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.MissingListGate = gate;
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => _library.MissingListReads.Should().Be(1));
+        _import.RaiseBatchCommitted();
+
+        // Only the read that waited fails.
+        _library.MissingListGate = null;
+        gate.SetException(new InvalidOperationException("database is locked"));
+
+        cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().StartWith("2 files"));
+        _library.MissingListReads.Should().Be(2);
+    }
+
     // ---------- the shared card list (#29) ----------
 
     [Fact]

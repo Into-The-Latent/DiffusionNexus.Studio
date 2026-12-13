@@ -462,23 +462,26 @@
             do
             {
                 _readMissingAgain = false;
-                _missingFiles = await Library.GetMissingFilesAsync(_lifetime.Token);
-                if (_disposed)
-                    return;
+                try
+                {
+                    _missingFiles = await Library.GetMissingFilesAsync(_lifetime.Token);
+                    if (_disposed)
+                        return;
 
-                RefreshVisible();
-                StateHasChanged();
+                    RefreshVisible();
+                    StateHasChanged();
+                }
+                catch (Exception) when (!_lifetime.IsCancellationRequested)
+                {
+                    // The note keeps its last number. The cards are read and shown; a list that cannot be read is
+                    // reported where it matters, on the missing-files page. A read asked for meanwhile still runs.
+                }
             }
             while (_readMissingAgain);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        catch (Exception) when (_lifetime.IsCancellationRequested)
         {
             // The page went.
-        }
-        catch (Exception)
-        {
-            // The note keeps its last number. The cards are read and shown; a list that cannot be read is
-            // reported where it matters, on the missing-files page.
         }
         finally
         {

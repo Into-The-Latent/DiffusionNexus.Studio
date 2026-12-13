@@ -537,6 +537,44 @@ public class AppSearchBoxTests : BunitContext
         Marked(cut).Should().Be("Show all 10 LoRAs");
     }
 
+    // Review round 2: the same on a page without a list, where the first row is marked from the start. A row the user went
+    // to and that is gone leaves no mark; it must not jump to the first row.
+    [Fact]
+    public void TheMark_OnAPageWithoutAList_DoesNotJump_WhenItsRowGoes()
+    {
+        var cut = RenderBox(withList: false);
+        Type(cut, "cyber");
+        Key(cut, "ArrowDown", 3);
+        Marked(cut).Should().Be("Cyber 3");
+
+        _loras.Entries.Insert(0, new SearchEntry("Cyber 0", "lora-viewer", ItemKey: "key-0"));
+        cut.InvokeAsync(_loras.RaiseChanged);
+
+        Marked(cut).Should().BeNull();
+        Key(cut, "Enter");
+        Path.Should().Be("settings", "Enter opens nothing the user did not mark");
+        Key(cut, "ArrowDown");
+        Marked(cut).Should().Be("Cyberpunk City");
+    }
+
+    // Review round 2: the LoRA Viewer recovers from a failed read while the list is open, and can be narrowed from then on.
+    // A mark the user did not set follows the rule of the page; one set with an arrow key stays.
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, "Cyber 1")]
+    public async Task WhenThePageCanBeNarrowedMeanwhile_OnlyTheUsersOwnMarkStays(bool moved, string? expected)
+    {
+        var cut = RenderBox(withList: false);
+        Type(cut, "cyber");
+        if (moved)
+            Key(cut, "ArrowDown");
+
+        await cut.InvokeAsync(() => Search.Register(SearchKind.Loras));
+
+        cut.WaitForAssertion(() => Marked(cut).Should().Be(expected));
+        ListIsOpen(cut).Should().BeTrue();
+    }
+
     // Review round 1: coming back from another program focuses the box again. A list closed on purpose stays closed.
     [Theory]
     [InlineData("Enter")]

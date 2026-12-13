@@ -64,6 +64,10 @@
     private SearchResults _results = new([], 0);
     private IReadOnlyList<SearchRow> _rows = [];
     private int _marked = -1;
+
+    // The user went to the marked row with an arrow key: then the mark is theirs and stays on that row or goes with it.
+    // Until then it is where the page in front wants it (First).
+    private bool _moved;
     private CancellationTokenSource? _pending;
     private bool _disposed;
 
@@ -158,18 +162,19 @@
 
     /// <summary>
     /// Asks the index. On a page without a list the first row is marked, so typing and Enter opens it; on a page with one
-    /// Enter keeps the narrowed page until an arrow key marked a row. An answer that only changed keeps the mark on its
-    /// row, wherever that is now; when it is gone, the mark starts over rather than land on another row.
+    /// Enter keeps the narrowed page until an arrow key marked a row. An answer that only changed keeps the user's mark on
+    /// its row, wherever that is now; when the row is gone, none is marked rather than another one.
     /// </summary>
     private void Answer(bool startOver)
     {
         if (!IsOpen)
             return;
 
-        var marked = !startOver && _marked >= 0 && _marked < _rows.Count ? _rows[_marked] : null;
+        _moved &= !startOver;
+        var marked = _moved && _marked >= 0 && _marked < _rows.Count ? _rows[_marked] : null;
         _results = Index.Find(_text, ContentModes.Mode);
         _rows = SearchRow.Of(_results);
-        _marked = First;
+        _marked = _moved ? -1 : First;
         for (var i = 0; marked is not null && i < _rows.Count; i++)
         {
             if (_rows[i].IsSameAs(marked))
@@ -191,9 +196,11 @@
                 break;
             case "ArrowDown":
                 _marked = Math.Min(_marked + 1, _rows.Count - 1);
+                _moved = true;
                 break;
             case "ArrowUp" when IsOpen:
                 _marked = Math.Max(_marked - 1, First);
+                _moved = true;
                 break;
             case "Enter" when IsOpen && _marked >= 0:
                 Open(_rows[_marked]);
@@ -235,8 +242,14 @@
         StateHasChanged();
     }
 
-    // Another page can be narrowed: the placeholder and the border.
-    private void OnSearchChanged() => StateHasChanged();
+    // Another page can be narrowed, or the one in front can now: the placeholder, the border, and where the mark starts.
+    private void OnSearchChanged()
+    {
+        if (!_moved)
+            _marked = First;
+
+        StateHasChanged();
+    }
 
     // The library opened or was read again, or the content mode changed, on any thread. The text stays.
     private void OnAnswersChanged()
