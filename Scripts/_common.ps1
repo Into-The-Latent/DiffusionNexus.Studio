@@ -252,9 +252,10 @@ function Get-HeadCommit {
 }
 
 # The lines git status prints, or a refusal. The exit code decides, not the output: a git that fails
-# here prints nothing, and nothing reads as "no changes".
+# here prints nothing, and nothing reads as "no changes". Untracked files are asked for by name, because
+# status.showUntrackedFiles=no in the user's git config would hide them.
 function Get-WorkingTreeChanges {
-    $changes = @(Invoke-Git @('status', '--porcelain') -Quiet)
+    $changes = @(Invoke-Git @('status', '--porcelain', '--untracked-files=normal') -Quiet)
     if ($LASTEXITCODE -ne 0) {
         Fail "git status failed (exit code $LASTEXITCODE), so the working tree could not be checked." @(
             "Run git status yourself to see why - a damaged index or a safe.directory refusal are the usual causes."
@@ -265,7 +266,8 @@ function Get-WorkingTreeChanges {
 
 # --- the version -------------------------------------------------------------------------------
 
-# X.Y.Z as the release button would count it right now: the rule stays in Resolve-ReleasePlan.ps1.
+# X.Y.Z as the release button counts it, from the release tags in this clone. The rule stays in
+# Resolve-ReleasePlan.ps1.
 function Get-NextReleaseVersion {
     $plan = @(& (Join-Path $PSScriptRoot 'Resolve-ReleasePlan.ps1') -Kind test -Branch $ReleaseBranch -RepoRoot $RepoRoot)
     $line = $plan | Where-Object { "$_" -match '^version=\d+\.\d+\.\d+$' } | Select-Object -First 1
@@ -438,9 +440,11 @@ function Test-InstallComplete {
     return ($null -ne $marker) -and ($marker.complete -is [bool]) -and $marker.complete
 }
 
-# True when the current link beside this folder points at it - the folder the Start Menu opens.
+# True when the current link beside this folder points at it - the folder the Start Menu opens. A folder
+# the user deleted is not installed, although the link still names it: the next run has to rebuild it.
 function Test-InstallCurrent {
     param([string]$InstallDir)
+    if (-not (Test-Path -LiteralPath $InstallDir)) { return $false }
     $target = Get-DirectoryLinkTarget (Get-CurrentLinkPath (Split-Path -Parent $InstallDir))
     return [bool]$target -and (Test-SamePath $target $InstallDir)
 }
@@ -469,16 +473,17 @@ function Assert-StableTargetFree {
     }
 }
 
-# Deletes an install folder with its marker last. The marker is what lets a later run clean the folder,
-# so a delete that stops half-way - a file still held open - must not have taken it first. The name is
-# compared, not the full path: Get-ChildItem writes an 8.3 name out long.
-function Remove-InstallFolder {
+# Empties an install folder, its marker last. The marker is what lets a later run clean the folder, so a
+# delete that stops half-way - a file still held open - must not have taken it first. The name is
+# compared, not the full path: Get-ChildItem writes an 8.3 name out long. The folder itself stays: it may
+# be a drive root, which cannot be deleted, or a junction, which would come back as a real folder.
+function Clear-InstallFolder {
     param([string]$InstallDir)
     foreach ($item in @(Get-ChildItem -LiteralPath $InstallDir -Force | Where-Object { $_.Name -ine $InstallMarkerName })) {
         if ($item.PSIsContainer -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Remove-DirectoryLink $item.FullName }
         else { Remove-Item -LiteralPath $item.FullName -Recurse -Force }
     }
-    Remove-Item -LiteralPath $InstallDir -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $InstallDir $InstallMarkerName) -Force
 }
 
 # Points the fixed path at the folder just published: creates the junction, or retargets the one an
@@ -530,17 +535,29 @@ function New-Junction {
     New-Item -ItemType Junction -Path $Path -Target $Target | Out-Null
 }
 
+function Get-ShortcutPath { return Join-Path ([Environment]::GetFolderPath('Programs')) $ShortcutName }
+
 # A Start Menu entry the user can pin to the taskbar with a right-click. Pinning itself cannot be
-# scripted on Windows 11.
-function Write-StartMenuShortcut {
+# scripted on Windows 11. A failure is a warning: the build is installed and current by then, and a run
+# that finds only the entry missing writes it (build.ps1).
+function Set-StartMenuShortcut {
     param([string]$InstallDir)
-    $linkPath = Join-Path ([Environment]::GetFolderPath('Programs')) $ShortcutName
+    try { Write-ShortcutFile $InstallDir }
+    catch {
+        Write-Warn "the Start Menu entry could not be written - $($_.Exception.Message)"
+        Write-Warn "the build itself is installed; run this script again to write only the entry"
+        return
+    }
+    Write-Ok "Start Menu entry at $(Get-ShortcutPath)"
+}
+
+function Write-ShortcutFile {
+    param([string]$InstallDir)
     $shell    = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut($linkPath)
+    $shortcut = $shell.CreateShortcut((Get-ShortcutPath))
     $shortcut.TargetPath       = Join-Path $InstallDir $AppExeName
     $shortcut.WorkingDirectory = $InstallDir
     $shortcut.IconLocation     = (Join-Path $InstallDir $AppExeName) + ',0'
     $shortcut.Description      = 'DiffusionNexus Studio, the stable build from this PC'
     $shortcut.Save()
-    return $linkPath
 }

@@ -1,14 +1,15 @@
 @echo off
 setlocal
-set "RC="
 where pwsh >nul 2>nul
-if errorlevel 1 (
-    echo This needs PowerShell 7: https://aka.ms/powershell
-    set "RC=1"
-) else (
-    pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0build.ps1" %*
-)
-if not defined RC set "RC=%ERRORLEVEL%"
+if errorlevel 1 goto :nopwsh
+rem On a line of its own, never inside ( ): a ) in an argument would end the block.
+pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0build.ps1" %*
+set "RC=%ERRORLEVEL%"
+goto :wait
+:nopwsh
+echo This needs PowerShell 7: https://aka.ms/powershell
+set "RC=1"
+:wait
 rem A failed build always waits for a key. A good one waits only when this file was started from
 rem Explorer - a double click, whose window closes the moment it ends. Started from PowerShell, Git
 rem Bash, an open Command Prompt, a task or a CI step it does not wait: the output stays on screen,

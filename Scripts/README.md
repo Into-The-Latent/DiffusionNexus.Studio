@@ -25,9 +25,11 @@ Older versions stay beside the new one. Delete them by hand when you like.
 
 ### The version
 
-It is the number the release button would give next, plus the number of commits on `main`: `0.1.4.170`.
-It is stamped for this build only. Nothing is committed, tagged or pushed, so the repository still holds
-no version and the tags stay the only record. Building the same commit twice is refused.
+It is the patch after the highest release tag, as the release button counts it, plus the number of commits
+on `main`: `0.1.4.170`. It is stamped for this build only. Nothing is committed, tagged or pushed, so the
+repository still holds no version and the tags stay the only record. A version that is already installed is
+refused: the number only moves with a new commit or a new release. If just its Start Menu entry is missing,
+the script writes that and stops.
 
 ### What it refuses
 
@@ -37,8 +39,9 @@ no version and the tags stay the only record. Building the same commit twice is 
 - **A folder that is not ours.** Every folder the script fills gets a `diffusionnexusstudio-install.json`
   marker, and nothing is ever deleted from a folder without one.
 
-If a build fails before the copy, `E:\StableVersion` is as it was. If it fails later, the current version
-still opens, and the next run cleans up the half-made folder.
+If a build fails before the copy, `E:\StableVersion` is as it was. If the copy or the link fails, the
+current version still opens. The next run of the same commit cleans up the half-made folder; once `main` has
+moved on, delete that folder by hand.
 
 ### Beside the installed Studio
 

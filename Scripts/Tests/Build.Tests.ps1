@@ -5,7 +5,7 @@
 #
 # The real build.ps1 runs in a throwaway repo with a real git origin. Only three things are replaced, in
 # the fixture's copy of _common.ps1: the stable root (a temp folder, never E:\StableVersion), dotnet,
-# and the Start Menu entry.
+# and where the Start Menu entry goes.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'TestKit.ps1')
 
@@ -18,7 +18,12 @@ $fakes = @'
 
 $script:DefaultInstallRoot = '__ROOT__'
 $script:FakeLog = '__LOG__'
-function Write-StartMenuShortcut { param([string]$InstallDir) Add-Content -LiteralPath $FakeLog "shortcut $InstallDir"; 'the Start Menu' }
+function Get-ShortcutPath { "$FakeLog.lnk" }
+function Write-ShortcutFile { param([string]$InstallDir)
+    if ($env:FAKE_SHORTCUT_FAILS) { throw 'the Start Menu is read-only' }
+    Add-Content -LiteralPath $FakeLog "shortcut $InstallDir"
+    [IO.File]::WriteAllText((Get-ShortcutPath), '')
+}
 function dotnet {
     $global:LASTEXITCODE = 0
     Add-Content -LiteralPath $FakeLog "dotnet $($args -join ' ') [in $((Get-Location).ProviderPath)]"
@@ -45,7 +50,7 @@ if ($env:FAKE_JUNCTION_FAILS) {
 
 # A clone on main, level with a bare origin, tagged v0.2.0 and one commit on.
 function New-BuildFixture {
-    $base = Join-Path ([IO.Path]::GetTempPath()) ("studio build o'test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $base = Join-Path ([IO.Path]::GetTempPath()) ("studio build o'test [x]-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $script:FixtureRoots.Add($base)
     $f = [pscustomobject]@{ Base = $base; Repo = "$base\repo"; Root = "$base\stable"; Origin = "$base\origin.git"; Log = "$base\calls.log"; Link = "$base\stable\DiffusionNexusStudio" }
     foreach ($dir in "$($f.Repo)\Scripts", $f.Root) { [void][IO.Directory]::CreateDirectory($dir) }
@@ -149,6 +154,21 @@ try {
     (Get-Content -LiteralPath "$first\$marker" -Raw).Replace('"complete": true', '"complete": false') | Set-Content -LiteralPath "$first\$marker"
     Assert-BuildRefused (Invoke-Build $f) $f 'already installed' 'refused for the folder the link leads to, whatever its marker says'
 
+    (Get-Content -LiteralPath "$first\$marker" -Raw).Replace('"complete": false', '"complete": true') | Set-Content -LiteralPath "$first\$marker"
+
+    Write-Host 'Only the Start Menu entry is missing'
+    Remove-Item -LiteralPath "$($f.Log).lnk"
+    Assert-BuildRefused (Invoke-Build $f @('-NoShortcut')) $f 'already installed' '-NoShortcut asks for nothing'
+    $r = Invoke-Build $f
+    Assert-True ($r.ExitCode -eq 0 -and (Get-Log $f).Contains("shortcut $($f.Link)")) 'the next run writes it' $r.Output
+    Assert-True ((Get-Log $f) -notmatch 'dotnet (build|publish)') 'and builds nothing' (Get-Log $f)
+
+    Write-Host 'The current version was deleted by hand'
+    Remove-Item -LiteralPath $first -Recurse -Force
+    $r = Invoke-Build $f
+    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$($f.Link)\$studio")) 'the next run rebuilds it' $r.Output
+    [IO.File]::WriteAllText($f.Log, '')
+
     Write-Host 'The next commit'
     Push-Commit $f 'three'
     [IO.File]::WriteAllText("$($f.Repo)\src\DiffusionNexus.Studio.Electron\bin\Release\net10.0\win-x64\publish\win-unpacked\stale.dll", 'old')
@@ -175,7 +195,10 @@ try {
     Switch-Branch $f.Repo 'main'
     [IO.File]::WriteAllText("$($f.Repo)\new.cs", '')
     Assert-BuildRefused (Invoke-Build $f) $f '(?s)uncommitted or untracked.*new\.cs' 'an untracked file'
+    Invoke-FixtureGit $f.Repo @('config', 'status.showUntrackedFiles', 'no') | Out-Null
+    Assert-BuildRefused (Invoke-Build $f) $f 'uncommitted or untracked' 'an untracked file the git config hides'
     Remove-Item -LiteralPath "$($f.Repo)\new.cs"
+    Assert-BuildRefused (Invoke-Build $f @('-InstallDir', '')) $f '-InstallDir is empty' 'an empty -InstallDir is no stable build'
     Add-Commit $f.Repo 'never pushed'
     Assert-BuildRefused (Invoke-Build $f) $f '1 commit\(s\) ahead of origin/main' 'a main ahead of origin'
     Invoke-FixtureGit $f.Repo @('push', '--quiet', 'origin', 'main') | Out-Null
@@ -215,6 +238,19 @@ try {
         Assert-True ($r.ExitCode -eq 1 -and $r.Output.Contains("$file is missing")) "a publish without $file" $r.Output
         Assert-Equal @(Get-ChildItem -LiteralPath $f.Root).Count 0 "a publish without $file (the root is untouched)"
     }
+
+    $f = New-BuildFixture
+    $null = Invoke-Build $f
+    $held = [IO.File]::Open("$($f.Repo)\src\DiffusionNexus.Studio.Electron\bin\Release\net10.0\win-x64\publish\win-unpacked\$studio", 'Open', 'Read', 'None')
+    Push-Commit $f 'three'
+    try { $r = Invoke-Build $f } finally { $held.Dispose() }
+    Assert-True ($r.ExitCode -eq 1 -and $r.Output -match '(?s)Could not empty .*The stable root is as it was') 'a publish folder something holds' $r.Output
+
+    Write-Host 'A Start Menu entry that cannot be written'
+    $f = New-BuildFixture
+    $r = Invoke-Build $f @() @{ FAKE_SHORTCUT_FAILS = '1' }
+    Assert-True ($r.ExitCode -eq 0 -and $r.Output -match 'could not be written - the Start Menu is read-only') 'is a warning' $r.Output
+    Assert-True ((Read-Marker $f.Link).complete -eq $true) 'the build is installed'
 
     Write-Host 'A current link that cannot be made'
     $f = New-BuildFixture
@@ -260,6 +296,17 @@ try {
     Assert-Equal (Read-Marker $oneOff).version "0.2.1-oneoff.g$sha.dirty" 'says when it holds uncommitted changes'
     Assert-True (-not (Test-Path -LiteralPath "$oneOff\leftover.dll")) 'replaces an earlier one-off'
 
+    Write-Host 'A one-off build through a junction'
+    $far = "$($f.Base)\far"
+    [void][IO.Directory]::CreateDirectory($far)
+    $alias = "$($f.Base)\alias"
+    New-Item -ItemType Junction -Path $alias -Target $far | Out-Null
+    $null = Invoke-Build $f @('-InstallDir', $alias)
+    $r = Invoke-Build $f @('-InstallDir', $alias)
+    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$far\$studio")) 'a second one still goes through it' $r.Output
+    Assert-Equal (Get-LinkTarget $alias) $far 'the junction stays a junction'
+    [IO.Directory]::Delete($alias, $false)
+
     Write-Host 'Where a one-off build may not go'
     [IO.File]::WriteAllText($f.Log, '')
     Assert-BuildRefused (Invoke-Build $f @('-InstallDir', "$($f.Repo)\out")) $f 'outside the repo' 'the repo'
@@ -268,6 +315,8 @@ try {
     New-Item -ItemType Junction -Path $alias -Target $f.Root | Out-Null
     Assert-BuildRefused (Invoke-Build $f @('-InstallDir', "$alias\test")) $f 'outside the stable root' 'the stable root through a junction'
     [IO.Directory]::Delete($alias, $false)
+    $free = [char[]](90..68) | Where-Object { -not (Test-Path -LiteralPath "$($_):\") } | Select-Object -First 1
+    Assert-BuildRefused (Invoke-Build $f @('-InstallDir', "$($free):\x")) $f "There is no $($free):" 'a drive that is not there'
     $other = "$($f.Base)\other"
     [void][IO.Directory]::CreateDirectory($other)
     [IO.File]::WriteAllText("$other\mine.txt", 'keep')
@@ -290,6 +339,9 @@ try {
         [IO.File]::WriteAllText($f.Log, '')
         Assert-BuildRefused (Invoke-Build $f @('-InstallDir', $oneOff)) $f "is running from .* \(PID $($running.Id)\)" 'in the one-off folder'
     }
+    finally { $running.Kill(); $running.WaitForExit() }
+    $running = Start-StandIn "$($f.Repo)\src\DiffusionNexus.Studio.Electron\bin\Release\net10.0\win-x64\publish\win-unpacked"
+    try { Assert-BuildRefused (Invoke-Build $f @('-InstallDir', "$($f.Base)\two")) $f "is running from .*publish \(PID $($running.Id)\)" 'in the publish folder' }
     finally { $running.Kill(); $running.WaitForExit() }
     $f = New-BuildFixture
     $null = Invoke-Build $f
@@ -354,6 +406,10 @@ else { 'share=True'; 'shareRoot=False'; 'no admin share here: not checked' }
         Assert-Equal $r.ExitCode $case.Code "$($case.Name) (exit $($case.Code))"
         Assert-True (($r.Output -match 'Press any key') -eq $case.Waits) $case.Name $r.Output
     }
+    [IO.File]::WriteAllText("$cmdDir\args.cmd", "@call `"%~dp0build.cmd`" 5 C:\Builds(1)\x`r`n@exit /b %ERRORLEVEL%`r`n")
+    [IO.File]::WriteAllText("$cmdDir\build.ps1", 'param([int]$Code, [string]$Folder) "folder=$Folder"; exit $Code')
+    $output = $null | & "$cmdDir\args.cmd" 2>&1
+    Assert-True ($LASTEXITCODE -eq 5 -and "$output" -match 'folder=C:\\Builds\(1\)\\x') 'a ) in an argument reaches the script' "$output"
     Assert-Match (Invoke-Wrapper 0 'perhaps').Output 'neither never nor always' 'another value is reported'
     Assert-True ([IO.File]::ReadAllText("$scripts\build.cmd") -notmatch '(?<!\r)\n') 'build.cmd has CRLF line endings'
 
