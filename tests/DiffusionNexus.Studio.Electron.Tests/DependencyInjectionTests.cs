@@ -88,13 +88,13 @@ public class DependencyInjectionTests
     }
 
     [Fact]
-    public void The_loras_feed_the_search()
+    public void The_datasets_and_the_loras_feed_the_search()
     {
         using var provider = BuildAppContainer();
 
-        // Nothing opens the library here, and the group says so.
-        provider.GetRequiredService<SearchIndex>().Find("zzz", ContentMode.Nsfw).Groups.Should().ContainSingle()
-            .Which.Should().Match<SearchGroup>(g => g.Kind == SearchKind.Loras && g.Message == "Opening your library…");
+        // Nothing reads the datasets or opens the library here, and each group says so.
+        provider.GetRequiredService<SearchIndex>().Find("zzz", ContentMode.Nsfw).Groups.Select(g => (g.Kind, g.Message)).Should().Equal(
+            (SearchKind.Datasets, "Loading datasets…"), (SearchKind.Loras, "Opening your library…"));
     }
 
     [Fact]
