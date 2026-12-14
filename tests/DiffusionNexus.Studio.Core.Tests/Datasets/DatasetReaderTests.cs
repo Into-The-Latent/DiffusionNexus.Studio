@@ -257,7 +257,8 @@ public sealed class DatasetReaderTests : IDisposable
         _folder.Write(@"set\V1\A.png");
         _folder.Write(@"set\V1\A.txt", "ein Kätzchen\r\nmit Hut");
 
-        Content("set", 1).Items.Select(i => (i.Media.Name, i.Caption)).Should().Equal(("A.png", "ein Kätzchen\r\nmit Hut"), ("b.png", ""));
+        Content("set", 1).Items.Select(i => (i.Media.Name, i.Caption))
+            .Should().Equal([("A.png", "ein Kätzchen\nmit Hut"), ("b.png", "")], "a text box only knows \\n; saving keeps the file's own line ends");
     }
 
     [Fact]

@@ -29,6 +29,10 @@ public static class DatasetSettingsFile
     private const string DescriptionsKey = "VersionDescriptions";
     private const string MadeFromKey = "VersionBranchedFrom";
     private const string NsfwKey = "VersionNsfwFlags";
+    private const string CurrentVersionKey = "CurrentVersion";
+    private const string TrainingRunsKey = "TrainingRuns";
+
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     internal static string PathIn(string datasetFolder) => Path.Combine(datasetFolder, ".dataset", "config.json");
 
@@ -66,6 +70,98 @@ public static class DatasetSettingsFile
             PerVersion(document, MadeFromKey, Number).ToDictionary(p => p.Key, p => p.Value!.Value),
             PerVersion(document, NsfwKey, Flag).Where(p => p.Value is true).Select(p => p.Key).ToHashSet(),
             null);
+    }
+
+    /// <summary>
+    /// Reads the file again, makes the change and writes it back, so a change the old app made meanwhile stays. Throws
+    /// <see cref="DatasetFileException"/> and changes nothing when the file cannot be used or written.
+    /// </summary>
+    public static void Update(string datasetFolder, Action<DatasetSettingsChange> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        JsonObject document;
+        try
+        {
+            document = ReadDocument(datasetFolder) ?? new JsonObject();
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex) || ex is JsonException or ArgumentException or InvalidDataException)
+        {
+            throw new DatasetFileException("The settings file of this dataset cannot be used, so it was not changed.", ex);
+        }
+
+        TakeOverOlderKeys(document);
+        change(new DatasetSettingsChange(document));
+
+        var path = PathIn(datasetFolder);
+        try
+        {
+            // Not for a dataset that is gone: that would bring back an empty folder with its name.
+            if (!Directory.Exists(datasetFolder)) throw new DirectoryNotFoundException("The dataset's folder is gone.");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            AtomicFile.WriteAllText(path, document.ToJsonString(Indented));
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            throw new DatasetFileException($"The settings of this dataset could not be saved: {ex.Message}", ex);
+        }
+
+        AtomicFile.TryDelete(OldPathIn(datasetFolder));
+    }
+
+    // The old app reads these two only when the newer keys are missing. Left in place they would bring back a category or
+    // a description the user cleared.
+    private static void TakeOverOlderKeys(JsonObject document)
+    {
+        if (document.ContainsKey(OldCategoryKey))
+        {
+            if (Number(document[CategoryKey]) is null && Number(document[OldCategoryKey]) is { } category)
+                document[CategoryKey] = category;
+            document.Remove(OldCategoryKey);
+        }
+
+        if (Text(document[OldDescriptionKey]) is { } description)
+        {
+            if (description.Length > 0 && PerVersion(document, DescriptionsKey, Text).Count == 0)
+                PerVersionObject(document, DescriptionsKey)["1"] = description;
+            document[OldDescriptionKey] = null;
+        }
+    }
+
+    // The object of a per-version key, to write into. A value of another kind is replaced: nobody can read it.
+    private static JsonObject PerVersionObject(JsonObject document, string key)
+    {
+        if (document[key] is JsonObject versions) return versions;
+
+        var fresh = new JsonObject();
+        document[key] = fresh;
+        return fresh;
+    }
+
+    private static string Key(int version) => version.ToString(CultureInfo.InvariantCulture);
+
+    internal static void SetCategory(JsonObject document, int? index) => document[CategoryKey] = index;
+
+    internal static void SetType(JsonObject document, DatasetType? type) => document[TypeKey] = (int?)type;
+
+    internal static void SetDescription(JsonObject document, int version, string text)
+    {
+        if (text.Length > 0) PerVersionObject(document, DescriptionsKey)[Key(version)] = text;
+        else (document[DescriptionsKey] as JsonObject)?.Remove(Key(version));
+    }
+
+    internal static void SetNsfw(JsonObject document, int version, bool nsfw) =>
+        PerVersionObject(document, NsfwKey)[Key(version)] = nsfw;
+
+    internal static void SetMadeFrom(JsonObject document, int version, int madeFrom) =>
+        PerVersionObject(document, MadeFromKey)[Key(version)] = madeFrom;
+
+    internal static void SetCurrent(JsonObject document, int version) => document[CurrentVersionKey] = version;
+
+    internal static void Forget(JsonObject document, int version)
+    {
+        foreach (var key in new[] { DescriptionsKey, MadeFromKey, NsfwKey, TrainingRunsKey })
+            (document[key] as JsonObject)?.Remove(Key(version));
     }
 
     // The file as it is; null when there is none. Throws when it cannot be read or used.
@@ -106,4 +202,42 @@ public static class DatasetSettingsFile
     private static int? Number(JsonNode? node) => node is JsonValue value && value.TryGetValue<int>(out var number) ? number : null;
 
     private static bool? Flag(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : null;
+}
+
+/// <summary>The changes a dataset's settings file can be given. Everything not named here stays as it is in the file.</summary>
+public sealed class DatasetSettingsChange
+{
+    private readonly JsonObject _document;
+
+    internal DatasetSettingsChange(JsonObject document) => _document = document;
+
+    /// <summary>The category's place in the list of categories; null: none.</summary>
+    public void SetCategory(int? index) => DatasetSettingsFile.SetCategory(_document, index);
+
+    public void SetType(DatasetType? type) => DatasetSettingsFile.SetType(_document, type);
+
+    public void SetDescription(int version, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        DatasetSettingsFile.SetDescription(_document, version, text.Trim());
+    }
+
+    public void SetNsfw(int version, bool nsfw) => DatasetSettingsFile.SetNsfw(_document, version, nsfw);
+
+    /// <summary>A new version, which is then the current one.</summary>
+    public void AddVersion(int version, int? madeFrom, bool nsfw)
+    {
+        // The number may have belonged to a version that was deleted in Explorer: none of its values is the new one's.
+        DatasetSettingsFile.Forget(_document, version);
+        if (madeFrom is { } from) DatasetSettingsFile.SetMadeFrom(_document, version, from);
+        DatasetSettingsFile.SetNsfw(_document, version, nsfw);
+        DatasetSettingsFile.SetCurrent(_document, version);
+    }
+
+    /// <param name="current">The version the old app opens from now on.</param>
+    public void RemoveVersion(int version, int current)
+    {
+        DatasetSettingsFile.Forget(_document, version);
+        DatasetSettingsFile.SetCurrent(_document, current);
+    }
 }
