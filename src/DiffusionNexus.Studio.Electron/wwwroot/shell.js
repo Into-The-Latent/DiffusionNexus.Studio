@@ -8,6 +8,7 @@
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
 window.dnShell = (() => {
     let handler = null;
+    let focusHandler = null;
 
     // A file dropped outside a drop area is ignored. Without this the window would open it in place of the app.
     window.addEventListener('dragover', e => e.preventDefault());
@@ -23,6 +24,7 @@ window.dnShell = (() => {
     };
     const hasFiles = e => Array.from(e.dataTransfer ? e.dataTransfer.types : []).includes('Files');
     const dropAreas = new Map();
+    const dialogs = new Map();
 
     return {
         // Files dropped on the element go to the component's Dropped(paths). The class "drag-over" marks the element while
@@ -93,11 +95,44 @@ window.dnShell = (() => {
                 }
             };
             document.addEventListener('keydown', handler);
+
+            // Back in the window: pages that show the disk look again.
+            if (focusHandler) window.removeEventListener('focus', focusHandler);
+            focusHandler = () => dotNetRef.invokeMethodAsync('WindowFocused');
+            window.addEventListener('focus', focusHandler);
         },
 
         unregisterHotkeys() {
             if (handler) document.removeEventListener('keydown', handler);
             handler = null;
+            if (focusHandler) window.removeEventListener('focus', focusHandler);
+            focusHandler = null;
+        },
+
+        // A dialog opened: its first field gets the focus, Tab stays inside, and the element that had the focus gets it
+        // back when the dialog goes.
+        openDialog(dialog) {
+            if (!dialog) return;
+            const before = document.activeElement;
+            const fields = () => Array.from(dialog.querySelectorAll('input,select,textarea,button')).filter(e => !e.disabled && e.offsetParent !== null);
+            dialog.addEventListener('keydown', e => {
+                if (e.key !== 'Tab') return;
+                const all = fields();
+                if (all.length === 0) return;
+                const at = all.indexOf(document.activeElement);
+                if (e.shiftKey ? at <= 0 : at === all.length - 1) {
+                    e.preventDefault();
+                    all[e.shiftKey ? all.length - 1 : 0].focus();
+                }
+            });
+            dialogs.set(dialog, before);
+            (fields()[0] || dialog).focus();
+        },
+
+        closeDialog(dialog) {
+            const before = dialogs.get(dialog);
+            dialogs.delete(dialog);
+            if (before && before.isConnected) before.focus();
         },
 
         scrollToMarkedRow(list) {

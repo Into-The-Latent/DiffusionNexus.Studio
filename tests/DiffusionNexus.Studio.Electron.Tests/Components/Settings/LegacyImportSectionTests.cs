@@ -335,7 +335,7 @@ public class LegacyImportSectionTests : BunitContext
 
         Text(cut, ".li-brought .li-sub").Should().Be("Settings in Studio that came from DiffusionNexus");
         Text(cut, ".li-brought-line").Should().Be(
-            "3 LoRA folders, 2 gallery folders, 4 base model folders, dataset storage folder, 2 dataset categories, Civitai key, HuggingFace key");
+            "3 LoRA folders, 2 gallery folders, 4 base model folders, 2 dataset categories, Civitai key, HuggingFace key");
 
         // Nowhere: not as text, not in an attribute, not in a comment.
         cut.Markup.Should().NotContain(civitai).And.NotContain(huggingface);
@@ -358,7 +358,7 @@ public class LegacyImportSectionTests : BunitContext
 
         var cut = RenderSection();
 
-        Text(cut, ".li-brought-line").Should().Be("1 LoRA folder, 1 gallery folder, 1 base model folder, dataset storage folder, 1 dataset category");
+        Text(cut, ".li-brought-line").Should().Be("1 LoRA folder, 1 gallery folder, 1 base model folder, 1 dataset category");
     }
 
     [Fact]

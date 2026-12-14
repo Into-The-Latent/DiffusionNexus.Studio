@@ -1,0 +1,76 @@
+using Bunit;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Components.Layout;
+using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Sections;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
+
+/// <summary>The dataset pages over real folders in the temp folder, as Program.cs wires them; only the desktop is a fake.</summary>
+public abstract class DatasetPagesContext : BunitContext
+{
+    internal DatasetFixture Fixture { get; } = new();
+
+    internal FakeStudioSettingsStore Settings { get; } = new();
+
+    internal FakeContentModeService Mode { get; } = new() { Mode = ContentMode.Nsfw };
+
+    internal FakeDesktopShell Shell { get; } = new();
+
+    protected DatasetPagesContext()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Settings.Settings = Fixture.StudioSettings();
+
+        Services.AddSingleton<IStudioSettingsStore>(Settings);
+        Services.AddSingleton<IContentModeService>(Mode);
+        Services.AddSingleton<IDesktopShell>(Shell);
+        Services.AddSingleton<IRecycleBin>(Fixture.Bin);
+        Services.AddSingleton<DatasetReader>();
+        Services.AddSingleton<DatasetEditor>();
+        Services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), Path.Combine(Fixture.Other, "import")));
+        Services.AddSingleton<DatasetExport>();
+        Services.AddSingleton<IDatasetList, DatasetList>();
+        Services.AddSingleton<DatasetMediaKeys>();
+        Services.AddSingleton(new DatasetPreviews(Fixture.Previews));
+        Services.AddScoped<PageSearch>();
+        Services.AddScoped<WindowFocus>();
+        Services.AddScoped<DockedViewerHost>();
+        Services.AddSingleton(new ViewerSessions());
+        Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+    }
+
+    /// <summary>The page under the header's outlet, as the layout renders it.</summary>
+    protected IRenderedComponent<IComponent> RenderWithHeader<TPage>(Action<Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder>? attributes = null)
+        where TPage : IComponent => Render(b =>
+    {
+        b.OpenElement(0, "header");
+        b.OpenComponent<SectionOutlet>(1);
+        b.AddAttribute(2, nameof(SectionOutlet.SectionName), MainLayout.HeaderSection);
+        b.CloseComponent();
+        b.CloseElement();
+        b.OpenComponent<TPage>(3);
+        attributes?.Invoke(b);
+        b.CloseComponent();
+    });
+
+    /// <summary>
+    /// Finds an element and uses it in one go on the renderer's dispatcher: the pages also render by themselves (a look at
+    /// the folders ended), and a render in between would leave the test with an element that is gone.
+    /// </summary>
+    protected static void Do<T>(IRenderedComponent<T> cut, Action act) where T : IComponent => cut.InvokeAsync(act).GetAwaiter().GetResult();
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) Fixture.Dispose();
+    }
+}

@@ -52,6 +52,7 @@ public static class HostServiceCollectionExtensions
 
         // Scoped: one per window.
         services.AddScoped<PageSearch>();
+        services.AddScoped<WindowFocus>();
 
         // Open image viewers, found by id from an undocked viewer window.
         services.AddSingleton<ViewerSessions>();

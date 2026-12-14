@@ -1,0 +1,31 @@
+using DiffusionNexus.Studio.Core.Settings;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Core.Tests.Settings;
+
+/// <summary>Where Studio keeps its files, and that a test run can have a place of its own.</summary>
+public class StudioPathsTests
+{
+    private static readonly string Own =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiffusionNexus.Studio");
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("relative")]
+    [InlineData(@"C:relative")]
+    public void WithoutAUsableTestFolder_ItIsTheUsersOwn(string? testFolder) =>
+        StudioPaths.FolderFor(testFolder).Should().Be(Own);
+
+    [Fact]
+    public void ATestFolder_TakesItsPlace() => StudioPaths.FolderFor(@"X:\studio-test").Should().Be(@"X:\studio-test");
+
+    [Fact]
+    public void TheFilesAreInIt()
+    {
+        StudioPaths.SettingsFile.Should().Be(Path.Combine(Own, "settings.json"));
+        StudioPaths.DatasetPreviewFolder.Should().Be(Path.Combine(Own, "cache", "datasets"));
+    }
+}

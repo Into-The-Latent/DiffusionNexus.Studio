@@ -3,7 +3,7 @@ using DiffusionNexus.Studio.Electron.Components.Shared;
 using FluentAssertions;
 using Xunit;
 
-namespace DiffusionNexus.Studio.Electron.Tests.Components;
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Shared;
 
 /// <summary>The part of a page files can be dropped on: shell.js hands over the paths, the page gets them as a list.</summary>
 public class DropAreaTests : BunitContext

@@ -1,0 +1,45 @@
+@implements IDisposable
+
+@* A short notice that goes away by itself: what was just done. Nothing the user must act on belongs here. *@
+@if (_text is not null)
+{
+    <div class="toast" role="status">@_text</div>
+}
+
+@code {
+    [Parameter] public TimeSpan Duration { get; set; } = TimeSpan.FromSeconds(5);
+
+    private string? _text;
+    private CancellationTokenSource? _hiding;
+
+    /// <summary>Shows the text in place of the one before it.</summary>
+    public void Show(string text)
+    {
+        _hiding?.Cancel();
+        _hiding = new CancellationTokenSource();
+        _text = text;
+        StateHasChanged();
+        _ = HideAsync(_hiding.Token);
+    }
+
+    private async Task HideAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(Duration, ct);
+            await InvokeAsync(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+
+                _text = null;
+                StateHasChanged();
+            });
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            // Another notice took its place, or the page is gone.
+        }
+    }
+
+    public void Dispose() => _hiding?.Cancel();
+}

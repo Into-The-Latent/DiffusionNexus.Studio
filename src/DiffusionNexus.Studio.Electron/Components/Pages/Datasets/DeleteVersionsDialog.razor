@@ -1,0 +1,102 @@
+@using DiffusionNexus.Studio.Core.Datasets
+@inject DatasetEditor Editor
+
+@* Which versions of a dataset go. What the Recycle Bin refuses stays, and deleting it for good is a question of its own. *@
+@if (_refused.Count == 0)
+{
+    <Dialog @key="1" Title="@($"Delete from {Dataset.Name}")" ConfirmLabel="Move to the Recycle Bin" Danger="true" ConfirmDisabled="@(_chosen.Count == 0)"
+            Summary="@Summary" OnConfirm="() => DeleteAsync(false)" OnCancel="OnCancel">
+        <p>Choose what goes. The pictures, captions and training runs of a version go with it.</p>
+        @foreach (var version in Visible.OrderByDescending(v => v.Number))
+        {
+            <label @key="version.Number" class="dlg-check dv-version">
+                <input type="checkbox" checked="@_chosen.Contains(version.Number)" @onchange="e => Choose(version.Number, e.Value is true)" />
+                <span class="dv-name">V@(version.Number)@(version.Description.Length > 0 ? $" · {version.Description}" : "")</span>
+                <span class="dlg-count">@DatasetText.Contents([version])@(version.TrainingRuns > 0 ? $" · {DatasetText.Runs(version.TrainingRuns)}" : "")</span>
+            </label>
+        }
+        @if (HiddenCount > 0)
+        {
+            <p class="dv-hidden">@(HiddenCount == 1 ? "1 version is hidden by SFW mode and stays." : $"{HiddenCount} versions are hidden by SFW mode and stay.")</p>
+        }
+        <p class="dlg-error" role="alert">@_error</p>
+    </Dialog>
+}
+else
+{
+    <Dialog @key="2" Title="Delete for good?" ConfirmLabel="Delete for good" Danger="true" OnConfirm="() => DeleteAsync(true)" OnCancel="FinishAsync">
+        <p>@DatasetText.Names(_refused) could not be moved to the Recycle Bin. A file in it may be in use, or its drive has no Recycle Bin. Nothing was deleted from it.</p>
+        <p>You can delete it for good instead. That cannot be undone.</p>
+        <p class="dlg-error" role="alert">@_error</p>
+    </Dialog>
+}
+
+@code {
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    /// <summary>The versions the content mode shows: only these can be chosen.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetVersion> Visible { get; set; } = [];
+
+    [Parameter] public int HiddenCount { get; set; }
+
+    /// <summary>The versions that are ticked at first.</summary>
+    [Parameter, EditorRequired] public IReadOnlyCollection<int> Chosen { get; set; } = [];
+
+    /// <summary>Something was deleted; the text says what.</summary>
+    [Parameter, EditorRequired] public EventCallback<string> OnDeleted { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private readonly HashSet<int> _chosen = [];
+    private readonly List<int> _gone = [];
+    private IReadOnlyList<int> _refused = [];
+    private string? _error;
+
+    private int Total => Visible.Count + HiddenCount;
+
+    private string Summary => _chosen.Count == Total ? "The whole dataset goes" : $"{DatasetText.Versions(_chosen.Count)} of {Total}";
+
+    protected override void OnInitialized() => _chosen.UnionWith(Chosen);
+
+    private void Choose(int version, bool chosen)
+    {
+        if (chosen) _chosen.Add(version);
+        else _chosen.Remove(version);
+    }
+
+    private async Task DeleteAsync(bool forGood)
+    {
+        _error = null;
+        IReadOnlyList<int> asked = forGood ? _refused : [.. _chosen.Order()];
+        try
+        {
+            var result = await Editor.DeleteVersionsAsync(Dataset, asked, forGood);
+
+            // The dataset's own folder is named when all of it was to go.
+            List<int> stayed =
+            [
+                .. Visible.Where(v => asked.Contains(v.Number) && result.NotDeleted.Any(p => p == v.Folder || p == Dataset.Folder)).Select(v => v.Number)
+            ];
+            _gone.AddRange(asked.Except(stayed));
+            if (stayed.Count == 0)
+            {
+                await OnDeleted.InvokeAsync(Message(forGood));
+                return;
+            }
+
+            _refused = stayed;
+            if (forGood) _error = "It could not be deleted. A file in it is in use by another program.";
+        }
+        catch (DatasetFileException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    // "Delete for good" was declined: what did go to the Recycle Bin before is still reported.
+    private Task FinishAsync() => _gone.Count > 0 ? OnDeleted.InvokeAsync(Message(forGood: false)) : OnCancel.InvokeAsync();
+
+    private string Message(bool forGood) =>
+        (_gone.Count == Total ? Dataset.Name : $"{DatasetText.Names(_gone)} of {Dataset.Name}")
+        + (forGood ? " deleted for good." : " moved to the Recycle Bin.");
+}

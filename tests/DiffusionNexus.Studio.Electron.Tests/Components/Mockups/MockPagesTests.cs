@@ -34,6 +34,11 @@ public class MockPagesTests : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Data.Store.IStudioDatabase>(new FakeStudioDatabase());
         Services.AddSingleton<DiffusionNexus.Studio.Core.Settings.IStudioSettingsStore>(new FakeStudioSettingsStore());
         Services.AddSingleton<IDesktopShell>(new FakeDesktopShell());
+
+        // #36: and the real "Datasets" section.
+        Services.AddSingleton<DiffusionNexus.Studio.Core.Datasets.DatasetReader>();
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList, DiffusionNexus.Studio.Electron.Services.Datasets.DatasetList>();
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
     private const string MockNamespace = "DiffusionNexus.Studio.Electron.Components.Mockups";
@@ -58,7 +63,7 @@ public class MockPagesTests : BunitContext
         MockPageTypes().Should().Contain(
         [
             typeof(GalleryPage), typeof(ImageComparerPage), typeof(ImageEditorPage),
-            typeof(WorkflowsPage), typeof(InstallerManagerPage), typeof(SettingsPage), typeof(DatasetList), typeof(DatasetPage),
+            typeof(WorkflowsPage), typeof(InstallerManagerPage), typeof(SettingsPage), typeof(DatasetPage),
         ]);
     }
 
@@ -128,62 +133,6 @@ public class MockPagesTests : BunitContext
     }
 
     [Fact]
-    public void Dataset_list_links_each_dataset()
-    {
-        var cut = Render<DatasetList>();
-
-        var cards = cut.FindAll("a.dataset-card");
-        cards.Should().HaveCount(4);
-        cut.Find("a.dataset-card[href='datasets/anime-girl']").TextContent.Should()
-            .Contain("Anime Girl").And.Contain("3 versions").And.Contain("48 images");
-    }
-
-    [Fact]
-    public void New_dataset_card_shows_the_note()
-    {
-        var cut = Render<DatasetList>();
-
-        cut.Find(".new-dataset").Click();
-
-        cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would create a new dataset"));
-    }
-
-    // ---------- #29: the header's search box narrows the Datasets page ----------
-
-    private static IReadOnlyList<string> DatasetNames(IRenderedComponent<DatasetList> cut) =>
-        [.. cut.FindAll("a.dataset-card .dc-name").Select(n => n.TextContent)];
-
-    [Fact]
-    public void Datasets_AreNarrowedByTheSearchBox_WithTheNote()
-    {
-        var search = Services.GetRequiredService<PageSearch>();
-        var cut = Render<DatasetList>();
-        search.Narrows.Should().Be(SearchKind.Datasets);
-        cut.FindAll(".search-note").Should().BeEmpty();
-
-        cut.InvokeAsync(() => search.SetText("CYBER"));
-
-        DatasetNames(cut).Should().Equal("Cyberpunk City");
-        cut.Find(".search-note").TextContent.Should().Be("1 of 4 datasets matches \"CYBER\" · Clear search");
-        cut.FindAll(".new-dataset").Should().BeEmpty("it is no search result");
-
-        cut.Find(".search-note button").Click();
-        DatasetNames(cut).Should().HaveCount(4);
-        cut.FindAll(".new-dataset").Should().ContainSingle();
-    }
-
-    [Fact]
-    public void Datasets_NoMatch_SaysSo()
-    {
-        var cut = Render<DatasetList>();
-
-        cut.InvokeAsync(() => Services.GetRequiredService<PageSearch>().SetText("xyz"));
-
-        DatasetNames(cut).Should().BeEmpty();
-        cut.Find(".search-note").TextContent.Should().Be("None of the 4 datasets matches \"xyz\" · Clear search");
-    }
-
-    [Fact]
     public void Mock_note_hides_after_its_duration()
     {
         var notes = new MockNotes { Duration = TimeSpan.FromMilliseconds(50) };
@@ -210,49 +159,6 @@ public class MockPagesTests : BunitContext
     }
 
     // Slice 3: the dataset list follows the content mode and says what it hid.
-    [Fact]
-    public void Sfw_hides_the_nsfw_only_dataset_and_says_so()
-    {
-        _mode.Mode = ContentMode.Sfw;
-
-        var cut = Render<DatasetList>();
-
-        cut.FindAll("a.dataset-card[href='datasets/studio-portraits']").Should().BeEmpty();
-        cut.FindAll("a.dataset-card").Should().HaveCount(3);
-        cut.Find("p.hidden-note").TextContent.Should().Be("1 dataset hidden by SFW mode");
-    }
-
-    [Fact]
-    public void Sfw_card_says_how_many_versions_it_hides()
-    {
-        _mode.Mode = ContentMode.Sfw;
-
-        var card = Render<DatasetList>().Find("a.dataset-card[href='datasets/anime-girl'] .dc-meta");
-
-        card.TextContent.Should().Be("2 versions · 48 images · 1 hidden");
-    }
-
-    [Fact]
-    public void Nsfw_shows_every_dataset()
-    {
-        var cut = Render<DatasetList>();
-
-        cut.FindAll("a.dataset-card").Should().HaveCount(4);
-        cut.FindAll(".hidden-note").Should().BeEmpty();
-        cut.Find("a.dataset-card[href='datasets/anime-girl'] .dc-meta").TextContent.Should().Be("3 versions · 48 images");
-    }
-
-    [Fact]
-    public async Task The_list_follows_a_switch()
-    {
-        var cut = Render<DatasetList>();
-
-        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
-
-        cut.WaitForAssertion(() => cut.FindAll("a.dataset-card").Should().HaveCount(3));
-    }
-
-    // Review round 2 of #10: the editor hand-off follows the mode like every other page.
     [Fact]
     public void Image_editor_hides_an_nsfw_image_in_sfw_mode()
     {

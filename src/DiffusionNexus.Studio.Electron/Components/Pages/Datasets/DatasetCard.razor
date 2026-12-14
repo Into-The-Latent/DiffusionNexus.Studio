@@ -1,0 +1,57 @@
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+
+@* One dataset on the overview, or one version of it ("Flatten versions"). Its numbers are those of the versions that show. *@
+<div class="ds-card">
+    <a href="@(Version is null ? DatasetLinks.Page(Dataset.Name) : DatasetLinks.Page(Dataset.Name, Version.Number, "images"))">
+        <DatasetThumb Media="Shown?.Cover" />
+        <span class="ds-name" title="@Dataset.Name">@Dataset.Name</span>
+        @if (Shown is { Description.Length: > 0 } described)
+        {
+            <span class="ds-desc" title="@described.Description">@described.Description</span>
+        }
+        <span class="ds-meta">@Meta</span>
+        @if (Dataset.SettingsError is { } error)
+        {
+            <span class="ds-error">@error</span>
+        }
+    </a>
+    <div class="ds-badges">
+        @if (Version is not null)
+        {
+            <span class="ds-badge">V@(Version.Number)</span>
+        }
+        else if (Visible.Count > 1)
+        {
+            <span class="ds-badge">@DatasetText.Versions(Visible.Count)</span>
+        }
+        @if (Runs > 0)
+        {
+            <span class="ds-badge runs">@DatasetText.Runs(Runs)</span>
+        }
+    </div>
+    <button type="button" class="ds-more" title="More" aria-label="@($"More for {Dataset.Name}")" @onclick="OnMore">⋯</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    /// <summary>The versions the content mode shows.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetVersion> Visible { get; set; } = [];
+
+    [Parameter] public int HiddenVersions { get; set; }
+
+    /// <summary>The one version this card stands for; null: the whole dataset.</summary>
+    [Parameter] public DatasetVersion? Version { get; set; }
+
+    [Parameter] public EventCallback<MouseEventArgs> OnMore { get; set; }
+
+    private DatasetVersion? Shown => Version ?? Visible.MaxBy(v => v.Number);
+
+    private IReadOnlyList<DatasetVersion> Counted => Version is null ? Visible : [Version];
+
+    private int Runs => Counted.Sum(v => v.TrainingRuns);
+
+    private string Meta =>
+        DatasetText.Contents(Counted) + (Version is null && HiddenVersions > 0 ? $" · {DatasetText.Versions(HiddenVersions)} hidden" : "");
+}

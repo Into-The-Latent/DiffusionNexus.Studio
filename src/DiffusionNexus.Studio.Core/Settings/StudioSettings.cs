@@ -139,10 +139,19 @@ public interface IStudioSettingsStore
 
 public static class StudioPaths
 {
+    /// <summary>
+    /// A folder for a test run of the app to keep everything in, so it never touches the user's own settings and library.
+    /// A full path; anything else is ignored. Never set on a user's PC.
+    /// </summary>
+    public const string DataFolderVariable = "DIFFUSIONNEXUS_STUDIO_DATA";
+
     // First, so the properties below are initialized after it.
-    private static readonly string Folder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DiffusionNexus.Studio");
+    private static readonly string Folder = FolderFor(Environment.GetEnvironmentVariable(DataFolderVariable));
+
+    internal static string FolderFor(string? testFolder) =>
+        !string.IsNullOrWhiteSpace(testFolder) && Path.IsPathFullyQualified(testFolder)
+            ? testFolder
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiffusionNexus.Studio");
 
     /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\settings.json</c>. Per app: the installer keeps its own.</summary>
     public static string SettingsFile { get; } = Path.Combine(Folder, "settings.json");

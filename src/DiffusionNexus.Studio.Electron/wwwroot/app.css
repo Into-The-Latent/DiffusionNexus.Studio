@@ -2611,6 +2611,558 @@ html, body {
 }
 
 /* ---------------------------------------------------------------------------
+   Shared parts (Components/Shared, #36): the dialog, the "⋯" menu, the short notice and the drop area.
+   --------------------------------------------------------------------------- */
+.dlg-back {
+    position: fixed;
+    inset: 0;
+    z-index: 60; /* above the docked viewer (35) and every menu: a dialog can be opened from each of them */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, .55);
+    -webkit-app-region: no-drag;
+}
+
+.dlg {
+    width: 500px;
+    max-width: calc(100vw - 40px);
+    max-height: 84vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    border: 1px solid #444;
+    border-radius: 10px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .6);
+    font-size: 13px;
+    outline: none;
+}
+
+.dlg.wide {
+    width: 720px;
+}
+
+.dlg h3 {
+    margin: 0;
+    padding: 14px 18px 10px;
+    font-size: 15px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.dlg-body {
+    padding: 2px 18px 14px;
+    overflow: auto;
+}
+
+.dlg-body p {
+    margin: 6px 0;
+    line-height: 1.45;
+    color: #cfcfcf;
+}
+
+.dlg-body h4 {
+    margin: 14px 0 5px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.dlg-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 18px;
+    border-top: 1px solid var(--border);
+}
+
+.dlg-sum,
+.dlg-busy {
+    margin-right: auto;
+    color: #cfcfcf;
+    font-size: 12.5px;
+}
+
+.dlg-busy {
+    color: var(--accent);
+}
+
+.dlg-foot button,
+.ds-page button.ds-again,
+.ds-page button.ds-choose,
+.ds-surface .ds-new,
+.add-choose button {
+    padding: 6px 14px;
+    border: 1px solid #4a4a4a;
+    border-radius: 6px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+.dlg-foot button:hover:not(:disabled),
+.ds-page button.ds-again:hover,
+.ds-page button.ds-choose:hover,
+.add-choose button:hover {
+    border-color: #777;
+}
+
+.dlg-foot button.dlg-go,
+.ds-surface .ds-new {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
+.dlg-foot button.dlg-go.danger {
+    background: #b23b3b;
+    border-color: #b23b3b;
+    color: #fff;
+}
+
+.dlg-foot button:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.dlg-field {
+    display: block;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.dlg-body input[type=text],
+.dlg-body select {
+    box-sizing: border-box;
+    background: #1a1a1b;
+    border: 1px solid #444;
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    padding: 6px 8px;
+}
+
+.dlg-field input[type=text],
+.dlg-field select {
+    display: block;
+    width: 100%;
+    margin-top: 4px;
+}
+
+.dlg-body input[type=checkbox],
+.dlg-body input[type=radio],
+.ds-flatten input {
+    accent-color: var(--accent);
+    margin: 0;
+    flex: none;
+}
+
+.dlg-cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 26px;
+}
+
+.dlg-check {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 5px 0;
+    cursor: pointer;
+}
+
+.dlg-field + .dlg-check,
+.dlg-cols + .dlg-check {
+    margin-top: 10px;
+}
+
+.dlg-check.off {
+    opacity: .4;
+    cursor: default;
+}
+
+.dlg-count {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.dlg-indent {
+    padding-left: 22px;
+}
+
+.dlg-body p.dlg-error {
+    margin: 4px 0 0;
+    min-height: 1.45em;
+    color: #ff9b9b;
+    font-size: 12px;
+}
+
+.dv-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dlg-body p.dv-hidden {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.pop-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    -webkit-app-region: no-drag;
+}
+
+.pop {
+    position: fixed;
+    z-index: 51;
+    min-width: 190px;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    background: #262626;
+    border: 1px solid #3d3d3d;
+    border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+    outline: none;
+    -webkit-app-region: no-drag;
+}
+
+.pop button {
+    padding: 6px 9px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.pop button:hover,
+.pop button:focus-visible {
+    background: #333;
+}
+
+.pop button.danger {
+    color: #ff9b9b;
+}
+
+.toast {
+    position: fixed;
+    left: 50%;
+    bottom: 40px;
+    transform: translateX(-50%);
+    z-index: 70;
+    max-width: 70vw;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: #2b2b2b;
+    border: 1px solid #4a4a4a;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+    color: var(--text);
+    font-size: 12.5px;
+}
+
+.drop-area {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+}
+
+.drop-area.drag-over::after {
+    content: attr(data-drop);
+    position: absolute;
+    inset: 6px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px dashed var(--accent);
+    border-radius: 10px;
+    background: rgba(13, 40, 37, .82);
+    color: #fff;
+    font-size: 16px;
+    pointer-events: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Datasets (Components/Pages/Datasets, #36)
+   --------------------------------------------------------------------------- */
+.ds-page {
+    padding: 6px 18px 24px;
+}
+
+.bar .ds-flatten {
+    -webkit-app-region: no-drag;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 12px;
+    font-size: 12px;
+    color: #ddd;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bar .ds-type {
+    margin-left: 12px;
+}
+
+.bar .ds-new {
+    height: 24px;
+    box-sizing: border-box;
+    margin-left: 12px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--accent);
+    color: #05221f;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bar .ds-new:hover {
+    background: var(--accent-hover);
+}
+
+.ds-notes p,
+.ds-setpage > p {
+    margin: 10px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.ds-group {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 16px 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #ddd;
+}
+
+.ds-group small {
+    color: var(--muted);
+    font-weight: 400;
+    font-size: 12px;
+}
+
+.ds-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px;
+}
+
+.ds-card {
+    position: relative;
+    min-width: 0;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #1d1d1e;
+}
+
+.ds-card:hover {
+    border-color: #4a4a4a;
+}
+
+.ds-card > a {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 10px;
+    border-radius: 8px;
+    color: var(--text);
+    text-decoration: none;
+}
+
+.ds-card .ds-thumb {
+    height: auto;
+    aspect-ratio: 4 / 3;
+    margin-bottom: 6px;
+}
+
+/* A column does not press its lines together: their lower halves would be cut off. */
+.ds-card > a > * {
+    flex: none;
+}
+
+.ds-card .ds-thumb img,
+.ds-card .ds-thumb video {
+    object-position: center 25%; /* the heads of portraits */
+}
+
+.ds-name,
+.ds-desc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ds-name {
+    font-weight: 600;
+    font-size: 13.5px;
+}
+
+.ds-desc {
+    font-size: 11.5px;
+    color: #b8b8b8;
+}
+
+.ds-meta {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.ds-error {
+    color: #f0b35e;
+    font-size: 11.5px;
+}
+
+.ds-badges {
+    position: absolute;
+    left: 16px;
+    top: 16px;
+    display: flex;
+    gap: 4px;
+    pointer-events: none;
+}
+
+.ds-badge {
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, .72);
+    color: #9fe3d9;
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+.ds-badge.runs {
+    color: #f2cf8d;
+}
+
+.ds-more {
+    position: absolute;
+    right: 15px;
+    top: 15px;
+    width: 26px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: rgba(0, 0, 0, .65);
+    color: #eee;
+    cursor: pointer;
+    opacity: 0;
+}
+
+.ds-card:hover .ds-more,
+.ds-more:focus-visible {
+    opacity: 1;
+}
+
+.ds-more:hover {
+    background: var(--accent);
+    color: #05221f;
+}
+
+/* A dataset's picture, wherever it is small. */
+.ds-thumb {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #161617;
+}
+
+.ds-thumb img,
+.ds-thumb video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.ds-thumb video {
+    pointer-events: none;
+}
+
+.ds-nopic,
+.ds-film {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+.ds-film {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.ds-nopic,
+.ds-thumb.no-pic img,
+.ds-thumb.no-pic video {
+    display: none;
+}
+
+.ds-thumb.no-pic .ds-nopic {
+    display: flex;
+}
+
+.ds-video-mark {
+    position: absolute;
+    left: 5px;
+    top: 5px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, .65);
+    color: #9fd4ff;
+    font-size: 10px;
+}
+
+.ds-surface {
+    max-width: 520px;
+    margin: 12vh auto 0;
+    text-align: center;
+    color: #cfcfcf;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.ds-surface-title {
+    color: var(--text);
+    font-size: 17px;
+    font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
    MOCKUP pages (slice 2): the marker, the note, the placeholders and the
    dataset page. Goes with Components/Mockups when the real modules arrive.
    --------------------------------------------------------------------------- */
