@@ -266,13 +266,16 @@ same format**: both apps work on them side by side. There is no database and no 
   `DatasetEditor` / `DatasetImport` / `DatasetExport`. No page touches a dataset file itself.
   - Reading changes nothing: no file, no folder (the old app makes empty ones on every opening).
   - **Read through `AtomicFile`**, which shares the file: a plain `File.ReadAllText` stops the old app from saving at that moment.
+  - Copy with `AtomicFile.Copy`: a copy of a read-only file could never be changed or deleted.
   - A change is whole or not at all. A new version is copied into `.new-version-…` and renamed when complete; an old dataset
     without version folders is moved into `V1` only after that.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
 - **Deleting and replacing go through `IRecycleBin`, never `File.Delete`** (Electron's `trashItem`: it refuses what the bin cannot
   take, where .NET's call deletes it for good). False means nothing was deleted. Deleting for good is a second question.
   - Electron.NET's answer does not name its item, so `ElectronRecycleBin` asks one at a time.
-  - A long deletion can be stopped between two items, and what was refused or left is always said.
+  - A long deletion can be stopped between two items, and what was refused or left is always said. The notice is built from what
+    `DeleteResult` reports, never from the lists of the page: those change while a dialog is open.
+  - Deleting a folder for good renames it first (`.deleting-…`), because that works for all of it or not at all.
   - A version in the bin keeps its entries in `config.json`, so restoring it brings back its NSFW mark and runs. Only a "safe" mark
     goes: the old app picks the newest version marked safe without checking that it exists.
 - **`.dataset\config.json`:** read again right before each write, only the changed value is written. **Never add a key of Studio's
@@ -280,6 +283,8 @@ same format**: both apps work on them side by side. There is no database and no 
   versions count as NSFW (the marks may be in it), and its fields are off.
 - **Ratings:** the rules are the old app's `ImageRatingStore`; `OldAppContractTests` reads what Studio wrote with copies of the old
   classes. Any change of a format starts there.
+- **An open dialog follows the content mode:** what SFW mode hides meanwhile is no longer chosen in it.
+- **A caption that is not saved keeps its page:** `DatasetPage` stays on a version that is gone as long as `VersionView` has one.
 - **Captions** are saved when their box is left, never with a button. A text that cannot be saved stays in its box. One that
   somebody else changed meanwhile is put one Undo step back. Text boxes use `\n`; the file keeps its own line ends.
   Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).

@@ -12,7 +12,7 @@ public static class DatasetCaptions
     /// The caption with <c>\n</c> as its line end, as a text box has it; empty when there is no file. Throws when the file
     /// is there and cannot be read.
     /// </summary>
-    internal static string Read(string mediaPath) => ToBox(ReadFile(DatasetFiles.CaptionPath(mediaPath)) ?? "");
+    public static string Read(string mediaPath) => ToBox(ReadFile(DatasetFiles.CaptionPath(mediaPath)) ?? "");
 
     /// <summary>
     /// Saves the caption. Throws <see cref="DatasetFileException"/> and leaves the file as it is when it cannot be written.

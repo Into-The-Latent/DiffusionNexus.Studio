@@ -32,13 +32,15 @@ public sealed class DatasetExport(IRecycleBin bin)
             .FirstOrDefault();
     }
 
-    /// <summary>How many files AI-Toolkit has under this name already; 0 for a name that cannot be used.</summary>
+    /// <summary>How many files AI-Toolkit has under this name already, also in subfolders; 0 for a name that cannot be used.</summary>
     public static int FilesIn(string datasetsFolder, string name)
     {
         try
         {
             var folder = new DirectoryInfo(Path.Combine(datasetsFolder, name));
-            return DatasetNames.WhyNot(name, []) is null && folder.Exists ? folder.EnumerateFiles().Count() : 0;
+            return DatasetNames.WhyNot(name, []) is null && folder.Exists
+                ? folder.EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.None }).Count()
+                : 0;
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {
@@ -95,7 +97,10 @@ public sealed class DatasetExport(IRecycleBin bin)
             return zipPath;
         }, ct);
 
-    /// <summary>Into AI-Toolkit's datasets, under a name. Returns the folder.</summary>
+    /// <summary>
+    /// Into AI-Toolkit's datasets, under a name. Returns the folder. What is there is touched only when every copy is
+    /// complete, so a cancelled export leaves it as it was.
+    /// </summary>
     /// <param name="emptyFirst">
     /// Move what is there under that name to the Recycle Bin first. Otherwise it stays, and only pictures of the same
     /// name are replaced.
@@ -109,15 +114,26 @@ public sealed class DatasetExport(IRecycleBin bin)
             if (WhyNotTo(items, datasetsFolder, name) is { } reason) throw new DatasetFileException(reason);
 
             var folder = Path.Combine(datasetsFolder, name);
-            if (emptyFirst && Directory.Exists(folder) && !await bin.MoveAsync(folder, ct))
+            var temp = Path.Combine(datasetsFolder, ".export-" + Guid.NewGuid().ToString("N"));
+            try
             {
-                throw new DatasetFileException(
-                    $"{folder} could not be moved to the Recycle Bin, so nothing was exported. A file in it may be in use.");
+                Directory.CreateDirectory(temp);
+                Copy(items, temp, progress, ct);
+
+                if (emptyFirst && Directory.Exists(folder) && !await bin.MoveAsync(folder, CancellationToken.None))
+                {
+                    throw new DatasetFileException(
+                        $"{folder} could not be moved to the Recycle Bin, so nothing was exported. A file in it may be in use.");
+                }
+
+                if (Directory.Exists(folder)) await MoveInAsync(items, temp, folder);
+                else Directory.Move(temp, folder);
+            }
+            finally
+            {
+                DatasetImport.TryDeleteFolder(temp);
             }
 
-            Directory.CreateDirectory(folder);
-            Copy(items, folder, progress, ct);
-            await DropOldCaptionsAsync(items, folder);
             return folder;
         }, ct);
 
@@ -134,27 +150,54 @@ public sealed class DatasetExport(IRecycleBin bin)
         return items.Select(i => Inside(Path.GetDirectoryName(i.Media.Path)!)).Distinct(StringComparer.OrdinalIgnoreCase)
             .Any(source => source.StartsWith(target, StringComparison.OrdinalIgnoreCase) || target.StartsWith(source, StringComparison.OrdinalIgnoreCase))
             ? "That is the folder of the dataset itself. Choose another name."
-            : null;
+            : AnotherDataset();
+
+        // Another dataset, when both use one folder: no version of it would have the pictures.
+        string? AnotherDataset()
+        {
+            try
+            {
+                return DatasetReader.HasVersionFolders(target) ? "That is another dataset, with versions of its own. Choose another name." : null;
+            }
+            catch (Exception ex) when (AtomicFile.IsIo(ex))
+            {
+                return $"That folder cannot be read: {ex.Message}";
+            }
+        }
 
         static string Inside(string folder) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
     }
 
-    // A picture without a caption replaced one that had one: trained with the old words it would learn something wrong.
-    // Not when the words also belong to a picture that stays.
-    private async Task DropOldCaptionsAsync(IReadOnlyList<DatasetItem> items, string folder)
+    // One picture after the other with its caption, so that each is whole when one of them cannot be replaced.
+    private async Task MoveInAsync(IReadOnlyList<DatasetItem> items, string from, string folder)
     {
+        // The words of a picture that stays are not to be removed.
         var exported = items.Select(i => i.Media.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var staying = Directory.EnumerateFiles(folder).Select(p => Path.GetFileName(p))
             .Where(n => DatasetFiles.IsMedia(n) && !exported.Contains(n))
             .Select(DatasetFiles.BaseName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in items.Where(i => !HasCaption(i)).Select(i => DatasetFiles.BaseName(i.Media.Name)).Where(n => !staying.Contains(n))
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        for (var i = 0; i < items.Count; i++)
         {
-            var caption = Path.Combine(folder, name + DatasetFiles.CaptionExtension);
-            if (File.Exists(caption) && !await bin.MoveAsync(caption, CancellationToken.None))
+            var name = items[i].Media.Name;
+            var caption = DatasetFiles.CaptionPath(name);
+            var old = Path.Combine(folder, caption);
+            try
             {
-                throw new DatasetFileException(
-                    $"The pictures were exported, but the old caption {Path.GetFileName(caption)} could not be removed there. It belongs to a picture that was replaced.");
+                File.Move(Path.Combine(from, name), Path.Combine(folder, name), overwrite: true);
+                if (File.Exists(Path.Combine(from, caption)))
+                {
+                    File.Move(Path.Combine(from, caption), old, overwrite: true);
+                }
+                else if (!HasCaption(items[i]) && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old)
+                         && !await bin.MoveAsync(old, CancellationToken.None))
+                {
+                    // It replaced a picture that had words: trained with them it would learn something wrong.
+                    throw new IOException($"its old caption {caption} is still there and could not be removed");
+                }
+            }
+            catch (Exception ex) when (AtomicFile.IsIo(ex))
+            {
+                throw new DatasetFileException($"{i} of {items.Count} exported into {folder}, then it stopped at {name}: {ex.Message}", ex);
             }
         }
     }
@@ -163,8 +206,8 @@ public sealed class DatasetExport(IRecycleBin bin)
 
     private static void Copy(IReadOnlyList<DatasetItem> items, string folder, IProgress<FileProgress>? progress, CancellationToken ct) =>
         Each(items, progress, ct,
-            media => File.Copy(media, Path.Combine(folder, Path.GetFileName(media)), overwrite: true),
-            (caption, name) => File.Copy(caption, Path.Combine(folder, name), overwrite: true));
+            media => AtomicFile.Copy(media, Path.Combine(folder, Path.GetFileName(media)), overwrite: true),
+            (caption, name) => AtomicFile.Copy(caption, Path.Combine(folder, name), overwrite: true));
 
     // Each picture, and its caption when it has one.
     private static void Each(

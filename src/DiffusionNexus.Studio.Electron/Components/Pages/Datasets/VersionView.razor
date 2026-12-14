@@ -101,6 +101,7 @@ else
     // one follows when the write is done.
     private bool _looking;
     private bool _lookAgain;
+    private readonly Dictionary<string, Task> _captionSaves = [];
     private int _writing;
     private int _writes;
 
@@ -188,7 +189,9 @@ else
             }
             else
             {
-                items.Add(new DatasetPictureItem(fresh, Keys, Previews));
+                var item = new DatasetPictureItem(fresh, Keys, Previews);
+                if (known is not null) item.TakeCaptionOver(known, fresh);
+                items.Add(item);
             }
         }
 
@@ -203,6 +206,9 @@ else
 
         _viewer.Session?.Refresh();
     }
+
+    /// <summary>A caption is only on the screen: as long as it is, this view must not go away by itself.</summary>
+    public bool HasUnsavedCaption => _items?.Any(i => i.HasUnsavedCaption) == true;
 
     private void Open(DatasetPictureItem item) => _viewer.Open(item);
 
@@ -261,11 +267,16 @@ else
         });
     }
 
+    // One after the other for each caption file: the next one must know what the one before it wrote, or Studio's own text
+    // looks like somebody else's.
     private Task SaveCaptionAsync(DatasetPictureItem item)
     {
-        var text = item.Caption.Text;
-        return WriteAsync(async () =>
+        var file = DatasetFiles.BaseName(item.Media.Name).ToUpperInvariant();
+        var before = _captionSaves.GetValueOrDefault(file, Task.CompletedTask);
+        return _captionSaves[file] = WriteAsync(async () =>
         {
+            await before;
+            var text = item.Caption.Text;
             try
             {
                 var replaced = await Editor.SaveCaptionAsync(item.Media, text, item.SavedCaption);
@@ -336,9 +347,10 @@ else
         {
             try
             {
-                await Editor.ReplaceAsync(Version, item.Media, files[0]);
+                var replaced = await Editor.ReplaceAsync(Version, item.Media, files[0]);
                 _problem = null;
-                Say($"{item.Media.Name} replaced. The old picture is in the Recycle Bin.");
+                Say(replaced ? $"{item.Media.Name} replaced. The old picture is in the Recycle Bin."
+                    : $"{item.Media.Name} was not replaced: that is the same file.");
             }
             catch (DatasetFileException ex)
             {

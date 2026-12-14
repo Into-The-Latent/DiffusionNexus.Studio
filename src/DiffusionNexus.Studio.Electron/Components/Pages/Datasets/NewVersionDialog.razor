@@ -87,9 +87,13 @@
         }
     }
 
-    protected override Task OnInitializedAsync()
+    // SFW mode can hide the version while the dialog is open: then it is no longer the one to copy.
+    protected override Task OnParametersSetAsync()
     {
+        if (_busy is not null || (_from is not null && Visible.Any(v => v.Number == _from.Number))) return Task.CompletedTask;
+
         _from = Open;
+        _content = null;
         return ReadAsync();
     }
 

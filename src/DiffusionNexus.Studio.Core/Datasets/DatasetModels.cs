@@ -35,8 +35,14 @@ public sealed record DatasetVersion(
 public sealed record Dataset(
     string Name, string Folder, int? Category, DatasetType? Type, string? SettingsError, IReadOnlyList<DatasetVersion> Versions)
 {
-    /// <summary>The whole dataset counts as NSFW when none of its versions is safe: SFW mode then hides it everywhere.</summary>
-    public bool IsNsfw => Versions.Count > 0 && Versions.All(v => v.IsNsfw);
+    /// <summary>It has a version marked as NSFW, or a settings file that may say so. Asked when its versions cannot be read.</summary>
+    public bool HasNsfwMark { get; init; }
+
+    /// <summary>
+    /// The whole dataset counts as NSFW when none of its versions is safe: SFW mode then hides it everywhere. One whose
+    /// folder cannot be read is judged by its settings.
+    /// </summary>
+    public bool IsNsfw => Versions.Count > 0 ? Versions.All(v => v.IsNsfw) : HasNsfwMark;
 }
 
 /// <summary>One picture or video with its caption and rating.</summary>

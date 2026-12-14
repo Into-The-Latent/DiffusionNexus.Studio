@@ -117,8 +117,11 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
         ArgumentNullException.ThrowIfNull(plan);
 
         // Not cancelled through the lock's token: what has arrived must be reported.
-        return editor.LockedAsync(DatasetEditor.DatasetFolder(version),
-            () => new Run(editor, version.Folder, plan, progress).RunAsync(ct), "The files could not be added", CancellationToken.None);
+        return editor.LockedAsync(DatasetEditor.DatasetFolder(version), () =>
+        {
+            DatasetEditor.ThrowIfMoved(version);
+            return new Run(editor, version.Folder, plan, progress).RunAsync(ct);
+        }, "The files could not be added", CancellationToken.None);
     }
 
     private static ImportPlan Plan(DatasetVersion version, IReadOnlyList<string> paths, string temp, CancellationToken ct)
@@ -223,6 +226,8 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
 
         void Take(string file)
         {
+            if (DatasetFiles.IsMacExtra(Path.GetFileName(file))) return;
+
             if (DatasetFiles.IsMedia(file) || DatasetFiles.IsCaption(file))
             {
                 sources.Add(new Source(file, file));
@@ -352,7 +357,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
 
             var name = baseName + Path.GetExtension(file.MediaPath);
             var target = Path.Combine(folder, name);
-            File.Copy(file.MediaPath!, target);
+            AtomicFile.Copy(file.MediaPath!, target);
             if (DatasetFiles.IsVideo(target)) DatasetFiles.DeleteVideoPreviews(target);
             _added++;
             _unrated[name] = ImageRating.None;
@@ -384,12 +389,12 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
         {
             if (File.Exists(target) && new FileInfo(target).Length > 0)
             {
-                if (await File.ReadAllTextAsync(target) == await File.ReadAllTextAsync(source)) return;
+                if (DatasetCaptions.Read(target) == DatasetCaptions.Read(source)) return;
                 await editor.ReplaceFileAsync(target, source, target, CancellationToken.None);
             }
             else
             {
-                File.Copy(source, target, overwrite: true);
+                AtomicFile.Copy(source, target, overwrite: true);
             }
         }
 
@@ -405,12 +410,17 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
             }
         }
 
-        // "cat", "cat_1", "cat_2": free for a picture and for its caption.
+        // "cat", "cat_1", "cat_2": free for a picture and for its caption. A caption that waits for a "cat" is meant for it;
+        // one named "cat_1" was left behind by another picture.
         private string FreeName(string baseName)
         {
-            var name = baseName;
-            for (var i = 1; !_taken.Add(name); i++) name = $"{baseName}_{i}";
-            return name;
+            if (_taken.Add(baseName)) return baseName;
+
+            for (var i = 1; ; i++)
+            {
+                var name = $"{baseName}_{i}";
+                if (!File.Exists(Path.Combine(folder, name + DatasetFiles.CaptionExtension)) && _taken.Add(name)) return name;
+            }
         }
 
         private void ClearRatings()

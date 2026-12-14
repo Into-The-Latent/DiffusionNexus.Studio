@@ -98,9 +98,13 @@ public sealed class DatasetReader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return new Dataset(folder.Name, folder.FullName, settings.Category, settings.Type,
-                $"This dataset cannot be read: {ex.Message}", []);
+                $"This dataset cannot be read: {ex.Message}", []) { HasNsfwMark = settings.Error is not null || settings.NsfwVersions.Count > 0 };
         }
     }
+
+    /// <summary>Whether a folder is a dataset with versions, or anything else that has "V1", "V2" in it.</summary>
+    internal static bool HasVersionFolders(string folder) =>
+        Directory.Exists(folder) && new DirectoryInfo(folder).EnumerateDirectories().Any(d => VersionNumber(d.Name) is not null);
 
     // "V2" in any case. Not "V02": the old app would look for it as "V2" and not find it.
     internal static int? VersionNumber(string folderName) =>

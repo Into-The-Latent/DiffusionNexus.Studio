@@ -44,7 +44,7 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
 
     public ImageRating SavedRating { get; set; }
 
-    public CaptionHistory Caption { get; }
+    public CaptionHistory Caption { get; private set; }
 
     /// <summary>What the caption file holds as far as this page knows: the next save expects to find it there.</summary>
     public string SavedCaption { get; private set; }
@@ -61,8 +61,29 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
 
         if (ratingsRead) Rating = SavedRating = fresh.Rating;
 
-        // A text that could not be saved yet stays; its next save finds out what is in the file now.
-        if (fresh.CaptionError is null && fresh.Caption != SavedCaption && Caption.Text == SavedCaption) TakeCaption(fresh.Caption);
+        RefreshCaption(fresh);
+    }
+
+    // A text that could not be saved yet stays; its next save finds out what is in the file now.
+    private void RefreshCaption(DatasetItem fresh)
+    {
+        if (fresh.CaptionError is null && fresh.Caption != SavedCaption && !HasUnsavedCaption) TakeCaption(fresh.Caption);
+    }
+
+    /// <summary>The text on the screen is not in the file: it could not be saved, or the save is under way.</summary>
+    public bool HasUnsavedCaption => Caption.Text != SavedCaption;
+
+    /// <summary>
+    /// The picture was changed outside and this item takes the place of the one before. The caption is the same file: its
+    /// undo steps stay, and so does a text that could not be saved.
+    /// </summary>
+    public void TakeCaptionOver(DatasetPictureItem before, DatasetItem fresh)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(fresh);
+
+        (Caption, SavedCaption, CaptionNote) = (before.Caption, before.SavedCaption, before.CaptionNote);
+        RefreshCaption(fresh);
     }
 
     /// <summary>The caption file holds another text now: another program, or the picture that shares it.</summary>

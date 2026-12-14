@@ -299,7 +299,21 @@ What differs from the text above, or was settled while building (2026-12-14):
 - **A deletion can be stopped** between two items. The notice then says what went, and tells the Recycle Bin and "for good" apart.
 - **Ratings that cannot be read** at the moment stay on the screen as they were, with the reason above them.
 - **Captions in UTF-16 or the old Windows code page** are read as what they are; a save writes UTF-8.
-- **An AI-Toolkit export onto the dataset itself**, or a folder above or inside it, is refused in the dialog.
+- **An AI-Toolkit export onto the dataset itself**, a folder above or inside it, or another dataset with versions is refused in the
+  dialog. The copies are made beside the target first, so a cancelled export leaves what was there.
+- **Deleting for good** takes all of a version or nothing: a file in use stops it before the first file goes.
+- **When the folder goes away** while a caption is not saved, the page stays and says so. Without such a text it closes as before.
+  Switching to SFW mode hides an NSFW version all the same.
+- **An old dataset that got version folders meanwhile** (by the old app) is not changed through its old place: the action is refused.
+- **A dataset whose folder cannot be read** counts as NSFW when its settings mark any version, or cannot be read either.
+- **ZIP files and sticks from a Mac:** `__MACOSX` and `._` files are left out without a word.
+
+Known and left as it is:
+
+- A version number is used again after its version went to the Recycle Bin, as in the old app. Restoring the old one then makes
+  Explorer ask whether to merge the two folders.
+- Pictures that lie beside the version folders belong to no version and are not shown, as in the old app.
+- Files dropped while others are still being added are not taken.
 
 Checked on the owner's folders, read only: 22 datasets, 42 versions, 1,951 pictures and 3 videos, the same as an independent count;
 none of 4,753 files and folders changed. The list takes 20 ms, the biggest version (160 pictures) opens in under a second, and its

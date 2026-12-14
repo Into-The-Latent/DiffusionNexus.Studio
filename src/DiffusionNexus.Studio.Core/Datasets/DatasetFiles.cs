@@ -23,6 +23,15 @@ public static class DatasetFiles
 
     public static bool IsCaption(string path) => string.Equals(Path.GetExtension(path), CaptionExtension, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// What a Mac puts beside every file on a stick or in a ZIP file: "._cat.png" is named like a picture and is none.
+    /// </summary>
+    internal static bool IsMacExtra(string path)
+    {
+        var parts = path.Split('/', '\\');
+        return parts[^1].StartsWith("._", StringComparison.Ordinal) || parts.Contains("__MACOSX", StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>Where a picture's caption is: the same folder and base name.</summary>
     public static string CaptionPath(string mediaPath) => Path.ChangeExtension(mediaPath, CaptionExtension);
 

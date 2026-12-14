@@ -13,7 +13,17 @@ public sealed record VersionCopy(
 /// <param name="Deleted">How many of the versions or pictures are gone.</param>
 /// <param name="NotDeleted">The full paths of what could not be deleted and is still there, captions included.</param>
 /// <param name="Stopped">The user stopped it: what is neither deleted nor named was not touched.</param>
-public sealed record DeleteResult(int Deleted, IReadOnlyList<string> NotDeleted, bool Stopped = false);
+public sealed record DeleteResult(int Deleted, IReadOnlyList<string> NotDeleted, bool Stopped = false)
+{
+    /// <summary>The numbers of the versions that are gone, when versions were deleted.</summary>
+    public IReadOnlyList<int> Versions { get; init; } = [];
+
+    /// <summary>The numbers of the versions that could not be deleted.</summary>
+    public IReadOnlyList<int> RefusedVersions { get; init; } = [];
+
+    /// <summary>They were all the dataset had, so its folder is gone too.</summary>
+    public bool WholeDataset { get; init; }
+}
 
 /// <summary>
 /// Every change to the dataset folders. One at a time for each dataset, whole or not at all, and what is deleted or
@@ -142,19 +152,21 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             if (chosen.Count == now.Versions.Count)
             {
                 return await DeleteAsync(now.Folder, forGood)
-                    ? new DeleteResult(chosen.Count, [])
-                    : new DeleteResult(0, [now.Folder]);
+                    ? new DeleteResult(chosen.Count, []) { Versions = Numbers(chosen), WholeDataset = true }
+                    : new DeleteResult(0, [now.Folder]) { RefusedVersions = Numbers(chosen) };
             }
 
             var left = now.Versions.Select(v => v.Number).ToHashSet();
-            var stayed = new List<string>();
+            var gone = new List<DatasetVersion>();
+            var stayed = new List<DatasetVersion>();
             for (var i = 0; i < chosen.Count; i++)
             {
-                if (ct.IsCancellationRequested) return new DeleteResult(i - stayed.Count, stayed, Stopped: true);
+                if (ct.IsCancellationRequested) return Result(stopped: true);
 
                 var version = chosen[i];
                 if (await DeleteAsync(version.Folder, forGood))
                 {
+                    gone.Add(version);
                     left.Remove(version.Number);
                     try
                     {
@@ -168,14 +180,21 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
                 }
                 else
                 {
-                    stayed.Add(version.Folder);
+                    stayed.Add(version);
                 }
 
                 progress?.Report(new FileProgress(i + 1, chosen.Count));
             }
 
-            return new DeleteResult(chosen.Count - stayed.Count, stayed);
+            return Result(stopped: false);
+
+            DeleteResult Result(bool stopped) => new(gone.Count, [.. stayed.Select(v => v.Folder)], stopped)
+            {
+                Versions = Numbers(gone), RefusedVersions = Numbers(stayed)
+            };
         }, "The version could not be deleted", CancellationToken.None);
+
+        static IReadOnlyList<int> Numbers(IEnumerable<DatasetVersion> of) => [.. of.Select(v => v.Number)];
     }
 
     /// <summary>
@@ -193,6 +212,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         {
             // With its drive off, every picture looks as if it had been deleted already.
             if (!Directory.Exists(version.Folder)) throw new DatasetFileException("This version is no longer there. Nothing was deleted.");
+            ThrowIfMoved(version);
 
             var gone = new List<DatasetMedia>();
             var stayed = new List<string>();
@@ -214,9 +234,10 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
 
     /// <summary>
     /// Puts another file in a picture's place. The name (with the new file's extension), the caption and the rating stay;
-    /// the old picture goes to the Recycle Bin. When that is refused, nothing changes.
+    /// the old picture goes to the Recycle Bin. When that is refused, nothing changes. False: it is the picture itself, and
+    /// nothing was done.
     /// </summary>
-    public Task ReplaceAsync(DatasetVersion version, DatasetMedia old, string newFile, CancellationToken ct = default)
+    public Task<bool> ReplaceAsync(DatasetVersion version, DatasetMedia old, string newFile, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(version);
         ArgumentNullException.ThrowIfNull(old);
@@ -225,7 +246,8 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         {
             if (!DatasetFiles.IsMedia(newFile) || !File.Exists(newFile))
                 throw new DatasetFileException($"{Path.GetFileName(newFile)} is not a picture or video that can be used here.");
-            if (SamePath(newFile, old.Path)) return true;
+            ThrowIfMoved(version);
+            if (SamePath(newFile, old.Path)) return false;
 
             var name = DatasetFiles.BaseName(old.Name) + Path.GetExtension(newFile);
             var rating = RatingOf(version.Folder, old);
@@ -253,6 +275,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         ArgumentNullException.ThrowIfNull(version);
         return LockedAsync(DatasetFolder(version), () =>
         {
+            ThrowIfMoved(version);
             DatasetRatings.Set(version.Folder, ratings);
             return Task.FromResult(true);
         }, "The rating could not be saved", ct);
@@ -272,6 +295,17 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
     /// <summary>The folder of the dataset a version belongs to: what the changes of one dataset wait for.</summary>
     internal static string DatasetFolder(DatasetVersion version) =>
         version.IsDatasetRoot ? version.Folder : Path.GetDirectoryName(version.Folder)!;
+
+    /// <summary>
+    /// An old dataset's pictures move into "V1" when it gets a second version, which the old app can do at any time. Who
+    /// still knows them in their old place must look again: there, every picture looks deleted and a new one belongs to
+    /// no version.
+    /// </summary>
+    internal static void ThrowIfMoved(DatasetVersion version)
+    {
+        if (version.IsDatasetRoot && DatasetReader.HasVersionFolders(version.Folder))
+            throw new DatasetFileException("This dataset has got version folders meanwhile, so nothing was changed. Look at it again and repeat it.");
+    }
 
     /// <summary>
     /// Runs one change of a dataset on the thread pool, after the ones before it. An I/O error becomes a sentence.
@@ -307,14 +341,23 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         var temp = Path.Combine(Path.GetDirectoryName(target)!, $".new-{Guid.NewGuid():N}.tmp");
         try
         {
-            File.Copy(newFile, temp);
+            AtomicFile.Copy(newFile, temp);
             if (File.Exists(oldPath) && !await bin.MoveAsync(oldPath, ct).ConfigureAwait(false))
             {
                 throw new DatasetFileException(
                     $"{Path.GetFileName(oldPath)} could not be moved to the Recycle Bin, so it was not replaced. It may be in use, or its drive has no Recycle Bin.");
             }
 
-            File.Move(temp, target);
+            try
+            {
+                File.Move(temp, target);
+            }
+            catch (Exception ex) when (AtomicFile.IsIo(ex))
+            {
+                throw new DatasetFileException(
+                    $"{Path.GetFileName(oldPath)} is in the Recycle Bin, but the new file could not take its place: {ex.Message}", ex);
+            }
+
             if (DatasetFiles.IsVideo(oldPath)) DatasetFiles.DeleteVideoPreviews(oldPath);
         }
         finally
@@ -354,13 +397,41 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
 
         try
         {
-            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-            else File.Delete(path);
+            if (Directory.Exists(path))
+            {
+                DeleteFolderForGood(path);
+            }
+            else
+            {
+                var file = new FileInfo(path);
+                if (file.Exists) AtomicFile.MakeWritable(file);
+                file.Delete();
+            }
+
             return true;
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {
             return false;
+        }
+    }
+
+    // Windows deletes file by file and stops at one that is in use: most of the version would be gone, and the answer "not
+    // deleted". A new name is given to all of it or not at all, and not while a file in it is in use.
+    private static void DeleteFolderForGood(string path)
+    {
+        var doomed = Path.Combine(Path.GetDirectoryName(path)!, ".deleting-" + Guid.NewGuid().ToString("N"));
+        Directory.Move(path, doomed);
+        try
+        {
+            // Not through a link: what it leads to is not deleted either.
+            var own = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var file in new DirectoryInfo(doomed).EnumerateFiles("*", own)) AtomicFile.MakeWritable(file);
+            Directory.Delete(doomed, recursive: true);
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            throw new DatasetFileException($"Not everything could be deleted. The rest is in {doomed}: {ex.Message}", ex);
         }
     }
 
@@ -376,16 +447,16 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             ct.ThrowIfCancellationRequested();
 
             var media = items[i].Media;
-            File.Copy(media.Path, Path.Combine(target, media.Name));
+            AtomicFile.Copy(media.Path, Path.Combine(target, media.Name));
 
             var caption = DatasetFiles.CaptionPath(media.Path);
             var captionTarget = DatasetFiles.CaptionPath(Path.Combine(target, media.Name));
-            if (copy.Captions && File.Exists(caption) && !File.Exists(captionTarget)) File.Copy(caption, captionTarget);
+            if (copy.Captions && File.Exists(caption) && !File.Exists(captionTarget)) AtomicFile.Copy(caption, captionTarget);
 
             if (media.VideoPreviewPath is { } preview)
             {
                 var previews = Directory.CreateDirectory(Path.Combine(target, DatasetFiles.ThumbnailFolder)).FullName;
-                File.Copy(preview, Path.Combine(previews, Path.GetFileName(preview)), overwrite: true);
+                AtomicFile.Copy(preview, Path.Combine(previews, Path.GetFileName(preview)), overwrite: true);
             }
 
             if (copy.Ratings && items[i].Rating != ImageRating.None) ratings[media.Name] = items[i].Rating;

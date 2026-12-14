@@ -593,6 +593,75 @@ public sealed class DatasetEditorTests : IDisposable
         Media("clip.mp4").VideoPreviewPath.Should().BeNull("it showed the video that was replaced");
     }
 
+    // ---------- review round 2 ----------
+
+    // Half of a version gone and "nothing was deleted" on the screen: the worst of both.
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(1)]
+    public async Task DeleteForGood_WithAFileInUse_DeletesNothing(params int[] versions)
+    {
+        Seed();
+        _folder.Write(@"set\V2\x.png");
+        var before = _folder.Snapshot();
+        using (new FileStream(_folder.PathOf("set", "V1", "b.png"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var result = await _editor.DeleteVersionsAsync(Read(), versions, forGood: true);
+
+            result.Deleted.Should().Be(0);
+        }
+
+        _folder.Snapshot().Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task DeleteForGood_AlsoTakesReadOnlyFiles()
+    {
+        Seed();
+        _folder.Write(@"set\V2\x.png");
+        File.SetAttributes(_folder.PathOf("set", "V1", "b.png"), FileAttributes.ReadOnly);
+        File.SetAttributes(_folder.PathOf("set", "V1", "a.png"), FileAttributes.ReadOnly);
+
+        (await _editor.DeleteMediaAsync(Version(1), [Media("a.png")], forGood: true)).Deleted.Should().Be(1);
+        (await _editor.DeleteVersionsAsync(Read(), [1], forGood: true)).Deleted.Should().Be(1);
+
+        _folder.Names("set").Should().Equal(".dataset", "V2");
+    }
+
+    [Fact]
+    public async Task Copies_AreNotReadOnly()
+    {
+        Seed();
+        foreach (var name in new[] { "a.png", "a.txt" }) File.SetAttributes(_folder.PathOf("set", "V1", name), FileAttributes.ReadOnly);
+
+        await _editor.AddVersionAsync(Read(), Version(1), All(Version(1)), null);
+        await _editor.SaveCaptionAsync(Media("a.png", 2), "new words", "caption a");
+
+        File.ReadAllText(_folder.PathOf("set", "V2", "a.txt")).Should().Be("new words");
+        File.GetAttributes(_folder.PathOf("set", "V2", "a.png")).Should().NotHaveFlag(FileAttributes.ReadOnly);
+    }
+
+    // The old app gave an old dataset its "V1" meanwhile: its pictures have moved, they were not deleted.
+    [Fact]
+    public async Task AnOldDatasetThatGotVersionsMeanwhile_IsNotChangedThroughItsOldPlace()
+    {
+        _folder.Write(@"set\a.png");
+        var old = Version(1);
+        var media = Media("a.png");
+        await _editor.AddVersionAsync(Read(), old, null, null);
+        var before = _folder.Snapshot();
+
+        Func<Task>[] changes =
+        [
+            () => _editor.DeleteMediaAsync(old, [media], forGood: false),
+            () => _editor.ReplaceAsync(old, media, _folder.PathOf("set", "V1", "a.png")),
+            () => _editor.SetRatingsAsync(old, new Dictionary<string, ImageRating> { ["a.png"] = ImageRating.None }),
+        ];
+
+        foreach (var change in changes) await change.Should().ThrowAsync<DatasetFileException>();
+        _folder.Snapshot().Should().Equal(before);
+    }
+
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>
     {
         public List<FileProgress> Seen { get; } = [];

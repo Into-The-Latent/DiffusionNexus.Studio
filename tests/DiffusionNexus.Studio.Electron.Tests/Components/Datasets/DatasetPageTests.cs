@@ -671,17 +671,217 @@ public class DatasetPageTests : DatasetPagesContext
     [Fact]
     public void ADatasetThatCannotBeRead_SaysWhy()
     {
-        ListInstead = new UnreadableList(Fixture.Root);
+        ListInstead = new UnreadableList(Fixture.Root, nsfw: false);
         var cut = RenderPage();
 
         cut.Find(".ds-surface").TextContent.Should().Contain("Access is denied").And.NotContain("SFW");
         cut.FindAll(".switch-nsfw").Should().BeEmpty();
     }
 
-    private sealed class UnreadableList(string root) : Electron.Services.Datasets.IDatasetList
+    // ---------- review round 2 ----------
+
+    // Not even the reason in SFW mode: it has the dataset's path in it.
+    [Fact]
+    public void ADatasetThatCannotBeRead_AndIsNsfw_IsHiddenLikeAnyOther()
+    {
+        ListInstead = new UnreadableList(Fixture.Root, nsfw: true);
+        Mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+        cut.Find(".ds-surface").TextContent.Should().Contain("hidden by SFW mode").And.NotContain("Access is denied");
+
+        Do(cut, () => cut.Find(".switch-nsfw").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".ds-surface").TextContent.Should().Contain("Access is denied"), Patience);
+    }
+
+    [Fact]
+    public void Delete_AVersionThatSfwModeHidesMeanwhile_Stays()
+    {
+        Seed();
+        var cut = RenderPage("datasets/Robot?v=2");
+        OpenVersions(cut);
+        Do(cut, () => cut.Find(".mi.delete-version").Click());
+
+        Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.FindAll(".dv-version").Should().HaveCount(2), Patience);
+        cut.Find(".dlg-sum").TextContent.Should().Be("0 versions of 3");
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void NewVersion_DoesNotCopyAVersionThatSfwModeHidesMeanwhile()
+    {
+        Seed();
+        var cut = RenderPage("datasets/Robot?v=2");
+        OpenVersions(cut);
+        Do(cut, () => cut.Find(".mi.new-version").Click());
+        cut.WaitForAssertion(() => cut.Find(".dlg-sum").TextContent.Should().StartWith("1 picture"), Patience);
+
+        Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.Find(".dlg-sum").TextContent.Should().Be("2 pictures and 1 video, 1 caption"), Patience);
+        cut.Find(".nv-from option[selected]").GetAttribute("value").Should().Be("3");
+    }
+
+    private void LeaveBox(IRenderedComponent<IComponent> cut, string name, string text) =>
+        Do(cut, () => Row(cut, name).QuerySelector("textarea")!.Change(text));
+
+    private static string Box(IRenderedComponent<IComponent> cut, string name) =>
+        Row(cut, name).QuerySelector("textarea")!.GetAttribute("value") ?? "";
+
+    // The drive went off, or the version's folder was renamed: the text is nowhere but on this page.
+    [Theory]
+    [InlineData("")]
+    [InlineData("Robot")]
+    [InlineData(@"Robot\V3")]
+    public void ACaptionThatCannotBeSaved_StaysWhenItsFolderGoes(string folder)
+    {
+        Seed();
+        var path = Path.Combine(Fixture.Root, folder).TrimEnd('\\');
+        var away = Path.Combine(Fixture.Other, "away");
+        var cut = RenderPage("datasets/Robot?v=3&step=captions");
+        Directory.Move(path, away);
+
+        LeaveBox(cut, "a.png", "twenty minutes of work");
+        cut.WaitForAssertion(() => cut.Find(".ds-version-note").TextContent.Should().NotBeEmpty(), Patience);
+        Box(cut, "a.png").Should().Be("twenty minutes of work");
+
+        Directory.Move(away, path);
+        Services.GetRequiredService<WindowFocus>().RaiseReturned();
+        cut.WaitForAssertion(() => cut.FindAll(".ds-version-note").Should().BeEmpty(), Patience);
+        Box(cut, "a.png").Should().Be("twenty minutes of work");
+        Do(cut, () => Row(cut, "a.png").QuerySelector(".cap-again")!.Click());
+        cut.WaitForAssertion(() => CaptionOnDisk("a.png").Should().Be("twenty minutes of work"), Patience);
+    }
+
+    [Fact]
+    public void ACaptionThatCannotBeSaved_StaysWhenThePictureIsChangedOutside()
+    {
+        Seed();
+        var cut = RenderPage("datasets/Robot?v=3&step=captions");
+        using (new FileStream(Fixture.PathOf("Robot", "V3", "a.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            LeaveBox(cut, "a.png", "my words");
+            cut.WaitForAssertion(() => Row(cut, "a.png").QuerySelector(".cap-note.failed").Should().NotBeNull(), Patience);
+        }
+
+        Fixture.Picture(@"Robot\V3\a.png", 9, 9);
+        Fixture.Picture(@"Robot\V3\d.png");
+        Services.GetRequiredService<WindowFocus>().RaiseReturned();
+
+        cut.WaitForAssertion(() => cut.FindAll(".cap-row").Should().HaveCount(5), Patience);
+        Box(cut, "a.png").Should().Be("my words");
+        Row(cut, "a.png").QuerySelector(".cap-note.failed").Should().NotBeNull();
+        Row(cut, "a.png").QuerySelector(".cap-undo")!.HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TwoQuickUndos_AreNotTakenForAnotherProgram()
+    {
+        Seed();
+        var cut = RenderPage("datasets/Robot?v=3&step=captions");
+        foreach (var text in new[] { "one", "two", "three" })
+        {
+            LeaveBox(cut, "a.png", text);
+            cut.WaitForAssertion(() => CaptionOnDisk("a.png").Should().Be(text), Patience);
+        }
+
+        Do(cut, () =>
+        {
+            Row(cut, "a.png").QuerySelector(".cap-undo")!.Click();
+            Row(cut, "a.png").QuerySelector(".cap-undo")!.Click();
+        });
+
+        cut.WaitForAssertion(() => CaptionOnDisk("a.png").Should().Be("one"), Patience);
+        await Task.Delay(300); // the save also has to come back to the page
+        Row(cut, "a.png").QuerySelector(".cap-note").Should().BeNull();
+        Box(cut, "a.png").Should().Be("one");
+    }
+
+    [Fact]
+    public void Replace_WithThePictureItself_SaysThatNothingHappened()
+    {
+        Seed();
+        Shell.PickedFiles = [Fixture.PathOf("Robot", "V3", "a.png")];
+        var cut = RenderPage();
+        Do(cut, () => Tile(cut, "a.png").QuerySelector(".ds-tile-more")!.Click(new MouseEventArgs()));
+        Do(cut, () => cut.FindAll("[role=menuitem]").Single(i => i.TextContent.StartsWith("Replace")).Click());
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("same file").And.NotContain("Recycle Bin"), Patience);
+        Fixture.Bin.Taken.Should().BeEmpty();
+    }
+
+    private static void Tick(IRenderedComponent<IComponent> cut, params int[] versions)
+    {
+        foreach (var number in new[] { 1, 2, 3 })
+            Do(cut, () => cut.FindAll(".dv-version").Single(v => v.TextContent.Contains($"V{number}")).QuerySelector("input")!.Change(versions.Contains(number)));
+    }
+
+    // V1 cannot go, V2 goes, then it is stopped: both are said.
+    [Fact]
+    public void Delete_VersionsStopped_AlsoNamesTheOneThatStayed()
+    {
+        Seed();
+        Fixture.Bin.Refused.Add("V1");
+        var gate = Fixture.Bin.Gate = new SemaphoreSlim(0);
+        var cut = RenderPage("datasets/Robot?v=3");
+        Fixture.Picture(@"Robot\V4\x.png");
+        OpenVersions(cut);
+        Do(cut, () => cut.Find(".mi.delete-version").Click());
+        Tick(cut, 1, 2, 3);
+
+        Do(cut, () => cut.Find(".dlg-go").Click());
+        gate.Release();
+        cut.WaitForAssertion(() => cut.Find(".dlg-busy").TextContent.Should().Be("1 of 3"), Patience);
+        Do(cut, () => cut.Find(".dlg-cancel").Click());
+        gate.Release(5);
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should()
+            .Be("V2 of Robot moved to the Recycle Bin. V1 could not be deleted. Stopped."), Patience);
+    }
+
+    // The list is read again while the second question is open: what went before still counts as what it was.
+    [Fact]
+    public async Task Delete_Declined_AfterTheListChanged_NamesTheVersions()
+    {
+        Seed();
+        Fixture.Bin.Refused.Add("V3");
+        var cut = RenderPage("datasets/Robot?v=3");
+        Fixture.Picture(@"Robot\V4\x.png");
+        OpenVersions(cut);
+        Do(cut, () => cut.Find(".mi.delete-version").Click());
+        Tick(cut, 1, 2, 3);
+        Do(cut, () => cut.Find(".dlg-go").Click());
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), Patience);
+        await Services.GetRequiredService<Electron.Services.Datasets.IDatasetList>().RefreshAsync();
+
+        Do(cut, () => cut.Find(".dlg-cancel").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("V1 and V2 of Robot moved to the Recycle Bin."), Patience);
+    }
+
+    // Deleted in Explorer while the dialog is open: what did not go by this is not claimed.
+    [Fact]
+    public void Delete_AVersionThatIsGoneAlready_IsNotClaimed()
+    {
+        Seed();
+        var cut = RenderPage("datasets/Robot?v=3");
+        Fixture.Picture(@"Robot\V4\x.png");
+        OpenVersions(cut);
+        Do(cut, () => cut.Find(".mi.delete-version").Click());
+        Tick(cut, 1, 2, 3);
+        Directory.Delete(Fixture.PathOf("Robot", "V1"), recursive: true);
+
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("V2 and V3 of Robot moved to the Recycle Bin."), Patience);
+    }
+
+    private sealed class UnreadableList(string root, bool nsfw) : Electron.Services.Datasets.IDatasetList
     {
         public Electron.Services.Datasets.DatasetListState Current { get; } = new(root, true,
-            [new Dataset("Robot", Path.Combine(root, "Robot"), null, null, "This dataset cannot be read: Access is denied.", [])], [], null);
+            [new Dataset("Robot", Path.Combine(root, "Robot"), null, null, "This dataset cannot be read: Access is denied.", []) { HasNsfwMark = nsfw }], [], null);
 
         public event Action? Changed { add { } remove { } }
 

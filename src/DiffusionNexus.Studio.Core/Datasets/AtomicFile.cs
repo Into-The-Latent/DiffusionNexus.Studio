@@ -82,6 +82,21 @@ internal static class AtomicFile
         }
     }
 
+    /// <summary>
+    /// Copies a file. The copy can always be changed and deleted, also when the original is read-only (a camera's card, a
+    /// folder somebody protected).
+    /// </summary>
+    public static void Copy(string source, string target, bool overwrite = false)
+    {
+        File.Copy(source, target, overwrite);
+        MakeWritable(new FileInfo(target));
+    }
+
+    public static void MakeWritable(FileInfo file)
+    {
+        if (file.IsReadOnly) file.IsReadOnly = false;
+    }
+
     public static bool IsIo(Exception ex) => ex is IOException or UnauthorizedAccessException;
 
     public static void TryDelete(string path)

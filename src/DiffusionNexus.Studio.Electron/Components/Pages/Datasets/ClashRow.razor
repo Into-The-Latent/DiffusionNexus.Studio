@@ -51,7 +51,7 @@
             return;
         }
 
-        _oldCaption = Text(DatasetFiles.CaptionPath(Clash.Existing.Path));
+        _oldCaption = Text(Clash.Existing.Path);
         _newCaption = Text(Clash.File.CaptionPath!);
     }
 
@@ -69,7 +69,7 @@
     {
         try
         {
-            return File.ReadAllText(path);
+            return DatasetCaptions.Read(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

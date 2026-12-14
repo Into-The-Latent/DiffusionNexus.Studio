@@ -28,7 +28,7 @@ internal static class DatasetZip
             ct.ThrowIfCancellationRequested();
 
             var (folder, name) = Split(entry.FullName);
-            if (name.Length == 0) continue; // a folder
+            if (name.Length == 0 || DatasetFiles.IsMacExtra(entry.FullName)) continue; // a folder
             if (!DatasetFiles.IsMedia(name) && !DatasetFiles.IsCaption(name))
             {
                 other++;

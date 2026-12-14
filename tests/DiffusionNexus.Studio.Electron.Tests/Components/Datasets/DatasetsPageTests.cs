@@ -388,6 +388,51 @@ public class DatasetsPageTests : DatasetPagesContext
         cut.Find(".toast").TextContent.Should().Be("V1 of Robot moved to the Recycle Bin, V2 deleted for good.");
     }
 
+    // ---------- review round 2 ----------
+
+    [Fact]
+    public void Delete_WhatSfwModeHidesMeanwhile_LeavesTheDialogAndStays()
+    {
+        Seed();
+        var cut = RenderPage();
+        OpenMenu(cut, "Robot", "Delete…");
+        var hidden = Fixture.Read("Robot").Versions.Single(v => v.IsNsfw).Number;
+
+        Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.FindAll(".dv-version").Should().HaveCount(2), TimeSpan.FromSeconds(10));
+        cut.Find(".dlg-sum").TextContent.Should().Be("2 versions of 3");
+        cut.Markup.Should().NotContain("spicy");
+        Do(cut, () => cut.Find(".dlg-go").Click());
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        Fixture.Read("Robot").Versions.Select(v => v.Number).Should().Equal(hidden);
+    }
+
+    [Fact]
+    public void Delete_AllThatShow_WhileANewVersionArrives_DoesNotClaimTheDataset()
+    {
+        Seed();
+        var cut = RenderPage();
+        OpenMenu(cut, "Robot", "Delete…");
+        Fixture.Picture(@"Robot\V9\new.png");
+
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("V1, V2 and V3 of Robot moved to the Recycle Bin."), TimeSpan.FromSeconds(10));
+        Fixture.Read("Robot").Versions.Select(v => v.Number).Should().Equal(9);
+    }
+
+    // The numbers of the cards are those of what shows: what is missing from them is said.
+    [Fact]
+    public void Flattened_InSfwMode_SaysThatVersionsAreHidden()
+    {
+        Seed();
+        Mode.Mode = ContentMode.Sfw;
+        Settings.Settings = Settings.Settings with { DatasetsFlattened = true };
+
+        RenderPage().Find(".hidden-note").TextContent.Should().Be("1 dataset and 1 version hidden by SFW mode");
+    }
+
     [Fact]
     public void Delete_OneFlattenedCard_ChoosesThatVersion()
     {

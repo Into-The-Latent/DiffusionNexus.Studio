@@ -247,6 +247,73 @@ public sealed class DatasetExportTests : IDisposable
         _bin.ContentOf("b.txt").Should().Be("caption of the old b");
     }
 
+    // ---------- review round 2 ----------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ToToolkit_Cancelled_LeavesWhatWasThere(bool emptyFirst)
+    {
+        foreach (var name in new[] { "a", "b" })
+        {
+            _target.Write($@"datasets\set\{name}.png", "old " + name);
+            _target.Write($@"datasets\set\{name}.txt", "old words " + name);
+        }
+
+        var before = _target.Snapshot();
+        using var cancel = new CancellationTokenSource();
+
+        var export = () => _export.ToToolkitAsync(
+            _items, _target.PathOf("datasets"), "set", emptyFirst, new Progress(p => { if (p.Done == p.Total) cancel.Cancel(); }), cancel.Token);
+
+        await export.Should().ThrowAsync<OperationCanceledException>();
+        _target.Snapshot().Should().Equal(before);
+        _bin.Taken.Should().BeEmpty();
+    }
+
+    // The pictures until then are whole, each with its own caption, and the message says how many.
+    [Fact]
+    public async Task ToToolkit_Keep_AFileInUse_SaysHowFarItCame()
+    {
+        _target.Write(@"datasets\set\b.png", "old b");
+        _target.Write(@"datasets\set\b.txt", "old words b");
+        using (new FileStream(_target.PathOf("datasets", "set", "b.png"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var export = () => _export.ToToolkitAsync(_items, _target.PathOf("datasets"), "set", emptyFirst: false, null);
+
+            (await export.Should().ThrowAsync<DatasetFileException>()).Which.Message.Should().Contain("1 of 2").And.Contain("b.png");
+        }
+
+        _target.Names("datasets").Should().Equal("set");
+        File.ReadAllText(_target.PathOf("datasets", "set", "a.txt")).Should().Be("caption a");
+        File.ReadAllText(_target.PathOf("datasets", "set", "b.txt")).Should().Be("old words b");
+    }
+
+    // The dataset folder can be AI-Toolkit's own: another dataset's versions are not a place for loose pictures, and not to be emptied.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ToToolkit_IntoADatasetWithVersions_IsRefused(bool emptyFirst)
+    {
+        _folder.Write(@"other\V1\x.png");
+        var before = _folder.Snapshot();
+
+        DatasetExport.WhyNotTo(_items, _folder.Root, "other").Should().Contain("dataset");
+        var export = () => _export.ToToolkitAsync(_items, _folder.Root, "other", emptyFirst, null);
+
+        await export.Should().ThrowAsync<DatasetFileException>();
+        _folder.Snapshot().Should().Equal(before);
+    }
+
+    [Fact]
+    public void FilesIn_CountsSubfoldersToo()
+    {
+        _target.Write(@"datasets\set\a.png");
+        _target.Write(@"datasets\set\cache\a.safetensors");
+
+        DatasetExport.FilesIn(_target.PathOf("datasets"), "set").Should().Be(2, "emptying takes them all");
+    }
+
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>
     {
         public void Report(FileProgress value) => seen(value);

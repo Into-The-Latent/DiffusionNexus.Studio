@@ -32,10 +32,10 @@
         }
 
         @* Keyed: another version is another list, with its own selection, viewer and undo steps. *@
-        <VersionView @key="@((_dataset.Name, _version.Number))" Dataset="_dataset" Version="_version" Step="@StepName" Categories="List.Current.Categories"
+        <VersionView @ref="_view" @key="@((_dataset.Name, _version.Number))" Dataset="_dataset" Version="_version" Step="@StepName" Categories="List.Current.Categories"
                      Say="text => _toast.Show(text)" />
     }
-    else if (_dataset is { Versions.Count: 0 } unreadable)
+    else if (_dataset is { Versions.Count: 0 } unreadable && (ContentModes.Mode == ContentMode.Nsfw || !unreadable.IsNsfw))
     {
         <div class="ds-surface">
             <p class="ds-surface-title">This dataset cannot be opened</p>
@@ -94,6 +94,7 @@
     private Dataset? _dataset;
     private DatasetVersion? _version;
     private VisibleSet<DatasetVersion> _visible = new([], 0);
+    private VersionView? _view;
     private string? _note;
     private string? _error;
     private bool _creating;
@@ -101,6 +102,9 @@
 
     // The user just deleted the open version: the page moves on without saying that it is gone.
     private bool _deletedHere;
+
+    // The version is not there and the page shows it all the same, see StaysFor.
+    private bool _stays;
     private Toast _toast = default!;
     private bool _disposed;
     private RenderFragment? _header;
@@ -154,6 +158,9 @@
         if (_disposed) return;
 
         Settle();
+
+        // The question does not come back with the dataset.
+        if (_version is null) _creating = _deleting = false;
         StateHasChanged();
     });
 
@@ -168,6 +175,8 @@
         var dataset = List.Current.Datasets?.FirstOrDefault(d => string.Equals(d.Name, Name, StringComparison.OrdinalIgnoreCase));
         if (dataset is null)
         {
+            if (StaysFor(_version)) return;
+
             _dataset = null;
             _version = null;
             return;
@@ -181,6 +190,14 @@
             _note = null;
             _error = null;
             _hiddenFrom = null;
+        }
+
+        if (dataset.Versions.All(v => v.Number != _version?.Number) && StaysFor(_version)) return;
+
+        if (_stays)
+        {
+            _stays = false;
+            _note = null;
         }
 
         _dataset = dataset;
@@ -209,6 +226,20 @@
             if (isHidden) _hiddenFrom ??= _version.Number;
             _version = newest;
         }
+    }
+
+    // The drive went off, or the folder has another name now, and a caption that could not be saved is only on this page.
+    private bool StaysFor(DatasetVersion? version)
+    {
+        if (version is null || _deletedHere || _address != (Name, V) || _view?.HasUnsavedCaption != true
+            || (version.IsNsfw && ContentModes.Mode == ContentMode.Sfw))
+        {
+            return false;
+        }
+
+        _stays = true;
+        _note = $"V{version.Number} of {_dataset?.Name} cannot be found at the moment. The page stays because a caption on it is not saved yet.";
+        return true;
     }
 
     private async Task ToggleNsfwAsync()

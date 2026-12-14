@@ -362,6 +362,77 @@ public sealed class DatasetImportTests : IDisposable
         Items.Single().Media.VideoPreviewPath.Should().BeNull();
     }
 
+    // ---------- review round 2 ----------
+
+    [Fact]
+    public async Task CaptionsThatDifferOnlyInAnUmlaut_AreDifferent()
+    {
+        var western = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+        _folder.Write(@"set\V1\a.png");
+        File.WriteAllBytes(_folder.PathOf("set", "V1", "a.txt"), western.GetBytes("ein schönes Haus"));
+        File.WriteAllBytes(_source.PathOf("a.txt"), western.GetBytes("ein schänes Haus"));
+
+        using var plan = await Plan(_source.PathOf("a.txt"));
+        plan.Clashes.Single().Choice = NameClash.Override;
+        (await _import.RunAsync(Version, plan, progress: null)).Replaced.Should().Be(1);
+
+        Items.Single().Caption.Should().Be("ein schänes Haus");
+    }
+
+    [Fact]
+    public async Task ARenamedPicture_DoesNotGetACaptionThatWasLeftBehind()
+    {
+        _folder.Write(@"set\V1\b.png");
+        _folder.Write(@"set\V1\b_1.txt", "words of a picture deleted long ago");
+
+        await Add(_source.Write("b.png", "new"));
+
+        Items.Select(i => i.Media.Name).Should().Equal("b.png", "b_2.png");
+        InVersion("b_1.txt").Should().Be("words of a picture deleted long ago");
+    }
+
+    [Fact]
+    public async Task WhatAMacPutsBesideThePictures_IsNoPicture()
+    {
+        var zip = Zip("mac.zip", ("set/q.png", "q"), ("set/q.txt", "words"), ("__MACOSX/set/._q.png", "junk"), ("__MACOSX/set/._q.txt", "junk"));
+        var folder = Path.GetDirectoryName(_source.Write(@"stick\r.png"))!;
+        _source.Write(@"stick\._r.png", "junk");
+
+        using var plan = await Plan(zip, folder);
+        var result = await _import.RunAsync(Version, plan, progress: null);
+
+        (result.Added, plan.OtherFiles, plan.OrphanCaptions).Should().Be((2, 0, 0));
+        Items.Select(i => i.Media.Name).Should().Equal("q.png", "r.png");
+    }
+
+    [Fact]
+    public async Task ReadOnlySources_GiveFilesThatCanBeChanged()
+    {
+        File.SetAttributes(_source.Write("a.png"), FileAttributes.ReadOnly);
+        File.SetAttributes(_source.Write("a.txt", "words"), FileAttributes.ReadOnly);
+
+        await Add(_source.PathOf("a.png"), _source.PathOf("a.txt"));
+
+        DatasetCaptions.Save(Items.Single().Media.Path, "other words", "words").Should().BeNull();
+        InVersion("a.txt").Should().Be("other words");
+    }
+
+    // The pictures would land beside "V1", where no version has them.
+    [Fact]
+    public async Task AnOldDatasetThatGotVersionsMeanwhile_TakesNothingInItsOldPlace()
+    {
+        _folder.Write(@"old\a.png");
+        var old = _reader.Read(_folder.Root, "old")!.Versions.Single();
+        using var plan = await _import.PlanAsync(old, [_source.Write("n.png")]);
+        Directory.CreateDirectory(_folder.PathOf("old", "V1"));
+        File.Move(_folder.PathOf("old", "a.png"), _folder.PathOf("old", "V1", "a.png"));
+
+        var run = () => _import.RunAsync(old, plan, progress: null);
+
+        await run.Should().ThrowAsync<DatasetFileException>();
+        File.Exists(_folder.PathOf("old", "n.png")).Should().BeFalse();
+    }
+
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>
     {
         public void Report(FileProgress value) => seen(value);

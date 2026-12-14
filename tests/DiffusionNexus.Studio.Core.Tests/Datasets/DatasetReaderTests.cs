@@ -430,4 +430,39 @@ public sealed class DatasetReaderTests : IDisposable
         stop.Cancel();
         await reading;
     }
+
+    // ---------- review round 2 ----------
+
+    // Its name can be explicit, and nothing but its marks says so while its folder cannot be read.
+    [Theory]
+    [InlineData("""{ "VersionNsfwFlags": { "1": true } }""", true)]
+    [InlineData("""{ "VersionNsfwFlags": { "1": false } }""", false)]
+    [InlineData("not json", true)]
+    public void ADatasetThatCannotBeRead_IsNsfwWhenItsSettingsSaySo(string settings, bool nsfw)
+    {
+        _folder.Write(@"set\V1\a.png");
+        _folder.Settings("set", settings);
+        Access("/deny", $"{Environment.UserDomainName}\\{Environment.UserName}:(RD)");
+        try
+        {
+            var dataset = new DatasetReader().ReadAll(_folder.Root).Single();
+
+            dataset.Versions.Should().BeEmpty();
+            dataset.SettingsError.Should().Contain("cannot be read");
+            dataset.IsNsfw.Should().Be(nsfw);
+        }
+        finally
+        {
+            Access("/remove:d", $"{Environment.UserDomainName}\\{Environment.UserName}");
+        }
+
+        void Access(params string[] arguments)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("icacls") { RedirectStandardOutput = true };
+            foreach (var argument in (string[])[_folder.PathOf("set", "V1"), .. arguments]) start.ArgumentList.Add(argument);
+            using var icacls = System.Diagnostics.Process.Start(start)!;
+            icacls.StandardOutput.ReadToEnd();
+            icacls.WaitForExit();
+        }
+    }
 }
