@@ -32,6 +32,7 @@ public class DependencyInjectionTests
         typeof(IContentModeService),
         typeof(SearchIndex),
         typeof(PageSearch),
+        typeof(WindowFocus),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.IClipboard),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.ViewerSessions),
         typeof(DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost),

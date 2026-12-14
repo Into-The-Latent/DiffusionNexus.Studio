@@ -978,6 +978,10 @@ public class LegacyImportSectionTests : BunitContext
     [Fact]
     public void Section_HasNoMockupLabel()
     {
+        Services.AddSingleton<DiffusionNexus.Studio.Core.Datasets.DatasetReader>();
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList, DiffusionNexus.Studio.Electron.Services.Datasets.DatasetList>();
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+
         var page = Render<SettingsPage>();
         page.WaitForAssertion(() => page.FindAll(".li-section .li-loading").Should().BeEmpty());
 

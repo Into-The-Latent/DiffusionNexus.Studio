@@ -35,6 +35,7 @@ public class ShellTests : BunitContext
         Services.AddSingleton(_log);
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
         Services.AddScoped<PageSearch>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.WindowFocus>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -222,6 +223,19 @@ public class ShellTests : BunitContext
 
         cut.FindAll(".app-search-list").Should().HaveCount(1);
         renders.Should().Be(before);
+    }
+
+    // #36: pages that show the disk look again when the user comes back from Explorer.
+    [Fact]
+    public async Task Coming_back_to_the_window_reaches_the_pages()
+    {
+        var returned = 0;
+        Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().Returned += () => returned++;
+        var cut = Render<MainLayout>();
+
+        await cut.Instance.WindowFocused();
+
+        returned.Should().Be(1);
     }
 
     [Fact]
