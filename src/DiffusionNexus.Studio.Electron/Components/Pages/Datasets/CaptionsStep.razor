@@ -1,0 +1,37 @@
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+
+@* Step 2: a caption per picture, typed by hand. *@
+<div class="cap-rows">
+    @if (Items.Count == 0)
+    {
+        <div class="ds-empty">
+            <p class="ds-surface-title">This version is empty</p>
+            <p>Add pictures in the Images step first.</p>
+        </div>
+    }
+    @foreach (var item in Items)
+    {
+        @* Keyed: another list must never reuse a row's text box, or typed text would move to another picture. *@
+        <div class="cap-row" @key="item">
+            <button type="button" class="cap-pic" title="Open in the viewer" @onclick="() => OnOpen.InvokeAsync(item)">
+                <DatasetThumb Media="item.Media" />
+                @if (item.Rating != ImageRating.None)
+                {
+                    <span class="ds-rating @(item.Rating == ImageRating.Ready ? "ready" : "trash")" title="@item.Rating">@(item.Rating == ImageRating.Ready ? "👍" : "👎")</span>
+                }
+            </button>
+            <div class="cap-text">
+                <div class="cap-name">@item.Media.Name</div>
+                <CaptionBox Item="item" Rows="3" OnCommitted="() => OnCommitted.InvokeAsync(item)" />
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnOpen { get; set; }
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnCommitted { get; set; }
+}

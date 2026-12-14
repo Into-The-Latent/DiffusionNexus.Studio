@@ -1,0 +1,97 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* Studio's one modal frame: a title, the content, a line with what will happen, and the two answers. The page behind
+   takes no clicks; Esc cancels. shell.js puts the focus in, keeps Tab inside and gives the focus back. *@
+<div class="dlg-back">
+    <div class="dlg @(Wide ? "wide" : null)" role="dialog" aria-modal="true" aria-labelledby="@_titleId" tabindex="-1" @ref="_root" @onkeydown="OnKeyAsync">
+        <h3 id="@_titleId">@Title</h3>
+        <div class="dlg-body">@ChildContent</div>
+        <div class="dlg-foot">
+            @if (Busy is not null)
+            {
+                <span class="dlg-busy" role="status">@Busy</span>
+            }
+            else
+            {
+                <span class="dlg-sum">@Summary</span>
+            }
+            <button type="button" class="dlg-cancel" @onclick="OnCancel">Cancel</button>
+            @if (Busy is null)
+            {
+                <button type="button" class="dlg-go @(Danger ? "danger" : null)" disabled="@(ConfirmDisabled || _confirming)" @onclick="ConfirmAsync">@ConfirmLabel</button>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>What the confirm button will do, in numbers ("41 pictures, 41 captions").</summary>
+    [Parameter] public string? Summary { get; set; }
+
+    [Parameter, EditorRequired] public string ConfirmLabel { get; set; } = "";
+
+    [Parameter] public bool ConfirmDisabled { get; set; }
+
+    /// <summary>The confirm button deletes something.</summary>
+    [Parameter] public bool Danger { get; set; }
+
+    [Parameter] public bool Wide { get; set; }
+
+    /// <summary>While the work runs: how far it is. It takes the confirm button's place; Cancel stays.</summary>
+    [Parameter] public string? Busy { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnConfirm { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private readonly string _titleId = $"dlg-{Guid.NewGuid():N}";
+    private ElementReference _root;
+    private bool _confirming;
+    private bool _opened;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        _opened = true;
+        await JS.InvokeVoidAsync("dnShell.openDialog", _root);
+    }
+
+    /// <summary>What the confirm button does; for a text box that takes Enter for it.</summary>
+    public async Task ConfirmAsync()
+    {
+        // A second click while the first is at work would do it twice.
+        if (_confirming || ConfirmDisabled || Busy is not null) return;
+
+        _confirming = true;
+        try
+        {
+            await OnConfirm.InvokeAsync();
+        }
+        finally
+        {
+            _confirming = false;
+        }
+    }
+
+    private Task OnKeyAsync(KeyboardEventArgs e) => e.Key == "Escape" ? OnCancel.InvokeAsync() : Task.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_opened) return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.closeDialog", _root);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window is closing.
+        }
+    }
+}

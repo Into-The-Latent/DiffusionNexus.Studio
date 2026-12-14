@@ -16,7 +16,7 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 
 | Project | Role |
 |---|---|
-| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`) |
+| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`) |
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
 | `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, the shell, pages |
 | `tests/DiffusionNexus.Studio.Core.Tests` | xUnit |
@@ -27,6 +27,8 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 - Test packages: xUnit 2.9.3, Moq 4.21.0, bunit 2.15.2, FluentAssertions **7.2.2 (never 8.x: commercial licence)**.
 - After every change: build with 0 warnings, then run the tests.
 - `dotnet run` starts Electron and opens a window: move it to the BenQ monitor before looking at it.
+- **A test run of the app gets its own data folder:** set `DIFFUSIONNEXUS_STUDIO_DATA` to a full path (`StudioPaths`). Never
+  run a check on the owner's settings, library or datasets; copy a dataset for it.
 - Branches: `main` plus `feature/`, `bugfix/`, `hotfix/`, merged by PR. There is no `develop`.
 - CI: `.github/workflows/build.yml` (script tests, licence gate, build, test) on pushes and PRs.
 
@@ -85,10 +87,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     browser shows, so a late answer cannot put an older text back. A key renders the box alone. The prerendered box is
     disabled: the circuit's first render replaces it, and what was typed into it would be lost.
 - **`wwwroot/shell.js` is the only JavaScript file:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
-  Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), and scrolling a row or
-  a tile into view. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
-  - The one allowed inline handler is the `onerror` class swap on a library picture (`LoraTile`,
-    `LoraPictureStrip`), which shows "No preview" when a picture fails to load. A Blazor handler would
+  Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
+  a tile into view, dropped files, a dialog's focus, the window's focus coming back, and the last text box when the
+  window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
+  - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
+    `DatasetThumb`), which shows "No preview" when it fails to load. A Blazor handler would
     cost one event handler per tile and a round trip per failed picture. No other inline script.
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
@@ -140,6 +143,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     link lives in the component that owns the grid.
   - `ViewerSession` is shared by two Blazor sessions; events are marshalled with `InvokeAsync` (the link's
     dispatcher). `ElectronDetection.IsActive` is the safe Electron check (the library's throws in tests).
+- **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it),
+  `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
+  `DropArea` (files from Explorer), `CaptionBox`, `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
+  `WindowFocus.Returned`.
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
   "Mockup: sample data", and every mock button says "Mockup: this would …".
   - Nothing outside those folders may use them, except the `AddStudioMockups()` call in
@@ -249,6 +256,50 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   target is offline, and one whose drive dropped out during the check (the roots of the files found
   absent are asked once more before anything is written). A model removed completely is remembered in
   `DismissedLegacyModels`, so "Import again" does not bring it back.
+
+## Datasets
+
+#36 (design `docs/superpowers/specs/2026-12-14-datasets-design.md`). The old app's Dataset Management on **the same folders in the
+same format**: both apps work on them side by side. There is no database and no copy; the folders are the data.
+
+- **All file work is in `Core/Datasets`**, tested on temp folders. Pages read through `DatasetReader`, change through
+  `DatasetEditor` / `DatasetImport` / `DatasetExport`. No page touches a dataset file itself.
+  - Reading changes nothing: no file, no folder (the old app makes empty ones on every opening).
+  - **Read through `AtomicFile`**, which shares the file: a plain `File.ReadAllText` stops the old app from saving at that moment.
+  - Copy with `AtomicFile.Copy`: a copy of a read-only file could never be changed or deleted.
+  - A change is whole or not at all. A new version is copied into `.new-version-…` and renamed when complete; an old dataset
+    without version folders is moved into `V1` only after that.
+  - Failures are a `DatasetFileException` whose message is a sentence for the page.
+- **Deleting and replacing go through `IRecycleBin`, never `File.Delete`** (Electron's `trashItem`: it refuses what the bin cannot
+  take, where .NET's call deletes it for good). False means nothing was deleted. Deleting for good is a second question.
+  - Electron.NET's answer does not name its item, so `ElectronRecycleBin` asks one at a time.
+  - A long deletion can be stopped between two items, and what was refused or left is always said. The notice is built from what
+    `DeleteResult` reports, never from the lists of the page: those change while a dialog is open.
+  - Deleting a folder for good renames it first (`.deleting-…`), because that works for all of it or not at all. From then on the
+    version counts as gone; files Windows keeps all the same are `DeleteResult.Leftovers`, and the page names their place.
+  - Rename a folder that was just written with `AtomicFile.Patiently`: a virus scanner may have a file in it open.
+  - A version in the bin keeps its entries in `config.json`, so restoring it brings back its NSFW mark and runs. Only a "safe" mark
+    goes: the old app picks the newest version marked safe without checking that it exists.
+- **`.dataset\config.json`:** read again right before each write, only the changed value is written. **Never add a key of Studio's
+  own:** the old app rewrites the file from a fixed class and drops it. A file that cannot be used is never replaced, its
+  versions count as NSFW (the marks may be in it), and its fields are off.
+- **Ratings:** the rules are the old app's `ImageRatingStore`; `OldAppContractTests` reads what Studio wrote with copies of the old
+  classes. Any change of a format starts there.
+- **An open dialog follows the content mode:** what SFW mode hides meanwhile is no longer chosen in it.
+- **A caption that is not saved keeps its page:** `DatasetPage` stays on a version that is gone as long as `VersionView` has one.
+- **Saves of one file run one after the other** (`_captionSaves`, `_ratingSave`): a second change while the first is being saved
+  would be compared with a state that is about to change, and get lost.
+- **Captions** are saved when their box is left, never with a button. A text that cannot be saved stays in its box. One that
+  somebody else changed meanwhile is put one Undo step back. Text boxes use `\n`; the file keeps its own line ends.
+  Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).
+- **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
+  Tiles show a 480 px WebP from `cache\datasets` (`DatasetPreviews`, SkiaSharp), made on first use.
+- **One list** (`IDatasetList`): the overview, the search and the open dataset read it. Whoever changes a dataset calls
+  `RefreshAsync`. Categories are places in the list from the settings, as in the old app.
+- **Counts** are those of the versions the content mode shows, and the hidden ones are named. Hidden versions are never deleted,
+  copied or offered.
+- `VersionView` owns the open version's pictures for all steps, so a selection, the undo steps and an unsaved text survive a
+  change of the step. Its reads are thrown away when they overlap with a write.
 
 ## Releasing: the release button
 

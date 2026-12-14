@@ -1,0 +1,62 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@inject IDatasetList List
+@inject IStudioSettingsStore Settings
+@inject IDesktopShell Desktop
+
+@* Settings, "Datasets" (#36): the folder the datasets are in. Real, not a mockup. *@
+<section class="li-section" aria-labelledby="df-heading">
+    <h2 class="li-heading" id="df-heading">Datasets</h2>
+    @if (List.Current is { IsKnown: true } state)
+    {
+        <div class="li-part">
+            <h3 class="li-sub">Folder</h3>
+            <p class="li-path-line"><span class="li-path">@(state.Root ?? "No folder chosen yet")</span></p>
+            @if (state.Root is not null)
+            {
+                <p class="df-state">@(state.Error ?? (state.RootFound ? DatasetText.Datasets(state.Datasets?.Count ?? 0) : "This folder is not there right now."))</p>
+            }
+            @if (_error is not null)
+            {
+                <p class="li-error" role="alert">@_error</p>
+            }
+            <div class="li-actions">
+                <button type="button" class="df-change" @onclick="ChangeAsync">@(state.Root is null ? "Choose folder…" : "Change…")</button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+</section>
+
+@code {
+    private string? _error;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        List.Changed += OnChanged;
+        _ = List.RefreshAsync();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        List.Changed -= OnChanged;
+    }
+
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        if (!_disposed) StateHasChanged();
+    });
+
+    private async Task ChangeAsync() => _error = await DatasetFolderChoice.AskAsync(Desktop, Settings, List);
+}

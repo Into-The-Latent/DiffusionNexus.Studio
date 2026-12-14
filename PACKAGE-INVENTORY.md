@@ -79,6 +79,9 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Mono.TextTemplating | 3.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Moq | 4.21.0 | BSD-3-Clause | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Newtonsoft.Json | 13.0.4 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
+| SkiaSharp | 3.119.4 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SkiaSharp.NativeAssets.macOS | 3.119.4 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SkiaSharp.NativeAssets.Win32 | 3.119.4 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | SocketIO.Core | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | SocketIO.Serializer.Core | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | SocketIO.Serializer.SystemTextJson | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |

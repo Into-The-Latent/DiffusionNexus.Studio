@@ -13,6 +13,8 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="Imported">The settings brought over from the old app (slice 6). Null here means none: the property is never null.</param>
 /// <param name="LoraViewerBaseModels">The LoRA Viewer's saved base-model filter (slice 6), in the order saved. Missing or unusable: null, no saved filter.</param>
 /// <param name="LoraViewerSort">The sort order the LoRA Viewer was left in (#30). Missing or unusable: by name.</param>
+/// <param name="DatasetsFlattened">Whether the Datasets page shows a card for every version (#36). Missing or unusable: one per dataset.</param>
+/// <param name="AiToolkitFolder">The AI-Toolkit the user exports datasets to (#36). Missing or unusable: null, so the export asks.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -21,7 +23,9 @@ public sealed record StudioSettings(
     string? LegacyDatabasePath = null,
     ImportedSettings? Imported = null,
     IReadOnlyList<string>? LoraViewerBaseModels = null,
-    LoraSort LoraViewerSort = LoraSort.NameAsc)
+    LoraSort LoraViewerSort = LoraSort.NameAsc,
+    bool DatasetsFlattened = false,
+    string? AiToolkitFolder = null)
 {
     /// <summary>Never null, so readers need no check: a file without these keys gives a record of nulls.</summary>
     public ImportedSettings Imported { get; init; } = Imported ?? ImportedSettings.None;
@@ -113,6 +117,17 @@ public interface IStudioSettingsStore
     /// <summary>Sets the LoRA Viewer's sort order. Throws InvalidDataException for a file that is there but unusable.</summary>
     Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default);
 
+    // The Datasets page's (#36). Like the saves above they throw InvalidDataException for a file that is there but unusable.
+
+    /// <summary>Sets whether the Datasets page shows a card for every version.</summary>
+    Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default);
+
+    /// <summary>Sets the AI-Toolkit folder datasets are exported to.</summary>
+    Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default);
+
+    /// <summary>Sets the folder the datasets are in: the key the import brings over from the old app.</summary>
+    Task SaveDatasetFolderAsync(string path, CancellationToken ct = default);
+
     /// <summary>
     /// The import's one save: writes each non-null field whose key is absent from the file, all in one
     /// read-change-write under the lock, and returns the keys it wrote. A key that is there, even null,
@@ -124,10 +139,19 @@ public interface IStudioSettingsStore
 
 public static class StudioPaths
 {
+    /// <summary>
+    /// A folder for a test run of the app to keep everything in, so it never touches the user's own settings and library.
+    /// A full path; anything else is ignored. Never set on a user's PC.
+    /// </summary>
+    public const string DataFolderVariable = "DIFFUSIONNEXUS_STUDIO_DATA";
+
     // First, so the properties below are initialized after it.
-    private static readonly string Folder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DiffusionNexus.Studio");
+    private static readonly string Folder = FolderFor(Environment.GetEnvironmentVariable(DataFolderVariable));
+
+    internal static string FolderFor(string? testFolder) =>
+        !string.IsNullOrWhiteSpace(testFolder) && Path.IsPathFullyQualified(testFolder)
+            ? testFolder
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiffusionNexus.Studio");
 
     /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\settings.json</c>. Per app: the installer keeps its own.</summary>
     public static string SettingsFile { get; } = Path.Combine(Folder, "settings.json");
@@ -137,4 +161,10 @@ public static class StudioPaths
 
     /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\cache\thumbnails</c>: the library's thumbnail files.</summary>
     public static string ThumbnailFolder { get; } = Path.Combine(Folder, "cache", "thumbnails");
+
+    /// <summary><c>…\cache\datasets</c>: the small previews of dataset pictures. Safe to delete at any time.</summary>
+    public static string DatasetPreviewFolder { get; } = Path.Combine(Folder, "cache", "datasets");
+
+    /// <summary><c>…\cache\import</c>: ZIP files that are being added to a dataset, unpacked.</summary>
+    public static string DatasetImportFolder { get; } = Path.Combine(Folder, "cache", "import");
 }

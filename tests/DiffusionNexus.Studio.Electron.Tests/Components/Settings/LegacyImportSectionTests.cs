@@ -335,7 +335,7 @@ public class LegacyImportSectionTests : BunitContext
 
         Text(cut, ".li-brought .li-sub").Should().Be("Settings in Studio that came from DiffusionNexus");
         Text(cut, ".li-brought-line").Should().Be(
-            "3 LoRA folders, 2 gallery folders, 4 base model folders, dataset storage folder, 2 dataset categories, Civitai key, HuggingFace key");
+            "3 LoRA folders, 2 gallery folders, 4 base model folders, 2 dataset categories, Civitai key, HuggingFace key");
 
         // Nowhere: not as text, not in an attribute, not in a comment.
         cut.Markup.Should().NotContain(civitai).And.NotContain(huggingface);
@@ -358,7 +358,7 @@ public class LegacyImportSectionTests : BunitContext
 
         var cut = RenderSection();
 
-        Text(cut, ".li-brought-line").Should().Be("1 LoRA folder, 1 gallery folder, 1 base model folder, dataset storage folder, 1 dataset category");
+        Text(cut, ".li-brought-line").Should().Be("1 LoRA folder, 1 gallery folder, 1 base model folder, 1 dataset category");
     }
 
     [Fact]
@@ -978,14 +978,18 @@ public class LegacyImportSectionTests : BunitContext
     [Fact]
     public void Section_HasNoMockupLabel()
     {
+        Services.AddSingleton<DiffusionNexus.Studio.Core.Datasets.DatasetReader>();
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList, DiffusionNexus.Studio.Electron.Services.Datasets.DatasetList>();
+        SetRendererInfo(new Microsoft.AspNetCore.Components.RendererInfo("Server", isInteractive: true));
+
         var page = Render<SettingsPage>();
         page.WaitForAssertion(() => page.FindAll(".li-section .li-loading").Should().BeEmpty());
 
-        // At the top of the page, and real: no marker, no "Mockup: this would …" inside it.
-        var section = page.Find(".li-section");
+        // Real, and above the mockup: no marker, no "Mockup: this would …" inside it. The Datasets section is before it.
+        page.FindAll(".li-section h2").Select(h => h.TextContent).Should().Equal("Datasets", "Data from DiffusionNexus");
+        var section = page.FindAll(".li-section")[1];
         section.TextContent.Should().NotContain("Mockup");
         section.QuerySelectorAll(".mockup-banner, .mock-note").Should().BeEmpty();
-        section.QuerySelector("h2")!.TextContent.Should().Be("Data from DiffusionNexus");
         page.Nodes.OfType<AngleSharp.Dom.IElement>().First().ClassList.Should().Contain("li-section");
 
         // The rest of the page stays a marked mockup.

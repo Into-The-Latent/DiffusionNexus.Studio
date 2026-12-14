@@ -19,7 +19,8 @@ public class ImageViewerTests : BunitContext
         public string Title => Key;
         public double AspectRatio => 1.0;
         public ViewerPicture Picture { get; } = new(null, 200);
-        public string Caption { get; set; } = "a caption";
+        public CaptionHistory Caption { get; } = new("a caption");
+        public CaptionNote? CaptionNote => null;
         public ImageRating Rating { get; set; }
     }
 
@@ -265,7 +266,7 @@ public class ImageViewerTests : BunitContext
 
         cut.Find(".viewer-caption").Change("a new caption");
 
-        ((DatasetLike)items[0]).Caption.Should().Be("a new caption");
+        ((DatasetLike)items[0]).Caption.Text.Should().Be("a new caption");
         edits.Should().Be(1);
     }
 

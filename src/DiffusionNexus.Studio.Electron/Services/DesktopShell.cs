@@ -3,7 +3,8 @@ using ElectronNET.API.Entities;
 namespace DiffusionNexus.Studio.Electron.Services;
 
 /// <summary>
-/// The desktop actions the pages ask for: show a file in Explorer, open a web page, pick a database file. The seam
+/// The desktop actions the pages ask for: show a file or folder in Explorer, open a web page, the
+/// file and folder dialogs. The seam
 /// tests and non-Electron runs replace. No method throws: a failed action does nothing.
 /// </summary>
 public interface IDesktopShell
@@ -16,6 +17,25 @@ public interface IDesktopShell
 
     /// <summary>The open-file dialog for a database (<c>*.db</c>); null when it was cancelled.</summary>
     Task<string?> PickDatabaseFileAsync();
+
+    /// <summary>Opens a folder in Explorer. Does nothing for an empty or relative path.</summary>
+    Task OpenFolderAsync(string path);
+
+    /// <summary>The choose-folder dialog; null when it was cancelled.</summary>
+    /// <param name="start">The folder it opens in; null leaves that to Windows.</param>
+    Task<string?> PickFolderAsync(string title, string? start = null);
+
+    /// <summary>The open-file dialog for one or more files; empty when it was cancelled.</summary>
+    /// <param name="filterName">What the files are called in the dialog ("Pictures and videos").</param>
+    /// <param name="extensions">Without the dot ("png").</param>
+    Task<IReadOnlyList<string>> PickFilesAsync(string title, string filterName, IReadOnlyList<string> extensions);
+
+    /// <summary>The save dialog with a proposed file name; null when it was cancelled.</summary>
+    /// <param name="extension">Without the dot ("zip").</param>
+    Task<string?> PickSaveFileAsync(string title, string fileName, string extension);
+
+    /// <summary>Brings the main window to the front: it asks something the user started in the viewer's window.</summary>
+    Task FocusMainWindowAsync();
 }
 
 /// <summary>What the shell may hand to Windows. Pure, so it is tested without Electron.</summary>
@@ -69,31 +89,106 @@ public sealed class ElectronDesktopShell : IDesktopShell
 
     public async Task<string?> PickDatabaseFileAsync()
     {
+        var paths = await OpenAsync(new OpenDialogOptions
+        {
+            Title = "Choose the DiffusionNexus database",
+            Properties = [OpenDialogProperty.openFile],
+            Filters =
+            [
+                new FileFilter { Name = "Database", Extensions = ["db"] },
+                new FileFilter { Name = "All files", Extensions = ["*"] },
+            ],
+        });
+        return paths.Count > 0 ? paths[0] : null;
+    }
+
+    public async Task OpenFolderAsync(string path)
+    {
+        if (!DesktopShellRules.IsShowablePath(path))
+            return;
+
         try
         {
-            // The main window is created first; the dialog is modal to it.
-            var window = ElectronNET.API.Electron.WindowManager.BrowserWindows.FirstOrDefault();
-            if (window is null)
+            await ElectronNET.API.Electron.Shell.OpenPathAsync(path);
+        }
+        catch (Exception)
+        {
+            // As above: no logging yet.
+        }
+    }
+
+    public async Task<string?> PickFolderAsync(string title, string? start = null)
+    {
+        var options = new OpenDialogOptions { Title = title, Properties = [OpenDialogProperty.openDirectory] };
+        if (DesktopShellRules.IsShowablePath(start))
+            options.DefaultPath = start;
+
+        var paths = await OpenAsync(options);
+        return paths.Count > 0 ? paths[0] : null;
+    }
+
+    public Task<IReadOnlyList<string>> PickFilesAsync(string title, string filterName, IReadOnlyList<string> extensions) =>
+        OpenAsync(new OpenDialogOptions
+        {
+            Title = title,
+            Properties = [OpenDialogProperty.openFile, OpenDialogProperty.multiSelections],
+            Filters = [new FileFilter { Name = filterName, Extensions = [.. extensions] }],
+        });
+
+    public async Task<string?> PickSaveFileAsync(string title, string fileName, string extension)
+    {
+        try
+        {
+            if (MainWindow() is not { } window)
                 return null;
 
-            var options = new OpenDialogOptions
+            var path = await ElectronNET.API.Electron.Dialog.ShowSaveDialogAsync(window, new ElectronNET.API.SaveDialogOptions
             {
-                Title = "Choose the DiffusionNexus database",
-                Properties = [OpenDialogProperty.openFile],
-                Filters =
-                [
-                    new FileFilter { Name = "Database", Extensions = ["db"] },
-                    new FileFilter { Name = "All files", Extensions = ["*"] },
-                ],
-            };
-
-            var paths = await ElectronNET.API.Electron.Dialog.ShowOpenDialogAsync(window, options);
-            return paths is { Length: > 0 } && !string.IsNullOrEmpty(paths[0]) ? paths[0] : null;
+                Title = title,
+                DefaultPath = fileName,
+                Filters = [new FileFilter { Name = extension.ToUpperInvariant(), Extensions = [extension] }],
+            });
+            return string.IsNullOrEmpty(path) ? null : path;
         }
         catch (Exception)
         {
             // As above: no logging yet. Treated like a cancelled dialog.
             return null;
+        }
+    }
+
+    public Task FocusMainWindowAsync()
+    {
+        try
+        {
+            MainWindow()?.Focus();
+        }
+        catch (Exception)
+        {
+            // As above: no logging yet.
+        }
+
+        return Task.CompletedTask;
+    }
+
+    // The main window is created first; the dialogs are modal to it.
+    private static ElectronNET.API.BrowserWindow? MainWindow() =>
+        ElectronNET.API.Electron.WindowManager.BrowserWindows.FirstOrDefault();
+
+    private static async Task<IReadOnlyList<string>> OpenAsync(OpenDialogOptions options)
+    {
+        try
+        {
+            if (MainWindow() is not { } window)
+                return [];
+
+            var paths = await ElectronNET.API.Electron.Dialog.ShowOpenDialogAsync(window, options);
+            return [.. (paths ?? []).Where(p => !string.IsNullOrEmpty(p))];
+        }
+        catch (Exception)
+        {
+            // As above: no logging yet. Treated like a cancelled dialog.
+            return [];
         }
     }
 }
@@ -106,4 +201,15 @@ public sealed class NullDesktopShell : IDesktopShell
     public Task OpenExternalAsync(string url) => Task.CompletedTask;
 
     public Task<string?> PickDatabaseFileAsync() => Task.FromResult<string?>(null);
+
+    public Task OpenFolderAsync(string path) => Task.CompletedTask;
+
+    public Task<string?> PickFolderAsync(string title, string? start = null) => Task.FromResult<string?>(null);
+
+    public Task<IReadOnlyList<string>> PickFilesAsync(string title, string filterName, IReadOnlyList<string> extensions) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
+
+    public Task<string?> PickSaveFileAsync(string title, string fileName, string extension) => Task.FromResult<string?>(null);
+
+    public Task FocusMainWindowAsync() => Task.CompletedTask;
 }

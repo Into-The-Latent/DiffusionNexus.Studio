@@ -923,4 +923,62 @@ public class JsonStudioSettingsStoreTests : IDisposable
         await save.Should().ThrowAsync<InvalidDataException>();
         File.ReadAllText(SettingsPath).Should().Be(content);
     }
+
+    // ---------- datasets (#36) ----------
+
+    [Fact]
+    public async Task Datasets_round_trip()
+    {
+        await Store().SaveDatasetsFlattenedAsync(true);
+        await Store().SaveAiToolkitFolderAsync(@"X:\AI\ai-toolkit");
+        await Store().SaveDatasetFolderAsync(@"X:\Datasets");
+
+        var settings = (await Store().LoadAsync()).Settings;
+        (settings.DatasetsFlattened, settings.AiToolkitFolder, settings.Imported.DatasetStoragePath)
+            .Should().Be((true, @"X:\AI\ai-toolkit", @"X:\Datasets"));
+    }
+
+    [Theory]
+    [InlineData("""{"channel":"Preview"}""")]
+    [InlineData("""{"channel":"Preview","datasetsFlattened":"yes","aiToolkitFolder":7}""")]
+    [InlineData("""{"channel":"Preview","datasetsFlattened":null,"aiToolkitFolder":null}""")]
+    public async Task Datasets_missing_or_unusable_is_the_default_without_a_reset(string content)
+    {
+        WriteFile(content);
+
+        var load = await Store().LoadAsync();
+
+        (load.Settings.DatasetsFlattened, load.Settings.AiToolkitFolder, load.WasReset).Should().Be((false, null, false));
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+    }
+
+    [Fact]
+    public async Task Datasets_saves_keep_every_other_key_as_it_was()
+    {
+        WriteFile("""{"channel":"Nope","datasetCategories":[{"name":"Own"}],"futureKey":{"a":[1,2]}}""");
+
+        await Store().SaveDatasetsFlattenedAsync(true);
+        await Store().SaveDatasetFolderAsync(@"X:\Datasets");
+
+        var document = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        document["channel"]!.GetValue<string>().Should().Be("Nope");
+        document["datasetCategories"]!.ToJsonString().Should().Be("""[{"name":"Own"}]""");
+        document["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
+    }
+
+    [Fact]
+    public async Task Datasets_saves_never_replace_an_unusable_file()
+    {
+        WriteFile("{ broken");
+
+        foreach (var save in new Func<Task>[]
+                 {
+                     () => Store().SaveDatasetsFlattenedAsync(true), () => Store().SaveAiToolkitFolderAsync("x"), () => Store().SaveDatasetFolderAsync("x")
+                 })
+        {
+            await save.Should().ThrowAsync<InvalidDataException>();
+        }
+
+        File.ReadAllText(SettingsPath).Should().Be("{ broken");
+    }
 }

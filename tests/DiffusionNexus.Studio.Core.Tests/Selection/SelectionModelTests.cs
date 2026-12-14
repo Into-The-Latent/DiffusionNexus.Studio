@@ -292,4 +292,22 @@ public class SelectionModelTests
     }
 
     private sealed record Box(int Value);
+
+    // #36: "Select" beside a count picks exactly the pictures that were counted.
+    [Fact]
+    public void Select_replaces_the_selection_with_the_given_items()
+    {
+        var model = new SelectionModel<string>();
+        model.SetItems(["a", "b", "c"]);
+        model.Click("a");
+        var changes = 0;
+        model.Changed += () => changes++;
+
+        model.Select(["c", "b", "not in the list"]);
+
+        model.SelectedInOrder.Should().Equal("b", "c");
+        changes.Should().Be(1);
+        model.ShiftClick("c");
+        model.SelectedInOrder.Should().Equal(["b", "c"], "a range begins at the first of them");
+    }
 }

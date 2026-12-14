@@ -1,0 +1,134 @@
+using Bunit;
+using DiffusionNexus.Studio.Electron.Components.Shared;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components.Web;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Shared;
+
+/// <summary>Studio's one modal frame, the pop-up menu and the short notice.</summary>
+public class DialogTests : BunitContext
+{
+    public DialogTests() => JSInterop.Mode = JSRuntimeMode.Loose;
+
+    private int _confirmed;
+    private int _cancelled;
+
+    private IRenderedComponent<Dialog> RenderDialog(Action<ComponentParameterCollectionBuilder<Dialog>>? more = null) =>
+        Render<Dialog>(p =>
+        {
+            p.Add(d => d.Title, "New dataset").Add(d => d.ConfirmLabel, "Create").AddChildContent("<p>content</p>")
+                .Add(d => d.OnConfirm, () => { _confirmed++; }).Add(d => d.OnCancel, () => { _cancelled++; });
+            more?.Invoke(p);
+        });
+
+    [Fact]
+    public void ShowsItsParts_AndAnswers()
+    {
+        var cut = RenderDialog(p => p.Add(d => d.Summary, "3 pictures"));
+
+        cut.Find("[role=dialog]").GetAttribute("aria-modal").Should().Be("true");
+        cut.Find("h3").TextContent.Should().Be("New dataset");
+        cut.Find(".dlg-sum").TextContent.Should().Be("3 pictures");
+        cut.Find(".dlg-go").Click();
+        cut.Find(".dlg-cancel").Click();
+
+        (_confirmed, _cancelled).Should().Be((1, 1));
+        JSInterop.VerifyInvoke("dnShell.openDialog");
+    }
+
+    [Fact]
+    public void Escape_Cancels()
+    {
+        RenderDialog().Find("[role=dialog]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        _cancelled.Should().Be(1);
+    }
+
+    [Fact]
+    public void Disabled_CannotBeConfirmed() =>
+        RenderDialog(p => p.Add(d => d.ConfirmDisabled, true)).Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
+
+    // A second click while the first is still at work would make a second dataset, or delete twice.
+    [Fact]
+    public void ASecondClick_WhileTheFirstIsAtWork_DoesNothing()
+    {
+        var gate = new TaskCompletionSource();
+        var started = 0;
+        var cut = Render<Dialog>(p => p.Add(d => d.Title, "x").Add(d => d.ConfirmLabel, "Create").Add(d => d.OnCancel, () => { })
+            .Add(d => d.OnConfirm, async () => { started++; await gate.Task; }));
+
+        cut.Find(".dlg-go").Click();
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".dlg-go").Click();
+        started.Should().Be(1);
+
+        gate.SetResult();
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").HasAttribute("disabled").Should().BeFalse());
+    }
+
+    [Fact]
+    public void Busy_SaysWhatItDoes_AndCanStillBeCancelled()
+    {
+        var cut = RenderDialog(p => p.Add(d => d.Busy, "12 of 160"));
+
+        cut.Find(".dlg-busy").TextContent.Should().Be("12 of 160");
+        cut.FindAll(".dlg-go").Should().BeEmpty();
+        cut.Find(".dlg-cancel").Click();
+        _cancelled.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Disposed_GivesTheFocusBack()
+    {
+        RenderDialog();
+
+        await DisposeComponentsAsync();
+
+        JSInterop.VerifyInvoke("dnShell.closeDialog");
+    }
+
+    [Fact]
+    public void PopMenu_OpensAtThePointer_AndRunsOneEntry()
+    {
+        var ran = "";
+        var cut = Render<PopMenu>();
+        cut.Markup.Should().BeEmpty();
+
+        cut.InvokeAsync(() => cut.Instance.Open(new MouseEventArgs { ClientX = 40, ClientY = 50 },
+            new PopMenuItem("Open folder", () => { ran = "open"; return Task.CompletedTask; }),
+            new PopMenuItem("Delete…", () => { ran = "delete"; return Task.CompletedTask; }, Danger: true)));
+
+        cut.FindAll("[role=menuitem]").Select(i => i.TextContent.Trim()).Should().Equal("Open folder", "Delete…");
+        cut.Find("[role=menu]").GetAttribute("style").Should().Contain("40px").And.Contain("50px");
+        cut.FindAll("[role=menuitem]")[1].Click();
+        ran.Should().Be("delete");
+        cut.Markup.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PopMenu_ClosesWithoutRunning(bool byKey)
+    {
+        var cut = Render<PopMenu>();
+        cut.InvokeAsync(() => cut.Instance.Open(new MouseEventArgs(), new PopMenuItem("x", () => throw new InvalidOperationException())));
+
+        if (byKey) cut.Find("[role=menu]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        else cut.Find(".pop-backdrop").Click();
+
+        cut.Markup.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Toast_GoesAwayByItself_AndAFreshOneStaysItsFullTime()
+    {
+        var cut = Render<Toast>(p => p.Add(t => t.Duration, TimeSpan.FromMilliseconds(150)));
+
+        cut.InvokeAsync(() => cut.Instance.Show("first"));
+        cut.InvokeAsync(() => cut.Instance.Show("second"));
+
+        cut.Find("[role=status]").TextContent.Should().Be("second");
+        cut.WaitForAssertion(() => cut.FindAll(".toast").Should().BeEmpty(), TimeSpan.FromSeconds(3));
+    }
+}

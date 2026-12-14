@@ -56,6 +56,9 @@
     /// <summary>Ctrl+C with something selected.</summary>
     [Parameter] public EventCallback OnCopy { get; set; }
 
+    /// <summary>A key the grid has no use for, while it has the focus: the module's own (rate, delete).</summary>
+    [Parameter] public EventCallback<KeyboardEventArgs> OnOtherKey { get; set; }
+
     /// <summary>
     /// Raised after every change of the selection, so the page re-renders (its tools, its side panel)
     /// without subscribing to the model itself. Required: a page that forgot it would show tools that
@@ -233,6 +236,9 @@
                 break;
             case "c" or "C" when ctrl && Selection.Count > 0:
                 await OnCopy.InvokeAsync();
+                break;
+            default:
+                if (!ctrl && !e.AltKey && OnOtherKey.HasDelegate) await OnOtherKey.InvokeAsync(e);
                 break;
         }
     }

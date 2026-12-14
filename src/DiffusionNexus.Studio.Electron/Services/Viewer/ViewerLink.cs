@@ -23,12 +23,13 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private readonly IReadOnlyList<Destination> _destinations;
     private readonly Func<Func<Task>, Task> _dispatch;
     private readonly Func<Exception, Task>? _onError;
+    private readonly Func<IViewerItem, string?>? _whyGone;
     private ViewerSession? _undocking;
     private IViewerItem? _lastShown;
 
     public ViewerLink(SelectionModel<TItem> selection, ViewerSessions sessions, DockedViewerHost docked,
                       IViewerWindowHost windows, IReadOnlyList<Destination> destinations, Func<Func<Task>, Task> dispatch,
-                      Func<Exception, Task>? onError = null)
+                      Func<Exception, Task>? onError = null, Func<IViewerItem, string?>? whyGone = null)
     {
         _selection = selection;
         _sessions = sessions;
@@ -37,6 +38,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         _destinations = destinations;
         _dispatch = dispatch;
         _onError = onError;
+        _whyGone = whyGone;
 
         _selection.Changed += OnSelectionChanged;
         _selection.ItemsChanged += OnItemsChanged;
@@ -49,6 +51,9 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
 
     /// <summary>A viewer panel changed a picture (caption, rating, favourite): the page re-renders.</summary>
     public event Action<TItem>? Edited;
+
+    /// <summary>The user wants a picture deleted from the viewer.</summary>
+    public event Action<TItem>? DeleteRequested;
 
     /// <summary>Opens the viewer at <paramref name="item"/>, docked; with a viewer already open, shows the item there.</summary>
     public void Open(TItem item)
@@ -91,6 +96,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.Changed += OnViewerChanged;
         session.SendRequested += OnSendRequested;
         session.ItemEdited += OnItemEdited;
+        session.DeleteRequested += OnDeleteRequested;
         session.UndockRequested += OnUndockRequested;
         session.DockRequested += OnDockRequested;
         session.Closed += OnClosed;
@@ -103,6 +109,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.Changed -= OnViewerChanged;
         session.SendRequested -= OnSendRequested;
         session.ItemEdited -= OnItemEdited;
+        session.DeleteRequested -= OnDeleteRequested;
         session.UndockRequested -= OnUndockRequested;
         session.DockRequested -= OnDockRequested;
         session.Closed -= OnClosed;
@@ -120,7 +127,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.Show(_selection.SelectedInOrder[0]);
     }
 
-    private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList());
+    private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList(), _whyGone);
 
     // Every handler of a viewer event runs on the page (the viewer may live in another Blazor session),
     // and an exception there reaches the page instead of vanishing in a discarded task.
@@ -150,6 +157,12 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private void OnSendRequested(Destination destination, IViewerItem item) => Run(() =>
     {
         if (item is TItem typed) SendRequested?.Invoke(destination, typed);
+        return Task.CompletedTask;
+    });
+
+    private void OnDeleteRequested(IViewerItem item) => Run(() =>
+    {
+        if (item is TItem typed) DeleteRequested?.Invoke(typed);
         return Task.CompletedTask;
     });
 

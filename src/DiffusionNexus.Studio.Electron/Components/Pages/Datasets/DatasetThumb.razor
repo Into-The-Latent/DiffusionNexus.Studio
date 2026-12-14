@@ -1,0 +1,40 @@
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@inject DatasetMediaKeys Keys
+
+@* A small picture of a dataset's file, the same on cards, tiles, rows and in dialogs. Keyed by its address: a changed file
+   gets a new element, without the "no-pic" a failed load left on the old one. *@
+@{
+    var url = Media is null ? null : Keys.Url(Media, MediaSize.Thumb);
+}
+<div @key="url" class="ds-thumb @(Media is null ? "no-pic" : null)">
+    @if (Media is { IsVideo: true, VideoPreviewPath: null } video)
+    {
+        @if (DatasetMediaEndpoint.IsPlayable(video.Name))
+        {
+            @* No preview picture: the window shows the video's own first frame. *@
+            <video preload="metadata" muted src="@(Keys.Url(video, MediaSize.Full))#t=0.1" onerror="this.parentElement.classList.add('no-pic')"></video>
+        }
+        else
+        {
+            <span class="ds-film">@System.IO.Path.GetExtension(video.Name).TrimStart('.').ToUpperInvariant()</span>
+        }
+    }
+    else if (Media is not null)
+    {
+        @* The class swap is the one inline handler allowed beside shell.js (CLAUDE.md, "The shell"). *@
+        <img loading="lazy" alt="" draggable="false" src="@url" onerror="this.parentElement.classList.add('no-pic')" />
+    }
+    @if (Media is { IsVideo: true })
+    {
+        <span class="ds-video-mark">▶ video</span>
+    }
+    <span class="ds-nopic">@(Media is null ? EmptyText : "No preview")</span>
+</div>
+
+@code {
+    /// <summary>Null: there is nothing to show, and <see cref="EmptyText"/> says why.</summary>
+    [Parameter, EditorRequired] public DatasetMedia? Media { get; set; }
+
+    [Parameter] public string EmptyText { get; set; } = "No pictures yet";
+}

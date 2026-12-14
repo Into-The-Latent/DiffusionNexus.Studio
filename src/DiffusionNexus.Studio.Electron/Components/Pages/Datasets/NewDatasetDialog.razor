@@ -1,0 +1,75 @@
+@using DiffusionNexus.Studio.Core.Datasets
+@inject DatasetEditor Editor
+
+<Dialog @ref="_dialog" Title="New dataset" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null)" OnConfirm="CreateAsync" OnCancel="OnCancel">
+    <label class="dlg-field">Name
+        <input type="text" maxlength="120" value="@_name" @oninput="OnName" @onkeydown="OnNameKeyAsync" />
+    </label>
+    <p class="dlg-error" role="alert">@(_error ?? (_touched ? Reason : null))</p>
+    <div class="dlg-cols">
+        <label class="dlg-field">Category
+            <select class="nd-category" @onchange="OnCategory">
+                <option value="">None</option>
+                @for (var i = 0; i < Categories.Count; i++)
+                {
+                    <option value="@i">@Categories[i]</option>
+                }
+            </select>
+        </label>
+        <label class="dlg-field">Type
+            <select class="nd-type" @bind="_type">
+                @foreach (var type in Enum.GetValues<DatasetType>())
+                {
+                    <option value="@type">@type</option>
+                }
+            </select>
+        </label>
+    </div>
+    <label class="dlg-check"><input type="checkbox" @bind="_nsfw" /> Contains NSFW content</label>
+</Dialog>
+
+@code {
+    [Parameter, EditorRequired] public string Root { get; set; } = "";
+
+    /// <summary>The names of every dataset in the folder, also of those SFW mode hides: two cannot share a folder.</summary>
+    [Parameter, EditorRequired] public IReadOnlyCollection<string> Taken { get; set; } = [];
+
+    [Parameter, EditorRequired] public IReadOnlyList<string> Categories { get; set; } = [];
+
+    [Parameter, EditorRequired] public EventCallback<Dataset> OnCreated { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private Dialog? _dialog;
+    private string _name = "";
+    private bool _touched;
+    private int? _category;
+    private DatasetType _type = DatasetType.Image;
+    private bool _nsfw;
+    private string? _error;
+
+    private string? Reason => DatasetNames.WhyNot(_name.Trim(), Taken);
+
+    private void OnName(ChangeEventArgs e)
+    {
+        _name = e.Value?.ToString() ?? "";
+        _touched = true;
+        _error = null;
+    }
+
+    private void OnCategory(ChangeEventArgs e) => _category = int.TryParse(e.Value?.ToString(), out var index) ? index : null;
+
+    private Task OnNameKeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? _dialog!.ConfirmAsync() : Task.CompletedTask;
+
+    private async Task CreateAsync()
+    {
+        try
+        {
+            await OnCreated.InvokeAsync(await Editor.CreateAsync(Root, _name.Trim(), _category, _type, _nsfw));
+        }
+        catch (DatasetFileException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

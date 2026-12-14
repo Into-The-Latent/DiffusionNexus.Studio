@@ -1,0 +1,56 @@
+@using System.Globalization
+
+@* The "⋯" menu: one per page, opened where the pointer is. Not inside the tile it belongs to: the tiles after it would
+   cover it. *@
+@if (_items.Count > 0)
+{
+    <div class="pop-backdrop" @onclick="Close"></div>
+    <div class="pop" role="menu" tabindex="-1" style="@_place" @ref="_root" @onkeydown="OnKey">
+        @foreach (var item in _items)
+        {
+            <button type="button" role="menuitem" class="@(item.Danger ? "danger" : null)" @onclick="() => RunAsync(item)">@item.Label</button>
+        }
+    </div>
+}
+
+@code {
+    private const int Width = 200;
+    private const int RowHeight = 32;
+
+    private IReadOnlyList<PopMenuItem> _items = [];
+    private string _place = "";
+    private ElementReference _root;
+    private bool _focus;
+
+    public void Open(MouseEventArgs at, params PopMenuItem[] items)
+    {
+        _items = items;
+
+        // Never over the window's edge.
+        _place = string.Create(CultureInfo.InvariantCulture,
+            $"left:min({at.ClientX:0}px, calc(100vw - {Width + 12}px));top:min({at.ClientY:0}px, calc(100vh - {items.Length * RowHeight + 20}px))");
+        _focus = true;
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focus) return;
+
+        _focus = false;
+        await _root.FocusAsync();
+    }
+
+    private void Close() => _items = [];
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") Close();
+    }
+
+    private Task RunAsync(PopMenuItem item)
+    {
+        Close();
+        return item.Run();
+    }
+}

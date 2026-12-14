@@ -1,0 +1,326 @@
+@page "/datasets"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using Microsoft.AspNetCore.Components.Sections
+@inject IDatasetList List
+@inject IContentModeService ContentModes
+@inject IStudioSettingsStore Settings
+@inject IDesktopShell Desktop
+@inject PageSearch Search
+@inject WindowFocus Focus
+@inject NavigationManager Navigation
+
+@* The overview (#36): the datasets of the folder, in groups by category. The folders are the data: they are read again
+   whenever the page opens and whenever the user comes back to the window. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+@{
+    var view = _view = BuildView();
+}
+
+<SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
+
+<div class="ds-page">
+    @if (_problem is not null)
+    {
+        <p class="ds-problem" role="alert">@_problem</p>
+    }
+    @if (view.Loading)
+    {
+        <LibraryWaiting Class="lv-loading ds-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+    else if (view.Surface is { } surface)
+    {
+        <div class="ds-surface">
+            <p class="ds-surface-title">@surface.Title</p>
+            <p>@surface.Text</p>
+            <p>
+                @if (surface.CanLookAgain)
+                {
+                    <button type="button" class="ds-again" @onclick="RefreshAsync">Look again</button>
+                }
+                @if (surface.CanChoose)
+                {
+                    <button type="button" class="ds-choose" @onclick="ChooseFolderAsync">Choose folder…</button>
+                }
+                else
+                {
+                    <button type="button" class="ds-new" @onclick="() => _creating = true">+ New dataset</button>
+                }
+            </p>
+            @if (_folderError is not null)
+            {
+                <p class="ds-error" role="alert">@_folderError</p>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="ds-notes">
+            @if (view.Text.Length > 0)
+            {
+                <SearchNote Text="@view.Text" Matches="view.Matches" Total="view.Total" Kind="SearchKind.Datasets"
+                            Middle="@(view.OtherType > 0 ? OtherType(view.OtherType, "of another type hidden") : null)" />
+            }
+            else if (view.OtherType > 0)
+            {
+                <p class="ds-filtered">@OtherType(view.OtherType, (view.OtherType == 1 ? "dataset" : "datasets") + " of another type hidden")</p>
+            }
+            @if (Hidden(view) is { Length: > 0 } hidden)
+            {
+                <p class="hidden-note">@hidden hidden by SFW mode</p>
+            }
+        </div>
+
+        @foreach (var group in view.Groups)
+        {
+            <h2 class="ds-group" @key="group.Name">@group.Name <small>@DatasetText.Datasets(group.Datasets.Count)</small></h2>
+            <div class="ds-cards" @key="@((group.Name, "cards"))">
+                @foreach (var entry in group.Datasets)
+                {
+                    @if (_flattened && entry.Visible.Count > 1)
+                    {
+                        @foreach (var version in entry.Visible)
+                        {
+                            <DatasetCard @key="@((entry.Dataset.Name, version.Number))" Dataset="entry.Dataset" Visible="entry.Visible" Version="version"
+                                         OnMore="e => OpenMenu(e, entry, version)" />
+                        }
+                    }
+                    else
+                    {
+                        <DatasetCard @key="entry.Dataset.Name" Dataset="entry.Dataset" Visible="entry.Visible" HiddenVersions="entry.Hidden"
+                                     OnMore="e => OpenMenu(e, entry, null)" />
+                    }
+                }
+            </div>
+        }
+    }
+
+    <PopMenu @ref="_menu" />
+    <Toast @ref="_toast" />
+
+    @if (_creating && List.Current is { Root: { } root } now)
+    {
+        <NewDatasetDialog Root="@root" Taken="[.. (now.Datasets ?? []).Select(d => d.Name)]" Categories="now.Categories"
+                          OnCreated="OpenNew" OnCancel="() => _creating = false" />
+    }
+    @if (_deleting is { } deleting && EntryOf(deleting.Dataset) is { } chosen)
+    {
+        <DeleteVersionsDialog @ref="_deleteDialog" Dataset="chosen.Dataset" Visible="chosen.Visible" HiddenCount="chosen.Hidden" Chosen="deleting.Chosen"
+                              OnDeleted="DeletedAsync" OnCancel="() => _deleting = null" />
+    }
+</div>
+
+@code {
+    /// <summary>A dataset with what the content mode shows of it.</summary>
+    private sealed record Entry(Dataset Dataset, IReadOnlyList<DatasetVersion> Visible, int Hidden);
+
+    private sealed record Group(string Name, IReadOnlyList<Entry> Datasets);
+
+    /// <param name="Dataset">Its name only: what shows of it can change while the dialog is open.</param>
+    private sealed record Deletion(string Dataset, IReadOnlyCollection<int> Chosen);
+
+    /// <summary>What stands in the place of the datasets when there are none to show.</summary>
+    private sealed record EmptySurface(string Title, string Text, bool CanChoose, bool CanLookAgain);
+
+    /// <param name="Matches">How many the search text finds: the number the search box's list shows too.</param>
+    /// <param name="Total">How many the content mode shows without a search or a filter.</param>
+    /// <param name="OtherType">How many of the matches the type filter holds back.</param>
+    /// <param name="HiddenVersions">How many versions the content mode hides of the datasets that show as a card for each version.</param>
+    private sealed record PageView(
+        bool Loading, EmptySurface? Surface, IReadOnlyList<Group> Groups, string Text = "", int Matches = 0, int Total = 0, int OtherType = 0, int Hidden = 0,
+        int HiddenVersions = 0);
+
+    private PageView _view = new(true, null, []);
+    private bool _ready;
+    private bool _flattened;
+    private DatasetType? _type;
+    private bool _creating;
+    private Deletion? _deleting;
+    private string? _folderError;
+
+    // What the last deletion could not do.
+    private string? _problem;
+    private DeleteVersionsDialog? _deleteDialog;
+    private PopMenu _menu = default!;
+    private Toast _toast = default!;
+    private IDisposable? _narrowing;
+    private bool _disposed;
+    private RenderFragment? _header;
+
+    /// <summary>One fragment for the page's life: the section outlet keys the header by it (CLAUDE.md, "The shell").</summary>
+    private RenderFragment Header => _header ??= @<text>
+        <span class="crumb gives-way"><b>Datasets</b></span>
+        @if (!_view.Loading && _view.Surface is null)
+        {
+            <select class="lv-sort ds-type" aria-label="Type" @bind="_type">
+                <option value="">All types</option>
+                @foreach (var type in Enum.GetValues<DatasetType>())
+                {
+                    <option value="@type">@type</option>
+                }
+            </select>
+            <label class="ds-flatten" title="A card of its own for every version">
+                <input type="checkbox" checked="@_flattened" @onchange="FlattenAsync" /> Flatten versions
+            </label>
+            <button type="button" class="ds-new" @onclick="() => _creating = true">+ New dataset</button>
+        }
+    </text>;
+
+    // With a card for each version, the count that stands on a dataset's card has no place there.
+    private static string Hidden(PageView view) => string.Join(" and ", new[]
+    {
+        view.Hidden > 0 ? DatasetText.Datasets(view.Hidden) : null,
+        view.HiddenVersions > 0 ? DatasetText.Versions(view.HiddenVersions) : null
+    }.OfType<string>());
+
+    private RenderFragment OtherType(int count, string words) =>
+        @<text>@count @words · <button type="button" class="text-button" @onclick="() => _type = null">Show all</button></text>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ContentModes.Changed += Post;
+
+        // The static prerender reads nothing: it would hold the page back, and the circuit reads it all again.
+        if (!RendererInfo.IsInteractive) return;
+
+        _narrowing = Search.Register(SearchKind.Datasets);
+        Search.Changed += Post;
+        List.Changed += Post;
+        Focus.Returned += OnReturned;
+
+        // Before the first cards: they are never seen one way and then the other.
+        _flattened = (await Settings.LoadAsync()).Settings.DatasetsFlattened;
+        _ready = true;
+        await List.RefreshAsync();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ContentModes.Changed -= Post;
+        Search.Changed -= Post;
+        List.Changed -= Post;
+        Focus.Returned -= OnReturned;
+        _narrowing?.Dispose();
+    }
+
+    private void Post() => _ = InvokeAsync(() =>
+    {
+        if (_disposed) return;
+
+        // Gone, or hidden: the question does not come back with it.
+        if (_deleting is { } deleting && EntryOf(deleting.Dataset) is null)
+        {
+            if (_deleteDialog?.Unreported is { } went) _toast.Show(went);
+            _deleting = null;
+        }
+
+        StateHasChanged();
+    });
+
+    // Null when there is none, or the content mode hides it.
+    private Entry? EntryOf(string dataset) =>
+        List.Current.Datasets?.FirstOrDefault(d => d.Name == dataset) is { } found
+        && ContentRules.Filter(found.Versions, v => v.IsNsfw, ContentModes.Mode) is { Items.Count: > 0 } versions
+            ? new Entry(found, versions.Items, versions.HiddenCount)
+            : null;
+
+    private void OnReturned() => _ = List.RefreshAsync();
+
+    private Task RefreshAsync() => List.RefreshAsync();
+
+    private PageView BuildView()
+    {
+        var state = List.Current;
+
+        // Not ready yet: what the list knows from before would show flattened one moment and not the next.
+        if (!_ready || !state.IsKnown) return new PageView(true, null, []);
+        if (state.Root is null)
+        {
+            return Empty("Choose the folder your datasets are in",
+                "Studio works with the same folders as DiffusionNexus. Nothing in them changes until you change it.", choose: true);
+        }
+
+        if (state.Error is not null) return Empty("The datasets cannot be read", $"{state.Root}: {state.Error}", choose: true, again: true);
+        if (!state.RootFound || state.Datasets is null)
+            return Empty("The dataset folder is not there", $"{state.Root} cannot be found. Its drive may be off.", choose: true, again: true);
+
+        var mode = ContentModes.Mode;
+        var all = state.Datasets.Select(d =>
+        {
+            var versions = ContentRules.Filter(d.Versions, v => v.IsNsfw, mode);
+            return new Entry(d, versions.Items, versions.HiddenCount);
+        });
+        var visible = ContentRules.Filter(all, e => e.Dataset.IsNsfw, mode);
+        if (visible.Items.Count == 0 && visible.HiddenCount == 0)
+            return Empty("No datasets yet", "A dataset holds the pictures you train a LoRA with, in as many versions as you need.");
+
+        var text = Search.Text;
+        var found = visible.Items.Where(e => DatasetSearch.Matches(e.Dataset, e.Visible, text)).ToList();
+        var shown = found.Where(e => _type is null || e.Dataset.Type == _type).ToList();
+
+        // A dataset can name a category that is no longer in the list.
+        var groups = state.Categories
+            .Select((name, i) => new Group(name, [.. shown.Where(e => e.Dataset.Category == i)]))
+            .Append(new Group("Uncategorized", [.. shown.Where(e => e.Dataset.Category is not { } c || c < 0 || c >= state.Categories.Count)]))
+            .Where(g => g.Datasets.Count > 0)
+            .ToList();
+        return new PageView(false, null, groups, text, found.Count, visible.Items.Count, found.Count - shown.Count, visible.HiddenCount,
+            _flattened ? shown.Where(e => e.Visible.Count > 1).Sum(e => e.Hidden) : 0);
+    }
+
+    private static PageView Empty(string title, string text, bool choose = false, bool again = false) =>
+        new(false, new EmptySurface(title, text, choose, again), []);
+
+    private async Task FlattenAsync(ChangeEventArgs e)
+    {
+        _flattened = e.Value is true;
+        StateHasChanged();
+        try
+        {
+            await Settings.SaveDatasetsFlattenedAsync(_flattened, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            // It holds for this visit and is not remembered, like the sidebar and the LoRA Viewer's sort order.
+        }
+    }
+
+    private async Task ChooseFolderAsync() => _folderError = await DatasetFolderChoice.AskAsync(Desktop, Settings, List);
+
+    private void OpenNew(Dataset dataset)
+    {
+        _creating = false;
+        _ = List.RefreshAsync();
+        Navigation.NavigateTo(DatasetLinks.Page(dataset.Name));
+    }
+
+    private void OpenMenu(MouseEventArgs e, Entry entry, DatasetVersion? version)
+    {
+        var open = new PopMenuItem("Open folder", () => Desktop.OpenFolderAsync(version?.Folder ?? entry.Dataset.Folder));
+        var delete = new PopMenuItem("Delete…", () =>
+        {
+            _deleting = new Deletion(entry.Dataset.Name, version is null ? [.. entry.Visible.Select(v => v.Number)] : [version.Number]);
+            StateHasChanged();
+            return Task.CompletedTask;
+        }, Danger: true);
+
+        // While its folder cannot be read there is nothing to choose from.
+        _menu.Open(e, entry.Visible.Count == 0 ? [open] : [open, delete]);
+    }
+
+    private async Task DeletedAsync((string Message, string? Problem) done)
+    {
+        _deleting = null;
+        _problem = done.Problem;
+        _toast.Show(done.Message);
+        await List.RefreshAsync();
+    }
+}

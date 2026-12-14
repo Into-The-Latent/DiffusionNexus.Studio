@@ -1,0 +1,34 @@
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+
+@* One picture in the grid: what it is rated, whether it has a caption, and its own tools, which never select it. *@
+<div class="ds-tile @(Item.Rating == ImageRating.Trash ? "trashed" : null)" title="@Item.Media.Name">
+    <DatasetThumb Media="Item.Media" />
+    @if (Item.Rating != ImageRating.None)
+    {
+        <span class="ds-rating @(Item.Rating == ImageRating.Ready ? "ready" : "trash")" title="@Item.Rating">@(Item.Rating == ImageRating.Ready ? "👍" : "👎")</span>
+    }
+    @if (!Item.HasCaption)
+    {
+        <span class="ds-nocap">no caption</span>
+    }
+    <div class="ds-tools">
+        <TileTool>
+            <button type="button" class="ds-up @(Item.Rating == ImageRating.Ready ? "on" : null)" title="Ready" aria-label="Ready"
+                    @onclick="() => ToggleAsync(ImageRating.Ready)">👍</button>
+            <button type="button" class="ds-down @(Item.Rating == ImageRating.Trash ? "on" : null)" title="Trash" aria-label="Trash"
+                    @onclick="() => ToggleAsync(ImageRating.Trash)">👎</button>
+            <button type="button" class="ds-tile-more" title="More" aria-label="More" @onclick="OnMore">⋯</button>
+        </TileTool>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DatasetPictureItem Item { get; set; } = default!;
+
+    [Parameter] public EventCallback<ImageRating> OnRate { get; set; }
+
+    [Parameter] public EventCallback<MouseEventArgs> OnMore { get; set; }
+
+    // A second click on the same thumb takes the rating back.
+    private Task ToggleAsync(ImageRating rating) => OnRate.InvokeAsync(Item.Rating == rating ? ImageRating.None : rating);
+}

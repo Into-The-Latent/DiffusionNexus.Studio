@@ -1,0 +1,184 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Services
+@inject DatasetImport Import
+@inject IDesktopShell Desktop
+
+@* Adding pictures. Without paths it asks for them; with paths (a drop) it looks at once. It asks only when a name is taken,
+   and it stays out of sight while there is nothing to ask and the work is done in a moment. *@
+@if (_plan is { Clashes.Count: > 0 } plan && _busy is null)
+{
+    <Dialog @key="1" Title="@Title" Wide="true" ConfirmLabel="Add" Summary="@Summary" ConfirmDisabled="@(ToAdd + ToReplace == 0)" OnConfirm="RunAsync" OnCancel="OnCancel">
+        <p>@Introduction(plan)</p>
+        <div class="clash-all">For all:
+            @foreach (var choice in Enum.GetValues<NameClash>())
+            {
+                <button type="button" class="text-button" @onclick="() => ChooseForAll(choice)">@choice</button>
+            }
+        </div>
+        @foreach (var clash in plan.Clashes)
+        {
+            <ClashRow @key="clash" Clash="clash" VersionNumber="Version.Number" OnChosen="StateHasChanged" />
+        }
+    </Dialog>
+}
+else if (_choosing)
+{
+    <Dialog @key="2" Title="@Title" ConfirmLabel="Choose files…" OnConfirm="ChooseFilesAsync" OnCancel="OnCancel">
+        <DropArea Class="add-zone" OnPaths="LookAsync">
+            <div class="add-choose">
+                <p>Drop pictures, videos, a folder or a ZIP file here</p>
+                <button type="button" class="add-files" @onclick="ChooseFilesAsync">Choose files…</button>
+                <button type="button" class="add-folder" @onclick="ChooseFolderAsync">Choose folder…</button>
+            </div>
+        </DropArea>
+        <p>Caption files (.txt) of the same name come along. The originals stay where they are.</p>
+    </Dialog>
+}
+else if (_slow)
+{
+    <Dialog @key="3" Title="@Title" ConfirmLabel="" Busy="@(_busy ?? "Looking at the files")" OnConfirm="() => { }" OnCancel="Cancel">
+        <p>The originals stay where they are. What has been added when you cancel stays in the version.</p>
+    </Dialog>
+}
+
+@code {
+    private static readonly TimeSpan Moment = TimeSpan.FromMilliseconds(500);
+
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
+
+    /// <summary>What was dropped; null: the dialog asks.</summary>
+    [Parameter] public IReadOnlyList<string>? Paths { get; set; }
+
+    /// <summary>It is done: what to tell the user, and what went wrong (null: nothing).</summary>
+    [Parameter, EditorRequired] public EventCallback<(string Message, string? Problem)> OnDone { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private readonly CancellationTokenSource _cancel = new();
+    private ImportPlan? _plan;
+    private bool _choosing;
+    private bool _slow;
+    private string? _busy;
+
+    private string Title => $"Add to {Dataset.Name}, V{Version.Number}";
+
+    private int ToAdd => _plan is null ? 0 : _plan.New.Count + _plan.CaptionsOnly.Count + _plan.Clashes.Count(c => c.File.MediaPath is not null && c.Choice == NameClash.Rename);
+
+    private int ToReplace => _plan?.Clashes.Count(c => c.Choice == NameClash.Override) ?? 0;
+
+    private string Summary => (ToAdd, ToReplace) switch
+    {
+        (0, 0) => "Nothing to add",
+        (var add, 0) => $"{add} to add",
+        (0, var replace) => $"{replace} to replace",
+        var (add, replace) => $"{add} to add, {replace} to replace"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Paths is { } dropped) await LookAsync(dropped);
+        else _choosing = true;
+    }
+
+    public void Dispose()
+    {
+        _cancel.Cancel();
+        _plan?.Dispose();
+    }
+
+    private async Task ChooseFilesAsync()
+    {
+        var extensions = DatasetFiles.ImageExtensions.Concat(DatasetFiles.VideoExtensions).Append(DatasetFiles.CaptionExtension).Append(".zip").Select(e => e[1..]).ToList();
+        var files = await Desktop.PickFilesAsync("Add to the dataset", "Pictures, videos, captions, ZIP files", extensions);
+        if (files.Count > 0) await LookAsync(files);
+    }
+
+    private async Task ChooseFolderAsync()
+    {
+        if (await Desktop.PickFolderAsync("Add the pictures of a folder") is { } folder) await LookAsync([folder]);
+    }
+
+    private async Task LookAsync(IReadOnlyList<string> paths)
+    {
+        if (_plan is not null || _slow) return;
+
+        _choosing = false;
+        _ = ShowWhenSlowAsync();
+        try
+        {
+            _plan = await Import.PlanAsync(Version, paths, _cancel.Token);
+            if (_plan.Clashes.Count == 0) await RunAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            await OnCancel.InvokeAsync();
+        }
+        catch (DatasetFileException ex)
+        {
+            await OnDone.InvokeAsync(("", ex.Message));
+        }
+    }
+
+    // A dialog that comes and goes within a moment is only a flicker.
+    private async Task ShowWhenSlowAsync()
+    {
+        await Task.Delay(Moment);
+        await InvokeAsync(() =>
+        {
+            if (_cancel.IsCancellationRequested) return;
+
+            _slow = true;
+            StateHasChanged();
+        });
+    }
+
+    private void ChooseForAll(NameClash choice)
+    {
+        foreach (var clash in _plan!.Clashes) clash.Choice = choice;
+    }
+
+    private async Task RunAsync()
+    {
+        var plan = _plan!;
+        _slow |= plan.Clashes.Count > 0;
+        _busy = "Adding";
+        StateHasChanged();
+        try
+        {
+            var progress = new WorkProgress(InvokeAsync, text => { _busy = text; StateHasChanged(); });
+            var result = await Import.RunAsync(Version, plan, progress, _cancel.Token);
+            await OnDone.InvokeAsync((Message(plan, result), result.Failed.Count == 0 ? null
+                : $"{(result.Failed.Count == 1 ? "1 file" : $"{result.Failed.Count} files")} could not be added: {string.Join("; ", result.Failed.Take(5))}{(result.Failed.Count > 5 ? "; …" : "")}"));
+        }
+        catch (DatasetFileException ex)
+        {
+            await OnDone.InvokeAsync(("", ex.Message));
+        }
+    }
+
+    private void Cancel() => _cancel.Cancel();
+
+    private static string Introduction(ImportPlan plan)
+    {
+        var clashes = plan.Clashes.Count;
+        return (plan.New.Count > 0 ? $"{(plan.New.Count == 1 ? "1 new picture" : $"{plan.New.Count} new pictures")}. " : "")
+               + $"{clashes} {(clashes == 1 ? "has" : "have")} a name this version uses already:";
+    }
+
+    private static string Message(ImportPlan plan, ImportResult result)
+    {
+        List<string> parts = [];
+        if (result.Added > 0) parts.Add($"{result.Added} added");
+        if (result.Replaced > 0) parts.Add($"{result.Replaced} replaced");
+        if (parts.Count == 0) parts.Add(result.Cancelled ? "Nothing added" : "Nothing to add");
+        if (result.Cancelled) parts.Add("stopped");
+        if (result.Ignored > 0) parts.Add($"{result.Ignored} ignored");
+        if (plan.OrphanCaptions > 0) parts.Add($"{plan.OrphanCaptions} caption {(plan.OrphanCaptions == 1 ? "file" : "files")} without a picture left out");
+        if (plan.OtherFiles > 0) parts.Add($"{plan.OtherFiles} other {(plan.OtherFiles == 1 ? "file" : "files")} left out");
+        if (plan.Unreadable > 0) parts.Add($"{plan.Unreadable} could not be read");
+        return string.Join(" · ", parts);
+    }
+}

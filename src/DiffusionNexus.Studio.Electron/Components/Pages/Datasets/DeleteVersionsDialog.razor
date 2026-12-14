@@ -1,0 +1,170 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets
+@inject DatasetEditor Editor
+@inject DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList List
+
+@* Which versions of a dataset go. What the Recycle Bin refuses stays, and deleting it for good is a question of its own. *@
+@if (_closing)
+{
+}
+else if (_refused.Count == 0)
+{
+    <Dialog @key="1" Title="@($"Delete from {Dataset.Name}")" ConfirmLabel="Move to the Recycle Bin" Danger="true" ConfirmDisabled="@(_chosen.Count == 0)"
+            Summary="@Summary" Busy="@_busy" OnConfirm="() => DeleteAsync(false)" OnCancel="CancelAsync">
+        <p>Choose what goes. The pictures, captions and training runs of a version go with it.</p>
+        @foreach (var version in Visible.OrderByDescending(v => v.Number))
+        {
+            <label @key="version.Number" class="dlg-check dv-version">
+                <input type="checkbox" checked="@_chosen.Contains(version.Number)" @onchange="e => Choose(version.Number, e.Value is true)" />
+                <span class="dv-name">V@(version.Number)@(version.Description.Length > 0 ? $" · {version.Description}" : "")</span>
+                <span class="dlg-count">@DatasetText.Contents([version])@(version.TrainingRuns > 0 ? $" · {DatasetText.Runs(version.TrainingRuns)}" : "")</span>
+            </label>
+        }
+        @if (HiddenCount > 0)
+        {
+            <p class="dv-hidden">@(HiddenCount == 1 ? "1 version is hidden by SFW mode and stays." : $"{HiddenCount} versions are hidden by SFW mode and stay.")</p>
+        }
+        <p class="dlg-error" role="alert">@_error</p>
+    </Dialog>
+}
+else
+{
+    <Dialog @key="2" Title="Delete for good?" ConfirmLabel="Delete for good" Danger="true" Busy="@_busy" OnConfirm="() => DeleteAsync(true)" OnCancel="CancelAsync">
+        <p>@DatasetText.Names(_refused) could not be moved to the Recycle Bin. A file in it may be in use, or its drive has no Recycle Bin. Nothing was deleted from it.</p>
+        <p>You can delete it for good instead. That cannot be undone.</p>
+        <p class="dlg-error" role="alert">@_error</p>
+    </Dialog>
+}
+
+@code {
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    /// <summary>The versions the content mode shows: only these can be chosen.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetVersion> Visible { get; set; } = [];
+
+    [Parameter] public int HiddenCount { get; set; }
+
+    /// <summary>The versions that are ticked at first.</summary>
+    [Parameter, EditorRequired] public IReadOnlyCollection<int> Chosen { get; set; } = [];
+
+    /// <summary>Something was deleted: what to tell the user, and what is left of it on the disk (null: nothing).</summary>
+    [Parameter, EditorRequired] public EventCallback<(string Message, string? Problem)> OnDeleted { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private readonly HashSet<int> _chosen = [];
+
+    // What went, as the deletion itself reported it: the lists of the page change while this is open.
+    private readonly List<int> _inTheBin = [];
+    private readonly List<int> _forGood = [];
+    private readonly List<string> _leftovers = [];
+    private bool _wholeDataset;
+    private bool _closing;
+    private bool _disposed;
+    private IReadOnlyList<int> _refused = [];
+    private string? _error;
+    private readonly CancellationTokenSource _stop = new();
+    private string? _busy;
+
+    private int Total => Visible.Count + HiddenCount;
+
+    private string Summary => _chosen.Count == Total ? "The whole dataset goes" : $"{DatasetText.Versions(_chosen.Count)} of {Total}";
+
+    protected override void OnInitialized() => _chosen.UnionWith(Chosen);
+
+    /// <summary>
+    /// What went without the user having been told, while the second question is open: for a page that has to take this away.
+    /// Without the dataset's name, which the content mode may just have hidden.
+    /// </summary>
+    public string? Unreported => _busy is null && !_closing && _inTheBin.Count + _forGood.Count > 0
+        ? DatasetText.Deleted(What(_inTheBin, named: false), What(_forGood, named: false))
+        : null;
+
+    // Only what shows can go: the content mode or the folders may have changed while this is open.
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_busy is not null || _closing) return;
+
+        _chosen.IntersectWith(Visible.Select(v => v.Number));
+        if (_refused.Count == 0) return;
+
+        _refused = Showing(_refused);
+        if (_refused.Count > 0) return;
+
+        // Nothing is left to ask about.
+        _closing = true;
+        await CancelAsync();
+    }
+
+    private IReadOnlyList<int> Showing(IEnumerable<int> versions) => [.. versions.Where(n => Visible.Any(v => v.Number == n)).Order()];
+
+    private void Choose(int version, bool chosen)
+    {
+        if (chosen) _chosen.Add(version);
+        else _chosen.Remove(version);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _stop.Cancel();
+    }
+
+    private async Task DeleteAsync(bool forGood)
+    {
+        _error = null;
+        var asked = Showing(forGood ? _refused : _chosen);
+        _busy = "Deleting";
+        StateHasChanged();
+        try
+        {
+            var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); });
+            var result = await Editor.DeleteVersionsAsync(Dataset, asked, forGood, progress, _stop.Token);
+            (forGood ? _forGood : _inTheBin).AddRange(result.Versions);
+            _leftovers.AddRange(result.Leftovers);
+            _wholeDataset = result.WholeDataset;
+            var ask = Showing(result.RefusedVersions);
+            if (ask.Count == 0 || result.Stopped)
+            {
+                await ReportAsync(result.Stopped, result.RefusedVersions);
+                return;
+            }
+
+            _refused = ask;
+            if (forGood) _error = "It could not be deleted. A file in it is in use by another program.";
+        }
+        catch (DatasetFileException ex)
+        {
+            _error = ex.Message;
+            _ = List.RefreshAsync();
+        }
+        finally
+        {
+            _busy = null;
+        }
+    }
+
+    // While it deletes, it is stopped after the version that was begun, and then says what went. Otherwise the question was
+    // declined: what did go to the Recycle Bin before it is still reported.
+    private Task CancelAsync()
+    {
+        if (_busy is null) return _inTheBin.Count + _forGood.Count > 0 ? ReportAsync(stopped: false, stayed: []) : OnCancel.InvokeAsync();
+
+        _stop.Cancel();
+        return Task.CompletedTask;
+    }
+
+    private Task ReportAsync(bool stopped, IReadOnlyList<int> stayed) => OnDeleted.InvokeAsync((Message(stopped, stayed),
+        _leftovers.Count == 0 ? null : $"Windows did not delete every file. What is left is in {string.Join(" and ", _leftovers)}. You can delete it in Explorer."));
+
+    private string Message(bool stopped, IReadOnlyList<int> stayed) =>
+        DatasetText.Deleted(What(_inTheBin, named: true), What(_forGood, named: _inTheBin.Count == 0))
+        + (stayed.Count > 0 ? $" {DatasetText.Names(stayed)} could not be deleted." : "")
+        + (stopped ? " Stopped." : "");
+
+    private string? What(List<int> versions, bool named) =>
+        versions.Count == 0 ? null
+        : _wholeDataset && (_inTheBin.Count == 0 || _forGood.Count == 0) ? _disposed ? "The dataset" : Dataset.Name
+        : named && !_disposed ? $"{DatasetText.Names(versions)} of {Dataset.Name}"
+        : DatasetText.Names(versions);
+}

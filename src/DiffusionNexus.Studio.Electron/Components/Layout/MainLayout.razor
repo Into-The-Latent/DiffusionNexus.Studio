@@ -3,10 +3,12 @@
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Settings
 @using Microsoft.AspNetCore.Components.Sections
+@using DiffusionNexus.Studio.Electron.Services
 @inject IShellSettings ShellSettings
 @inject IContentModeService ContentModes
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
+@inject WindowFocus Focus
 @inject IJSRuntime JS
 
 @* One header row: the window's own title bar is hidden (MainWindowOptions) and Windows draws its
@@ -97,6 +99,10 @@
     [JSInvokable]
     public Task ToggleContentMode() => InvokeAsync(() =>
         ContentModes.SetModeAsync(ContentModes.Mode == ContentMode.Sfw ? ContentMode.Nsfw : ContentMode.Sfw));
+
+    /// <summary>The window got the focus back, through shell.js: pages that show the disk look again.</summary>
+    [JSInvokable]
+    public Task WindowFocused() => InvokeAsync(Focus.RaiseReturned);
 
     public async ValueTask DisposeAsync()
     {

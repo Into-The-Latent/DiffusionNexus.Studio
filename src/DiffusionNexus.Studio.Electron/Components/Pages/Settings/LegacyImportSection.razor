@@ -590,8 +590,7 @@
             parts.Add(LibraryText.Count(gallery.Count, "gallery folder", "gallery folders"));
         if (imported.BaseModelFolders is { Count: > 0 } baseModel)
             parts.Add(LibraryText.Count(baseModel.Count, "base model folder", "base model folders"));
-        if (!string.IsNullOrEmpty(imported.DatasetStoragePath))
-            parts.Add("dataset storage folder");
+        // Not the dataset folder: the Datasets section shows it, and it may have been chosen in Studio (#36).
         if (imported.DatasetCategories is { Count: > 0 } categories)
             parts.Add(LibraryText.Count(categories.Count, "dataset category", "dataset categories"));
         if (!string.IsNullOrEmpty(imported.CivitaiApiKeyProtected))

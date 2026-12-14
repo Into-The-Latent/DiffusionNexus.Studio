@@ -1,0 +1,168 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets
+@inject DatasetReader Reader
+@inject DatasetEditor Editor
+@inject DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList List
+
+@* A new version: empty, or with what was chosen of another one. Its numbers are counted by the rule the copy uses. *@
+<Dialog Title="@($"New version of {Dataset.Name}")" ConfirmLabel="@($"Create V{Number}")" Summary="@Summary" Busy="@_busy"
+        ConfirmDisabled="@(_copy && Chosen.Count == 0)" OnConfirm="CreateAsync" OnCancel="Cancel">
+    <label class="dlg-check"><input type="radio" name="nv" data-opt="empty" checked="@(!_copy)" @onchange="() => _copy = false" /> Start empty</label>
+    <div class="dlg-check">
+        <label class="dlg-check"><input type="radio" name="nv" data-opt="copy" checked="@_copy" @onchange="() => _copy = true" /> Copy from</label>
+        <select class="nv-from" aria-label="Copy from" @onchange="ChooseAsync">
+            @foreach (var version in Visible.OrderByDescending(v => v.Number))
+            {
+                <option value="@version.Number" selected="@(version.Number == _from.Number)">V@(version.Number) (@DatasetText.Pictures(version.Pictures))</option>
+            }
+        </select>
+    </div>
+    @if (_copy)
+    {
+        <div class="dlg-cols">
+            <div>
+                <h4>Which pictures</h4>
+                <RatingChoice @bind-Ready="_ready" @bind-Unrated="_unrated" @bind-Trash="_trash" Count="r => _content?.Items.Count(i => i.Rating == r) ?? 0" />
+            </div>
+            <div>
+                <h4>What to copy</h4>
+                <label class="dlg-check"><input type="checkbox" data-opt="pictures" @bind="_pictures" /> Pictures</label>
+                @if (_from.Videos > 0)
+                {
+                    <label class="dlg-check"><input type="checkbox" data-opt="videos" @bind="_videos" /> Videos</label>
+                }
+                <label class="dlg-check"><input type="checkbox" data-opt="captions" @bind="_captions" /> Captions</label>
+                <label class="dlg-check"><input type="checkbox" data-opt="ratings" @bind="_ratings" /> Ratings</label>
+            </div>
+        </div>
+    }
+    <p class="dlg-error" role="alert">@_error</p>
+</Dialog>
+
+@code {
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    /// <summary>The open version: what an empty one counts as made from, and what is copied at first.</summary>
+    [Parameter, EditorRequired] public DatasetVersion Open { get; set; } = default!;
+
+    /// <summary>The versions the content mode shows: only these can be copied.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetVersion> Visible { get; set; } = [];
+
+    /// <summary>The new version's number, and what to tell the user.</summary>
+    [Parameter, EditorRequired] public EventCallback<(int Number, string Message)> OnCreated { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private readonly CancellationTokenSource _cancel = new();
+    private DatasetVersion _from = default!;
+    private DatasetContent? _content;
+    private bool _copy = true;
+    private bool _ready = true;
+    private bool _unrated = true;
+    private bool _trash;
+    private bool _pictures = true;
+    private bool _videos = true;
+    private bool _captions = true;
+    private bool _ratings = true;
+    private string? _busy;
+    private string? _error;
+
+    // Also after the hidden ones: their numbers are taken.
+    private int Number => Dataset.Versions.Max(v => v.Number) + 1;
+
+    private VersionCopy Copy => new(_from, _ready, _unrated, _trash, _pictures, _videos, _captions, _ratings);
+
+    private IReadOnlyList<DatasetItem> Chosen => _content is null ? [] : DatasetEditor.Select(_content, Copy);
+
+    private string Summary
+    {
+        get
+        {
+            if (!_copy) return $"V{Number} starts empty";
+            if (_content is null) return "";
+
+            var chosen = Chosen;
+            if (chosen.Count == 0) return "Nothing to copy";
+            return DatasetText.Media(chosen) + (_captions ? $", {DatasetText.Captions(chosen.Count(i => !string.IsNullOrWhiteSpace(i.Caption)))}" : "");
+        }
+    }
+
+    // SFW mode can hide the version while the dialog is open: then it is no longer the one to copy.
+    protected override Task OnParametersSetAsync()
+    {
+        if (_busy is not null || (_from is not null && Visible.Any(v => v.Number == _from.Number))) return Task.CompletedTask;
+
+        _from = Open;
+        _content = null;
+        return ReadAsync();
+    }
+
+    public void Dispose() => _cancel.Cancel();
+
+    private Task ChooseAsync(ChangeEventArgs e)
+    {
+        if (Visible.FirstOrDefault(v => v.Number.ToString() == e.Value?.ToString()) is not { } chosen) return Task.CompletedTask;
+
+        _from = chosen;
+        _copy = true;
+        _content = null;
+        return ReadAsync();
+    }
+
+    private async Task ReadAsync()
+    {
+        var from = _from;
+        try
+        {
+            var content = await Task.Run(() => Reader.ReadContent(from));
+
+            // Another one was chosen meanwhile.
+            if (ReferenceEquals(from, _from)) _content = content;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _error = $"V{from.Number} cannot be read: {ex.Message}";
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        _error = null;
+        var chosen = Chosen;
+        try
+        {
+            if (_copy) _busy = $"0 of {chosen.Count}";
+            StateHasChanged();
+            var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); });
+            var number = await Editor.AddVersionAsync(Dataset, Open, _copy ? Copy : null, progress, _cancel.Token);
+            await OnCreated.InvokeAsync((number, _copy
+                ? $"V{number} created with {DatasetText.Media(chosen)}. V{_from.Number} stays as it is."
+                : $"V{number} created. It is empty."));
+        }
+        catch (OperationCanceledException)
+        {
+            await OnCancel.InvokeAsync();
+        }
+        catch (DatasetFileException ex)
+        {
+            _error = ex.Message;
+
+            // An old dataset may have got its "V1" before the last step failed: the page must not go on with the old paths.
+            // Not awaited: the button stays locked until this method ends.
+            _ = List.RefreshAsync();
+        }
+        finally
+        {
+            _busy = null;
+        }
+    }
+
+    // While it copies, the copy is stopped first; it cleans up and then closes the dialog itself.
+    private Task Cancel()
+    {
+        if (_busy is null) return OnCancel.InvokeAsync();
+
+        _cancel.Cancel();
+        return Task.CompletedTask;
+    }
+}

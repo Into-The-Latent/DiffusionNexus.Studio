@@ -1,0 +1,98 @@
+using System.Text;
+
+namespace DiffusionNexus.Studio.Core.Datasets;
+
+/// <summary>A picture's caption: the text file of the same name beside it.</summary>
+public static class DatasetCaptions
+{
+    private static readonly UTF8Encoding Strict8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly Encoding Western = CodePagesEncodingProvider.Instance.GetEncoding(1252) ?? Encoding.Latin1;
+
+    /// <summary>
+    /// The caption with <c>\n</c> as its line end, as a text box has it; empty when there is no file. Throws when the file
+    /// is there and cannot be read.
+    /// </summary>
+    public static string Read(string mediaPath) => ToBox(ReadFile(DatasetFiles.CaptionPath(mediaPath)) ?? "");
+
+    /// <summary>
+    /// Saves the caption. Throws <see cref="DatasetFileException"/> and leaves the file as it is when it cannot be written.
+    /// </summary>
+    /// <param name="expected">What the caption was when the user began to change it.</param>
+    /// <returns>
+    /// The text that was in the file instead of the expected one: somebody else changed it meanwhile, and it is
+    /// replaced now, so the caller must keep it for the user. Null when nobody did.
+    /// </returns>
+    public static string? Save(string mediaPath, string text, string expected)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(expected);
+
+        // Moved or deleted outside: the text would belong to nothing, and the caller still has it.
+        if (!File.Exists(mediaPath))
+            throw new DatasetFileException($"{Path.GetFileName(mediaPath)} is no longer there, so its caption was not saved.");
+
+        var path = DatasetFiles.CaptionPath(mediaPath);
+        try
+        {
+            var inFile = ReadFile(path);
+
+            // A blank caption is an empty file, as in the old app; no file is made for one.
+            var written = string.IsNullOrWhiteSpace(text) ? "" : ToBox(text);
+            if (inFile is null && written.Length == 0) return null;
+
+            var current = ToBox(inFile ?? "");
+            if (inFile is null || current != written)
+                AtomicFile.WriteAllText(path, inFile?.Contains("\r\n") == true ? written.Replace("\n", "\r\n") : written);
+
+            return inFile is not null && current != expected && current != written && current.Length > 0 ? current : null;
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            throw new DatasetFileException($"The caption could not be saved: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>
+    /// Whether a caption file has words in it: the one rule behind every number of captions. Only a tiny file needs a look
+    /// inside; nobody writes a page of spaces.
+    /// </summary>
+    internal static bool HasText(FileInfo file)
+    {
+        const int Tiny = 64;
+        if (!file.Exists || file.Length == 0) return false;
+        if (file.Length > Tiny) return true;
+
+        try
+        {
+            return !string.IsNullOrWhiteSpace(Decode(AtomicFile.ReadAllBytes(file.FullName)));
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            return true;
+        }
+    }
+
+    private static string? ReadFile(string path) => File.Exists(path) ? Decode(AtomicFile.ReadAllBytes(path)) : null;
+
+    private static string ToBox(string text) => text.Replace("\r\n", "\n");
+
+    // UTF-8 with or without a mark, UTF-16 with one (Notepad's "Unicode"), else Windows' Western encoding. Read as UTF-8 the
+    // umlauts and quotes of the last two would turn into garbage, and the next save would make that permanent.
+    private static string Decode(byte[] bytes)
+    {
+        foreach (var marked in new[] { Encoding.UTF8, Encoding.Unicode, Encoding.BigEndianUnicode })
+        {
+            var mark = marked.Preamble.Length;
+            if (bytes.AsSpan().StartsWith(marked.Preamble)) return marked.GetString(bytes, mark, bytes.Length - mark);
+        }
+
+        try
+        {
+            return Strict8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Western.GetString(bytes);
+        }
+    }
+}

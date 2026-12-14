@@ -1,4 +1,6 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -32,14 +34,25 @@ public static class HostServiceCollectionExtensions
         // The one list of LoRA cards: the LoRA Viewer and the search read it.
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
-        // The search. Every ISearchSource registered anywhere feeds it; the pages' and the LoRAs' sources
-        // are here, the datasets' comes with whatever provides datasets.
+        // The datasets: the folders themselves are the data (#36). One editor, because the changes of one dataset wait for
+        // each other in it.
+        services.AddSingleton<DatasetReader>();
+        services.AddSingleton<DatasetEditor>();
+        services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder));
+        services.AddSingleton<DatasetExport>();
+        services.AddSingleton<IDatasetList, DatasetList>();
+        services.AddSingleton<DatasetMediaKeys>();
+        services.AddSingleton(_ => new DatasetPreviews(StudioPaths.DatasetPreviewFolder));
+
+        // The search. Every ISearchSource registered anywhere feeds it.
         services.AddSingleton<ISearchSource, PageSearchSource>();
+        services.AddSingleton<ISearchSource, DatasetSearchSource>();
         services.AddSingleton<ISearchSource, LoraSearchSource>();
         services.AddSingleton<SearchIndex>();
 
         // Scoped: one per window.
         services.AddScoped<PageSearch>();
+        services.AddScoped<WindowFocus>();
 
         // Open image viewers, found by id from an undocked viewer window.
         services.AddSingleton<ViewerSessions>();
@@ -51,6 +64,9 @@ public static class HostServiceCollectionExtensions
 
         // Show in Explorer, open on Civitai, pick the old database: Electron's, or nothing outside it.
         services.AddSingleton<IDesktopShell>(_ => ElectronDetection.IsActive ? new ElectronDesktopShell() : new NullDesktopShell());
+
+        // How Studio deletes the user's files: to the Recycle Bin or not at all.
+        services.AddSingleton<IRecycleBin>(_ => ElectronDetection.IsActive ? new ElectronRecycleBin() : new NullRecycleBin());
 
         // EF Core writes every SQL command to the log at Information, and one import of a real library runs
         // tens of thousands of them (279,000 log lines in the check of 2026-12-11). Nobody reads that stream

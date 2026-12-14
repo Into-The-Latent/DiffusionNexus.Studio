@@ -1,0 +1,106 @@
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+
+@* Beside the pictures and the captions: the version in numbers, and what is written down about it. The numbers are counted
+   from the same items the tiles show. Each field saves itself when it is left. *@
+<div class="side">
+    <div>
+        <h5>Version @Version.Number</h5>
+        <div class="row" data-side="pictures"><span>Pictures</span><span class="n">@Items.Count(i => !i.Media.IsVideo)</span></div>
+        @if (Items.Any(i => i.Media.IsVideo))
+        {
+            <div class="row" data-side="videos"><span>Videos</span><span class="n">@Items.Count(i => i.Media.IsVideo)</span></div>
+        }
+        <div class="row" data-side="no-caption"><span>Without a caption</span><span class="n @(Uncaptioned > 0 ? "warn-n" : null)">@Uncaptioned</span></div>
+    </div>
+
+    <div>
+        <h5>Ratings</h5>
+        @foreach (var (key, label, rating) in Ratings)
+        {
+            var count = Items.Count(i => i.Rating == rating);
+            <div class="row" data-side="@key">
+                <span>@label</span><span class="n">@count</span>
+                @if (OnSelect.HasDelegate)
+                {
+                    <button type="button" title="Select these pictures" disabled="@(count == 0)" @onclick="() => OnSelect.InvokeAsync(rating)">Select</button>
+                }
+            </div>
+        }
+    </div>
+
+    <div>
+        <h5>About</h5>
+        @if (Dataset.SettingsError is { } error)
+        {
+            <p class="ds-error">@error</p>
+        }
+        <label>Description of V@(Version.Number)
+            <textarea rows="4" placeholder="What is this version for?" disabled="@IsOff" value="@Version.Description" @onchange="SetDescriptionAsync"></textarea>
+        </label>
+        <label>Category of the dataset
+            <select class="sp-category" disabled="@IsOff" @onchange="SetCategoryAsync">
+                <option value="" selected="@(!HasCategory)">None</option>
+                @for (var i = 0; i < Categories.Count; i++)
+                {
+                    <option value="@i" selected="@(Dataset.Category == i)">@Categories[i]</option>
+                }
+            </select>
+        </label>
+        <label>Type of the dataset
+            <select class="sp-type" disabled="@IsOff" @onchange="SetTypeAsync">
+                <option value="" selected="@(Dataset.Type is null)">None</option>
+                @foreach (var type in Enum.GetValues<DatasetType>())
+                {
+                    <option value="@type" selected="@(Dataset.Type == type)">@type</option>
+                }
+            </select>
+        </label>
+    </div>
+
+    <button type="button" class="sp-folder" @onclick="OnOpenFolder">Open folder</button>
+</div>
+
+@code {
+    private static readonly (string Key, string Label, ImageRating Rating)[] Ratings =
+        [("ready", "👍 Ready", ImageRating.Ready), ("trash", "👎 Trash", ImageRating.Trash), ("unrated", "Not rated", ImageRating.None)];
+
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    [Parameter, EditorRequired] public IReadOnlyList<string> Categories { get; set; } = [];
+
+    /// <summary>Selects the pictures of a rating; without a handler the buttons are not there (Captions step).</summary>
+    [Parameter] public EventCallback<ImageRating> OnSelect { get; set; }
+
+    [Parameter] public EventCallback<Action<DatasetSettingsChange>> OnChange { get; set; }
+
+    [Parameter] public EventCallback OnOpenFolder { get; set; }
+
+    private bool IsOff => Dataset.SettingsError is not null;
+
+    private bool HasCategory => Dataset.Category is { } c && c >= 0 && c < Categories.Count;
+
+    private int Uncaptioned => Items.Count(i => !i.HasCaption);
+
+    private Task SetDescriptionAsync(ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString() ?? "";
+        return OnChange.InvokeAsync(c => c.SetDescription(Version.Number, text));
+    }
+
+    private Task SetCategoryAsync(ChangeEventArgs e)
+    {
+        int? index = int.TryParse(e.Value?.ToString(), out var chosen) ? chosen : null;
+        return OnChange.InvokeAsync(c => c.SetCategory(index));
+    }
+
+    private Task SetTypeAsync(ChangeEventArgs e)
+    {
+        DatasetType? type = Enum.TryParse<DatasetType>(e.Value?.ToString(), out var chosen) ? chosen : null;
+        return OnChange.InvokeAsync(c => c.SetType(type));
+    }
+}

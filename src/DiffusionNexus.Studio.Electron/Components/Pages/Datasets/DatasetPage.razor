@@ -1,0 +1,332 @@
+@page "/datasets/{Name}"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using Microsoft.AspNetCore.Components.Sections
+@inject IDatasetList List
+@inject DatasetEditor Editor
+@inject IContentModeService ContentModes
+@inject WindowFocus Focus
+@inject NavigationManager Navigation
+
+@* One dataset (#36): which version is open, and the header with the version menu and the steps. What is in the version is
+   VersionView's. The address says what is open (?v=2&step=captions), so Back works. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+<SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
+
+<div class="ds-setpage">
+    @if (_version is not null && _dataset is not null)
+    {
+        @if (_note is not null)
+        {
+            <p class="ds-version-note">@_note</p>
+        }
+        @if (_error is not null)
+        {
+            <p class="ds-problem" role="alert">@_error</p>
+        }
+
+        @* Keyed: another version is another list, with its own selection, viewer and undo steps. *@
+        <VersionView @ref="_view" @key="@((_dataset.Name, _version.Number))" Dataset="_dataset" Version="_version" Step="@StepName" Categories="List.Current.Categories"
+                     Say="text => _toast.Show(text)" OnCaptionSave="CaptionSaved" />
+    }
+    else if (_dataset is { Versions.Count: 0 } unreadable && (ContentModes.Mode == ContentMode.Nsfw || !unreadable.IsNsfw))
+    {
+        <div class="ds-surface">
+            <p class="ds-surface-title">This dataset cannot be opened</p>
+            <p>@(unreadable.SettingsError ?? "It has no versions.")</p>
+            <p><a href="datasets">Back to datasets</a></p>
+        </div>
+    }
+    else if (_dataset is not null)
+    {
+        <div class="ds-surface">
+            <p class="ds-surface-title">This dataset is hidden by SFW mode</p>
+            @* Not its name: SFW mode hides that everywhere else, and real names can be explicit. *@
+            <p>It has no version that SFW mode shows.</p>
+            <p class="hidden-actions">
+                <a href="datasets">Back to datasets</a>
+                @* The same app-wide switch as the header's, not a control of this page. *@
+                <button type="button" class="switch-nsfw" @onclick="() => ContentModes.SetModeAsync(ContentMode.Nsfw)">Switch to NSFW</button>
+            </p>
+        </div>
+    }
+    else if (_looked)
+    {
+        <div class="ds-surface">
+            <p class="ds-surface-title">"@Name" is not there</p>
+            <p>@(List.Current.Error ?? (List.Current.RootFound ? "The dataset folder has no dataset with this name." : "The dataset folder cannot be found. Its drive may be off."))</p>
+            @if (_error is not null)
+            {
+                <p class="ds-problem" role="alert">@_error</p>
+            }
+            <p><a href="datasets">Back to datasets</a></p>
+        </div>
+    }
+    else
+    {
+        <LibraryWaiting Class="lv-loading ds-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+
+    <Toast @ref="_toast" />
+    @if (_creating && _dataset is not null && _version is not null)
+    {
+        <NewVersionDialog Dataset="_dataset" Open="_version" Visible="_visible.Items" OnCreated="CreatedAsync" OnCancel="() => _creating = false" />
+    }
+    @if (_deleting && _dataset is not null && _version is not null)
+    {
+        <DeleteVersionsDialog @ref="_deleteDialog" Dataset="_dataset" Visible="_visible.Items" HiddenCount="_visible.HiddenCount" Chosen="[_version.Number]"
+                              OnDeleted="DeletedAsync" OnCancel="() => _deleting = false" />
+    }
+</div>
+
+@code {
+    /// <summary>The dataset's folder name.</summary>
+    [Parameter] public string Name { get; set; } = "";
+
+    [SupplyParameterFromQuery(Name = "v")] public int? V { get; set; }
+
+    /// <summary>Anything unknown is Images.</summary>
+    [SupplyParameterFromQuery(Name = "step")] public string? Step { get; set; }
+
+    private bool _looked;
+    private Dataset? _dataset;
+    private DatasetVersion? _version;
+    private VisibleSet<DatasetVersion> _visible = new([], 0);
+    private VersionView? _view;
+    private DeleteVersionsDialog? _deleteDialog;
+    private string? _note;
+    private string? _error;
+    private bool _creating;
+    private bool _deleting;
+
+    // The user just deleted the open version: the page moves on without saying that it is gone.
+    private bool _deletedHere;
+
+    // The version is not there and the page shows it all the same, see StaysFor.
+    private bool _stays;
+    private Toast _toast = default!;
+    private bool _disposed;
+    private RenderFragment? _header;
+
+    // What the address asked for at the last look, so a render for another reason does not undo a move.
+    private (string Name, int? Version)? _address;
+
+    // The version the content mode moved the page away from. A switch back returns to it, unless the user picked another
+    // one in between: never lose the user's place.
+    private int? _hiddenFrom;
+
+    private string StepName => Step?.ToLowerInvariant() is "captions" or "train" ? Step.ToLowerInvariant() : "images";
+
+    /// <summary>One fragment for the page's life: the section outlet keys the header by it (CLAUDE.md, "The shell").</summary>
+    private RenderFragment Header => _header ??= @<text>
+        @if (_dataset is not null && _version is not null)
+        {
+            <DatasetHeader Dataset="_dataset" Version="_version" Visible="_visible" Step="@StepName"
+                           OnNewVersion="StartNewVersion" OnNsfw="ToggleNsfwAsync" OnDelete="StartDelete" />
+        }
+        else
+        {
+            <span class="crumb"><b>Datasets</b></span>
+        }
+    </text>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ContentModes.Changed += Post;
+        if (!RendererInfo.IsInteractive) return;
+
+        List.Changed += Post;
+        Focus.Returned += OnReturned;
+        await List.RefreshAsync();
+        _looked = true;
+        Settle();
+    }
+
+    protected override void OnParametersSet() => Settle();
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ContentModes.Changed -= Post;
+        List.Changed -= Post;
+        Focus.Returned -= OnReturned;
+    }
+
+    private void Post() => _ = InvokeAsync(() =>
+    {
+        if (_disposed) return;
+
+        Settle();
+
+        // The question does not come back with the dataset.
+        if (_version is null)
+        {
+            if (_deleting && _deleteDialog?.Unreported is { } went) _toast.Show(went);
+            _creating = _deleting = false;
+        }
+
+        StateHasChanged();
+    });
+
+    // The text the page stayed for is saved, or taken back.
+    private void CaptionSaved()
+    {
+        if (_stays) Post();
+    }
+
+    private void OnReturned() => _ = List.RefreshAsync();
+
+    // The one place that decides what is open: after the address, the content mode or the folders changed.
+    private void Settle()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        // A list from before is good enough to start with; a dataset that is not in it may be new.
+        var dataset = List.Current.Datasets?.FirstOrDefault(d => string.Equals(d.Name, Name, StringComparison.OrdinalIgnoreCase));
+        if (dataset is null)
+        {
+            if (StaysFor(_version)) return;
+
+            // The address decides again when it is back: the same version as before, not the newest.
+            _dataset = null;
+            _version = null;
+            _address = null;
+            return;
+        }
+
+        if (_address != (Name, V))
+        {
+            _address = (Name, V);
+            _dataset = dataset;
+            _version = dataset.Versions.FirstOrDefault(v => v.Number == V);
+            _note = null;
+            _error = null;
+            _hiddenFrom = null;
+        }
+
+        if (dataset.Versions.All(v => v.Number != _version?.Number) && StaysFor(_version)) return;
+
+        // Its folder cannot be read at the moment: nothing is known about its versions, not even that one is gone.
+        if (dataset.Versions.Count == 0)
+        {
+            _dataset = dataset;
+            _version = null;
+            _address = null;
+            _visible = new([], 0);
+            return;
+        }
+
+        if (_stays)
+        {
+            _stays = false;
+            _note = null;
+        }
+
+        _dataset = dataset;
+        _visible = ContentRules.Filter(dataset.Versions, v => v.IsNsfw, ContentModes.Mode);
+        var newest = _visible.Items.MaxBy(v => v.Number);
+
+        if (_hiddenFrom is { } left && _visible.Items.FirstOrDefault(v => v.Number == left) is { } back)
+        {
+            _version = back;
+            _hiddenFrom = null;
+            _note = null;
+        }
+        else if (_version is null)
+        {
+            _version = newest;
+        }
+        else if (_visible.Items.FirstOrDefault(v => v.Number == _version.Number) is { } same)
+        {
+            _version = same;
+        }
+        else
+        {
+            // Never show a hidden version, and never move the user without a word.
+            var isHidden = dataset.Versions.Any(v => v.Number == _version.Number);
+            _note = _deletedHere && !isHidden ? null : $"V{_version.Number} is {(isHidden ? "hidden by SFW mode" : "no longer there")}";
+            if (isHidden) _hiddenFrom ??= _version.Number;
+            _version = newest;
+        }
+    }
+
+    // The drive went off, or the folder has another name now, and a caption that could not be saved is only on this page.
+    private bool StaysFor(DatasetVersion? version)
+    {
+        if (version is null || _deletedHere || _address != (Name, V) || _view?.HasUnsavedCaption != true
+            || (version.IsNsfw && ContentModes.Mode == ContentMode.Sfw))
+        {
+            return false;
+        }
+
+        // What shows of it still follows the content mode.
+        if (_dataset is not null) _visible = ContentRules.Filter(_dataset.Versions, v => v.IsNsfw, ContentModes.Mode);
+        _stays = true;
+        _note = $"V{version.Number} of {_dataset?.Name} cannot be found at the moment. The page stays because a caption on it is not saved yet.";
+        return true;
+    }
+
+    private async Task ToggleNsfwAsync()
+    {
+        if (_dataset is not { } dataset || _version is not { } version) return;
+
+        _error = null;
+        try
+        {
+            await Editor.ChangeSettingsAsync(dataset, c => c.SetNsfw(version.Number, !version.IsNsfw));
+        }
+        catch (DatasetFileException ex)
+        {
+            _error = ex.Message;
+            StateHasChanged();
+        }
+
+        await List.RefreshAsync();
+    }
+
+    private void StartNewVersion()
+    {
+        _creating = true;
+        StateHasChanged();
+    }
+
+    private async Task CreatedAsync((int Number, string Message) made)
+    {
+        _creating = false;
+        _toast.Show(made.Message);
+        await List.RefreshAsync();
+        if (!_disposed) Navigation.NavigateTo(DatasetLinks.Page(_dataset?.Name ?? Name, made.Number, "images"));
+    }
+
+    private void StartDelete()
+    {
+        _deleting = true;
+        StateHasChanged();
+    }
+
+    private async Task DeletedAsync((string Message, string? Problem) done)
+    {
+        _deleting = false;
+        _deletedHere = true;
+        await List.RefreshAsync();
+        if (_disposed) return;
+
+        Settle();
+        _deletedHere = false;
+        _error = done.Problem;
+        if (_dataset is null && done.Problem is null)
+        {
+            Navigation.NavigateTo("datasets");
+            return;
+        }
+
+        _toast.Show(done.Message);
+        StateHasChanged();
+    }
+}

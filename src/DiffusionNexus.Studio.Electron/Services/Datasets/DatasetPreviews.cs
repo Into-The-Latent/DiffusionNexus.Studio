@@ -1,0 +1,214 @@
+using System.Collections.Concurrent;
+using DiffusionNexus.Studio.Core.Datasets;
+using SkiaSharp;
+
+namespace DiffusionNexus.Studio.Electron.Services.Datasets;
+
+/// <summary>
+/// The small previews of dataset pictures, made when a tile first asks and kept as files. The pictures are 2 to 3 MB
+/// each: without previews a version of 160 would read and decode 400 MB.
+/// </summary>
+/// <param name="folder">Studio's cache folder for them. May be deleted at any time.</param>
+public sealed class DatasetPreviews(string folder)
+{
+    private const int LongSide = 480;
+    private const int Quality = 82;
+    private static readonly TimeSpan Unused = TimeSpan.FromDays(90);
+
+    // Each decode needs the whole picture in memory: a few at a time, however many tiles ask.
+    private readonly SemaphoreSlim _decodes = new(4, 4);
+    private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _running = new();
+    private readonly ConcurrentDictionary<string, (int Width, int Height)?> _dimensions = new();
+    private int _made;
+
+    /// <summary>For the tests: how many previews were made.</summary>
+    internal int Made => Volatile.Read(ref _made);
+
+    /// <summary>
+    /// The preview's file. Null when there is none: the file is gone or no picture, or a video the old app made no preview
+    /// of. Never throws for the file.
+    /// </summary>
+    public async Task<string?> GetAsync(DatasetMedia media)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+
+        var source = media.IsVideo ? media.VideoPreviewPath : media.Path;
+        if (source is null) return null;
+
+        var key = DatasetMediaKeys.KeyOf(media);
+        var target = Path.Combine(folder, key + ".webp");
+        if (File.Exists(target))
+        {
+            MarkUsed(target);
+            return target;
+        }
+
+        // Several tiles, or a tile and the search, may ask for one picture at once.
+        var work = _running.GetOrAdd(key, _ => new Lazy<Task<string?>>(() => MakeAsync(source, target)));
+        try
+        {
+            return await work.Value;
+        }
+        finally
+        {
+            _running.TryRemove(key, out _);
+        }
+    }
+
+    /// <summary>Width and height as the picture is shown; null for a video or a file that is no picture. Reads only its header.</summary>
+    public (int Width, int Height)? Dimensions(DatasetMedia media)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+        if (media.IsVideo) return null;
+
+        return _dimensions.GetOrAdd(DatasetMediaKeys.KeyOf(media), _ =>
+        {
+            try
+            {
+                using var stream = Open(media.Path);
+                using var codec = SKCodec.Create(stream);
+                if (codec is null) return null;
+                return IsTurned(codec.EncodedOrigin) ? (codec.Info.Height, codec.Info.Width) : (codec.Info.Width, codec.Info.Height);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        });
+    }
+
+    /// <summary>Deletes the previews nobody asked for in 90 days. Never throws.</summary>
+    public Task SweepAsync() => Task.Run(() =>
+    {
+        try
+        {
+            if (!Directory.Exists(folder)) return;
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
+            {
+                if (DateTime.UtcNow - file.LastWriteTimeUtc > Unused) TryDelete(file.FullName);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Next start.
+        }
+    });
+
+    private async Task<string?> MakeAsync(string source, string target)
+    {
+        await _decodes.WaitAsync();
+        try
+        {
+            // Again: the one before may have just finished it.
+            return File.Exists(target) ? target : await Task.Run(() => Make(source, target));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        finally
+        {
+            _decodes.Release();
+        }
+    }
+
+    private string? Make(string source, string target)
+    {
+        using var stream = Open(source);
+        using var codec = SKCodec.Create(stream);
+        if (codec is null) return null;
+
+        // A JPEG can be decoded at a fraction of its size, which saves most of the time. Twice the needed size, so the
+        // final step still has enough to work with.
+        var scale = Math.Min(1f, (float)LongSide / Math.Max(codec.Info.Width, codec.Info.Height));
+        var decodeSize = codec.GetScaledDimensions(Math.Min(1f, scale * 2));
+        using var decoded = new SKBitmap(new SKImageInfo(decodeSize.Width, decodeSize.Height, SKImageInfo.PlatformColorType, SKAlphaType.Premul));
+
+        // Incomplete: a file that is cut off shows the part that is there, as the browser does.
+        if (codec.GetPixels(decoded.Info, decoded.GetPixels()) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return null;
+
+        var size = new SKImageInfo(
+            Math.Max(1, (int)Math.Round(codec.Info.Width * scale)), Math.Max(1, (int)Math.Round(codec.Info.Height * scale)),
+            SKImageInfo.PlatformColorType, SKAlphaType.Premul);
+        using var small = decoded.Resize(size, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        if (small is null) return null;
+
+        using var upright = Upright(small, codec.EncodedOrigin);
+        using var image = SKImage.FromBitmap(upright ?? small);
+        using var data = image.Encode(SKEncodedImageFormat.Webp, Quality);
+        if (data is null) return null;
+
+        Directory.CreateDirectory(folder);
+        var temp = $"{target}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var file = File.Create(temp)) data.SaveTo(file);
+            File.Move(temp, target, overwrite: true);
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
+
+        Interlocked.Increment(ref _made);
+        return target;
+    }
+
+    private static bool IsTurned(SKEncodedOrigin origin) =>
+        origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+
+    // A camera stores the pixels as the sensor lay and how to turn them. Null: they are the right way up already.
+    private static SKBitmap? Upright(SKBitmap bitmap, SKEncodedOrigin origin)
+    {
+        if (origin is SKEncodedOrigin.TopLeft) return null;
+
+        float w = bitmap.Width, h = bitmap.Height;
+        var matrix = origin switch
+        {
+            SKEncodedOrigin.TopRight => new SKMatrix(-1, 0, w, 0, 1, 0, 0, 0, 1),
+            SKEncodedOrigin.BottomRight => new SKMatrix(-1, 0, w, 0, -1, h, 0, 0, 1),
+            SKEncodedOrigin.BottomLeft => new SKMatrix(1, 0, 0, 0, -1, h, 0, 0, 1),
+            SKEncodedOrigin.LeftTop => new SKMatrix(0, 1, 0, 1, 0, 0, 0, 0, 1),
+            SKEncodedOrigin.RightTop => new SKMatrix(0, -1, h, 1, 0, 0, 0, 0, 1),
+            SKEncodedOrigin.RightBottom => new SKMatrix(0, -1, h, -1, 0, w, 0, 0, 1),
+            SKEncodedOrigin.LeftBottom => new SKMatrix(0, 1, 0, -1, 0, w, 0, 0, 1),
+            _ => SKMatrix.Identity
+        };
+        var turned = IsTurned(origin)
+            ? new SKBitmap(bitmap.Info.WithSize(bitmap.Height, bitmap.Width))
+            : new SKBitmap(bitmap.Info);
+        using var canvas = new SKCanvas(turned);
+        canvas.Clear(SKColors.Transparent);
+        canvas.SetMatrix(matrix);
+        canvas.DrawBitmap(bitmap, 0, 0);
+        return turned;
+    }
+
+    // Shared as far as possible: a preview being made must not stop the user from deleting or replacing the picture.
+    private static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    // Once a day is enough for a limit of 90.
+    private static void MarkUsed(string path)
+    {
+        try
+        {
+            if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > TimeSpan.FromDays(1)) File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It is made again should it go too early.
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A leftover goes with a later sweep.
+        }
+    }
+}

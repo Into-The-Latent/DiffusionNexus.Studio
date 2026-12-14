@@ -31,4 +31,49 @@ internal sealed class FakeDesktopShell : IDesktopShell
         PickCalls++;
         return Task.FromResult(PickedFile);
     }
+
+    public List<string> OpenedFolders { get; } = [];
+
+    /// <summary>What the folder dialog answers; null: it was cancelled.</summary>
+    public string? PickedFolder { get; set; }
+
+    /// <summary>What the dialog for several files answers; empty: it was cancelled.</summary>
+    public IReadOnlyList<string> PickedFiles { get; set; } = [];
+
+    /// <summary>What the save dialog answers; null: it was cancelled.</summary>
+    public string? PickedSaveFile { get; set; }
+
+    /// <summary>The file names the save dialog was opened with.</summary>
+    public List<string> ProposedFileNames { get; } = [];
+
+    public int FolderPickCalls { get; private set; }
+
+    public Task OpenFolderAsync(string path)
+    {
+        OpenedFolders.Add(path);
+        return Task.CompletedTask;
+    }
+
+    public Task<string?> PickFolderAsync(string title, string? start = null)
+    {
+        FolderPickCalls++;
+        return Task.FromResult(PickedFolder);
+    }
+
+    public Task<IReadOnlyList<string>> PickFilesAsync(string title, string filterName, IReadOnlyList<string> extensions) =>
+        Task.FromResult(PickedFiles);
+
+    public Task<string?> PickSaveFileAsync(string title, string fileName, string extension)
+    {
+        ProposedFileNames.Add(fileName);
+        return Task.FromResult(PickedSaveFile);
+    }
+
+    public int MainWindowFocused { get; private set; }
+
+    public Task FocusMainWindowAsync()
+    {
+        MainWindowFocused++;
+        return Task.CompletedTask;
+    }
 }

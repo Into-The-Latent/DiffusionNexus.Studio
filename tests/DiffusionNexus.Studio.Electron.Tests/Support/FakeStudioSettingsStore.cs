@@ -109,6 +109,23 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         Settings = Settings with { LoraViewerSort = sort };
     }
 
+    public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) =>
+        Save(Settings with { DatasetsFlattened = flattened });
+
+    public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) => Save(Settings with { AiToolkitFolder = path });
+
+    public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) =>
+        Save(Settings with { Imported = Settings.Imported with { DatasetStoragePath = path } });
+
+    private Task Save(StudioSettings settings)
+    {
+        if (SaveError is not null)
+            return Task.FromException(SaveError);
+
+        Settings = settings;
+        return Task.CompletedTask;
+    }
+
     public Task SaveChannelAsync(UpdateChannel channel, CancellationToken ct = default) => throw new NotSupportedException();
 
     public Task SaveSidebarCollapsedAsync(bool collapsed, CancellationToken ct = default) => throw new NotSupportedException();

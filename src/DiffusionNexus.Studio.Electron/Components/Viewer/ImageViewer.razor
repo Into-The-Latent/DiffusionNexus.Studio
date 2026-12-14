@@ -28,7 +28,18 @@
     <div class="viewer-main">
         <div class="viewer-stage-wrap">
             <div class="viewer-stage" @onwheel="OnWheel">
-                @if (Current is { } item)
+                @if (Current is { Picture: { IsVideo: true } video } clip)
+                {
+                    @if (video.Url is { } address)
+                    {
+                        <video @key="address" class="viewer-video" controls src="@address" title="@clip.Title"></video>
+                    }
+                    else
+                    {
+                        <p class="viewer-empty">This kind of video cannot be played here.</p>
+                    }
+                }
+                else if (Current is { } item)
                 {
                     <div class="viewer-pic" style="@PictureStyle(item)" title="@item.Title" @ondblclick="ToggleZoom"></div>
                 }
@@ -56,13 +67,17 @@
     </div>
 
     <div class="viewer-bar">
-        @if (Current is IRateableItem)
+        @if (Current is IRateableItem rated)
         {
-            <RatingBar OnRate="Rate" />
+            <RatingBar Current="rated.Rating" OnRate="Rate" />
         }
         @if (Current is IFavoriteItem favorite)
         {
             <FavoriteToggle AllFavorite="favorite.Favorite" OnToggle="ToggleFavorite" />
+        }
+        @if (Current is IDeletableItem)
+        {
+            <button class="viewer-delete" title="Delete (Del)" @onclick="Session.RequestDelete">Delete…</button>
         }
         @if (Current is not null && Session.Destinations.Count > 0)
         {
@@ -191,6 +206,7 @@
             case "2": Rate(ImageRating.Trash); break;
             case "3": Rate(ImageRating.None); break;
             case "s" or "S": ToggleFavorite(); break;
+            case "Delete": Session.RequestDelete(); break;
         }
     }
 }
