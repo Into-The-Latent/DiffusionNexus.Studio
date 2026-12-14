@@ -53,7 +53,6 @@ else
 }
 
 <PopMenu @ref="_menu" />
-<Toast @ref="_toast" />
 @if (_adding is { } adding)
 {
     <AddPicturesDialog Dataset="Dataset" Version="Version" Paths="adding.Paths" OnDone="AddedAsync" OnCancel="() => _adding = null" />
@@ -76,13 +75,15 @@ else
 
     [Parameter, EditorRequired] public IReadOnlyList<string> Categories { get; set; } = [];
 
+    /// <summary>Tells the user what was done. The page's: two notices would lie on top of each other.</summary>
+    [Parameter, EditorRequired] public Action<string> Say { get; set; } = _ => { };
+
     /// <param name="Paths">What was dropped; null: the dialog asks.</param>
     private sealed record Adding(IReadOnlyList<string>? Paths);
 
     private readonly SelectionModel<DatasetPictureItem> _selection = new();
     private ViewerLink<DatasetPictureItem> _viewer = default!;
     private PopMenu _menu = default!;
-    private Toast _toast = default!;
 
     // Null until the first look. The same list as long as the files are the same: the grid needs that.
     private IReadOnlyList<DatasetPictureItem>? _items;
@@ -315,7 +316,7 @@ else
     private async Task AddedAsync((string Message, string? Problem) done)
     {
         _adding = null;
-        if (done.Message.Length > 0) _toast.Show(done.Message);
+        if (done.Message.Length > 0) Say(done.Message);
         await LookAsync();
 
         // After the look, which clears what was said about the one before.
@@ -335,7 +336,7 @@ else
             try
             {
                 await Editor.ReplaceAsync(Version, item.Media, files[0]);
-                _toast.Show($"{item.Media.Name} replaced. The old picture is in the Recycle Bin.");
+                Say($"{item.Media.Name} replaced. The old picture is in the Recycle Bin.");
             }
             catch (DatasetFileException ex)
             {
@@ -351,7 +352,7 @@ else
     private void Exported(string what)
     {
         _exporting = false;
-        _toast.Show(what);
+        Say(what);
     }
 
     // ---------- deleting ----------
@@ -380,7 +381,7 @@ else
     private async Task DeletedAsync(string what)
     {
         _deleting = null;
-        _toast.Show(what);
+        Say(what);
         await LookAsync();
         await List.RefreshAsync();
     }

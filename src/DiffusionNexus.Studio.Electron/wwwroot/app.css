@@ -2866,7 +2866,7 @@ html, body {
     left: 50%;
     bottom: 40px;
     transform: translateX(-50%);
-    z-index: 70;
+    z-index: 55; /* above the viewer, below a dialog: it must not cover the buttons */
     max-width: 70vw;
     padding: 8px 14px;
     border-radius: 8px;

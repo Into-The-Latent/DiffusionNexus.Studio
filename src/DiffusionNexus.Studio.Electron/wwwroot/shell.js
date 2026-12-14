@@ -23,6 +23,25 @@ window.dnShell = (() => {
         }
     };
     const hasFiles = e => Array.from(e.dataTransfer ? e.dataTransfer.types : []).includes('Files');
+
+    // The window closes, or the page is loaded again, while a text box still has the cursor: leaving the box is what saves
+    // a caption, and nobody left it. So it is left here, and the page stays until the text is on its way: without the
+    // wait it would be torn down first. Two steps, because the text is only sent once the first one has returned.
+    let leftWithChange = false;
+    window.addEventListener('beforeunload', () => {
+        const box = document.activeElement;
+        if (!box || (box.tagName !== 'TEXTAREA' && box.tagName !== 'INPUT')) return;
+        const changed = () => { leftWithChange = true; };
+        box.addEventListener('change', changed);
+        box.blur();
+        box.removeEventListener('change', changed);
+    });
+    window.addEventListener('pagehide', () => {
+        if (!leftWithChange) return;
+        const until = performance.now() + 300;
+        while (performance.now() < until) { /* see above: nothing asynchronous runs any more */ }
+    });
+
     const dropAreas = new Map();
     const dialogs = new Map();
 

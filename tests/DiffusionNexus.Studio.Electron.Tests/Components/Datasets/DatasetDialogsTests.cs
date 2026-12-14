@@ -287,6 +287,25 @@ public class DatasetDialogsTests : DatasetPagesContext
         cut.WaitForAssertion(() => Names(cut).Should().Contain("good.png"), Patience);
     }
 
+    // Found in the real window: the notice of the new version and the one after it lay on top of each other.
+    [Fact]
+    public void OnlyOneNotice_ShowsAtATime()
+    {
+        Seed();
+        var cut = RenderPage();
+        OpenNewVersion(cut);
+        Go(cut);
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().StartWith("V4 created"), Patience);
+        cut.WaitForAssertion(() => Names(cut).Should().Equal("a.png", "c.png"), Patience);
+
+        Drop(cut, Outside("new.png"));
+
+        // Looked at the moment the new one is there: the older one would go by itself a few seconds later.
+        IReadOnlyList<string> notices = [];
+        cut.WaitForState(() => (notices = [.. cut.FindAll(".toast").Select(t => t.TextContent)]).Contains("1 added"), Patience);
+        notices.Should().Equal("1 added");
+    }
+
     // ---------- replacing ----------
 
     [Fact]

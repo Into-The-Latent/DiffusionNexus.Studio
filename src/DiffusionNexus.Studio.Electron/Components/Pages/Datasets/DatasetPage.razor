@@ -32,7 +32,8 @@
         }
 
         @* Keyed: another version is another list, with its own selection, viewer and undo steps. *@
-        <VersionView @key="@((_dataset.Name, _version.Number))" Dataset="_dataset" Version="_version" Step="@StepName" Categories="List.Current.Categories" />
+        <VersionView @key="@((_dataset.Name, _version.Number))" Dataset="_dataset" Version="_version" Step="@StepName" Categories="List.Current.Categories"
+                     Say="text => _toast.Show(text)" />
     }
     else if (_dataset is not null)
     {
