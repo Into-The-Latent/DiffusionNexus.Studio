@@ -144,7 +144,8 @@
             _error = ex.Message;
 
             // An old dataset may have got its "V1" before the last step failed: the page must not go on with the old paths.
-            await List.RefreshAsync();
+            // Not awaited: the button stays locked until this method ends.
+            _ = List.RefreshAsync();
         }
         finally
         {

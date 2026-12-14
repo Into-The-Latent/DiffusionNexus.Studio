@@ -152,7 +152,7 @@ public class DatasetDialogsTests : DatasetPagesContext
         }
 
         Fixture.Read("Robot").Versions.Should().HaveCount(3);
-        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeFalse("it can be tried again");
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").HasAttribute("disabled").Should().BeFalse("it can be tried again"), Patience);
     }
 
     // ---------- adding pictures ----------
