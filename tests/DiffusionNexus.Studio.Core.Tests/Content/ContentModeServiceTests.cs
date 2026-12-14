@@ -180,6 +180,12 @@ public class ContentModeServiceTests : IDisposable
         public Task SaveLegacyDatabasePathAsync(string? path, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<string>>([]);
     }

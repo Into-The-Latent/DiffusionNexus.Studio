@@ -121,6 +121,8 @@
   <ItemGroup>
     <PackageReference Include="ElectronNET.Core" Version="0.7.0" />
     <PackageReference Include="ElectronNET.Core.AspNet" Version="0.7.0" />
+    <!-- The small previews of dataset pictures (Services/Datasets/DatasetPreviews.cs). -->
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
   </ItemGroup>
 
   <ItemGroup>

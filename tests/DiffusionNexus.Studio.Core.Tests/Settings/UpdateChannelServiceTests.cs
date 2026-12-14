@@ -209,6 +209,15 @@ public class UpdateChannelServiceTests
         public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the LoRA Viewer's sort order.");
 
+        public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the LoRA Viewer's sort order.");
+
+        public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the LoRA Viewer's sort order.");
+
+        public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the LoRA Viewer's sort order.");
+
         public Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save imported settings.");
     }

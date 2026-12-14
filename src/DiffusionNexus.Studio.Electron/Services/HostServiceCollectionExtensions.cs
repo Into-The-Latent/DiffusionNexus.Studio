@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -33,9 +34,19 @@ public static class HostServiceCollectionExtensions
         // The one list of LoRA cards: the LoRA Viewer and the search read it.
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
-        // The search. Every ISearchSource registered anywhere feeds it; the pages' and the LoRAs' sources
-        // are here, the datasets' comes with whatever provides datasets.
+        // The datasets: the folders themselves are the data (#36). One editor, because the changes of one dataset wait for
+        // each other in it.
+        services.AddSingleton<DatasetReader>();
+        services.AddSingleton<DatasetEditor>();
+        services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder));
+        services.AddSingleton<DatasetExport>();
+        services.AddSingleton<IDatasetList, DatasetList>();
+        services.AddSingleton<DatasetMediaKeys>();
+        services.AddSingleton(_ => new DatasetPreviews(StudioPaths.DatasetPreviewFolder));
+
+        // The search. Every ISearchSource registered anywhere feeds it.
         services.AddSingleton<ISearchSource, PageSearchSource>();
+        services.AddSingleton<ISearchSource, DatasetSearchSource>();
         services.AddSingleton<ISearchSource, LoraSearchSource>();
         services.AddSingleton<SearchIndex>();
 

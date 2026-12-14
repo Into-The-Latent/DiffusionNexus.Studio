@@ -1,4 +1,3 @@
-using DiffusionNexus.Studio.Electron.Services;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DiffusionNexus.Studio.Electron.Mockups;
@@ -15,7 +14,6 @@ public static class MockupServiceCollectionExtensions
 
         services.AddSingleton<MockDatasetStore>();
         services.AddSingleton<MockGalleryStore>();
-        services.AddSingleton<ISearchSource, MockDatasetSearchSource>();
 
         return services;
     }

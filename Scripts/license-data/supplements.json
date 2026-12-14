@@ -6,7 +6,15 @@
   "npmExcludePrefixes": [
     "electron-host-hook"
   ],
-  "bundledNotices": [],
+  "bundledNotices": [
+    {
+      "packageId": "SkiaSharp.NativeAssets.Win32",
+      "file": "THIRD-PARTY-NOTICES.txt",
+      "license": "MIT",
+      "title": "Components inside SkiaSharp's native library (Skia, libpng, libjpeg-turbo, libwebp, zlib, FreeType, DNG SDK and others)",
+      "note": "Published by Microsoft for all of SkiaSharp and HarfBuzzSharp, so it also names parts that are not in the shipped libSkiaSharp.dll. libmicrohttpd (LGPL) is one of them: it belongs to Skia's developer tools (checked in the DLL of 3.119.4 on 2026-12-14: no trace of it)."
+    }
+  ],
   "supplements": [
     {
       "title": "Electron",

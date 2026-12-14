@@ -27,6 +27,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string HuggingfaceApiKeyProtectedKey = "huggingfaceApiKeyProtected";
     private const string LoraViewerBaseModelsKey = "loraViewerBaseModels";
     private const string LoraViewerSortKey = "loraViewerSort";
+    private const string DatasetsFlattenedKey = "datasetsFlattened";
+    private const string AiToolkitFolderKey = "aiToolkitFolder";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -98,7 +100,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         // The modes, like the sidebar, never count as a reset: unusable means the safe default.
         var settings = new StudioSettings(
             channel ?? UpdateChannel.Stable,
-            ReadSidebarCollapsed(settingsObject),
+            ReadFlag(settingsObject, SidebarCollapsedKey),
             ReadEnum(settingsObject, ContentModeKey, missing: ContentMode.Sfw, unusable: ContentMode.Sfw),
             // Missing (older files): as it was left. There but unusable (a newer build's value, a
             // damaged file): SFW, so an unreadable start setting never starts in NSFW by surprise.
@@ -107,7 +109,9 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadText(settingsObject, LegacyDatabasePathKey),
             ReadImported(settingsObject),
             ReadNames(settingsObject, LoraViewerBaseModelsKey),
-            ReadEnum(settingsObject, LoraViewerSortKey, missing: LoraSort.NameAsc, unusable: LoraSort.NameAsc));
+            ReadEnum(settingsObject, LoraViewerSortKey, missing: LoraSort.NameAsc, unusable: LoraSort.NameAsc),
+            ReadFlag(settingsObject, DatasetsFlattenedKey),
+            ReadText(settingsObject, AiToolkitFolderKey));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -144,6 +148,15 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             : SaveKeyAsync(LoraViewerBaseModelsKey, new JsonArray([.. baseModels.Select(name => (JsonNode?)JsonValue.Create(name))]),
                 replaceUnusableFile: false, ct);
     }
+
+    public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) =>
+        SaveKeyAsync(DatasetsFlattenedKey, flattened, replaceUnusableFile: false, ct);
+
+    public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) =>
+        SaveKeyAsync(AiToolkitFolderKey, path, replaceUnusableFile: false, ct);
+
+    public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) =>
+        SaveKeyAsync(DatasetStoragePathKey, path, replaceUnusableFile: false, ct);
 
     public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
         SaveKeyAsync(LoraViewerSortKey, sort.ToString(), replaceUnusableFile: false, ct);
@@ -313,8 +326,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             : unusable;
     }
 
-    private static bool ReadSidebarCollapsed(JsonObject document) =>
-        document[SidebarCollapsedKey] is JsonValue value && value.TryGetValue<bool>(out var collapsed) && collapsed;
+    private static bool ReadFlag(JsonObject document, string key) =>
+        document[key] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
 
     private static string? ReadText(JsonObject document, string key) =>
         document[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

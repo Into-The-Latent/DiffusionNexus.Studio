@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Data;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Updates;
 using ElectronNET.API;
@@ -93,6 +94,9 @@ app.MapRazorComponents<BlazorApp>()
 // The library's pictures, by ID only (/library/images/{id}?size=thumb|full).
 LibraryImageEndpoint.Map(app);
 
+// The datasets' pictures and videos, by a key Studio gave out only (/datasets-media/{key}?size=thumb|full).
+DatasetMediaEndpoint.Map(app);
+
 // Read the remembered settings before anything renders. The prerender would otherwise draw the
 // first page with the defaults (SFW, sidebar open) while the file is still being read, and flip after
 // the circuit connects. Neither load throws for a bad file.
@@ -102,5 +106,8 @@ await app.Services.GetRequiredService<IContentModeService>().LoadAsync();
 // Create or migrate the library in the background (backup first, restored on failure): the window never waits for it.
 // The library pages say "Opening your library…" until it is ready, and why when it cannot be opened.
 _ = LibraryStartup.StartOpening(app.Services.GetRequiredService<IStudioDatabase>());
+
+// Previews of pictures nobody looked at for months. In the background, and it never throws.
+_ = app.Services.GetRequiredService<DatasetPreviews>().SweepAsync();
 
 app.Run();

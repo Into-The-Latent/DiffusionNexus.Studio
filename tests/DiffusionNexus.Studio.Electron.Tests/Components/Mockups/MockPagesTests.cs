@@ -148,27 +148,6 @@ public class MockPagesTests : BunitContext
         cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would create a new dataset"));
     }
 
-    [Fact]
-    public void Mock_datasets_are_searchable()
-    {
-        var index = new SearchIndex([new PageSearchSource(), new MockDatasetSearchSource(new MockDatasetStore())]);
-
-        // With the cover the Datasets page shows: the first image of the newest version the mode shows.
-        var store = new MockDatasetStore();
-        var cover = new ViewerPicture(null, store.Find("anime-girl")!.Versions.Single(v => v.Number == 3).Images[0].Hue);
-        foreach (var mode in new[] { ContentMode.Sfw, ContentMode.Nsfw })
-        {
-            var anime = index.Find("anime", mode).Groups.Should().ContainSingle().Subject;
-            (anime.Kind, anime.HomeHref, anime.HasPictures, anime.Count).Should().Be((SearchKind.Datasets, "datasets", true, 1));
-            anime.Shown.Should().Equal(new SearchEntry("Anime Girl", "datasets/anime-girl", Picture: cover));
-        }
-
-        var portraits = index.Find("portraits", ContentMode.Sfw);
-        portraits.Groups.Should().BeEmpty();
-        portraits.HiddenCount.Should().Be(1);
-        index.Find("portraits", ContentMode.Nsfw).Groups.Single().Shown.Should().ContainSingle(e => e.Title == "Studio Portraits");
-    }
-
     // ---------- #29: the header's search box narrows the Datasets page ----------
 
     private static IReadOnlyList<string> DatasetNames(IRenderedComponent<DatasetList> cut) =>
@@ -202,24 +181,6 @@ public class MockPagesTests : BunitContext
 
         DatasetNames(cut).Should().BeEmpty();
         cut.Find(".search-note").TextContent.Should().Be("None of the 4 datasets matches \"xyz\" · Clear search");
-    }
-
-    [Theory]
-    [InlineData(ContentMode.Sfw, 1, 1)]
-    [InlineData(ContentMode.Nsfw, 2, 0)]
-    public void Datasets_TheListAndTheNote_CountTheSame(ContentMode mode, int expected, int hidden)
-    {
-        _mode.Mode = mode;
-        var cut = Render<DatasetList>();
-
-        // "ts": Product Shots and Studio Portraits.
-        cut.InvokeAsync(() => Services.GetRequiredService<PageSearch>().SetText("ts"));
-
-        var found = new SearchIndex([new MockDatasetSearchSource(new MockDatasetStore())]).Find("ts", mode);
-        found.Groups.Single().Count.Should().Be(expected);
-        found.HiddenCount.Should().Be(hidden);
-        DatasetNames(cut).Should().HaveCount(expected);
-        cut.Find(".search-note").TextContent.Should().StartWith($"{expected} of ");
     }
 
     [Fact]

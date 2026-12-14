@@ -42,6 +42,13 @@ public class DependencyInjectionTests
         typeof(IStudioDatabase),
         typeof(IDesktopShell),
         typeof(IStudioSettingsStore),
+        typeof(DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList),
+        typeof(DiffusionNexus.Studio.Electron.Services.Datasets.DatasetMediaKeys),
+        typeof(DiffusionNexus.Studio.Electron.Services.Datasets.DatasetPreviews),
+        typeof(DiffusionNexus.Studio.Core.Datasets.DatasetReader),
+        typeof(DiffusionNexus.Studio.Core.Datasets.DatasetEditor),
+        typeof(DiffusionNexus.Studio.Core.Datasets.DatasetImport),
+        typeof(DiffusionNexus.Studio.Core.Datasets.DatasetExport),
         typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };
