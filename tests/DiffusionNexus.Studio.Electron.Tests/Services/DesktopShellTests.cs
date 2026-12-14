@@ -51,5 +51,80 @@ public class DesktopShellTests
         await shell.ShowItemInFolderAsync(@"X:\Fixture\loras\a.safetensors");
         await shell.OpenExternalAsync("https://civitai.com/models/1");
         (await shell.PickDatabaseFileAsync()).Should().BeNull();
+        await shell.OpenFolderAsync(@"X:\Fixture\datasets");
+        (await shell.PickFolderAsync("Choose a folder")).Should().BeNull();
+        (await shell.PickFilesAsync("Choose files", "Pictures", ["png"])).Should().BeEmpty();
+        (await shell.PickSaveFileAsync("Export", "a.zip", "zip")).Should().BeNull();
+    }
+
+    // False means "nothing was deleted": outside Electron there is no Recycle Bin to move anything to, and a caller
+    // must never report a deletion that did not happen.
+    [Fact]
+    public async Task NullRecycleBin_DeletesNothing()
+    {
+        (await new NullRecycleBin().MoveAsync(@"X:\Fixture\a.png")).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("a.png")]
+    [InlineData(@"X:a.png")]
+    [InlineData("")]
+    public async Task ElectronRecycleBin_RefusesAPathThatIsNotFull(string path)
+    {
+        var asked = new List<string>();
+        var bin = new ElectronRecycleBin(p => { asked.Add(p); return Task.FromResult(true); });
+
+        (await bin.MoveAsync(path)).Should().BeFalse();
+        asked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ElectronRecycleBin_AnErrorCountsAsNotDeleted()
+    {
+        var bin = new ElectronRecycleBin(_ => throw new InvalidOperationException("bridge gone"));
+
+        (await bin.MoveAsync(@"X:\Fixture\a.png")).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ElectronRecycleBin_PassesElectronsAnswerOn(bool answer)
+    {
+        (await new ElectronRecycleBin(_ => Task.FromResult(answer)).MoveAsync(@"X:\Fixture\a.png")).Should().Be(answer);
+    }
+
+    // Electron.NET's answer does not name the item it is for: a second call must wait for the first one's answer.
+    [Fact]
+    public async Task ElectronRecycleBin_MovesOneItemAtATime()
+    {
+        var first = new TaskCompletionSource<bool>();
+        var asked = new List<string>();
+        var bin = new ElectronRecycleBin(p =>
+        {
+            asked.Add(p);
+            return asked.Count == 1 ? first.Task : Task.FromResult(true);
+        });
+
+        var a = bin.MoveAsync(@"X:\a.png");
+        var b = bin.MoveAsync(@"X:\b.png");
+        asked.Should().Equal(@"X:\a.png");
+
+        first.SetResult(false);
+        (await a).Should().BeFalse();
+        (await b).Should().BeTrue();
+        asked.Should().Equal(@"X:\a.png", @"X:\b.png");
+    }
+
+    // Windows' shell refuses a path with forward slashes: the item would stay and be reported as "in use".
+    [Fact]
+    public async Task ElectronRecycleBin_HandsWindowsItsOwnKindOfPath()
+    {
+        var asked = new List<string>();
+        var bin = new ElectronRecycleBin(p => { asked.Add(p); return Task.FromResult(true); });
+
+        await bin.MoveAsync(@"X:/datasets\V1\..\V2/a.png");
+
+        asked.Should().Equal(@"X:\datasets\V2\a.png");
     }
 }

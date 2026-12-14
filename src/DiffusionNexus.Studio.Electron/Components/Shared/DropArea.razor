@@ -1,0 +1,51 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* Files dropped from Explorer on this part of the page. shell.js finds the paths (only Electron knows them) and marks the
+   area while something is dragged over it; everywhere else in Studio a dropped file is ignored. *@
+<div class="drop-area @Class" @ref="_root">@ChildContent</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public string? Class { get; set; }
+
+    /// <summary>The full paths of the dropped files and folders.</summary>
+    [Parameter] public EventCallback<IReadOnlyList<string>> OnPaths { get; set; }
+
+    /// <summary>A drop does nothing (e.g. while files are being added).</summary>
+    [Parameter] public bool Disabled { get; set; }
+
+    private ElementReference _root;
+    private DotNetObjectReference<DropArea>? _self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        _self = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("dnShell.registerDrop", _root, _self);
+    }
+
+    /// <summary>Called by shell.js.</summary>
+    [JSInvokable]
+    public Task Dropped(string[] paths) =>
+        Disabled || paths.Length == 0 ? Task.CompletedTask : OnPaths.InvokeAsync(paths);
+
+    public async ValueTask DisposeAsync()
+    {
+        // Prerendered only: there is no browser side to let go of.
+        if (_self is null) return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.unregisterDrop", _root);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window is closing; the listeners go with the page.
+        }
+
+        _self.Dispose();
+    }
+}

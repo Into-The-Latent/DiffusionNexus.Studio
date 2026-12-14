@@ -4,12 +4,55 @@
 //                                Held down, it flips once, not at key-repeat rate.
 //   Ctrl A inside a selectable grid only stops the browser from selecting the page's text; the grid
 //                                itself (C#) selects all its tiles.
-// And what C# cannot do: scroll a marked row or a tile into view.
+// And what C# cannot do: scroll a marked row or a tile into view, and find out which files were dropped.
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
 window.dnShell = (() => {
     let handler = null;
 
+    // A file dropped outside a drop area is ignored. Without this the window would open it in place of the app.
+    window.addEventListener('dragover', e => e.preventDefault());
+    window.addEventListener('drop', e => e.preventDefault());
+
+    // The path of a dropped file: only Electron knows it. Outside Electron (a browser during development) there is none.
+    const pathOf = file => {
+        try {
+            return window.require('electron').webUtils.getPathForFile(file);
+        } catch {
+            return '';
+        }
+    };
+    const hasFiles = e => Array.from(e.dataTransfer ? e.dataTransfer.types : []).includes('Files');
+    const dropAreas = new Map();
+
     return {
+        // Files dropped on the element go to the component's Dropped(paths). The class "drag-over" marks the element while
+        // files are over it; counted, because every child sends its own enter and leave.
+        registerDrop(element, dotNetRef) {
+            if (!element) return;
+            let depth = 0;
+            const mark = () => element.classList.toggle('drag-over', depth > 0);
+            const listeners = {
+                dragenter: e => { if (hasFiles(e)) { depth++; mark(); } },
+                dragleave: e => { if (hasFiles(e)) { depth = Math.max(0, depth - 1); mark(); } },
+                drop: e => {
+                    depth = 0;
+                    mark();
+                    if (!hasFiles(e)) return;
+                    const paths = Array.from(e.dataTransfer.files).map(pathOf).filter(p => p);
+                    dotNetRef.invokeMethodAsync('Dropped', paths);
+                }
+            };
+            for (const [name, listener] of Object.entries(listeners)) element.addEventListener(name, listener);
+            dropAreas.set(element, listeners);
+        },
+
+        unregisterDrop(element) {
+            const listeners = dropAreas.get(element);
+            if (!listeners) return;
+            for (const [name, listener] of Object.entries(listeners)) element.removeEventListener(name, listener);
+            dropAreas.delete(element);
+        },
+
         registerHotkeys(dotNetRef) {
             if (handler) document.removeEventListener('keydown', handler);
             handler = e => {

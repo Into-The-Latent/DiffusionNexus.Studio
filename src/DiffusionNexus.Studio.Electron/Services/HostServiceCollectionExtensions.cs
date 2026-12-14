@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
@@ -51,6 +52,9 @@ public static class HostServiceCollectionExtensions
 
         // Show in Explorer, open on Civitai, pick the old database: Electron's, or nothing outside it.
         services.AddSingleton<IDesktopShell>(_ => ElectronDetection.IsActive ? new ElectronDesktopShell() : new NullDesktopShell());
+
+        // How Studio deletes the user's files: to the Recycle Bin or not at all.
+        services.AddSingleton<IRecycleBin>(_ => ElectronDetection.IsActive ? new ElectronRecycleBin() : new NullRecycleBin());
 
         // EF Core writes every SQL command to the log at Information, and one import of a real library runs
         // tens of thousands of them (279,000 log lines in the check of 2026-12-11). Nobody reads that stream
