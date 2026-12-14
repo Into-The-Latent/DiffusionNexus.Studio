@@ -2,6 +2,7 @@
 @using DiffusionNexus.Studio.Core.Datasets
 @inject DatasetReader Reader
 @inject DatasetEditor Editor
+@inject DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList List
 
 @* A new version: empty, or with what was chosen of another one. Its numbers are counted by the rule the copy uses. *@
 <Dialog Title="@($"New version of {Dataset.Name}")" ConfirmLabel="@($"Create V{Number}")" Summary="@Summary" Busy="@_busy"
@@ -141,6 +142,9 @@
         catch (DatasetFileException ex)
         {
             _error = ex.Message;
+
+            // An old dataset may have got its "V1" before the last step failed: the page must not go on with the old paths.
+            await List.RefreshAsync();
         }
         finally
         {

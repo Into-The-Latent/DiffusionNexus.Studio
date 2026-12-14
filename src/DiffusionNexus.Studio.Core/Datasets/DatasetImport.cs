@@ -353,6 +353,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
             var name = baseName + Path.GetExtension(file.MediaPath);
             var target = Path.Combine(folder, name);
             File.Copy(file.MediaPath!, target);
+            if (DatasetFiles.IsVideo(target)) DatasetFiles.DeleteVideoPreviews(target);
             _added++;
             _unrated[name] = ImageRating.None;
             if (file.CaptionPath is { } caption) await PutCaptionAsync(caption, DatasetFiles.CaptionPath(target));

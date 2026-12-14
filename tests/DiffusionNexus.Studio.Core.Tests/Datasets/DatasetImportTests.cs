@@ -351,6 +351,17 @@ public sealed class DatasetImportTests : IDisposable
         Items.Select(i => (InVersion(i.Media.Name), i.Caption)).Should().Equal(("1", ""), ("2", "caption two"));
     }
 
+    // Review round 1: the preview of a video that is gone would show for the new one of its name.
+    [Fact]
+    public async Task AVideo_DoesNotInheritAnOldPreview()
+    {
+        _folder.Write(@"set\V1\.thumbnails\clip_thumb.webp", "an old video");
+
+        await Add(_source.Write("clip.mp4"));
+
+        Items.Single().Media.VideoPreviewPath.Should().BeNull();
+    }
+
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>
     {
         public void Report(FileProgress value) => seen(value);

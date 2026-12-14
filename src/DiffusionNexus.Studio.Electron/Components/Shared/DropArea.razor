@@ -21,6 +21,7 @@
 
     private ElementReference _root;
     private DotNetObjectReference<DropArea>? _self;
+    private readonly List<string> _parts = [];
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -30,10 +31,18 @@
         await JS.InvokeVoidAsync("dnShell.registerDrop", _root, _self);
     }
 
-    /// <summary>Called by shell.js.</summary>
+    /// <summary>Called by shell.js, for many files in several parts.</summary>
+    /// <param name="last">The drop is complete with this part.</param>
     [JSInvokable]
-    public Task Dropped(string[] paths) =>
-        Disabled || paths.Length == 0 ? Task.CompletedTask : OnPaths.InvokeAsync(paths);
+    public Task Dropped(string[] paths, bool last)
+    {
+        _parts.AddRange(paths);
+        if (!last) return Task.CompletedTask;
+
+        string[] all = [.. _parts];
+        _parts.Clear();
+        return Disabled || all.Length == 0 ? Task.CompletedTask : OnPaths.InvokeAsync(all);
+    }
 
     public async ValueTask DisposeAsync()
     {

@@ -8,7 +8,10 @@ namespace DiffusionNexus.Studio.Core.Datasets;
 /// </summary>
 public sealed class DatasetFileException(string message, Exception? inner = null) : Exception(message, inner);
 
-/// <summary>Writes a small file whole or not at all: to a temporary file beside it, then moved into place.</summary>
+/// <summary>
+/// Writes a small file whole or not at all: to a temporary file beside it, then moved into place. Reads so that others can
+/// write meanwhile: the old app drops a change it cannot save at once.
+/// </summary>
 internal static class AtomicFile
 {
     private const int Attempts = 5;
@@ -43,6 +46,42 @@ internal static class AtomicFile
         }
     }
 
+    public static FileStream OpenRead(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    public static byte[] ReadAllBytes(string path)
+    {
+        using var stream = OpenRead(path);
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        return bytes.ToArray();
+    }
+
+    public static string ReadAllText(string path)
+    {
+        using var reader = new StreamReader(OpenRead(path), Utf8);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>
+    /// Reads and parses a JSON file. The old app writes in place, so a look in that moment finds half a file: a file that
+    /// cannot be parsed is read again before it counts as damaged.
+    /// </summary>
+    public static T Parse<T>(string path, Func<string, T> parse)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return parse(ReadAllText(path));
+            }
+            catch (System.Text.Json.JsonException) when (attempt < 3)
+            {
+                Thread.Sleep(RetryDelay);
+            }
+        }
+    }
+
     public static bool IsIo(Exception ex) => ex is IOException or UnauthorizedAccessException;
 
     public static void TryDelete(string path)
@@ -53,7 +92,7 @@ internal static class AtomicFile
         }
         catch (Exception ex) when (IsIo(ex))
         {
-            // A leftover that the next write replaces, or an old file nobody reads any more.
+            // Also for a folder that is not there. A leftover that the next write replaces, or an old file nobody reads any more.
         }
     }
 }

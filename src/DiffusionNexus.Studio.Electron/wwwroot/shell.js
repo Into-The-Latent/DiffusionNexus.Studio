@@ -55,12 +55,25 @@ window.dnShell = (() => {
             const listeners = {
                 dragenter: e => { if (hasFiles(e)) { depth++; mark(); } },
                 dragleave: e => { if (hasFiles(e)) { depth = Math.max(0, depth - 1); mark(); } },
-                drop: e => {
+                drop: async e => {
                     depth = 0;
                     mark();
                     if (!hasFiles(e)) return;
                     const paths = Array.from(e.dataTransfer.files).map(pathOf).filter(p => p);
-                    dotNetRef.invokeMethodAsync('Dropped', paths);
+
+                    // In parts: one message to .NET holds 32 KB, and a bigger one ends the connection. The last part says
+                    // that the drop is complete.
+                    let part = [], size = 0;
+                    for (const path of paths) {
+                        if (size + path.length > 6000 && part.length > 0) {
+                            await dotNetRef.invokeMethodAsync('Dropped', part, false);
+                            part = [];
+                            size = 0;
+                        }
+                        part.push(path);
+                        size += path.length;
+                    }
+                    await dotNetRef.invokeMethodAsync('Dropped', part, true);
                 }
             };
             for (const [name, listener] of Object.entries(listeners)) element.addEventListener(name, listener);

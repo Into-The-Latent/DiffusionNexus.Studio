@@ -114,7 +114,7 @@ public sealed class DatasetReader
     {
         var files = Files(folder.FullName);
         var media = MediaIn(files);
-        var captioned = files.Where(f => DatasetFiles.IsCaption(f.Name) && f.Length > 0)
+        var captioned = files.Where(f => DatasetFiles.IsCaption(f.Name) && DatasetCaptions.HasText(f))
             .Select(f => DatasetFiles.BaseName(f.Name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var cover = media.FirstOrDefault(f => DatasetFiles.IsImage(f.Name)) ?? media.FirstOrDefault();

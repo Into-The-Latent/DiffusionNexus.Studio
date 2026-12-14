@@ -395,4 +395,39 @@ public sealed class DatasetReaderTests : IDisposable
         DatasetSearch.Matches(dataset, dataset.Versions, "secret").Should().BeTrue();
         DatasetSearch.Matches(dataset, visible, "").Should().BeTrue();
     }
+
+    // Review round 1: one rule for "has a caption", or the version menu and the page count differently.
+    [Fact]
+    public void Captioned_ABlankFile_IsNoCaption()
+    {
+        foreach (var (name, text) in new[] { ("a", " \r\n"), ("b", "\uFEFF"), ("c", "x"), ("d", new string('y', 500)) })
+        {
+            _folder.Write($@"set\V1\{name}.png");
+            _folder.Write($@"set\V1\{name}.txt", text);
+        }
+
+        Read("set").Versions.Single().Captioned.Should().Be(2);
+        Content("set", 1).Items.Count(i => !string.IsNullOrWhiteSpace(i.Caption)).Should().Be(2);
+    }
+
+    // Review round 1: while Studio reads, the old app must be able to write: it drops a change it cannot save.
+    [Fact]
+    public async Task Reading_DoesNotStopOthersFromWriting()
+    {
+        _folder.Write(@"set\V1\a.png");
+        var files = new[] { _folder.Write(@"set\V1\a.txt", "words"), _folder.Write(@"set\V1\.ratings.json", "{}") }.Append(_folder.PathOf("set", ".dataset", "config.json")).ToList();
+        _folder.Settings("set", "{}");
+        using var stop = new CancellationTokenSource();
+        var reading = Task.Run(() => { while (!stop.IsCancellationRequested) Content("set", 1); });
+
+        var write = () =>
+        {
+            for (var i = 0; i < 300; i++)
+                foreach (var file in files) File.WriteAllText(file, "{}");
+        };
+
+        write.Should().NotThrow();
+        stop.Cancel();
+        await reading;
+    }
 }

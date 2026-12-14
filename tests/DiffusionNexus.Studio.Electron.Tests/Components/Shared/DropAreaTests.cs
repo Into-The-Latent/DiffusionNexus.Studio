@@ -24,7 +24,7 @@ public class DropAreaTests : BunitContext
     {
         var area = RenderArea();
 
-        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\a.png", @"X:\b"]));
+        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\a.png", @"X:\b"], last: true));
 
         _dropped.Should().ContainSingle().Which.Should().Equal(@"X:\a.png", @"X:\b");
         area.Markup.Should().Contain("<p>pictures</p>");
@@ -35,7 +35,7 @@ public class DropAreaTests : BunitContext
     {
         var area = RenderArea();
 
-        await area.InvokeAsync(() => area.Instance.Dropped([]));
+        await area.InvokeAsync(() => area.Instance.Dropped([], last: true));
 
         _dropped.Should().BeEmpty();
     }
@@ -45,7 +45,7 @@ public class DropAreaTests : BunitContext
     {
         var area = RenderArea(disabled: true);
 
-        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\a.png"]));
+        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\a.png"], last: true));
 
         _dropped.Should().BeEmpty();
     }
@@ -59,5 +59,19 @@ public class DropAreaTests : BunitContext
         await DisposeComponentsAsync();
 
         JSInterop.VerifyInvoke("dnShell.unregisterDrop");
+    }
+
+    // Review round 1: one message holds 32 KB, and a few hundred paths are more. shell.js sends them in parts.
+    [Fact]
+    public async Task Dropped_InParts_IsOneDrop()
+    {
+        var area = RenderArea();
+
+        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\a.png", @"X:\b.png"], last: false));
+        _dropped.Should().BeEmpty();
+        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\c.png"], last: true));
+        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\d.png"], last: true));
+
+        _dropped.Select(d => string.Join("|", d)).Should().Equal(@"X:\a.png|X:\b.png|X:\c.png", @"X:\d.png");
     }
 }

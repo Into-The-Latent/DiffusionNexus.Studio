@@ -40,4 +40,13 @@ internal static class DatasetText
         var names = versions.Order().Select(v => $"V{v}").ToList();
         return names.Count < 2 ? string.Concat(names) : $"{string.Join(", ", names[..^1])} and {names[^1]}";
     }
+
+    /// <summary>What a deletion did. What is in the Recycle Bin can be taken back and the rest cannot: they are told apart.</summary>
+    public static string Deleted(string? inTheBin, string? forGood) => (inTheBin, forGood) switch
+    {
+        (null, null) => "Nothing was deleted.",
+        (null, _) => $"{forGood} deleted for good.",
+        (_, null) => $"{inTheBin} moved to the Recycle Bin.",
+        _ => $"{inTheBin} moved to the Recycle Bin, {forGood} deleted for good."
+    };
 }

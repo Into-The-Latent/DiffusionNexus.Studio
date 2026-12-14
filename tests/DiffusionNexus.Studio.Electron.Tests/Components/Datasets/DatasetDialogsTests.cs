@@ -158,7 +158,7 @@ public class DatasetDialogsTests : DatasetPagesContext
     // ---------- adding pictures ----------
 
     private static void Drop(IRenderedComponent<IComponent> cut, params string[] paths) =>
-        cut.InvokeAsync(() => cut.FindComponents<DropArea>()[0].Instance.Dropped(paths)).GetAwaiter().GetResult();
+        cut.InvokeAsync(() => cut.FindComponents<DropArea>()[0].Instance.Dropped(paths, last: true)).GetAwaiter().GetResult();
 
     [Fact]
     public void Drop_WithoutAClash_AddsAtOnce()

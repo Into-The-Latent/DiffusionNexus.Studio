@@ -63,7 +63,18 @@ internal sealed class DatasetFixture : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(Home)) Directory.Delete(Home, recursive: true);
+        // A look at the folders, or a preview being made, may outlive the page that asked for it.
+        for (var attempt = 0; Directory.Exists(Home); attempt++)
+        {
+            try
+            {
+                Directory.Delete(Home, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 100)
+            {
+                Thread.Sleep(50);
+            }
+        }
     }
 }
 
@@ -74,14 +85,18 @@ internal sealed class FixtureBin : IRecycleBin
 
     public List<string> Taken { get; } = [];
 
-    public Task<bool> MoveAsync(string path, CancellationToken ct = default)
+    /// <summary>Set: every item waits for a release, so a test can act while a deletion is under way.</summary>
+    public SemaphoreSlim? Gate { get; set; }
+
+    public async Task<bool> MoveAsync(string path, CancellationToken ct = default)
     {
-        if (Refused.Contains(Path.GetFileName(path))) return Task.FromResult(false);
+        if (Gate is not null) await Gate.WaitAsync(CancellationToken.None);
+        if (Refused.Contains(Path.GetFileName(path))) return false;
         if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
         else if (File.Exists(path)) File.Delete(path);
-        else return Task.FromResult(false);
+        else return false;
 
         Taken.Add(path);
-        return Task.FromResult(true);
+        return true;
     }
 }

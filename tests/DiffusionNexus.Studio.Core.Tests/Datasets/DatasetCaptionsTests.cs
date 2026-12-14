@@ -115,4 +115,21 @@ public sealed class DatasetCaptionsTests : IDisposable
         save.Should().Throw<DatasetFileException>();
         Directory.Exists(_folder.PathOf("set")).Should().BeFalse();
     }
+
+    // Review round 1: a file from Notepad ("Unicode") or an old Windows tool keeps its letters, on screen and when saved.
+    [Theory]
+    [InlineData("utf-16")]
+    [InlineData("utf-16BE")]
+    [InlineData("windows-1252")]
+    public void OtherEncodings_AreRead_AndSavedAsUtf8(string name)
+    {
+        const string text = "ein \u201eK\u00e4tzchen\u201c \u2013 5 \u20ac";
+        var encoding = CodePagesEncodingProvider.Instance.GetEncoding(name) ?? Encoding.GetEncoding(name);
+        File.WriteAllBytes(_caption, [.. encoding.Preamble, .. encoding.GetBytes(text)]);
+
+        DatasetCaptions.Read(_picture).Should().Be(text);
+        DatasetCaptions.Save(_picture, text + "!", expected: text).Should().BeNull();
+
+        File.ReadAllBytes(_caption).Should().Equal(Encoding.UTF8.GetBytes(text + "!"));
+    }
 }

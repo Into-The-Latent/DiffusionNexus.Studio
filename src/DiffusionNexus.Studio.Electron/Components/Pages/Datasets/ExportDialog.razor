@@ -76,7 +76,7 @@
     private string? _busy;
     private string? _error;
 
-    private string? NameError => DatasetNames.WhyNot(_name.Trim(), []);
+    private string? NameError => _datasets is null ? null : DatasetExport.WhyNotTo(Chosen, _datasets, _name.Trim());
 
     private IReadOnlyList<DatasetItem> Chosen =>
     [

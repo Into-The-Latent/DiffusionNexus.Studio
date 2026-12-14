@@ -1,3 +1,4 @@
+@implements IDisposable
 @using DiffusionNexus.Studio.Core.Datasets
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 @inject DatasetEditor Editor
@@ -5,15 +6,15 @@
 @* Deleting pictures. What the Recycle Bin refuses stays, and deleting it for good is a question of its own. *@
 @if (_refused.Count == 0)
 {
-    <Dialog @key="1" Title="@($"Delete {What(Items)}?")" ConfirmLabel="Move to the Recycle Bin" Danger="true"
-            OnConfirm="() => DeleteAsync(false)" OnCancel="OnCancel">
+    <Dialog @key="1" Title="@($"Delete {What(Items)}?")" ConfirmLabel="Move to the Recycle Bin" Danger="true" Busy="@_busy"
+            OnConfirm="() => DeleteAsync(false)" OnCancel="CancelAsync">
         <p>@Everything will be moved to the Recycle Bin.</p>
         <p class="dlg-error" role="alert">@_error</p>
     </Dialog>
 }
 else
 {
-    <Dialog @key="2" Title="Delete for good?" ConfirmLabel="Delete for good" Danger="true" OnConfirm="() => DeleteAsync(true)" OnCancel="FinishAsync">
+    <Dialog @key="2" Title="Delete for good?" ConfirmLabel="Delete for good" Danger="true" Busy="@_busy" OnConfirm="() => DeleteAsync(true)" OnCancel="CancelAsync">
         <p>@What(_refused) could not be moved to the Recycle Bin: in use by another program, or on a drive without a Recycle Bin. Nothing was deleted there.</p>
         <p>You can delete @(_refused.Count == 1 ? "it" : "them") for good instead. That cannot be undone.</p>
         <p class="dlg-error" role="alert">@_error</p>
@@ -28,13 +29,17 @@ else
     /// <summary>Every picture of the version: a caption two of them share goes with the last one.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> All { get; set; } = [];
 
-    /// <summary>Something was deleted; the text says what.</summary>
-    [Parameter, EditorRequired] public EventCallback<string> OnDeleted { get; set; }
+    /// <summary>Something was deleted: what to tell the user, and what could not be deleted (null: nothing).</summary>
+    [Parameter, EditorRequired] public EventCallback<(string Message, string? Problem)> OnDeleted { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
+    private readonly CancellationTokenSource _stop = new();
+    private readonly List<string> _captionsLeft = [];
     private IReadOnlyList<DatasetPictureItem> _refused = [];
-    private int _gone;
+    private readonly List<DatasetPictureItem> _inTheBin = [];
+    private readonly List<DatasetPictureItem> _forGood = [];
+    private string? _busy;
     private string? _error;
 
     private string Everything
@@ -54,19 +59,26 @@ else
         : items.Any(i => i.Media.IsVideo) ? $"{items.Count} pictures and videos"
         : DatasetText.Pictures(items.Count);
 
+    public void Dispose() => _stop.Cancel();
+
     private async Task DeleteAsync(bool forGood)
     {
         _error = null;
         var asked = forGood ? _refused : Items;
+        _busy = $"0 of {asked.Count}";
+        StateHasChanged();
         try
         {
-            var result = await Editor.DeleteMediaAsync(Version, [.. asked.Select(i => i.Media)], forGood);
+            var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); });
+            var result = await Editor.DeleteMediaAsync(Version, [.. asked.Select(i => i.Media)], forGood, progress, _stop.Token);
             List<DatasetPictureItem> stayed = [.. asked.Where(i => result.NotDeleted.Contains(i.Media.Path))];
-            _gone += result.Deleted;
-            if (stayed.Count == 0)
+            _captionsLeft.AddRange(result.NotDeleted.Where(DatasetFiles.IsCaption).Select(p => System.IO.Path.GetFileName(p)));
+
+            // They go in this order, so a stop leaves the last ones.
+            (forGood ? _forGood : _inTheBin).AddRange(asked.Except(stayed).Take(result.Deleted));
+            if (stayed.Count == 0 || result.Stopped)
             {
-                // Only captions can be left then: the pictures are gone, and the page shows no captions without one.
-                await OnDeleted.InvokeAsync(Message(forGood));
+                await ReportAsync(result.Stopped, stayed);
                 return;
             }
 
@@ -77,12 +89,30 @@ else
         {
             _error = ex.Message;
         }
+        finally
+        {
+            _busy = null;
+        }
     }
 
-    // "Delete for good" was declined: what did go to the Recycle Bin before is still reported.
-    private Task FinishAsync() => _gone > 0 ? OnDeleted.InvokeAsync(Message(forGood: false)) : OnCancel.InvokeAsync();
+    // While it deletes, it is stopped after the picture that was begun, and then says what went. Otherwise the question was
+    // declined: what did go to the Recycle Bin before it is still reported.
+    private Task CancelAsync()
+    {
+        if (_busy is null) return _inTheBin.Count + _forGood.Count > 0 ? ReportAsync(stopped: false, []) : OnCancel.InvokeAsync();
 
-    private string Message(bool forGood) =>
-        (_gone == 1 && Items.Count == 1 ? Items[0].Media.Name : _gone == Items.Count ? What(Items) : DatasetText.Pictures(_gone))
-        + (forGood ? " deleted for good." : " moved to the Recycle Bin.");
+        _stop.Cancel();
+        return Task.CompletedTask;
+    }
+
+    private Task ReportAsync(bool stopped, IReadOnlyList<DatasetPictureItem> stayed)
+    {
+        List<string> problems = [];
+        if (stayed.Count > 0) problems.Add($"{What(stayed)} could not be deleted.");
+        if (_captionsLeft.Count > 0)
+            problems.Add($"{string.Join(", ", _captionsLeft)} could not be deleted and {(_captionsLeft.Count == 1 ? "is" : "are")} still in the folder.");
+
+        var message = DatasetText.Deleted(_inTheBin.Count > 0 ? What(_inTheBin) : null, _forGood.Count > 0 ? What(_forGood) : null);
+        return OnDeleted.InvokeAsync((stopped ? $"{message} Stopped." : message, problems.Count == 0 ? null : string.Join(" ", problems)));
+    }
 }

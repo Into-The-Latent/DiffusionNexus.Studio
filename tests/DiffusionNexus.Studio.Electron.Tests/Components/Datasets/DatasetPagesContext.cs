@@ -24,6 +24,9 @@ public abstract class DatasetPagesContext : BunitContext
 
     internal FakeDesktopShell Shell { get; } = new();
 
+    /// <summary>Set before the first page: what the pages get instead of the list that reads the folders.</summary>
+    internal IDatasetList? ListInstead { get; set; }
+
     protected DatasetPagesContext()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
@@ -37,7 +40,7 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<DatasetEditor>();
         Services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), Path.Combine(Fixture.Other, "import")));
         Services.AddSingleton<DatasetExport>();
-        Services.AddSingleton<IDatasetList, DatasetList>();
+        Services.AddSingleton(sp => ListInstead ?? ActivatorUtilities.CreateInstance<DatasetList>(sp));
         Services.AddSingleton<DatasetMediaKeys>();
         Services.AddSingleton(new DatasetPreviews(Fixture.Previews));
         Services.AddScoped<PageSearch>();

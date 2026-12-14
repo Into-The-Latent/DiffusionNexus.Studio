@@ -84,7 +84,7 @@ public sealed class DatasetSettingsFileTests : IDisposable
     {
         _folder.Settings("set", Full);
 
-        Update(c => c.RemoveVersion(1, current: 2));
+        Update(c => c.RemoveVersion(1, current: 2, forGood: true));
 
         var document = Document;
         foreach (var key in new[] { "VersionDescriptions", "VersionNsfwFlags", "TrainingRuns" })

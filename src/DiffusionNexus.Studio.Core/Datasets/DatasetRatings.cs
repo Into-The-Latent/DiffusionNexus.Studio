@@ -57,6 +57,9 @@ public static class DatasetRatings
 
             var entries = new Dictionary<string, ImageRating>(loaded.Ratings, StringComparer.OrdinalIgnoreCase);
             var names = new DirectoryInfo(versionFolder).EnumerateFiles().Select(f => f.Name).ToList();
+            if (changes.Where(c => c.Value != ImageRating.None).Select(c => c.Key).Except(names, StringComparer.OrdinalIgnoreCase).FirstOrDefault() is { } missing)
+                throw new DatasetFileException($"{missing} is no longer there, so the rating was not saved.");
+
             var oldFiles = loaded.State == FileState.Missing ? TakeOverOldFiles(versionFolder, names, entries) : [];
 
             var changed = false;
@@ -134,7 +137,7 @@ public static class DatasetRatings
         {
             var path = Path.Combine(versionFolder, name);
             files.Add(path);
-            if (Parse(File.ReadAllText(path)) is not { } rating) continue;
+            if (Parse(AtomicFile.ReadAllText(path)) is not { } rating) continue;
 
             foreach (var picture in media[DatasetFiles.BaseName(name)]) entries.TryAdd(picture, rating);
         }
@@ -164,8 +167,7 @@ public static class DatasetRatings
 
         try
         {
-            using var stream = File.OpenRead(path);
-            using var document = JsonDocument.Parse(stream);
+            using var document = AtomicFile.Parse(path, text => JsonDocument.Parse(text));
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("ratings", out var ratings)
                 || ratings.ValueKind != JsonValueKind.Object)
@@ -197,7 +199,7 @@ public static class DatasetRatings
         try
         {
             var path = Path.ChangeExtension(mediaPath, OldExtension);
-            return File.Exists(path) ? Parse(File.ReadAllText(path)) ?? ImageRating.None : ImageRating.None;
+            return File.Exists(path) ? Parse(AtomicFile.ReadAllText(path)) ?? ImageRating.None : ImageRating.None;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

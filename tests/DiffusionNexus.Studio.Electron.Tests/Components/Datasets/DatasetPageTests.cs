@@ -327,6 +327,26 @@ public class DatasetPageTests : DatasetPagesContext
         Side(cut, "ready").Should().Be("1");
     }
 
+    // What cannot be read is not "no ratings": what is known stays on the screen, with the reason above it.
+    [Fact]
+    public void ALookThatCannotReadTheRatings_KeepsTheKnownOnes()
+    {
+        Seed();
+        var cut = RenderPage();
+        using (new FileStream(Fixture.PathOf("Robot", "V3", ".ratings.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Services.GetRequiredService<WindowFocus>().RaiseReturned();
+            cut.WaitForAssertion(() => cut.Find(".ds-problem").TextContent.Should().Contain("ratings"), Patience);
+
+            Side(cut, "ready").Should().Be("1");
+            Side(cut, "trash").Should().Be("1");
+        }
+
+        Services.GetRequiredService<WindowFocus>().RaiseReturned();
+        cut.WaitForAssertion(() => cut.FindAll(".ds-problem").Should().BeEmpty(), Patience);
+        Side(cut, "ready").Should().Be("1");
+    }
+
     // ---------- deleting ----------
 
     [Fact]
@@ -589,5 +609,82 @@ public class DatasetPageTests : DatasetPagesContext
         cut.Find("[data-train='contents']").TextContent.Should().Contain("3 pictures · 1 video");
         cut.Find("[data-train='captions']").TextContent.Should().Contain("1 of 4");
         cut.Find("[data-train='runs']").TextContent.Should().Contain("1");
+    }
+
+    // ---------- review round 1 ----------
+
+    // Refuses nothing, but takes its time: the test lets it take one file after the other.
+    [Fact]
+    public void Delete_Stopped_SaysWhatWent_AndShowsWhatIsLeft()
+    {
+        Seed();
+        var gate = Fixture.Bin.Gate = new SemaphoreSlim(0);
+        var cut = RenderPage();
+        Do(cut, () => cut.Find(".sbar-all").Click());
+        Do(cut, () => cut.Find(".ds-delete").Click());
+
+        Do(cut, () => cut.Find(".dlg-go").Click());
+        cut.WaitForAssertion(() => cut.Find(".dlg-busy").TextContent.Should().Be("0 of 4"), Patience);
+        gate.Release();
+        cut.WaitForAssertion(() => cut.Find(".dlg-busy").TextContent.Should().Be("1 of 4"), Patience);
+        Do(cut, () => cut.Find(".dlg-cancel").Click());
+        cut.FindAll(".dlg").Should().ContainSingle("the picture that was begun is finished first");
+        gate.Release(10);
+
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), Patience);
+        cut.WaitForAssertion(() => Names(cut).Should().Equal("c.png", "clip.mp4"), Patience);
+        cut.Find(".toast").TextContent.Should().Be("2 pictures moved to the Recycle Bin. Stopped.");
+    }
+
+    // What can be taken back and what cannot must not be mixed up.
+    [Fact]
+    public void Delete_PartlyForGood_SaysWhichIsWhich()
+    {
+        Seed();
+        Fixture.Bin.Refused.Add("b.png");
+        var cut = RenderPage();
+        Do(cut, () => cut.Find(".sbar-all").Click());
+        Do(cut, () => cut.Find(".ds-delete").Click());
+        Do(cut, () => cut.Find(".dlg-go").Click());
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), Patience);
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), Patience);
+        cut.Find(".toast").TextContent.Should().Be("3 pictures and videos moved to the Recycle Bin, b.png deleted for good.");
+    }
+
+    [Fact]
+    public void Delete_ACaptionThatStays_IsSaid()
+    {
+        Seed();
+        Fixture.Bin.Refused.Add("a.txt");
+        var cut = RenderPage();
+        Click(cut, "a.png");
+        Do(cut, () => cut.Find(".ds-delete").Click());
+
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".ds-problem").TextContent.Should().Contain("a.txt"), Patience);
+    }
+
+    // Not "hidden by SFW mode" with a switch that does not help.
+    [Fact]
+    public void ADatasetThatCannotBeRead_SaysWhy()
+    {
+        ListInstead = new UnreadableList(Fixture.Root);
+        var cut = RenderPage();
+
+        cut.Find(".ds-surface").TextContent.Should().Contain("Access is denied").And.NotContain("SFW");
+        cut.FindAll(".switch-nsfw").Should().BeEmpty();
+    }
+
+    private sealed class UnreadableList(string root) : Electron.Services.Datasets.IDatasetList
+    {
+        public Electron.Services.Datasets.DatasetListState Current { get; } = new(root, true,
+            [new Dataset("Robot", Path.Combine(root, "Robot"), null, null, "This dataset cannot be read: Access is denied.", [])], [], null);
+
+        public event Action? Changed { add { } remove { } }
+
+        public Task<Electron.Services.Datasets.DatasetListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
     }
 }

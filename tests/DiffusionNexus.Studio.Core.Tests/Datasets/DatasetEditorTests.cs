@@ -216,7 +216,6 @@ public sealed class DatasetEditorTests : IDisposable
         (result.Deleted, result.NotDeleted.Count).Should().Be((2, 0));
         Read().Versions.Select(v => v.Number).Should().Equal(2);
         _bin.Taken.Select(p => Path.GetFileName(p)).Should().BeEquivalentTo("V1", "V3");
-        File.ReadAllText(_folder.PathOf("set", ".dataset", "config.json")).Should().NotContain("one");
     }
 
     [Fact]
@@ -428,6 +427,170 @@ public sealed class DatasetEditorTests : IDisposable
         (await _editor.SaveCaptionAsync(Media("c.png"), "new words", expected: "")).Should().BeNull();
 
         Items(1)[2].Caption.Should().Be("new words");
+    }
+
+    // ---------- review round 1 ----------
+
+    // An old dataset gets its "V1" only when the copy is complete: the page still has the old paths after a cancel.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AddVersion_ToAnOldDataset_CancelledOrFailed_MovesNothing(bool cancelled)
+    {
+        _folder.Write(@"old\a.png");
+        _folder.Write(@"old\a.txt", "caption a");
+        _folder.Write(@"old\b.png");
+        var before = _folder.Snapshot();
+        var open = Version(1, "old");
+        using var cancel = new CancellationTokenSource();
+        using var held = cancelled ? null : new FileStream(_folder.PathOf("old", "b.png"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var add = () => _editor.AddVersionAsync(Read("old"), open, All(open), new Progress(_ => { if (cancelled) cancel.Cancel(); }), cancel.Token);
+
+        await add.Should().ThrowAsync<Exception>();
+        held?.Dispose();
+        _folder.Snapshot().Should().Equal(before);
+    }
+
+    // The picture was moved or deleted outside: a caption or rating written now would belong to nothing.
+    [Fact]
+    public async Task SavingForAPictureThatIsGone_IsRefused()
+    {
+        Seed();
+        var media = Media("c.png");
+        File.Delete(media.Path);
+        var before = _folder.Snapshot();
+
+        var caption = () => _editor.SaveCaptionAsync(media, "words", expected: "");
+        var rating = () => _editor.SetRatingsAsync(Version(1), new Dictionary<string, ImageRating> { ["c.png"] = ImageRating.Ready });
+
+        await caption.Should().ThrowAsync<DatasetFileException>();
+        await rating.Should().ThrowAsync<DatasetFileException>();
+        _folder.Snapshot().Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task DeleteMedia_Stopped_SaysWhatWentAndWhatStayed()
+    {
+        Seed();
+        _bin.Refused.Add("a.png");
+        using var stop = new CancellationTokenSource();
+        var seen = new List<FileProgress>();
+
+        var result = await _editor.DeleteMediaAsync(Version(1), [Media("a.png"), Media("b.png"), Media("c.png"), Media("clip.mp4")], forGood: false,
+            new Progress(p => { seen.Add(p); if (p.Done == 2) stop.Cancel(); }), stop.Token);
+
+        (result.Deleted, result.Stopped).Should().Be((1, true));
+        result.NotDeleted.Should().Equal(_folder.PathOf("set", "V1", "a.png"));
+        seen.Should().Equal(new FileProgress(1, 4), new FileProgress(2, 4));
+        Items(1).Select(i => i.Media.Name).Should().Equal("a.png", "c.png", "clip.mp4");
+        File.Exists(_folder.PathOf("set", "V1", "b.txt")).Should().BeFalse("what went took its caption along");
+    }
+
+    [Fact]
+    public async Task DeleteVersions_Stopped_KeepsTheRest()
+    {
+        Seed();
+        _folder.Write(@"set\V2\x.png");
+        _folder.Write(@"set\V3\x.png");
+        using var stop = new CancellationTokenSource();
+
+        var result = await _editor.DeleteVersionsAsync(Read(), [1, 2], forGood: false, new Progress(_ => stop.Cancel()), stop.Token);
+
+        (result.Deleted, result.Stopped).Should().Be((1, true));
+        Read().Versions.Select(v => v.Number).Should().Equal(2, 3);
+    }
+
+    // What is in the Recycle Bin can come back, and then it must be what it was: an NSFW version above all.
+    [Fact]
+    public async Task DeleteVersions_RestoredFromTheBin_AreWhatTheyWere()
+    {
+        Seed();
+        _folder.Write(@"set\V2\x.png");
+        _folder.Settings("set", """
+            { "VersionDescriptions": { "2": "two" }, "VersionBranchedFrom": { "2": 1 }, "VersionNsfwFlags": { "1": false, "2": true },
+              "TrainingRuns": { "2": [ { "Name": "first", "BaseModel": "Krea" } ] } }
+            """);
+
+        await _editor.DeleteVersionsAsync(Read(), [2], forGood: false);
+        _folder.Write(@"set\V2\x.png");
+
+        var restored = Version(2);
+        (restored.IsNsfw, restored.Description, restored.MadeFrom).Should().Be((true, "two", 1));
+        File.ReadAllText(_folder.PathOf("set", ".dataset", "config.json")).Should().Contain("Krea");
+    }
+
+    [Fact]
+    public async Task DeleteVersions_ForGood_ForgetsThem_AndANewVersionInheritsNothing()
+    {
+        Seed();
+        _folder.Write(@"set\V2\x.png");
+        _folder.Settings("set", """{ "VersionDescriptions": { "2": "two" }, "VersionNsfwFlags": { "2": true }, "TrainingRuns": { "2": [ { "Name": "first" } ] } }""");
+        await _editor.DeleteVersionsAsync(Read(), [2], forGood: true);
+        File.ReadAllText(_folder.PathOf("set", ".dataset", "config.json")).Should().NotContain("two").And.NotContain("first");
+
+        _folder.Write(@"set\V2\x.png");
+        _folder.Settings("set", """{ "VersionDescriptions": { "2": "two" }, "VersionNsfwFlags": { "2": true }, "TrainingRuns": { "2": [ { "Name": "first" } ] } }""");
+        await _editor.DeleteVersionsAsync(Read(), [2], forGood: false);
+        await _editor.AddVersionAsync(Read(), Version(1), null, null);
+
+        (Version(2).IsNsfw, Version(2).Description).Should().Be((false, ""));
+        File.ReadAllText(_folder.PathOf("set", ".dataset", "config.json")).Should().NotContain("first");
+    }
+
+    // The old app looks for the newest version marked safe without checking that it is there.
+    [Fact]
+    public async Task DeleteVersions_LeavesNoSafeMarkForAVersionThatIsGone()
+    {
+        Seed();
+        _folder.Write(@"set\V2\x.png");
+        _folder.Settings("set", """{ "VersionNsfwFlags": { "1": true, "2": false } }""");
+
+        await _editor.DeleteVersionsAsync(Read(), [2], forGood: false);
+
+        File.ReadAllText(_folder.PathOf("set", ".dataset", "config.json")).Should().NotContain("false");
+    }
+
+    [Fact]
+    public async Task Deleting_WhatIsNoLongerThere_IsNoSuccess()
+    {
+        Seed();
+        _folder.Write(@"set\V2\x.png");
+        var dataset = Read();
+        var version = Version(1);
+        var media = Media("a.png");
+        Directory.Delete(version.Folder, recursive: true);
+
+        var pictures = () => _editor.DeleteMediaAsync(version, [media], forGood: false);
+        var versions = () => _editor.DeleteVersionsAsync(dataset, [1], forGood: false);
+
+        await pictures.Should().ThrowAsync<DatasetFileException>();
+        await versions.Should().ThrowAsync<DatasetFileException>();
+    }
+
+    [Fact]
+    public async Task DeleteMedia_ACaptionThatIsRefused_IsNamed()
+    {
+        Seed();
+        _bin.Refused.Add("a.txt");
+
+        var result = await _editor.DeleteMediaAsync(Version(1), [Media("a.png")], forGood: false);
+
+        result.Deleted.Should().Be(1);
+        result.NotDeleted.Should().Equal(_folder.PathOf("set", "V1", "a.txt"));
+    }
+
+    [Theory]
+    [InlineData(@"set\V1\.thumbnails\clip_thumb.webp")]
+    [InlineData(@"set\V1\clip_thumb.webp")]
+    public async Task Replace_AVideo_DropsItsOldPreview(string preview)
+    {
+        Seed();
+        _folder.Write(preview, "the old video");
+
+        await _editor.ReplaceAsync(Version(1), Media("clip.mp4"), _folder.Write(@"elsewhere\other.mp4", "other"));
+
+        Media("clip.mp4").VideoPreviewPath.Should().BeNull("it showed the video that was replaced");
     }
 
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>

@@ -5,7 +5,8 @@ namespace DiffusionNexus.Studio.Core.Datasets;
 /// <summary>A picture's caption: the text file of the same name beside it.</summary>
 public static class DatasetCaptions
 {
-    private static readonly UTF8Encoding Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly UTF8Encoding Strict8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly Encoding Western = CodePagesEncodingProvider.Instance.GetEncoding(1252) ?? Encoding.Latin1;
 
     /// <summary>
     /// The caption with <c>\n</c> as its line end, as a text box has it; empty when there is no file. Throws when the file
@@ -25,6 +26,10 @@ public static class DatasetCaptions
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(expected);
+
+        // Moved or deleted outside: the text would belong to nothing, and the caller still has it.
+        if (!File.Exists(mediaPath))
+            throw new DatasetFileException($"{Path.GetFileName(mediaPath)} is no longer there, so its caption was not saved.");
 
         var path = DatasetFiles.CaptionPath(mediaPath);
         try
@@ -47,22 +52,47 @@ public static class DatasetCaptions
         }
     }
 
-    private static string? ReadFile(string path) => File.Exists(path) ? Decode(File.ReadAllBytes(path)) : null;
+    /// <summary>
+    /// Whether a caption file has words in it: the one rule behind every number of captions. Only a tiny file needs a look
+    /// inside; nobody writes a page of spaces.
+    /// </summary>
+    internal static bool HasText(FileInfo file)
+    {
+        const int Tiny = 64;
+        if (!file.Exists || file.Length == 0) return false;
+        if (file.Length > Tiny) return true;
+
+        try
+        {
+            return !string.IsNullOrWhiteSpace(Decode(AtomicFile.ReadAllBytes(file.FullName)));
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            return true;
+        }
+    }
+
+    private static string? ReadFile(string path) => File.Exists(path) ? Decode(AtomicFile.ReadAllBytes(path)) : null;
 
     private static string ToBox(string text) => text.Replace("\r\n", "\n");
 
-    // UTF-8 with or without a mark. A file from an old tool in a Western encoding is not valid UTF-8: read as UTF-8 its
-    // umlauts would turn into "�", and the next save would make that permanent.
+    // UTF-8 with or without a mark, UTF-16 with one (Notepad's "Unicode"), else Windows' Western encoding. Read as UTF-8 the
+    // umlauts and quotes of the last two would turn into garbage, and the next save would make that permanent.
     private static string Decode(byte[] bytes)
     {
-        var start = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+        foreach (var marked in new[] { Encoding.UTF8, Encoding.Unicode, Encoding.BigEndianUnicode })
+        {
+            var mark = marked.Preamble.Length;
+            if (bytes.AsSpan().StartsWith(marked.Preamble)) return marked.GetString(bytes, mark, bytes.Length - mark);
+        }
+
         try
         {
-            return Strict.GetString(bytes, start, bytes.Length - start);
+            return Strict8.GetString(bytes);
         }
         catch (DecoderFallbackException)
         {
-            return Encoding.Latin1.GetString(bytes);
+            return Western.GetString(bytes);
         }
     }
 }

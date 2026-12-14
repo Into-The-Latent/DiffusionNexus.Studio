@@ -54,11 +54,12 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
     public bool HasCaption => !string.IsNullOrWhiteSpace(SavedCaption);
 
     /// <summary>The folder was looked at again and the file is still the same.</summary>
-    public void Refresh(DatasetItem fresh)
+    /// <param name="ratingsRead">False: the ratings could not be read, so what is known of them stays.</param>
+    public void Refresh(DatasetItem fresh, bool ratingsRead)
     {
         ArgumentNullException.ThrowIfNull(fresh);
 
-        Rating = SavedRating = fresh.Rating;
+        if (ratingsRead) Rating = SavedRating = fresh.Rating;
 
         // A text that could not be saved yet stays; its next save finds out what is in the file now.
         if (fresh.CaptionError is null && fresh.Caption != SavedCaption && Caption.Text == SavedCaption) TakeCaption(fresh.Caption);

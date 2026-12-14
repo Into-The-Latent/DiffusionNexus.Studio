@@ -17,9 +17,9 @@
 @* The open version: its pictures, their ratings and captions, shared by the steps, the side panel and the viewer. It
    stays while the step changes, so a selection, the undo steps and a text that could not be saved stay too. *@
 
-@if (_problem is not null)
+@foreach (var problem in new[] { _problem, _folderProblem }.OfType<string>().Distinct())
 {
-    <p class="ds-problem" role="alert">@_problem</p>
+    <p class="ds-problem" role="alert">@problem</p>
 }
 
 @if (_items is null)
@@ -90,7 +90,10 @@ else
     private IReadOnlyList<DatasetPictureItem>? _deleting;
     private Adding? _adding;
     private bool _exporting;
+
+    // What went wrong with the last action: stays until one works. And what is wrong with the folder: until the next look.
     private string? _problem;
+    private string? _folderProblem;
     private string? _folder;
     private bool _disposed;
 
@@ -160,7 +163,7 @@ else
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _problem = $"This version cannot be read: {ex.Message}";
+            _folderProblem = $"This version cannot be read: {ex.Message}";
         }
         finally
         {
@@ -172,7 +175,7 @@ else
 
     private void Take(DatasetContent content)
     {
-        _problem = content.RatingsError;
+        _folderProblem = content.RatingsError;
 
         var before = (_items ?? []).ToDictionary(i => i.Media.Name, StringComparer.OrdinalIgnoreCase);
         List<DatasetPictureItem> items = [];
@@ -180,7 +183,7 @@ else
         {
             if (before.TryGetValue(fresh.Media.Name, out var known) && known.Media == fresh.Media)
             {
-                known.Refresh(fresh);
+                known.Refresh(fresh, content.RatingsError is null);
                 items.Add(known);
             }
             else
@@ -248,6 +251,7 @@ else
             catch (DatasetFileException ex)
             {
                 _problem = ex.Message;
+                _lookAgain = true;
                 foreach (var (item, rating) in changed)
                 {
                     // Not when the user has rated it again meanwhile: that change has its own save.
@@ -317,10 +321,8 @@ else
     {
         _adding = null;
         if (done.Message.Length > 0) Say(done.Message);
+        _problem = done.Problem;
         await LookAsync();
-
-        // After the look, which clears what was said about the one before.
-        _problem = done.Problem ?? _problem;
         await List.RefreshAsync();
     }
 
@@ -330,23 +332,21 @@ else
         var files = await Desktop.PickFilesAsync($"Replace {item.Media.Name} with", item.Media.IsVideo ? "Videos" : "Pictures", extensions);
         if (files.Count == 0) return;
 
-        string? problem = null;
         await WriteAsync(async () =>
         {
             try
             {
                 await Editor.ReplaceAsync(Version, item.Media, files[0]);
+                _problem = null;
                 Say($"{item.Media.Name} replaced. The old picture is in the Recycle Bin.");
             }
             catch (DatasetFileException ex)
             {
-                problem = ex.Message;
+                _problem = ex.Message;
             }
         });
         await LookAsync();
-        _problem = problem ?? _problem;
         await List.RefreshAsync();
-        StateHasChanged();
     }
 
     private void Exported(string what)
@@ -378,10 +378,11 @@ else
         StartDelete([item]);
     }
 
-    private async Task DeletedAsync(string what)
+    private async Task DeletedAsync((string Message, string? Problem) done)
     {
         _deleting = null;
-        Say(what);
+        _problem = done.Problem;
+        Say(done.Message);
         await LookAsync();
         await List.RefreshAsync();
     }

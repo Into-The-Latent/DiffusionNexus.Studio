@@ -158,6 +158,13 @@ public static class DatasetSettingsFile
 
     internal static void SetCurrent(JsonObject document, int version) => document[CurrentVersionKey] = version;
 
+    // The old app opens the newest version marked as safe without looking whether it is there. "NSFW" stays: the version
+    // may come back from the Recycle Bin, and must not show in SFW mode then.
+    internal static void ForgetSafeMark(JsonObject document, int version)
+    {
+        if (document[NsfwKey] is JsonObject marks && Flag(marks[Key(version)]) is false) marks.Remove(Key(version));
+    }
+
     internal static void Forget(JsonObject document, int version)
     {
         foreach (var key in new[] { DescriptionsKey, MadeFromKey, NsfwKey, TrainingRunsKey })
@@ -171,7 +178,7 @@ public static class DatasetSettingsFile
         {
             if (!File.Exists(path)) continue;
 
-            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonObject document)
+            if (AtomicFile.Parse(path, text => JsonNode.Parse(text)) is not JsonObject document)
                 throw new InvalidDataException("Not a settings object.");
 
             // JsonObject builds its key table on first use, and only then throws for a duplicate key.
@@ -235,9 +242,14 @@ public sealed class DatasetSettingsChange
     }
 
     /// <param name="current">The version the old app opens from now on.</param>
-    public void RemoveVersion(int version, int current)
+    /// <param name="forGood">
+    /// False: it is in the Recycle Bin and can come back, so its description, its marks and its training runs stay written
+    /// down. They are forgotten when its number is used again.
+    /// </param>
+    public void RemoveVersion(int version, int current, bool forGood)
     {
-        DatasetSettingsFile.Forget(_document, version);
+        if (forGood) DatasetSettingsFile.Forget(_document, version);
+        else DatasetSettingsFile.ForgetSafeMark(_document, version);
         DatasetSettingsFile.SetCurrent(_document, current);
     }
 }

@@ -265,14 +265,14 @@ public class DatasetsPageTests : DatasetPagesContext
         Do(cut, () => cut.Find(".ds-new").Click());
         cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue("it has no name yet");
 
-        cut.Find(".dlg input[type=text]").Input("ROBOT");
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("ROBOT"));
         cut.Find(".dlg-error").TextContent.Should().Contain("already");
         cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
 
-        cut.Find(".dlg input[type=text]").Input("  My #1 set ");
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("  My #1 set "));
         Do(cut, () => cut.Find(".dlg select.nd-category").Change("2"));
         Do(cut, () => cut.Find(".dlg select.nd-type").Change("Video"));
-        cut.Find(".dlg input[type=checkbox]").Change(true);
+        Do(cut, () => cut.Find(".dlg input[type=checkbox]").Change(true));
         Do(cut, () => cut.Find(".dlg-go").Click());
 
         cut.WaitForAssertion(() => Uri.Should().EndWith("datasets/My%20%231%20set"), TimeSpan.FromSeconds(10));
@@ -286,7 +286,7 @@ public class DatasetsPageTests : DatasetPagesContext
         Seed();
         var cut = RenderPage();
         Do(cut, () => cut.Find(".ds-new").Click());
-        cut.Find(".dlg input[type=text]").Input("Late");
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("Late"));
         Directory.CreateDirectory(Fixture.PathOf("Late"));
 
         Do(cut, () => cut.Find(".dlg-go").Click());
@@ -300,7 +300,7 @@ public class DatasetsPageTests : DatasetPagesContext
     private static void OpenMenu(IRenderedComponent<IComponent> cut, string name, string entry)
     {
         Do(cut, () => Card(cut, name).QuerySelector(".ds-more")!.Click(new MouseEventArgs()));
-        cut.FindAll("[role=menuitem]").Single(i => i.TextContent.Trim() == entry).Click();
+        Do(cut, () => cut.FindAll("[role=menuitem]").Single(i => i.TextContent.Trim() == entry).Click());
     }
 
     [Fact]
@@ -369,6 +369,23 @@ public class DatasetsPageTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), TimeSpan.FromSeconds(10));
         Directory.Exists(Fixture.PathOf("Cat")).Should().BeFalse();
         cut.Find(".toast").TextContent.Should().Be("Cat deleted for good.");
+    }
+
+    // What can be taken back and what cannot must not be mixed up.
+    [Fact]
+    public void Delete_PartlyForGood_SaysWhichIsWhich()
+    {
+        Seed();
+        Fixture.Bin.Refused.Add("V2");
+        var cut = RenderPage();
+        OpenMenu(cut, "Robot", "Delete…");
+        Do(cut, () => cut.FindAll(".dv-version input")[0].Change(false));
+        Do(cut, () => cut.Find(".dlg-go").Click());
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), TimeSpan.FromSeconds(10));
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        cut.Find(".toast").TextContent.Should().Be("V1 of Robot moved to the Recycle Bin, V2 deleted for good.");
     }
 
     [Fact]

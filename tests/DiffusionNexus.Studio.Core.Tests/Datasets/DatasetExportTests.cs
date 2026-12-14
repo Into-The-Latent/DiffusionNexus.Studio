@@ -197,6 +197,56 @@ public sealed class DatasetExportTests : IDisposable
         _bin.Taken.Should().BeEmpty();
     }
 
+    // ---------- review round 1 ----------
+
+    // The dataset folder can be AI-Toolkit's own "datasets": the dataset's name then means the dataset itself.
+    [Theory]
+    [InlineData("set", true)]
+    [InlineData("set", false)]
+    public async Task ToToolkit_OntoTheDatasetItself_IsRefused(string name, bool emptyFirst)
+    {
+        var before = _folder.Snapshot();
+
+        var export = () => _export.ToToolkitAsync(_items, _folder.Root, name, emptyFirst, null);
+
+        await export.Should().ThrowAsync<DatasetFileException>();
+        _folder.Snapshot().Should().Equal(before);
+        _bin.Taken.Should().BeEmpty();
+        DatasetExport.WhyNotTo(_items, _folder.Root, name).Should().NotBeNull();
+        DatasetExport.WhyNotTo(_items, _folder.Root, "set for training").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ToToolkit_IntoTheVersionItself_IsRefused()
+    {
+        var export = () => _export.ToToolkitAsync(_items, _folder.PathOf("set", "V2"), "inside", false, null);
+
+        await export.Should().ThrowAsync<DatasetFileException>();
+        Directory.Exists(_folder.PathOf("set", "V2", "inside")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ToToolkit_Keep_LeavesTheCaptionOfAnotherPicture()
+    {
+        _target.Write(@"datasets\set\b.jpg", "stays");
+        _target.Write(@"datasets\set\b.txt", "caption of b.jpg");
+
+        await _export.ToToolkitAsync(_items, _target.PathOf("datasets"), "set", emptyFirst: false, null);
+
+        File.ReadAllText(_target.PathOf("datasets", "set", "b.txt")).Should().Be("caption of b.jpg");
+    }
+
+    [Fact]
+    public async Task ToToolkit_Keep_ADroppedCaption_GoesToTheBin()
+    {
+        _target.Write(@"datasets\set\b.png", "old b");
+        _target.Write(@"datasets\set\b.txt", "caption of the old b");
+
+        await _export.ToToolkitAsync(_items, _target.PathOf("datasets"), "set", emptyFirst: false, null);
+
+        _bin.ContentOf("b.txt").Should().Be("caption of the old b");
+    }
+
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>
     {
         public void Report(FileProgress value) => seen(value);

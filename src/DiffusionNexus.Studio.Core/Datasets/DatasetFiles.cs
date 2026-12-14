@@ -34,11 +34,19 @@ public static class DatasetFiles
         && Path.GetExtension(path).ToLowerInvariant() is (".webp" or ".jpg" or ".png");
 
     /// <summary>The preview picture the old app made of a video, in its current or its older place; null when there is none.</summary>
-    internal static string? VideoPreview(string videoPath)
+    internal static string? VideoPreview(string videoPath) => VideoPreviews(videoPath).FirstOrDefault(File.Exists);
+
+    /// <summary>Another video has this name now: a preview that is there shows the one before it. The old app makes a new one.</summary>
+    internal static void DeleteVideoPreviews(string videoPath)
+    {
+        foreach (var preview in VideoPreviews(videoPath)) AtomicFile.TryDelete(preview);
+    }
+
+    private static string[] VideoPreviews(string videoPath)
     {
         var folder = Path.GetDirectoryName(videoPath)!;
         var name = BaseName(videoPath) + ThumbnailSuffix + ".webp";
-        return new[] { Path.Combine(folder, ThumbnailFolder, name), Path.Combine(folder, name) }.FirstOrDefault(File.Exists);
+        return [Path.Combine(folder, ThumbnailFolder, name), Path.Combine(folder, name)];
     }
 
     private static bool HasExtension(string path, IReadOnlyList<string> extensions) =>

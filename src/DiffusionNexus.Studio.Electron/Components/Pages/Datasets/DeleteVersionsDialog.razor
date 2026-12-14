@@ -1,3 +1,4 @@
+@implements IDisposable
 @using DiffusionNexus.Studio.Core.Datasets
 @inject DatasetEditor Editor
 
@@ -5,7 +6,7 @@
 @if (_refused.Count == 0)
 {
     <Dialog @key="1" Title="@($"Delete from {Dataset.Name}")" ConfirmLabel="Move to the Recycle Bin" Danger="true" ConfirmDisabled="@(_chosen.Count == 0)"
-            Summary="@Summary" OnConfirm="() => DeleteAsync(false)" OnCancel="OnCancel">
+            Summary="@Summary" Busy="@_busy" OnConfirm="() => DeleteAsync(false)" OnCancel="CancelAsync">
         <p>Choose what goes. The pictures, captions and training runs of a version go with it.</p>
         @foreach (var version in Visible.OrderByDescending(v => v.Number))
         {
@@ -24,7 +25,7 @@
 }
 else
 {
-    <Dialog @key="2" Title="Delete for good?" ConfirmLabel="Delete for good" Danger="true" OnConfirm="() => DeleteAsync(true)" OnCancel="FinishAsync">
+    <Dialog @key="2" Title="Delete for good?" ConfirmLabel="Delete for good" Danger="true" Busy="@_busy" OnConfirm="() => DeleteAsync(true)" OnCancel="CancelAsync">
         <p>@DatasetText.Names(_refused) could not be moved to the Recycle Bin. A file in it may be in use, or its drive has no Recycle Bin. Nothing was deleted from it.</p>
         <p>You can delete it for good instead. That cannot be undone.</p>
         <p class="dlg-error" role="alert">@_error</p>
@@ -48,9 +49,12 @@ else
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
     private readonly HashSet<int> _chosen = [];
-    private readonly List<int> _gone = [];
+    private readonly List<int> _inTheBin = [];
+    private readonly List<int> _forGood = [];
     private IReadOnlyList<int> _refused = [];
     private string? _error;
+    private readonly CancellationTokenSource _stop = new();
+    private string? _busy;
 
     private int Total => Visible.Count + HiddenCount;
 
@@ -64,23 +68,28 @@ else
         else _chosen.Remove(version);
     }
 
+    public void Dispose() => _stop.Cancel();
+
     private async Task DeleteAsync(bool forGood)
     {
         _error = null;
         IReadOnlyList<int> asked = forGood ? _refused : [.. _chosen.Order()];
+        _busy = "Deleting";
+        StateHasChanged();
         try
         {
-            var result = await Editor.DeleteVersionsAsync(Dataset, asked, forGood);
+            var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); });
+            var result = await Editor.DeleteVersionsAsync(Dataset, asked, forGood, progress, _stop.Token);
 
-            // The dataset's own folder is named when all of it was to go.
+            // The dataset's own folder is named when all of it was to go. They go in this order, so a stop leaves the last ones.
             List<int> stayed =
             [
                 .. Visible.Where(v => asked.Contains(v.Number) && result.NotDeleted.Any(p => p == v.Folder || p == Dataset.Folder)).Select(v => v.Number)
             ];
-            _gone.AddRange(asked.Except(stayed));
-            if (stayed.Count == 0)
+            (forGood ? _forGood : _inTheBin).AddRange(asked.Except(stayed).Take(result.Deleted));
+            if (stayed.Count == 0 || result.Stopped)
             {
-                await OnDeleted.InvokeAsync(Message(forGood));
+                await OnDeleted.InvokeAsync(Message(result.Stopped));
                 return;
             }
 
@@ -91,12 +100,28 @@ else
         {
             _error = ex.Message;
         }
+        finally
+        {
+            _busy = null;
+        }
     }
 
-    // "Delete for good" was declined: what did go to the Recycle Bin before is still reported.
-    private Task FinishAsync() => _gone.Count > 0 ? OnDeleted.InvokeAsync(Message(forGood: false)) : OnCancel.InvokeAsync();
+    // While it deletes, it is stopped after the version that was begun, and then says what went. Otherwise the question was
+    // declined: what did go to the Recycle Bin before it is still reported.
+    private Task CancelAsync()
+    {
+        if (_busy is null) return _inTheBin.Count + _forGood.Count > 0 ? OnDeleted.InvokeAsync(Message(stopped: false)) : OnCancel.InvokeAsync();
 
-    private string Message(bool forGood) =>
-        (_gone.Count == Total ? Dataset.Name : $"{DatasetText.Names(_gone)} of {Dataset.Name}")
-        + (forGood ? " deleted for good." : " moved to the Recycle Bin.");
+        _stop.Cancel();
+        return Task.CompletedTask;
+    }
+
+    private string Message(bool stopped) =>
+        DatasetText.Deleted(What(_inTheBin, named: true), What(_forGood, named: _inTheBin.Count == 0)) + (stopped ? " Stopped." : "");
+
+    private string? What(List<int> versions, bool named) =>
+        versions.Count == 0 ? null
+        : versions.Count == Total ? Dataset.Name
+        : named ? $"{DatasetText.Names(versions)} of {Dataset.Name}"
+        : DatasetText.Names(versions);
 }

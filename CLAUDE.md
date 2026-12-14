@@ -265,11 +265,16 @@ same format**: both apps work on them side by side. There is no database and no 
 - **All file work is in `Core/Datasets`**, tested on temp folders. Pages read through `DatasetReader`, change through
   `DatasetEditor` / `DatasetImport` / `DatasetExport`. No page touches a dataset file itself.
   - Reading changes nothing: no file, no folder (the old app makes empty ones on every opening).
-  - A change is whole or not at all. A new version is copied into `.new-version-…` and renamed when complete.
+  - **Read through `AtomicFile`**, which shares the file: a plain `File.ReadAllText` stops the old app from saving at that moment.
+  - A change is whole or not at all. A new version is copied into `.new-version-…` and renamed when complete; an old dataset
+    without version folders is moved into `V1` only after that.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
 - **Deleting and replacing go through `IRecycleBin`, never `File.Delete`** (Electron's `trashItem`: it refuses what the bin cannot
   take, where .NET's call deletes it for good). False means nothing was deleted. Deleting for good is a second question.
   - Electron.NET's answer does not name its item, so `ElectronRecycleBin` asks one at a time.
+  - A long deletion can be stopped between two items, and what was refused or left is always said.
+  - A version in the bin keeps its entries in `config.json`, so restoring it brings back its NSFW mark and runs. Only a "safe" mark
+    goes: the old app picks the newest version marked safe without checking that it exists.
 - **`.dataset\config.json`:** read again right before each write, only the changed value is written. **Never add a key of Studio's
   own:** the old app rewrites the file from a fixed class and drops it. A file that cannot be used is never replaced, its
   versions count as NSFW (the marks may be in it), and its fields are off.
@@ -277,6 +282,7 @@ same format**: both apps work on them side by side. There is no database and no 
   classes. Any change of a format starts there.
 - **Captions** are saved when their box is left, never with a button. A text that cannot be saved stays in its box. One that
   somebody else changed meanwhile is put one Undo step back. Text boxes use `\n`; the file keeps its own line ends.
+  Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).
 - **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
   Tiles show a 480 px WebP from `cache\datasets` (`DatasetPreviews`, SkiaSharp), made on first use.
 - **One list** (`IDatasetList`): the overview, the search and the open dataset read it. Whoever changes a dataset calls

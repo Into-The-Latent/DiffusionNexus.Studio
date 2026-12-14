@@ -35,6 +35,14 @@
         <VersionView @key="@((_dataset.Name, _version.Number))" Dataset="_dataset" Version="_version" Step="@StepName" Categories="List.Current.Categories"
                      Say="text => _toast.Show(text)" />
     }
+    else if (_dataset is { Versions.Count: 0 } unreadable)
+    {
+        <div class="ds-surface">
+            <p class="ds-surface-title">This dataset cannot be opened</p>
+            <p>@(unreadable.SettingsError ?? "It has no versions.")</p>
+            <p><a href="datasets">Back to datasets</a></p>
+        </div>
+    }
     else if (_dataset is not null)
     {
         <div class="ds-surface">

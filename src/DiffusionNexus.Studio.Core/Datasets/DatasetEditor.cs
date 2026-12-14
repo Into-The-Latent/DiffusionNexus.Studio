@@ -11,8 +11,9 @@ public sealed record VersionCopy(
     DatasetVersion From, bool Ready, bool Unrated, bool Trash, bool Pictures, bool Videos, bool Captions, bool Ratings);
 
 /// <param name="Deleted">How many of the versions or pictures are gone.</param>
-/// <param name="NotDeleted">The full paths of what is still there.</param>
-public sealed record DeleteResult(int Deleted, IReadOnlyList<string> NotDeleted);
+/// <param name="NotDeleted">The full paths of what could not be deleted and is still there, captions included.</param>
+/// <param name="Stopped">The user stopped it: what is neither deleted nor named was not touched.</param>
+public sealed record DeleteResult(int Deleted, IReadOnlyList<string> NotDeleted, bool Stopped = false);
 
 /// <summary>
 /// Every change to the dataset folders. One at a time for each dataset, whole or not at all, and what is deleted or
@@ -89,20 +90,15 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             // The version as it is on disk now: its folder changes when an old dataset gets its "V1".
             var source = copy is null ? null : Find(now, copy.From.Number);
             var parent = source ?? Find(now, open.Number);
-            if (parent.IsDatasetRoot)
-            {
-                MoveIntoVersionOne(now);
-                now = ReadAgain(dataset);
-                parent = Find(now, parent.Number);
-                if (source is not null) source = parent;
-            }
-
             var number = now.Versions.Max(v => v.Number) + 1;
             var temp = Path.Combine(now.Folder, ".new-version-" + Guid.NewGuid().ToString("N"));
             try
             {
                 Directory.CreateDirectory(temp);
                 if (source is not null) Copy(source, copy!, temp, progress, ct);
+
+                // Only now: until the copy is complete, a cancel or a failure leaves everything where it was.
+                if (parent.IsDatasetRoot) MoveIntoVersionOne(now);
 
                 var folder = Path.Combine(now.Folder, $"V{number}");
                 Directory.Move(temp, folder);
@@ -132,7 +128,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
     /// </summary>
     /// <param name="forGood">Without the Recycle Bin. Only after the user confirmed exactly that.</param>
     public Task<DeleteResult> DeleteVersionsAsync(
-        Dataset dataset, IReadOnlyCollection<int> versions, bool forGood, CancellationToken ct = default)
+        Dataset dataset, IReadOnlyCollection<int> versions, bool forGood, IProgress<FileProgress>? progress = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(dataset);
         ArgumentNullException.ThrowIfNull(versions);
@@ -141,65 +137,79 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         {
             var now = ReadAgain(dataset);
             var chosen = now.Versions.Where(v => versions.Contains(v.Number)).ToList();
-            if (chosen.Count == 0) return new DeleteResult(0, []);
+            if (chosen.Count == 0) throw new DatasetFileException("What was chosen is no longer there.");
 
             if (chosen.Count == now.Versions.Count)
             {
-                return await DeleteAsync(now.Folder, forGood, ct)
+                return await DeleteAsync(now.Folder, forGood)
                     ? new DeleteResult(chosen.Count, [])
                     : new DeleteResult(0, [now.Folder]);
             }
 
             var left = now.Versions.Select(v => v.Number).ToHashSet();
             var stayed = new List<string>();
-            foreach (var version in chosen)
+            for (var i = 0; i < chosen.Count; i++)
             {
-                if (!await DeleteAsync(version.Folder, forGood, ct))
+                if (ct.IsCancellationRequested) return new DeleteResult(i - stayed.Count, stayed, Stopped: true);
+
+                var version = chosen[i];
+                if (await DeleteAsync(version.Folder, forGood))
+                {
+                    left.Remove(version.Number);
+                    try
+                    {
+                        DatasetSettingsFile.Update(now.Folder, c => c.RemoveVersion(version.Number, left.Max(), forGood));
+                    }
+                    catch (DatasetFileException)
+                    {
+                        // The version is gone either way. What the file still says about it is forgotten when its number
+                        // is used again.
+                    }
+                }
+                else
                 {
                     stayed.Add(version.Folder);
-                    continue;
                 }
 
-                left.Remove(version.Number);
-                try
-                {
-                    DatasetSettingsFile.Update(now.Folder, c => c.RemoveVersion(version.Number, left.Max()));
-                }
-                catch (DatasetFileException)
-                {
-                    // The version is gone either way. What the file still says about it is forgotten when its number is
-                    // used again.
-                }
+                progress?.Report(new FileProgress(i + 1, chosen.Count));
             }
 
             return new DeleteResult(chosen.Count - stayed.Count, stayed);
-        }, "The version could not be deleted", ct);
+        }, "The version could not be deleted", CancellationToken.None);
     }
 
     /// <summary>
     /// Deletes pictures with their captions and ratings. A caption two pictures share goes with the last of them.
     /// </summary>
     /// <param name="forGood">Without the Recycle Bin. Only after the user confirmed exactly that.</param>
+    /// <param name="ct">Stops it between two pictures. What went until then is in the result, with its captions and ratings gone too.</param>
     public Task<DeleteResult> DeleteMediaAsync(
-        DatasetVersion version, IReadOnlyCollection<DatasetMedia> media, bool forGood, CancellationToken ct = default)
+        DatasetVersion version, IReadOnlyCollection<DatasetMedia> media, bool forGood, IProgress<FileProgress>? progress = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(version);
         ArgumentNullException.ThrowIfNull(media);
 
         return LockedAsync(DatasetFolder(version), async () =>
         {
+            // With its drive off, every picture looks as if it had been deleted already.
+            if (!Directory.Exists(version.Folder)) throw new DatasetFileException("This version is no longer there. Nothing was deleted.");
+
             var gone = new List<DatasetMedia>();
             var stayed = new List<string>();
+            var stopped = false;
             foreach (var item in media)
             {
+                if (stopped = ct.IsCancellationRequested) break;
+
                 // Deleted in Explorer meanwhile: that is what the user wants.
-                if (!File.Exists(item.Path) || await DeleteAsync(item.Path, forGood, ct)) gone.Add(item);
+                if (!File.Exists(item.Path) || await DeleteAsync(item.Path, forGood)) gone.Add(item);
                 else stayed.Add(item.Path);
+                progress?.Report(new FileProgress(gone.Count + stayed.Count, media.Count));
             }
 
-            await DeleteWhatBelongsToAsync(version.Folder, gone, stayed, forGood, ct);
-            return new DeleteResult(gone.Count, stayed);
-        }, "The pictures could not be deleted", ct);
+            await DeleteWhatBelongsToAsync(version.Folder, gone, stayed, forGood);
+            return new DeleteResult(gone.Count, stayed, stopped);
+        }, "The pictures could not be deleted", CancellationToken.None);
     }
 
     /// <summary>
@@ -305,6 +315,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             }
 
             File.Move(temp, target);
+            if (DatasetFiles.IsVideo(oldPath)) DatasetFiles.DeleteVideoPreviews(oldPath);
         }
         finally
         {
@@ -317,7 +328,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
 
     // The captions no picture uses any more, the old app's video previews and the ratings.
     private async Task DeleteWhatBelongsToAsync(
-        string folder, List<DatasetMedia> gone, List<string> stayed, bool forGood, CancellationToken ct)
+        string folder, List<DatasetMedia> gone, List<string> stayed, bool forGood)
     {
         if (gone.Count == 0 || !Directory.Exists(folder)) return;
 
@@ -329,16 +340,17 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
                      .Select(p => p + DatasetFiles.CaptionExtension)
                      .Where(File.Exists))
         {
-            if (!await DeleteAsync(path, forGood, ct)) stayed.Add(path);
+            if (!await DeleteAsync(path, forGood)) stayed.Add(path);
         }
 
         foreach (var preview in gone.Select(m => m.VideoPreviewPath).OfType<string>()) AtomicFile.TryDelete(preview);
         DatasetRatings.Forget(folder, [.. gone.Select(m => m.Name)]);
     }
 
-    private async Task<bool> DeleteAsync(string path, bool forGood, CancellationToken ct)
+    // Not to be cancelled: whether the item went must be known.
+    private async Task<bool> DeleteAsync(string path, bool forGood)
     {
-        if (!forGood) return await bin.MoveAsync(path, ct).ConfigureAwait(false);
+        if (!forGood) return await bin.MoveAsync(path, CancellationToken.None).ConfigureAwait(false);
 
         try
         {

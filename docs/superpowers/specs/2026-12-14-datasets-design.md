@@ -294,6 +294,12 @@ What differs from the text above, or was settled while building (2026-12-14):
 - **In AI-Toolkit**, "keep" also removes the caption of a picture that is replaced by one without a caption.
 - **`DIFFUSIONNEXUS_STUDIO_DATA`** gives a test run of the app its own data folder.
 - The import section in Settings no longer lists the dataset folder: it has its own section now.
+- **A version in the Recycle Bin keeps its entries** in `config.json`, so a restored one has its NSFW mark, description and runs
+  again. Deleting for good forgets them.
+- **A deletion can be stopped** between two items. The notice then says what went, and tells the Recycle Bin and "for good" apart.
+- **Ratings that cannot be read** at the moment stay on the screen as they were, with the reason above them.
+- **Captions in UTF-16 or the old Windows code page** are read as what they are; a save writes UTF-8.
+- **An AI-Toolkit export onto the dataset itself**, or a folder above or inside it, is refused in the dialog.
 
 Checked on the owner's folders, read only: 22 datasets, 42 versions, 1,951 pictures and 3 videos, the same as an independent count;
 none of 4,753 files and folders changed. The list takes 20 ms, the biggest version (160 pictures) opens in under a second, and its
