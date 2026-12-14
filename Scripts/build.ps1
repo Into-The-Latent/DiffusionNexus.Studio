@@ -15,7 +15,8 @@
 
     The version is the patch after the highest release tag (Resolve-ReleasePlan.ps1) plus the number of
     commits on main. It is stamped for this build only: nothing is committed, tagged or pushed. A
-    version that is already installed is refused.
+    version that is already installed is refused; when its current link or its Start Menu entry is missing or
+    wrong, that is put right and nothing is built.
 
     A stable build only happens from a clean main that is level with origin. On any other branch the
     script stops before building anything; give it -InstallDir for a build that goes somewhere else.
@@ -24,6 +25,9 @@
 
     The build has no update feed, so it never updates itself: run this script again instead. It uses
     the same settings and library as the installed Studio (%LocalAppData%\DiffusionNexus.Studio).
+
+    E:\StableVersion is the default. A PC without that drive names another folder in the user environment
+    variable STABLE_VERSION_ROOT, which CodeSwitchX sets under Settings > Yard.
 
 .PARAMETER InstallDir
     A folder of your own for the build instead of a versioned one. No Start Menu entry is written, the
@@ -39,11 +43,11 @@
     Leave the Start Menu entry as it is. A one-off -InstallDir build never writes it.
 
 .EXAMPLE
-    .\Scripts\build.ps1
+    .\Scripts\build.cmd
     The next stable version.
 
 .EXAMPLE
-    .\Scripts\build.ps1 -InstallDir E:\Builds\DiffusionNexusStudio-test -SkipTests
+    .\Scripts\build.cmd -InstallDir C:\Builds\DiffusionNexusStudio-test -SkipTests
     Try this branch's build without touching the stable versions or the Start Menu.
 #>
 [CmdletBinding()]
@@ -55,16 +59,27 @@ param(
 
 . (Join-Path $PSScriptRoot '_common.ps1')
 
-# Fixed, not a parameter. A stable build repoints the Start Menu wherever it goes, so a root of your
-# own would be a full install somewhere unexpected; -InstallDir is the way to build somewhere else.
+# One root for this PC, not a parameter. A stable build repoints the Start Menu wherever it goes, so a root
+# of your own would be a full install somewhere unexpected; -InstallDir is the way to build somewhere else.
+Assert-StableRootSetting
 $InstallRoot = Resolve-FullPath $DefaultInstallRoot
 # Asked of the parameter, not of its value: -InstallDir with an empty variable behind it must not turn
 # into a stable build.
 $stable = -not $PSBoundParameters.ContainsKey('InstallDir')
 if (-not $stable -and -not $InstallDir.Trim()) { Fail "-InstallDir is empty." @("Give it a folder, or leave it out for the next stable version.") }
+# Through build.cmd, a backslash before the closing quote makes the quote part of the path, and every switch
+# behind it as well.
+if ($InstallDir -match '"') { Fail "-InstallDir holds a quote: $InstallDir" @("Leave out the backslash at the end of the folder. Nothing was built.") }
 if (-not $stable) { $InstallDir = Resolve-FullPath $InstallDir }
-$drive = [System.IO.Path]::GetPathRoot($(if ($stable) { $InstallRoot } else { $InstallDir }))
-if (-not (Test-Path -LiteralPath $drive)) { Fail "There is no $drive on this PC right now, so nothing can be installed there." }
+if (-not $stable) {
+    $drive = [System.IO.Path]::GetPathRoot($InstallDir)
+    if (-not (Test-Path -LiteralPath $drive)) {
+        Fail "There is no $drive on this PC right now, so nothing can be installed there." @(
+            "Give the test build a folder on a drive that is there, for example:",
+            "  .\Scripts\build.cmd -InstallDir $(Format-PathArgument $OneOffExample)"
+        )
+    }
+}
 
 Write-Host ""
 Write-Host "  DiffusionNexus Studio - Release build" -ForegroundColor White
@@ -81,8 +96,9 @@ foreach ($tool in @(
         @{ Name = 'npm';    Hint = "Install Node.js from https://nodejs.org. Packaging the Electron app needs it." })) {
     if (-not (Get-Command $tool.Name -ErrorAction SilentlyContinue)) { Fail "$($tool.Name) is not on your PATH." @($tool.Hint) }
 }
-$sdk = "$(Invoke-Dotnet @('--version'))".Trim()
+$sdk = Invoke-Dotnet @('--version')
 if ($LASTEXITCODE -ne 0) {
+    $sdk | Out-Host   # the SDKs it found
     Fail "The .NET SDK that global.json names is not installed (see dotnet's message above)." @(
         "Install exactly that version from https://dotnet.microsoft.com/download"
     )
@@ -91,11 +107,14 @@ Write-Ok ".NET SDK $sdk"
 
 if ($stable) {
     Assert-ReleaseReady
+    Assert-InstallRootUsable $InstallRoot
     $version    = "$(Get-NextReleaseVersion).$(Get-CommitCount)"
     $InstallDir = Get-VersionedInstallDir -InstallRoot $InstallRoot -Version $version
+    $running = @(Get-RunningStudio | Where-Object { -not (Test-PathUnder $_.ExecutablePath $InstallDir) })
     if ((Test-StableInstalled $InstallDir) -and (Repair-StableInstall $InstallRoot $InstallDir -NoShortcut:$NoShortcut)) {
         Write-Ok "$version was already installed, so nothing was built"
-        exit $(if ($NoShortcut -or (Test-Path -LiteralPath (Get-ShortcutPath))) { 0 } else { 1 })
+        Write-RunningStudio $running $InstallDir -Stable
+        exit $(if ($NoShortcut -or (Test-ShortcutOpens (Get-CurrentLinkPath $InstallRoot))) { 0 } else { 1 })
     }
     Assert-StableTargetFree -InstallDir $InstallDir -Version $version
 }
@@ -104,12 +123,14 @@ else {
     if (Test-PathUnder $InstallDir $RepoRoot -OrEqual) {
         Fail "-InstallDir must be outside the repo ($RepoRoot)."
     }
-    # A hand-picked folder in the stable root would be a "stable version" that skipped every check.
-    if (Test-PathUnder $InstallDir $InstallRoot -OrEqual) {
-        Fail "-InstallDir must be outside the stable root ($InstallRoot)." @(
-            "That folder holds the stable versions, which only build.ps1 without -InstallDir makes, from $ReleaseBranch.",
+    # A hand-picked folder in the stable root would be a "stable version" that skipped every check. That holds
+    # for the root this PC uses, and for the built-in one, where older versions may still be.
+    foreach ($root in $InstallRoot, $BuiltInInstallRoot) {
+        if (-not (Test-PathUnder $InstallDir $root -OrEqual)) { continue }
+        Fail "-InstallDir must be outside the stable root ($root)." @(
+            "That folder holds the stable versions, which only a build without -InstallDir makes, from $ReleaseBranch.",
             "Put a one-off build somewhere else, for example:",
-            "  .\Scripts\build.ps1 -InstallDir 'E:\Builds\$AppName-test'"
+            "  .\Scripts\build.cmd -InstallDir $(Format-PathArgument $OneOffExample)"
         )
     }
     $version = Get-OneOffVersion -Release (Get-NextReleaseVersion) -Commit (Get-HeadCommit) -Dirty:(@(Get-WorkingTreeChanges).Count -gt 0)
@@ -121,7 +142,7 @@ if ((Test-DirectoryHasContent $InstallDir) -and -not (Test-OurInstall $InstallDi
     $what = if ($stable) { 'a Studio install made by this script' } else { 'a one-off Studio build made by this script' }
     Fail "$InstallDir already holds files that are not $what." @(
         "Not one of them was touched. Move that folder out of the way, or give the build a folder of its own:",
-        "  .\Scripts\build.ps1 -InstallDir 'E:\Builds\$AppName-test'"
+        "  .\Scripts\build.cmd -InstallDir $(Format-PathArgument $OneOffExample)"
     )
 }
 
@@ -247,13 +268,7 @@ if ($stable) {
 Write-Host ""
 Write-Host "  Build complete - DiffusionNexus Studio $version$(if (-not $stable) { ' (one-off)' })" -ForegroundColor Green
 
-# Studio runs once per user, the installed release included: a second start only brings up the first.
-foreach ($process in Get-RunningStudio) {
-    Write-Warn "Studio is still running from $($process.ExecutablePath) (PID $($process.ProcessId)). Close it before you start this build: only one Studio runs at a time."
-    if ($stable -and (Test-StartedThroughLink $process.ExecutablePath -LeadsTo $InstallDir)) {
-        Write-Warn "It was started through $startDir, which now leads to the new version, so files it opens from now on are the new version's. Restart it soon."
-    }
-}
+Write-RunningStudio @(Get-RunningStudio) $InstallDir -Stable:$stable
 Write-Host "  Start it: " -NoNewline
 Write-Host (Join-Path $startDir $AppExeName) -ForegroundColor White
 Write-Host ""

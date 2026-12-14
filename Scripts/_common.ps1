@@ -21,10 +21,13 @@ $script:PublishDir = Join-Path $ProjectDir 'bin\Release\net10.0\win-x64\publish'
 # version: E:\StableVersion\DiffusionNexusStudio-0.1.4.170. Older versions stay beside it.
 # E:\StableVersion\DiffusionNexusStudio is a junction to the newest one.
 #
-# CodeSwitchX reads the next five settings from this file's text (its Yard offers Build and Run, and
+# CodeSwitchX reads the next six settings from this file's text (its Yard offers Build and Run, and
 # compares the installed build with GitHub). Keep them plain quoted strings, one per line.
 $script:AppName            = 'DiffusionNexusStudio'
 $script:DefaultInstallRoot = 'E:\StableVersion'
+# The user environment variable that names another stable root on this PC, for all the apps' scripts at
+# once (#37). CodeSwitchX sets it in Settings > Yard.
+$script:InstallRootVariable = 'STABLE_VERSION_ROOT'
 $script:ReleaseBranch      = 'main'
 # Not "DiffusionNexus Studio.lnk": that one belongs to the installed release (the setup program writes
 # and removes it).
@@ -32,6 +35,11 @@ $script:ShortcutName       = 'DiffusionNexus Studio (stable build).lnk'
 # build.ps1 drops this in the install folder. Nothing is ever deleted from a folder that does not
 # carry it, so a mistyped -InstallDir cannot take out a neighbour.
 $script:InstallMarkerName  = 'diffusionnexusstudio-install.json'
+
+# A folder for a test build, as the messages suggest one. On the Windows drive, which every PC has.
+$script:OneOffExample = "$env:SystemDrive\Builds\$AppName-test"
+# The same for the stable root: a fixed D:\ could be the very drive that is missing.
+$script:RootExample = "$env:SystemDrive\StableVersion"
 
 # Electron's exe is what the user starts; it starts the .NET part from resources\bin.
 $script:AppExeName  = 'DiffusionNexus Studio.exe'
@@ -53,7 +61,110 @@ function Fail {
     exit 1
 }
 
+# --- the stable root ---------------------------------------------------------------------------
+
+# The stable root of this PC: what the user environment variable says, else the default. Only the saved
+# value counts, never this process's copy of it: a terminal or an app that was open before the variable
+# changed, or was taken away, still hands its old copy down, and the build would go to another folder
+# than the one CodeSwitchX's Yard looks in.
+function Get-StableRoot {
+    param([string]$Variable, [string]$Default)
+    $saved = "$([Environment]::GetEnvironmentVariable($Variable, 'User'))".Trim()
+    if ($saved) { return $saved }
+    return $Default
+}
+# The root without the variable is kept: builds made before it was set are still there, so it stays closed
+# to one-off builds.
+$script:BuiltInInstallRoot = $DefaultInstallRoot
+$script:DefaultInstallRoot = Get-StableRoot $InstallRootVariable $DefaultInstallRoot
+
+# A variable that names no full path would mean another folder for every folder the script is run from.
+# Asked by build.ps1, not while this file loads: an exit in a dot-sourced file need not end the script.
+function Assert-StableRootSetting {
+    if ($DefaultInstallRoot -match '^([A-Za-z]:[\\/]|[\\/]{2})') { return }
+    Fail "The environment variable $InstallRootVariable says '$DefaultInstallRoot', which is not a full path." @(
+        "Set it to a folder such as ${RootExample}: in CodeSwitchX under Settings > Yard, or with",
+        "  [Environment]::SetEnvironmentVariable('$InstallRootVariable', '$RootExample', 'User')"
+    )
+}
+
+# The nearest folder from this one up to the drive that a build was installed in, or $null. Asked by the
+# marker's ending, so every app's install counts, and by what is in it: a file npm wrote does not. The way as it is written and the real one are both walked:
+# the current link has the marker in it, and a link into a version hides the folders above.
+function Get-InstallAbove {
+    param([string]$Path)
+    foreach ($start in (Resolve-FullPath $Path), (Resolve-RealPath $Path)) {
+        for ($folder = $start; $folder; $folder = [System.IO.Path]::GetDirectoryName($folder)) {
+            $marker = Get-ChildItem -LiteralPath $folder -Filter '*-install.json' -File -Force -ErrorAction SilentlyContinue |
+                Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue) -match '"installedAt"' }
+            if ($marker) { return $folder }
+        }
+    }
+    return $null
+}
+
+# Before anything is built: the root has to be there, outside the repo, and on a drive that can hold the
+# current link. A network share and an exFAT drive cannot hold a junction, and without this every build
+# would build, test, package and copy and only then fail. So one is made and taken away again.
+function Assert-InstallRootUsable {
+    param([string]$InstallRoot)
+    $hints = @(
+        "Choose another folder for this PC: in CodeSwitchX under Settings > Yard, or with",
+        "  [Environment]::SetEnvironmentVariable('$InstallRootVariable', '$RootExample', 'User')",
+        "Nothing was built."
+    )
+    $top = [System.IO.Path]::GetPathRoot($InstallRoot)
+    if (-not (Test-Path -LiteralPath $top)) {
+        Fail "Stable builds go to $InstallRoot, and this PC cannot open $top." $hints
+    }
+    if (Test-PathUnder $InstallRoot $RepoRoot -OrEqual) {
+        Fail "Stable builds go to $InstallRoot, which is inside the repo ($RepoRoot)." (
+            @("A build inside the repo is swept up by the next one, and each build then copies the last into itself.") + $hints)
+    }
+    $install = Get-InstallAbove $InstallRoot
+    if ($install) {
+        Fail "Stable builds go to $InstallRoot, which is in an installed version ($install)." (
+            @("The new version would go with that one when you delete it.") + $hints)
+    }
+    $current = Get-CurrentLinkPath $InstallRoot
+    if ((Test-Path -LiteralPath $current) -and -not (Get-DirectoryLinkTarget $current)) {
+        if ((Test-OurInstall $current) -or -not (Test-DirectoryHasContent $current)) {
+            Fail "Stable builds go to $InstallRoot, and $current is a folder there, not the link to the newest version." (
+                @("A copy of the stable folder turns that link into a folder. It holds nothing of yours: delete it, then run the build again.") + $hints)
+        }
+        Fail "Stable builds go to $InstallRoot, and $current is a folder of its own there, not the link to the newest version." (
+            @("With a root such as D:\Repos it is a clone of this repo. The link could not be made, and CodeSwitchX's Yard would not see the build.") + $hints)
+    }
+    $probe = Join-Path $InstallRoot "$AppName-link-test-$PID"
+    try {
+        [void][IO.Directory]::CreateDirectory($InstallRoot)
+        New-Junction $probe $InstallRoot
+    }
+    catch {
+        Fail "Stable builds go to $InstallRoot, and no folder link can be made there - $($_.Exception.Message)" (
+            @("The Start Menu entry opens the newest version through such a link. A network share and an exFAT drive cannot hold one.") + $hints)
+    }
+    try { Remove-DirectoryLink $probe }
+    catch {
+        Fail "The trial link $probe could not be removed - $($_.Exception.Message)" @(
+            "Delete that link by hand (the link only, it points at the folder it is in), then run the build again.",
+            "Nothing was built."
+        )
+    }
+}
+
 # --- paths -----------------------------------------------------------------------------------
+
+# A path as it is typed behind a switch. In double quotes, which PowerShell and a Command Prompt both take off;
+# in single quotes only a path PowerShell would change inside double ones. Without a backslash at its end: on
+# the way through build.cmd, \" would be a quote in the path.
+function Format-PathArgument {
+    param([string]$Path)
+    if ($Path.Length -le 3) { return $Path }   # C:\ keeps its backslash: C: alone is the current folder there
+    $Path = $Path.TrimEnd('\')
+    if ($Path -match '[$`]') { return "'" + $Path.Replace("'", "''") + "'" }
+    return '"' + $Path + '"'
+}
 
 # Absolute path, with no requirement that it already exists.
 function Resolve-FullPath {
@@ -312,7 +423,7 @@ function Assert-ReleaseReady {
             "Stable builds are only made from $ReleaseBranch, so the stable folder only ever holds merged code.",
             "Merge the branch through its PR, then:  git checkout $ReleaseBranch; git pull",
             "To try this branch's build, give it a folder of its own outside $($DefaultInstallRoot):",
-            "  .\Scripts\build.ps1 -InstallDir 'E:\Builds\$AppName-test'"
+            "  .\Scripts\build.cmd -InstallDir $(Format-PathArgument $OneOffExample)"
         )
     }
 
@@ -385,17 +496,32 @@ function Test-StartedThroughLink {
     return [bool]$target -and (Test-SamePath $target $LeadsTo)
 }
 
+# Says which Studio still runs and what that means for the version in $InstallDir. Studio runs once per user,
+# the installed release included: a second start only brings up the first. For a repair the list has to be made
+# before the links are: afterwards the path of a Studio that was started through the link leads to this version,
+# whatever it runs.
+function Write-RunningStudio {
+    param($Running, [string]$InstallDir, [switch]$Stable)
+    foreach ($process in $Running) {
+        Write-Warn "Studio is still running from $($process.ExecutablePath) (PID $($process.ProcessId)). Close it before you start this build: only one Studio runs at a time."
+        if ($Stable -and (Test-StartedThroughLink $process.ExecutablePath -LeadsTo $InstallDir)) {
+            Write-Warn "It was started through $([System.IO.Path]::GetDirectoryName($process.ExecutablePath)), which now leads to the new version, so files it opens from now on are the new version's. Restart it soon."
+        }
+    }
+}
+
 # --- install folders ---------------------------------------------------------------------------
 
 function Get-VersionedInstallDir {
     param([string]$InstallRoot, [string]$Version)
-    return Join-Path $InstallRoot "$AppName-$Version"
+    return [System.IO.Path]::Combine($InstallRoot, "$AppName-$Version")
 }
 
-# The fixed path the Start Menu shortcut and any taskbar pin open.
+# The fixed path the Start Menu shortcut and any taskbar pin open. [System.IO.Path]::Combine here and above:
+# Join-Path fails on a drive this PC does not have.
 function Get-CurrentLinkPath {
     param([string]$InstallRoot = $DefaultInstallRoot)
-    return Join-Path (Resolve-FullPath $InstallRoot) $AppName
+    return [System.IO.Path]::Combine((Resolve-FullPath $InstallRoot), $AppName)
 }
 
 # The parsed install marker of a folder, or $null when there is none, it cannot be read, or it is
@@ -466,10 +592,12 @@ function Test-StableInstalled {
         ((Test-InstallComplete $InstallDir) -or (Test-InstallCurrent $InstallDir))
 }
 
-# Puts back what can be missing from an installed version: the current link, and the Start Menu entry after
-# a failed write or a -NoShortcut. CodeSwitchX starts the app through them, so they must not have to wait
-# for a new commit. A link that leads to another version stays: somebody went back to that one. A link to a
-# folder that is gone counts as missing. Returns $true when something was missing.
+# Puts back what can be missing from an installed version: the current link, and the Start Menu entry. An
+# entry is missing after a failed write or a -NoShortcut, and it is wrong when it opens anything but this
+# root's current link: the stable folder was changed and changed back. CodeSwitchX starts the app through
+# them, so they must not have to wait for a new commit. A link that leads to another version stays: somebody
+# went back to that one. A link to a folder that is gone counts as missing. Says what it did. Returns $true
+# when something was missing.
 function Repair-StableInstall {
     param([string]$InstallRoot, [string]$InstallDir, [switch]$NoShortcut)
     $linkPath = Get-CurrentLinkPath $InstallRoot
@@ -481,11 +609,28 @@ function Repair-StableInstall {
         Write-Ok "$linkPath led nowhere and opens $InstallDir again"
         $repaired = $true
     }
-    if (-not $NoShortcut -and -not (Test-Path -LiteralPath (Get-ShortcutPath))) {
-        Set-StartMenuShortcut $(if (Get-DirectoryLinkTarget $linkPath) { $linkPath } else { $InstallDir })
+    if (-not $NoShortcut -and -not (Test-ShortcutOpens $linkPath)) {
+        $opened = Get-ShortcutTarget
+        Write-Note $(if ($opened) { "the Start Menu entry opened $opened" } else { "there was no Start Menu entry" })
+        Set-StartMenuShortcut $linkPath
         $repaired = $true
     }
     return $repaired
+}
+
+# What opens an installed version right now, for the refusal below. Only what was looked up is said.
+function Get-OpensHint {
+    param([string]$InstallDir, [string]$Version)
+    $linkPath = Get-CurrentLinkPath (Split-Path -Parent $InstallDir)
+    $leadsTo  = Get-DirectoryLinkTarget $linkPath
+    if ($leadsTo -and (Test-SamePath $leadsTo $InstallDir)) { "$linkPath opens it." }
+    elseif ($leadsTo) {
+        "$linkPath opens $leadsTo, not this version, and was left that way."
+        "To open $Version again, delete that link (the link only) and run the build again."
+    }
+    $opened = Get-ShortcutTarget
+    if (-not $opened) { "There is no Start Menu entry. A build without -NoShortcut writes it." }
+    elseif (-not (Test-ShortcutOpens $linkPath)) { "The Start Menu entry opens $opened. A build without -NoShortcut changes that." }
 }
 
 # A stable build never republishes over an installed version. A folder that never became current - an
@@ -494,11 +639,12 @@ function Repair-StableInstall {
 function Assert-StableTargetFree {
     param([string]$InstallDir, [string]$Version)
     if (Test-StableInstalled $InstallDir) {
-        Fail "$Version is already installed in $InstallDir." @(
-            "A finished stable folder is never published over - it may be the version the Start Menu opens right now.",
-            "The number comes from the last release and the commits on $ReleaseBranch, and neither has moved since that build.",
-            "Nothing was touched. Merge something new into $ReleaseBranch, then:  git pull; .\Scripts\build.ps1",
-            "To try uncommitted or branch work, use a folder of your own:  .\Scripts\build.ps1 -InstallDir 'E:\Builds\$AppName-test'"
+        Fail "$Version is already installed in $InstallDir." (
+            @("A finished stable folder is never published over. Nothing was touched.") +
+            @(Get-OpensHint $InstallDir $Version) +
+            @("The number comes from the last release and the commits on $ReleaseBranch, and neither has moved since that build.",
+            "Merge something new into $ReleaseBranch, then:  git pull; .\Scripts\build.cmd",
+            "To try uncommitted or branch work, use a folder of your own:  .\Scripts\build.cmd -InstallDir $(Format-PathArgument $OneOffExample)")
         )
     }
     $running = @(Get-FolderProcess $InstallDir)
@@ -574,15 +720,38 @@ function New-Junction {
 
 function Get-ShortcutPath { return Join-Path ([Environment]::GetFolderPath('Programs')) $ShortcutName }
 
+# The exe the Start Menu entry opens right now, or '' without an entry or with one that cannot be read.
+function Get-ShortcutTarget {
+    $linkPath = Get-ShortcutPath
+    if (-not (Test-Path -LiteralPath $linkPath)) { return '' }
+    try { return "$((New-Object -ComObject WScript.Shell).CreateShortcut($linkPath).TargetPath)" }
+    catch { return '' }
+}
+
+# True when the Start Menu entry opens the app through this folder, the current link as a rule. The folder's
+# own name is compared and only the root above it by where it really is: an entry that names the version
+# folder itself opens the same exe today and the old one after the next build.
+function Test-ShortcutOpens {
+    param([string]$StartDir)
+    $target = Get-ShortcutTarget
+    if (-not $target) { return $false }
+    $folder = [System.IO.Path]::GetDirectoryName($target)
+    $root   = if ($folder) { [System.IO.Path]::GetDirectoryName($folder) }
+    if (-not $root) { return $false }
+    return ([System.IO.Path]::GetFileName($target) -ieq $AppExeName) -and
+        ([System.IO.Path]::GetFileName($folder) -ieq [System.IO.Path]::GetFileName($StartDir)) -and
+        (Test-SamePath $root ([System.IO.Path]::GetDirectoryName($StartDir)))
+}
+
 # A Start Menu entry the user can pin to the taskbar with a right-click. Pinning itself cannot be
-# scripted on Windows 11. A failure is a warning: the build is installed and current by then, and a run
-# that finds only the entry missing writes it (build.ps1).
+# scripted on Windows 11. A failure is a warning: the build is installed and current by then, and the next
+# run writes an entry that is missing or wrong (Repair-StableInstall).
 function Set-StartMenuShortcut {
     param([string]$InstallDir)
     try { Write-ShortcutFile $InstallDir }
     catch {
         Write-Warn "the Start Menu entry could not be written - $($_.Exception.Message)"
-        Write-Warn "the build itself is installed; if there is no entry at all, run this script again to write only that"
+        Write-Warn "the build itself is installed. Run this again to write only the entry:  .\Scripts\build.cmd"
         return
     }
     Write-Ok "Start Menu entry at $(Get-ShortcutPath)"

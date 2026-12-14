@@ -8,9 +8,11 @@
 | `Generate-ThirdPartyNotices.ps1`, `LicensePolicy.ps1` | The licence gate. |
 | `Tests/*.Tests.ps1` | Their tests. CI runs all of them. |
 
-## build.ps1 / build.cmd
+## build.cmd / build.ps1
 
-Double-click `build.cmd`, run `.\Scripts\build.ps1`, or press **Build** on the repo's tile in CodeSwitchX.
+Double-click `build.cmd`, run `.\Scripts\build.cmd`, or press **Build** on the repo's tile in CodeSwitchX. It runs
+`build.ps1` and hands it every parameter. Use the `.cmd`: a fresh Windows refuses to run a `.ps1` that is typed into
+PowerShell.
 It takes about two minutes and needs git, the .NET SDK from `global.json`, Node.js and PowerShell 7.
 
 1. Checks that you are on `main`, with no uncommitted or untracked files, level with origin.
@@ -23,14 +25,34 @@ It takes about two minutes and needs git, the .NET SDK from `global.json`, Node.
 
 Older versions stay beside the new one. Delete them by hand when you like.
 
+### Another folder than `E:\StableVersion`
+
+A PC without a drive `E:` names another folder in the user environment variable `STABLE_VERSION_ROOT`.
+CodeSwitchX sets it under Settings > Yard, for all its apps at once. By hand:
+
+```powershell
+[Environment]::SetEnvironmentVariable('STABLE_VERSION_ROOT', 'D:\StableVersion', 'User')
+```
+
+Wherever this page says `E:\StableVersion`, it then means that folder. The script reads the saved value, so a
+terminal that was open before the change uses the new folder too. Before anything is built, it stops when the
+value is no full path, when the drive is not there, when the folder is inside the repo, when it is an
+installed version or lies in one, when it holds a real folder named `DiffusionNexusStudio` (a clone of this repo, or what a copy of the stable folder makes of the link), and when no folder link can be made in it (a
+network share, an exFAT drive).
+
+Builds made before stay in the old folder; delete them by hand. Your settings and library are in neither. A
+taskbar pin made before still opens the old build: unpin it and pin the Start Menu entry again.
+
 ### The version
 
 It is the patch after the highest release tag, as the release button counts it, plus the number of commits
 on `main`: `0.1.4.170`. It is stamped for this build only. Nothing is committed, tagged or pushed, so the
 repository still holds no version and the tags stay the only record. A version that is already installed is
-refused: the number only moves with a new commit or a new release. If just its Start Menu entry or the
-current link is missing, the script puts that back and stops. If you deleted the version's folder, it is
-built again.
+refused: the number only moves with a new commit or a new release. If the current link is missing or leads to a
+folder that is gone, or the Start Menu entry is missing or opens anything but that link, the script puts that
+right and stops. So changing the stable folder and changing it back works without a new commit. A link to
+another version that is there stays: you went back to that one. If you deleted the version's folder, it is built
+again.
 
 ### What it refuses
 
@@ -63,8 +85,8 @@ moved on, delete that folder by hand.
 | `-NoShortcut` | Leave the Start Menu entry as it is. |
 
 ```powershell
-.\Scripts\build.ps1                                                           # the next stable version
-.\Scripts\build.ps1 -InstallDir E:\Builds\DiffusionNexusStudio-test -SkipTests   # try this branch
+.\Scripts\build.cmd                                                           # the next stable version
+.\Scripts\build.cmd -InstallDir C:\Builds\DiffusionNexusStudio-test -SkipTests   # try this branch
 ```
 
 ### The wait at the end of build.cmd
