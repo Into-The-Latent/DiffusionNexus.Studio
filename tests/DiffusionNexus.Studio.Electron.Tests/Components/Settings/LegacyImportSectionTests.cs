@@ -980,7 +980,7 @@ public class LegacyImportSectionTests : BunitContext
     {
         Services.AddSingleton<DiffusionNexus.Studio.Core.Datasets.DatasetReader>();
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList, DiffusionNexus.Studio.Electron.Services.Datasets.DatasetList>();
-        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+        SetRendererInfo(new Microsoft.AspNetCore.Components.RendererInfo("Server", isInteractive: true));
 
         var page = Render<SettingsPage>();
         page.WaitForAssertion(() => page.FindAll(".li-section .li-loading").Should().BeEmpty());
