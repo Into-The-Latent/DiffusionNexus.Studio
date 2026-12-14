@@ -3,9 +3,9 @@
 # Run: pwsh -NoProfile -File Scripts/Tests/Build.Tests.ps1
 # Exit code = number of failed assertions. CI runs every Scripts/Tests/*.Tests.ps1.
 #
-# The real build.ps1 runs in a throwaway repo with a real git origin. Only three things are replaced, in
-# the fixture's copy of _common.ps1: the stable root (a temp folder, never E:\StableVersion), dotnet,
-# and where the Start Menu entry goes.
+# The real build.ps1 runs in a throwaway repo with a real git origin. Only four things are replaced, in
+# the fixture's copy of _common.ps1: the stable root (a temp folder, never E:\StableVersion), the user
+# environment variable that names another one, dotnet, and where the Start Menu entry goes.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'TestKit.ps1')
 
@@ -13,10 +13,9 @@ $scripts = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $studio  = 'DiffusionNexus Studio.exe'
 $marker  = 'diffusionnexusstudio-install.json'
 
-# What replaces the outside world. __ROOT__ is the fixture's stable root, __LOG__ its call log.
+# What replaces the outside world. __LOG__ is the fixture's call log.
 $fakes = @'
 
-$script:DefaultInstallRoot = '__ROOT__'
 $script:FakeLog = '__LOG__'
 function Get-ShortcutPath { "$FakeLog.lnk" }
 function Write-ShortcutFile { param([string]$InstallDir)
@@ -54,17 +53,31 @@ if ($env:FAKE_JUNCTION_FAILS) {
 }
 '@
 
+# Replaces the one place that holds $Old. A default these tests could not take out would be the real stable
+# root, so nothing runs then.
+function Edit-Once([string]$Text, [string]$Old, [string]$New) {
+    if ([regex]::Matches($Text, [regex]::Escape($Old)).Count -ne 1) { throw "_common.ps1 does not say this exactly once: $Old" }
+    $Text.Replace($Old, $New)
+}
+
 # A clone on main, level with a bare origin, tagged v0.2.0 and one commit on.
 function New-BuildFixture {
     $base = Join-Path ([IO.Path]::GetTempPath()) ("studio build o'test [x]-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $script:FixtureRoots.Add($base)
-    $f = [pscustomobject]@{ Base = $base; Repo = "$base\repo"; Root = "$base\stable"; Origin = "$base\origin.git"; Log = "$base\calls.log"; Link = "$base\stable\DiffusionNexusStudio" }
+    $f = [pscustomobject]@{ Base = $base; Repo = "$base\repo"; Root = "$base\stable"; Origin = "$base\origin.git"; Log = "$base\calls.log"; Link = "$base\stable\DiffusionNexusStudio"; RootVariable = "STUDIO_TEST_ROOT_$([guid]::NewGuid().ToString('N'))" }
     foreach ($dir in "$($f.Repo)\Scripts", $f.Root) { [void][IO.Directory]::CreateDirectory($dir) }
     [IO.File]::WriteAllText($f.Log, '')
     foreach ($name in '_common.ps1', 'build.ps1', 'build.cmd', '_started-by-explorer.ps1', 'Resolve-ReleasePlan.ps1') {
         Copy-Item -LiteralPath (Join-Path $scripts $name) -Destination "$($f.Repo)\Scripts"
     }
-    Add-Content -LiteralPath "$($f.Repo)\Scripts\_common.ps1" $fakes.Replace('__ROOT__', $f.Root.Replace("'", "''")).Replace('__LOG__', $f.Log.Replace("'", "''"))
+    # The root goes in where the script names its default, so what the script makes of it runs too. The variable
+    # gets a name of this fixture's own, and what is saved for the user is stood in for: the build must not go by
+    # what this PC has set, and a test must not set it.
+    $common = [IO.File]::ReadAllText("$($f.Repo)\Scripts\_common.ps1")
+    $common = Edit-Once $common "= 'E:\StableVersion'" "= $(ConvertTo-Literal $f.Root)"
+    $common = Edit-Once $common "= 'STABLE_VERSION_ROOT'" "= '$($f.RootVariable)'"
+    $common = Edit-Once $common "[Environment]::GetEnvironmentVariable(`$Variable, 'User')" '[Environment]::GetEnvironmentVariable("saved_$Variable")'
+    [IO.File]::WriteAllText("$($f.Repo)\Scripts\_common.ps1", $common + $fakes.Replace('__LOG__', $f.Log.Replace("'", "''")))
     [IO.File]::WriteAllText("$($f.Repo)\.gitignore", "bin/`n")
     Invoke-FixtureGit $f.Repo @('init', '--quiet', '--initial-branch=main') | Out-Null
     Invoke-FixtureGit $f.Repo @('add', '.') | Out-Null
@@ -119,6 +132,7 @@ try {
     $settings = @{}
     foreach ($m in [regex]::Matches($common, "(?m)^\s*\`$script:(\w+)\s*=\s*'([^']*)'")) { $settings[$m.Groups[1].Value] = $m.Groups[2].Value }
     Assert-Equal $settings.ReleaseBranch 'main' 'the release branch is readable'
+    Assert-Equal $settings.InstallRootVariable 'STABLE_VERSION_ROOT' 'the variable for another stable folder is readable'
     Assert-Equal "$($settings.DefaultInstallRoot)\$($settings.AppName)\$($settings.InstallMarkerName)" "E:\StableVersion\DiffusionNexusStudio\$marker" 'the install marker is readable'
     $properties = Join-Path $scripts '..\src\DiffusionNexus.Studio.Electron\Properties'
     $release = Get-Content -LiteralPath "$properties\electron-builder.json" -Raw | ConvertFrom-Json
@@ -257,6 +271,40 @@ try {
     Assert-BuildRefused (Invoke-Build $f) $f 'already holds files' 'a folder that is not ours'
     Assert-Equal ([IO.File]::ReadAllText("$target\mine.txt")) 'keep' 'and it is untouched'
 
+    Write-Host 'The stable folder of this PC'
+    $f = New-BuildFixture
+    $elsewhere = "$($f.Base)\elsewhere"
+    [void][IO.Directory]::CreateDirectory($elsewhere)
+    $saved = @{ "saved_$($f.RootVariable)" = " $elsewhere " }
+    $r = Invoke-Build $f @() $saved
+    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$elsewhere\DiffusionNexusStudio-0.2.1.2\$studio")) 'is the one the environment variable names' $r.Output
+    Assert-Equal (Get-LinkTarget "$elsewhere\DiffusionNexusStudio") "$elsewhere\DiffusionNexusStudio-0.2.1.2" 'with its current link'
+    Assert-True ((Get-Log $f).Contains("shortcut $elsewhere\DiffusionNexusStudio")) 'which the Start Menu entry opens' (Get-Log $f)
+    Assert-Equal @(Get-ChildItem -LiteralPath $elsewhere).Count 2 'the trial link is gone again'
+    Assert-Equal @(Get-ChildItem -LiteralPath $f.Root).Count 0 'the built-in one stays as it was'
+    [IO.File]::WriteAllText($f.Log, '')
+    Assert-BuildRefused (Invoke-Build $f @('-InstallDir', "$elsewhere\test") $saved) $f "outside the stable root \($([regex]::Escape($elsewhere))\)" 'is closed to a one-off build'
+    Assert-BuildRefused (Invoke-Build $f @('-InstallDir', "$($f.Root)\test") $saved) $f "outside the stable root \($([regex]::Escape($f.Root))\)" 'and so is the built-in one, where older versions may still be'
+    $missing = [char[]](90..68) | Where-Object { -not (Test-Path -LiteralPath "$($_):\") } | Select-Object -First 1
+    foreach ($case in @(
+            @{ Root = 'StableVersion';               Says = 'not a full path';       Name = 'a name without a drive' },
+            @{ Root = 'D:StableVersion';             Says = 'not a full path';       Name = 'a drive without a backslash' },
+            @{ Root = "$($missing):\StableVersion";  Says = 'this PC cannot open';   Name = 'a drive that is not there' },
+            @{ Root = "$($f.Repo)\stable";           Says = 'which is inside the repo'; Name = 'a folder in the repo' })) {
+        $r = Invoke-Build $f @() @{ "saved_$($f.RootVariable)" = $case.Root }
+        Assert-BuildRefused $r $f $case.Says $case.Name
+        Assert-Match $r.Output 'Settings > Yard' "$($case.Name) (says where to change it)"
+    }
+    Assert-BuildRefused (Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*\stable' }) $f 'no folder link can be made there - the scanner holds it' 'a drive that cannot hold a link'
+    $r = Invoke-Build $f @('-InstallDir', "$($f.Base)\one off") @{ "saved_$($f.RootVariable)" = "$($missing):\StableVersion" }
+    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$($f.Base)\one off\$studio")) 'a one-off build needs no stable folder' $r.Output
+    $r = Invoke-Build $f @() @{ "saved_$($f.RootVariable)" = '  ' }
+    Assert-Equal (Get-LinkTarget $f.Link) "$($f.Root)\DiffusionNexusStudio-0.2.1.2" 'a blank variable means the built-in one'
+    # The real file: only its Get-StableRoot asks Windows for the saved value.
+    $snippet = "$($f.Base)\saved.ps1"
+    [IO.File]::WriteAllText($snippet, ". $(ConvertTo-Literal "$scripts\_common.ps1")`n`$env:$($f.RootVariable) = 'D:\Old'`nGet-StableRoot '$($f.RootVariable)' 'E:\Default'")
+    Assert-Equal (Invoke-Script $snippet @()).Output 'E:\Default' "a terminal's old copy of the variable is not the setting"
+
     Write-Host 'A step that fails'
     foreach ($step in 'build', 'test', 'publish') {
         $f = New-BuildFixture
@@ -287,7 +335,8 @@ try {
 
     Write-Host 'A current link that cannot be made'
     $f = New-BuildFixture
-    $r = Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*' }
+    # Only the links to a version: the trial link before the build leads to the root itself.
+    $r = Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*\DiffusionNexusStudio-*' }
     Assert-True ($r.ExitCode -eq 1) 'the first build (exit 1)' $r.Output
     Assert-Match $r.Output 'There is no current link now' 'the first build (says that there is none)'
     $first = "$($f.Root)\DiffusionNexusStudio-0.2.1.2"
@@ -300,16 +349,16 @@ try {
     $r = Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*.3' }
     Assert-True ($r.ExitCode -eq 1) 'a later build (exit 1)' $r.Output
     Assert-Equal (Get-LinkTarget $f.Link) $first 'the link is put back on the old version'
-    $r = Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*' }
+    $r = Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*\DiffusionNexusStudio-*' }
     Assert-Match $r.Output 'is gone and could not be put back \(the scanner holds it\)' 'a link that cannot be put back says why'
 
     Write-Host 'A real folder where the link should be'
     $f = New-BuildFixture
     [void][IO.Directory]::CreateDirectory($f.Link)
     [IO.File]::WriteAllText("$($f.Link)\mine.txt", 'keep')
-    $r = Invoke-Build $f
-    Assert-True ($r.ExitCode -eq 0 -and (Test-Path -LiteralPath "$($f.Link)\mine.txt")) 'is left alone' $r.Output
-    Assert-True ((Get-Log $f).Contains("shortcut $($f.Root)\DiffusionNexusStudio-0.2.1.2")) 'the Start Menu entry opens the version folder'
+    Assert-BuildRefused (Invoke-Build $f) $f "$([regex]::Escape($f.Link)) is a folder of its own there" 'stops the build: CodeSwitchX would never see it'
+    Assert-Equal ([IO.File]::ReadAllText("$($f.Link)\mine.txt")) 'keep' 'and is left alone'
+    Assert-Equal @(Get-ChildItem -LiteralPath $f.Root).Count 1 'nothing is put beside it'
 
     Write-Host 'A one-off build'
     $f = New-BuildFixture
@@ -465,7 +514,9 @@ else { 'share=True'; 'shareRoot=False'; 'no admin share here: not checked' }
 finally {
     # The links first: deleting a folder tree stops at a junction.
     foreach ($base in $script:FixtureRoots) {
-        if (Get-LinkTarget "$base\stable\DiffusionNexusStudio") { [IO.Directory]::Delete("$base\stable\DiffusionNexusStudio", $false) }
+        foreach ($root in 'stable', 'elsewhere') {
+            if (Get-LinkTarget "$base\$root\DiffusionNexusStudio") { [IO.Directory]::Delete("$base\$root\DiffusionNexusStudio", $false) }
+        }
         if (Get-LinkTarget "$base\alias") { [IO.Directory]::Delete("$base\alias", $false) }
     }
 }

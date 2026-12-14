@@ -21,10 +21,13 @@ $script:PublishDir = Join-Path $ProjectDir 'bin\Release\net10.0\win-x64\publish'
 # version: E:\StableVersion\DiffusionNexusStudio-0.1.4.170. Older versions stay beside it.
 # E:\StableVersion\DiffusionNexusStudio is a junction to the newest one.
 #
-# CodeSwitchX reads the next five settings from this file's text (its Yard offers Build and Run, and
+# CodeSwitchX reads the next six settings from this file's text (its Yard offers Build and Run, and
 # compares the installed build with GitHub). Keep them plain quoted strings, one per line.
 $script:AppName            = 'DiffusionNexusStudio'
 $script:DefaultInstallRoot = 'E:\StableVersion'
+# The user environment variable that names another stable root on this PC, for all the apps' scripts at
+# once (#37). CodeSwitchX sets it in Settings > Yard.
+$script:InstallRootVariable = 'STABLE_VERSION_ROOT'
 $script:ReleaseBranch      = 'main'
 # Not "DiffusionNexus Studio.lnk": that one belongs to the installed release (the setup program writes
 # and removes it).
@@ -32,6 +35,9 @@ $script:ShortcutName       = 'DiffusionNexus Studio (stable build).lnk'
 # build.ps1 drops this in the install folder. Nothing is ever deleted from a folder that does not
 # carry it, so a mistyped -InstallDir cannot take out a neighbour.
 $script:InstallMarkerName  = 'diffusionnexusstudio-install.json'
+
+# A folder for a test build, as the messages suggest one. On the Windows drive, which every PC has.
+$script:OneOffExample = "$env:SystemDrive\Builds\$AppName-test"
 
 # Electron's exe is what the user starts; it starts the .NET part from resources\bin.
 $script:AppExeName  = 'DiffusionNexus Studio.exe'
@@ -51,6 +57,74 @@ function Fail {
     foreach ($hint in $Hints) { Write-Host "        $hint" -ForegroundColor Yellow }
     Write-Host ""
     exit 1
+}
+
+# --- the stable root ---------------------------------------------------------------------------
+
+# The stable root of this PC: what the user environment variable says, else the default. Only the saved
+# value counts, never this process's copy of it: a terminal or an app that was open before the variable
+# changed, or was taken away, still hands its old copy down, and the build would go to another folder
+# than the one CodeSwitchX's Yard looks in.
+function Get-StableRoot {
+    param([string]$Variable, [string]$Default)
+    $saved = "$([Environment]::GetEnvironmentVariable($Variable, 'User'))".Trim()
+    if ($saved) { return $saved }
+    return $Default
+}
+# The root without the variable is kept: builds made before it was set are still there, so it stays closed
+# to one-off builds.
+$script:BuiltInInstallRoot = $DefaultInstallRoot
+$script:DefaultInstallRoot = Get-StableRoot $InstallRootVariable $DefaultInstallRoot
+
+# A variable that names no full path would mean another folder for every folder the script is run from.
+# Asked by build.ps1, not while this file loads: an exit in a dot-sourced file need not end the script.
+function Assert-StableRootSetting {
+    if ($DefaultInstallRoot -match '^([A-Za-z]:[\\/]|[\\/]{2})') { return }
+    Fail "The environment variable $InstallRootVariable says '$DefaultInstallRoot', which is not a full path." @(
+        "Set it to a folder such as D:\StableVersion: in CodeSwitchX under Settings > Yard, or with",
+        "  [Environment]::SetEnvironmentVariable('$InstallRootVariable', 'D:\StableVersion', 'User')"
+    )
+}
+
+# Before anything is built: the root has to be there, outside the repo, and on a drive that can hold the
+# current link. A network share and an exFAT drive cannot hold a junction, and without this every build
+# would build, test, package and copy and only then fail. So one is made and taken away again.
+function Assert-InstallRootUsable {
+    param([string]$InstallRoot)
+    $hints = @(
+        "Choose another folder for this PC: in CodeSwitchX under Settings > Yard, or with",
+        "  [Environment]::SetEnvironmentVariable('$InstallRootVariable', 'D:\StableVersion', 'User')",
+        "Nothing was built."
+    )
+    $top = [System.IO.Path]::GetPathRoot($InstallRoot)
+    if (-not (Test-Path -LiteralPath $top)) {
+        Fail "Stable builds go to $InstallRoot, and this PC cannot open $top." $hints
+    }
+    if (Test-PathUnder $InstallRoot $RepoRoot -OrEqual) {
+        Fail "Stable builds go to $InstallRoot, which is inside the repo ($RepoRoot)." (
+            @("A build inside the repo is swept up by the next one, and each build then copies the last into itself.") + $hints)
+    }
+    $current = Get-CurrentLinkPath $InstallRoot
+    if ((Test-Path -LiteralPath $current) -and -not (Get-DirectoryLinkTarget $current)) {
+        Fail "Stable builds go to $InstallRoot, and $current is a folder of its own there, not the link to the newest version." (
+            @("With a root such as D:\Repos it is a clone of this repo. The link could not be made, and CodeSwitchX's Yard would not see the build.") + $hints)
+    }
+    $probe = Join-Path $InstallRoot "$AppName-link-test-$PID"
+    try {
+        [void][IO.Directory]::CreateDirectory($InstallRoot)
+        New-Junction $probe $InstallRoot
+    }
+    catch {
+        Fail "Stable builds go to $InstallRoot, and no folder link can be made there - $($_.Exception.Message)" (
+            @("The Start Menu entry opens the newest version through such a link. A network share and an exFAT drive cannot hold one.") + $hints)
+    }
+    try { Remove-DirectoryLink $probe }
+    catch {
+        Fail "The trial link $probe could not be removed - $($_.Exception.Message)" @(
+            "Delete that link by hand (the link only, it points at the folder it is in), then run the build again.",
+            "Nothing was built."
+        )
+    }
 }
 
 # --- paths -----------------------------------------------------------------------------------
@@ -312,7 +386,7 @@ function Assert-ReleaseReady {
             "Stable builds are only made from $ReleaseBranch, so the stable folder only ever holds merged code.",
             "Merge the branch through its PR, then:  git checkout $ReleaseBranch; git pull",
             "To try this branch's build, give it a folder of its own outside $($DefaultInstallRoot):",
-            "  .\Scripts\build.ps1 -InstallDir 'E:\Builds\$AppName-test'"
+            "  .\Scripts\build.ps1 -InstallDir '$OneOffExample'"
         )
     }
 
@@ -389,13 +463,14 @@ function Test-StartedThroughLink {
 
 function Get-VersionedInstallDir {
     param([string]$InstallRoot, [string]$Version)
-    return Join-Path $InstallRoot "$AppName-$Version"
+    return [System.IO.Path]::Combine($InstallRoot, "$AppName-$Version")
 }
 
-# The fixed path the Start Menu shortcut and any taskbar pin open.
+# The fixed path the Start Menu shortcut and any taskbar pin open. [System.IO.Path]::Combine here and above:
+# Join-Path fails on a drive this PC does not have.
 function Get-CurrentLinkPath {
     param([string]$InstallRoot = $DefaultInstallRoot)
-    return Join-Path (Resolve-FullPath $InstallRoot) $AppName
+    return [System.IO.Path]::Combine((Resolve-FullPath $InstallRoot), $AppName)
 }
 
 # The parsed install marker of a folder, or $null when there is none, it cannot be read, or it is
@@ -498,7 +573,7 @@ function Assert-StableTargetFree {
             "A finished stable folder is never published over - it may be the version the Start Menu opens right now.",
             "The number comes from the last release and the commits on $ReleaseBranch, and neither has moved since that build.",
             "Nothing was touched. Merge something new into $ReleaseBranch, then:  git pull; .\Scripts\build.ps1",
-            "To try uncommitted or branch work, use a folder of your own:  .\Scripts\build.ps1 -InstallDir 'E:\Builds\$AppName-test'"
+            "To try uncommitted or branch work, use a folder of your own:  .\Scripts\build.ps1 -InstallDir '$OneOffExample'"
         )
     }
     $running = @(Get-FolderProcess $InstallDir)

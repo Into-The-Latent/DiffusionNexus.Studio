@@ -25,6 +25,9 @@
     The build has no update feed, so it never updates itself: run this script again instead. It uses
     the same settings and library as the installed Studio (%LocalAppData%\DiffusionNexus.Studio).
 
+    E:\StableVersion is the default. A PC without that drive names another folder in the user environment
+    variable STABLE_VERSION_ROOT, which CodeSwitchX sets under Settings > Yard.
+
 .PARAMETER InstallDir
     A folder of your own for the build instead of a versioned one. No Start Menu entry is written, the
     current link does not move, and any branch is fine, also with uncommitted changes. The build is
@@ -43,7 +46,7 @@
     The next stable version.
 
 .EXAMPLE
-    .\Scripts\build.ps1 -InstallDir E:\Builds\DiffusionNexusStudio-test -SkipTests
+    .\Scripts\build.ps1 -InstallDir C:\Builds\DiffusionNexusStudio-test -SkipTests
     Try this branch's build without touching the stable versions or the Start Menu.
 #>
 [CmdletBinding()]
@@ -55,16 +58,24 @@ param(
 
 . (Join-Path $PSScriptRoot '_common.ps1')
 
-# Fixed, not a parameter. A stable build repoints the Start Menu wherever it goes, so a root of your
-# own would be a full install somewhere unexpected; -InstallDir is the way to build somewhere else.
+# One root for this PC, not a parameter. A stable build repoints the Start Menu wherever it goes, so a root
+# of your own would be a full install somewhere unexpected; -InstallDir is the way to build somewhere else.
+Assert-StableRootSetting
 $InstallRoot = Resolve-FullPath $DefaultInstallRoot
 # Asked of the parameter, not of its value: -InstallDir with an empty variable behind it must not turn
 # into a stable build.
 $stable = -not $PSBoundParameters.ContainsKey('InstallDir')
 if (-not $stable -and -not $InstallDir.Trim()) { Fail "-InstallDir is empty." @("Give it a folder, or leave it out for the next stable version.") }
 if (-not $stable) { $InstallDir = Resolve-FullPath $InstallDir }
-$drive = [System.IO.Path]::GetPathRoot($(if ($stable) { $InstallRoot } else { $InstallDir }))
-if (-not (Test-Path -LiteralPath $drive)) { Fail "There is no $drive on this PC right now, so nothing can be installed there." }
+if (-not $stable) {
+    $drive = [System.IO.Path]::GetPathRoot($InstallDir)
+    if (-not (Test-Path -LiteralPath $drive)) {
+        Fail "There is no $drive on this PC right now, so nothing can be installed there." @(
+            "Give the test build a folder on a drive that is there, for example:",
+            "  .\Scripts\build.ps1 -InstallDir '$OneOffExample'"
+        )
+    }
+}
 
 Write-Host ""
 Write-Host "  DiffusionNexus Studio - Release build" -ForegroundColor White
@@ -91,6 +102,7 @@ Write-Ok ".NET SDK $sdk"
 
 if ($stable) {
     Assert-ReleaseReady
+    Assert-InstallRootUsable $InstallRoot
     $version    = "$(Get-NextReleaseVersion).$(Get-CommitCount)"
     $InstallDir = Get-VersionedInstallDir -InstallRoot $InstallRoot -Version $version
     if ((Test-StableInstalled $InstallDir) -and (Repair-StableInstall $InstallRoot $InstallDir -NoShortcut:$NoShortcut)) {
@@ -104,12 +116,14 @@ else {
     if (Test-PathUnder $InstallDir $RepoRoot -OrEqual) {
         Fail "-InstallDir must be outside the repo ($RepoRoot)."
     }
-    # A hand-picked folder in the stable root would be a "stable version" that skipped every check.
-    if (Test-PathUnder $InstallDir $InstallRoot -OrEqual) {
-        Fail "-InstallDir must be outside the stable root ($InstallRoot)." @(
+    # A hand-picked folder in the stable root would be a "stable version" that skipped every check. That holds
+    # for the root this PC uses, and for the built-in one, where older versions may still be.
+    foreach ($root in $InstallRoot, $BuiltInInstallRoot) {
+        if (-not (Test-PathUnder $InstallDir $root -OrEqual)) { continue }
+        Fail "-InstallDir must be outside the stable root ($root)." @(
             "That folder holds the stable versions, which only build.ps1 without -InstallDir makes, from $ReleaseBranch.",
             "Put a one-off build somewhere else, for example:",
-            "  .\Scripts\build.ps1 -InstallDir 'E:\Builds\$AppName-test'"
+            "  .\Scripts\build.ps1 -InstallDir '$OneOffExample'"
         )
     }
     $version = Get-OneOffVersion -Release (Get-NextReleaseVersion) -Commit (Get-HeadCommit) -Dirty:(@(Get-WorkingTreeChanges).Count -gt 0)
@@ -121,7 +135,7 @@ if ((Test-DirectoryHasContent $InstallDir) -and -not (Test-OurInstall $InstallDi
     $what = if ($stable) { 'a Studio install made by this script' } else { 'a one-off Studio build made by this script' }
     Fail "$InstallDir already holds files that are not $what." @(
         "Not one of them was touched. Move that folder out of the way, or give the build a folder of its own:",
-        "  .\Scripts\build.ps1 -InstallDir 'E:\Builds\$AppName-test'"
+        "  .\Scripts\build.ps1 -InstallDir '$OneOffExample'"
     )
 }
 

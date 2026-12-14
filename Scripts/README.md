@@ -23,6 +23,24 @@ It takes about two minutes and needs git, the .NET SDK from `global.json`, Node.
 
 Older versions stay beside the new one. Delete them by hand when you like.
 
+### Another folder than `E:\StableVersion`
+
+A PC without a drive `E:` names another folder in the user environment variable `STABLE_VERSION_ROOT`.
+CodeSwitchX sets it under Settings > Yard, for all its apps at once. By hand:
+
+```powershell
+[Environment]::SetEnvironmentVariable('STABLE_VERSION_ROOT', 'D:\StableVersion', 'User')
+```
+
+Wherever this page says `E:\StableVersion`, it then means that folder. The script reads the saved value, so a
+terminal that was open before the change uses the new folder too. Before anything is built, it stops when the
+value is no full path, when the drive is not there, when the folder is inside the repo, when it holds a real
+folder named `DiffusionNexusStudio` (a clone of this repo, say), and when no folder link can be made in it (a
+network share, an exFAT drive).
+
+Builds made before stay in the old folder; delete them by hand. Your settings and library are in neither. A
+taskbar pin made before still opens the old build: unpin it and pin the Start Menu entry again.
+
 ### The version
 
 It is the patch after the highest release tag, as the release button counts it, plus the number of commits
@@ -64,7 +82,7 @@ moved on, delete that folder by hand.
 
 ```powershell
 .\Scripts\build.ps1                                                           # the next stable version
-.\Scripts\build.ps1 -InstallDir E:\Builds\DiffusionNexusStudio-test -SkipTests   # try this branch
+.\Scripts\build.ps1 -InstallDir C:\Builds\DiffusionNexusStudio-test -SkipTests   # try this branch
 ```
 
 ### The wait at the end of build.cmd

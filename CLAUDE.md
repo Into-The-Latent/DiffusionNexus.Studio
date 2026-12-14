@@ -280,6 +280,7 @@ that file is on `main`. From a terminal: `gh workflow run release.yml --ref main
 
 `Scripts/build.ps1` (`build.cmd`) puts the merged `main` into `E:\StableVersion\DiffusionNexusStudio-<version>`, the
 same way the owner's other apps do it. `Scripts/README.md` has the details, `Scripts/Tests/Build.Tests.ps1` the tests.
+- The user environment variable `STABLE_VERSION_ROOT` names another folder than `E:\StableVersion`, for all those apps.
 - **Never run it without `-InstallDir` yourself:** it changes the owner's daily app and Start Menu. To try it, give it a
   folder outside the repo.
 - The version is the next release number plus the commit count of `main`. It is stamped, never committed.
