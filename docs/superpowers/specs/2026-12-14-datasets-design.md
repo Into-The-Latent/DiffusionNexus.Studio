@@ -1,6 +1,6 @@
 # DiffusionNexus Studio: real dataset management
 
-Date: 2026-12-14. Status: draft, for the owner's approval.
+Date: 2026-12-14. Status: approved by the owner on 2026-12-14.
 
 ## Intent
 
@@ -241,11 +241,12 @@ The format is the old app's. Nothing in it changes.
 The datasets hold pictures of 2 to 3 MB each. Measured on one real version with 50 pictures: 137 MB as they are, 1.2 MB as small
 previews, made in one second. Without previews, opening a version of 160 pictures would read and decode about 400 MB.
 
-SkiaSharp 3.119.4 is MIT, the library inside it (Skia) is BSD-3-Clause. Both are on the allow-list, so no exception is needed.
-The old app uses the same version. It adds about 12 MB to the installed app. The alternative, Electron.NET's own picture functions,
-goes through Windows' GDI+ and cannot read WebP.
+SkiaSharp 3.119.4 is MIT, published by Microsoft. The parts built into its DLL (Skia, libpng, libjpeg-turbo, libwebp, zlib, FreeType,
+Adobe's DNG SDK and others) have their own licences, which allow commercial use when their notices are shipped. Its notices file also names
+libmicrohttpd (LGPL), which belongs to Skia's developer tools: the DLL shows no trace of it. The old app uses the same version. It adds about
+12 MB to the installed app. The alternative, Electron.NET's own picture functions, goes through Windows' GDI+ and cannot read WebP.
 
-**The owner decides about new libraries**, so this needs the owner's yes together with the design.
+The owner asked for the licence to be open source and free for commercial use (2026-12-14); this is the check.
 
 ## Tests and checks
 
