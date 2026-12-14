@@ -38,6 +38,8 @@ $script:InstallMarkerName  = 'diffusionnexusstudio-install.json'
 
 # A folder for a test build, as the messages suggest one. On the Windows drive, which every PC has.
 $script:OneOffExample = "$env:SystemDrive\Builds\$AppName-test"
+# The same for the stable root: a fixed D:\ could be the very drive that is missing.
+$script:RootExample = "$env:SystemDrive\StableVersion"
 
 # Electron's exe is what the user starts; it starts the .NET part from resources\bin.
 $script:AppExeName  = 'DiffusionNexus Studio.exe'
@@ -81,8 +83,8 @@ $script:DefaultInstallRoot = Get-StableRoot $InstallRootVariable $DefaultInstall
 function Assert-StableRootSetting {
     if ($DefaultInstallRoot -match '^([A-Za-z]:[\\/]|[\\/]{2})') { return }
     Fail "The environment variable $InstallRootVariable says '$DefaultInstallRoot', which is not a full path." @(
-        "Set it to a folder such as D:\StableVersion: in CodeSwitchX under Settings > Yard, or with",
-        "  [Environment]::SetEnvironmentVariable('$InstallRootVariable', 'D:\StableVersion', 'User')"
+        "Set it to a folder such as ${RootExample}: in CodeSwitchX under Settings > Yard, or with",
+        "  [Environment]::SetEnvironmentVariable('$InstallRootVariable', '$RootExample', 'User')"
     )
 }
 
@@ -93,7 +95,7 @@ function Assert-InstallRootUsable {
     param([string]$InstallRoot)
     $hints = @(
         "Choose another folder for this PC: in CodeSwitchX under Settings > Yard, or with",
-        "  [Environment]::SetEnvironmentVariable('$InstallRootVariable', 'D:\StableVersion', 'User')",
+        "  [Environment]::SetEnvironmentVariable('$InstallRootVariable', '$RootExample', 'User')",
         "Nothing was built."
     )
     $top = [System.IO.Path]::GetPathRoot($InstallRoot)

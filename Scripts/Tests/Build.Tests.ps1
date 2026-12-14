@@ -294,6 +294,7 @@ try {
         $r = Invoke-Build $f @() @{ "saved_$($f.RootVariable)" = $case.Root }
         Assert-BuildRefused $r $f $case.Says $case.Name
         Assert-Match $r.Output 'Settings > Yard' "$($case.Name) (says where to change it)"
+        Assert-True $r.Output.Contains("'$env:SystemDrive\StableVersion'") "$($case.Name) (with an example on a drive that is there)" $r.Output
     }
     Assert-BuildRefused (Invoke-Build $f @() @{ FAKE_JUNCTION_FAILS = '*\stable' }) $f 'no folder link can be made there - the scanner holds it' 'a drive that cannot hold a link'
     $r = Invoke-Build $f @('-InstallDir', "$($f.Base)\one off") @{ "saved_$($f.RootVariable)" = "$($missing):\StableVersion" }
