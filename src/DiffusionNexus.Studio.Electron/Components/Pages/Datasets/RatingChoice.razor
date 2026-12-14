@@ -1,0 +1,20 @@
+@* Which ratings go along, each with its number: the same in New version and Export. *@
+<label class="dlg-check"><input type="checkbox" data-opt="ready" checked="@Ready" @onchange="e => ReadyChanged.InvokeAsync(e.Value is true)" /> 👍 Ready <span class="dlg-count">@Count(ImageRating.Ready)</span></label>
+<label class="dlg-check"><input type="checkbox" data-opt="unrated" checked="@Unrated" @onchange="e => UnratedChanged.InvokeAsync(e.Value is true)" /> Not rated <span class="dlg-count">@Count(ImageRating.None)</span></label>
+<label class="dlg-check"><input type="checkbox" data-opt="trash" checked="@Trash" @onchange="e => TrashChanged.InvokeAsync(e.Value is true)" /> 👎 Trash <span class="dlg-count">@Count(ImageRating.Trash)</span></label>
+
+@code {
+    [Parameter] public bool Ready { get; set; }
+
+    [Parameter] public EventCallback<bool> ReadyChanged { get; set; }
+
+    [Parameter] public bool Unrated { get; set; }
+
+    [Parameter] public EventCallback<bool> UnratedChanged { get; set; }
+
+    [Parameter] public bool Trash { get; set; }
+
+    [Parameter] public EventCallback<bool> TrashChanged { get; set; }
+
+    [Parameter, EditorRequired] public Func<ImageRating, int> Count { get; set; } = _ => 0;
+}

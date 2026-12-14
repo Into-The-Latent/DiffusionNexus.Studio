@@ -1,0 +1,212 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@inject DatasetExport Export
+@inject IDesktopShell Desktop
+@inject IStudioSettingsStore Settings
+
+@* The export of a version: where to, and which pictures. At the end Explorer shows the result. *@
+<Dialog Title="@($"Export {Dataset.Name}, V{Version.Number}")" ConfirmLabel="Export…" Summary="@Summary" Busy="@_busy"
+        ConfirmDisabled="@(Chosen.Count == 0 || (_to == Target.Toolkit && (_datasets is null || NameError is not null)))" OnConfirm="ExportAsync" OnCancel="Cancel">
+    <h4>Where to</h4>
+    <label class="dlg-check"><input type="radio" name="ex" data-opt="folder" checked="@(_to == Target.Folder)" @onchange="() => _to = Target.Folder" /> Into a folder, as pictures and text files</label>
+    <label class="dlg-check"><input type="radio" name="ex" data-opt="zip" checked="@(_to == Target.Zip)" @onchange="() => _to = Target.Zip" /> Into a ZIP file</label>
+    <label class="dlg-check"><input type="radio" name="ex" data-opt="toolkit" checked="@(_to == Target.Toolkit)" @onchange="ToToolkit" /> Into AI-Toolkit</label>
+    @if (_to == Target.Toolkit)
+    {
+        <div class="dlg-indent">
+            @if (_datasets is null)
+            {
+                <p>Where is your AI-Toolkit? Studio remembers the folder. <button type="button" class="text-button ex-choose" @onclick="ChooseToolkitAsync">Choose folder…</button></p>
+            }
+            else
+            {
+                <p class="ex-toolkit"><span title="@_toolkit">@_toolkit</span> <button type="button" class="text-button ex-choose" @onclick="ChooseToolkitAsync">Change…</button></p>
+                <label class="dlg-field">Name in AI-Toolkit
+                    <input type="text" class="ex-name" value="@_name" @oninput="Rename" />
+                </label>
+                @if (NameError is { } bad)
+                {
+                    <p class="dlg-error">@bad</p>
+                }
+                else if (_there > 0)
+                {
+                    <p class="ex-there">"@_name" has @(_there == 1 ? "1 file" : $"{_there} files") there already.</p>
+                    <label class="dlg-check"><input type="radio" name="ex2" data-opt="keep" checked="@(!_emptyFirst)" @onchange="() => _emptyFirst = false" /> Keep them, and replace those of the same name</label>
+                    <label class="dlg-check"><input type="radio" name="ex2" data-opt="empty-first" checked="@_emptyFirst" @onchange="() => _emptyFirst = true" /> Move them to the Recycle Bin first</label>
+                }
+            }
+        </div>
+    }
+    <h4>Which pictures</h4>
+    <RatingChoice @bind-Ready="_ready" @bind-Unrated="_unrated" @bind-Trash="_trash" Count="r => Items.Count(i => i.Rating == r)" />
+    <p class="dlg-error" role="alert">@_error</p>
+</Dialog>
+
+@code {
+    private enum Target
+    {
+        Folder,
+        Zip,
+        Toolkit
+    }
+
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    [Parameter, EditorRequired] public EventCallback<string> OnDone { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private readonly CancellationTokenSource _cancel = new();
+    private Target _to;
+    private bool _ready = true;
+    private bool _unrated = true;
+    private bool _trash;
+    private string? _toolkit;
+    private string? _datasets;
+    private string _name = "";
+    private int _there;
+    private bool _emptyFirst;
+    private string? _busy;
+    private string? _error;
+
+    private string? NameError => DatasetNames.WhyNot(_name.Trim(), []);
+
+    private IReadOnlyList<DatasetItem> Chosen =>
+    [
+        .. Items.Where(i => i.Rating switch { ImageRating.Ready => _ready, ImageRating.Trash => _trash, _ => _unrated })
+            .Select(i => new DatasetItem(i.Media, i.SavedCaption, i.Rating))
+    ];
+
+    private string Summary
+    {
+        get
+        {
+            var chosen = Chosen;
+            return chosen.Count == 0 ? "Nothing to export"
+                : $"{DatasetText.Media(chosen)}, {DatasetText.Captions(chosen.Count(i => !string.IsNullOrWhiteSpace(i.Caption)))}";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _name = Dataset.Name;
+        Use((await Settings.LoadAsync()).Settings.AiToolkitFolder);
+    }
+
+    public void Dispose() => _cancel.Cancel();
+
+    // Null, or an AI-Toolkit that is no longer there: the dialog asks for it.
+    private bool Use(string? toolkit)
+    {
+        var datasets = toolkit is null ? null : DatasetExport.ToolkitDatasets(toolkit);
+        if (datasets is null) return false;
+
+        _toolkit = toolkit;
+        _datasets = datasets;
+        CountThere();
+        return true;
+    }
+
+    private void CountThere() => _there = _datasets is null ? 0 : DatasetExport.FilesIn(_datasets, _name.Trim());
+
+    private void ToToolkit()
+    {
+        _to = Target.Toolkit;
+        CountThere();
+    }
+
+    private void Rename(ChangeEventArgs e)
+    {
+        _name = e.Value?.ToString() ?? "";
+        CountThere();
+    }
+
+    private async Task ChooseToolkitAsync()
+    {
+        _error = null;
+        if (await Desktop.PickFolderAsync("Choose your AI-Toolkit folder", _toolkit) is not { } folder) return;
+
+        if (!Use(folder))
+        {
+            _error = $"{folder} is not an AI-Toolkit folder: it has neither a datasets folder nor run.py.";
+            return;
+        }
+
+        try
+        {
+            await Settings.SaveAiToolkitFolderAsync(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            // It is used this time, and asked for again the next.
+        }
+    }
+
+    private async Task ExportAsync()
+    {
+        _error = null;
+        var chosen = Chosen;
+        var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); });
+        try
+        {
+            switch (_to)
+            {
+                case Target.Folder:
+                    if (await Desktop.PickFolderAsync("Export into which folder?") is not { } parent) return;
+                    Begin(chosen);
+                    await Desktop.OpenFolderAsync(await Export.ToFolderAsync(
+                        chosen, parent, DatasetExport.FolderName(Dataset.Name, Version.Number), progress, _cancel.Token));
+                    break;
+
+                case Target.Zip:
+                    var proposed = DatasetExport.ZipName(Dataset.Name, Version.Number, DateOnly.FromDateTime(DateTime.Now));
+                    if (await Desktop.PickSaveFileAsync("Export into which ZIP file?", proposed, "zip") is not { } zip) return;
+                    Begin(chosen);
+                    await Desktop.ShowItemInFolderAsync(await Export.ToZipAsync(chosen, zip, progress, _cancel.Token));
+                    break;
+
+                default:
+                    Begin(chosen);
+                    await Desktop.OpenFolderAsync(await Export.ToToolkitAsync(
+                        chosen, _datasets!, _name.Trim(), _emptyFirst && _there > 0, progress, _cancel.Token));
+                    break;
+            }
+
+            await OnDone.InvokeAsync($"{DatasetText.Media(chosen)} exported.");
+        }
+        catch (OperationCanceledException)
+        {
+            await OnCancel.InvokeAsync();
+        }
+        catch (DatasetFileException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = null;
+        }
+    }
+
+    private void Begin(IReadOnlyList<DatasetItem> chosen)
+    {
+        _busy = $"0 of {chosen.Count}";
+        StateHasChanged();
+    }
+
+    // While it exports, the export is stopped first; it cleans up and then closes the dialog itself.
+    private Task Cancel()
+    {
+        if (_busy is null) return OnCancel.InvokeAsync();
+
+        _cancel.Cancel();
+        return Task.CompletedTask;
+    }
+}

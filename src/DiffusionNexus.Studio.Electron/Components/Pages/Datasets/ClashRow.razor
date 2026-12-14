@@ -1,0 +1,79 @@
+@using DiffusionNexus.Studio.Core.Datasets
+
+@* One picture whose name is taken: the one that is there, the new one, and what to do. A caption on its own shows texts. *@
+<div class="clash @(Clash.File.MediaPath is null ? "texts" : null)">
+    @if (Clash.File.MediaPath is not null)
+    {
+        <div class="clash-pic"><DatasetThumb Media="Clash.Existing" /><small>in V@(VersionNumber)</small></div>
+        <div class="clash-pic"><DatasetThumb Media="_new" /><small>new</small></div>
+    }
+    <div class="clash-text">
+        <div class="clash-name" title="@Clash.File.Origin">@System.IO.Path.GetFileName(Clash.File.MediaPath ?? Clash.File.CaptionPath)</div>
+        @if (Clash.File.MediaPath is null)
+        {
+            <p class="clash-caption"><b>In V@(VersionNumber):</b> @_oldCaption</p>
+            <p class="clash-caption"><b>New:</b> @_newCaption</p>
+        }
+        <div class="clash-choices">
+            @foreach (var (choice, label) in Choices)
+            {
+                <label><input type="radio" name="@_group" value="@choice" checked="@IsChosen(choice)" @onchange="() => ChooseAsync(choice)" /> @label</label>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private static readonly (NameClash, string)[] ForPictures =
+        [(NameClash.Override, "Override"), (NameClash.Rename, "Rename the new one"), (NameClash.Ignore, "Ignore")];
+
+    private static readonly (NameClash, string)[] ForCaptions = [(NameClash.Override, "Take the new one"), (NameClash.Ignore, "Keep the old one")];
+
+    [Parameter, EditorRequired] public ImportClash Clash { get; set; } = default!;
+
+    [Parameter, EditorRequired] public int VersionNumber { get; set; }
+
+    [Parameter] public EventCallback OnChosen { get; set; }
+
+    private readonly string _group = $"clash-{Guid.NewGuid():N}";
+    private DatasetMedia? _new;
+    private string _oldCaption = "";
+    private string _newCaption = "";
+
+    private (NameClash, string)[] Choices => Clash.File.MediaPath is null ? ForCaptions : ForPictures;
+
+    protected override void OnInitialized()
+    {
+        if (Clash.File.MediaPath is { } path)
+        {
+            var file = new FileInfo(path);
+            _new = file.Exists ? new DatasetMedia(file.Name, path, DatasetFiles.IsVideo(path), file.Length, file.LastWriteTimeUtc, null) : null;
+            return;
+        }
+
+        _oldCaption = Text(DatasetFiles.CaptionPath(Clash.Existing.Path));
+        _newCaption = Text(Clash.File.CaptionPath!);
+    }
+
+    // For a caption, "rename" means the same as "keep the old one".
+    private bool IsChosen(NameClash choice) =>
+        choice == Clash.Choice || (Clash.File.MediaPath is null && choice == NameClash.Ignore && Clash.Choice == NameClash.Rename);
+
+    private Task ChooseAsync(NameClash choice)
+    {
+        Clash.Choice = choice;
+        return OnChosen.InvokeAsync();
+    }
+
+    private static string Text(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"(cannot be read: {ex.Message})";
+        }
+    }
+}

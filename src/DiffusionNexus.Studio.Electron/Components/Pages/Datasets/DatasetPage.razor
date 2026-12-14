@@ -61,6 +61,10 @@
     }
 
     <Toast @ref="_toast" />
+    @if (_creating && _dataset is not null && _version is not null)
+    {
+        <NewVersionDialog Dataset="_dataset" Open="_version" Visible="_visible.Items" OnCreated="CreatedAsync" OnCancel="() => _creating = false" />
+    }
     @if (_deleting && _dataset is not null && _version is not null)
     {
         <DeleteVersionsDialog Dataset="_dataset" Visible="_visible.Items" HiddenCount="_visible.HiddenCount" Chosen="[_version.Number]"
@@ -83,7 +87,11 @@
     private VisibleSet<DatasetVersion> _visible = new([], 0);
     private string? _note;
     private string? _error;
+    private bool _creating;
     private bool _deleting;
+
+    // The user just deleted the open version: the page moves on without saying that it is gone.
+    private bool _deletedHere;
     private Toast _toast = default!;
     private bool _disposed;
     private RenderFragment? _header;
@@ -102,7 +110,7 @@
         @if (_dataset is not null && _version is not null)
         {
             <DatasetHeader Dataset="_dataset" Version="_version" Visible="_visible" Step="@StepName"
-                           OnNsfw="ToggleNsfwAsync" OnDelete="StartDelete" />
+                           OnNewVersion="StartNewVersion" OnNsfw="ToggleNsfwAsync" OnDelete="StartDelete" />
         }
         else
         {
@@ -188,7 +196,7 @@
         {
             // Never show a hidden version, and never move the user without a word.
             var isHidden = dataset.Versions.Any(v => v.Number == _version.Number);
-            _note = $"V{_version.Number} is {(isHidden ? "hidden by SFW mode" : "no longer there")}";
+            _note = _deletedHere && !isHidden ? null : $"V{_version.Number} is {(isHidden ? "hidden by SFW mode" : "no longer there")}";
             if (isHidden) _hiddenFrom ??= _version.Number;
             _version = newest;
         }
@@ -212,6 +220,20 @@
         await List.RefreshAsync();
     }
 
+    private void StartNewVersion()
+    {
+        _creating = true;
+        StateHasChanged();
+    }
+
+    private async Task CreatedAsync((int Number, string Message) made)
+    {
+        _creating = false;
+        _toast.Show(made.Message);
+        await List.RefreshAsync();
+        if (!_disposed) Navigation.NavigateTo(DatasetLinks.Page(_dataset?.Name ?? Name, made.Number, "images"));
+    }
+
     private void StartDelete()
     {
         _deleting = true;
@@ -221,19 +243,18 @@
     private async Task DeletedAsync(string what)
     {
         _deleting = false;
-        var before = _version?.Number;
+        _deletedHere = true;
         await List.RefreshAsync();
         if (_disposed) return;
 
         Settle();
+        _deletedHere = false;
         if (_dataset is null)
         {
             Navigation.NavigateTo("datasets");
             return;
         }
 
-        // The user deleted it: no need to say that it is gone.
-        if (_version?.Number != before) _note = null;
         _toast.Show(what);
     }
 }

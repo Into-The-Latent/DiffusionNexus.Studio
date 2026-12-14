@@ -1,11 +1,14 @@
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 
 @* Step 1: collect and sort. Built on the shared grid, bar and rating: no selection code of its own. *@
+<DropArea Class="ds-drop" Disabled="IsAdding" OnPaths="OnDropped">
 <div class="ds-main">
     @if (Items.Count == 0)
     {
         <div class="ds-empty">
             <p class="ds-surface-title">This version is empty</p>
+            <p>Drop pictures, videos, a folder or a ZIP file here</p>
+            <button type="button" class="ds-add-first" @onclick="OnAdd">Add pictures…</button>
         </div>
     }
     else
@@ -17,12 +20,20 @@
 
         <SelectableGrid TItem="DatasetPictureItem" Items="Items" Selection="Selection" Layout="GridLayout.Grid" Title="i => i.Media.Name"
                         SelectionChanged="() => { }" OnOpen="OnOpen" OnOtherKey="OnKeyAsync">
+            <Leading>
+                <button type="button" class="ds-add" @onclick="OnAdd">
+                    <span class="plus">+</span>
+                    <span>Add pictures</span>
+                    <small>files · folder · ZIP · drop</small>
+                </button>
+            </Leading>
             <Tile Context="item">
                 <DatasetTile Item="item" OnRate="r => RateAsync([item], r)" OnMore="e => OnMore.InvokeAsync((e, item))" />
             </Tile>
         </SelectableGrid>
     }
 </div>
+</DropArea>
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
@@ -36,6 +47,15 @@
     [Parameter] public EventCallback<IReadOnlyList<DatasetPictureItem>> OnDelete { get; set; }
 
     [Parameter] public EventCallback<(MouseEventArgs At, DatasetPictureItem Item)> OnMore { get; set; }
+
+    /// <summary>The user wants to choose pictures to add.</summary>
+    [Parameter] public EventCallback OnAdd { get; set; }
+
+    /// <summary>Files or folders were dropped.</summary>
+    [Parameter] public EventCallback<IReadOnlyList<string>> OnDropped { get; set; }
+
+    /// <summary>Pictures are being added: another drop has to wait.</summary>
+    [Parameter] public bool IsAdding { get; set; }
 
     private Task RateAsync(IReadOnlyList<DatasetPictureItem> items, ImageRating rating) => OnRate.InvokeAsync((items, rating));
 

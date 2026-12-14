@@ -37,6 +37,7 @@
                 <div class="hidden-note">@DatasetText.Versions(Visible.HiddenCount) hidden by SFW mode</div>
             }
             <div class="sep"></div>
+            <button type="button" role="menuitem" class="mi act new-version" @onclick="() => RunAsync(OnNewVersion)">+ New version…</button>
             <button type="button" role="menuitem" class="mi act nsfw-toggle" @onclick="() => RunAsync(OnNsfw)">@(Version.IsNsfw ? "Unmark" : "Mark") V@(Version.Number) as NSFW</button>
             <button type="button" role="menuitem" class="mi act danger delete-version" @onclick="() => RunAsync(OnDelete)">Delete V@(Version.Number)…</button>
         </div>
@@ -61,6 +62,8 @@
     [Parameter, EditorRequired] public VisibleSet<DatasetVersion> Visible { get; set; } = default!;
 
     [Parameter, EditorRequired] public string Step { get; set; } = "images";
+
+    [Parameter] public EventCallback OnNewVersion { get; set; }
 
     [Parameter] public EventCallback OnNsfw { get; set; }
 

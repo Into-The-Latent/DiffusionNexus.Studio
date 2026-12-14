@@ -10,6 +10,11 @@
         <div class="row" data-train="ratings"><span>Ready / Trash / not rated</span><span class="n">@Rated(ImageRating.Ready) / @Rated(ImageRating.Trash) / @Rated(ImageRating.None)</span></div>
         <div class="row" data-train="runs"><span>Training runs</span><span class="n">@Version.TrainingRuns</span></div>
     </div>
+    <button type="button" class="primary" disabled="@(Items.Count == 0)" @onclick="OnExport">Export for training…</button>
+    @if (Version.TrainingRuns > 0)
+    {
+        <p class="train-later">Studio does not show the training runs themselves yet. They are in the version's folder, under TrainingRuns.</p>
+    }
 </div>
 
 @code {
@@ -18,6 +23,8 @@
     [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
 
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    [Parameter] public EventCallback OnExport { get; set; }
 
     private int Videos => Items.Count(i => i.Media.IsVideo);
 

@@ -3,12 +3,15 @@
 
 @* Files dropped from Explorer on this part of the page. shell.js finds the paths (only Electron knows them) and marks the
    area while something is dragged over it; everywhere else in Studio a dropped file is ignored. *@
-<div class="drop-area @Class" @ref="_root">@ChildContent</div>
+<div class="drop-area @Class" data-drop="@Text" @ref="_root">@ChildContent</div>
 
 @code {
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     [Parameter] public string? Class { get; set; }
+
+    /// <summary>What the area says while files are over it.</summary>
+    [Parameter] public string Text { get; set; } = "Drop to add";
 
     /// <summary>The full paths of the dropped files and folders.</summary>
     [Parameter] public EventCallback<IReadOnlyList<string>> OnPaths { get; set; }

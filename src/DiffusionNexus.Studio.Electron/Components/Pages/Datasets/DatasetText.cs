@@ -18,6 +18,14 @@ internal static class DatasetText
 
     public static string Runs(int n) => LibraryText.Count(n, "training run", "training runs");
 
+    /// <summary>"2 pictures", "1 video", "2 pictures and 1 video".</summary>
+    public static string Media(IReadOnlyCollection<DatasetItem> items)
+    {
+        var videos = items.Count(i => i.Media.IsVideo);
+        var pictures = items.Count - videos;
+        return videos == 0 ? Pictures(pictures) : pictures == 0 ? Videos(videos) : $"{Pictures(pictures)} and {Videos(videos)}";
+    }
+
     /// <summary>"4 pictures · 1 video · 1 caption": videos only when there are some.</summary>
     public static string Contents(IReadOnlyCollection<DatasetVersion> versions)
     {
