@@ -68,4 +68,12 @@ internal sealed class FakeDesktopShell : IDesktopShell
         ProposedFileNames.Add(fileName);
         return Task.FromResult(PickedSaveFile);
     }
+
+    public int MainWindowFocused { get; private set; }
+
+    public Task FocusMainWindowAsync()
+    {
+        MainWindowFocused++;
+        return Task.CompletedTask;
+    }
 }

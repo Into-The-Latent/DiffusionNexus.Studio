@@ -33,6 +33,9 @@ public interface IDesktopShell
     /// <summary>The save dialog with a proposed file name; null when it was cancelled.</summary>
     /// <param name="extension">Without the dot ("zip").</param>
     Task<string?> PickSaveFileAsync(string title, string fileName, string extension);
+
+    /// <summary>Brings the main window to the front: it asks something the user started in the viewer's window.</summary>
+    Task FocusMainWindowAsync();
 }
 
 /// <summary>What the shell may hand to Windows. Pure, so it is tested without Electron.</summary>
@@ -154,6 +157,20 @@ public sealed class ElectronDesktopShell : IDesktopShell
         }
     }
 
+    public Task FocusMainWindowAsync()
+    {
+        try
+        {
+            MainWindow()?.Focus();
+        }
+        catch (Exception)
+        {
+            // As above: no logging yet.
+        }
+
+        return Task.CompletedTask;
+    }
+
     // The main window is created first; the dialogs are modal to it.
     private static ElectronNET.API.BrowserWindow? MainWindow() =>
         ElectronNET.API.Electron.WindowManager.BrowserWindows.FirstOrDefault();
@@ -193,4 +210,6 @@ public sealed class NullDesktopShell : IDesktopShell
         Task.FromResult<IReadOnlyList<string>>([]);
 
     public Task<string?> PickSaveFileAsync(string title, string fileName, string extension) => Task.FromResult<string?>(null);
+
+    public Task FocusMainWindowAsync() => Task.CompletedTask;
 }

@@ -142,8 +142,8 @@ public class SelectionBarTests : BunitContext
         cut.Find("button.rate-clear").Click();
 
         rated.Should().Equal(ImageRating.Ready, ImageRating.Trash, ImageRating.None);
-        cut.Find("button.rate-ready").TextContent.Should().Be("Ready");
-        cut.Find("button.rate-trash").TextContent.Should().Be("Trash");
+        cut.Find("button.rate-ready").TextContent.Should().Be("👍 Ready");
+        cut.Find("button.rate-trash").TextContent.Should().Be("👎 Trash");
         cut.Find("button.rate-clear").TextContent.Should().Be("Clear rating");
     }
 

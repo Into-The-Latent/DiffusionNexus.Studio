@@ -1,0 +1,322 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@inject DatasetReader Reader
+@inject DatasetEditor Editor
+@inject IDatasetList List
+@inject DatasetMediaKeys Keys
+@inject DatasetPreviews Previews
+@inject IDesktopShell Desktop
+@inject WindowFocus Focus
+@inject ViewerSessions ViewerSessions
+@inject DockedViewerHost DockedViewer
+@inject IViewerWindowHost ViewerWindows
+
+@* The open version: its pictures, their ratings and captions, shared by the steps, the side panel and the viewer. It
+   stays while the step changes, so a selection, the undo steps and a text that could not be saved stay too. *@
+
+@if (_problem is not null)
+{
+    <p class="ds-problem" role="alert">@_problem</p>
+}
+
+@if (_items is null)
+{
+    <LibraryWaiting Class="lv-loading ds-loading" Text="@LibraryWaiting.LoadingText" />
+}
+else
+{
+    <div class="ds-stage">
+        @switch (Step)
+        {
+            case "captions":
+                <CaptionsStep Items="_items" OnOpen="Open" OnCommitted="SaveCaptionAsync" />
+                break;
+            case "train":
+                <TrainStep Dataset="Dataset" Version="Version" Items="_items" />
+                break;
+            default:
+                <ImagesStep Items="_items" Selection="_selection" OnOpen="Open" OnRate="RateAsync" OnDelete="StartDelete" OnMore="OpenMenu" />
+                break;
+        }
+
+        @if (Step != "train")
+        {
+            <DatasetSidePanel Dataset="Dataset" Version="Version" Items="_items" Categories="Categories"
+                              OnSelect="@(Step == "images" ? EventCallback.Factory.Create<ImageRating>(this, Select) : default)"
+                              OnChange="ChangeSettingsAsync" OnOpenFolder="() => Desktop.OpenFolderAsync(Version.Folder)" />
+        }
+    </div>
+}
+
+<PopMenu @ref="_menu" />
+<Toast @ref="_toast" />
+@if (_deleting is not null)
+{
+    <DeletePicturesDialog Version="Version" Items="_deleting" All="_items ?? []" OnDeleted="DeletedAsync" OnCancel="() => _deleting = null" />
+}
+
+@code {
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public string Step { get; set; } = "images";
+
+    [Parameter, EditorRequired] public IReadOnlyList<string> Categories { get; set; } = [];
+
+    private readonly SelectionModel<DatasetPictureItem> _selection = new();
+    private ViewerLink<DatasetPictureItem> _viewer = default!;
+    private PopMenu _menu = default!;
+    private Toast _toast = default!;
+
+    // Null until the first look. The same list as long as the files are the same: the grid needs that.
+    private IReadOnlyList<DatasetPictureItem>? _items;
+    private IReadOnlyList<DatasetPictureItem>? _deleting;
+    private string? _problem;
+    private string? _folder;
+    private bool _disposed;
+
+    // A look that overlaps with a write of ours may bring back what was there before it: it is thrown away, and another
+    // one follows when the write is done.
+    private bool _looking;
+    private bool _lookAgain;
+    private int _writing;
+    private int _writes;
+
+    protected override void OnInitialized()
+    {
+        _viewer = new ViewerLink<DatasetPictureItem>(_selection, ViewerSessions, DockedViewer, ViewerWindows, [],
+            work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), whyGone: _ => null);
+        _viewer.Edited += item => _ = InvokeAsync(() => SaveWhatChangedAsync(item));
+        _viewer.DeleteRequested += OnViewerDelete;
+        Focus.Returned += OnReturned;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // The folder of an old dataset's only version changes when it gets a second one.
+        if (_folder == Version.Folder) return;
+
+        _folder = Version.Folder;
+        await LookAsync();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Focus.Returned -= OnReturned;
+        _viewer.Dispose();
+    }
+
+    private void OnReturned() => _ = InvokeAsync(LookAsync);
+
+    /// <summary>Reads the version's folder again. What is still the same keeps its place, its selection and its undo steps.</summary>
+    private async Task LookAsync()
+    {
+        if (_looking || _writing > 0)
+        {
+            _lookAgain = true;
+            return;
+        }
+
+        _looking = true;
+        try
+        {
+            do
+            {
+                _lookAgain = false;
+                var writes = _writes;
+                var version = Version;
+                var content = await Task.Run(() => Reader.ReadContent(version));
+                if (_disposed) return;
+
+                if (_writing > 0 || writes != _writes) _lookAgain = true;
+                else Take(content);
+            }
+            while (_lookAgain && _writing == 0);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // The page hears of it from the list and moves on.
+            _ = List.RefreshAsync();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _problem = $"This version cannot be read: {ex.Message}";
+        }
+        finally
+        {
+            _looking = false;
+        }
+
+        if (!_disposed) StateHasChanged();
+    }
+
+    private void Take(DatasetContent content)
+    {
+        _problem = content.RatingsError;
+
+        var before = (_items ?? []).ToDictionary(i => i.Media.Name, StringComparer.OrdinalIgnoreCase);
+        List<DatasetPictureItem> items = [];
+        foreach (var fresh in content.Items)
+        {
+            if (before.TryGetValue(fresh.Media.Name, out var known) && known.Media == fresh.Media)
+            {
+                known.Refresh(fresh);
+                items.Add(known);
+            }
+            else
+            {
+                items.Add(new DatasetPictureItem(fresh, Keys, Previews));
+            }
+        }
+
+        if (_items is null || !items.SequenceEqual(_items))
+        {
+            _items = items;
+
+            // The grid does it too, but it is not there in the Captions step, where the viewer also needs the list.
+            _selection.SetItems(items);
+            if (items.Count == 0) _viewer.Session?.Close();
+        }
+
+        _viewer.Session?.Refresh();
+    }
+
+    private void Open(DatasetPictureItem item) => _viewer.Open(item);
+
+    private void Select(ImageRating rating) => _selection.Select((_items ?? []).Where(i => i.Rating == rating));
+
+    // ---------- writing ----------
+
+    // Every write goes through here. It ends also when the page is gone: what the user did must reach the disk.
+    private async Task WriteAsync(Func<Task> write)
+    {
+        _writing++;
+        _writes++;
+        try
+        {
+            await write();
+        }
+        finally
+        {
+            _writing--;
+            if (!_disposed)
+            {
+                StateHasChanged();
+                _viewer.Session?.Refresh();
+                if (_writing == 0 && _lookAgain) _ = LookAsync();
+            }
+        }
+    }
+
+    private Task RateAsync((IReadOnlyList<DatasetPictureItem> Items, ImageRating Rating) rate)
+    {
+        foreach (var item in rate.Items) item.Rating = rate.Rating;
+        return SaveRatingsAsync();
+    }
+
+    private Task SaveRatingsAsync()
+    {
+        var changed = (_items ?? []).Where(i => i.Rating != i.SavedRating).ToDictionary(i => i, i => i.Rating);
+        return changed.Count == 0 ? Task.CompletedTask : WriteAsync(async () =>
+        {
+            try
+            {
+                await Editor.SetRatingsAsync(Version, changed.ToDictionary(c => c.Key.Media.Name, c => c.Value));
+                _problem = null;
+                foreach (var (item, rating) in changed) item.SavedRating = rating;
+            }
+            catch (DatasetFileException ex)
+            {
+                _problem = ex.Message;
+                foreach (var (item, rating) in changed)
+                {
+                    // Not when the user has rated it again meanwhile: that change has its own save.
+                    if (item.Rating == rating) item.Rating = item.SavedRating;
+                }
+            }
+        });
+    }
+
+    private Task SaveCaptionAsync(DatasetPictureItem item)
+    {
+        var text = item.Caption.Text;
+        return WriteAsync(async () =>
+        {
+            try
+            {
+                var replaced = await Editor.SaveCaptionAsync(item.Media, text, item.SavedCaption);
+                item.CaptionSaved(text, replaced);
+
+                // Pictures that differ only in their extension share the file.
+                foreach (var twin in (_items ?? []).Where(i => i != item && SharesCaption(i, item))) twin.TakeCaption(text);
+            }
+            catch (DatasetFileException ex)
+            {
+                item.CaptionNotSaved(ex.Message);
+            }
+
+            // The version menu and the overview count captions.
+            _ = List.RefreshAsync();
+        });
+    }
+
+    internal static bool SharesCaption(DatasetPictureItem a, DatasetPictureItem b) =>
+        string.Equals(DatasetFiles.BaseName(a.Media.Name), DatasetFiles.BaseName(b.Media.Name), StringComparison.OrdinalIgnoreCase);
+
+    // The viewer changes the picture itself and says which one: what differs from the disk is saved.
+    private async Task SaveWhatChangedAsync(DatasetPictureItem item)
+    {
+        if (item.Rating != item.SavedRating) await SaveRatingsAsync();
+        if (item.Caption.Text != item.SavedCaption) await SaveCaptionAsync(item);
+    }
+
+    private Task ChangeSettingsAsync(Action<DatasetSettingsChange> change) => WriteAsync(async () =>
+    {
+        try
+        {
+            await Editor.ChangeSettingsAsync(Dataset, change);
+            _problem = null;
+        }
+        catch (DatasetFileException ex)
+        {
+            _problem = ex.Message;
+        }
+
+        await List.RefreshAsync();
+    });
+
+    // ---------- deleting ----------
+
+    private void OpenMenu((MouseEventArgs At, DatasetPictureItem Item) more) => _menu.Open(more.At,
+        new PopMenuItem("Open in the viewer", () => { Open(more.Item); return Task.CompletedTask; }),
+        new PopMenuItem("Show in Explorer", () => Desktop.ShowItemInFolderAsync(more.Item.Media.Path)),
+        new PopMenuItem("Delete…", () => { StartDelete([more.Item]); return Task.CompletedTask; }, Danger: true));
+
+    private void StartDelete(IReadOnlyList<DatasetPictureItem> items)
+    {
+        if (items.Count == 0) return;
+
+        _deleting = items;
+        StateHasChanged();
+    }
+
+    private void OnViewerDelete(DatasetPictureItem item)
+    {
+        // An undocked viewer is another window: the question is asked here.
+        if (_viewer.Session?.Placement == ViewerPlacement.Undocked) _ = Desktop.FocusMainWindowAsync();
+        StartDelete([item]);
+    }
+
+    private async Task DeletedAsync(string what)
+    {
+        _deleting = null;
+        _toast.Show(what);
+        await LookAsync();
+        await List.RefreshAsync();
+    }
+}

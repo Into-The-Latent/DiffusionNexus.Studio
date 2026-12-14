@@ -1,0 +1,51 @@
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+
+@* Step 1: collect and sort. Built on the shared grid, bar and rating: no selection code of its own. *@
+<div class="ds-main">
+    @if (Items.Count == 0)
+    {
+        <div class="ds-empty">
+            <p class="ds-surface-title">This version is empty</p>
+        </div>
+    }
+    else
+    {
+        <SelectionBar Selection="Selection">
+            <RatingBar Disabled="@(Selection.Count == 0)" OnRate="r => RateAsync(Selection.SelectedInOrder, r)" />
+            <button type="button" class="ds-delete" disabled="@(Selection.Count == 0)" @onclick="() => OnDelete.InvokeAsync(Selection.SelectedInOrder)">Delete…</button>
+        </SelectionBar>
+
+        <SelectableGrid TItem="DatasetPictureItem" Items="Items" Selection="Selection" Layout="GridLayout.Grid" Title="i => i.Media.Name"
+                        SelectionChanged="() => { }" OnOpen="OnOpen" OnOtherKey="OnKeyAsync">
+            <Tile Context="item">
+                <DatasetTile Item="item" OnRate="r => RateAsync([item], r)" OnMore="e => OnMore.InvokeAsync((e, item))" />
+            </Tile>
+        </SelectableGrid>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    [Parameter, EditorRequired] public SelectionModel<DatasetPictureItem> Selection { get; set; } = default!;
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnOpen { get; set; }
+
+    [Parameter] public EventCallback<(IReadOnlyList<DatasetPictureItem> Items, ImageRating Rating)> OnRate { get; set; }
+
+    [Parameter] public EventCallback<IReadOnlyList<DatasetPictureItem>> OnDelete { get; set; }
+
+    [Parameter] public EventCallback<(MouseEventArgs At, DatasetPictureItem Item)> OnMore { get; set; }
+
+    private Task RateAsync(IReadOnlyList<DatasetPictureItem> items, ImageRating rating) => OnRate.InvokeAsync((items, rating));
+
+    // The viewer's keys, for the selection.
+    private Task OnKeyAsync(KeyboardEventArgs e) => Selection.Count == 0 ? Task.CompletedTask : e.Key switch
+    {
+        "1" => RateAsync(Selection.SelectedInOrder, ImageRating.Ready),
+        "2" => RateAsync(Selection.SelectedInOrder, ImageRating.Trash),
+        "3" => RateAsync(Selection.SelectedInOrder, ImageRating.None),
+        "Delete" => OnDelete.InvokeAsync(Selection.SelectedInOrder),
+        _ => Task.CompletedTask
+    };
+}

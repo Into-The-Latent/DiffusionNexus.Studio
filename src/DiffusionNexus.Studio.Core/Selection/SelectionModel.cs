@@ -123,6 +123,16 @@ public sealed class SelectionModel<T>(IEqualityComparer<T>? comparer = null) : I
     /// <summary>Every visible item, and only those.</summary>
     public void SelectAll() => Replace(_items);
 
+    /// <summary>Selects exactly these items, as far as they are in the list. A range starts at the first of them.</summary>
+    public void Select(IEnumerable<T> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        var chosen = items.Where(_index.ContainsKey).OrderBy(i => _index[i]).ToList();
+        if (chosen.Count > 0) SetAnchor(chosen[0]);
+        Replace(chosen);
+    }
+
     public void Clear() => Replace([]);
 
     private void SetAnchor(T item)

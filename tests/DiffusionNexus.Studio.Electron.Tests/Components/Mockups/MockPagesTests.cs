@@ -21,7 +21,6 @@ public class MockPagesTests : BunitContext
     public MockPagesTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
-        Services.AddSingleton(new MockDatasetStore());
         Services.AddSingleton(new MockGalleryStore());
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddScoped<PageSearch>();
@@ -63,7 +62,7 @@ public class MockPagesTests : BunitContext
         MockPageTypes().Should().Contain(
         [
             typeof(GalleryPage), typeof(ImageComparerPage), typeof(ImageEditorPage),
-            typeof(WorkflowsPage), typeof(InstallerManagerPage), typeof(SettingsPage), typeof(DatasetPage),
+            typeof(WorkflowsPage), typeof(InstallerManagerPage), typeof(SettingsPage),
         ]);
     }
 
@@ -71,7 +70,6 @@ public class MockPagesTests : BunitContext
         Render(b =>
         {
             b.OpenComponent(0, page);
-            if (page == typeof(DatasetPage)) b.AddAttribute(1, nameof(DatasetPage.Id), "anime-girl");
             b.CloseComponent();
         });
 

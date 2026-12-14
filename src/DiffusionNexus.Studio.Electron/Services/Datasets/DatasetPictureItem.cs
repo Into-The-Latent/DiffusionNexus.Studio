@@ -1,0 +1,87 @@
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+
+namespace DiffusionNexus.Studio.Electron.Services.Datasets;
+
+/// <summary>
+/// One picture or video of the open version, as the grid, the captions and the viewer share it. The instance stays the
+/// same from one look at the folder to the next while the file does, so it stays selected and keeps its undo steps.
+/// </summary>
+public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableItem, IDeletableItem
+{
+    private readonly DatasetMediaKeys _keys;
+    private readonly DatasetPreviews _previews;
+
+    public DatasetPictureItem(DatasetItem item, DatasetMediaKeys keys, DatasetPreviews previews)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        _keys = keys;
+        _previews = previews;
+        Media = item.Media;
+        Caption = new CaptionHistory(item.Caption);
+        SavedCaption = item.Caption;
+        Rating = SavedRating = item.Rating;
+        CaptionNote = item.CaptionError is { } error ? new CaptionNote(error, Failed: false) : null;
+    }
+
+    public DatasetMedia Media { get; }
+
+    public string Key => Media.Name;
+
+    public string Title => Media.Name;
+
+    /// <summary>Read from the file when the viewer asks, not for every picture of the version.</summary>
+    public double AspectRatio => _previews.Dimensions(Media) is { Height: > 0 } size ? (double)size.Width / size.Height : Media.IsVideo ? 16.0 / 9 : 1;
+
+    /// <summary>A video the window cannot play has no address: the viewer says so.</summary>
+    public ViewerPicture Picture => new(
+        Media.IsVideo && !DatasetMediaEndpoint.IsPlayable(Media.Name) ? null : _keys.Url(Media, MediaSize.Full), null, Media.IsVideo);
+
+    /// <summary>What shows. It is on disk once <see cref="SavedRating"/> is the same.</summary>
+    public ImageRating Rating { get; set; }
+
+    public ImageRating SavedRating { get; set; }
+
+    public CaptionHistory Caption { get; }
+
+    /// <summary>What the caption file holds as far as this page knows: the next save expects to find it there.</summary>
+    public string SavedCaption { get; private set; }
+
+    public CaptionNote? CaptionNote { get; private set; }
+
+    public bool HasCaption => !string.IsNullOrWhiteSpace(SavedCaption);
+
+    /// <summary>The folder was looked at again and the file is still the same.</summary>
+    public void Refresh(DatasetItem fresh)
+    {
+        ArgumentNullException.ThrowIfNull(fresh);
+
+        Rating = SavedRating = fresh.Rating;
+
+        // A text that could not be saved yet stays; its next save finds out what is in the file now.
+        if (fresh.CaptionError is null && fresh.Caption != SavedCaption && Caption.Text == SavedCaption) TakeCaption(fresh.Caption);
+    }
+
+    /// <summary>The caption file holds another text now: another program, or the picture that shares it.</summary>
+    public void TakeCaption(string text)
+    {
+        Caption.Commit(text);
+        SavedCaption = text;
+        CaptionNote = null;
+    }
+
+    /// <param name="replaced">The text of somebody else the save replaced; null when there was none.</param>
+    public void CaptionSaved(string text, string? replaced)
+    {
+        SavedCaption = text;
+        CaptionNote = null;
+        if (replaced is null) return;
+
+        Caption.PutBehind(replaced);
+        CaptionNote = new CaptionNote("Saved. The file had been changed by another program: Undo brings that text back.", Failed: false);
+    }
+
+    public void CaptionNotSaved(string why) => CaptionNote = new CaptionNote(why, Failed: true);
+}

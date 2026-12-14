@@ -1,0 +1,27 @@
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+
+@* Step 3: hand the version over for training. *@
+<div class="train">
+    <h2>@Dataset.Name, V@(Version.Number)</h2>
+    <div class="summary">
+        <div class="row" data-train="contents"><span>Contents</span><span class="n">@Contents</span></div>
+        <div class="row" data-train="captions"><span>With a caption</span><span class="n">@Items.Count(i => i.HasCaption) of @Items.Count</span></div>
+        <div class="row" data-train="ratings"><span>Ready / Trash / not rated</span><span class="n">@Rated(ImageRating.Ready) / @Rated(ImageRating.Trash) / @Rated(ImageRating.None)</span></div>
+        <div class="row" data-train="runs"><span>Training runs</span><span class="n">@Version.TrainingRuns</span></div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    private int Videos => Items.Count(i => i.Media.IsVideo);
+
+    private string Contents => DatasetText.Pictures(Items.Count - Videos) + (Videos > 0 ? $" · {DatasetText.Videos(Videos)}" : "");
+
+    private int Rated(ImageRating rating) => Items.Count(i => i.Rating == rating);
+}

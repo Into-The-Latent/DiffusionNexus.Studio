@@ -1,0 +1,239 @@
+@page "/datasets/{Name}"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using Microsoft.AspNetCore.Components.Sections
+@inject IDatasetList List
+@inject DatasetEditor Editor
+@inject IContentModeService ContentModes
+@inject WindowFocus Focus
+@inject NavigationManager Navigation
+
+@* One dataset (#36): which version is open, and the header with the version menu and the steps. What is in the version is
+   VersionView's. The address says what is open (?v=2&step=captions), so Back works. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+<SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
+
+<div class="ds-setpage">
+    @if (_version is not null && _dataset is not null)
+    {
+        @if (_note is not null)
+        {
+            <p class="ds-version-note">@_note</p>
+        }
+        @if (_error is not null)
+        {
+            <p class="ds-problem" role="alert">@_error</p>
+        }
+
+        @* Keyed: another version is another list, with its own selection, viewer and undo steps. *@
+        <VersionView @key="@((_dataset.Name, _version.Number))" Dataset="_dataset" Version="_version" Step="@StepName" Categories="List.Current.Categories" />
+    }
+    else if (_dataset is not null)
+    {
+        <div class="ds-surface">
+            <p class="ds-surface-title">This dataset is hidden by SFW mode</p>
+            @* Not its name: SFW mode hides that everywhere else, and real names can be explicit. *@
+            <p>It has no version that SFW mode shows.</p>
+            <p class="hidden-actions">
+                <a href="datasets">Back to datasets</a>
+                @* The same app-wide switch as the header's, not a control of this page. *@
+                <button type="button" class="switch-nsfw" @onclick="() => ContentModes.SetModeAsync(ContentMode.Nsfw)">Switch to NSFW</button>
+            </p>
+        </div>
+    }
+    else if (_looked)
+    {
+        <div class="ds-surface">
+            <p class="ds-surface-title">"@Name" is not there</p>
+            <p>@(List.Current.Error ?? (List.Current.RootFound ? "The dataset folder has no dataset with this name." : "The dataset folder cannot be found. Its drive may be off."))</p>
+            <p><a href="datasets">Back to datasets</a></p>
+        </div>
+    }
+    else
+    {
+        <LibraryWaiting Class="lv-loading ds-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+
+    <Toast @ref="_toast" />
+    @if (_deleting && _dataset is not null && _version is not null)
+    {
+        <DeleteVersionsDialog Dataset="_dataset" Visible="_visible.Items" HiddenCount="_visible.HiddenCount" Chosen="[_version.Number]"
+                              OnDeleted="DeletedAsync" OnCancel="() => _deleting = false" />
+    }
+</div>
+
+@code {
+    /// <summary>The dataset's folder name.</summary>
+    [Parameter] public string Name { get; set; } = "";
+
+    [SupplyParameterFromQuery(Name = "v")] public int? V { get; set; }
+
+    /// <summary>Anything unknown is Images.</summary>
+    [SupplyParameterFromQuery(Name = "step")] public string? Step { get; set; }
+
+    private bool _looked;
+    private Dataset? _dataset;
+    private DatasetVersion? _version;
+    private VisibleSet<DatasetVersion> _visible = new([], 0);
+    private string? _note;
+    private string? _error;
+    private bool _deleting;
+    private Toast _toast = default!;
+    private bool _disposed;
+    private RenderFragment? _header;
+
+    // What the address asked for at the last look, so a render for another reason does not undo a move.
+    private (string Name, int? Version)? _address;
+
+    // The version the content mode moved the page away from. A switch back returns to it, unless the user picked another
+    // one in between: never lose the user's place.
+    private int? _hiddenFrom;
+
+    private string StepName => Step?.ToLowerInvariant() is "captions" or "train" ? Step.ToLowerInvariant() : "images";
+
+    /// <summary>One fragment for the page's life: the section outlet keys the header by it (CLAUDE.md, "The shell").</summary>
+    private RenderFragment Header => _header ??= @<text>
+        @if (_dataset is not null && _version is not null)
+        {
+            <DatasetHeader Dataset="_dataset" Version="_version" Visible="_visible" Step="@StepName"
+                           OnNsfw="ToggleNsfwAsync" OnDelete="StartDelete" />
+        }
+        else
+        {
+            <span class="crumb"><b>Datasets</b></span>
+        }
+    </text>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ContentModes.Changed += Post;
+        if (!RendererInfo.IsInteractive) return;
+
+        List.Changed += Post;
+        Focus.Returned += OnReturned;
+        await List.RefreshAsync();
+        _looked = true;
+        Settle();
+    }
+
+    protected override void OnParametersSet() => Settle();
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ContentModes.Changed -= Post;
+        List.Changed -= Post;
+        Focus.Returned -= OnReturned;
+    }
+
+    private void Post() => _ = InvokeAsync(() =>
+    {
+        if (_disposed) return;
+
+        Settle();
+        StateHasChanged();
+    });
+
+    private void OnReturned() => _ = List.RefreshAsync();
+
+    // The one place that decides what is open: after the address, the content mode or the folders changed.
+    private void Settle()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        // A list from before is good enough to start with; a dataset that is not in it may be new.
+        var dataset = List.Current.Datasets?.FirstOrDefault(d => string.Equals(d.Name, Name, StringComparison.OrdinalIgnoreCase));
+        if (dataset is null)
+        {
+            _dataset = null;
+            _version = null;
+            return;
+        }
+
+        if (_address != (Name, V))
+        {
+            _address = (Name, V);
+            _dataset = dataset;
+            _version = dataset.Versions.FirstOrDefault(v => v.Number == V);
+            _note = null;
+            _error = null;
+            _hiddenFrom = null;
+        }
+
+        _dataset = dataset;
+        _visible = ContentRules.Filter(dataset.Versions, v => v.IsNsfw, ContentModes.Mode);
+        var newest = _visible.Items.MaxBy(v => v.Number);
+
+        if (_hiddenFrom is { } left && _visible.Items.FirstOrDefault(v => v.Number == left) is { } back)
+        {
+            _version = back;
+            _hiddenFrom = null;
+            _note = null;
+        }
+        else if (_version is null)
+        {
+            _version = newest;
+        }
+        else if (_visible.Items.FirstOrDefault(v => v.Number == _version.Number) is { } same)
+        {
+            _version = same;
+        }
+        else
+        {
+            // Never show a hidden version, and never move the user without a word.
+            var isHidden = dataset.Versions.Any(v => v.Number == _version.Number);
+            _note = $"V{_version.Number} is {(isHidden ? "hidden by SFW mode" : "no longer there")}";
+            if (isHidden) _hiddenFrom ??= _version.Number;
+            _version = newest;
+        }
+    }
+
+    private async Task ToggleNsfwAsync()
+    {
+        if (_dataset is not { } dataset || _version is not { } version) return;
+
+        _error = null;
+        try
+        {
+            await Editor.ChangeSettingsAsync(dataset, c => c.SetNsfw(version.Number, !version.IsNsfw));
+        }
+        catch (DatasetFileException ex)
+        {
+            _error = ex.Message;
+            StateHasChanged();
+        }
+
+        await List.RefreshAsync();
+    }
+
+    private void StartDelete()
+    {
+        _deleting = true;
+        StateHasChanged();
+    }
+
+    private async Task DeletedAsync(string what)
+    {
+        _deleting = false;
+        var before = _version?.Number;
+        await List.RefreshAsync();
+        if (_disposed) return;
+
+        Settle();
+        if (_dataset is null)
+        {
+            Navigation.NavigateTo("datasets");
+            return;
+        }
+
+        // The user deleted it: no need to say that it is gone.
+        if (_version?.Number != before) _note = null;
+        _toast.Show(what);
+    }
+}

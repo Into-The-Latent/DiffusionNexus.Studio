@@ -12,7 +12,6 @@ public static class MockupServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddSingleton<MockDatasetStore>();
         services.AddSingleton<MockGalleryStore>();
 
         return services;

@@ -98,7 +98,8 @@ public sealed class ViewerSession
     /// The visible list changed (an SFW switch, a filter). The current picture stays if it is still
     /// visible; otherwise the picture that took its place is shown, and the viewer says why.
     /// </summary>
-    public void SetItems(IReadOnlyList<IViewerItem> items)
+    /// <param name="whyGone">What to say about the picture that left; null: that SFW mode hides it. Its answer null: nothing.</param>
+    public void SetItems(IReadOnlyList<IViewerItem> items, Func<IViewerItem, string?>? whyGone = null)
     {
         ArgumentNullException.ThrowIfNull(items);
 
@@ -128,7 +129,7 @@ public sealed class ViewerSession
                 else
                 {
                     _index = Math.Min(_index, copy.Length - 1);
-                    _hiddenNote = $"{current.Title} is hidden by SFW mode";
+                    _hiddenNote = whyGone is null ? $"{current.Title} is hidden by SFW mode" : whyGone(current);
                 }
             }
         }
@@ -153,6 +154,21 @@ public sealed class ViewerSession
         var current = Current;
         if (current is null || IsClosed) return;
         SendRequested?.Invoke(destination, current);
+    }
+
+    /// <summary>The user wants the picture on screen deleted. The page that opened the viewer asks and does it.</summary>
+    public event Action<IViewerItem>? DeleteRequested;
+
+    public void RequestDelete()
+    {
+        var current = Current;
+        if (current is IDeletableItem && !IsClosed) DeleteRequested?.Invoke(current);
+    }
+
+    /// <summary>Something about the pictures changed that the viewer shows, e.g. that a caption could not be saved.</summary>
+    public void Refresh()
+    {
+        if (!IsClosed) Changed?.Invoke();
     }
 
     public void RequestDock()

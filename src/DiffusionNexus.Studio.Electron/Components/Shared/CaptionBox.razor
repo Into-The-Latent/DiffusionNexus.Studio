@@ -1,0 +1,49 @@
+@* A caption's text box with Undo and Redo, the same in the Captions step and in the viewer. It has no Save button: leaving
+   the box commits the text, and whoever uses it saves it (OnCommitted). Keys and clicks stay in here, so a typed "1" never
+   rates the picture. *@
+<div class="cap-box" @onkeydown:stopPropagation="true" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">
+    <textarea class="@BoxClass" rows="@Rows" placeholder="No caption yet" aria-label="Caption" value="@Item.Caption.Text" @onchange="CommitAsync"></textarea>
+    <div class="cap-foot">
+        <button type="button" class="cap-undo" title="Undo the last change" disabled="@(!Item.Caption.CanUndo)" @onclick="UndoAsync">↶ Undo</button>
+        <button type="button" class="cap-redo" title="Redo" disabled="@(!Item.Caption.CanRedo)" @onclick="RedoAsync">↷ Redo</button>
+        @if (Item.CaptionNote is { } note)
+        {
+            <span class="cap-note @(note.Failed ? "failed" : null)" role="status">@note.Text</span>
+            @if (note.Failed)
+            {
+                <button type="button" class="cap-again" @onclick="() => OnCommitted.InvokeAsync()">Try again</button>
+            }
+        }
+        else
+        {
+            @* Shown by CSS only while the box has the focus: no round trip per key. *@
+            <span class="cap-hint">Saves when you leave the box</span>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ICaptionedItem Item { get; set; } = default!;
+
+    [Parameter] public int Rows { get; set; } = 3;
+
+    [Parameter] public string? BoxClass { get; set; }
+
+    /// <summary>The caption's text changed, or the user wants the same text saved again.</summary>
+    [Parameter, EditorRequired] public EventCallback OnCommitted { get; set; }
+
+    private Task CommitAsync(ChangeEventArgs e) =>
+        Item.Caption.Commit(e.Value?.ToString() ?? "") ? OnCommitted.InvokeAsync() : Task.CompletedTask;
+
+    private Task UndoAsync()
+    {
+        Item.Caption.Undo();
+        return OnCommitted.InvokeAsync();
+    }
+
+    private Task RedoAsync()
+    {
+        Item.Caption.Redo();
+        return OnCommitted.InvokeAsync();
+    }
+}

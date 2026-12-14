@@ -22,13 +22,20 @@ public interface IViewerItem
 }
 
 /// <summary>Where the pixels come from: a URL, or (the mockups) a placeholder colour.</summary>
-public sealed record ViewerPicture(string? Url, int? PlaceholderHue);
+/// <param name="IsVideo">The URL is a video's. Without a URL: a video the window cannot play.</param>
+public sealed record ViewerPicture(string? Url, int? PlaceholderHue, bool IsVideo = false);
 
 /// <summary>Has a caption: the viewer shows the editable caption panel.</summary>
 public interface ICaptionedItem
 {
-    string Caption { get; set; }
+    CaptionHistory Caption { get; }
+
+    /// <summary>What became of the last change; null when there is nothing to say about it.</summary>
+    CaptionNote? CaptionNote { get; }
 }
+
+/// <summary>Can be deleted: the viewer shows the button (and key Delete). It only asks; the page that opened it deletes.</summary>
+public interface IDeletableItem;
 
 /// <summary>Has generation data: the viewer shows prompt, model, LoRAs, seed and size.</summary>
 public interface IGenerationInfoItem

@@ -50,7 +50,6 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Core.Datasets.DatasetEditor),
         typeof(DiffusionNexus.Studio.Core.Datasets.DatasetImport),
         typeof(DiffusionNexus.Studio.Core.Datasets.DatasetExport),
-        typeof(MockDatasetStore),
         typeof(MockGalleryStore),
     };
 

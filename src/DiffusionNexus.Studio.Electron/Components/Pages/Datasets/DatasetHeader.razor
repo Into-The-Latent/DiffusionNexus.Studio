@@ -1,0 +1,93 @@
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@inject NavigationManager Navigation
+
+@* The dataset page's part of the header row: where you are, which version, which step. *@
+
+<span class="crumb"><span class="gives-way"><a href="datasets">Datasets</a>&nbsp;›</span><b title="@Dataset.Name">@Dataset.Name</b></span>
+
+<div class="ver-wrap">
+    <button type="button" class="ver" aria-haspopup="menu" aria-expanded="@(_open ? "true" : "false")" @onclick="() => _open = !_open">V@(Version.Number) <span class="caret">▾</span></button>
+
+    @if (_open)
+    {
+        <div class="menu-backdrop" @onclick="() => _open = false"></div>
+        <div class="menu" role="menu">
+            @foreach (var version in Visible.Items.OrderByDescending(v => v.Number))
+            {
+                <button type="button" role="menuitem" class="mi version" @key="version.Number" @onclick="() => Pick(version.Number)">
+                    <span class="v">V@(version.Number)</span>
+                    <span class="vtext">
+                        <span class="cnt">@DatasetText.Contents([version])</span>
+                        <span class="vd" title="@version.Description">@About(version)</span>
+                    </span>
+                    @if (version.IsNsfw)
+                    {
+                        <span class="nsfw">NSFW</span>
+                    }
+                    @if (version.Number == Version.Number)
+                    {
+                        <span class="chk">✓</span>
+                    }
+                </button>
+            }
+            @if (Visible.HiddenCount > 0)
+            {
+                <div class="hidden-note">@DatasetText.Versions(Visible.HiddenCount) hidden by SFW mode</div>
+            }
+            <div class="sep"></div>
+            <button type="button" role="menuitem" class="mi act nsfw-toggle" @onclick="() => RunAsync(OnNsfw)">@(Version.IsNsfw ? "Unmark" : "Mark") V@(Version.Number) as NSFW</button>
+            <button type="button" role="menuitem" class="mi act danger delete-version" @onclick="() => RunAsync(OnDelete)">Delete V@(Version.Number)…</button>
+        </div>
+    }
+</div>
+
+<div class="seg">
+    @foreach (var (step, label) in Steps)
+    {
+        <a class="@(step == Step ? "on" : null)" href="@DatasetLinks.Page(Dataset.Name, Version.Number, step)">@label</a>
+    }
+</div>
+
+@code {
+    private static readonly (string Step, string Label)[] Steps = [("images", "Images"), ("captions", "Captions"), ("train", "Train")];
+
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
+
+    /// <summary>The versions the content mode shows; the menu lists only these.</summary>
+    [Parameter, EditorRequired] public VisibleSet<DatasetVersion> Visible { get; set; } = default!;
+
+    [Parameter, EditorRequired] public string Step { get; set; } = "images";
+
+    [Parameter] public EventCallback OnNsfw { get; set; }
+
+    [Parameter] public EventCallback OnDelete { get; set; }
+
+    private bool _open;
+    private (string Name, string Step)? _shown;
+
+    protected override void OnParametersSet()
+    {
+        // Blazor reuses this header across datasets and steps: another page closes the menu.
+        if (_shown != (Dataset.Name, Step)) _open = false;
+        _shown = (Dataset.Name, Step);
+    }
+
+    private static string About(DatasetVersion version) =>
+        version.Description.Length > 0 ? version.Description : version.MadeFrom is { } from ? $"made from V{from}" : "";
+
+    private void Pick(int number)
+    {
+        _open = false;
+        Navigation.NavigateTo(DatasetLinks.Page(Dataset.Name, number, Step));
+    }
+
+    private Task RunAsync(EventCallback action)
+    {
+        _open = false;
+        return action.InvokeAsync();
+    }
+}

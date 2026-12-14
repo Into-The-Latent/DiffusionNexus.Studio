@@ -256,7 +256,7 @@ public class ShellTests : BunitContext
 
         var expected = NavItems.All.Where(i => !i.Planned).Select(i => "/" + i.Href)
             .Append("/licenses")
-            .Append("/datasets/{Id}");
+            .Append("/datasets/{Name}");
         routes.Should().Contain(expected);
     }
 

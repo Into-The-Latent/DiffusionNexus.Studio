@@ -985,11 +985,11 @@ public class LegacyImportSectionTests : BunitContext
         var page = Render<SettingsPage>();
         page.WaitForAssertion(() => page.FindAll(".li-section .li-loading").Should().BeEmpty());
 
-        // At the top of the page, and real: no marker, no "Mockup: this would …" inside it.
-        var section = page.Find(".li-section");
+        // Real, and above the mockup: no marker, no "Mockup: this would …" inside it. The Datasets section is before it.
+        page.FindAll(".li-section h2").Select(h => h.TextContent).Should().Equal("Datasets", "Data from DiffusionNexus");
+        var section = page.FindAll(".li-section")[1];
         section.TextContent.Should().NotContain("Mockup");
         section.QuerySelectorAll(".mockup-banner, .mock-note").Should().BeEmpty();
-        section.QuerySelector("h2")!.TextContent.Should().Be("Data from DiffusionNexus");
         page.Nodes.OfType<AngleSharp.Dom.IElement>().First().ClassList.Should().Contain("li-section");
 
         // The rest of the page stays a marked mockup.
