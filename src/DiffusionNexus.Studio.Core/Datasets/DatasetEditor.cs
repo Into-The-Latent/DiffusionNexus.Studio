@@ -1,0 +1,446 @@
+using System.Collections.Concurrent;
+using DiffusionNexus.Studio.Core.Selection;
+
+namespace DiffusionNexus.Studio.Core.Datasets;
+
+/// <summary>How far a longer piece of work is: "12 of 160".</summary>
+public sealed record FileProgress(int Done, int Total);
+
+/// <summary>What a new version takes along from another one.</summary>
+public sealed record VersionCopy(
+    DatasetVersion From, bool Ready, bool Unrated, bool Trash, bool Pictures, bool Videos, bool Captions, bool Ratings);
+
+/// <param name="Deleted">How many of the versions or pictures are gone.</param>
+/// <param name="NotDeleted">The full paths of what is still there.</param>
+public sealed record DeleteResult(int Deleted, IReadOnlyList<string> NotDeleted);
+
+/// <summary>
+/// Every change to the dataset folders. One at a time for each dataset, whole or not at all, and what is deleted or
+/// replaced goes to the Recycle Bin. A failure is a <see cref="DatasetFileException"/> with a sentence for the page.
+/// </summary>
+public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
+{
+    // Folders of a dataset that belong to its pictures rather than to the dataset: they move along into "V1".
+    private static readonly string[] VersionSubfolders =
+        ["TrainingRuns", "Epochs", "Notes", "Presentation", "Release", DatasetFiles.ThumbnailFolder];
+
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Makes a dataset with an empty version 1.</summary>
+    public Task<Dataset> CreateAsync(
+        string root, string name, int? category, DatasetType? type, bool nsfw, CancellationToken ct = default) =>
+        LockedAsync(Path.Combine(root, "."), () =>
+        {
+            if (DatasetNames.WhyNot(name, reader.ReadAll(root, ct).Select(d => d.Name)) is { } reason)
+                throw new DatasetFileException(reason);
+
+            var folder = Path.Combine(root, name);
+            Directory.CreateDirectory(Path.Combine(folder, "V1"));
+            try
+            {
+                DatasetSettingsFile.Update(folder, c =>
+                {
+                    c.SetCategory(category);
+                    c.SetType(type);
+                    c.AddVersion(1, madeFrom: null, nsfw);
+                });
+            }
+            catch (DatasetFileException)
+            {
+                // Just made, and empty.
+                TryDeleteFolder(folder);
+                throw;
+            }
+
+            return Task.FromResult(reader.Read(root, name) ?? throw new DatasetFileException("The new dataset cannot be found."));
+        }, "The dataset could not be made", ct);
+
+    /// <summary>What a copy takes along. The dialog counts with it too, so its numbers are the result's.</summary>
+    public static IReadOnlyList<DatasetItem> Select(DatasetContent content, VersionCopy copy)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(copy);
+
+        return
+        [
+            .. content.Items
+                .Where(i => i.Media.IsVideo ? copy.Videos : copy.Pictures)
+                .Where(i => i.Rating switch { ImageRating.Ready => copy.Ready, ImageRating.Trash => copy.Trash, _ => copy.Unrated }),
+        ];
+    }
+
+    /// <summary>
+    /// Adds a version after the highest one and returns its number. It gets its name when it is complete: one that is
+    /// cancelled or fails leaves nothing behind.
+    /// </summary>
+    /// <param name="open">The version an empty one counts as made from.</param>
+    /// <param name="copy">What to copy; null for an empty version.</param>
+    public Task<int> AddVersionAsync(
+        Dataset dataset, DatasetVersion open, VersionCopy? copy, IProgress<FileProgress>? progress, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        ArgumentNullException.ThrowIfNull(open);
+
+        return LockedAsync(dataset.Folder, () =>
+        {
+            var now = ReadAgain(dataset);
+            if (now.SettingsError is { } error) throw new DatasetFileException($"{error} A new version needs it.");
+
+            // The version as it is on disk now: its folder changes when an old dataset gets its "V1".
+            var source = copy is null ? null : Find(now, copy.From.Number);
+            var parent = source ?? Find(now, open.Number);
+            if (parent.IsDatasetRoot)
+            {
+                MoveIntoVersionOne(now);
+                now = ReadAgain(dataset);
+                parent = Find(now, parent.Number);
+                if (source is not null) source = parent;
+            }
+
+            var number = now.Versions.Max(v => v.Number) + 1;
+            var temp = Path.Combine(now.Folder, ".new-version-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(temp);
+                if (source is not null) Copy(source, copy!, temp, progress, ct);
+
+                var folder = Path.Combine(now.Folder, $"V{number}");
+                Directory.Move(temp, folder);
+                try
+                {
+                    DatasetSettingsFile.Update(now.Folder, c => c.AddVersion(number, parent.Number, parent.IsNsfw));
+                }
+                catch (DatasetFileException)
+                {
+                    // Without its settings an NSFW copy would show in SFW mode. It holds nothing but copies.
+                    TryDeleteFolder(folder);
+                    throw;
+                }
+            }
+            finally
+            {
+                TryDeleteFolder(temp);
+            }
+
+            return Task.FromResult(number);
+        }, "The new version could not be made", ct);
+    }
+
+    /// <summary>
+    /// Deletes versions. When the dataset has no other version on disk, its whole folder goes; a version the caller does
+    /// not name, such as one SFW mode hides, always stays.
+    /// </summary>
+    /// <param name="forGood">Without the Recycle Bin. Only after the user confirmed exactly that.</param>
+    public Task<DeleteResult> DeleteVersionsAsync(
+        Dataset dataset, IReadOnlyCollection<int> versions, bool forGood, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        ArgumentNullException.ThrowIfNull(versions);
+
+        return LockedAsync(dataset.Folder, async () =>
+        {
+            var now = ReadAgain(dataset);
+            var chosen = now.Versions.Where(v => versions.Contains(v.Number)).ToList();
+            if (chosen.Count == 0) return new DeleteResult(0, []);
+
+            if (chosen.Count == now.Versions.Count)
+            {
+                return await DeleteAsync(now.Folder, forGood, ct)
+                    ? new DeleteResult(chosen.Count, [])
+                    : new DeleteResult(0, [now.Folder]);
+            }
+
+            var left = now.Versions.Select(v => v.Number).ToHashSet();
+            var stayed = new List<string>();
+            foreach (var version in chosen)
+            {
+                if (!await DeleteAsync(version.Folder, forGood, ct))
+                {
+                    stayed.Add(version.Folder);
+                    continue;
+                }
+
+                left.Remove(version.Number);
+                try
+                {
+                    DatasetSettingsFile.Update(now.Folder, c => c.RemoveVersion(version.Number, left.Max()));
+                }
+                catch (DatasetFileException)
+                {
+                    // The version is gone either way. What the file still says about it is forgotten when its number is
+                    // used again.
+                }
+            }
+
+            return new DeleteResult(chosen.Count - stayed.Count, stayed);
+        }, "The version could not be deleted", ct);
+    }
+
+    /// <summary>
+    /// Deletes pictures with their captions and ratings. A caption two pictures share goes with the last of them.
+    /// </summary>
+    /// <param name="forGood">Without the Recycle Bin. Only after the user confirmed exactly that.</param>
+    public Task<DeleteResult> DeleteMediaAsync(
+        DatasetVersion version, IReadOnlyCollection<DatasetMedia> media, bool forGood, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        ArgumentNullException.ThrowIfNull(media);
+
+        return LockedAsync(DatasetFolder(version), async () =>
+        {
+            var gone = new List<DatasetMedia>();
+            var stayed = new List<string>();
+            foreach (var item in media)
+            {
+                // Deleted in Explorer meanwhile: that is what the user wants.
+                if (!File.Exists(item.Path) || await DeleteAsync(item.Path, forGood, ct)) gone.Add(item);
+                else stayed.Add(item.Path);
+            }
+
+            await DeleteWhatBelongsToAsync(version.Folder, gone, stayed, forGood, ct);
+            return new DeleteResult(gone.Count, stayed);
+        }, "The pictures could not be deleted", ct);
+    }
+
+    /// <summary>
+    /// Puts another file in a picture's place. The name (with the new file's extension), the caption and the rating stay;
+    /// the old picture goes to the Recycle Bin. When that is refused, nothing changes.
+    /// </summary>
+    public Task ReplaceAsync(DatasetVersion version, DatasetMedia old, string newFile, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        ArgumentNullException.ThrowIfNull(old);
+
+        return LockedAsync(DatasetFolder(version), async () =>
+        {
+            if (!DatasetFiles.IsMedia(newFile) || !File.Exists(newFile))
+                throw new DatasetFileException($"{Path.GetFileName(newFile)} is not a picture or video that can be used here.");
+            if (SamePath(newFile, old.Path)) return true;
+
+            var name = DatasetFiles.BaseName(old.Name) + Path.GetExtension(newFile);
+            var rating = RatingOf(version.Folder, old);
+            await ReplaceFileAsync(old.Path, newFile, Path.Combine(version.Folder, name), ct);
+
+            if (!string.Equals(name, old.Name, StringComparison.OrdinalIgnoreCase) && rating != ImageRating.None)
+                DatasetRatings.Set(version.Folder, new Dictionary<string, ImageRating> { [name] = rating });
+            return true;
+        }, "The picture could not be replaced", ct);
+    }
+
+    public Task ChangeSettingsAsync(Dataset dataset, Action<DatasetSettingsChange> change, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        return LockedAsync(dataset.Folder, () =>
+        {
+            DatasetSettingsFile.Update(dataset.Folder, change);
+            return Task.FromResult(true);
+        }, "The dataset could not be changed", ct);
+    }
+
+    /// <summary>Rates pictures by file name; None clears a rating.</summary>
+    public Task SetRatingsAsync(DatasetVersion version, IReadOnlyDictionary<string, ImageRating> ratings, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        return LockedAsync(DatasetFolder(version), () =>
+        {
+            DatasetRatings.Set(version.Folder, ratings);
+            return Task.FromResult(true);
+        }, "The rating could not be saved", ct);
+    }
+
+    /// <inheritdoc cref="DatasetCaptions.Save"/>
+    public Task<string?> SaveCaptionAsync(DatasetMedia media, string text, string expected, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+
+        // One gate for the caption's folder is enough: nothing else writes caption files of a version at the same time
+        // except an import, which takes the dataset's gate and asks about names that are taken.
+        return LockedAsync(Path.GetDirectoryName(media.Path)!,
+            () => Task.FromResult(DatasetCaptions.Save(media.Path, text, expected)), "The caption could not be saved", ct);
+    }
+
+    /// <summary>The folder of the dataset a version belongs to: what the changes of one dataset wait for.</summary>
+    internal static string DatasetFolder(DatasetVersion version) =>
+        version.IsDatasetRoot ? version.Folder : Path.GetDirectoryName(version.Folder)!;
+
+    /// <summary>
+    /// Runs one change of a dataset on the thread pool, after the ones before it. An I/O error becomes a sentence.
+    /// </summary>
+    internal async Task<T> LockedAsync<T>(string folder, Func<Task<T>> change, string failure, CancellationToken ct)
+    {
+        var gate = _gates.GetOrAdd(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(change, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            throw new DatasetFileException($"{failure}: {ex.Message}", ex);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Copies the new file beside the old one, moves the old one to the Recycle Bin and gives the new one its name, in
+    /// that order: whatever fails, the old picture is there or in the Recycle Bin.
+    /// </summary>
+    internal async Task ReplaceFileAsync(string oldPath, string newFile, string target, CancellationToken ct)
+    {
+        if (!SamePath(target, oldPath) && File.Exists(target))
+            throw new DatasetFileException($"There is already a file named {Path.GetFileName(target)} in this version.");
+
+        // ".tmp": the reader does not take it for a picture while it is there.
+        var temp = Path.Combine(Path.GetDirectoryName(target)!, $".new-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.Copy(newFile, temp);
+            if (File.Exists(oldPath) && !await bin.MoveAsync(oldPath, ct).ConfigureAwait(false))
+            {
+                throw new DatasetFileException(
+                    $"{Path.GetFileName(oldPath)} could not be moved to the Recycle Bin, so it was not replaced. It may be in use, or its drive has no Recycle Bin.");
+            }
+
+            File.Move(temp, target);
+        }
+        finally
+        {
+            AtomicFile.TryDelete(temp);
+        }
+    }
+
+    internal static bool SamePath(string a, string b) =>
+        string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+
+    // The captions no picture uses any more, the old app's video previews and the ratings.
+    private async Task DeleteWhatBelongsToAsync(
+        string folder, List<DatasetMedia> gone, List<string> stayed, bool forGood, CancellationToken ct)
+    {
+        if (gone.Count == 0 || !Directory.Exists(folder)) return;
+
+        var inUse = Directory.EnumerateFiles(folder).Where(DatasetFiles.IsMedia)
+            .Select(DatasetFiles.BaseName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in gone.Select(m => Path.Combine(folder, DatasetFiles.BaseName(m.Name)))
+                     .Where(p => !inUse.Contains(Path.GetFileName(p)))
+                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .Select(p => p + DatasetFiles.CaptionExtension)
+                     .Where(File.Exists))
+        {
+            if (!await DeleteAsync(path, forGood, ct)) stayed.Add(path);
+        }
+
+        foreach (var preview in gone.Select(m => m.VideoPreviewPath).OfType<string>()) AtomicFile.TryDelete(preview);
+        DatasetRatings.Forget(folder, [.. gone.Select(m => m.Name)]);
+    }
+
+    private async Task<bool> DeleteAsync(string path, bool forGood, CancellationToken ct)
+    {
+        if (!forGood) return await bin.MoveAsync(path, ct).ConfigureAwait(false);
+
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+            else File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            return false;
+        }
+    }
+
+    private void Copy(DatasetVersion source, VersionCopy copy, string target, IProgress<FileProgress>? progress, CancellationToken ct)
+    {
+        var content = reader.ReadContent(source, ct);
+        if (copy.Ratings && content.RatingsError is { } error) throw new DatasetFileException(error);
+
+        var items = Select(content, copy);
+        var ratings = new Dictionary<string, ImageRating>();
+        for (var i = 0; i < items.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var media = items[i].Media;
+            File.Copy(media.Path, Path.Combine(target, media.Name));
+
+            var caption = DatasetFiles.CaptionPath(media.Path);
+            var captionTarget = DatasetFiles.CaptionPath(Path.Combine(target, media.Name));
+            if (copy.Captions && File.Exists(caption) && !File.Exists(captionTarget)) File.Copy(caption, captionTarget);
+
+            if (media.VideoPreviewPath is { } preview)
+            {
+                var previews = Directory.CreateDirectory(Path.Combine(target, DatasetFiles.ThumbnailFolder)).FullName;
+                File.Copy(preview, Path.Combine(previews, Path.GetFileName(preview)), overwrite: true);
+            }
+
+            if (copy.Ratings && items[i].Rating != ImageRating.None) ratings[media.Name] = items[i].Rating;
+            progress?.Report(new FileProgress(i + 1, items.Count));
+        }
+
+        ct.ThrowIfCancellationRequested();
+        DatasetRatings.Set(target, ratings);
+    }
+
+    // An old dataset keeps its pictures directly in its folder. With a second version they need a folder of their own.
+    private static void MoveIntoVersionOne(Dataset dataset)
+    {
+        var folder = new DirectoryInfo(dataset.Folder);
+        var target = Directory.CreateDirectory(Path.Combine(dataset.Folder, "V1")).FullName;
+        var files = folder.EnumerateFiles()
+            .Where(f => DatasetFiles.IsImage(f.Name) || DatasetFiles.IsVideo(f.Name) || DatasetFiles.IsCaption(f.Name)
+                        || string.Equals(f.Name, DatasetRatings.FileName, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(f.Extension, DatasetRatings.OldExtension, StringComparison.OrdinalIgnoreCase))
+            .Select(f => f.Name);
+        var folders = folder.EnumerateDirectories().Select(d => d.Name).Where(n => VersionSubfolders.Contains(n, StringComparer.OrdinalIgnoreCase));
+
+        var moved = new List<string>();
+        try
+        {
+            foreach (var name in files.Concat(folders).ToList())
+            {
+                Directory.Move(Path.Combine(dataset.Folder, name), Path.Combine(target, name));
+                moved.Add(name);
+            }
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            // Back as it was: half of the pictures in "V1" would look as if the other half were gone.
+            foreach (var name in moved) Directory.Move(Path.Combine(target, name), Path.Combine(dataset.Folder, name));
+            TryDeleteFolder(target);
+            throw;
+        }
+    }
+
+    private Dataset ReadAgain(Dataset dataset) =>
+        reader.Read(Path.GetDirectoryName(dataset.Folder)!, dataset.Name)
+        ?? throw new DatasetFileException($"The dataset \"{dataset.Name}\" is no longer there.");
+
+    private static DatasetVersion Find(Dataset dataset, int number) =>
+        dataset.Versions.FirstOrDefault(v => v.Number == number)
+        ?? throw new DatasetFileException($"V{number} is no longer there.");
+
+    private static ImageRating RatingOf(string folder, DatasetMedia media)
+    {
+        var loaded = DatasetRatings.Load(folder);
+        if (loaded.Error is { } error) throw new DatasetFileException(error);
+        return loaded.Ratings.TryGetValue(media.Name, out var rating) ? rating
+            : loaded.State == DatasetRatings.FileState.Missing ? DatasetRatings.ReadOld(media.Path)
+            : ImageRating.None;
+    }
+
+    // Only for folders this class made itself and that hold nothing but copies.
+    private static void TryDeleteFolder(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            // The reader ignores a leftover ".new-version-…".
+        }
+    }
+}
