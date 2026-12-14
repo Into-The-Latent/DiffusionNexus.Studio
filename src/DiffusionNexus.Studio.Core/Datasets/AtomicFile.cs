@@ -97,6 +97,26 @@ internal static class AtomicFile
         if (file.IsReadOnly) file.IsReadOnly = false;
     }
 
+    /// <summary>
+    /// Does something again for a moment when it fails: a virus scanner or the search index opens files right after they are
+    /// written, and Windows renames no folder with an open file in it. Throws the last error.
+    /// </summary>
+    public static void Patiently(Action action, int attempts = Attempts)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                action();
+                return;
+            }
+            catch (Exception ex) when (IsIo(ex) && attempt < attempts)
+            {
+                Thread.Sleep(RetryDelay);
+            }
+        }
+    }
+
     public static bool IsIo(Exception ex) => ex is IOException or UnauthorizedAccessException;
 
     public static void TryDelete(string path)

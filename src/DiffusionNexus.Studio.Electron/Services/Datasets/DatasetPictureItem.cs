@@ -94,6 +94,16 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
         CaptionNote = null;
     }
 
+    /// <summary>
+    /// The picture that shares the caption file was saved. A text that is not saved yet stays, and its save knows what is in
+    /// the file now.
+    /// </summary>
+    public void SharedCaptionSaved(string text)
+    {
+        if (HasUnsavedCaption) SavedCaption = text;
+        else TakeCaption(text);
+    }
+
     /// <param name="replaced">The text of somebody else the save replaced; null when there was none.</param>
     public void CaptionSaved(string text, string? replaced)
     {

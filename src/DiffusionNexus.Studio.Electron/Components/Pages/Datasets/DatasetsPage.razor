@@ -27,6 +27,10 @@
 <SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
 
 <div class="ds-page">
+    @if (_problem is not null)
+    {
+        <p class="ds-problem" role="alert">@_problem</p>
+    }
     @if (view.Loading)
     {
         <LibraryWaiting Class="lv-loading ds-loading" Text="@LibraryWaiting.LoadingText" />
@@ -108,7 +112,7 @@
     }
     @if (_deleting is { } deleting && EntryOf(deleting.Dataset) is { } chosen)
     {
-        <DeleteVersionsDialog Dataset="chosen.Dataset" Visible="chosen.Visible" HiddenCount="chosen.Hidden" Chosen="deleting.Chosen"
+        <DeleteVersionsDialog @ref="_deleteDialog" Dataset="chosen.Dataset" Visible="chosen.Visible" HiddenCount="chosen.Hidden" Chosen="deleting.Chosen"
                               OnDeleted="DeletedAsync" OnCancel="() => _deleting = null" />
     }
 </div>
@@ -140,6 +144,10 @@
     private bool _creating;
     private Deletion? _deleting;
     private string? _folderError;
+
+    // What the last deletion could not do.
+    private string? _problem;
+    private DeleteVersionsDialog? _deleteDialog;
     private PopMenu _menu = default!;
     private Toast _toast = default!;
     private IDisposable? _narrowing;
@@ -208,7 +216,12 @@
         if (_disposed) return;
 
         // Gone, or hidden: the question does not come back with it.
-        if (_deleting is { } deleting && EntryOf(deleting.Dataset) is null) _deleting = null;
+        if (_deleting is { } deleting && EntryOf(deleting.Dataset) is null)
+        {
+            if (_deleteDialog?.Unreported is { } went) _toast.Show(went);
+            _deleting = null;
+        }
+
         StateHasChanged();
     });
 
@@ -289,19 +302,25 @@
         Navigation.NavigateTo(DatasetLinks.Page(dataset.Name));
     }
 
-    private void OpenMenu(MouseEventArgs e, Entry entry, DatasetVersion? version) => _menu.Open(e,
-        new PopMenuItem("Open folder", () => Desktop.OpenFolderAsync(version?.Folder ?? entry.Dataset.Folder)),
-        new PopMenuItem("Delete…", () =>
+    private void OpenMenu(MouseEventArgs e, Entry entry, DatasetVersion? version)
+    {
+        var open = new PopMenuItem("Open folder", () => Desktop.OpenFolderAsync(version?.Folder ?? entry.Dataset.Folder));
+        var delete = new PopMenuItem("Delete…", () =>
         {
             _deleting = new Deletion(entry.Dataset.Name, version is null ? [.. entry.Visible.Select(v => v.Number)] : [version.Number]);
             StateHasChanged();
             return Task.CompletedTask;
-        }, Danger: true));
+        }, Danger: true);
 
-    private async Task DeletedAsync(string what)
+        // While its folder cannot be read there is nothing to choose from.
+        _menu.Open(e, entry.Visible.Count == 0 ? [open] : [open, delete]);
+    }
+
+    private async Task DeletedAsync((string Message, string? Problem) done)
     {
         _deleting = null;
-        _toast.Show(what);
+        _problem = done.Problem;
+        _toast.Show(done.Message);
         await List.RefreshAsync();
     }
 }

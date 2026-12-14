@@ -3310,11 +3310,14 @@ html, body {
     height: 100%;
 }
 
+.ds-page > p.ds-problem,
 .ds-setpage > p.ds-version-note,
 .ds-setpage > p.ds-problem {
     margin: 10px 14px 0;
 }
 
+.ds-page > p.ds-problem,
+.ds-surface > p.ds-problem,
 .ds-setpage > p.ds-problem {
     padding: 7px 10px;
     border: 1px solid #7a4b16;

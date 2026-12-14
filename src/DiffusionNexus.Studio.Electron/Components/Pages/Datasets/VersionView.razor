@@ -78,6 +78,9 @@ else
     /// <summary>Tells the user what was done. The page's: two notices would lie on top of each other.</summary>
     [Parameter, EditorRequired] public Action<string> Say { get; set; } = _ => { };
 
+    /// <summary>The save of a caption ended, well or not.</summary>
+    [Parameter] public Action? OnCaptionSave { get; set; }
+
     /// <param name="Paths">What was dropped; null: the dialog asks.</param>
     private sealed record Adding(IReadOnlyList<string>? Paths);
 
@@ -95,6 +98,10 @@ else
     private string? _problem;
     private string? _folderProblem;
     private string? _folder;
+
+    // Pictures that were not there at a look, e.g. while another program moves them, and whose caption was not saved: it
+    // comes back with them.
+    private readonly Dictionary<string, DatasetPictureItem> _missing = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     // A look that overlaps with a write of ours may bring back what was there before it: it is thrown away, and another
@@ -102,6 +109,7 @@ else
     private bool _looking;
     private bool _lookAgain;
     private readonly Dictionary<string, Task> _captionSaves = [];
+    private Task _ratingSave = Task.CompletedTask;
     private int _writing;
     private int _writes;
 
@@ -171,7 +179,11 @@ else
             _looking = false;
         }
 
-        if (!_disposed) StateHasChanged();
+        if (_disposed) return;
+
+        // Asked for while a look that failed was under way, e.g. because the folder has another place now.
+        if (_lookAgain && _writing == 0) await LookAsync();
+        else StateHasChanged();
     }
 
     private void Take(DatasetContent content)
@@ -190,10 +202,14 @@ else
             else
             {
                 var item = new DatasetPictureItem(fresh, Keys, Previews);
-                if (known is not null) item.TakeCaptionOver(known, fresh);
+                if (known is not null || _missing.Remove(fresh.Media.Name, out known)) item.TakeCaptionOver(known, fresh);
                 items.Add(item);
             }
+
+            before.Remove(fresh.Media.Name);
         }
+
+        foreach (var (name, gone) in before.Where(b => b.Value.HasUnsavedCaption)) _missing[name] = gone;
 
         if (_items is null || !items.SequenceEqual(_items))
         {
@@ -243,11 +259,18 @@ else
         return SaveRatingsAsync();
     }
 
+    // One after the other, like the captions: what differs from the disk is known only when the save before it is done.
     private Task SaveRatingsAsync()
     {
-        var changed = (_items ?? []).Where(i => i.Rating != i.SavedRating).ToDictionary(i => i, i => i.Rating);
-        return changed.Count == 0 ? Task.CompletedTask : WriteAsync(async () =>
+        var before = _ratingSave;
+        if (before.IsCompleted && Changed().Count == 0) return Task.CompletedTask;
+
+        return _ratingSave = WriteAsync(async () =>
         {
+            await before;
+            var changed = Changed();
+            if (changed.Count == 0) return;
+
             try
             {
                 await Editor.SetRatingsAsync(Version, changed.ToDictionary(c => c.Key.Media.Name, c => c.Value));
@@ -265,25 +288,28 @@ else
                 }
             }
         });
+
+        Dictionary<DatasetPictureItem, ImageRating> Changed() =>
+            (_items ?? []).Where(i => i.Rating != i.SavedRating).ToDictionary(i => i, i => i.Rating);
     }
 
     // One after the other for each caption file: the next one must know what the one before it wrote, or Studio's own text
     // looks like somebody else's.
     private Task SaveCaptionAsync(DatasetPictureItem item)
     {
-        var file = DatasetFiles.BaseName(item.Media.Name).ToUpperInvariant();
+        var file = CaptionFile(item);
+        var text = item.Caption.Text;
         var before = _captionSaves.GetValueOrDefault(file, Task.CompletedTask);
         return _captionSaves[file] = WriteAsync(async () =>
         {
             await before;
-            var text = item.Caption.Text;
             try
             {
                 var replaced = await Editor.SaveCaptionAsync(item.Media, text, item.SavedCaption);
                 item.CaptionSaved(text, replaced);
 
                 // Pictures that differ only in their extension share the file.
-                foreach (var twin in (_items ?? []).Where(i => i != item && SharesCaption(i, item))) twin.TakeCaption(text);
+                foreach (var twin in (_items ?? []).Where(i => i != item && SharesCaption(i, item))) twin.SharedCaptionSaved(text);
             }
             catch (DatasetFileException ex)
             {
@@ -292,8 +318,11 @@ else
 
             // The version menu and the overview count captions.
             _ = List.RefreshAsync();
+            OnCaptionSave?.Invoke();
         });
     }
+
+    private static string CaptionFile(DatasetPictureItem item) => DatasetFiles.BaseName(item.Media.Name).ToUpperInvariant();
 
     internal static bool SharesCaption(DatasetPictureItem a, DatasetPictureItem b) =>
         string.Equals(DatasetFiles.BaseName(a.Media.Name), DatasetFiles.BaseName(b.Media.Name), StringComparison.OrdinalIgnoreCase);
@@ -301,8 +330,10 @@ else
     // The viewer changes the picture itself and says which one: what differs from the disk is saved.
     private async Task SaveWhatChangedAsync(DatasetPictureItem item)
     {
-        if (item.Rating != item.SavedRating) await SaveRatingsAsync();
-        if (item.Caption.Text != item.SavedCaption) await SaveCaptionAsync(item);
+        await SaveRatingsAsync();
+
+        // Also while another save of it is on its way: that one may carry the text this change took back.
+        if (item.HasUnsavedCaption || _captionSaves.GetValueOrDefault(CaptionFile(item)) is { IsCompleted: false }) await SaveCaptionAsync(item);
     }
 
     private Task ChangeSettingsAsync(Action<DatasetSettingsChange> change) => WriteAsync(async () =>
@@ -392,10 +423,14 @@ else
 
     private async Task DeletedAsync((string Message, string? Problem) done)
     {
+        var deleted = _deleting ?? [];
         _deleting = null;
         _problem = done.Problem;
         Say(done.Message);
         await LookAsync();
+
+        // The next picture of that name is another one.
+        foreach (var item in deleted) _missing.Remove(item.Media.Name);
         await List.RefreshAsync();
     }
 }

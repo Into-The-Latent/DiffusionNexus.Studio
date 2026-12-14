@@ -46,6 +46,10 @@ public sealed class DatasetReader
     {
         ArgumentNullException.ThrowIfNull(version);
 
+        // The old app gave an old dataset its "V1": the pictures are not gone, they are in another place now.
+        if (version.IsDatasetRoot && HasVersionFolders(version.Folder))
+            throw new DirectoryNotFoundException($"The pictures of {version.Folder} are in version folders now.");
+
         var media = MediaIn(Files(version.Folder));
         var ratings = DatasetRatings.Load(version.Folder);
 

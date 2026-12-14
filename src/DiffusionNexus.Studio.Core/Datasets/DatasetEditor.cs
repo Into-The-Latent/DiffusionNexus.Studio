@@ -21,6 +21,9 @@ public sealed record DeleteResult(int Deleted, IReadOnlyList<string> NotDeleted,
     /// <summary>The numbers of the versions that could not be deleted.</summary>
     public IReadOnlyList<int> RefusedVersions { get; init; } = [];
 
+    /// <summary>What is left on the disk of versions that are gone from the dataset: folders with files Windows would not delete.</summary>
+    public IReadOnlyList<string> Leftovers { get; init; } = [];
+
     /// <summary>They were all the dataset had, so its folder is gone too.</summary>
     public bool WholeDataset { get; init; }
 }
@@ -111,7 +114,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
                 if (parent.IsDatasetRoot) MoveIntoVersionOne(now);
 
                 var folder = Path.Combine(now.Folder, $"V{number}");
-                Directory.Move(temp, folder);
+                AtomicFile.Patiently(() => Directory.Move(temp, folder));
                 try
                 {
                     DatasetSettingsFile.Update(now.Folder, c => c.AddVersion(number, parent.Number, parent.IsNsfw));
@@ -149,10 +152,11 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             var chosen = now.Versions.Where(v => versions.Contains(v.Number)).ToList();
             if (chosen.Count == 0) throw new DatasetFileException("What was chosen is no longer there.");
 
+            var leftovers = new List<string>();
             if (chosen.Count == now.Versions.Count)
             {
-                return await DeleteAsync(now.Folder, forGood)
-                    ? new DeleteResult(chosen.Count, []) { Versions = Numbers(chosen), WholeDataset = true }
+                return await DeleteAsync(now.Folder, forGood, leftovers)
+                    ? new DeleteResult(chosen.Count, []) { Versions = Numbers(chosen), WholeDataset = true, Leftovers = leftovers }
                     : new DeleteResult(0, [now.Folder]) { RefusedVersions = Numbers(chosen) };
             }
 
@@ -164,7 +168,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
                 if (ct.IsCancellationRequested) return Result(stopped: true);
 
                 var version = chosen[i];
-                if (await DeleteAsync(version.Folder, forGood))
+                if (await DeleteAsync(version.Folder, forGood, leftovers))
                 {
                     gone.Add(version);
                     left.Remove(version.Number);
@@ -190,7 +194,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
 
             DeleteResult Result(bool stopped) => new(gone.Count, [.. stayed.Select(v => v.Folder)], stopped)
             {
-                Versions = Numbers(gone), RefusedVersions = Numbers(stayed)
+                Versions = Numbers(gone), RefusedVersions = Numbers(stayed), Leftovers = leftovers
             };
         }, "The version could not be deleted", CancellationToken.None);
 
@@ -391,7 +395,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
     }
 
     // Not to be cancelled: whether the item went must be known.
-    private async Task<bool> DeleteAsync(string path, bool forGood)
+    private async Task<bool> DeleteAsync(string path, bool forGood, List<string>? leftovers = null)
     {
         if (!forGood) return await bin.MoveAsync(path, CancellationToken.None).ConfigureAwait(false);
 
@@ -399,7 +403,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         {
             if (Directory.Exists(path))
             {
-                DeleteFolderForGood(path);
+                if (DeleteFolderForGood(path) is { } leftover) leftovers?.Add(leftover);
             }
             else
             {
@@ -418,20 +422,26 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
 
     // Windows deletes file by file and stops at one that is in use: most of the version would be gone, and the answer "not
     // deleted". A new name is given to all of it or not at all, and not while a file in it is in use.
-    private static void DeleteFolderForGood(string path)
+    // With that the folder is gone for both apps. Should Windows keep a file all the same, the rest's place is returned.
+    private static string? DeleteFolderForGood(string path)
     {
         var doomed = Path.Combine(Path.GetDirectoryName(path)!, ".deleting-" + Guid.NewGuid().ToString("N"));
         Directory.Move(path, doomed);
         try
         {
-            // Not through a link: what it leads to is not deleted either.
+            // Folders too. Not through a link: what it leads to is not deleted either.
             var own = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            foreach (var file in new DirectoryInfo(doomed).EnumerateFiles("*", own)) AtomicFile.MakeWritable(file);
-            Directory.Delete(doomed, recursive: true);
+            foreach (var entry in new DirectoryInfo(doomed).EnumerateFileSystemInfos("*", own).Prepend(new DirectoryInfo(doomed)))
+            {
+                if (entry.Attributes.HasFlag(FileAttributes.ReadOnly)) entry.Attributes &= ~FileAttributes.ReadOnly;
+            }
+
+            AtomicFile.Patiently(() => Directory.Delete(doomed, recursive: true));
+            return null;
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {
-            throw new DatasetFileException($"Not everything could be deleted. The rest is in {doomed}: {ex.Message}", ex);
+            return doomed;
         }
     }
 

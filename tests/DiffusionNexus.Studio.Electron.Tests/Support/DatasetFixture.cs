@@ -61,8 +61,32 @@ internal sealed class DatasetFixture : IDisposable
     public DatasetContent Content(string name, int version) =>
         new DatasetReader().ReadContent(Read(name).Versions.Single(v => v.Number == version));
 
+    /// <summary>A file in a version that Windows refuses to delete, while the version's folder can be renamed.</summary>
+    public void Undeletable(string dataset, string version)
+    {
+        var file = Write(Path.Combine(dataset, version, "Notes", "keep.txt"));
+        _denied.Add(Path.GetFileName(Path.GetDirectoryName(file))!);
+        Access(file, "/deny", $"{Me}:(D)");
+        Access(Path.GetDirectoryName(file)!, "/deny", $"{Me}:(DC)");
+    }
+
+    private readonly List<string> _denied = [];
+
+    private static string Me => $"{Environment.UserDomainName}\\{Environment.UserName}";
+
+    private static void Access(string path, params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("icacls") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in (string[])[path, .. arguments]) start.ArgumentList.Add(argument);
+        using var icacls = System.Diagnostics.Process.Start(start)!;
+        icacls.StandardOutput.ReadToEnd();
+        icacls.WaitForExit();
+    }
+
     public void Dispose()
     {
+        if (_denied.Count > 0) Access(Home, "/remove:d", Me, "/T", "/C");
+
         // A look at the folders, or a preview being made, may outlive the page that asked for it.
         for (var attempt = 0; Directory.Exists(Home); attempt++)
         {

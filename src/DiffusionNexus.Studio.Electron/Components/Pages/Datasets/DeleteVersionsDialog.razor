@@ -4,7 +4,10 @@
 @inject DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList List
 
 @* Which versions of a dataset go. What the Recycle Bin refuses stays, and deleting it for good is a question of its own. *@
-@if (_refused.Count == 0)
+@if (_closing)
+{
+}
+else if (_refused.Count == 0)
 {
     <Dialog @key="1" Title="@($"Delete from {Dataset.Name}")" ConfirmLabel="Move to the Recycle Bin" Danger="true" ConfirmDisabled="@(_chosen.Count == 0)"
             Summary="@Summary" Busy="@_busy" OnConfirm="() => DeleteAsync(false)" OnCancel="CancelAsync">
@@ -44,8 +47,8 @@ else
     /// <summary>The versions that are ticked at first.</summary>
     [Parameter, EditorRequired] public IReadOnlyCollection<int> Chosen { get; set; } = [];
 
-    /// <summary>Something was deleted; the text says what.</summary>
-    [Parameter, EditorRequired] public EventCallback<string> OnDeleted { get; set; }
+    /// <summary>Something was deleted: what to tell the user, and what is left of it on the disk (null: nothing).</summary>
+    [Parameter, EditorRequired] public EventCallback<(string Message, string? Problem)> OnDeleted { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
@@ -54,7 +57,10 @@ else
     // What went, as the deletion itself reported it: the lists of the page change while this is open.
     private readonly List<int> _inTheBin = [];
     private readonly List<int> _forGood = [];
+    private readonly List<string> _leftovers = [];
     private bool _wholeDataset;
+    private bool _closing;
+    private bool _disposed;
     private IReadOnlyList<int> _refused = [];
     private string? _error;
     private readonly CancellationTokenSource _stop = new();
@@ -66,11 +72,31 @@ else
 
     protected override void OnInitialized() => _chosen.UnionWith(Chosen);
 
+    /// <summary>
+    /// What went without the user having been told, while the second question is open: for a page that has to take this away.
+    /// Without the dataset's name, which the content mode may just have hidden.
+    /// </summary>
+    public string? Unreported => _busy is null && !_closing && _inTheBin.Count + _forGood.Count > 0
+        ? DatasetText.Deleted(What(_inTheBin, named: false), What(_forGood, named: false))
+        : null;
+
     // Only what shows can go: the content mode or the folders may have changed while this is open.
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
-        if (_busy is null) _chosen.IntersectWith(Visible.Select(v => v.Number));
+        if (_busy is not null || _closing) return;
+
+        _chosen.IntersectWith(Visible.Select(v => v.Number));
+        if (_refused.Count == 0) return;
+
+        _refused = Showing(_refused);
+        if (_refused.Count > 0) return;
+
+        // Nothing is left to ask about.
+        _closing = true;
+        await CancelAsync();
     }
+
+    private IReadOnlyList<int> Showing(IEnumerable<int> versions) => [.. versions.Where(n => Visible.Any(v => v.Number == n)).Order()];
 
     private void Choose(int version, bool chosen)
     {
@@ -78,12 +104,16 @@ else
         else _chosen.Remove(version);
     }
 
-    public void Dispose() => _stop.Cancel();
+    public void Dispose()
+    {
+        _disposed = true;
+        _stop.Cancel();
+    }
 
     private async Task DeleteAsync(bool forGood)
     {
         _error = null;
-        IReadOnlyList<int> asked = forGood ? [.. _refused.Where(n => Visible.Any(v => v.Number == n))] : [.. _chosen.Order()];
+        var asked = Showing(forGood ? _refused : _chosen);
         _busy = "Deleting";
         StateHasChanged();
         try
@@ -91,14 +121,16 @@ else
             var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); });
             var result = await Editor.DeleteVersionsAsync(Dataset, asked, forGood, progress, _stop.Token);
             (forGood ? _forGood : _inTheBin).AddRange(result.Versions);
+            _leftovers.AddRange(result.Leftovers);
             _wholeDataset = result.WholeDataset;
-            if (result.RefusedVersions.Count == 0 || result.Stopped)
+            var ask = Showing(result.RefusedVersions);
+            if (ask.Count == 0 || result.Stopped)
             {
-                await OnDeleted.InvokeAsync(Message(result.Stopped, result.RefusedVersions));
+                await ReportAsync(result.Stopped, result.RefusedVersions);
                 return;
             }
 
-            _refused = result.RefusedVersions;
+            _refused = ask;
             if (forGood) _error = "It could not be deleted. A file in it is in use by another program.";
         }
         catch (DatasetFileException ex)
@@ -116,11 +148,14 @@ else
     // declined: what did go to the Recycle Bin before it is still reported.
     private Task CancelAsync()
     {
-        if (_busy is null) return _inTheBin.Count + _forGood.Count > 0 ? OnDeleted.InvokeAsync(Message(stopped: false, stayed: [])) : OnCancel.InvokeAsync();
+        if (_busy is null) return _inTheBin.Count + _forGood.Count > 0 ? ReportAsync(stopped: false, stayed: []) : OnCancel.InvokeAsync();
 
         _stop.Cancel();
         return Task.CompletedTask;
     }
+
+    private Task ReportAsync(bool stopped, IReadOnlyList<int> stayed) => OnDeleted.InvokeAsync((Message(stopped, stayed),
+        _leftovers.Count == 0 ? null : $"Windows did not delete every file. What is left is in {string.Join(" and ", _leftovers)}. You can delete it in Explorer."));
 
     private string Message(bool stopped, IReadOnlyList<int> stayed) =>
         DatasetText.Deleted(What(_inTheBin, named: true), What(_forGood, named: _inTheBin.Count == 0))
@@ -129,7 +164,7 @@ else
 
     private string? What(List<int> versions, bool named) =>
         versions.Count == 0 ? null
-        : _wholeDataset && (_inTheBin.Count == 0 || _forGood.Count == 0) ? Dataset.Name
-        : named ? $"{DatasetText.Names(versions)} of {Dataset.Name}"
+        : _wholeDataset && (_inTheBin.Count == 0 || _forGood.Count == 0) ? _disposed ? "The dataset" : Dataset.Name
+        : named && !_disposed ? $"{DatasetText.Names(versions)} of {Dataset.Name}"
         : DatasetText.Names(versions);
 }

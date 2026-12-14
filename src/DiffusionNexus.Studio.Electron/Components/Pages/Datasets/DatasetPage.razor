@@ -33,7 +33,7 @@
 
         @* Keyed: another version is another list, with its own selection, viewer and undo steps. *@
         <VersionView @ref="_view" @key="@((_dataset.Name, _version.Number))" Dataset="_dataset" Version="_version" Step="@StepName" Categories="List.Current.Categories"
-                     Say="text => _toast.Show(text)" />
+                     Say="text => _toast.Show(text)" OnCaptionSave="CaptionSaved" />
     }
     else if (_dataset is { Versions.Count: 0 } unreadable && (ContentModes.Mode == ContentMode.Nsfw || !unreadable.IsNsfw))
     {
@@ -61,6 +61,10 @@
         <div class="ds-surface">
             <p class="ds-surface-title">"@Name" is not there</p>
             <p>@(List.Current.Error ?? (List.Current.RootFound ? "The dataset folder has no dataset with this name." : "The dataset folder cannot be found. Its drive may be off."))</p>
+            @if (_error is not null)
+            {
+                <p class="ds-problem" role="alert">@_error</p>
+            }
             <p><a href="datasets">Back to datasets</a></p>
         </div>
     }
@@ -76,7 +80,7 @@
     }
     @if (_deleting && _dataset is not null && _version is not null)
     {
-        <DeleteVersionsDialog Dataset="_dataset" Visible="_visible.Items" HiddenCount="_visible.HiddenCount" Chosen="[_version.Number]"
+        <DeleteVersionsDialog @ref="_deleteDialog" Dataset="_dataset" Visible="_visible.Items" HiddenCount="_visible.HiddenCount" Chosen="[_version.Number]"
                               OnDeleted="DeletedAsync" OnCancel="() => _deleting = false" />
     }
 </div>
@@ -95,6 +99,7 @@
     private DatasetVersion? _version;
     private VisibleSet<DatasetVersion> _visible = new([], 0);
     private VersionView? _view;
+    private DeleteVersionsDialog? _deleteDialog;
     private string? _note;
     private string? _error;
     private bool _creating;
@@ -160,9 +165,20 @@
         Settle();
 
         // The question does not come back with the dataset.
-        if (_version is null) _creating = _deleting = false;
+        if (_version is null)
+        {
+            if (_deleting && _deleteDialog?.Unreported is { } went) _toast.Show(went);
+            _creating = _deleting = false;
+        }
+
         StateHasChanged();
     });
+
+    // The text the page stayed for is saved, or taken back.
+    private void CaptionSaved()
+    {
+        if (_stays) Post();
+    }
 
     private void OnReturned() => _ = List.RefreshAsync();
 
@@ -177,8 +193,10 @@
         {
             if (StaysFor(_version)) return;
 
+            // The address decides again when it is back: the same version as before, not the newest.
             _dataset = null;
             _version = null;
+            _address = null;
             return;
         }
 
@@ -193,6 +211,16 @@
         }
 
         if (dataset.Versions.All(v => v.Number != _version?.Number) && StaysFor(_version)) return;
+
+        // Its folder cannot be read at the moment: nothing is known about its versions, not even that one is gone.
+        if (dataset.Versions.Count == 0)
+        {
+            _dataset = dataset;
+            _version = null;
+            _address = null;
+            _visible = new([], 0);
+            return;
+        }
 
         if (_stays)
         {
@@ -237,6 +265,8 @@
             return false;
         }
 
+        // What shows of it still follows the content mode.
+        if (_dataset is not null) _visible = ContentRules.Filter(_dataset.Versions, v => v.IsNsfw, ContentModes.Mode);
         _stays = true;
         _note = $"V{version.Number} of {_dataset?.Name} cannot be found at the moment. The page stays because a caption on it is not saved yet.";
         return true;
@@ -280,7 +310,7 @@
         StateHasChanged();
     }
 
-    private async Task DeletedAsync(string what)
+    private async Task DeletedAsync((string Message, string? Problem) done)
     {
         _deleting = false;
         _deletedHere = true;
@@ -289,12 +319,14 @@
 
         Settle();
         _deletedHere = false;
-        if (_dataset is null)
+        _error = done.Problem;
+        if (_dataset is null && done.Problem is null)
         {
             Navigation.NavigateTo("datasets");
             return;
         }
 
-        _toast.Show(what);
+        _toast.Show(done.Message);
+        StateHasChanged();
     }
 }

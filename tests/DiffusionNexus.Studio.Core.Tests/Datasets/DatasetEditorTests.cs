@@ -662,6 +662,22 @@ public sealed class DatasetEditorTests : IDisposable
         _folder.Snapshot().Should().Equal(before);
     }
 
+    // ---------- review round 3 ----------
+
+    // Explorer makes a folder read-only when it gets a picture of its own.
+    [Fact]
+    public async Task DeleteForGood_AlsoTakesReadOnlyFolders()
+    {
+        Seed();
+        _folder.Write(@"set\V2\x.png");
+        var notes = new DirectoryInfo(_folder.PathOf("set", "V1", "TrainingRuns"));
+        notes.Attributes |= FileAttributes.ReadOnly;
+
+        (await _editor.DeleteVersionsAsync(Read(), [1], forGood: true)).Versions.Should().Equal(1);
+
+        _folder.Names("set").Should().Equal(".dataset", "V2");
+    }
+
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>
     {
         public List<FileProgress> Seen { get; } = [];

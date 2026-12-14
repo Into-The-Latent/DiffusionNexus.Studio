@@ -120,14 +120,21 @@ public sealed class DatasetExport(IRecycleBin bin)
                 Directory.CreateDirectory(temp);
                 Copy(items, temp, progress, ct);
 
-                if (emptyFirst && Directory.Exists(folder) && !await bin.MoveAsync(folder, CancellationToken.None))
+                var emptied = emptyFirst && Directory.Exists(folder);
+                if (emptied && !await bin.MoveAsync(folder, CancellationToken.None))
                 {
                     throw new DatasetFileException(
                         $"{folder} could not be moved to the Recycle Bin, so nothing was exported. A file in it may be in use.");
                 }
 
-                if (Directory.Exists(folder)) await MoveInAsync(items, temp, folder);
-                else Directory.Move(temp, folder);
+                try
+                {
+                    await PutInPlaceAsync(items, temp, folder);
+                }
+                catch (DatasetFileException ex) when (emptied)
+                {
+                    throw new DatasetFileException($"{ex.Message} What was there before is in the Recycle Bin.", ex);
+                }
             }
             finally
             {
@@ -168,6 +175,25 @@ public sealed class DatasetExport(IRecycleBin bin)
         static string Inside(string folder) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
     }
 
+    // A new folder comes as a whole. While one of the copies is open, Windows does not rename it: then file by file.
+    private async Task PutInPlaceAsync(IReadOnlyList<DatasetItem> items, string from, string folder)
+    {
+        if (!Directory.Exists(folder))
+        {
+            try
+            {
+                AtomicFile.Patiently(() => Directory.Move(from, folder));
+                return;
+            }
+            catch (Exception ex) when (AtomicFile.IsIo(ex))
+            {
+                Directory.CreateDirectory(folder);
+            }
+        }
+
+        await MoveInAsync(items, from, folder);
+    }
+
     // One picture after the other with its caption, so that each is whole when one of them cannot be replaced.
     private async Task MoveInAsync(IReadOnlyList<DatasetItem> items, string from, string folder)
     {
@@ -183,12 +209,11 @@ public sealed class DatasetExport(IRecycleBin bin)
             var old = Path.Combine(folder, caption);
             try
             {
-                File.Move(Path.Combine(from, name), Path.Combine(folder, name), overwrite: true);
-                if (File.Exists(Path.Combine(from, caption)))
-                {
-                    File.Move(Path.Combine(from, caption), old, overwrite: true);
-                }
-                else if (!HasCaption(items[i]) && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old)
+                // Both or none: a new picture with the words of the old one would be trained like that.
+                var names = File.Exists(Path.Combine(from, caption)) ? new[] { caption, name } : [name];
+                MoveTogether(names, from, folder);
+
+                if (names.Length == 1 && !HasCaption(items[i]) && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old)
                          && !await bin.MoveAsync(old, CancellationToken.None))
                 {
                     // It replaced a picture that had words: trained with them it would learn something wrong.
@@ -199,6 +224,34 @@ public sealed class DatasetExport(IRecycleBin bin)
             {
                 throw new DatasetFileException($"{i} of {items.Count} exported into {folder}, then it stopped at {name}: {ex.Message}", ex);
             }
+        }
+    }
+
+    private static void MoveTogether(IReadOnlyList<string> names, string from, string folder)
+    {
+        static string Aside(string name) => ".old-" + name;
+
+        var aside = new List<string>();
+        var moved = new List<string>();
+        try
+        {
+            foreach (var name in names.Where(n => File.Exists(Path.Combine(folder, n))))
+            {
+                AtomicFile.Patiently(() => File.Move(Path.Combine(folder, name), Path.Combine(from, Aside(name)), overwrite: true));
+                aside.Add(name);
+            }
+
+            foreach (var name in names)
+            {
+                AtomicFile.Patiently(() => File.Move(Path.Combine(from, name), Path.Combine(folder, name)));
+                moved.Add(name);
+            }
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            foreach (var name in moved) AtomicFile.TryDelete(Path.Combine(folder, name));
+            foreach (var name in aside) AtomicFile.Patiently(() => File.Move(Path.Combine(from, Aside(name)), Path.Combine(folder, name), overwrite: true));
+            throw;
         }
     }
 

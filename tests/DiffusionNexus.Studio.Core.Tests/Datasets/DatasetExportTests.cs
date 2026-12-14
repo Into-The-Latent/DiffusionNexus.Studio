@@ -314,6 +314,62 @@ public sealed class DatasetExportTests : IDisposable
         DatasetExport.FilesIn(_target.PathOf("datasets"), "set").Should().Be(2, "emptying takes them all");
     }
 
+    // ---------- review round 3 ----------
+
+    // What a virus scanner does with a file that was just written. Windows then refuses to rename the folder it is in.
+    private FileStream? _held;
+
+    private Progress HoldACopyAtTheEnd(FileShare share) => new(p =>
+    {
+        if (p.Done < p.Total) return;
+
+        var copies = Directory.GetDirectories(_target.PathOf("datasets"), ".export-*").Single();
+        _held = new FileStream(Path.Combine(copies, "b.png"), FileMode.Open, FileAccess.Read, share);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ToToolkit_ACopyThatIsBeingScanned_StillArrives(bool emptyFirst)
+    {
+        if (emptyFirst) _target.Write(@"datasets\set\other.png", "other");
+        else _target.Folder("datasets");
+
+        await _export.ToToolkitAsync(_items, _target.PathOf("datasets"), "set", emptyFirst, HoldACopyAtTheEnd(FileShare.ReadWrite | FileShare.Delete));
+
+        _held!.Dispose();
+        _target.Names("datasets", "set").Should().Equal("a.png", "a.txt", "b.png");
+    }
+
+    [Fact]
+    public async Task ToToolkit_EmptyFirst_ThatFailsAfterwards_SaysWhereTheOldOnesAre()
+    {
+        _target.Write(@"datasets\set\other.png", "other");
+
+        var export = () => _export.ToToolkitAsync(_items, _target.PathOf("datasets"), "set", emptyFirst: true, HoldACopyAtTheEnd(FileShare.Read));
+
+        (await export.Should().ThrowAsync<DatasetFileException>()).Which.Message.Should().Contain("1 of 2").And.Contain("Recycle Bin");
+        _held!.Dispose();
+        File.ReadAllText(_target.PathOf("datasets", "set", "a.txt")).Should().Be("caption a");
+    }
+
+    [Fact]
+    public async Task ToToolkit_Keep_ACaptionInUse_LeavesItsPictureToo()
+    {
+        _target.Write(@"datasets\set\a.png", "old a");
+        _target.Write(@"datasets\set\a.txt", "old words a");
+        using (new FileStream(_target.PathOf("datasets", "set", "a.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var export = () => _export.ToToolkitAsync(_items, _target.PathOf("datasets"), "set", emptyFirst: false, null);
+
+            (await export.Should().ThrowAsync<DatasetFileException>()).Which.Message.Should().Contain("0 of 2");
+        }
+
+        File.ReadAllText(_target.PathOf("datasets", "set", "a.png")).Should().Be("old a");
+        File.ReadAllText(_target.PathOf("datasets", "set", "a.txt")).Should().Be("old words a");
+        _target.Names("datasets", "set").Should().Equal("a.png", "a.txt");
+    }
+
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>
     {
         public void Report(FileProgress value) => seen(value);

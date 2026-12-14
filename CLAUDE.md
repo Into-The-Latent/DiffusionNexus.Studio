@@ -275,7 +275,9 @@ same format**: both apps work on them side by side. There is no database and no 
   - Electron.NET's answer does not name its item, so `ElectronRecycleBin` asks one at a time.
   - A long deletion can be stopped between two items, and what was refused or left is always said. The notice is built from what
     `DeleteResult` reports, never from the lists of the page: those change while a dialog is open.
-  - Deleting a folder for good renames it first (`.deleting-…`), because that works for all of it or not at all.
+  - Deleting a folder for good renames it first (`.deleting-…`), because that works for all of it or not at all. From then on the
+    version counts as gone; files Windows keeps all the same are `DeleteResult.Leftovers`, and the page names their place.
+  - Rename a folder that was just written with `AtomicFile.Patiently`: a virus scanner may have a file in it open.
   - A version in the bin keeps its entries in `config.json`, so restoring it brings back its NSFW mark and runs. Only a "safe" mark
     goes: the old app picks the newest version marked safe without checking that it exists.
 - **`.dataset\config.json`:** read again right before each write, only the changed value is written. **Never add a key of Studio's
@@ -285,6 +287,8 @@ same format**: both apps work on them side by side. There is no database and no 
   classes. Any change of a format starts there.
 - **An open dialog follows the content mode:** what SFW mode hides meanwhile is no longer chosen in it.
 - **A caption that is not saved keeps its page:** `DatasetPage` stays on a version that is gone as long as `VersionView` has one.
+- **Saves of one file run one after the other** (`_captionSaves`, `_ratingSave`): a second change while the first is being saved
+  would be compared with a state that is about to change, and get lost.
 - **Captions** are saved when their box is left, never with a button. A text that cannot be saved stays in its box. One that
   somebody else changed meanwhile is put one Undo step back. Text boxes use `\n`; the file keeps its own line ends.
   Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).

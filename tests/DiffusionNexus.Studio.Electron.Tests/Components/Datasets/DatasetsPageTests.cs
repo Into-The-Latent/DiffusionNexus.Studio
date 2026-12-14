@@ -1,5 +1,6 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
 using DiffusionNexus.Studio.Electron.Services;
 using FluentAssertions;
@@ -431,6 +432,46 @@ public class DatasetsPageTests : DatasetPagesContext
         Settings.Settings = Settings.Settings with { DatasetsFlattened = true };
 
         RenderPage().Find(".hidden-note").TextContent.Should().Be("1 dataset and 1 version hidden by SFW mode");
+    }
+
+    // ---------- review round 3 ----------
+
+    [Fact]
+    public void DeleteForGood_WithALeftover_SaysWhereItIs()
+    {
+        Fixture.Picture(@"Cat\V1\1.png");
+        Fixture.Undeletable("Cat", "V1");
+        Fixture.Bin.Refused.Add("Cat");
+        var cut = RenderPage();
+        OpenMenu(cut, "Cat", "Delete…");
+        Do(cut, () => cut.Find(".dlg-go").Click());
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), TimeSpan.FromSeconds(10));
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".ds-problem").TextContent.Should().Contain(".deleting-"), TimeSpan.FromSeconds(10));
+        cut.Find(".toast").TextContent.Should().Be("Cat deleted for good.");
+    }
+
+    // Nothing of it shows, so there is nothing to choose from.
+    [Fact]
+    public void ADatasetThatCannotBeRead_HasNoDelete()
+    {
+        ListInstead = new OneUnreadable(Fixture.Root);
+        var cut = RenderPage();
+
+        Do(cut, () => cut.Find(".ds-more").Click(new MouseEventArgs()));
+
+        cut.FindAll("[role=menuitem]").Select(i => i.TextContent.Trim()).Should().Equal("Open folder");
+    }
+
+    private sealed class OneUnreadable(string root) : Electron.Services.Datasets.IDatasetList
+    {
+        public Electron.Services.Datasets.DatasetListState Current { get; } = new(root, true,
+            [new Dataset("Robot", Path.Combine(root, "Robot"), null, null, "This dataset cannot be read: Access is denied.", [])], [], null);
+
+        public event Action? Changed { add { } remove { } }
+
+        public Task<Electron.Services.Datasets.DatasetListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
     }
 
     [Fact]
