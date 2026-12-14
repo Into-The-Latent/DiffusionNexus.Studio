@@ -275,3 +275,27 @@ rounds before asking for the merge. The licence inventory is regenerated with th
 - The captions' Undo lasts as long as the page is open.
 - Saving an empty caption writes an empty file, as the old app does.
 - A picture restored from the Recycle Bin comes back without its rating.
+
+## As built
+
+What differs from the text above, or was settled while building (2026-12-14):
+
+- **A settings file that cannot be read** makes its versions count as NSFW: the marks may be in it, and SFW mode must not show
+  them. The pictures can still be rated and captioned.
+- **Captions dropped from another folder** find their picture when only one in the batch has their name.
+- **A caption on its own** for a picture that has one shows both texts and two choices: take the new one, keep the old one.
+- **ZIP files** are unpacked folder by folder, not flattened as in the old app: a picture can never get the caption of another
+  folder's picture.
+- **A picture file that is cut off** shows the part that is there. One that is no picture says "No preview".
+- **A caption typed while the window closes**, or before the page is loaded again, is saved: the script leaves the box and holds the
+  page for 0.3 s. Found missing in the real window.
+- **An old dataset without version folders** takes its training runs along into `V1` when it gets a second version. The old app
+  leaves them behind.
+- **In AI-Toolkit**, "keep" also removes the caption of a picture that is replaced by one without a caption.
+- **`DIFFUSIONNEXUS_STUDIO_DATA`** gives a test run of the app its own data folder.
+- The import section in Settings no longer lists the dataset folder: it has its own section now.
+
+Checked on the owner's folders, read only: 22 datasets, 42 versions, 1,951 pictures and 3 videos, the same as an independent count;
+none of 4,753 files and folders changed. The list takes 20 ms, the biggest version (160 pictures) opens in under a second, and its
+first previews take another 0.7 s.
+
