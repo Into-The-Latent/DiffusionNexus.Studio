@@ -37,7 +37,7 @@ CodeSwitchX sets it under Settings > Yard, for all its apps at once. By hand:
 Wherever this page says `E:\StableVersion`, it then means that folder. The script reads the saved value, so a
 terminal that was open before the change uses the new folder too. Before anything is built, it stops when the
 value is no full path, when the drive is not there, when the folder is inside the repo, when it is an
-installed version or lies in one, when it holds a real folder named `DiffusionNexusStudio` (a clone of this repo, say), and when no folder link can be made in it (a
+installed version or lies in one, when it holds a real folder named `DiffusionNexusStudio` (a clone of this repo, or what a copy of the stable folder makes of the link), and when no folder link can be made in it (a
 network share, an exFAT drive).
 
 Builds made before stay in the old folder; delete them by hand. Your settings and library are in neither. A

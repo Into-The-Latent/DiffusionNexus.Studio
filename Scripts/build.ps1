@@ -110,8 +110,10 @@ if ($stable) {
     Assert-InstallRootUsable $InstallRoot
     $version    = "$(Get-NextReleaseVersion).$(Get-CommitCount)"
     $InstallDir = Get-VersionedInstallDir -InstallRoot $InstallRoot -Version $version
+    $running = @(Get-RunningStudio | Where-Object { -not (Test-PathUnder $_.ExecutablePath $InstallDir) })
     if ((Test-StableInstalled $InstallDir) -and (Repair-StableInstall $InstallRoot $InstallDir -NoShortcut:$NoShortcut)) {
         Write-Ok "$version was already installed, so nothing was built"
+        Write-RunningStudio $running $InstallDir -Stable
         exit $(if ($NoShortcut -or (Test-ShortcutOpens (Get-CurrentLinkPath $InstallRoot))) { 0 } else { 1 })
     }
     Assert-StableTargetFree -InstallDir $InstallDir -Version $version
@@ -266,13 +268,7 @@ if ($stable) {
 Write-Host ""
 Write-Host "  Build complete - DiffusionNexus Studio $version$(if (-not $stable) { ' (one-off)' })" -ForegroundColor Green
 
-# Studio runs once per user, the installed release included: a second start only brings up the first.
-foreach ($process in Get-RunningStudio) {
-    Write-Warn "Studio is still running from $($process.ExecutablePath) (PID $($process.ProcessId)). Close it before you start this build: only one Studio runs at a time."
-    if ($stable -and (Test-StartedThroughLink $process.ExecutablePath -LeadsTo $InstallDir)) {
-        Write-Warn "It was started through $startDir, which now leads to the new version, so files it opens from now on are the new version's. Restart it soon."
-    }
-}
+Write-RunningStudio @(Get-RunningStudio) $InstallDir -Stable:$stable
 Write-Host "  Start it: " -NoNewline
 Write-Host (Join-Path $startDir $AppExeName) -ForegroundColor White
 Write-Host ""

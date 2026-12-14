@@ -128,6 +128,10 @@ function Assert-InstallRootUsable {
     }
     $current = Get-CurrentLinkPath $InstallRoot
     if ((Test-Path -LiteralPath $current) -and -not (Get-DirectoryLinkTarget $current)) {
+        if ((Test-OurInstall $current) -or -not (Test-DirectoryHasContent $current)) {
+            Fail "Stable builds go to $InstallRoot, and $current is a folder there, not the link to the newest version." (
+                @("A copy of the stable folder turns that link into a folder. It holds nothing of yours: delete it, then run the build again.") + $hints)
+        }
         Fail "Stable builds go to $InstallRoot, and $current is a folder of its own there, not the link to the newest version." (
             @("With a root such as D:\Repos it is a clone of this repo. The link could not be made, and CodeSwitchX's Yard would not see the build.") + $hints)
     }
@@ -490,6 +494,20 @@ function Test-StartedThroughLink {
     param([string]$ExecutablePath, [string]$LeadsTo)
     $target = Get-DirectoryLinkTarget ([System.IO.Path]::GetDirectoryName((Resolve-FullPath $ExecutablePath)))
     return [bool]$target -and (Test-SamePath $target $LeadsTo)
+}
+
+# Says which Studio still runs and what that means for the version in $InstallDir. Studio runs once per user,
+# the installed release included: a second start only brings up the first. For a repair the list has to be made
+# before the links are: afterwards the path of a Studio that was started through the link leads to this version,
+# whatever it runs.
+function Write-RunningStudio {
+    param($Running, [string]$InstallDir, [switch]$Stable)
+    foreach ($process in $Running) {
+        Write-Warn "Studio is still running from $($process.ExecutablePath) (PID $($process.ProcessId)). Close it before you start this build: only one Studio runs at a time."
+        if ($Stable -and (Test-StartedThroughLink $process.ExecutablePath -LeadsTo $InstallDir)) {
+            Write-Warn "It was started through $([System.IO.Path]::GetDirectoryName($process.ExecutablePath)), which now leads to the new version, so files it opens from now on are the new version's. Restart it soon."
+        }
+    }
 }
 
 # --- install folders ---------------------------------------------------------------------------

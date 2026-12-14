@@ -31,6 +31,7 @@ function dotnet {
     Add-Content -LiteralPath $FakeLog "dotnet $($args -join ' ') [in $((Get-Location).ProviderPath)]"
     if ($args[0] -eq '--version') { if ($env:FAKE_SDK_MISSING) { $global:LASTEXITCODE = 155; return '9.0.100 [C:\dotnet\sdk]' }; return '10.0.0' }
     if ($env:FAKE_DOTNET_FAILS -eq $args[0]) { $global:LASTEXITCODE = 7; return }
+    if ($args[0] -eq 'test' -and $env:FAKE_TEST_WRITES) { [IO.File]::WriteAllText($env:FAKE_TEST_WRITES, 'keep') }
     if ($args[0] -eq 'publish') {
         $app = Join-Path $PublishDir 'win-unpacked'
         foreach ($file in $RequiredFiles) {
@@ -419,6 +420,24 @@ Write-ShortcutFile $(ConvertTo-Literal "$($f.Root)\DiffusionNexusStudio-0.2.1.2"
     Assert-BuildRefused (Invoke-Build $f) $f "$([regex]::Escape($f.Link)) is a folder of its own there" 'stops the build: CodeSwitchX would never see it'
     Assert-Equal ([IO.File]::ReadAllText("$($f.Link)\mine.txt")) 'keep' 'and is left alone'
     Assert-Equal @(Get-ChildItem -LiteralPath $f.Root).Count 1 'nothing is put beside it'
+    Remove-Item -LiteralPath "$($f.Link)\mine.txt"
+    Assert-BuildRefused (Invoke-Build $f) $f 'A copy of the stable folder turns that link into a folder' 'an empty one is what a copy made of the link'
+    [IO.Directory]::Delete($f.Link)
+    $null = Invoke-Build $f
+    $copy = "$($f.Base)\copy"
+    Copy-Item -LiteralPath $f.Root -Destination $copy -Recurse
+    [void][IO.Directory]::CreateDirectory("$copy\DiffusionNexusStudio")
+    if (Get-LinkTarget "$copy\DiffusionNexusStudio") { [IO.Directory]::Delete("$copy\DiffusionNexusStudio", $false) }
+    Copy-Item -LiteralPath "$($f.Root)\DiffusionNexusStudio-0.2.1.2" -Destination "$copy\DiffusionNexusStudio" -Recurse -Force
+    [IO.File]::WriteAllText($f.Log, '')
+    $atCopy = @{ "saved_$($f.RootVariable)" = $copy }
+    $r = Invoke-Build $f @() $atCopy
+    Assert-BuildRefused $r $f 'A copy of the stable folder turns that link into a folder' 'so is one with our build in it'
+    Assert-True ($r.Output -notmatch 'clone') 'which is not called a clone' $r.Output
+    Remove-Item -LiteralPath "$copy\DiffusionNexusStudio" -Recurse -Force
+    $r = Invoke-Build $f @() $atCopy
+    Assert-True ($r.ExitCode -eq 0 -and (Get-LinkTarget "$copy\DiffusionNexusStudio") -eq "$copy\DiffusionNexusStudio-0.2.1.2") 'and after it is deleted the link is made' $r.Output
+    [IO.Directory]::Delete("$copy\DiffusionNexusStudio", $false)
 
     Write-Host 'A one-off build'
     $f = New-BuildFixture
@@ -443,6 +462,11 @@ Write-ShortcutFile $(ConvertTo-Literal "$($f.Root)\DiffusionNexusStudio-0.2.1.2"
     Assert-BuildRefused (Invoke-Build $f @('-InstallDir', $oneOff)) $f 'holds more than the build that is in it: my clone' 'with something else beside it'
     Assert-True ((Test-Path -LiteralPath "$oneOff\my clone\work.txt") -and (Test-Path -LiteralPath "$oneOff\$studio")) 'and nothing in it is touched'
     Remove-Item -LiteralPath "$oneOff\my clone" -Recurse
+    # The build and the tests take minutes: something may be put there meanwhile.
+    $r = Invoke-Build $f @('-InstallDir', $oneOff) @{ FAKE_TEST_WRITES = "$oneOff\notes.txt" }
+    Assert-True ($r.ExitCode -eq 1 -and $r.Output -match 'holds more than the build that is in it: notes\.txt') 'with something put beside it while the build ran' $r.Output
+    Assert-True ((Test-Path -LiteralPath "$oneOff\notes.txt") -and (Test-Path -LiteralPath "$oneOff\$studio")) 'and nothing in it is touched then either'
+    Remove-Item -LiteralPath "$oneOff\notes.txt"
 
     Write-Host 'A one-off build through a junction'
     $far = "$($f.Base)\far"
@@ -500,6 +524,25 @@ Write-ShortcutFile $(ConvertTo-Literal "$($f.Root)\DiffusionNexusStudio-0.2.1.2"
         Assert-True ($r.ExitCode -eq 0 -and -not $running.HasExited) 'is not closed by a stable build' $r.Output
         Assert-Match $r.Output "still running from .* \(PID $($running.Id)\)" 'is reported at the end'
         Assert-Match $r.Output 'was started through .* which now leads to the new version' 'and what the moved link means for it'
+    }
+    finally { $running.Kill(); $running.WaitForExit() }
+
+    # Somebody went back to the old version, runs it through the link, and then deletes the link to go on with the new one.
+    [IO.Directory]::Delete($f.Link, $false)
+    New-Item -ItemType Junction -Path $f.Link -Target "$($f.Root)\DiffusionNexusStudio-0.2.1.2" | Out-Null
+    $running = Start-StandIn "$($f.Root)\DiffusionNexusStudio-0.2.1.2" $f.Link
+    try {
+        [IO.Directory]::Delete($f.Link, $false)
+        $r = Invoke-Build $f
+        Assert-True ($r.ExitCode -eq 0 -and $r.Output -match 'already installed, so nothing was built') 'an installed version is put right beside it' $r.Output
+        Assert-Match $r.Output "still running from .* \(PID $($running.Id)\)" 'and it is reported then too'
+    }
+    finally { $running.Kill(); $running.WaitForExit() }
+    $running = Start-StandIn "$($f.Root)\DiffusionNexusStudio-0.2.1.3"
+    try {
+        [IO.Directory]::Delete($f.Link, $false)
+        $r = Invoke-Build $f
+        Assert-True ($r.ExitCode -eq 0 -and $r.Output -notmatch 'still running') 'the installed version itself is no reason to close anything' $r.Output
     }
     finally { $running.Kill(); $running.WaitForExit() }
     Push-Commit $f 'four'
