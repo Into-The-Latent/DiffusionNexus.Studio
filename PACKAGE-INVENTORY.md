@@ -36,7 +36,7 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.CodeAnalysis.CSharp.Workspaces | 5.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Microsoft.CodeAnalysis.Workspaces.Common | 5.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Microsoft.CodeAnalysis.Workspaces.MSBuild | 5.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
-| Microsoft.CodeCoverage | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.CodeCoverage | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Data.Sqlite.Core | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Microsoft.EntityFrameworkCore | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Microsoft.EntityFrameworkCore.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
@@ -70,9 +70,9 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.Extensions.Validation | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop.WebAssembly | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.NET.Test.Sdk | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.TestPlatform.ObjectModel | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.TestPlatform.TestHost | 18.12.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.NET.Test.Sdk | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.TestPlatform.ObjectModel | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.TestPlatform.TestHost | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.VisualStudio.SolutionPersistence | 1.0.52 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Microsoft.Win32.SystemEvents | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests | no | allowed |
 | Microsoft.Win32.SystemEvents | 8.0.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
