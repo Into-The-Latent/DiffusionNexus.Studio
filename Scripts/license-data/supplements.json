@@ -12,7 +12,7 @@
       "file": "THIRD-PARTY-NOTICES.txt",
       "license": "MIT",
       "title": "Components inside SkiaSharp's native library (Skia, libpng, libjpeg-turbo, libwebp, zlib, FreeType, DNG SDK and others)",
-      "note": "Published by Microsoft for all of SkiaSharp and HarfBuzzSharp, so it also names parts that are not in the shipped libSkiaSharp.dll. libmicrohttpd (LGPL) is one of them: it belongs to Skia's developer tools (checked in the DLL of 3.119.4 on 2026-12-14: no trace of it)."
+      "note": "Published by Microsoft for all of SkiaSharp and HarfBuzzSharp, so it can name parts that are not in the shipped libSkiaSharp.dll. Up to 3.119.4 it named libmicrohttpd (LGPL), which belongs to Skia's developer tools; 4.159.0 no longer names it, and its DLLs show no trace of it (checked 2026-12-15, as the 3.119.4 DLL was on 2026-12-14)."
     }
   ],
   "supplements": [
