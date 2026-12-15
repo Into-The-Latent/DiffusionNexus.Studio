@@ -180,7 +180,8 @@ public sealed class DatasetPreviews(string folder)
         using var canvas = new SKCanvas(turned);
         canvas.Clear(SKColors.Transparent);
         canvas.SetMatrix(matrix);
-        canvas.DrawBitmap(bitmap, 0, 0);
+        // Nearest sampling: a quarter turn or a flip puts every pixel exactly on a pixel, so nothing is blended.
+        canvas.DrawBitmap(bitmap, 0, 0, SKSamplingOptions.Default);
         return turned;
     }
 
