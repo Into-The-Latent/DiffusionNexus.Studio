@@ -95,3 +95,23 @@ Class layout inside the two new projects, the persistence format of the queue, t
 ## As built
 
 (Filled in as the issues land: deviations and rulings.)
+
+### #42 Settings: folders and keys (2026-12-18)
+
+- **The Civitai key is tried against `/api/v1/me`, not the public model list.** Measured: `models?limit=1` answers 200 for a
+  made-up key (it cannot tell a wrong key from none); `/me` answers 401 for a made-up key and for none, under `Bearer` and the
+  old app's `ApiKey` alike. Not measured: that `/me` answers 200 for a real key. So a rejected key can still be saved with
+  "Save it anyway"; the state line then says "It was not accepted when it was tried". Hugging Face's `whoami-v2` answers 401 for
+  a made-up token, as planned.
+- **The key is sent as `Authorization: Bearer`.** The old app's client sends `ApiKey <key>`; both gave the same answers.
+- **The key box is not bound:** it has no `value` attribute, only `@oninput`, so neither a saved nor a typed key is in any
+  rendered HTML. After a save a new box (`@key`) empties it. Typing again after a rejection takes "Save it anyway" away: it goes
+  with the text that was tried.
+- **Remove** is offered for a saved key and also for one that cannot be read on this PC.
+- `FolderListEdit.CanAdd` has an overload with `out string other`: the listed folder a refusal names. The same folder wins over a
+  folder it is inside, and that over one it contains.
+- `DownloadFolders.ForLoras` answers the chosen folder as the list spells it.
+- `DpapiKeyProtector` is registered through a factory with an `OperatingSystem.IsWindows()` check, for the platform analyzer.
+  `System.Security.Cryptography.ProtectedData` 10.0.16.
+- The model folders' empty state is the one line "No folder for downloads yet."; the plan named none.
+- The remove dialogs carry the plan's sentence only, not the folder's path.
