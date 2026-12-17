@@ -52,7 +52,7 @@ public class LoraViewerPageTests : BunitContext
 
     public LoraViewerPageTests()
     {
-        _cardList = new LoraCardList(_library, _import, _database, read => read());
+        _cardList = new LoraCardList(_library, _import, _database, new DiffusionNexus.Studio.Core.Settings.LoraFolderChanges(), read => read());
         JSInterop.Mode = JSRuntimeMode.Loose;
 
         Services.AddSingleton<ILoraLibrary>(_library);

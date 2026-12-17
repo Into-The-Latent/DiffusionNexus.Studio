@@ -1,0 +1,261 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Accounts
+@inject IApiKeys Keys
+@inject IApiKeyCheck Check
+@inject IDesktopShell Desktop
+
+@* Settings, "Accounts" (#42): the Civitai and Hugging Face keys, DPAPI-protected in settings.json as the old app keeps
+   them. A key never reaches the page: the box is never filled with a saved key, and the typed text is not even bound
+   to it (no value attribute), so it is in no rendered HTML. A new box (@key) empties it after a save. *@
+<section class="li-section" aria-labelledby="ak-heading">
+    <h2 class="li-heading" id="ak-heading">Accounts</h2>
+    <p class="li-quiet">Kept encrypted on this PC. Civitai needs a key for many downloads, Hugging Face only for some models.</p>
+    @if (_loaded)
+    {
+        @foreach (var block in _blocks)
+        {
+            <div class="li-part ak-block @block.Class">
+                <h3 class="li-sub">@block.Site</h3>
+                @if (block.Trying)
+                {
+                    <LibraryWaiting Class="ak-state" Text="Trying the key" />
+                }
+                else
+                {
+                    <p class="ak-state">@StateText(block)</p>
+                }
+                <div class="ak-entry">
+                    <input type="password" class="ak-box" @key="block.Box" autocomplete="off" spellcheck="false"
+                           aria-label="@($"{block.Site} key")" placeholder="Paste a key" disabled="@block.Trying"
+                           @oninput="e => Typed(block, e.Value as string)" />
+                    <button type="button" class="ak-save" disabled="@(block.Trying || ApiKeys.Clean(block.Typed) is null)"
+                            @onclick="() => SaveAsync(block)">Save</button>
+                    @if (block.State is ApiKeyState.Saved or ApiKeyState.Unreadable)
+                    {
+                        <button type="button" class="ak-remove" disabled="@block.Trying" @onclick="() => _removing = block">Remove</button>
+                    }
+                </div>
+                @if (block.Error is not null)
+                {
+                    <div class="ak-refused">
+                        <p class="li-error" role="alert">@block.Error</p>
+                        @if (block.Rejected)
+                        {
+                            <button type="button" class="ak-anyway" @onclick="() => SaveAnywayAsync(block)">Save it anyway</button>
+                        }
+                    </div>
+                }
+                <button type="button" class="ak-get" @onclick="() => Desktop.OpenExternalAsync(block.KeyPage)">Get a key on @block.Site</button>
+            </div>
+        }
+    }
+    else
+    {
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+</section>
+
+@if (_removing is { } removing)
+{
+    <Dialog Title="@($"Remove the {removing.Site} key?")" ConfirmLabel="Remove" Danger="true"
+            OnConfirm="() => RemoveAsync(removing)" OnCancel="() => _removing = null">
+        <p>Downloads that need it will fail until you enter one again.</p>
+    </Dialog>
+}
+
+@code {
+    /// <summary>What one key's block shows. <see cref="Typed"/> is the box's text, kept here only, never rendered.</summary>
+    private sealed class KeyBlock(ApiKeyKind kind, string site, string cssClass, string keyPage)
+    {
+        public ApiKeyKind Kind { get; } = kind;
+        public string Site { get; } = site;
+        public string Class { get; } = cssClass;
+        public string KeyPage { get; } = keyPage;
+        public ApiKeyState State { get; set; }
+        public string Typed { get; set; } = "";
+
+        /// <summary>What follows "A key is saved · " after this page saved it; null when nothing does.</summary>
+        public string? Note { get; set; }
+
+        public string? Error { get; set; }
+
+        /// <summary>The check refused the text in the box: it may still be saved as it is.</summary>
+        public bool Rejected { get; set; }
+
+        public bool Trying { get; set; }
+
+        /// <summary>The box's key: a new number gives a new, empty box.</summary>
+        public int Box { get; set; }
+    }
+
+    private readonly KeyBlock[] _blocks =
+    [
+        new(ApiKeyKind.Civitai, "Civitai", "ak-civitai", "https://civitai.com/user/account"),
+        new(ApiKeyKind.HuggingFace, "Hugging Face", "ak-huggingface", "https://huggingface.co/settings/tokens"),
+    ];
+
+    private readonly CancellationTokenSource _closing = new();
+    private KeyBlock? _removing;
+    private bool _loaded;
+    private bool _disposed;
+
+    // One save after the other, as in the folder sections. The check itself runs before a save is queued.
+    private Task _saves = Task.CompletedTask;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        Keys.Changed += OnKeysChanged;
+        await ReadStatesAsync();
+        _loaded = true;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Keys.Changed -= OnKeysChanged;
+        _closing.Cancel();
+        _closing.Dispose();
+    }
+
+    // Another window may have saved or removed a key.
+    private void OnKeysChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_disposed) return;
+
+        await ReadStatesAsync();
+        StateHasChanged();
+    });
+
+    private async Task ReadStatesAsync()
+    {
+        foreach (var block in _blocks)
+        {
+            var state = await Keys.GetStateAsync(block.Kind);
+            // A note belongs to the key this page saved; once that is gone, so is the note.
+            if (state != ApiKeyState.Saved) block.Note = null;
+            block.State = state;
+        }
+    }
+
+    private static string StateText(KeyBlock block) => block.State switch
+    {
+        ApiKeyState.Saved => block.Note is null ? "A key is saved" : $"A key is saved · {block.Note}",
+        ApiKeyState.Unreadable => "The saved key cannot be read on this PC. Enter it again.",
+        _ => "No key",
+    };
+
+    // Another text was never tried: "Save it anyway" goes with the text it was offered for.
+    private static void Typed(KeyBlock block, string? text)
+    {
+        block.Typed = text ?? "";
+        if (!block.Rejected) return;
+
+        block.Rejected = false;
+        block.Error = null;
+    }
+
+    private async Task SaveAsync(KeyBlock block)
+    {
+        if (ApiKeys.Clean(block.Typed) is not { } key || block.Trying) return;
+
+        block.Trying = true;
+        block.Error = null;
+        block.Rejected = false;
+        try
+        {
+            KeyCheck check;
+            try
+            {
+                check = await Check.CheckAsync(block.Kind, key, _closing.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // The page is closing.
+                return;
+            }
+
+            if (_disposed) return;
+
+            if (check.Verdict == KeyVerdict.Rejected)
+            {
+                // Nothing saved; the text stays in the box, and the user may still save it: the check must never be the
+                // reason a good key cannot be stored.
+                block.Error = check.Text;
+                block.Rejected = true;
+                return;
+            }
+
+            await StoreAsync(block, key, check.Verdict == KeyVerdict.Works ? "Works" : check.Text);
+        }
+        finally
+        {
+            block.Trying = false;
+        }
+    }
+
+    private async Task SaveAnywayAsync(KeyBlock block)
+    {
+        if (ApiKeys.Clean(block.Typed) is not { } key || block.Trying) return;
+
+        block.Error = null;
+        block.Rejected = false;
+        await StoreAsync(block, key, "It was not accepted when it was tried");
+    }
+
+    // A save that fails changes nothing on screen: the state stays and the text stays in the box.
+    private Task StoreAsync(KeyBlock block, string key, string note) => QueueAsync(block, async () =>
+    {
+        await Keys.SaveAsync(block.Kind, key);
+        block.State = ApiKeyState.Saved;
+        block.Note = note;
+        block.Typed = "";
+        block.Box++;
+    });
+
+    private async Task RemoveAsync(KeyBlock block)
+    {
+        _removing = null;
+        await QueueAsync(block, async () =>
+        {
+            await Keys.RemoveAsync(block.Kind);
+            block.State = ApiKeyState.None;
+            block.Note = null;
+        });
+    }
+
+    private Task QueueAsync(KeyBlock block, Func<Task> save)
+    {
+        var before = _saves;
+        return _saves = RunAsync();
+
+        async Task RunAsync()
+        {
+            try
+            {
+                await before;
+            }
+            catch (Exception)
+            {
+                // That save reported its own failure; this one still runs.
+            }
+
+            if (_disposed) return;
+
+            try
+            {
+                await save();
+                block.Error = null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                // The store's messages name the file, never the key.
+                block.Error = $"The settings could not be saved: {ex.Message}";
+            }
+        }
+    }
+}

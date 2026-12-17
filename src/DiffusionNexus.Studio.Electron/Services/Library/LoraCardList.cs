@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
@@ -58,14 +59,15 @@ public sealed class LoraCardList : ILoraCardList
     private Read? _running;
     private Read? _next;
 
-    public LoraCardList(ILoraLibrary library, ILegacyImportService import, IStudioDatabase database)
-        : this(library, import, database, Task.Run)
+    public LoraCardList(ILoraLibrary library, ILegacyImportService import, IStudioDatabase database, LoraFolderChanges folders)
+        : this(library, import, database, folders, Task.Run)
     {
     }
 
     /// <param name="run">Where a read runs. The thread pool: SQLite's async calls block their thread, and a read is started
     /// by the import's thread or by a key in the search box. Tests run it inline.</param>
-    internal LoraCardList(ILoraLibrary library, ILegacyImportService import, IStudioDatabase database, Func<Func<Task>, Task> run)
+    internal LoraCardList(
+        ILoraLibrary library, ILegacyImportService import, IStudioDatabase database, LoraFolderChanges folders, Func<Func<Task>, Task> run)
     {
         _library = library;
         _database = database;
@@ -74,6 +76,8 @@ public sealed class LoraCardList : ILoraCardList
 
         // Never unsubscribed: all of them are singletons and live as long as the app.
         library.CardsChanged += MarkOutOfDate;
+        // The folders decide which cards there are (#42): a change of the list is a change of the cards.
+        folders.Changed += MarkOutOfDate;
         import.BatchCommitted += MarkOutOfDate;
         import.Changed += () =>
         {

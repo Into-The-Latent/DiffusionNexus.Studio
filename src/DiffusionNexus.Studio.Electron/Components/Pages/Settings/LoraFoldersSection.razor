@@ -1,0 +1,225 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@inject IStudioSettingsStore Settings
+@inject IDesktopShell Desktop
+@inject LoraFolderChanges FolderChanges
+@inject WindowFocus Focus
+
+@* Settings, "LoRA folders" (#42): the folders the LoRA Viewer shows, the one downloads go to, and how downloads are sorted
+   into subfolders. The list lives in settings.json under the key the import writes. Removing a folder removes a list
+   entry, never a file. *@
+<section class="li-section" aria-labelledby="lf-heading">
+    <h2 class="li-heading" id="lf-heading">LoRA folders</h2>
+    @if (_settings is { } settings)
+    {
+        var folders = settings.Imported.LoraFolders ?? [];
+        var target = DownloadFolders.ForLoras(settings);
+        <div class="li-part">
+            <FolderList Rows="@Rows(folders, target)" Generation="_generation" OnEnabled="SetEnabledAsync"
+                        OnUseForDownloads="UseForDownloadsAsync" OnRemove="path => _removing = path" />
+            @if (target is null)
+            {
+                <p class="lf-none li-quiet">No folder for downloads yet.</p>
+            }
+            @if (folders.Count == 0)
+            {
+                <p class="lf-none li-quiet">No folder listed: the LoRA Viewer shows every LoRA of the library.</p>
+            }
+            @if (_error is not null)
+            {
+                <p class="li-error" role="alert">@_error</p>
+            }
+            <div class="li-actions">
+                <button type="button" class="lf-add" @onclick="AddAsync">Add folder…</button>
+            </div>
+        </div>
+        <div class="li-part">
+            <h3 class="li-sub">Sort downloads into subfolders</h3>
+            <div class="lf-ticks">
+                <label><input type="checkbox" class="lf-by-base" @key="_generation" checked="@settings.LoraSortByBaseModel"
+                              @onchange="e => SetSortAsync(e.Value is true, null)" /> By base model</label>
+                <label><input type="checkbox" class="lf-by-category" @key="_generation" checked="@settings.LoraSortByCategory"
+                              @onchange="e => SetSortAsync(null, e.Value is true)" /> By category</label>
+            </div>
+            @if (target is not null)
+            {
+                <p class="lf-example li-quiet">Example: @Example(target, settings)</p>
+            }
+        </div>
+    }
+    else
+    {
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+</section>
+
+@if (_removing is { } removing)
+{
+    <Dialog Title="Remove this folder from the list?" ConfirmLabel="Remove" Danger="true"
+            OnConfirm="() => RemoveAsync(removing)" OnCancel="() => _removing = null">
+        <p>The LoRAs in it no longer show in the LoRA Viewer. No file is deleted.</p>
+    </Dialog>
+}
+
+@code {
+    // The settings as the last save left them; null until read (never in the static prerender).
+    private StudioSettings? _settings;
+    private HashSet<string> _unreachable = new(StringComparer.OrdinalIgnoreCase);
+    private string? _error;
+    private string? _removing;
+    private int _generation;
+    private bool _disposed;
+
+    // One save after the other: each change is made to the list as the save before it left it, so a second click while
+    // the first is being written is neither lost nor compared with a state that is about to change.
+    private Task _saves = Task.CompletedTask;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        Focus.Returned += OnReturned;
+        _settings = (await Settings.LoadAsync()).Settings;
+        _ = LookAsync();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Focus.Returned -= OnReturned;
+    }
+
+    private void OnReturned() => _ = InvokeAsync(LookAsync);
+
+    // Which folders are there. Off the circuit's thread: a network drive that dropped out can take seconds to answer.
+    private async Task LookAsync()
+    {
+        if (_settings?.Imported.LoraFolders is not { } folders) return;
+
+        var paths = folders.Select(f => f.Path).ToList();
+        var gone = await Task.Run(() => paths.Where(p => !Directory.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        if (_disposed) return;
+
+        _unreachable = gone;
+        StateHasChanged();
+    }
+
+    private IReadOnlyList<FolderList.Row> Rows(IReadOnlyList<FolderSetting> folders, string? target)
+    {
+        // The first enabled entry that ForLoras names: an imported list may hold one folder twice.
+        var marked = target is null ? -1 : folders.ToList().FindIndex(f => f.Enabled && f.Path == target);
+        return [.. folders.Select((f, i) => new FolderList.Row(f.Path, f.Enabled, i == marked, !_unreachable.Contains(f.Path)))];
+    }
+
+    private static string Example(string target, StudioSettings settings) => Path.Combine(
+        LoraFolderRule.TargetDirectory(target, "Krea 2", "Style", settings.LoraSortByBaseModel, settings.LoraSortByCategory),
+        "example.safetensors");
+
+    private async Task AddAsync()
+    {
+        if (await Desktop.PickFolderAsync("Add a LoRA folder") is not { } picked) return;
+
+        await ChangeAsync(async current =>
+        {
+            var folders = current.Imported.LoraFolders ?? [];
+            var refusal = FolderListEdit.CanAdd(folders.Select(f => f.Path), picked, out var other);
+            if (refusal != FolderRefusal.None)
+            {
+                _error = FolderListEdit.Text(refusal, other);
+                return null;
+            }
+
+            return await SaveFoldersAsync(current, [.. folders, new FolderSetting(picked, Enabled: true)]);
+        }, listChanged: true);
+    }
+
+    private Task SetEnabledAsync((string Path, bool Enabled) change) => ChangeAsync(current =>
+    {
+        var folders = current.Imported.LoraFolders ?? [];
+        return folders.Any(f => f.Path == change.Path && f.Enabled != change.Enabled)
+            ? SaveFoldersAsync(current, [.. folders.Select(f => f.Path == change.Path ? f with { Enabled = change.Enabled } : f)])
+            : Task.FromResult<StudioSettings?>(null);
+    }, listChanged: true);
+
+    private async Task RemoveAsync(string path)
+    {
+        _removing = null;
+        await ChangeAsync(current =>
+        {
+            var folders = current.Imported.LoraFolders ?? [];
+            return folders.Any(f => f.Path == path)
+                ? SaveFoldersAsync(current, [.. folders.Where(f => f.Path != path)])
+                : Task.FromResult<StudioSettings?>(null);
+        }, listChanged: true);
+    }
+
+    // The choice stays when that folder is switched off or removed later: DownloadFolders then falls to the first enabled
+    // folder by itself, and back when the folder returns.
+    private Task UseForDownloadsAsync(string path) => ChangeAsync(async current =>
+    {
+        await Settings.SaveLoraDownloadFolderAsync(path);
+        return current with { LoraDownloadFolder = path };
+    }, listChanged: false);
+
+    // Null: that tick did not change; the other keeps what the last save left.
+    private Task SetSortAsync(bool? byBaseModel, bool? byCategory) => ChangeAsync(async current =>
+    {
+        var byBase = byBaseModel ?? current.LoraSortByBaseModel;
+        var byCat = byCategory ?? current.LoraSortByCategory;
+        await Settings.SaveLoraSortAsync(byBase, byCat);
+        return current with { LoraSortByBaseModel = byBase, LoraSortByCategory = byCat };
+    }, listChanged: false);
+
+    private async Task<StudioSettings?> SaveFoldersAsync(StudioSettings current, IReadOnlyList<FolderSetting> folders)
+    {
+        await Settings.SaveLoraFoldersAsync(folders);
+        return current with { Imported = current.Imported with { LoraFolders = folders } };
+    }
+
+    /// <summary>
+    /// Runs <paramref name="change"/> after the saves before it, on the settings they left. It answers the settings it
+    /// saved, or null for nothing to save. A save that fails leaves the page as it was and says why.
+    /// </summary>
+    private Task ChangeAsync(Func<StudioSettings, Task<StudioSettings?>> change, bool listChanged)
+    {
+        var before = _saves;
+        return _saves = RunAsync();
+
+        async Task RunAsync()
+        {
+            try
+            {
+                await before;
+            }
+            catch (Exception)
+            {
+                // That change reported its own failure; this one still runs.
+            }
+
+            if (_settings is not { } current || _disposed) return;
+
+            try
+            {
+                if (await change(current) is not { } saved) return;
+
+                _settings = saved;
+                _error = null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            {
+                _error = $"The settings could not be saved: {ex.Message}";
+                _generation++;
+                return;
+            }
+
+            if (!listChanged) return;
+
+            // The LoRA Viewer's cards follow the folders.
+            FolderChanges.Raise();
+            await LookAsync();
+        }
+    }
+}

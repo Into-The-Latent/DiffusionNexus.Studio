@@ -1,0 +1,307 @@
+using Bunit;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
+using DiffusionNexus.Studio.Electron.Services;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Settings;
+
+/// <summary>Settings, "LoRA folders" (#42): the list, the folder downloads go to, and the subfolder ticks.</summary>
+public class LoraFoldersSectionTests : SettingsSectionContext
+{
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    private int _raised;
+
+    public LoraFoldersSectionTests() => FolderChanges.Changed += () => _raised++;
+
+    private void Listed(string? chosen, params FolderSetting[] folders) =>
+        Settings.Settings = new StudioSettings(UpdateChannel.Stable, LoraDownloadFolder: chosen)
+        {
+            Imported = ImportedSettings.None with { LoraFolders = folders },
+        };
+
+    private IRenderedComponent<LoraFoldersSection> RenderSection()
+    {
+        var cut = Render<LoraFoldersSection>();
+        cut.WaitForAssertion(() => cut.FindAll(".li-loading").Should().BeEmpty(), Patience);
+        return cut;
+    }
+
+    private static IReadOnlyList<string> Paths(IRenderedComponent<LoraFoldersSection> cut) =>
+        [.. cut.FindAll(".fl-row .li-path").Select(p => p.TextContent)];
+
+    private static AngleSharp.Dom.IElement Row(IRenderedComponent<LoraFoldersSection> cut, string path) =>
+        cut.FindAll(".fl-row").Single(r => r.QuerySelector(".li-path")!.TextContent == path);
+
+    private string Second => Path.Combine(Path.GetDirectoryName(Existing)!, "Second");
+
+    [Fact]
+    public void ShowsTheFolders_InOrder_WithTheDownloadMark()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(Second, new(Existing, true), new(Second, true));
+
+        var cut = RenderSection();
+
+        Paths(cut).Should().Equal(Existing, Second);
+        Row(cut, Second).QuerySelector(".fl-mark")!.TextContent.Should().Be("Downloads go here");
+        Row(cut, Existing).QuerySelector(".fl-use")!.TextContent.Should().Be("Use for downloads");
+        Row(cut, Existing).QuerySelector(".fl-mark").Should().BeNull();
+        cut.FindAll(".fl-remove").Should().AllSatisfy(b => b.GetAttribute("title").Should().Be("Remove from the list (no file is deleted)"));
+        cut.FindAll(".fl-on").Should().AllSatisfy(b => b.HasAttribute("checked").Should().BeTrue());
+    }
+
+    [Fact]
+    public void NoFolders_SaysSo()
+    {
+        var cut = RenderSection();
+
+        cut.FindAll(".fl-row").Should().BeEmpty();
+        cut.FindAll(".lf-none").Select(p => p.TextContent).Should().Equal(
+            "No folder for downloads yet.", "No folder listed: the LoRA Viewer shows every LoRA of the library.");
+        cut.FindAll(".lf-example").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NoEnabledFolder_SaysNoDownloadFolder()
+    {
+        Listed(null, new FolderSetting(Existing, false));
+
+        var cut = RenderSection();
+
+        cut.FindAll(".lf-none").Select(p => p.TextContent).Should().Equal("No folder for downloads yet.");
+        cut.FindAll(".fl-mark").Should().BeEmpty();
+        cut.FindAll(".fl-use").Should().BeEmpty("only an enabled folder can take the downloads");
+    }
+
+    [Fact]
+    public void Add_SavesTheFolder_Enabled_AndRaisesTheChange()
+    {
+        Listed(null, new FolderSetting(Existing, true));
+        Directory.CreateDirectory(Second);
+        var cut = RenderSection();
+        Shell.PickedFolder = Second;
+
+        Do(cut, () => cut.Find(".lf-add").Click());
+
+        cut.WaitForAssertion(() => Paths(cut).Should().Equal(Existing, Second), Patience);
+        Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, true), new FolderSetting(Second, true));
+        _raised.Should().Be(1);
+    }
+
+    [Fact]
+    public void Add_Cancelled_ChangesNothing()
+    {
+        Listed(null, new FolderSetting(Existing, true));
+        var cut = RenderSection();
+
+        Do(cut, () => cut.Find(".lf-add").Click());
+
+        Shell.FolderPickCalls.Should().Be(1);
+        Settings.SavedKeys.Should().BeEmpty();
+        Paths(cut).Should().Equal(Existing);
+        _raised.Should().Be(0);
+    }
+
+    [Fact]
+    public void Add_TheSameFolderInAnotherSpelling_IsRefused()
+    {
+        Listed(null, new FolderSetting(@"E:\AI\Loras", true));
+        var cut = RenderSection();
+        Shell.PickedFolder = "e:/ai/loras/";
+
+        Do(cut, () => cut.Find(".lf-add").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".li-error").TextContent.Should().Be("This folder is already in the list."), Patience);
+        Settings.SavedKeys.Should().BeEmpty();
+        Paths(cut).Should().Equal(@"E:\AI\Loras");
+        _raised.Should().Be(0);
+    }
+
+    [Fact]
+    public void Add_InsideAListedFolder_IsRefused()
+    {
+        Listed(null, new FolderSetting(@"E:\AI\Loras", true));
+        var cut = RenderSection();
+        Shell.PickedFolder = @"E:\AI\Loras\SDXL";
+
+        Do(cut, () => cut.Find(".lf-add").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".li-error").TextContent
+            .Should().Be(@"This folder is inside E:\AI\Loras, which is already in the list."), Patience);
+        Settings.SavedKeys.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SwitchOff_SavesIt_AndTheMarkMoves()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(Existing, new(Existing, true), new(Second, true));
+        var cut = RenderSection();
+
+        Do(cut, () => Row(cut, Existing).QuerySelector(".fl-on")!.Change(false));
+
+        cut.WaitForAssertion(() => Row(cut, Second).QuerySelector(".fl-mark").Should().NotBeNull(), Patience);
+        Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, false), new FolderSetting(Second, true));
+        Settings.Settings.LoraDownloadFolder.Should().Be(Existing, "the choice stays; the mark moves by itself");
+        Row(cut, Existing).QuerySelector(".fl-on")!.HasAttribute("checked").Should().BeFalse();
+        cut.FindAll(".li-error").Should().BeEmpty();
+        _raised.Should().Be(1);
+    }
+
+    [Fact]
+    public void UseForDownloads_SavesTheChoice()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(null, new(Existing, true), new(Second, true));
+        var cut = RenderSection();
+
+        Do(cut, () => Row(cut, Second).QuerySelector(".fl-use")!.Click());
+
+        cut.WaitForAssertion(() => Row(cut, Second).QuerySelector(".fl-mark").Should().NotBeNull(), Patience);
+        Settings.Settings.LoraDownloadFolder.Should().Be(Second);
+        Settings.SavedKeys.Should().Equal("loraDownloadFolder");
+        _raised.Should().Be(0, "the list itself did not change");
+    }
+
+    [Fact]
+    public void Remove_Asks_ThenRemovesTheEntry()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(null, new(Existing, true), new(Second, true));
+        var cut = RenderSection();
+
+        Do(cut, () => Row(cut, Existing).QuerySelector(".fl-remove")!.Click());
+
+        cut.Find(".dlg h3").TextContent.Should().Be("Remove this folder from the list?");
+        cut.Find(".dlg-body").TextContent.Should().Contain("The LoRAs in it no longer show in the LoRA Viewer. No file is deleted.");
+        cut.Find(".dlg-go").TextContent.Should().Be("Remove");
+        Settings.SavedKeys.Should().BeEmpty("nothing happens before the answer");
+
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => Paths(cut).Should().Equal(Second), Patience);
+        cut.FindAll(".dlg").Should().BeEmpty();
+        Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Second, true));
+        Directory.Exists(Existing).Should().BeTrue("no file is deleted");
+        _raised.Should().Be(1);
+    }
+
+    [Fact]
+    public void Remove_TheLastFolder_LeavesAnEmptyList()
+    {
+        Listed(null, new FolderSetting(Existing, true));
+        var cut = RenderSection();
+
+        Do(cut, () => cut.Find(".fl-remove").Click());
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".fl-row").Should().BeEmpty(), Patience);
+        Settings.Settings.Imported.LoraFolders.Should().NotBeNull().And.BeEmpty();
+    }
+
+    [Fact]
+    public void Remove_Cancelled_KeepsIt()
+    {
+        Listed(null, new FolderSetting(Existing, true));
+        var cut = RenderSection();
+
+        Do(cut, () => cut.Find(".fl-remove").Click());
+        Do(cut, () => cut.Find(".dlg-cancel").Click());
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+        Paths(cut).Should().Equal(Existing);
+        Settings.SavedKeys.Should().BeEmpty();
+        _raised.Should().Be(0);
+    }
+
+    [Fact]
+    public void AFolderThatIsNotThere_SaysNotReachable_AndStays()
+    {
+        Listed(Missing, new(Missing, true), new(Existing, true));
+
+        var cut = RenderSection();
+
+        cut.WaitForAssertion(() => Row(cut, Missing).QuerySelector(".fl-gone")!.TextContent.Should().Be("Not reachable right now"), Patience);
+        Row(cut, Missing).QuerySelector(".fl-mark").Should().NotBeNull("it keeps its mark");
+        Row(cut, Existing).QuerySelector(".fl-gone").Should().BeNull();
+        Paths(cut).Should().Equal(Missing, Existing);
+    }
+
+    [Fact]
+    public void AFolderThatComesBack_IsLookedAtAgain_WhenTheWindowReturns()
+    {
+        Listed(null, new FolderSetting(Missing, true));
+        var cut = RenderSection();
+        cut.WaitForAssertion(() => cut.FindAll(".fl-gone").Should().ContainSingle(), Patience);
+
+        Directory.CreateDirectory(Missing);
+        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+
+        cut.WaitForAssertion(() => cut.FindAll(".fl-gone").Should().BeEmpty(), Patience);
+    }
+
+    [Fact]
+    public void SortTicks_SaveOnChange_AndTheExampleFollows()
+    {
+        Listed(null, new FolderSetting(Existing, true));
+        var cut = RenderSection();
+
+        cut.Find(".lf-example").TextContent.Should().Be($@"Example: {Existing}\Krea 2\Style\example.safetensors");
+        cut.Find(".lf-by-base").HasAttribute("checked").Should().BeTrue();
+        cut.Find(".lf-by-category").HasAttribute("checked").Should().BeTrue();
+
+        Do(cut, () => cut.Find(".lf-by-category").Change(false));
+
+        cut.WaitForAssertion(() => cut.Find(".lf-example").TextContent
+            .Should().Be($@"Example: {Existing}\Krea 2\example.safetensors"), Patience);
+        (Settings.Settings.LoraSortByBaseModel, Settings.Settings.LoraSortByCategory).Should().Be((true, false));
+
+        Do(cut, () => cut.Find(".lf-by-base").Change(false));
+
+        cut.WaitForAssertion(() => cut.Find(".lf-example").TextContent
+            .Should().Be($@"Example: {Existing}\example.safetensors"), Patience);
+        (Settings.Settings.LoraSortByBaseModel, Settings.Settings.LoraSortByCategory).Should().Be((false, false));
+        Settings.SavedKeys.Should().Equal("loraSort", "loraSort");
+        _raised.Should().Be(0);
+    }
+
+    [Fact]
+    public void ASaveThatFails_SaysWhy_AndShowsTheOldState()
+    {
+        Listed(null, new FolderSetting(Existing, true));
+        var cut = RenderSection();
+        Settings.SaveError = new InvalidDataException("the file is broken");
+
+        Do(cut, () => cut.Find(".fl-on").Change(false));
+
+        cut.WaitForAssertion(() => cut.Find(".li-error").TextContent
+            .Should().Be("The settings could not be saved: the file is broken"), Patience);
+        cut.Find(".fl-on").HasAttribute("checked").Should().BeTrue();
+        cut.Find(".fl-mark").Should().NotBeNull();
+        _raised.Should().Be(0);
+    }
+
+    [Fact]
+    public void TwoQuickChanges_AreBothSaved()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(null, new(Existing, true), new(Second, true));
+        var cut = RenderSection();
+        Settings.SaveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The second change comes while the first is still being written.
+        Do(cut, () => Row(cut, Existing).QuerySelector(".fl-on")!.Change(false));
+        Do(cut, () => Row(cut, Second).QuerySelector(".fl-on")!.Change(false));
+        Settings.SaveGate.SetResult();
+
+        cut.WaitForAssertion(() => Settings.Settings.Imported.LoraFolders
+            .Should().Equal(new FolderSetting(Existing, false), new FolderSetting(Second, false)), Patience);
+        cut.WaitForAssertion(() => cut.FindAll(".fl-on[checked]").Should().BeEmpty(), Patience);
+        Settings.SavedKeys.Should().Equal("loraFolders", "loraFolders");
+        _raised.Should().Be(2);
+    }
+}

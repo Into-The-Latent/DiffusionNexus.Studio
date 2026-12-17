@@ -1,0 +1,49 @@
+@* The rows of one folder list (#42), shared by the LoRA folders and the model folders: on / off, the path, whether it is
+   reachable, the folder downloads go to, and remove. The section owns the list and the saves; this only draws and reports. *@
+<ul class="fl-list">
+    @foreach (var row in Rows)
+    {
+        <li class="fl-row @(row.Enabled ? null : "off")">
+            @* Keyed by the generation: after a save that failed, the page draws the old state, and a checkbox the
+               browser already flipped would otherwise keep its new look (the render tree did not change). *@
+            <input type="checkbox" class="fl-on" @key="Generation" checked="@row.Enabled" aria-label="@($"Use {row.Path}")"
+                   @onchange="e => OnEnabled.InvokeAsync((row.Path, e.Value is true))" />
+            <div class="fl-where">
+                <span class="li-path">@row.Path</span>
+                @if (!row.Reachable)
+                {
+                    <span class="fl-gone">Not reachable right now</span>
+                }
+            </div>
+            @if (row.TakesDownloads)
+            {
+                <span class="fl-mark">Downloads go here</span>
+            }
+            else if (row.Enabled)
+            {
+                <button type="button" class="fl-use" @onclick="() => OnUseForDownloads.InvokeAsync(row.Path)">Use for downloads</button>
+            }
+            <button type="button" class="fl-remove" title="Remove from the list (no file is deleted)"
+                    aria-label="Remove from the list (no file is deleted)" @onclick="() => OnRemove.InvokeAsync(row.Path)">✕</button>
+        </li>
+    }
+</ul>
+
+@code {
+    /// <summary>One row: a folder as the list spells it.</summary>
+    /// <param name="TakesDownloads">The folder downloads go to: at most one row.</param>
+    /// <param name="Reachable">Whether the folder was there at the last look.</param>
+    public sealed record Row(string Path, bool Enabled, bool TakesDownloads, bool Reachable);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Row> Rows { get; set; } = [];
+
+    /// <summary>Raised with a new number after a save failed, so the checkboxes are drawn again from the list.</summary>
+    [Parameter] public int Generation { get; set; }
+
+    /// <summary>A checkbox was changed: the folder and its new state as the browser shows it.</summary>
+    [Parameter, EditorRequired] public EventCallback<(string Path, bool Enabled)> OnEnabled { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback<string> OnUseForDownloads { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback<string> OnRemove { get; set; }
+}

@@ -980,14 +980,21 @@ public class LegacyImportSectionTests : BunitContext
     {
         Services.AddSingleton<DiffusionNexus.Studio.Core.Datasets.DatasetReader>();
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList, DiffusionNexus.Studio.Electron.Services.Datasets.DatasetList>();
+        // #42: the folders and the keys.
+        Services.AddSingleton(new LoraFolderChanges());
+        Services.AddSingleton<IApiKeys>(new ApiKeys(_settings, new SettingsSectionContext.ReversingProtector()));
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>(new SettingsSectionContext.FakeApiKeyCheck());
+        Services.AddScoped<WindowFocus>();
         SetRendererInfo(new Microsoft.AspNetCore.Components.RendererInfo("Server", isInteractive: true));
 
         var page = Render<SettingsPage>();
         page.WaitForAssertion(() => page.FindAll(".li-section .li-loading").Should().BeEmpty());
 
-        // Real, and above the mockup: no marker, no "Mockup: this would …" inside it. The Datasets section is before it.
-        page.FindAll(".li-section h2").Select(h => h.TextContent).Should().Equal("Datasets", "Data from DiffusionNexus");
-        var section = page.FindAll(".li-section")[1];
+        // Real, and above the mockup: no marker, no "Mockup: this would …" inside it. The Datasets section, the folders and
+        // the keys (#42) are before it.
+        page.FindAll(".li-section h2").Select(h => h.TextContent).Should().Equal(
+            "Datasets", "LoRA folders", "Model folders", "Accounts", "Data from DiffusionNexus");
+        var section = page.FindAll(".li-section")[4];
         section.TextContent.Should().NotContain("Mockup");
         section.QuerySelectorAll(".mockup-banner, .mock-note").Should().BeEmpty();
         page.Nodes.OfType<AngleSharp.Dom.IElement>().First().ClassList.Should().Contain("li-section");

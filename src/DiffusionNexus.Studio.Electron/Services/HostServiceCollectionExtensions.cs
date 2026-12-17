@@ -32,7 +32,9 @@ public static class HostServiceCollectionExtensions
             sp.GetRequiredService<UpdaterLog>(),
             sp.GetRequiredService<IAppReleaseFeed>()));
 
-        // The one list of LoRA cards: the LoRA Viewer and the search read it.
+        // The one list of LoRA cards: the LoRA Viewer and the search read it. It goes out of date when the Settings page
+        // changes the LoRA folders (#42).
+        services.AddSingleton<LoraFolderChanges>();
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
         // The datasets: the folders themselves are the data (#36). One editor, because the changes of one dataset wait for

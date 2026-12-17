@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Services.Library;
@@ -21,8 +22,9 @@ public class LoraCardListTests
     private readonly FakeLoraLibrary _library = new() { Cards = [Card(1, "Neon")] };
     private readonly FakeLegacyImportService _import = new();
     private readonly FakeStudioDatabase _database = new();
+    private readonly LoraFolderChanges _folders = new();
 
-    private LoraCardList List() => new(_library, _import, _database, read => read());
+    private LoraCardList List() => new(_library, _import, _database, _folders, read => read());
 
     private TaskCompletionSource HoldReads()
     {
@@ -124,6 +126,23 @@ public class LoraCardListTests
         list.Current.Cards.Should().BeSameAs(_library.Cards);
         (await list.GetAsync()).Should().BeSameAs(_library.Cards);
         _library.CardReads.Should().Be(2);
+    }
+
+    // #42: the Settings page changed the LoRA folders, so other cards belong to the viewer.
+    [Fact]
+    public async Task AChangeOfTheLoraFolders_PutsTheCardsOutOfDate()
+    {
+        var list = List();
+        await list.GetAsync();
+        var marks = 0;
+        list.OutOfDate += () => marks++;
+        _library.Cards = [Card(2, "Forest")];
+
+        _folders.Raise();
+
+        marks.Should().Be(1);
+        _library.CardReads.Should().Be(2);
+        (await list.GetAsync()).Should().BeSameAs(_library.Cards);
     }
 
     [Fact]
@@ -261,7 +280,7 @@ public class LoraCardListTests
             callerIsDone.Wait(Patience);
             return Task.FromResult<IReadOnlyList<LoraCard>>([]);
         });
-        var list = new LoraCardList(library.Object, _import, _database);
+        var list = new LoraCardList(library.Object, _import, _database, _folders);
 
         var cards = list.GetAsync();
         callerIsDone.Set();
