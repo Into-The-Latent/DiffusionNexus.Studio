@@ -186,6 +186,12 @@ public class ContentModeServiceTests : IDisposable
         public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveCivitaiApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveHuggingfaceApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<string>>([]);
     }

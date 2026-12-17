@@ -15,6 +15,9 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="LoraViewerSort">The sort order the LoRA Viewer was left in (#30). Missing or unusable: by name.</param>
 /// <param name="DatasetsFlattened">Whether the Datasets page shows a card for every version (#36). Missing or unusable: one per dataset.</param>
 /// <param name="AiToolkitFolder">The AI-Toolkit the user exports datasets to (#36). Missing or unusable: null, so the export asks.</param>
+/// <param name="LoraDownloadFolder">The LoRA folder the user chose for downloads (#42). Missing or unusable: null, so the first enabled one.</param>
+/// <param name="LoraSortByBaseModel">Whether a downloaded LoRA goes into a subfolder named after its base model (#42). Missing or unusable: on.</param>
+/// <param name="LoraSortByCategory">Whether a downloaded LoRA goes into a subfolder named after its category (#42). Missing or unusable: on.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -25,7 +28,10 @@ public sealed record StudioSettings(
     IReadOnlyList<string>? LoraViewerBaseModels = null,
     LoraSort LoraViewerSort = LoraSort.NameAsc,
     bool DatasetsFlattened = false,
-    string? AiToolkitFolder = null)
+    string? AiToolkitFolder = null,
+    string? LoraDownloadFolder = null,
+    bool LoraSortByBaseModel = true,
+    bool LoraSortByCategory = true)
 {
     /// <summary>Never null, so readers need no check: a file without these keys gives a record of nulls.</summary>
     public ImportedSettings Imported { get; init; } = Imported ?? ImportedSettings.None;
@@ -135,6 +141,31 @@ public interface IStudioSettingsStore
     /// it throws InvalidDataException for a file that is there but unusable.
     /// </summary>
     Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default);
+
+    // The Settings page's folders, folder rule and keys (#42), under the keys the import writes. Like the saves above
+    // they throw InvalidDataException for a file that is there but unusable.
+
+    /// <summary>
+    /// Sets the LoRA folders, in the order given. An empty list is written as <c>[]</c>, never removed: an absent key
+    /// would let "Import again" bring the old app's folders back. Throws ArgumentException, before anything is
+    /// written, for a null, empty or blank path (a load would drop the whole list).
+    /// </summary>
+    Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default);
+
+    /// <summary>Sets the model folders, in the order given; empty and blank paths as <see cref="SaveLoraFoldersAsync"/>.</summary>
+    Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default);
+
+    /// <summary>Sets the LoRA folder downloads go to; null removes the key, so the first enabled folder applies.</summary>
+    Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default);
+
+    /// <summary>Sets both subfolder ticks for downloaded LoRAs in one write.</summary>
+    Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default);
+
+    /// <summary>Sets the Civitai key as protected text; null removes the key.</summary>
+    Task SaveCivitaiApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default);
+
+    /// <summary>Sets the Hugging Face key as protected text; null removes the key.</summary>
+    Task SaveHuggingfaceApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default);
 }
 
 public static class StudioPaths

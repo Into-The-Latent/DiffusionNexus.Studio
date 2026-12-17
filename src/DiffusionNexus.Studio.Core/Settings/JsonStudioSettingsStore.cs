@@ -29,6 +29,9 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string LoraViewerSortKey = "loraViewerSort";
     private const string DatasetsFlattenedKey = "datasetsFlattened";
     private const string AiToolkitFolderKey = "aiToolkitFolder";
+    private const string LoraDownloadFolderKey = "loraDownloadFolder";
+    private const string LoraSortByBaseModelKey = "loraSortByBaseModel";
+    private const string LoraSortByCategoryKey = "loraSortByCategory";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -111,7 +114,11 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadNames(settingsObject, LoraViewerBaseModelsKey),
             ReadEnum(settingsObject, LoraViewerSortKey, missing: LoraSort.NameAsc, unusable: LoraSort.NameAsc),
             ReadFlag(settingsObject, DatasetsFlattenedKey),
-            ReadText(settingsObject, AiToolkitFolderKey));
+            ReadText(settingsObject, AiToolkitFolderKey),
+            ReadText(settingsObject, LoraDownloadFolderKey),
+            // On unless the file says off: a value this build cannot read keeps the old app's default.
+            ReadFlag(settingsObject, LoraSortByBaseModelKey, unusable: true),
+            ReadFlag(settingsObject, LoraSortByCategoryKey, unusable: true));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -160,6 +167,50 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
         SaveKeyAsync(LoraViewerSortKey, sort.ToString(), replaceUnusableFile: false, ct);
+
+    // An empty list stays in the file as []: an absent key is "not set", and "Import again" fills it with the old
+    // app's folders. A blank path is refused before anything is written: ReadList would drop the whole list.
+    public Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(folders);
+        if (folders.Any(folder => folder is null || string.IsNullOrWhiteSpace(folder.Path)))
+            throw new ArgumentException("A folder path is null, empty or blank.", nameof(folders));
+
+        return SaveKeyAsync(LoraFoldersKey, ToNode(folders)!, replaceUnusableFile: false, ct);
+    }
+
+    public Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(folders);
+        if (folders.Any(folder => folder is null || string.IsNullOrWhiteSpace(folder.Path)))
+            throw new ArgumentException("A folder path is null, empty or blank.", nameof(folders));
+
+        return SaveKeyAsync(BaseModelFoldersKey, ToNode(folders)!, replaceUnusableFile: false, ct);
+    }
+
+    public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) =>
+        SaveOrRemoveAsync(LoraDownloadFolderKey, path, ct);
+
+    // Both ticks in one write: the example line on the page is built from the two together.
+    public Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default) =>
+        UpdateAsync(document =>
+        {
+            document[LoraSortByBaseModelKey] = byBaseModel;
+            document[LoraSortByCategoryKey] = byCategory;
+            return true;
+        }, replaceUnusableFile: false, ct);
+
+    public Task SaveCivitaiApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
+        SaveOrRemoveAsync(CivitaiApiKeyProtectedKey, protectedText, ct);
+
+    public Task SaveHuggingfaceApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
+        SaveOrRemoveAsync(HuggingfaceApiKeyProtectedKey, protectedText, ct);
+
+    // A text key, or no key for null, as the legacy path is saved.
+    private Task SaveOrRemoveAsync(string key, string? text, CancellationToken ct) =>
+        text is null
+            ? UpdateAsync(document => document.Remove(key), replaceUnusableFile: false, ct)
+            : SaveKeyAsync(key, text, replaceUnusableFile: false, ct);
 
     public async Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default)
     {
@@ -326,8 +377,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             : unusable;
     }
 
-    private static bool ReadFlag(JsonObject document, string key) =>
-        document[key] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+    private static bool ReadFlag(JsonObject document, string key, bool unusable = false) =>
+        document[key] is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : unusable;
 
     private static string? ReadText(JsonObject document, string key) =>
         document[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

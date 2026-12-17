@@ -220,5 +220,23 @@ public class UpdateChannelServiceTests
 
         public Task<IReadOnlyList<string>> SaveImportedIfAbsentAsync(ImportedSettings settings, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save imported settings.");
+
+        public Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the LoRA folders.");
+
+        public Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the model folders.");
+
+        public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the download folder.");
+
+        public Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the folder rule.");
+
+        public Task SaveCivitaiApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save a key.");
+
+        public Task SaveHuggingfaceApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save a key.");
     }
 }

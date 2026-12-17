@@ -5,8 +5,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Support;
 
 /// <summary>
 /// An in-memory settings file for the Settings section and the LoRA Viewer: the test sets what a load answers and counts
-/// loads and saves. Only the old database's path (the section) and the viewer's base-model filter and sort order are
-/// saved here.
+/// loads and saves. The channel, the sidebar, the modes and the import's save are not supported here.
 /// </summary>
 internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 {
@@ -24,8 +23,7 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     public TaskCompletionSource? LoadGate { get; set; }
 
     /// <summary>
-    /// When set, <see cref="SaveLegacyDatabasePathAsync"/>, <see cref="SaveLoraViewerBaseModelsAsync"/> and
-    /// <see cref="SaveLoraViewerSortAsync"/> throw it and change nothing.
+    /// When set, every supported save throws it and changes nothing.
     /// </summary>
     public Exception? SaveError { get; set; }
 
@@ -116,6 +114,52 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
     public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) =>
         Save(Settings with { Imported = Settings.Imported with { DatasetStoragePath = path } });
+
+    // The Settings page's folders, folder rule and keys (#42): a blank path is refused as the real store does.
+    public Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default)
+    {
+        if (folders.Any(folder => string.IsNullOrWhiteSpace(folder.Path)))
+            throw new ArgumentException("A folder path is null, empty or blank.", nameof(folders));
+
+        return SaveAfterGate(settings => settings with { Imported = settings.Imported with { LoraFolders = [.. folders] } }, "loraFolders", ct);
+    }
+
+    public Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default)
+    {
+        if (folders.Any(folder => string.IsNullOrWhiteSpace(folder.Path)))
+            throw new ArgumentException("A folder path is null, empty or blank.", nameof(folders));
+
+        return SaveAfterGate(settings => settings with { Imported = settings.Imported with { BaseModelFolders = [.. folders] } }, "baseModelFolders", ct);
+    }
+
+    public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) =>
+        SaveAfterGate(settings => settings with { LoraDownloadFolder = path }, "loraDownloadFolder", ct);
+
+    public Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default) =>
+        SaveAfterGate(settings => settings with { LoraSortByBaseModel = byBaseModel, LoraSortByCategory = byCategory }, "loraSort", ct);
+
+    public Task SaveCivitaiApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
+        SaveAfterGate(settings => settings with { Imported = settings.Imported with { CivitaiApiKeyProtected = protectedText } }, "civitaiApiKeyProtected", ct);
+
+    public Task SaveHuggingfaceApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
+        SaveAfterGate(settings => settings with { Imported = settings.Imported with { HuggingfaceApiKeyProtected = protectedText } }, "huggingfaceApiKeyProtected", ct);
+
+    /// <summary>The keys the saves of #42 wrote, in order, one entry per save.</summary>
+    public List<string> SavedKeys { get; } = [];
+
+    // The change is applied to the settings as they are when the write happens, after the gate, as the real store reads
+    // the file again under its lock: two saves that overlap both land.
+    private async Task SaveAfterGate(Func<StudioSettings, StudioSettings> change, string key, CancellationToken ct)
+    {
+        if (SaveError is not null)
+            throw SaveError;
+
+        if (SaveGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        SavedKeys.Add(key);
+        Settings = change(Settings);
+    }
 
     private Task Save(StudioSettings settings)
     {
