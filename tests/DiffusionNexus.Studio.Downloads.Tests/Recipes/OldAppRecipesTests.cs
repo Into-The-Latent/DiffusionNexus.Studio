@@ -210,6 +210,69 @@ public sealed class OldAppRecipesTests : IDisposable
         Directory.Exists(Path.Combine(_temp, "nothing")).Should().BeFalse("the old place is never made");
     }
 
+    [Fact]
+    public async Task ARecipeHeldDuringTheCopy_IsOwed_AndComesOverAtTheNextStart()
+    {
+        OldRecipe(1);
+        OldRecipe(2, kept: true);
+        OldRecipe(3);
+
+        OldAppRecipesResult first;
+        // Another program holds recipe 2's picture so that nobody may read it, for a moment.
+        using (new FileStream(Path.Combine(_old, "2", "original.png"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            first = await OldAppRecipes.CopyAsync(_old, _new);
+        }
+
+        Counts(first).Should().Be((2, 0, 1));
+        first.OwedIds.Should().Equal(2L);
+        File.ReadAllText(Marker).Trim().Should().Be("2");
+        Directory.Exists(Path.Combine(_new, "2")).Should().BeFalse("never a half-copied recipe");
+        new RecipeStore(_new).Delete([1]);
+
+        var second = await OldAppRecipes.CopyAsync(_old, _new);
+
+        Counts(second).Should().Be((1, 0, 0));
+        second.CopiedIds.Should().Equal(2L);
+        new RecipeStore(_new).TryLoad(2)!.Saved!.Kept.Should().BeTrue();
+        File.ReadAllText(Marker).Should().BeEmpty("nothing is owed any more");
+        Directory.Exists(Path.Combine(_new, "1")).Should().BeFalse("only owed ids are tried again: a deleted recipe does not come back");
+        Counts(await OldAppRecipes.CopyAsync(_old, _new)).Should().Be((0, 0, 0));
+    }
+
+    [Fact]
+    public async Task AnOwedRecipe_ThatIsGoneFromTheOldFolder_IsDropped()
+    {
+        Directory.CreateDirectory(_new);
+        File.WriteAllText(Marker, "7\n8\n");
+        OldRecipe(8);
+        Directory.CreateDirectory(Path.Combine(_old, "9"));
+        File.WriteAllText(Path.Combine(_old, "9", "recipe.json"), "{}");
+
+        var result = await OldAppRecipes.CopyAsync(_old, _new);
+
+        Counts(result).Should().Be((1, 0, 1));
+        result.CopiedIds.Should().Equal(8L);
+        File.ReadAllText(Marker).Should().BeEmpty();
+        Directory.Exists(Path.Combine(_new, "9")).Should().BeFalse("only owed ids are tried");
+    }
+
+    [Fact]
+    public async Task ADeletedRecipe_DoesNotComeBack_WhileOthersAreOwed()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        new RecipeStore(_new).Delete([1]);
+
+        await OldAppRecipes.CopyAsync(_old, _new);
+
+        new RecipeStore(_new).LoadAll().Select(r => r.ImageId).Should().Equal(2L);
+    }
+
     [Theory]
     [InlineData(false, @"D:\Backup\Data\Diffusion_Nexus-core.db", @"C:\Users\x\AppData\Local\DiffusionNexus\Recipes")]
     [InlineData(true, @"E:\Temp\studio49\oldapp\Data\Diffusion_Nexus-core.db", @"E:\Temp\studio49\oldapp\Recipes")]
