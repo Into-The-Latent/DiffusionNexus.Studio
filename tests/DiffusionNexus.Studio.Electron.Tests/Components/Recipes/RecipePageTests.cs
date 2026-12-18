@@ -250,6 +250,25 @@ public sealed class RecipePageTests : BunitContext
     }
 
     [Fact]
+    public void AComfyPrompt_ReadButEmpty_ReadsNoneGiven_AndCopiesNothing()
+    {
+        var cut = Open(Recipe(data: Data with { Source = RecipeDataSource.ComfyUiWorkflow, Prompt = "", NegativePrompt = " " }));
+
+        cut.Find(".rc-field.rc-prompt .rc-text").TextContent.Should().Be("none given");
+        cut.Find(".rc-field.rc-prompt .rc-copy").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".rc-field.rc-negative .rc-text").TextContent.Should().Be("none given");
+    }
+
+    [Fact]
+    public void AComfyPrompt_NotRead_ReadsUnknown()
+    {
+        var cut = Open(Recipe(data: Data with { Source = RecipeDataSource.ComfyUiWorkflow, Prompt = null, NegativePrompt = null }));
+
+        cut.Find(".rc-field.rc-prompt .rc-text").TextContent.Should().Be("unknown");
+        cut.Find(".rc-field.rc-negative .rc-text").TextContent.Should().Be("unknown");
+    }
+
+    [Fact]
     public void AnEmptyNegative_ReadsNoneGiven_AndCopiesNothing()
     {
         // "Negative prompt: " with nothing after it (Civitai image 65653762): the parser keeps the empty text.
@@ -564,6 +583,45 @@ public sealed class RecipePageTests : BunitContext
         _library.InstalledReads.Should().Be(3, "one read for the events during the first, however many there were");
     }
 
+    // ---------- review round 1: a model never waits for the library ----------
+
+    [Fact]
+    public void ACheckpoint_WhileTheLibraryOpens_IsJudgedAtOnce_AndHasItsDownloadButton()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        // A second checkpoint whose download the queue holds finished: installed, as the offers judge a model.
+        _downloads.Current = _downloads.Current with
+        {
+            Jobs = [FakeDownloads.Job(FakeDownloads.Request(key: "civitai:file:600"), DownloadState.Done, finishedAt: DateTimeOffset.UtcNow)],
+        };
+
+        var cut = Open(Recipe([Uses(Model(1)), Plain(Model(5, CivitaiModelType.Checkpoint)), Plain(Model(6, CivitaiModelType.Checkpoint))]));
+
+        cut.WaitForAssertion(() => Row(cut, "Model 5").QuerySelector(".rc-model-dl").Should().NotBeNull());
+        Row(cut, "Model 5").QuerySelector(".rc-state .chip")!.TextContent.Should().Be("Missing");
+        Row(cut, "Model 6").QuerySelector(".rc-state .chip")!.TextContent.Should().Be("Installed");
+        Row(cut, "Model 1").QuerySelector(".rc-state")!.TextContent.Trim().Should().Be("Checking your library", "a LoRA still waits");
+    }
+
+    [Theory]
+    [InlineData(DatabaseStatus.Unavailable)]
+    [InlineData(DatabaseStatus.Ready)]
+    public void ACheckpoint_WhenTheLibraryCannotBeRead_IsJudgedAtOnce(DatabaseStatus status)
+    {
+        _database.Status = status;
+        _library.InstalledError = status == DatabaseStatus.Unavailable
+            ? new InvalidOperationException("Studio's library could not be opened: the file is broken.")
+            : new IOException("the file is locked");
+
+        var cut = Open(Recipe([Uses(Model(1)), Plain(Model(5, CivitaiModelType.Checkpoint))]));
+
+        cut.WaitForAssertion(() => Row(cut, "Model 5").QuerySelector(".rc-model-dl").Should().NotBeNull());
+        Row(cut, "Model 5").QuerySelector(".rc-state .chip")!.TextContent.Should().Be("Missing");
+        Row(cut, "Model 1").QuerySelector(".rc-state .chip").Should().BeNull("a LoRA is never judged without the library");
+        Row(cut, "Model 1").QuerySelector("input[type=checkbox]")!.HasAttribute("disabled").Should().BeTrue();
+    }
+
     [Fact]
     public void BeforeTheLibraryIsKnown_RowsSayChecking_AndNothingCanBeDownloaded()
     {
@@ -722,14 +780,74 @@ public sealed class RecipePageTests : BunitContext
     }
 
     [Fact]
-    public void InSfwMode_ARowShowsItsSafePicture_OrNone()
+    public void InSfwMode_ASafeModelsRow_ShowsItsSafePicture_OrNone()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var pictureless = Model(3) with { ModelVersions = [Model(3).ModelVersions[0] with { Images = [] }] };
+
+        var cut = Open(Recipe([Uses(Model(1)), Uses(pictureless)]));
+
+        Row(cut, "Model 1").QuerySelector(".th")!.GetAttribute("style").Should().Contain("image.civitai.com/x/width=450/1.jpeg");
+        Row(cut, "Model 3").QuerySelector(".th")!.GetAttribute("style").Should().BeNullOrEmpty();
+    }
+
+    // ---------- review round 1: an NSFW model in a safe picture's recipe ----------
+
+    [Fact]
+    public void AnNsfwModel_InASafePicture_InSfwMode_IsHidden_AndSaidHowMany()
     {
         _mode.Mode = ContentMode.Sfw;
 
+        var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))], unlinked: [new RecipeLoraUse("private", null, 1, null)]));
+
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the missing one"));
+        Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "private");
+        cut.Find(".rc-hidden").TextContent.Should().Be("1 hidden by SFW mode");
+        cut.Markup.Should().NotContain("Model 2").And.NotContain("models/2?").And.NotContain("/x/2.jpeg");
+        Foot(cut).Should().Be("1 LoRA · 2.0 MB");
+
+        FootButton(cut).Click();
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Select(r => r.Key).Should().Equal("civitai:file:100");
+    }
+
+    [Fact]
+    public void TwoNsfwModels_InSfwMode_AreCountedAsTwo_AndAllHiddenStillShowsTheBox()
+    {
+        _mode.Mode = ContentMode.Sfw;
+
+        var cut = Open(Recipe([Uses(Model(2, nsfw: true)), Plain(Model(5, CivitaiModelType.Checkpoint, nsfw: true))]));
+
+        cut.Find(".rc-hidden").TextContent.Should().Be("2 hidden by SFW mode");
+        Rows(cut).Should().BeEmpty();
+        cut.FindAll(".rc-nores").Should().BeEmpty("Civitai does list resources: they are hidden, not missing");
+        cut.WaitForAssertion(() => Foot(cut).Should().Be("Nothing left to download"));
+    }
+
+    [Fact]
+    public void AnNsfwModel_InNsfwMode_IsShown()
+    {
         var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))]));
 
-        Row(cut, "Model 1").QuerySelector(".th")!.GetAttribute("style").Should().Contain("image.civitai.com/x/");
-        Row(cut, "Model 2").QuerySelector(".th")!.GetAttribute("style").Should().BeNullOrEmpty();
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"));
+        Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "Model 2");
+        cut.FindAll(".rc-hidden").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SwitchingTheMode_RebuildsTheRows()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))]));
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(1));
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(2));
+        cut.FindAll(".rc-hidden").Should().BeEmpty();
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(1));
+        cut.Markup.Should().NotContain("Model 2");
     }
 
     // ---------- the picture ----------
@@ -808,11 +926,42 @@ public sealed class RecipePageTests : BunitContext
     [Fact]
     public async Task LeavingThePage_LetsGoOfEveryEvent()
     {
-        Open(Recipe([Uses(Model(1))]));
+        // An early-access LoRA: its row's WaitButton follows the waitlist.
+        var cut = Open(Recipe([Uses(Model(1, earlyAccess: true))]));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-wait").Should().ContainSingle());
+        _mode.Listeners.Should().BeGreaterThan(0);
+        _library.CardsChangedListeners.Should().BeGreaterThan(0);
+        _downloads.ChangedListeners.Should().BeGreaterThan(0);
+        _database.ChangedSubscribers.Should().BeGreaterThan(0);
+        _waitlist.Listeners.Should().BeGreaterThan(0);
 
         await DisposeComponentsAsync();
 
+        _mode.Listeners.Should().Be(0);
+        _library.CardsChangedListeners.Should().Be(0);
+        _downloads.ChangedListeners.Should().Be(0);
         _database.ChangedSubscribers.Should().Be(0);
         _waitlist.Listeners.Should().Be(0);
+        _recipes.Listeners.Should().Be(0);
+    }
+
+    [Fact]
+    public void DownloadTheMissing_TwiceQuickly_AddsOnce()
+    {
+        var gate = new TaskCompletionSource();
+        var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2))]));
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"));
+
+        // The offers read the library while the first click runs: the clicks after it meet a running one.
+        _library.InstalledGate = gate.Task;
+        var button = FootButton(cut);
+        button.Click();
+        button.Click();
+        _library.InstalledGate = null;
+        cut.InvokeAsync(gate.SetResult);
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        Thread.Sleep(100);
+        _downloads.Added.Should().ContainSingle();
     }
 }

@@ -14,6 +14,9 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     public event Action? CardsChanged;
 
+    /// <summary>How many handlers listen to <see cref="CardsChanged"/>.</summary>
+    public int CardsChangedListeners => CardsChanged?.GetInvocationList().Length ?? 0;
+
     /// <summary>As the real library after a check or a cleanup; the fake's own check and removal raise it when they end.</summary>
     public void RaiseCardsChanged() => CardsChanged?.Invoke();
 

@@ -28,6 +28,9 @@ internal sealed class FakeRecipes : IRecipes
 
     public event Action<long>? Changed;
 
+    /// <summary>How many handlers listen.</summary>
+    public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
     public void RaiseChanged(long imageId) => Changed?.Invoke(imageId);
 
     public async Task<RecipeOpened> OpenAsync(long imageId, CancellationToken ct = default)
