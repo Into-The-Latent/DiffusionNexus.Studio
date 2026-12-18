@@ -61,7 +61,7 @@ public static class RecipeList
     private const int TitleLength = 60;
 
     /// <summary>"1 recipe" / "3 recipes", the one wording every text of the page uses.</summary>
-    public static string Count(int count) => count == 1 ? "1 recipe" : $"{count.ToString(CultureInfo.InvariantCulture)} recipes";
+    public static string Count(int count) => count == 1 ? "1 recipe" : $"{count.ToString("N0", CultureInfo.InvariantCulture)} recipes";
 
     /// <summary>The card of a stored recipe, its time label as seen at <paramref name="now"/>.</summary>
     public static RecipeCardInfo Card(StoredRecipe stored, DateTimeOffset now)

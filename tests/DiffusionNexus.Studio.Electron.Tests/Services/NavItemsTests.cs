@@ -17,6 +17,7 @@ public class NavItemsTests
             ("Browse Civitai", "browse-civitai", NavGroup.Models),
             ("Gallery", "gallery", NavGroup.Images),
             ("Image Comparer", "image-comparer", NavGroup.Images),
+            ("Recipes", "recipes", NavGroup.Create),
             ("Image Editor", "image-editor", NavGroup.Create),
             ("Workflows", "workflows", NavGroup.Create),
             ("Installer Manager", "installer-manager", NavGroup.Bottom),

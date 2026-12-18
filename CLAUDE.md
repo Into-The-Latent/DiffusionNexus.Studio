@@ -140,6 +140,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     it. The page re-renders through the grid's required `SelectionChanged` (`"() => { }"`), never by
     subscribing to the model. Items must be distinct (comparer and `Equals`) and the same instances
     from render to render.
+  - **Headings between the items** (`HeadingBefore`, #49: the Recipes page's day groups): a text for an item draws a heading
+    before it across the whole row (`role="heading"`, never an item: not counted, selected or focused; a range, Ctrl+A and
+    Esc span it). One grid and one model for all groups; a grid without the parameter renders exactly as before.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`), `RatingBar`, `FavoriteToggle`.
 - **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every

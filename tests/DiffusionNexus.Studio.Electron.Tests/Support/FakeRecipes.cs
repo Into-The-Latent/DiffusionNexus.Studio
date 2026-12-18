@@ -58,14 +58,118 @@ internal sealed class FakeRecipes : IRecipes
 
     public string? PictureFile(long imageId) => Pictures.GetValueOrDefault(imageId);
 
-    public Task StartAsync(CancellationToken ct = default) => Task.CompletedTask;
+    // ---------- the list, keep and delete (#49) ----------
 
-    public Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<StoredRecipe>>([]);
+    private readonly object _gate = new();
+    private readonly List<StoredRecipe> _stored = [];
+    private int _listCalls;
 
-    public Task<RecipeChange> SetKeptAsync(IReadOnlyCollection<long> imageIds, bool kept, CancellationToken ct = default) =>
-        Task.FromResult(new RecipeChange(0, 0, null));
+    /// <summary>How many times the store was read.</summary>
+    public int ListCalls => Volatile.Read(ref _listCalls);
 
-    public Task<RecipeDelete> DeleteAsync(IReadOnlyCollection<long> imageIds, CancellationToken ct = default) =>
-        Task.FromResult(new RecipeDelete(0, 0, null));
+    /// <summary>When set, a read of the store waits for it.</summary>
+    public TaskCompletionSource? ListGate { get; set; }
+
+    public int Starts { get; private set; }
+
+    public List<(long[] Ids, bool Kept)> KeptCalls { get; } = [];
+
+    public List<long[]> DeleteCalls { get; } = [];
+
+    /// <summary>Recipes whose file another program holds: keep and delete fail for them, the others are done.</summary>
+    public HashSet<long> Locked { get; } = [];
+
+    /// <summary>The stored recipes as the store holds them now.</summary>
+    public IReadOnlyList<StoredRecipe> Stored
+    {
+        get { lock (_gate) return [.. _stored]; }
+    }
+
+    /// <summary>Puts a recipe into the store (replacing one with its id) without telling anyone.</summary>
+    public void Put(StoredRecipe recipe)
+    {
+        lock (_gate)
+        {
+            _stored.RemoveAll(r => r.ImageId == recipe.ImageId);
+            _stored.Add(recipe);
+        }
+    }
+
+    /// <summary>Changes a recipe's Kept flag in the store, as another click would, and raises Changed.</summary>
+    public void SetKeptNow(long imageId, bool kept)
+    {
+        lock (_gate)
+        {
+            var i = _stored.FindIndex(r => r.ImageId == imageId);
+            _stored[i] = _stored[i] with { Saved = _stored[i].Saved! with { Kept = kept } };
+        }
+        RaiseChanged(imageId);
+    }
+
+    public Task StartAsync(CancellationToken ct = default)
+    {
+        Starts++;
+        return Task.CompletedTask;
+    }
+
+    public async Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref _listCalls);
+        if (ListGate is { } gate)
+            await gate.Task;
+
+        return Stored;
+    }
+
+    public Task<RecipeChange> SetKeptAsync(IReadOnlyCollection<long> imageIds, bool kept, CancellationToken ct = default)
+    {
+        int done = 0, newer = 0;
+        string? problem = null;
+        var changed = new List<long>();
+        lock (_gate)
+        {
+            KeptCalls.Add(([.. imageIds], kept));
+            foreach (var id in imageIds)
+            {
+                var i = _stored.FindIndex(r => r.ImageId == id);
+                if (i < 0) continue;
+                if (_stored[i].IsNewerFormat) { newer++; continue; }
+                if (_stored[i].Saved is not { } saved || saved.Kept == kept) continue;
+                if (Locked.Contains(id))
+                {
+                    problem ??= $"Could not change the recipe: The process cannot access the file '{id}\\recipe.json' because it is being used by another process.";
+                    continue;
+                }
+                _stored[i] = _stored[i] with { Saved = saved with { Kept = kept } };
+                done++;
+                changed.Add(id);
+            }
+        }
+        foreach (var id in changed) RaiseChanged(id);
+        return Task.FromResult(new RecipeChange(done, newer, problem));
+    }
+
+    public Task<RecipeDelete> DeleteAsync(IReadOnlyCollection<long> imageIds, CancellationToken ct = default)
+    {
+        int deleted = 0, failed = 0;
+        long freed = 0;
+        var gone = new List<long>();
+        lock (_gate)
+        {
+            DeleteCalls.Add([.. imageIds]);
+            foreach (var id in imageIds)
+            {
+                var i = _stored.FindIndex(r => r.ImageId == id);
+                if (i < 0) continue;
+                if (Locked.Contains(id)) { failed++; continue; }
+                freed += _stored[i].SizeBytes;
+                _stored.RemoveAt(i);
+                deleted++;
+                gone.Add(id);
+            }
+        }
+        foreach (var id in gone) RaiseChanged(id);
+        return Task.FromResult(new RecipeDelete(deleted, freed,
+            failed == 0 ? null : $"Could not delete {(failed == 1 ? "1 recipe" : $"{failed} recipes")}: The file is in use."));
+    }
 }

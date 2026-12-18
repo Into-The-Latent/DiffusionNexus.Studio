@@ -106,7 +106,7 @@ LibraryImageEndpoint.Map(app);
 // The datasets' pictures and videos, by a key Studio gave out only (/datasets-media/{key}?size=thumb|full).
 DatasetMediaEndpoint.Map(app);
 
-// A saved recipe's picture, by the picture's id only (/recipes/pictures/{id}, #48).
+// A saved recipe's picture, by the picture's id only (/recipes/pictures/{id}, #48), or its card's small one (?size=thumb, #49).
 RecipePictureEndpoint.Map(app);
 
 // Read the remembered settings before anything renders. The prerender would otherwise draw the
@@ -126,7 +126,12 @@ _ = app.Services.GetRequiredService<IDownloads>().StartAsync();
 // downloads nothing by itself.
 _ = app.Services.GetRequiredService<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>().StartAsync();
 
+// The recipes (#49): the old app's recipes are brought over once, in the background; its folder is only read. It asks
+// Civitai nothing and never throws.
+_ = app.Services.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>().StartAsync();
+
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
 _ = app.Services.GetRequiredService<DatasetPreviews>().SweepAsync();
+_ = app.Services.GetRequiredService<RecipePreviews>().SweepAsync();
 
 app.Run();

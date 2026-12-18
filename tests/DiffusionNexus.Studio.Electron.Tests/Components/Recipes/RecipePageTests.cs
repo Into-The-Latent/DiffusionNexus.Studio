@@ -13,6 +13,7 @@ using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.Recipes;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Downloads;
+using DiffusionNexus.Studio.Electron.Services.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
@@ -65,6 +66,7 @@ public sealed class RecipePageTests : BunitContext
         Services.AddSingleton<ICivitaiOffers>(offers);
         Services.AddScoped<DownloadPrompt>();
         Services.AddScoped<DownloadsPanelState>();
+        Services.AddScoped<RecipesSession>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -802,6 +804,7 @@ public sealed class RecipePageTests : BunitContext
         cut.Find(".crumb").TextContent.Should().Be("Recipe");
         _recipes.Opens.Should().BeEmpty();
         _recipes.SavedReads.Should().BeEmpty();
+        _recipes.ListCalls.Should().Be(0);
         _library.InstalledReads.Should().Be(0);
     }
 
@@ -814,5 +817,44 @@ public sealed class RecipePageTests : BunitContext
 
         _database.ChangedSubscribers.Should().Be(0);
         _waitlist.Listeners.Should().Be(0);
+    }
+
+    // ---------- the way back and the star (#49) ----------
+
+    [Fact]
+    public void OpenedFromTheList_HasBackToThatView_AndTheStar()
+    {
+        var recipe = Recipe();
+        _recipes.Put(new StoredRecipe(Id, @"X:\Recipes\" + Id, new SavedRecipe(SavedRecipe.CurrentFormat, DateTimeOffset.Now, false, recipe), 10, null));
+        var session = Services.GetRequiredService<RecipesSession>();
+        var navigation = Services.GetRequiredService<NavigationManager>();
+        session.View = RecipesView.Kept;
+        session.OpenedFromList = Id;
+
+        var cut = Open(recipe);
+
+        cut.Find(".rc-back").TextContent.Should().Be("← Back to Kept");
+        cut.WaitForAssertion(() => cut.Find(".rc-star").TextContent.Should().Be("☆"));
+        cut.Find(".rc-star").GetAttribute("title").Should().Be("Keep this recipe: clearing the history leaves it alone");
+
+        cut.Find(".rc-star").Click();
+
+        _recipes.KeptCalls.Single().Should().BeEquivalentTo((new long[] { Id }, true));
+        cut.WaitForAssertion(() => cut.Find(".rc-star").TextContent.Should().Be("★"));
+        session.View = RecipesView.History;
+        cut.Render();
+        cut.Find(".rc-back").TextContent.Should().Be("← Back to History");
+
+        cut.Find(".rc-back").Click();
+        navigation.Uri.Should().EndWith("/recipes");
+    }
+
+    [Fact]
+    public void OpenedFromAPastedLink_HasBackToRecipes()
+    {
+        var cut = Open(Recipe());
+
+        cut.Find(".rc-back").TextContent.Should().Be("← Recipes");
+        cut.FindAll(".rc-star").Should().BeEmpty("a recipe that is not saved has nothing to keep");
     }
 }

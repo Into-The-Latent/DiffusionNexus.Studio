@@ -1,0 +1,100 @@
+@using DiffusionNexus.Studio.Downloads.Recipes
+@using DiffusionNexus.Studio.Electron.Components.Grid
+@using DiffusionNexus.Studio.Electron.Services.Recipes
+
+@* One card of the Recipes page (#49, mockup "8 Recipes"): the small picture, the star, the title, the byline, the base model,
+   the rating and what its LoRAs need. The grid draws the checkbox and outline and handles the selection; the star and the
+   title are tile tools (one TileTool for both), so a click on them never selects. It renders only when its own values or
+   its status changed. *@
+@{
+    var info = State.Info;
+}
+<div class="rp-card @(info.IsBroken ? "broken" : null)" data-id="@info.ImageId">
+    <div class="rp-pic">
+        @if (info.IsBroken || info.Recipe is null)
+        {
+            <span class="rp-nopic">No picture</span>
+        }
+        else if (info.Recipe.Data.Format == RecipeFileFormat.Video)
+        {
+            <span class="rp-nopic rp-video">Video post</span>
+        }
+        else if (info.HasPicture)
+        {
+            <img class="rp-img" src="@RecipePictureEndpoint.ThumbUrl(info.ImageId)" alt="" loading="lazy" />
+        }
+        else
+        {
+            <span class="rp-nopic">No picture</span>
+        }
+    </div>
+    <div class="rp-txt">
+        @if (info.IsBroken)
+        {
+            <div class="rp-title">@info.Title</div>
+        }
+        else
+        {
+            <TileTool>
+                <button type="button" class="rp-title text-button" title="@info.Title" @onclick="() => OnOpen.InvokeAsync(Item)">@info.Title</button>
+                <button type="button" class="rp-star @(info.IsKept ? "on" : null)" title="@StarTitle" aria-pressed="@(info.IsKept ? "true" : "false")"
+                        @onclick="() => OnStar.InvokeAsync(Item)">@(info.IsKept ? "★" : "☆")</button>
+            </TileTool>
+        }
+        <div class="rp-by">@info.Byline</div>
+        @if (!info.IsBroken)
+        {
+            <div class="rp-chips">
+                @if (info.BaseModel is { } baseModel)
+                {
+                    <span class="chip rp-base">@baseModel</span>
+                }
+                <span class="rp-rating @(info.IsNsfw ? "nsfw" : "sfw")">@info.RatingBadge</span>
+            </div>
+            @if (State.Needs is { } needs)
+            {
+                <div class="rp-status @StatusClass(needs)">@needs.Text</div>
+            }
+            else if (Checking)
+            {
+                <div class="rp-status checking">@CheckingText</div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>The star's title, kept or not (copy).</summary>
+    public const string StarTitle = "Keep this recipe: clearing the history leaves it alone";
+
+    /// <summary>The status line until what is installed is known.</summary>
+    public const string CheckingText = "Checking your library";
+
+    [Parameter, EditorRequired] public RecipeItem Item { get; set; } = default!;
+
+    /// <summary>What the card shows: the item's state when the page built its view.</summary>
+    [Parameter, EditorRequired] public RecipeCardState State { get; set; } = default!;
+
+    /// <summary>What is installed is still being read: the status line says so.</summary>
+    [Parameter] public bool Checking { get; set; }
+
+    [Parameter] public EventCallback<RecipeItem> OnOpen { get; set; }
+
+    [Parameter] public EventCallback<RecipeItem> OnStar { get; set; }
+
+    private RecipeCardState? _shown;
+    private bool _shownChecking;
+
+    /// <summary>Green for ready, red when a resource could not be loaded, amber for missing.</summary>
+    private static string? StatusClass(RecipeNeeds needs) =>
+        needs.IsReady ? "ok" : needs.Failed > 0 ? "fail" : needs.Missing > 0 ? "miss" : null;
+
+    // Only its own values or its status: a keystroke in the box or a selection click must not re-render every card.
+    protected override bool ShouldRender() => !ReferenceEquals(_shown, State) || _shownChecking != Checking;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        _shown = State;
+        _shownChecking = Checking;
+    }
+}

@@ -69,7 +69,7 @@ public class ShellTests : BunitContext
         cut.Find(".grp").ClassList.Should().Contain("first");
         cut.FindAll(".mod .lbl").Select(e => e.TextContent.Trim()).Should().Equal(
             "Datasets", "Training", "LoRA Viewer", "Browse Civitai", "Gallery", "Image Comparer",
-            "Image Editor", "Workflows", "Installer Manager", "Updates", "Settings");
+            "Recipes", "Image Editor", "Workflows", "Installer Manager", "Updates", "Settings");
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public class ShellTests : BunitContext
 
         var gallery = cut.Find("a.mod[href='gallery']");
         gallery.GetAttribute("title").Should().Be("Gallery");
-        cut.FindAll("a.mod").Should().HaveCount(10);
+        cut.FindAll("a.mod").Should().HaveCount(11);
     }
 
     [Fact]

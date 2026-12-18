@@ -18,6 +18,10 @@
 
     @foreach (var item in Items)
     {
+        if (HeadingBefore?.Invoke(item) is { } heading)
+        {
+            <div @key="new HeadingKey(heading)" class="sgrid-heading" role="heading" aria-level="2">@heading</div>
+        }
         var selected = Selection.IsSelected(item);
         var handlers = HandlersOf(item);
         <div @key="item" class="sgrid-tile @(selected ? "sel" : null)" style="@TileStyle(item)"
@@ -68,6 +72,16 @@
 
     /// <summary>Drawn before the items (e.g. "Add images"); never selectable.</summary>
     [Parameter] public RenderFragment? Leading { get; set; }
+
+    /// <summary>
+    /// A heading drawn before an item, across the whole row (#49: the Recipes page's day groups). Null for an item that
+    /// starts no group. A heading is not an item: never counted, selected or focused, and a range, Ctrl+A and Esc span it.
+    /// Without this parameter the grid renders exactly as before.
+    /// </summary>
+    [Parameter] public Func<TItem, string?>? HeadingBefore { get; set; }
+
+    // A heading's key among the tiles' keys (the items): of its own type, so it never equals an item.
+    private sealed record HeadingKey(string Text);
 
     private ElementReference _root;
     private SelectionModel<TItem>? _subscribed;

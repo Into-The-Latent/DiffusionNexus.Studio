@@ -25,6 +25,7 @@ public sealed class RecipePictureEndpointTests : IAsyncLifetime
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton<IRecipes>(_recipes);
+        builder.Services.AddSingleton(new RecipePreviews(_recipes, Path.Combine(_dir, "previews")));
         _app = builder.Build();
         RecipePictureEndpoint.Map(_app);
         await _app.StartAsync();
@@ -112,5 +113,55 @@ public sealed class RecipePictureEndpointTests : IAsyncLifetime
         _recipes.Pictures[2] = Write("recipe.json", [1]);
 
         (await _http.GetAsync(RecipePictureEndpoint.Url(2))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    // ---------- a card's small picture (#49) ----------
+
+    private static byte[] Png(int width, int height)
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(width, height);
+        using (var canvas = new SkiaSharp.SKCanvas(bitmap)) canvas.Clear(SkiaSharp.SKColors.Teal);
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
+    }
+
+    [Fact]
+    public async Task TheThumb_IsASmallWebp_NeverTheOriginal()
+    {
+        _recipes.Pictures[11] = Write("original.png", Png(1200, 1600));
+
+        using var answer = await _http.GetAsync(RecipePictureEndpoint.ThumbUrl(11));
+
+        answer.StatusCode.Should().Be(HttpStatusCode.OK);
+        answer.Content.Headers.ContentType!.MediaType.Should().Be("image/webp");
+        using var small = SkiaSharp.SKBitmap.Decode(await answer.Content.ReadAsByteArrayAsync());
+        (small.Width, small.Height).Should().Be((360, 480));
+        RecipePictureEndpoint.ThumbUrl(11).Should().Be("/recipes/pictures/11?size=thumb");
+    }
+
+    [Fact]
+    public async Task TheThumb_OfAReplacedOriginal_IsMadeAgain()
+    {
+        var path = Write("original.png", Png(400, 400));
+        _recipes.Pictures[12] = path;
+        using (var first = await _http.GetAsync(RecipePictureEndpoint.ThumbUrl(12)))
+            first.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        File.WriteAllBytes(path, Png(200, 100));
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
+
+        using var answer = await _http.GetAsync(RecipePictureEndpoint.ThumbUrl(12));
+        using var small = SkiaSharp.SKBitmap.Decode(await answer.Content.ReadAsByteArrayAsync());
+        (small.Width, small.Height).Should().Be((200, 100));
+    }
+
+    [Fact]
+    public async Task TheThumb_OfNoPictureOrOfBytesThatAreNone_Is404()
+    {
+        _recipes.Pictures[13] = Write("original.jpg", [1, 2, 3]);
+
+        (await _http.GetAsync(RecipePictureEndpoint.ThumbUrl(13))).StatusCode.Should().Be(HttpStatusCode.NotFound, "never the original on a card");
+        (await _http.GetAsync(RecipePictureEndpoint.ThumbUrl(14))).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 }

@@ -261,6 +261,9 @@ public static class StudioPaths
     /// </summary>
     public static string RecipesFolder { get; } = Path.Combine(Folder, "Recipes");
 
+    /// <summary><c>…\cache\recipes</c>: the small pictures of the Recipes page's cards (#49). Safe to delete at any time.</summary>
+    public static string RecipePreviewFolder { get; } = Path.Combine(Folder, "cache", "recipes");
+
     /// <summary><c>…\cache\civitai</c>: what Studio keeps of Civitai for a while (the list of base models, #44). Safe to delete.</summary>
     public static string CivitaiCacheFolder { get; } = Path.Combine(Folder, "cache", "civitai");
 
