@@ -2831,6 +2831,32 @@ public class LoraViewerPageTests : BunitContext
         _library.MissingListReads.Should().Be(2);
     }
 
+    // ---------- review round 1 of #45: the open panel follows the reloaded card ----------
+
+    [Fact]
+    public void AReload_HandsThePanelTheNewCardInstance()
+    {
+        var first = Card(1, "Neon");
+        _library.Cards = [first, Card(2, "Forest")];
+        _library.Details[first.Key] = LoraFixtures.Detail("Neon", [LoraFixtures.Version(12, "v2")]);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+        TileOf(cut, "Neon").DoubleClick();
+        cut.WaitForAssertion(() => cut.FindComponent<LoraDetailPanel>().Instance.Card.Should().BeSameAs(first));
+
+        // A reload brings the same card as a new instance, with another model row.
+        var reloaded = LoraFixtures.Card(1, "Neon", modelIds: [1, 5]);
+        _library.Cards = [reloaded, Card(2, "Forest")];
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => cut.FindComponent<LoraDetailPanel>().Instance.Card.Should().BeSameAs(reloaded));
+
+        // A reload without it closes the panel, as before.
+        _library.Cards = [Card(2, "Forest")];
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => cut.FindAll(".lv-detail").Should().BeEmpty());
+    }
+
     // ---------- the shared card list (#29) ----------
 
     [Fact]

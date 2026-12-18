@@ -81,13 +81,14 @@ internal static class LoraFixtures
         DateTimeOffset? addedAt = null,
         bool primaryIsSafe = true,
         int? safePictureId = null,
-        double safeRatio = 1.0)
+        double safeRatio = 1.0,
+        int[]? modelIds = null)
     {
         var safeId = primaryIsSafe ? pictureId : safePictureId;
         return new()
         {
             Key = $"model:{id}|x:\\fixture\\loras",
-            ModelIds = [id],
+            ModelIds = modelIds ?? [id],
             Name = name,
             BaseModels = baseModels ?? ["SDXL 1.0"],
             PictureId = pictureId,

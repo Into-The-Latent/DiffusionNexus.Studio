@@ -465,9 +465,14 @@ else if (_offer is { } model)
             ? target[root.Length..].TrimStart('\\', '/')
             : null;
 
-    /// <summary>The file would go where the LoRA Viewer does not look: no enabled LoRA folder holds it.</summary>
+    /// <summary>
+    /// The file would go where the LoRA Viewer does not look: no enabled LoRA folder holds it. With no LoRA folder in the
+    /// settings at all (none, or an empty list) the library counts every file, so nothing is outside then (review round 1 of
+    /// #45). The rule is <c>LoraFolderMatcher</c>'s: a list whose entries are all off is the user's choice and claims nothing.
+    /// </summary>
     private bool OutsideTheLoraFolders =>
         (_target ?? Root) is { } where
+        && _settings.Imported.LoraFolders is { Count: > 0 }
         && !EnabledFolders.Any(f => FolderPaths.Same(where, f) || FolderPaths.IsInside(where, f));
 
     private long TickedBytes =>

@@ -591,6 +591,42 @@ public sealed class DownloadDialogTests : BunitContext
         (call.Folder, call.Sort).Should().Be((null, true));
     }
 
+    [Fact]
+    public void AnAskWithAFolder_WithNoLoraFolderSet_SaysNothingFalse()
+    {
+        // Review round 1: with no LoRA folder in the settings the library counts every file (LoraFolderMatcher), so the
+        // viewer shows the card; "will not show in the LoRA Viewer" would be untrue.
+        _offers.Root = null;
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [] });
+
+        var cut = Open(new DownloadAsk(null, FakeCivitaiOffers.Sample(), "LoRA Viewer") { Folder = @"D:\Old\Loras" });
+
+        Why(cut).Should().Contain("Beside the version you have.");
+        cut.FindAll(".dl-outside").Should().BeEmpty();
+
+        // No list at all is the same.
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable);
+        var none = Open(new DownloadAsk(null, FakeCivitaiOffers.Sample(), "LoRA Viewer") { Folder = @"D:\Old\Loras" });
+        none.FindAll(".dl-outside").Should().BeEmpty();
+
+        // A list whose folders are all off claims nothing (LoraFolderMatcher): there the note is true and stays.
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"Z:\Off", false)] });
+        var off = Open(new DownloadAsk(null, FakeCivitaiOffers.Sample(), "LoRA Viewer") { Folder = @"D:\Old\Loras" });
+        off.Find(".dl-outside").TextContent.Should().Be("This folder is not one of your LoRA folders, so the LoRA will not show in the LoRA Viewer.");
+    }
+
+    [Fact]
+    public void NoLoraFolderSet_TheDialogWithoutAFolder_StillSaysSo()
+    {
+        _offers.Root = null;
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [] });
+
+        var cut = Open(new DownloadAsk(null, FakeCivitaiOffers.Sample(), "Browse"));
+
+        cut.Find(".dest").TextContent.Should().Contain("No LoRA folder is set.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData("", null)]

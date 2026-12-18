@@ -47,7 +47,9 @@
             <section class="lv-detail-section">
                 <select class="lv-version" aria-label="Version" value="@Id(version)" @onchange="SelectVersion">
                     @* Keyed (#45): a quiet read that puts a new version before the selected one must move the options, not
-                       rewrite them in place, or the browser shows the new one selected while the panel shows the old. *@
+                       rewrite them in place, or the browser shows the new one selected while the panel shows the old. bunit's
+                       markup cannot show a DOM selection, so no unit test can see this key; the check in the running app did
+                       (design, "As built" for #45). *@
                     @foreach (var v in detail.Versions)
                     {
                         <option @key="v.Id" value="@Id(v)">@(v.IsInstalled ? $"{v.Name} · installed" : v.Name)</option>
@@ -173,7 +175,18 @@
     protected override async Task OnParametersSetAsync()
     {
         if (Card.Equals(_loadedCard))
+        {
+            // A new instance of the same card (a reload) keeps the panel as it is: no reset, no focus move. It reads the
+            // detail again quietly with that instance (review round 1 of #45): a download may have added a model row to
+            // the card, and the old instance's model ids would never list the new version.
+            if (!ReferenceEquals(Card, _loadedCard))
+            {
+                _loadedCard = Card;
+                await ReadQuietlyAsync();
+            }
+
             return;
+        }
 
         _loadedCard = Card;
         _focusOwed = true;
@@ -251,13 +264,16 @@
     /// Reads the shown card's detail again without the waiting line (Review Focus 2 of #45): what is shown stays until the
     /// new detail is there, then the version with the same id stays selected (else the first). The error, "no longer in
     /// the library" and the focus are not touched, and a read that fails, finds nothing or is cancelled changes nothing:
-    /// whether the card is gone is the card list's to say. A switch of the card cancels it like any load. The picture
-    /// strip keeps its key (the version's id), so it is not rebuilt.
+    /// whether the card is gone is the card list's to say. A switch of the card cancels it like any load, and so does a newer
+    /// quiet read. The picture strip keeps its key (the version's id), so it is not rebuilt.
     /// </summary>
     private async Task ReadQuietlyAsync()
     {
-        if (_disposed || _error is not null || _gone || _detail is null || _version is null || _loadedCard is not { } card)
+        if (_disposed || _error is not null || _gone || _detail is null || _version is null)
             return;
+
+        // Always the current instance: the page hands over the reloaded one (review round 1 of #45).
+        var card = Card;
 
         _load?.Cancel();
         var load = _load = new CancellationTokenSource();

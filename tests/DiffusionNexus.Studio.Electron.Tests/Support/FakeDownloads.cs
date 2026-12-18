@@ -140,13 +140,23 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     public List<CancellationToken> IdTokens { get; } = [];
 
     /// <summary>
-    /// A lookup by id held by <see cref="Gate"/> ignores its token on purpose: a test can let a lookup the page gave up on
-    /// answer late, and check that the answer is dropped.
+    /// A gate per lookup by id, by its number (0 for the first lookup, 1 for the second, …): that lookup waits for it, so a
+    /// test can let one answer arrive after a later one (review round 1 of #45). The answer is read once the gate opens.
+    /// </summary>
+    public Dictionary<int, TaskCompletionSource> IdGates { get; } = [];
+
+    /// <summary>
+    /// A lookup by id held by <see cref="Gate"/> or its entry in <see cref="IdGates"/> ignores its token on purpose: a test
+    /// can let a lookup the page gave up on answer late, and check that the answer is dropped.
     /// </summary>
     public async Task<OfferAnswer> FindAsync(int modelId, CancellationToken ct = default)
     {
+        var number = IdLookups.Count;
         IdLookups.Add(modelId);
         IdTokens.Add(ct);
+        if (IdGates.TryGetValue(number, out var own))
+            await own.Task;
+
         if (Gate is { } gate)
             await gate.Task;
 

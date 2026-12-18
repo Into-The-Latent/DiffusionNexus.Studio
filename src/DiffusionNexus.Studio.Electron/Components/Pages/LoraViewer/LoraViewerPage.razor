@@ -404,9 +404,11 @@
         _visibleBaseModels = LoraCardFilter.BaseModelsOf(visible.Items);
         _missing = MissingFilesView.Of(_missingFiles, mode).Count;
 
-        // By key: a reload brings an equal card as a new instance, and the panel stays as it is.
-        if (_openCard is not null && !_visible.Contains(_openCard))
-            _openCard = null;
+        // By key: a reload brings an equal card as a new instance, and the panel stays as it is, but gets the new instance
+        // (review round 1 of #45): its model rows may have changed, and the panel reads its detail with them. A card that is
+        // no longer visible closes the panel.
+        if (_openCard is { } open)
+            _openCard = _visible.FirstOrDefault(c => c.Equals(open));
     }
 
     /// <summary>
