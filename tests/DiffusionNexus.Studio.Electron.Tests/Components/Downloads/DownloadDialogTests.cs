@@ -324,6 +324,76 @@ public sealed class DownloadDialogTests : BunitContext
         Box(cut, "V1").HasAttribute("checked").Should().BeTrue();
     }
 
+    // ---------- several models at once: Browse Civitai's selection (#44) ----------
+
+    private static ModelOffer Lora(int id, string name, OfferState state = OfferState.Free, string version = "v1", string baseModel = "Pony", long size = 100 * MB, bool nsfw = false) =>
+        new(id, name, "maker", "LORA", "Style", nsfw, null, null,
+            [new VersionOffer(id * 10, version, baseModel, size, state, null, $"{name}.safetensors"), new VersionOffer(id * 10 - 1, "v0", baseModel, size, OfferState.Free, null, "old.safetensors")],
+            null, true);
+
+    private IRenderedComponent<DownloadDialog> OpenSeveral(params ModelOffer[] offers)
+    {
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", offers))
+            .Add(d => d.OnClose, () => { _closed++; })
+            .Add(d => d.OnAdded, n => { _added = n; }));
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
+        return cut;
+    }
+
+    [Fact]
+    public void Several_ListsEachModelsNewestVersion()
+    {
+        var cut = OpenSeveral(Lora(1, "Pixel Hero", version: "v3"), Lora(2, "Toy World", version: "v2.0", baseModel: "Krea 2", size: 228 * MB));
+
+        cut.Find("h3").TextContent.Should().Be("Download selected");
+        cut.FindAll("h4").Select(h => h.TextContent).Should().Equal("2 LoRAs", "Goes to");
+        cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("Pixel Hero", "Toy World");
+        cut.FindAll(".dl-ver .dl-ver-name .vm").Select(e => e.TextContent.Trim()).Should().Equal("v3 · Pony", "v2.0 · Krea 2");
+        cut.FindAll(".dl-ver > .vm").Select(e => e.TextContent.Trim()).Should().Equal("100.0 MB", "228.0 MB");
+        cut.FindAll(".dl-ver input").Should().OnlyContain(i => i.HasAttribute("checked"), "every free one is ticked");
+        cut.Find(".dest .path").TextContent.Should().Be(Root + @"\base model \ category");
+        cut.Find(".dest .path em").TextContent.Should().Be(@"base model \ category");
+        Foot(cut).Should().Be("2 files · 328.0 MB · 1000.0 GB free on X:");
+        Go(cut).TextContent.Should().Be("Download 2");
+    }
+
+    [Fact]
+    public void Several_UntickableRows_SayWhy()
+    {
+        var cut = OpenSeveral(
+            Lora(1, "A", OfferState.Installed), Lora(2, "B", OfferState.InQueue), Lora(3, "C", OfferState.EarlyAccess), Lora(4, "D", OfferState.Paid), Lora(5, "E"));
+
+        cut.FindAll(".dl-ver").Select(r => r.QuerySelector(".dl-ver-state")!.TextContent.Trim()).Should().Equal("Installed", "Downloading", "Early access", "Paid", "");
+        cut.FindAll(".dl-ver input").Select(i => i.HasAttribute("disabled")).Should().Equal(true, true, true, true, false);
+        Go(cut).TextContent.Should().Be("Download");
+    }
+
+    [Fact]
+    public void Several_Download_AddsAll_AndClearsTheSelection()
+    {
+        var cut = OpenSeveral(Lora(1, "A"), Lora(2, "B"), Lora(3, "C"));
+        cut.FindAll(".dl-ver input")[1].Change(false);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(2));
+        _offers.RequestCalls.Select(c => (c.Offer.ModelId, c.Versions.Single(), c.AskedBy)).Should().Equal((1, 10, "Browse"), (3, 30, "Browse"));
+        _downloads.Added.Should().ContainSingle("one hand-over for all of them").Which.Select(r => r.Key).Should().Equal("civitai:file:10", "civitai:file:30");
+    }
+
+    [Fact]
+    public void Several_SfwMode_DropsTheNsfwRows()
+    {
+        var cut = OpenSeveral(Lora(1, "A"), Lora(2, "B", nsfw: true));
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("A"));
+        cut.FindAll("h4")[0].TextContent.Should().Be("1 LoRA");
+        Go(cut).TextContent.Should().Be("Download");
+    }
+
     private sealed class FakeFreeSpace : IFreeSpace
     {
         public long? Free { get; set; } = 1000L * 1024 * MB;

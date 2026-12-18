@@ -174,7 +174,7 @@
 
         _moved &= !startOver;
         var marked = _moved && _marked >= 0 && _marked < _rows.Count ? _rows[_marked] : null;
-        _results = Index.Find(_text, ContentModes.Mode);
+        _results = Index.Find(_text, ContentModes.Mode, Search.Path);
         _rows = SearchRow.Of(_results);
         _marked = _moved ? -1 : First;
         for (var i = 0; marked is not null && i < _rows.Count; i++)
@@ -237,7 +237,7 @@
         Apply();
 
         if (row.Entry is { } entry)
-            Search.Open(entry.Href, pick: entry.ItemKey);
+            Search.Open(entry.Href, entry.HandOver ?? "", entry.ItemKey);
         else
             Search.Open(row.Group.HomeHref!, _text);
     }

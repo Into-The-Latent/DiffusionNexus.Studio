@@ -18,6 +18,16 @@ public sealed class DownloadPrompt
     /// <summary><see cref="Current"/> changed.</summary>
     public event Action? Changed;
 
+    /// <summary>A dialog added downloads: what it was opened for, and how many (Browse clears its selection, #44).</summary>
+    public event Action<DownloadAsk, int>? Added;
+
+    /// <summary>The layout says the open dialog added downloads, before it closes it.</summary>
+    public void ReportAdded(DownloadAsk ask, int count)
+    {
+        ArgumentNullException.ThrowIfNull(ask);
+        Added?.Invoke(ask, count);
+    }
+
     /// <summary>Looks the link up and shows what Civitai offers for it.</summary>
     public void Ask(string link)
     {

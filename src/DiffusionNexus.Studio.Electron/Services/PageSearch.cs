@@ -31,6 +31,9 @@ public sealed class PageSearch : IDisposable
     /// <summary>What the page in front filters by, without surrounding spaces; empty for no search.</summary>
     public string Text { get; private set; } = "";
 
+    /// <summary>The path of the page in front, lower case, without slashes and query ("browse-civitai").</summary>
+    public string Path => _path;
+
     /// <summary>What the page in front can narrow; null when it has no list.</summary>
     public SearchKind? Narrows => _page?.Kind;
 

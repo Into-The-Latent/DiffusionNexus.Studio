@@ -110,9 +110,10 @@ public class DependencyInjectionTests
     {
         using var provider = BuildAppContainer();
 
-        // Nothing reads the datasets or opens the library here, and each group says so.
+        // Nothing reads the datasets or opens the library here, and each group says so. Civitai asks nothing either: its
+        // one row opens Browse Civitai with the text (#44).
         provider.GetRequiredService<SearchIndex>().Find("zzz", ContentMode.Nsfw).Groups.Select(g => (g.Kind, g.Message)).Should().Equal(
-            (SearchKind.Datasets, "Loading datasets…"), (SearchKind.Loras, "Opening your library…"));
+            (SearchKind.Datasets, "Loading datasets…"), (SearchKind.Loras, "Opening your library…"), (SearchKind.Civitai, null));
     }
 
     [Fact]

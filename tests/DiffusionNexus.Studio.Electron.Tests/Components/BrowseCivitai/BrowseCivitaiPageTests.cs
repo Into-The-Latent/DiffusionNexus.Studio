@@ -365,6 +365,19 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     }
 
     [Fact]
+    public void AfterTheDialogAdded_TheSelectionIsCleared()
+    {
+        var cut = RenderWithCards();
+        CardOf(cut, "Model 1").Click();
+        CardOf(cut, "Model 2").Click(new MouseEventArgs { CtrlKey = true });
+        cut.Find(".bc-download-n").Click();
+
+        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, 2));
+
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile.sel").Should().BeEmpty());
+    }
+
+    [Fact]
     public void Selecting_OneFreeCard_OpensItsOwnDialog()
     {
         var cut = RenderWithCards();

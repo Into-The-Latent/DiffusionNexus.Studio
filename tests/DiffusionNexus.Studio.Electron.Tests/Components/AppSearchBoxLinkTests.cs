@@ -49,7 +49,7 @@ public sealed class AppSearchBoxLinkTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         AppSearchBox.Delay = _ => Task.CompletedTask;
         Services.AddSingleton<IContentModeService>(new FakeContentModeService());
-        Services.AddSingleton(new SearchIndex([new PageSearchSource(), new FakeLinks(), new FakeLoras()]));
+        Services.AddSingleton(new SearchIndex([new PageSearchSource(), new FakeLinks(), new FakeLoras(), new Civitai()]));
         Services.AddScoped<PageSearch>();
         Services.AddScoped<DownloadPrompt>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
@@ -105,6 +105,49 @@ public sealed class AppSearchBoxLinkTests : BunitContext
         Prompt.Current.Should().Be(new DownloadAsk(Link, null, "a link"));
         cut.FindAll(".app-search-list").Should().BeEmpty();
         Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/lora-viewer", "the row does not navigate");
+    }
+
+    // ---------- Civitai in the box (#44) ----------
+
+    private sealed class Civitai : ISearchSource
+    {
+        private readonly DiffusionNexus.Studio.Electron.Services.Downloads.CivitaiSearchSource _real = new();
+
+        public SearchKind Kind => _real.Kind;
+
+        public string? HomeHref => _real.HomeHref;
+
+        public bool HasPictures => _real.HasPictures;
+
+        public SearchAnswer Find(string text, ContentMode mode) => _real.Find(text, mode);
+    }
+
+    [Fact]
+    public void ThatRow_OpensBrowse_WithTheText()
+    {
+        var cut = RenderOnTheLoraViewer();
+        Type(cut, "cyber");
+
+        var row = cut.FindAll(".sr-row").Last();
+        row.TextContent.Should().Contain("Search Civitai for \"cyber\"");
+        row.Click();
+
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/browse-civitai");
+        Search.Text.Should().Be("cyber", "the text is handed to Browse Civitai");
+    }
+
+    [Fact]
+    public void ALink_OffersTheDialog_AndBrowse()
+    {
+        var cut = RenderOnTheLoraViewer();
+        Type(cut, Link);
+
+        cut.FindAll(".sr-heading").Select(h => h.TextContent).Should().Equal("Civitai link", "Civitai");
+        cut.FindAll(".sr-row").Last().Click();
+
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/browse-civitai");
+        Search.Text.Should().Be(Link);
+        Prompt.Current.Should().BeNull();
     }
 
     [Fact]

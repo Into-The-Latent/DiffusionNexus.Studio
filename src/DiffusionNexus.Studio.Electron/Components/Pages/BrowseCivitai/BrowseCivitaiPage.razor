@@ -166,6 +166,7 @@
         Downloads.Changed += OnDownloadsChanged;
         Library.CardsChanged += OnLibraryChanged;
         Database.Changed += OnDatabaseChanged;
+        Prompt.Added += OnDownloadsAdded;
 
         if (Session.Search is { } search)
         {
@@ -209,6 +210,7 @@
         Downloads.Changed -= OnDownloadsChanged;
         Library.CardsChanged -= OnLibraryChanged;
         Database.Changed -= OnDatabaseChanged;
+        Prompt.Added -= OnDownloadsAdded;
         _narrowing?.Dispose();
         _wait?.Cancel();
     }
@@ -408,6 +410,17 @@
     });
 
     private void OnLibraryChanged() => Post(Session.RefreshInstalledAsync);
+
+    // A dialog this page opened added its downloads: the selection has done its job.
+    private void OnDownloadsAdded(DownloadAsk ask, int count)
+    {
+        if (ask.AskedBy == AskedBy)
+            Post(() =>
+            {
+                _selection.Clear();
+                return Task.CompletedTask;
+            });
+    }
 
     // The library opened: what is installed is known now.
     private void OnDatabaseChanged()

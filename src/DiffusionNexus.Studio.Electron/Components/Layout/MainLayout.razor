@@ -111,7 +111,11 @@
     /// </summary>
     private void OnDownloadsAdded(int count)
     {
-        var fromLink = Prompt.Current?.Link is not null;
+        var ask = Prompt.Current;
+        if (ask is not null)
+            Prompt.ReportAdded(ask, count);
+
+        var fromLink = ask?.Link is not null;
         Prompt.Close();
         if (fromLink)
             Search.Clear();

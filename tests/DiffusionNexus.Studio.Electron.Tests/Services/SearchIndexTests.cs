@@ -60,6 +60,49 @@ public class SearchIndexTests
         found.Select(e => (e.Title, e.Href)).Should().Equal(("Browse Civitai", "browse-civitai"));
     }
 
+    // ---------- Civitai (#44) ----------
+
+    private static SearchIndex WithCivitai() =>
+        new([new PageSearchSource(), new FakeSource(SearchKind.Loras, new SearchEntry("Pixel Hero", "lora-viewer")), new DiffusionNexus.Studio.Electron.Services.Downloads.CivitaiSearchSource()]);
+
+    [Fact]
+    public void AText_OffersToSearchCivitai_AsTheLastGroup()
+    {
+        var groups = WithCivitai().Find("pixel", ContentMode.Nsfw).Groups;
+
+        groups.Select(g => g.Kind).Should().Equal(SearchKind.Loras, SearchKind.Civitai);
+        var row = groups[^1].Shown.Should().ContainSingle().Subject;
+        (row.Title, row.Href, row.HandOver).Should().Be(("Search Civitai for \"pixel\"", "browse-civitai", "pixel"));
+        SearchKinds.Heading(SearchKind.Civitai).Should().Be("Civitai");
+    }
+
+    [Fact]
+    public void OnBrowse_TheRowIsLeftOut()
+    {
+        var groups = WithCivitai().Find("pixel", ContentMode.Nsfw, page: "browse-civitai").Groups;
+
+        groups.Select(g => g.Kind).Should().Equal(SearchKind.Loras);
+    }
+
+    [Fact]
+    public void OnBrowse_ItsSidebarEntryIsStillFound()
+    {
+        // Only a row that hands its text to the page in front is left out: the page's own entry is a page like any other.
+        WithCivitai().Find("browse", ContentMode.Nsfw, page: "browse-civitai").Groups.SelectMany(g => g.Shown).Select(e => e.Title)
+            .Should().Contain("Browse Civitai");
+    }
+
+    [Fact]
+    public void ALink_AlsoOffersBrowse()
+    {
+        const string link = "https://civitai.com/models/2833924/mihaila-krea";
+
+        var row = WithCivitai().Find(link, ContentMode.Nsfw).Groups.Single(g => g.Kind == SearchKind.Civitai).Shown.Should().ContainSingle().Subject;
+
+        (row.Title, row.Href, row.HandOver).Should().Be(("Show it in Browse Civitai", "browse-civitai", link));
+        WithCivitai().Find(link, ContentMode.Nsfw, page: "browse-civitai").Groups.Should().NotContain(g => g.Kind == SearchKind.Civitai);
+    }
+
     [Fact]
     public void Search_never_lists_Training() =>
         Index().Find("train", ContentMode.Nsfw).Groups.Should().BeEmpty();
