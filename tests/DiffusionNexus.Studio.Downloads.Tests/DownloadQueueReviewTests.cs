@@ -13,15 +13,21 @@ public sealed partial class DownloadQueueTests
     /// The queue's invariant after a scenario has settled: one open fetch per running job, and no fetch open for a job that is
     /// not in the list (a transfer nobody can see or stop).
     /// </summary>
-    private static async Task NothingRunsUnseenAsync(DownloadQueue queue, FakeTransport transport)
+    private async Task NothingRunsUnseenAsync(DownloadQueue queue, FakeTransport transport)
     {
         await Wait.Until(() =>
         {
-            var jobs = queue.Current.Jobs;
+            var snapshot = queue.Current;
+            var jobs = snapshot.Jobs;
+            var transfers = jobs.Where(j => j.State == DownloadState.Running && !j.HandingOver).ToList();
             var open = transport.Open;
-            return open.Count == jobs.Count(j => j.State == DownloadState.Running)
-                && open.All(f => jobs.Any(j => j.State == DownloadState.Running && string.Equals(j.FinalPath, f.Request.DestinationPath, StringComparison.OrdinalIgnoreCase)));
-        }, "the open fetches to match the running jobs");
+
+            // A queued job never waits while a slot is free (and nothing is paused for all).
+            var stuck = !snapshot.AllPaused && jobs.Any(j => j.State == DownloadState.Queued) && transfers.Count < _limit;
+            return !stuck
+                && open.Count == transfers.Count
+                && open.All(f => transfers.Any(j => string.Equals(j.FinalPath, f.Request.DestinationPath, StringComparison.OrdinalIgnoreCase)));
+        }, "the open fetches to match the running transfers, and no queued job to wait for a free slot");
     }
 
     /// <summary>The list's text; empty while a save moves the new file into place.</summary>
@@ -136,9 +142,171 @@ public sealed partial class DownloadQueueTests
         var again = (await queue.AddAsync([Request()])).Single();
         await removal;
 
-        again.Id.Should().NotBe(job.Id);
+        again.Id.Should().NotBe(job.Id, "the add waited for the removal, which took the old job");
         queue.Current.Jobs.Should().ContainSingle().Which.Id.Should().Be(again.Id);
         await NothingRunsUnseenAsync(queue, _transport);
+    }
+
+    [Fact]
+    public async Task AddingTheSameKey_DuringARemoval_AndTheRemovalFails_IsStillOneJob()
+    {
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        var first = await _transport.FetchNumberAsync(1);
+        queue.Pause(job.Id);
+        await StateIs(queue, "civitai:file:1", DownloadState.Paused);
+        _transport.DeleteFailures = int.MaxValue;
+
+        var removal = queue.RemoveAsync(job.Id);
+        var again = (await queue.AddAsync([Request()])).Single();
+        await removal;
+
+        again.Id.Should().Be(job.Id, "the removal failed, so the job is back and the add queues it again");
+        queue.Current.Jobs.Should().ContainSingle();
+        (await _transport.FetchNumberAsync(2)).Request.DestinationPath.Should().Be(first.Request.DestinationPath);
+        await NothingRunsUnseenAsync(queue, _transport);
+    }
+
+    // ---------- Round 2, fix A and B: a hand-over holds no slot, and is not a transfer ----------
+
+    /// <summary>Studio closed while a's hand-over ran, with b (and c) waiting; the next start with its handler held.</summary>
+    private async Task<(DownloadQueue After, FakeTransport Transport, TaskCompletionSource Release)> RestartDuringHandOversAsync(int arrived)
+    {
+        var held = new TaskCompletionSource();
+        _handler.Gate = held.Task;
+        _limit = arrived;
+        var before = await StartedQueue();
+        var names = Enumerable.Range(1, arrived).Select(i => Request($"a{i}", $"a{i}.safetensors")).ToList();
+        await before.AddAsync(names);
+        for (var i = 1; i <= arrived; i++)
+            (await _transport.FetchNumberAsync(i)).Complete();
+        await Wait.Until(() => _handler.Arrived.Count == arrived, "the hand-overs to begin");
+        before.PauseAll();
+        await before.AddAsync([Request("b", "b.safetensors")]);
+        before.Dispose();
+
+        var release = new TaskCompletionSource();
+        _handler.Gate = release.Task;
+        var transport = new FakeTransport();
+        var after = Queue(transport);
+        await after.StartAsync();
+        after.ResumeAll();
+        return (after, transport, release);
+    }
+
+    [Fact]
+    public async Task AnArrivedJobAtStart_DoesNotHoldASlot()
+    {
+        var (after, transport, release) = await RestartDuringHandOversAsync(arrived: 1);
+
+        // a is still being handed over; b gets the one slot all the same.
+        await transport.FetchNumberAsync(1);
+        Job(after, "a1").HandingOver.Should().BeTrue();
+        release.SetResult();
+        await StateIs(after, "a1", DownloadState.Done);
+        await NothingRunsUnseenAsync(after, transport);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task WhenAnArrivedJobIsDone_TheQueuedJobsStart(int arrived)
+    {
+        var (after, transport, release) = await RestartDuringHandOversAsync(arrived);
+
+        release.SetResult();
+
+        for (var i = 1; i <= arrived; i++)
+            await StateIs(after, $"a{i}", DownloadState.Done);
+        await transport.FetchNumberAsync(1);
+        await StateIs(after, "b", DownloadState.Running);
+        await NothingRunsUnseenAsync(after, transport);
+    }
+
+    private async Task<(DownloadQueue Queue, DownloadJob Job, TaskCompletionSource Release)> HandingOverAsync()
+    {
+        var release = new TaskCompletionSource();
+        _handler.Gate = release.Task;
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await Wait.Until(() => _handler.Arrived.Count == 1, "the hand-over to begin");
+        return (queue, job, release);
+    }
+
+    [Fact]
+    public async Task AJobBeingHandedOver_SaysSo_AndPauseLeavesItAlone()
+    {
+        var (queue, job, release) = await HandingOverAsync();
+
+        Job(queue, "civitai:file:1").HandingOver.Should().BeTrue();
+        queue.Pause(job.Id);
+        queue.PauseAll();
+        Job(queue, "civitai:file:1").State.Should().Be(DownloadState.Running);
+
+        release.SetResult();
+        await StateIs(queue, "civitai:file:1", DownloadState.Done);
+        Job(queue, "civitai:file:1").HandingOver.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Remove_DuringAHandOver_WaitsForIt_AndDeletesNothing()
+    {
+        var (queue, job, release) = await HandingOverAsync();
+        var path = Job(queue, "civitai:file:1").FinalPath!;
+
+        var removal = queue.RemoveAsync(job.Id);
+        await Task.Delay(100);
+        removal.IsCompleted.Should().BeFalse("it waits for the hand-over");
+        release.SetResult();
+        await removal;
+
+        queue.Current.Jobs.Should().BeEmpty();
+        File.Exists(path).Should().BeTrue("a complete file is never deleted");
+        _transport.Deleted.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AddingTheSameKey_DuringAHandOver_IsTheSameJob_AndOneHandlerCall()
+    {
+        var (queue, job, release) = await HandingOverAsync();
+
+        (await queue.AddAsync([Request()])).Single().Id.Should().Be(job.Id);
+        release.SetResult();
+        await StateIs(queue, "civitai:file:1", DownloadState.Done);
+
+        _handler.Arrived.Should().ContainSingle();
+    }
+
+    // ---------- Round 2, fix D: names are cut between whole characters ----------
+
+    [Fact]
+    public void ALoneSurrogate_NeverComesOut()
+    {
+        DownloadNames.Safe("a\uD83D.safetensors").Should().Be("a_.safetensors");
+        DownloadNames.Safe("\uDE00b.safetensors").Should().Be("_b.safetensors");
+    }
+
+    [Fact]
+    public async Task ALongNameCutAtAnEmoji_SurvivesARestart_AndContinuesItsPart()
+    {
+        // The room for the stem, as DownloadNames.Fit counts it: the emoji's two halves straddle the cut.
+        var room = 240 - (Loras.Length + 1) - ".part.json".Length - ".safetensors".Length - 5;
+        var name = new string('a', room - 1) + "\U0001F600" + new string('b', 40) + ".safetensors";
+        var before = await StartedQueue();
+        var job = (await before.AddAsync([Request(fileName: name, suffix: "123")])).Single();
+        var first = await _transport.FetchNumberAsync(1);
+        first.Request.DestinationPath.Should().NotContain("\uFFFD");
+        Path.GetFileName(first.Request.DestinationPath).Any(char.IsSurrogate).Should().BeFalse("the emoji is cut whole or not at all");
+        before.Pause(job.Id);
+        await StateIs(before, "civitai:file:1", DownloadState.Paused);
+        before.Dispose();
+
+        var transport = new FakeTransport();
+        var after = await StartedQueue(transport);
+        after.Resume(job.Id);
+
+        (await transport.FetchNumberAsync(1)).Request.DestinationPath.Should().Be(first.Request.DestinationPath);
     }
 
     // ---------- Fix 2: what arrived is never downloaded again ----------
@@ -435,6 +603,25 @@ public sealed partial class DownloadQueueTests
     }
 
     [Fact]
+    public async Task ARetry_WhenTheFileIsGone_ClosesTheHandOver_AndSaysSo()
+    {
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, "civitai:file:1", DownloadState.Done);
+        var path = Job(queue, "civitai:file:1").FinalPath!;
+        File.Delete(path);
+
+        await queue.RetryArrivalAsync(job.Id);
+
+        Job(queue, "civitai:file:1").HandOverOpen.Should().BeFalse();
+        Job(queue, "civitai:file:1").Message.Should().Be($"The file is no longer there: {path}");
+        await queue.ClearFinishedAsync();
+        queue.Current.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ClearFinished_LeavesTheJobsWhoseHandOverIsOpen()
     {
         _handler.Answer = "not yet";
@@ -475,6 +662,20 @@ public sealed partial class DownloadQueueTests
             mklink.WaitForExit();
 
         DriveSpace.RealFolder(Path.Combine(link, "not there yet", "deeper")).Should().Be(Path.Combine(target, "not there yet", "deeper"));
-        DriveSpace.FreeBytes(Path.Combine(link, "not there yet")).Should().BeGreaterThan(0, "the free space of the nearest folder that is there");
+
+        // The free space is asked of Windows for the junction's target (the nearest folder there), never for the link's text.
+        var asked = new List<string>();
+        var ask = DriveSpace.Ask;
+        DriveSpace.Ask = folder => { asked.Add(folder); return 42; };
+        try
+        {
+            DriveSpace.FreeBytes(Path.Combine(link, "not there yet")).Should().Be(42);
+        }
+        finally
+        {
+            DriveSpace.Ask = ask;
+        }
+
+        asked.Should().Equal(target);
     }
 }

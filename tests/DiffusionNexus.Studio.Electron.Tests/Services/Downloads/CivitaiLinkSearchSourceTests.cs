@@ -146,6 +146,39 @@ public sealed class CivitaiLinkSearchSourceTests
     }
 
     [Fact]
+    public async Task ACachedLink_IsAnsweredAlsoDuringTheWait()
+    {
+        var retry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string other = "https://civitai.com/models/1";
+        _offers.Answers[other] = new OfferAnswer(FakeCivitaiOffers.Sample(), OfferProblem.None, null);
+        var source = HoldingTheRetry(retry);
+        await AnswerAsync(source, other);
+        _offers.Answers[Link] = new OfferAnswer(null, OfferProblem.TryLater, CivitaiOffers.TryLaterText, TimeSpan.FromSeconds(30));
+        await AnswerAsync(source, Link);
+
+        source.Find(other, ContentMode.Nsfw).Entries.Should().ContainSingle("its answer is fresh");
+    }
+
+    [Fact]
+    public async Task AfterTheWait_ACachedLinkIsNotLookedUpAgain()
+    {
+        var retry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string other = "https://civitai.com/models/1";
+        _offers.Answers[other] = new OfferAnswer(FakeCivitaiOffers.Sample(), OfferProblem.None, null);
+        var source = HoldingTheRetry(retry);
+        await AnswerAsync(source, other);
+        _offers.Answers[Link] = new OfferAnswer(null, OfferProblem.TryLater, CivitaiOffers.TryLaterText, TimeSpan.FromSeconds(30));
+        await AnswerAsync(source, Link);
+
+        source.Find(other, ContentMode.Nsfw);
+        retry.SetResult();
+        await Wait.Until(() => _offers.Lookups.Count(l => l == Link) == 2, "the retry of the waiting link");
+        await Task.Delay(100);
+
+        _offers.Lookups.Count(l => l == other).Should().Be(1);
+    }
+
+    [Fact]
     public async Task OneLookupAtATime_ForTheLastLink()
     {
         _offers.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -10,6 +10,15 @@ internal sealed record DownloadsOptions(string File)
 
     /// <summary>The free bytes of the drive a folder lies on; null when that cannot be read (it then does not block).</summary>
     public Func<string, long?> FreeSpace { get; init; } = DriveSpace.FreeBytes;
+
+    /// <summary>
+    /// Whether the drive or share a path lies on can be reached now (<see cref="DriveSpace.IsReachable"/>): a file that is not
+    /// found on a drive that is not there is not "gone".
+    /// </summary>
+    public Func<string, bool> Reachable { get; init; } = DriveSpace.IsReachable;
+
+    /// <summary>Called after each write of the list, with the file's path, while no other write can begin (tests copy it).</summary>
+    public Action<string>? Saved { get; init; }
 }
 
 /// <summary>
@@ -21,6 +30,11 @@ internal sealed record DownloadsOptions(string File)
 /// Every change of the list happens under one lock and publishes a new <see cref="DownloadsSnapshot"/>; the file is written
 /// and the events are raised after it, outside the lock. A transfer runs on the thread pool with its own cancellation, and
 /// the reason it was cancelled (pause, remove, the app closing) decides what becomes of the job.
+/// <para>
+/// No file-system call is made while the lock is held: a LoRA folder on a sleeping network share would hold every window for
+/// the length of a network timeout. What the disk says is read before the lock is taken or after it is let go, and applied
+/// under it after checking that the job is still in the state that was assumed.
+/// </para>
 /// </remarks>
 internal sealed class DownloadQueue : IDownloads, IDisposable
 {
@@ -36,6 +50,9 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
     private readonly object _gate = new();
     private readonly List<Entry> _entries = [];
+
+    // The jobs whose removal is under way, also after they left the list: until a removal has ended, an add with its key waits.
+    private readonly List<Entry> _removals = [];
     private bool _allPaused;
     private string? _notice;
     private bool _disposed;
@@ -74,10 +91,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
     public event Action? Progressed;
 
-    public DownloadsSnapshot Current
-    {
-        get { lock (_gate) return _current; }
-    }
+    /// <summary>Only ever copies memory and never waits for the lock: every render reads it.</summary>
+    public DownloadsSnapshot Current => Volatile.Read(ref _current);
 
     private enum StopReason
     {
@@ -106,19 +121,51 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         public Task? Run { get; set; }
 
         /// <summary>
-        /// Being removed: set under the lock in the step that cancels its run. From then on nothing starts, resumes, pauses
-        /// or counts progress for it, and a request with its key is a new job.
+        /// Being removed: set under the lock in the step that registers the removal, and saved before its run is cancelled.
+        /// From then on nothing starts, resumes, pauses or counts progress for it, and an add with its key waits for the
+        /// removal to end. It is never set without a removal that really runs (<see cref="Removal"/>).
         /// </summary>
         public bool Removing { get; set; }
 
         /// <summary>A Resume met the job still unwinding from a pause: when the run ends it is queued, not paused.</summary>
         public bool GoOnAfterStop { get; set; }
 
+        /// <summary>A transfer stopped like a pause because its removal could not be saved: it ends failed with this sentence.</summary>
+        public string? StopMessage { get; set; }
+
+        /// <summary>
+        /// At the start: a file a kill may have left complete under the job's name (no part beside it) is being checked. The
+        /// job is shown as being handed over meanwhile; <see cref="Before"/> is what it goes back to when the file is not its.
+        /// </summary>
+        public bool Verify { get; set; }
+
+        public DownloadJob? Before { get; set; }
+
         /// <summary>
         /// The file at <c>FinalPath</c> is this job's, complete (and checked when a hash was known). Saved before the handler
         /// runs: a job with it never transfers or picks a name again; at the next start it goes straight to the handler.
         /// </summary>
         public bool Arrived { get; set; }
+
+        /// <summary>Its handler is at work on the arrived file: no transfer, no slot, no pause; a removal waits for it.</summary>
+        public bool HandingOver { get; set; }
+
+        /// <summary>
+        /// Ends when its removal has ended (whatever came of it): an add with its key waits for it. Set together with
+        /// <see cref="Removing"/>, and ended only after the entry left <c>_removals</c>.
+        /// </summary>
+        public TaskCompletionSource? Removal { get; set; }
+    }
+
+    /// <summary>
+    /// After every change of a job's state: the event, and the pump, so a slot that came free or a job that became startable
+    /// is never left waiting, whatever path made the change.
+    /// </summary>
+    private void Raise()
+    {
+        Changed?.Invoke();
+        if (!_disposed)
+            _ = PumpAsync();
     }
 
     // ---------- start ----------
@@ -132,43 +179,159 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     private async Task StartCore()
     {
         var read = _file.Read();
+
+        // What the disk says, read before the lock: removals to finish, what each part holds, files a kill left unmarked.
+        List<Entry> loaded = [];
+        foreach (var stored in read.List.Jobs)
+        {
+            var job = stored.Job;
+
+            // Its removal had begun when Studio ended: it is finished now, and the job is never started or shown as a download.
+            if (stored.Removing)
+            {
+                if (await FinishRemovalAtStartAsync(stored).ConfigureAwait(false) is not { } kept)
+                    continue;
+
+                loaded.Add(new Entry(kept));
+                continue;
+            }
+
+            // Studio closed while it ran: it goes on from its part.
+            if (job.State == DownloadState.Running)
+                job = job with { State = DownloadState.Queued, BytesPerSecond = 0 };
+
+            var arrived = stored.Arrived && job.State != DownloadState.Done && job.FinalPath is not null;
+            if (arrived)
+            {
+                loaded.Add(new Entry(job with { State = DownloadState.Running, BytesPerSecond = 0 }) { Arrived = true, HandingOver = true });
+            }
+            else if (job.State != DownloadState.Done && job.FinalPath is { } path && MayBeItsOwnFile(job, path))
+            {
+                // Killed between the transfer's rename and the "arrived" save: the file is checked before anything starts.
+                loaded.Add(new Entry(job with { State = DownloadState.Running, BytesPerSecond = 0 }) { Verify = true, Before = job, HandingOver = true });
+            }
+            else
+            {
+                if (job.State != DownloadState.Done && job.FinalPath is { } part)
+                    job = job with { BytesDone = SafePartialBytes(part) };
+
+                loaded.Add(new Entry(job, stored.ArrivalPending && job.State == DownloadState.Done));
+            }
+        }
+
+        List<Entry> handOvers;
         lock (_gate)
         {
             _writable = read.Writable;
             _notice = read.Notice;
             _allPaused = read.List.AllPaused;
-            foreach (var stored in read.List.Jobs)
+            _entries.AddRange(loaded);
+
+            // A file that had arrived when Studio closed (the handler was still at work) is never downloaded again. Its run is
+            // the hand-over (or the check of its file), made here, so a removal waits for it from the first moment on.
+            handOvers = [.. _entries.Where(e => e.Arrived || e.Verify)];
+            foreach (var entry in handOvers)
             {
-                var job = stored.Job;
-
-                // Studio closed while it ran: it goes on from its part.
-                if (job.State == DownloadState.Running)
-                    job = job with { State = DownloadState.Queued, BytesPerSecond = 0 };
-
-                var arrived = stored.Arrived && job.State != DownloadState.Done && job.FinalPath is not null;
-                if (arrived)
-                    job = job with { State = DownloadState.Running, BytesPerSecond = 0 };
-                else if (job.State != DownloadState.Done && job.FinalPath is { } path)
-                    job = job with { BytesDone = SafePartialBytes(path) };
-
-                _entries.Add(new Entry(job, stored.ArrivalPending && job.State == DownloadState.Done) { Arrived = arrived });
+                var each = entry;
+                entry.Cold = new Task<Task>(() => each.Verify ? VerifyAtStartAsync(each) : ArrivedAtStartAsync(each));
+                entry.Run = entry.Cold.Unwrap();
             }
 
             Publish();
         }
 
         Save();
-        Changed?.Invoke();
-
-        // A file that had arrived when Studio closed (the handler was still at work) is never downloaded again.
-        List<Entry> arrivedAtStart;
-        lock (_gate)
-            arrivedAtStart = [.. _entries.Where(e => e.Arrived)];
-        foreach (var entry in arrivedAtStart)
-            _ = Task.Run(() => ArrivedAtStartAsync(entry));
+        Raise();
+        foreach (var entry in handOvers)
+            entry.Cold!.Start(TaskScheduler.Default);
 
         _ = Task.Run(RetryArrivalsAsync);
         await PumpAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A job whose removal had begun: its part goes, and it is forgotten (null). A done or arrived job has no part, so
+    /// forgetting it is the whole removal. A part that cannot go leaves the job as it would at runtime: failed with the
+    /// sentence, nothing running, the mark off.
+    /// </summary>
+    private async Task<DownloadJob?> FinishRemovalAtStartAsync(DownloadsFile.StoredJob stored)
+    {
+        var job = stored.Job;
+        if (job.State == DownloadState.Done || stored.Arrived || job.FinalPath is not { } part)
+            return null;
+
+        if (await DeletePartialAsync(part).ConfigureAwait(false) is not { } reason)
+            return null;
+
+        return job with
+        {
+            State = DownloadState.Failed,
+            Failure = DownloadFailureKind.Other,
+            BytesPerSecond = 0,
+            BytesDone = SafePartialBytes(part),
+            Message = NotDeleted(reason),
+        };
+    }
+
+    private static string NotDeleted(string reason) =>
+        $"The download was stopped, but what had arrived could not be deleted: {reason} \"Remove\" tries again.";
+
+    /// <summary>
+    /// A file sits under the job's name with no part beside it, and the request names what tells it apart from a stranger's
+    /// file (its SHA-256 or its size): it may be the job's own, complete. Read before the lock.
+    /// </summary>
+    private static bool MayBeItsOwnFile(DownloadJob job, string path)
+    {
+        if (string.IsNullOrWhiteSpace(job.Request.Sha256) && job.Request.SizeBytes is null)
+            return false;
+
+        try
+        {
+            return File.Exists(path) && !File.Exists(path + ".part") && !File.Exists(path + ".part.json");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// At the start: the file under the job's name is its own when its SHA-256 is the request's (when the request has one),
+    /// else when its size is the request's. Then it arrived (marked, handed over, done); else the job goes back to what it was.
+    /// </summary>
+    private async Task VerifyAtStartAsync(Entry entry)
+    {
+        var before = entry.Before!;
+        var path = before.FinalPath!;
+        var sha = string.IsNullOrWhiteSpace(before.Request.Sha256) ? null : before.Request.Sha256.Trim();
+
+        var size = SizeOf(path);
+        var own = size is not null
+            && (before.Request.SizeBytes is null || size == before.Request.SizeBytes)
+            && (sha is null || await CollisionPolicy.MatchesAsync(path, sha, CancellationToken.None).ConfigureAwait(false));
+
+        if (own)
+        {
+            lock (_gate)
+                entry.Verify = false;
+
+            await FinishAsync(entry, path, sha).ConfigureAwait(false);
+            return;
+        }
+
+        // Not its own (or not provably): as before, it is kept, and the transfer picks another name for the job.
+        var bytes = SafePartialBytes(path);
+        lock (_gate)
+        {
+            entry.Verify = false;
+            entry.HandingOver = false;
+            entry.Before = null;
+            entry.Job = before with { BytesDone = bytes };
+            Publish();
+        }
+
+        Save();
+        Raise();
     }
 
     private Task RetryArrivalsAsync() => RetryOpenArrivalsAsync();
@@ -208,16 +371,42 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             DownloadJob job;
             lock (_gate)
             {
-                if (!entry.ArrivalPending || !_entries.Contains(entry))
+                if (!entry.ArrivalPending || entry.Removing || !_entries.Contains(entry))
                     return;
 
                 job = entry.Job;
             }
 
-            if (job.FinalPath is not { } path || !File.Exists(path))
-                return;
+            // Only the job's own file is handed over: a file another download put under its name never gets its details.
+            if (job.FinalPath is not { } path || !await IsItsFileAsync(job, path, checkHash: true).ConfigureAwait(false))
+            {
+                // Not found on a drive or share that is not there right now (a NAS, a USB drive that mounts later): the hand-over
+                // stays open and is tried again. Anywhere else it can never succeed: it closes, says why, and can be cleared.
+                var missingDrive = job.FinalPath is { } gone && !FileExists(gone) && !_options.Reachable(gone);
+                lock (_gate)
+                {
+                    if (!_entries.Contains(entry) || !entry.ArrivalPending)
+                        return;
 
-            var (message, stillPending) = await ArriveAsync(job, path, job.Request.Sha256).ConfigureAwait(false);
+                    if (missingDrive)
+                    {
+                        entry.Job = entry.Job with { Message = DriveMissing(job.FinalPath!) };
+                    }
+                    else
+                    {
+                        entry.ArrivalPending = false;
+                        entry.Job = entry.Job with { Message = $"The file is no longer there: {job.FinalPath}", Request = entry.Job.Request with { Payload = null } };
+                    }
+
+                    Publish();
+                }
+
+                Save();
+                Raise();
+                return;
+            }
+
+            var (message, stillPending) = await ArriveAsync(job, path, job.FileSha256 ?? job.Request.Sha256).ConfigureAwait(false);
             lock (_gate)
             {
                 if (!_entries.Contains(entry))
@@ -229,7 +418,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
 
             Save();
-            Changed?.Invoke();
+            Raise();
         }
         finally
         {
@@ -241,7 +430,10 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     private static DownloadRequest WithoutPayloadWhenHandedOver(Entry entry) =>
         entry.ArrivalPending ? entry.Job.Request : entry.Job.Request with { Payload = null };
 
-    /// <summary>The handler again for a file that had arrived (it is idempotent); a file that went meanwhile is said so.</summary>
+    /// <summary>
+    /// The handler again for a file that had arrived (it is idempotent). A file that went meanwhile, or that is not the one
+    /// the job left (another size or hash), is said so; one on a drive that is not there right now keeps its hand-over open.
+    /// </summary>
     private async Task ArrivedAtStartAsync(Entry entry)
     {
         DownloadJob job;
@@ -249,13 +441,81 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             job = entry.Job;
 
         var path = job.FinalPath!;
-        if (File.Exists(path))
+        if (await IsItsFileAsync(job, path, checkHash: true).ConfigureAwait(false))
         {
-            await FinishAsync(entry, path, job.Request.Sha256).ConfigureAwait(false);
+            await FinishAsync(entry, path, job.FileSha256 ?? job.Request.Sha256).ConfigureAwait(false);
+            return;
+        }
+
+        if (!FileExists(path) && !_options.Reachable(path))
+        {
+            // Done, with its hand-over open: it is tried again like every open hand-over (library ready, the button, the
+            // next start), and never downloaded again.
+            var message = DriveMissing(path);
+            lock (_gate)
+            {
+                entry.Arrived = false;
+                entry.HandingOver = false;
+                entry.ArrivalPending = true;
+                entry.Job = entry.Job with
+                {
+                    State = DownloadState.Done,
+                    BytesPerSecond = 0,
+                    Failure = DownloadFailureKind.None,
+                    Message = message,
+                    FinishedAt = entry.Job.FinishedAt ?? _options.Clock.GetUtcNow(),
+                };
+                Publish();
+            }
+
+            Save();
+            Raise();
             return;
         }
 
         Fail(entry, DownloadFailureKind.Other, $"The file was there and is gone: {path}");
+    }
+
+    private static string DriveMissing(string path) => $"The drive is not there right now: {DriveSpace.RootOf(path)}";
+
+    /// <summary>
+    /// Whether the file at the path is the one the job left there: there, of the size it had (when known), and, when asked
+    /// and a hash was checked, with that hash. Reads the disk: never under the lock.
+    /// </summary>
+    private static async Task<bool> IsItsFileAsync(DownloadJob job, string path, bool checkHash)
+    {
+        if (SizeOf(path) is not { } size || (job.FileSize is { } left && left != size))
+            return false;
+
+        return !checkHash
+            || string.IsNullOrWhiteSpace(job.FileSha256)
+            || await CollisionPolicy.MatchesAsync(path, job.FileSha256, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>The file's size; null when it is not there or cannot be read.</summary>
+    private static long? SizeOf(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? info.Length : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static bool FileExists(string path)
+    {
+        try
+        {
+            return File.Exists(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     // ---------- the page's calls ----------
@@ -268,42 +528,97 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
         await StartAsync(CancellationToken.None).WaitAsync(ct).ConfigureAwait(false);
 
-        var answer = new List<DownloadJob>(requests.Count);
-        lock (_gate)
+        var keys = requests.Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+        List<DownloadJob>? answer = null;
+        List<Entry> handOverAgain = [];
+        while (answer is null)
         {
-            foreach (var request in requests)
-                answer.Add(AddOne(request));
+            // Whether the done jobs with these keys still have their files: read before the lock.
+            var files = DoneFiles(keys);
 
-            Publish();
+            Task[] removals;
+            lock (_gate)
+            {
+                // One step: "is one of these keys being removed?" and "add the jobs". A removal that began elsewhere cannot land
+                // between the two, so there are never two jobs with one key. While one runs, the add waits for it, then the
+                // same-key rule applies to what came of it (gone: a new job; failed: that job again).
+                removals = [.. _removals.Where(e => keys.Contains(e.Job.Request.Key)).Select(e => e.Removal!.Task)];
+                if (removals.Length == 0 && Knows(files, keys))
+                {
+                    answer = new List<DownloadJob>(requests.Count);
+                    foreach (var request in requests)
+                        answer.Add(AddOne(request, files, handOverAgain));
+
+                    Publish();
+                }
+            }
+
+            // Only the removal that really runs is waited for, and the caller's token ends the wait.
+            if (removals.Length > 0)
+                await Task.WhenAll(removals).WaitAsync(ct).ConfigureAwait(false);
+
+            if (answer is null)
+                ct.ThrowIfCancellationRequested();
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
+
+        // A done job whose hand-over is open, asked for again: its file goes to the handler once more.
+        foreach (var entry in handOverAgain)
+            _ = Task.Run(() => RetryAsync(entry));
+
         await PumpAsync().ConfigureAwait(false);
         return answer;
     }
 
-    /// <summary>The same-key rule, under the lock.</summary>
-    private DownloadJob AddOne(DownloadRequest request)
+    /// <summary>Whether the done jobs with these keys still have their own files (path and size), read from the disk.</summary>
+    private Dictionary<Entry, (string Path, bool Own)> DoneFiles(HashSet<string> keys)
     {
-        // A job being removed is gone for the same-key rule: the request is a new job.
+        List<(Entry Entry, DownloadJob Job)> done;
+        lock (_gate)
+        {
+            done = [.. _entries
+                .Where(e => !e.Removing && e.Job.State == DownloadState.Done && e.Job.FinalPath is not null && keys.Contains(e.Job.Request.Key))
+                .Select(e => (e, e.Job))];
+        }
+
+        var files = new Dictionary<Entry, (string, bool)>();
+        foreach (var (entry, job) in done)
+            files[entry] = (job.FinalPath!, SizeOf(job.FinalPath!) is { } size && (job.FileSize is null || job.FileSize == size));
+
+        return files;
+    }
+
+    /// <summary>Under the lock: every done job with these keys was looked at on the disk (it may have become done since).</summary>
+    private bool Knows(Dictionary<Entry, (string Path, bool Own)> files, HashSet<string> keys) =>
+        _entries.Where(e => !e.Removing && e.Job.State == DownloadState.Done && e.Job.FinalPath is not null && keys.Contains(e.Job.Request.Key))
+            .All(e => files.TryGetValue(e, out var file) && string.Equals(file.Path, e.Job.FinalPath, StringComparison.Ordinal));
+
+    /// <summary>The same-key rule, under the lock, on what the disk said before it.</summary>
+    private DownloadJob AddOne(DownloadRequest request, Dictionary<Entry, (string Path, bool Own)> files, List<Entry> handOverAgain)
+    {
         var existing = _entries.FirstOrDefault(e => e.Job.Request.Key == request.Key && !e.Removing);
         if (existing is not null)
         {
             switch (existing.Job.State)
             {
                 case DownloadState.Queued or DownloadState.Running or DownloadState.Paused:
-                    return existing.Job;
+                    return Shown(existing);
 
                 case DownloadState.Failed:
                     existing.Job = existing.Job with { State = DownloadState.Queued, Failure = DownloadFailureKind.None, Message = null };
-                    return existing.Job;
+                    return Shown(existing);
 
-                case DownloadState.Done when existing.Job.FinalPath is { } path && File.Exists(path):
-                    return existing.Job;
+                // Its own file is still there (the size it left): the done job is the answer. Its hand-over, when open, is
+                // tried again, as "Add it to the library" does.
+                case DownloadState.Done when files.TryGetValue(existing, out var file) && file.Own:
+                    if (existing.ArrivalPending && !handOverAgain.Contains(existing))
+                        handOverAgain.Add(existing);
+                    return Shown(existing);
 
                 default:
-                    // Done, but its file is gone: it is downloaded again, as a new job.
+                    // Done, but its file is gone or another file lies under its name: it is downloaded again, as a new job.
                     _entries.Remove(existing);
                     break;
             }
@@ -324,7 +639,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             if (Find(id) is not { } entry)
                 return;
 
-            if (entry.Job.State == DownloadState.Running)
+            if (entry.Job.State == DownloadState.Running && !entry.HandingOver)
             {
                 entry.Stop = StopReason.Pause;
                 entry.GoOnAfterStop = false;
@@ -348,7 +663,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
     }
 
     public void Resume(Guid id)
@@ -359,7 +674,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 return;
 
             // Still unwinding from a pause a moment ago: it goes on when the run has ended.
-            if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause)
+            if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause && !entry.HandingOver)
             {
                 entry.GoOnAfterStop = true;
                 return;
@@ -374,7 +689,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         _ = PumpAsync();
     }
 
@@ -386,7 +701,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             _allPaused = true;
             foreach (var entry in _entries.Where(e => !e.Removing))
             {
-                if (entry.Job.State == DownloadState.Running && entry.Cancel is not null)
+                if (entry.Job.State == DownloadState.Running && entry.Cancel is not null && !entry.HandingOver)
                 {
                     entry.Stop = StopReason.Pause;
                     entry.GoOnAfterStop = false;
@@ -402,7 +717,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         cancels.ForEach(Cancel);
     }
 
@@ -415,7 +730,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             {
                 if (entry.Job.State == DownloadState.Paused)
                     entry.Job = entry.Job with { State = DownloadState.Queued };
-                else if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause)
+                else if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause && !entry.HandingOver)
                     entry.GoOnAfterStop = true;
             }
 
@@ -423,24 +738,83 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         _ = PumpAsync();
     }
 
+    /// <summary>
+    /// Once begun, a removal always runs to its end in the background; the caller's token only ends the caller's waiting.
+    /// </summary>
     public async Task RemoveAsync(Guid id, CancellationToken ct = default)
     {
         Entry? entry;
-        Task? run = null;
-        CancellationTokenSource? cancel = null;
         lock (_gate)
         {
             entry = Find(id);
             if (entry is null)
                 return;
 
-            // In the same step as the cancel: from here on the pump never starts it, and nothing resumes it.
+            // One step: the mark and the registered removal. From here on the pump never starts it, nothing resumes it, and an
+            // add with its key waits for the removal. The mark counts a version, so the save below writes it.
             entry.Removing = true;
-            if (entry.Run is { } running && !running.IsCompleted)
+            entry.Removal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _removals.Add(entry);
+            Publish();
+        }
+
+        var removal = entry.Removal.Task;
+        _ = Task.Run(() => RemoveInBackgroundAsync(entry));
+        await removal.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The removal, whatever the caller does meanwhile; it never leaves the mark behind without a removal that runs.</summary>
+    private async Task RemoveInBackgroundAsync(Entry entry)
+    {
+        try
+        {
+            await RemoveCoreAsync(entry).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Not expected (every step catches its own failures); should it happen, the job stays, failed and saying why.
+            lock (_gate)
+            {
+                if (_entries.Contains(entry) && entry.Removing)
+                {
+                    entry.Removing = false;
+                    entry.Job = entry.Job with { State = DownloadState.Failed, Failure = DownloadFailureKind.Other, BytesPerSecond = 0, Message = DownloadFailure.Text(DownloadFailureKind.Other, DownloadAuth.None, ex.Message) };
+                    Publish();
+                }
+            }
+
+            Save();
+            Raise();
+        }
+        finally
+        {
+            lock (_gate)
+                _removals.Remove(entry);
+
+            entry.Removal!.TrySetResult();
+        }
+    }
+
+    private async Task RemoveCoreAsync(Entry entry)
+    {
+        // 1. The intent to remove reaches the disk before anything is stopped or deleted: Studio ending from here on (a kill, a
+        //    crash, a power cut, quitting) finishes the removal at the next start instead of downloading the file again.
+        if (Save() is { } unsaved)
+        {
+            await RefuseRemovalAsync(entry, unsaved).ConfigureAwait(false);
+            return;
+        }
+
+        // 2. Its run stops: a transfer is cancelled (it saves what it has before it gives up); a hand-over is waited for.
+        Task? run = null;
+        CancellationTokenSource? cancel = null;
+        lock (_gate)
+        {
+            if (entry.Run is { IsCompleted: false } running)
             {
                 entry.Stop = StopReason.Remove;
                 cancel = entry.Cancel;
@@ -453,9 +827,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
         if (run is not null)
         {
-            // The transfer saves what it has before it gives up; only then may its part go.
-            try { await run.WaitAsync(ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            try { await run.ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
         }
 
         string? part;
@@ -467,13 +840,15 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             part = entry.Job.State != DownloadState.Done ? entry.Job.FinalPath : null;
         }
 
-        // The part goes first; the job only when it did. One that cannot go stays in the list and says so, in its place,
-        // so nothing is left behind unseen.
+        // 3. The part goes first; the job only when it did. One that cannot go stays in the list and says so, in its place,
+        //    so nothing is left behind unseen.
         var reason = part is null ? null : await DeletePartialAsync(part).ConfigureAwait(false);
+        var index = -1;
         lock (_gate)
         {
             if (reason is null)
             {
+                index = _entries.IndexOf(entry);
                 _entries.Remove(entry);
             }
             else
@@ -485,16 +860,92 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                     State = DownloadState.Failed,
                     Failure = DownloadFailureKind.Other,
                     BytesPerSecond = 0,
-                    Message = $"The download was stopped, but what had arrived could not be deleted: {reason} \"Remove\" tries again.",
+                    Message = NotDeleted(reason),
                 };
             }
 
             Publish();
         }
 
+        // 4. Done only when the list without the job is on the disk. When it cannot be written, the job stays, visibly (the
+        //    disk still holds it with its mark, so the next start finishes the removal either way).
+        if (Save() is { } notSaved && reason is null)
+        {
+            var sentence = $"It was removed, but the list of downloads could not be saved: {notSaved} \"Remove\" tries again.";
+            lock (_gate)
+            {
+                // No job with its key can have come meanwhile: an add waits while the removal is registered.
+                entry.Removing = false;
+                entry.Job = entry.Job.State == DownloadState.Done
+                    ? entry.Job with { Message = sentence }
+                    : entry.Job with { State = DownloadState.Failed, Failure = DownloadFailureKind.Other, BytesPerSecond = 0, BytesDone = 0, Message = sentence };
+                _entries.Insert(Math.Clamp(index, 0, _entries.Count), entry);
+                Publish();
+            }
+
+            Save();
+        }
+
+        Raise();
+    }
+
+    /// <summary>
+    /// The removal's mark could not be saved: nothing is removed, because a kill would then bring the download back from zero.
+    /// The job stays and says so; a transfer stops as a pause would (its part kept) and ends failed with the sentence.
+    /// </summary>
+    private async Task RefuseRemovalAsync(Entry entry, string why)
+    {
+        var sentence = $"It could not be removed: the list of downloads could not be saved: {why} \"Remove\" tries again.";
+        CancellationTokenSource? cancel = null;
+        Task? handOver = null;
+        lock (_gate)
+        {
+            entry.Removing = false;
+            if (entry.HandingOver)
+            {
+                handOver = entry.Run;
+            }
+            else if (entry.Job.State == DownloadState.Running && entry.Cancel is { } running)
+            {
+                entry.Stop = StopReason.Pause;
+                entry.GoOnAfterStop = false;
+                entry.StopMessage = sentence;
+                cancel = running;
+            }
+            else if (entry.Job.State == DownloadState.Done)
+            {
+                entry.Job = entry.Job with { Message = sentence };
+            }
+            else if (entry.Job.State != DownloadState.Running)
+            {
+                entry.Job = entry.Job with { State = DownloadState.Failed, Failure = DownloadFailureKind.Other, BytesPerSecond = 0, Message = sentence };
+            }
+
+            Publish();
+        }
+
+        // The run's end saves and raises.
+        if (cancel is not null)
+        {
+            Cancel(cancel);
+            return;
+        }
+
+        if (handOver is not null)
+        {
+            try { await handOver.ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+
+            lock (_gate)
+            {
+                if (entry.Job.State == DownloadState.Done)
+                    entry.Job = entry.Job with { Message = sentence };
+                Publish();
+            }
+        }
+
         Save();
-        Changed?.Invoke();
-        await PumpAsync().ConfigureAwait(false);
+        Raise();
     }
 
     /// <summary>
@@ -535,7 +986,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         return Task.CompletedTask;
     }
 
@@ -552,12 +1003,14 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             if (_allPaused || _disposed)
                 return;
 
-            var running = _entries.Count(e => e.Job.State == DownloadState.Running);
+            // Transfers only: a job whose file is being handed over holds no slot.
+            var running = _entries.Count(e => e.Job.State == DownloadState.Running && !e.HandingOver);
             foreach (var entry in _entries.Where(e => e.Job.State == DownloadState.Queued && !e.Removing).Take(Math.Max(0, limit - running)).ToList())
             {
                 var cancel = new CancellationTokenSource();
                 entry.Cancel = cancel;
                 entry.Stop = StopReason.None;
+                entry.StopMessage = null;
                 entry.Job = entry.Job with { State = DownloadState.Running, BytesPerSecond = 0, Failure = DownloadFailureKind.None, Message = null };
                 // Cold, so RemoveAsync can wait for it at once; it starts after Changed went out, so no event of the
                 // transfer comes before the one that says it runs.
@@ -602,17 +1055,25 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            // What the part holds now (the transfer saved it before it gave up), read before the lock.
+            var (path, bytes) = PartOf(entry);
             StopReason stop;
             lock (_gate)
             {
                 stop = entry.Stop;
                 if (stop == StopReason.Pause)
                 {
-                    // A Resume came while it unwound: queued again, not paused.
-                    entry.Job = entry.GoOnAfterStop && !entry.Removing
-                        ? entry.Job with { State = DownloadState.Queued, BytesPerSecond = 0 }
-                        : Paused(entry.Job);
+                    var job = WithPart(entry.Job, path, bytes);
+
+                    // A removal that could not be saved stopped it: failed, saying so. A Resume came while it unwound:
+                    // queued again, not paused.
+                    entry.Job = entry.StopMessage is { } message
+                        ? job with { State = DownloadState.Failed, Failure = DownloadFailureKind.Other, BytesPerSecond = 0, Message = message }
+                        : entry.GoOnAfterStop && !entry.Removing
+                            ? job with { State = DownloadState.Queued, BytesPerSecond = 0 }
+                            : Paused(job);
                     entry.GoOnAfterStop = false;
+                    entry.StopMessage = null;
                     Publish();
                 }
             }
@@ -621,7 +1082,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             if (stop == StopReason.Pause)
             {
                 Save();
-                Changed?.Invoke();
+                Raise();
             }
         }
         catch (Exception ex)
@@ -809,27 +1270,33 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// <summary>The file is at its final place: the handler runs, then the job is done whatever it answered.</summary>
     private async Task FinishAsync(Entry entry, string finalPath, string? sha256)
     {
+        // What the job leaves on the disk, so it is tied to this file and not only to its path: the size, and the hash when
+        // one was checked. Read before the lock.
+        var size = SizeOf(finalPath);
+        var sha = string.IsNullOrWhiteSpace(sha256) ? null : sha256.Trim().ToUpperInvariant();
+
         DownloadJob job;
         lock (_gate)
         {
             entry.Arrived = true;
-            entry.Job = entry.Job with { FinalPath = finalPath };
+            entry.HandingOver = true;
+            entry.Job = entry.Job with { FinalPath = finalPath, BytesPerSecond = 0, FileSize = size, FileSha256 = sha };
             job = entry.Job;
             Publish();
         }
 
-        // Saved before the handler runs: Studio closed meanwhile must never download the file a second time.
+        // Saved before the handler runs: Studio closed meanwhile must never download the file a second time. The slot is
+        // free from here on: the next job starts while the handler works.
         Save();
+        Raise();
 
         var (message, pending) = await ArriveAsync(job, finalPath, sha256).ConfigureAwait(false);
-        long? size = null;
-        try { size = new FileInfo(finalPath).Length; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
 
         lock (_gate)
         {
             entry.ArrivalPending = pending;
             entry.Arrived = false;
+            entry.HandingOver = false;
             entry.Job = entry.Job with
             {
                 State = DownloadState.Done,
@@ -845,7 +1312,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
     }
 
     /// <summary>Hands the file to its kind's handler. Never throws: a missing or failing handler is a sentence.</summary>
@@ -868,23 +1335,26 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
     private void Fail(Entry entry, DownloadFailureKind kind, string message)
     {
+        // What the part holds, read before the lock.
+        var (path, bytes) = PartOf(entry);
         lock (_gate)
         {
-            var path = entry.Job.FinalPath;
             entry.Arrived = false;
-            entry.Job = entry.Job with
+            entry.HandingOver = false;
+            entry.Job = WithPart(entry.Job, path, bytes) with
             {
                 State = DownloadState.Failed,
                 Failure = kind,
                 Message = message,
                 BytesPerSecond = 0,
-                BytesDone = path is null ? 0 : SafePartialBytes(path),
             };
+            if (entry.Job.FinalPath is null)
+                entry.Job = entry.Job with { BytesDone = 0 };
             Publish();
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
     }
 
     /// <summary>Progress from the transport: the numbers at once, the event at most twice a second, the file every 5 s.</summary>
@@ -931,12 +1401,22 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// <summary>The entry the page means; one being removed is out of reach.</summary>
     private Entry? Find(Guid id) => _entries.FirstOrDefault(e => e.Job.Id == id && !e.Removing);
 
-    private DownloadJob Paused(DownloadJob job) => job with
+    /// <summary>Paused, with the bytes it counts already (memory only: it is used under the lock).</summary>
+    private static DownloadJob Paused(DownloadJob job) => job with { State = DownloadState.Paused, BytesPerSecond = 0 };
+
+    /// <summary>The job's part and what it holds, read from the disk (outside the lock); the path is null when it has none.</summary>
+    private (string? Path, long Bytes) PartOf(Entry entry)
     {
-        State = DownloadState.Paused,
-        BytesPerSecond = 0,
-        BytesDone = job.FinalPath is { } path ? SafePartialBytes(path) : job.BytesDone,
-    };
+        string? path;
+        lock (_gate)
+            path = entry.Job.FinalPath;
+
+        return path is null ? (null, 0) : (path, SafePartialBytes(path));
+    }
+
+    /// <summary>Under the lock: the bytes read from the part, only if the job still has that part.</summary>
+    private static DownloadJob WithPart(DownloadJob job, string? path, long bytes) =>
+        path is not null && string.Equals(job.FinalPath, path, StringComparison.OrdinalIgnoreCase) ? job with { BytesDone = bytes } : job;
 
     private long SafePartialBytes(string path)
     {
@@ -965,35 +1445,47 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             throw new ArgumentException("A download needs a full folder path.", nameof(request));
     }
 
+    /// <summary>The job as the pages see it: with the marks only the queue keeps.</summary>
+    private static DownloadJob Shown(Entry e)
+    {
+        var open = e.ArrivalPending && e.Job.State == DownloadState.Done;
+        return e.Job.HandOverOpen == open && e.Job.HandingOver == e.HandingOver
+            ? e.Job
+            : e.Job with { HandOverOpen = open, HandingOver = e.HandingOver };
+    }
+
     /// <summary>A new snapshot for <see cref="Current"/>; under the lock. Counts a version for the file.</summary>
     private void Publish()
     {
-        _current = new DownloadsSnapshot(
-            [.. _entries.Select(e => e.Job.HandOverOpen == (e.ArrivalPending && e.Job.State == DownloadState.Done)
-                ? e.Job
-                : e.Job with { HandOverOpen = e.ArrivalPending && e.Job.State == DownloadState.Done })],
-            _allPaused, _notice);
+        Volatile.Write(ref _current, new DownloadsSnapshot(
+            [.. _entries.Select(Shown)],
+            _allPaused, _notice));
         _version++;
     }
 
-    /// <summary>Writes the list as it is now. A failed write keeps the old file; the next change writes again.</summary>
-    private void Save()
+    /// <summary>
+    /// Writes the list as it is now. Null when this list (or a newer one) is on the disk; else why not. A failed write keeps
+    /// the old file; the next change writes again. A list that could not be read and not be set aside is never written over:
+    /// nothing of this session is then on the disk, so null.
+    /// </summary>
+    private string? Save()
     {
         DownloadsFile.Stored list;
         long version;
         lock (_gate)
         {
             if (!_writable)
-                return;
+                return null;
 
-            list = new DownloadsFile.Stored(DownloadsFile.Format, _allPaused, [.. _entries.Select(e => new DownloadsFile.StoredJob(e.Job, e.ArrivalPending, e.Arrived))]);
+            list = new DownloadsFile.Stored(DownloadsFile.Format, _allPaused,
+                [.. _entries.Select(e => new DownloadsFile.StoredJob(e.Job, e.ArrivalPending, e.Arrived, e.Removing))]);
             version = _version;
         }
 
         lock (_fileGate)
         {
             if (version <= _written)
-                return;
+                return null;
 
             try
             {
@@ -1003,7 +1495,11 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Another program holds the file: the old list stays whole, and the next change writes it again.
+                return ex.Message;
             }
+
+            _options.Saved?.Invoke(_file.Path);
+            return null;
         }
     }
 

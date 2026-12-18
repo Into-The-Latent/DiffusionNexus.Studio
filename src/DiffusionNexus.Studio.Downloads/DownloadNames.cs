@@ -32,7 +32,7 @@ public static class DownloadNames
             text = text[(slash + 1)..];
 
         var chars = text.Select(c => Invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray();
-        text = new string(chars).Trim().TrimEnd('.', ' ');
+        text = WithoutLoneSurrogates(new string(chars)).Trim().TrimEnd('.', ' ');
 
         if (text.Length == 0)
             return Fallback;
@@ -80,8 +80,38 @@ public static class DownloadNames
         if (stem.Length <= room)
             return safeName;
 
-        var shortened = stem[..room].TrimEnd('.', ' ');
+        // Cut between whole characters only: half an emoji would be stored as U+FFFD, and the job would lose its file.
+        var cut = 0;
+        var elements = System.Globalization.StringInfo.GetTextElementEnumerator(stem);
+        while (elements.MoveNext())
+        {
+            var end = elements.ElementIndex + ((string)elements.Current).Length;
+            if (end > room)
+                break;
+            cut = end;
+        }
+
+        var shortened = stem[..cut].TrimEnd('.', ' ');
         return (shortened.Length == 0 ? Fallback : shortened) + extension;
+    }
+
+    /// <summary>A surrogate without its other half becomes <c>_</c>: it cannot be stored, and a name must survive the list.</summary>
+    private static string WithoutLoneSurrogates(string text)
+    {
+        var chars = text.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (char.IsHighSurrogate(chars[i]) && i + 1 < chars.Length && char.IsLowSurrogate(chars[i + 1]))
+            {
+                i++;
+                continue;
+            }
+
+            if (char.IsSurrogate(chars[i]))
+                chars[i] = '_';
+        }
+
+        return new string(chars);
     }
 
     /// <summary>Whether the path lies directly in the folder (no part of it climbs out or goes deeper).</summary>

@@ -39,8 +39,27 @@ internal sealed class FakeTransport : IFileTransport
     /// <summary>How many more deletes throw an IOException, as the SDK's does while a transfer still holds the part.</summary>
     public int DeleteFailures { get; set; }
 
+    /// <summary>When set, every disk call waits for it: a drive that does not answer (a network share waking up).</summary>
+    public ManualResetEventSlim? DiskGate { get; set; }
+
+    private int _diskCallsWaiting;
+
+    /// <summary>How many disk calls wait at <see cref="DiskGate"/> right now.</summary>
+    public int DiskCallsWaiting => Volatile.Read(ref _diskCallsWaiting);
+
+    private void Disk()
+    {
+        if (DiskGate is not { } gate)
+            return;
+
+        Interlocked.Increment(ref _diskCallsWaiting);
+        try { gate.Wait(); }
+        finally { Interlocked.Decrement(ref _diskCallsWaiting); }
+    }
+
     public void DeletePartial(string destinationPath)
     {
+        Disk();
         if (DeleteFailures > 0)
         {
             DeleteFailures--;
@@ -51,7 +70,11 @@ internal sealed class FakeTransport : IFileTransport
         Partials.TryRemove(destinationPath, out _);
     }
 
-    public long PartialBytes(string destinationPath) => Partials.GetValueOrDefault(destinationPath);
+    public long PartialBytes(string destinationPath)
+    {
+        Disk();
+        return Partials.GetValueOrDefault(destinationPath);
+    }
 
     /// <summary>Waits until there are <paramref name="count"/> fetches in all, and returns the last of them.</summary>
     public async Task<FakeFetch> FetchNumberAsync(int count)

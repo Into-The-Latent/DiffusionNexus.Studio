@@ -24,6 +24,8 @@ public sealed partial class DownloadQueueTests : IDisposable
 
     private int _limit = 2;
     private Func<string, long?> _freeSpace = _ => 1_000_000 * MB;
+    private Func<string, bool> _reachable = _ => true;
+    private Action<string>? _saved;
 
     public DownloadQueueTests()
     {
@@ -47,24 +49,26 @@ public sealed partial class DownloadQueueTests : IDisposable
 
     private string ListFile => Path.Combine(DataFolder, "downloads.json");
 
-    private DownloadQueue Queue(FakeTransport? transport = null)
+    private DownloadQueue Queue(FakeTransport? transport = null, string? listFile = null)
     {
         var settings = new Mock<IStudioSettingsStore>();
         settings.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new SettingsLoad(new StudioSettings(UpdateChannel.Stable, DownloadsAtOnce: _limit), WasReset: false));
 
-        var queue = new DownloadQueue(transport ?? _transport, settings.Object, _keys, [_handler], new DownloadsOptions(ListFile)
+        var queue = new DownloadQueue(transport ?? _transport, settings.Object, _keys, [_handler], new DownloadsOptions(listFile ?? ListFile)
         {
             Clock = _clock,
             FreeSpace = path => _freeSpace(path),
+            Reachable = path => _reachable(path),
+            Saved = path => _saved?.Invoke(path),
         });
         _queues.Add(queue);
         return queue;
     }
 
-    private async Task<DownloadQueue> StartedQueue(FakeTransport? transport = null)
+    private async Task<DownloadQueue> StartedQueue(FakeTransport? transport = null, string? listFile = null)
     {
-        var queue = Queue(transport);
+        var queue = Queue(transport, listFile);
         await queue.StartAsync();
         return queue;
     }
@@ -355,6 +359,8 @@ public sealed partial class DownloadQueueTests : IDisposable
         await _transport.FetchNumberAsync(1);
         before.Pause(job.Id);
         await StateIs(before, "civitai:file:1", DownloadState.Paused);
+        // The state is published before it is saved: the next start reads the disk.
+        await Wait.Until(() => ListText().Contains("\"Paused\""), "the pause to be saved");
 
         var transport = new FakeTransport();
         var after = await StartedQueue(transport);
@@ -797,11 +803,12 @@ public sealed partial class DownloadQueueTests : IDisposable
         var added = (await queue.AddAsync([Request()])).Single();
         var fetch = await _transport.FetchNumberAsync(1);
         queue.Pause(added.Id);
-        await StateIs(queue, "civitai:file:1", DownloadState.Paused);
+        // Waits for the event, not for the state: the state is published before the list is saved, and the event comes
+        // after the save. A Resume in between would make the event read "Queued" (a cold first save takes ~300 ms).
+        await Wait.Until(() => states.Contains(DownloadState.Paused), "the event that says paused");
         queue.Resume(added.Id);
         (await _transport.FetchNumberAsync(2)).Complete();
-        await StateIs(queue, "civitai:file:1", DownloadState.Done);
-        await Task.Delay(20);
+        await Wait.Until(() => states.Contains(DownloadState.Done), "the event that says done");
 
         states.Distinct().Should().Equal(DownloadState.Queued, DownloadState.Running, DownloadState.Paused, DownloadState.Done);
         states.Should().ContainInOrder(DownloadState.Queued, DownloadState.Running, DownloadState.Paused, DownloadState.Queued, DownloadState.Running, DownloadState.Done);

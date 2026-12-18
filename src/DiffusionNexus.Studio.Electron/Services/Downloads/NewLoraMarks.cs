@@ -16,8 +16,9 @@ public sealed class NewLoraMarks
     private readonly HashSet<Guid> _counted = [];
     private readonly HashSet<string> _paths = new(StringComparer.OrdinalIgnoreCase);
 
-    // The Civitai pages a LoRA arrived for: a version that joins a card without being its shown one marks it too.
-    private readonly HashSet<int> _pages = [];
+    // The Civitai pages a LoRA arrived for, with where the file went: a version that joins a card without being its shown
+    // one marks that card, when the file lies in the card's own LoRA folder.
+    private readonly List<(int Page, string Path)> _pageFiles = [];
 
     /// <summary>The session is the process: the marks are made when the LoRA Viewer is first opened, often after a LoRA arrived.</summary>
     public NewLoraMarks(IDownloads downloads)
@@ -43,7 +44,8 @@ public sealed class NewLoraMarks
     {
         ArgumentNullException.ThrowIfNull(card);
         lock (_gate)
-            return _paths.Contains(card.FilePath) || (card.CivitaiPageId is { } page && _pages.Contains(page));
+            return _paths.Contains(card.FilePath)
+                || (card.CivitaiPageId is { } page && _pageFiles.Any(f => f.Page == page && InCardsFolder(f.Path, card)));
     }
 
     /// <summary>The card was opened.</summary>
@@ -55,7 +57,7 @@ public sealed class NewLoraMarks
         {
             removed = _paths.Remove(card.FilePath);
             if (card.CivitaiPageId is { } page)
-                removed |= _pages.Remove(page);
+                removed |= _pageFiles.RemoveAll(f => f.Page == page && InCardsFolder(f.Path, card)) > 0;
         }
 
         if (removed)
@@ -68,14 +70,21 @@ public sealed class NewLoraMarks
         bool had;
         lock (_gate)
         {
-            had = _paths.Count > 0 || _pages.Count > 0;
+            had = _paths.Count > 0 || _pageFiles.Count > 0;
             _paths.Clear();
-            _pages.Clear();
+            _pageFiles.Clear();
         }
 
         if (had)
             Changed?.Invoke();
     }
+
+    /// <summary>
+    /// Whether the file lies in the card's LoRA folder (the one that claims the card's file; "" when no folders are set, which
+    /// claims every file).
+    /// </summary>
+    private static bool InCardsFolder(string path, LoraCard card) =>
+        card.FolderPath.Length == 0 || DiffusionNexus.Studio.Core.Library.FolderPaths.IsInside(path, card.FolderPath);
 
     private void OnDownloadsChanged()
     {
@@ -96,7 +105,10 @@ public sealed class NewLoraMarks
                 {
                     added |= _paths.Add(path);
                     if (job.Request.CivitaiModelId is { } page)
-                        added |= _pages.Add(page);
+                    {
+                        _pageFiles.Add((page, path));
+                        added = true;
+                    }
                 }
             }
         }

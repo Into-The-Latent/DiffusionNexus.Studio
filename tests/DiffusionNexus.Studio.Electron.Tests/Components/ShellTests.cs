@@ -38,6 +38,7 @@ public class ShellTests : BunitContext
         Services.AddScoped<PageSearch>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
+        Services.AddSingleton<LoraFolderChanges>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.WindowFocus>();
 
         // The download dialog's (#43).

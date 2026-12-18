@@ -9,16 +9,25 @@ namespace DiffusionNexus.Studio.Downloads;
 /// </summary>
 internal static partial class DriveSpace
 {
+    /// <summary>How Windows is asked for a folder that is there; tests replace it to see which folder is asked.</summary>
+    internal static Func<string, long?> Ask { get; set; } = AskWindows;
+
+    private static long? AskWindows(string existing)
+    {
+        var probe = existing.EndsWith('\\') ? existing : existing + '\\';
+        return GetDiskFreeSpaceEx(probe, out var available, out _, out _) ? (long)Math.Min(available, long.MaxValue) : null;
+    }
+
     /// <summary>The free bytes for this user where the folder really is; null when they cannot be read.</summary>
     public static long? FreeBytes(string folder)
     {
         try
         {
-            if (!OperatingSystem.IsWindows() || NearestExisting(Path.GetFullPath(folder)) is not { } existing)
+            // The real folder (junctions followed), then the nearest folder of it that is there.
+            if (!OperatingSystem.IsWindows() || NearestExisting(RealFolder(folder)) is not { } existing)
                 return null;
 
-            var probe = existing.EndsWith('\\') ? existing : existing + '\\';
-            return GetDiskFreeSpaceEx(probe, out var available, out _, out _) ? (long)Math.Min(available, long.MaxValue) : null;
+            return Ask(existing);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -62,6 +71,37 @@ internal static partial class DriveSpace
         }
 
         return full;
+    }
+
+    /// <summary>
+    /// Whether the drive or share a file lies on can be reached now: some folder on the way to it is there (junctions followed,
+    /// so a link to a share that is offline counts as not there). Only then may a file that is not found be called gone: a
+    /// USB drive or a NAS share that mounts later must not close anything for good. False when it cannot be found out.
+    /// </summary>
+    public static bool IsReachable(string filePath)
+    {
+        try
+        {
+            return Path.GetDirectoryName(Path.GetFullPath(filePath)) is { } folder && NearestExisting(RealFolder(folder)) is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The root (drive or share) a file really lies on, for a sentence: "E:\", "\\nas\share".</summary>
+    public static string RootOf(string filePath)
+    {
+        try
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(filePath)) ?? filePath;
+            return Path.GetPathRoot(RealFolder(folder)) ?? folder;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return Path.GetPathRoot(filePath) ?? filePath;
+        }
     }
 
     /// <summary>The folder itself, or the nearest folder above it that is there; null when none is.</summary>

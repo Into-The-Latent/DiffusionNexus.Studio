@@ -3,22 +3,24 @@
 @using DiffusionNexus.Studio.Downloads
 @using DiffusionNexus.Studio.Electron.Services.Downloads
 
-@* The queue's line: how many run and wait, what is left and how fast; "Pause all" / "Continue all". *@
+@* The queue's line: how many transfers run and wait, what is left and how fast, then the files being added to the library
+   (they are not transfers: not running, nothing left); "Pause all" / "Continue all". *@
 @{
     var active = Visible.Where(DownloadText.IsActive).ToList();
     var running = active.Count(j => j.State == DownloadState.Running);
     var waiting = active.Count - running;
     var speed = active.Where(j => j.State == DownloadState.Running).Sum(j => j.BytesPerSecond);
     var paused = Downloads.Current.AllPaused;
+    var beingAdded = DownloadText.BeingAdded(Visible.Count(j => j.HandingOver));
 }
 <div class="sum">
     @if (active.Count == 0)
     {
-        <span>Nothing is downloading</span>
+        <span>@(beingAdded.Length > 0 ? beingAdded : "Nothing is downloading")</span>
     }
     else
     {
-        <span>@(paused ? "Paused" : $"{running} running")@(waiting > 0 ? $" · {waiting} waiting" : "") · @SizeText.Of(active.Sum(DownloadText.Left)) left@(!paused && speed > 0 ? $" · {DownloadText.Speed(speed)}" : "")</span>
+        <span>@(paused ? "Paused" : $"{running} running")@(waiting > 0 ? $" · {waiting} waiting" : "") · @SizeText.Of(active.Sum(DownloadText.Left)) left@(!paused && speed > 0 ? $" · {DownloadText.Speed(speed)}" : "")@(beingAdded.Length > 0 ? $" · {beingAdded}" : "")</span>
     }
     @if (paused)
     {

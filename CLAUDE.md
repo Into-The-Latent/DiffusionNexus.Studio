@@ -386,11 +386,51 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   `<name>.part`, nor `<name>.part.json` exists and no other job holds it**; the job's own stored name is continued. Every path
   is checked with `LiesDirectlyIn` right before it goes to the transport. A job whose name changes deletes its old part. A file
   has its final name only when it is complete and its hash is right (the transport's rule).
-- **Marks on a job** (round 1 of the review): `Removing` is set in the step that cancels its run; from then on nothing starts,
-  resumes, pauses or counts it, and a request with its key is a new job; the part is deleted only once the run has ended, and a
-  part that cannot go leaves the job failed with nothing running. `Arrived` is saved the moment the file is complete, before the
+- **Marks on a job** (round 1 of the review): `Removing` is set in the step that registers the removal; from then on nothing
+  starts, resumes, pauses or counts it; the part is deleted only once the run has ended, and a part that cannot go leaves the job
+  failed with nothing running. `Arrived` is saved the moment the file is complete, before the
   handler runs: such a job never transfers or picks a name again; at the next start it goes straight to the handler, or fails
   "The file was there and is gone: …". A Resume that meets a job still unwinding from a pause lets it go on when the run ends.
+- **A removal is saved before it stops anything** (round 3): the `removing` mark of `StoredJob` is written (durably) before the
+  run is cancelled or the part deleted. A job loaded with it is never started or shown as a download: the start finishes its
+  removal (deletes the part, forgets the job), or, when the part cannot go, keeps it failed with the same sentence and the mark
+  off. A removal is done only when the list without the job is on the disk; when that save fails the job stays, failed, "It was
+  removed, but the list of downloads could not be saved: …". When the mark itself cannot be saved, nothing is removed ("It could
+  not be removed: …"; a transfer stops as a pause would). **Once begun, a removal runs to its end in the background**; the
+  caller's token only ends its own wait, and the mark never stays without a removal that runs (`_removals`).
+- **What makes a file a job's own** (round 3): a job records what it left (`DownloadJob.FileSize`, and `FileSha256` when a hash
+  was checked) when its file arrives. A done job counts as "still there" only when a file of that size is at its path; else an
+  add forgets it and is a new job. A hand-over (first, at the start, or retried) also checks the recorded hash and never hands
+  over another file under the job's details ("The file is no longer there: …"). At the start, a job not marked arrived whose
+  file sits at its stored name with no `.part` beside it is taken as arrived when the request's SHA-256 (else its size) matches;
+  with neither known, a stranger's file is assumed, as before. An add whose key is a done job with an open hand-over tries
+  the hand-over again.
+- **A drive that is not there is not "gone"** (round 3): a file not found on a drive or share that cannot be reached
+  (`DriveSpace.IsReachable`: some folder on the way exists, junctions followed; the `Reachable` option in tests) keeps its
+  hand-over open, "The drive is not there right now: {root}", and is tried again like every open hand-over.
+- **No file-system call under the queue's lock** (round 3): what the disk says is read before the lock or after it and applied
+  under it after checking the job is still as assumed. `Current` never takes the lock (it reads the published snapshot), so a
+  sleeping network share never holds a window. A `Paused` job keeps the bytes it counted; the part is asked after the lock.
+- **A hand-over is not a transfer** (round 2): a job whose file arrived and whose handler works on it is `HandingOver` (on
+  `DownloadJob`). It holds no slot (the limit counts transfers), cannot be paused, and a removal waits for it and deletes nothing.
+  **Every state change ends in `Raise()`: the event and the pump**, so no path can leave a free slot unused.
+- **Same key during a removal:** the add waits for the removal to end, then the same-key rule applies (gone: a new job; the
+  removal failed: that job, queued again). Never two jobs with one key: "is this key being removed?" and "add the job" are one
+  step under the lock, and the wait honours the add's token.
+- **Names are cut between whole characters** (`StringInfo` text elements), and a lone surrogate becomes `_`: the list stores
+  the name, and half an emoji would come back as U+FFFD.
+- **"Running" counts transfers** (round 3): the queue's line, the footer cell and the drive lines leave a job being handed over
+  out (`DownloadText.IsActive`): it is not running and nothing of it is "left". The queue's line ends with "{n} being added to
+  your library" while there are some.
+- **The queue's guarantees are tested as a whole** (round 3, `DownloadQueueGuaranteeTests.cs`): a seeded random-operation test
+  (40 seeds × 200 calls of every public method and fake event, half of them killed and restarted from the saved list) and a
+  kill at every save (each save of a scenario started again twice: with the disk right after that save and right before the
+  next). **New queue behaviour must pass both**; a fault they find gets its own test as well.
+- **What the row shows:** a job being handed over reads "Adding it to your library" (no bar, no Pause, no Cancel). A finished row
+  whose hand-over is open has "Add it to the library" and "Remove" (asks; forgets the job, deletes nothing); a retry that finds
+  the file gone closes the hand-over: "The file is no longer there: …". The panel reads the enabled LoRA folders once (and on
+  `LoraFolderChanges`) and hands them to the rows; no finished row renders before they are known.
+- **"New" by page** only when the downloaded file lies in the card's own LoRA folder.
 - **The hand-over:** a done job whose handler answered a sentence or threw has `HandOverOpen`. It is tried again when Studio's
   library opens (same session), with "Add it to the library" on its finished row, and at the next start; "Clear list" leaves it
   ("{n} could not be cleared: their files are not in the library yet."). Once handed over, a job's payload is dropped.

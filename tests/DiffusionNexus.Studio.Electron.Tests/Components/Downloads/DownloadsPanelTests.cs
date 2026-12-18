@@ -25,6 +25,7 @@ public sealed class DownloadsPanelTests : BunitContext
     private readonly FakeDesktopShell _shell = new();
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly FreeSpace _space = new();
+    private readonly LoraFolderChanges _folderChanges = new();
 
     public DownloadsPanelTests()
     {
@@ -35,6 +36,7 @@ public sealed class DownloadsPanelTests : BunitContext
         Services.AddSingleton<IStudioSettingsStore>(_settings);
         Services.AddSingleton<IFreeSpace>(_space);
         Services.AddScoped<DownloadsPanelState>();
+        Services.AddSingleton(_folderChanges);
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -387,6 +389,108 @@ public sealed class DownloadsPanelTests : BunitContext
             lines[1].Should().StartWith("Saved · checked · ").And.EndWith(" · not in a LoRA folder");
             lines[2].Should().StartWith("In your library · checked · ");
         });
+    }
+
+    [Fact]
+    public void AJobBeingHandedOver_ShowsThat_AndHasNoPauseOrCancel()
+    {
+        Jobs(Running() with { HandingOver = true });
+
+        var row = OpenPanel().Find(".dl .job");
+
+        row.QuerySelector(".lv-waiting")!.TextContent.Should().Be("Adding it to your library");
+        row.QuerySelector(".pbar").Should().BeNull();
+        row.QuerySelectorAll(".act button").Should().BeEmpty();
+    }
+
+    // Review round 3: a hand-over is not a transfer. It is not "running", and its file has arrived: nothing of it is "left".
+    private static DownloadJob BeingAdded(string key = "h") =>
+        Running("Being added", done: 100 * MB, key: key) with { HandingOver = true, BytesPerSecond = 0 };
+
+    [Fact]
+    public void TheQueuesLine_CountsTransfers_NotHandOvers()
+    {
+        Jobs(Running(), BeingAdded(), Running("Also running", key: "c"), Job(Request("Waiting", "w"), DownloadState.Queued));
+
+        var cut = OpenPanel();
+
+        cut.Find(".dl .sum span").TextContent.Should().Be("2 running · 1 waiting · 584.0 MB left · 4.0 MB/s · 1 being added to your library");
+        cut.Find(".disk .row").TextContent.Should().Contain("584.0 MB still to come");
+    }
+
+    [Fact]
+    public void OnlyAHandOver_SaysSo_WithNothingLeft()
+    {
+        Jobs(BeingAdded());
+
+        var cut = OpenPanel();
+
+        cut.Find(".dl .sum span").TextContent.Should().Be("1 being added to your library");
+        cut.FindAll(".disk .row").Should().BeEmpty();
+        cut.FindAll(".dl .sum button").Should().BeEmpty("there is nothing to pause");
+    }
+
+    [Fact]
+    public void TheFooter_DoesNotCountAHandOver()
+    {
+        Jobs(Running(), BeingAdded());
+
+        Render<DownloadsFooterCell>().Find(".dlcell").TextContent.Trim().Should().Be("Plastic Toy World · 178.0 MB left · 2.0 MB/s");
+    }
+
+    [Fact]
+    public void AnOpenHandOver_CanBeRemovedFromTheList_AndNothingIsDeleted()
+    {
+        var job = OpenHandOver();
+        Jobs(job);
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.FindAll(".job .text-button").Single(b => b.TextContent == "Remove").Click();
+
+        cut.Find(".dlg h3").TextContent.Should().Be("Remove it from the list?");
+        cut.Find(".dlg-body").TextContent.Should().Contain($"The file stays where it is and is not in the library: {job.FinalPath}");
+        cut.Find(".dlg-go").TextContent.Should().Be("Remove");
+        cut.Find(".dlg-go").Click();
+        _downloads.Calls.Should().Equal(("Remove", job.Id));
+    }
+
+    [Fact]
+    public void AddItToTheLibrary_ThatFailsAgain_SaysSo()
+    {
+        Jobs(OpenHandOver());
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.FindAll(".job .text-button").Single(b => b.TextContent == "Add it to the library").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job .dl-tried").TextContent.Should().Be("Tried again: it is still not in the library."));
+    }
+
+    [Fact]
+    public void AFinishedRow_NeverFlashesTheWrongWords()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", true)] });
+        _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Jobs(Job(Request("In") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow));
+
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.Markup.Should().NotContain("not in a LoRA folder").And.NotContain("Saved ·");
+        _settings.LoadGate.SetResult();
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Should().StartWith("In your library · checked"));
+    }
+
+    [Fact]
+    public void EnablingAFolder_ChangesTheRowsWords()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", false)] });
+        Jobs(Job(Request("In") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow));
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Should().EndWith("not in a LoRA folder"));
+
+        _settings.Settings = _settings.Settings with { Imported = ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", true)] } };
+        cut.InvokeAsync(_folderChanges.Raise);
+
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Should().StartWith("In your library"));
     }
 
     [Fact]

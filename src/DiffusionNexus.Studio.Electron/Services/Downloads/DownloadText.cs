@@ -6,8 +6,15 @@ namespace DiffusionNexus.Studio.Electron.Services.Downloads;
 /// <summary>The words and numbers of the footer cell and the panel, in one place so both say the same.</summary>
 public static class DownloadText
 {
-    /// <summary>Queued, running or paused: what the footer counts and the queue's line sums.</summary>
-    public static bool IsActive(DownloadJob job) => job.State is DownloadState.Queued or DownloadState.Running or DownloadState.Paused;
+    /// <summary>
+    /// Queued, running or paused: what the footer counts and the queue's line sums. A job being handed over is not a transfer
+    /// (its file has arrived): it is not running, and nothing of it is left to come.
+    /// </summary>
+    public static bool IsActive(DownloadJob job) =>
+        (job.State is DownloadState.Queued or DownloadState.Running or DownloadState.Paused) && !job.HandingOver;
+
+    /// <summary>"· 1 being added to your library", after the rest of the queue's line; empty when none is.</summary>
+    public static string BeingAdded(int count) => count > 0 ? $"{count} being added to your library" : "";
 
     /// <summary>What is still to come of a job; 0 when its size is not known.</summary>
     public static long Left(DownloadJob job) => job.BytesTotal is { } total ? Math.Max(0, total - job.BytesDone) : 0;
