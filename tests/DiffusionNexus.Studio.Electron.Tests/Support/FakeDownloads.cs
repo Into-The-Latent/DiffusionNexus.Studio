@@ -146,6 +146,10 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     public Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default) =>
         Task.FromResult(Target(offer, version, folder, sort));
 
+    /// <summary>The offer for a model a search has; the tests that need it use the real offers.</summary>
+    public ModelOffer OfferFor(DiffusionNexus.Studio.Civitai.Models.CivitaiModel model, DiffusionNexus.Studio.Core.Library.InstalledLoras installed, int? linkedVersionId = null) =>
+        throw new NotSupportedException("The Browse page's tests use the real offers.");
+
     private string? Target(ModelOffer offer, VersionOffer version, string? folder, bool sort) =>
         (folder ?? Root) is not { } root ? null
         : sort ? Path.Combine(root, version.BaseModel ?? "Unknown", offer.Category ?? "") .TrimEnd('\\')

@@ -242,6 +242,9 @@ public static class StudioPaths
     /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\downloads.json</c>: the list of downloads (#43), beside the settings.</summary>
     public static string DownloadsFile { get; } = Path.Combine(Folder, "downloads.json");
 
+    /// <summary><c>…\cache\civitai</c>: what Studio keeps of Civitai for a while (the list of base models, #44). Safe to delete.</summary>
+    public static string CivitaiCacheFolder { get; } = Path.Combine(Folder, "cache", "civitai");
+
     /// <summary><c>…\cache\import</c>: ZIP files that are being added to a dataset, unpacked.</summary>
     public static string DatasetImportFolder { get; } = Path.Combine(Folder, "cache", "import");
 }

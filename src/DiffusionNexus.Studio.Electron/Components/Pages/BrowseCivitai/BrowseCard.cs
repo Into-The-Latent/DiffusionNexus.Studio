@@ -1,0 +1,132 @@
+using System.Globalization;
+using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Downloads;
+using DiffusionNexus.Studio.Downloads.Civitai;
+using DiffusionNexus.Studio.Downloads.Civitai.Browse;
+
+namespace DiffusionNexus.Studio.Electron.Components.Pages.BrowseCivitai;
+
+/// <summary>What the left part of a card's button does, by its newest version's state.</summary>
+public enum CardAction
+{
+    Download,
+    Installed,
+    Downloading,
+    InTheQueue,
+    EarlyAccess,
+    Buy,
+    NoFile,
+}
+
+/// <summary>
+/// One card of Browse Civitai: a loaded model, its offer (the versions as the download dialog lists them) and what the
+/// card shows of them. The page keeps one instance per model while nothing it shows changes (<see cref="Shows"/>): the
+/// grid keys tiles by instance, and a card renders only for a new one.
+/// </summary>
+public sealed class BrowseCard
+{
+    /// <summary>The same model is the same card, whatever the instance: the selection survives a rebuild.</summary>
+    public static IEqualityComparer<BrowseCard> ById { get; } = EqualityComparer<BrowseCard>.Create((a, b) => a?.ModelId == b?.ModelId, c => c.ModelId);
+
+    private BrowseCard(BrowseResult result, ModelOffer offer, CardAction action, bool olderInstalled, bool isActive)
+    {
+        Result = result;
+        Offer = offer;
+        Action = action;
+        OlderInstalled = olderInstalled;
+        IsActive = isActive;
+    }
+
+    public int ModelId => Result.Model.Id;
+
+    public string Name => Result.Model.Name;
+
+    public BrowseResult Result { get; }
+
+    public ModelOffer Offer { get; }
+
+    /// <summary>The newest version; null for a page without one (a search never keeps such a page).</summary>
+    public VersionOffer? Newest => Offer.Versions.Count > 0 ? Offer.Versions[0] : null;
+
+    public CardAction Action { get; }
+
+    /// <summary>The newest version is not installed, an older one is.</summary>
+    public bool OlderInstalled { get; }
+
+    /// <summary>One of its versions is in the queue, running or waiting: the bar at the picture's foot.</summary>
+    public bool IsActive { get; }
+
+    /// <summary>The one click downloads it: its newest version is free.</summary>
+    public bool CanDownload => Action == CardAction.Download;
+
+    /// <param name="running">Model ids with a job that is running now.</param>
+    public static BrowseCard Of(BrowseResult result, ModelOffer offer, IReadOnlySet<int> running)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(offer);
+
+        var newest = offer.Versions.Count > 0 ? offer.Versions[0] : null;
+        var queued = offer.Versions.Any(v => v.State == OfferState.InQueue);
+        var action = newest?.State switch
+        {
+            OfferState.Free => CardAction.Download,
+            OfferState.Installed => CardAction.Installed,
+            OfferState.InQueue => running.Contains(result.Model.Id) ? CardAction.Downloading : CardAction.InTheQueue,
+            OfferState.EarlyAccess => CardAction.EarlyAccess,
+            OfferState.Paid => CardAction.Buy,
+            _ => CardAction.NoFile,
+        };
+
+        var olderInstalled = newest?.State != OfferState.Installed && offer.Versions.Skip(1).Any(v => v.State == OfferState.Installed);
+        return new BrowseCard(result, offer, action, olderInstalled, queued);
+    }
+
+    /// <summary>Whether the two show the same: the same answer from Civitai, the same flags and the same button.</summary>
+    public bool Shows(BrowseCard other) =>
+        ReferenceEquals(Result.Model, other.Result.Model)
+        && Result == other.Result
+        && Action == other.Action
+        && OlderInstalled == other.OlderInstalled
+        && IsActive == other.IsActive
+        && Offer.Versions.Select(v => v.State).SequenceEqual(other.Offer.Versions.Select(v => v.State));
+
+    /// <summary>The left part's words.</summary>
+    public string ButtonText => Action switch
+    {
+        CardAction.Download => $"Download {Newest!.Name} · {SizeText.Of(Newest.SizeBytes)}",
+        CardAction.Installed => "Installed",
+        CardAction.Downloading => "Downloading…",
+        CardAction.InTheQueue => "In the queue",
+        CardAction.EarlyAccess => "Early access",
+        CardAction.Buy => "Buy on Civitai",
+        _ => "No file",
+    };
+
+    /// <summary>The right part: "▾", with the number of versions when there are several.</summary>
+    public string MoreText => Offer.Versions.Count > 1 ? $"{Offer.Versions.Count} ▾" : "▾";
+
+    /// <summary>"{creator} · {category}", or the part there is.</summary>
+    public string Byline => string.Join(" · ", new[] { Offer.Creator, Offer.Category }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    /// <summary>The page on Civitai, on its newest version: civitai.red for an NSFW model, as the dialog decides.</summary>
+    public string CivitaiUrl
+    {
+        get
+        {
+            var host = Offer.IsNsfw ? "civitai.red" : "civitai.com";
+            return Newest is { } newest
+                ? string.Create(CultureInfo.InvariantCulture, $"https://{host}/models/{ModelId}?modelVersionId={newest.VersionId}")
+                : string.Create(CultureInfo.InvariantCulture, $"https://{host}/models/{ModelId}");
+        }
+    }
+
+    /// <summary>"1.2k", "3.4M": the card's short numbers.</summary>
+    public static string Short(int n) => n switch
+    {
+        >= 1_000_000 => Trim(n / 1_000_000.0) + "M",
+        >= 1_000 => Trim(n / 1_000.0) + "k",
+        _ => n.ToString(CultureInfo.InvariantCulture),
+    };
+
+    private static string Trim(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
+}

@@ -321,4 +321,42 @@ public sealed class CivitaiOffersTests
 
         (await Offers().TargetDirectoryAsync(offer, offer.Versions.Single(v => v.VersionId == V1), null, false)).Should().Be(@"Y:\Second");
     }
+
+    // ---- An offer for a model a search has (Browse Civitai, #44) ----
+
+    [Fact]
+    public void OfferFor_AsksCivitaiNothing_AndCarriesTheCardsNumbers()
+    {
+        var model = Model() with { Stats = new CivitaiModelStats { DownloadCount = 1234, ThumbsUpCount = 56 } };
+        var installed = new InstalledLoras(new HashSet<int> { V1 }, new HashSet<string>(StringComparer.Ordinal));
+
+        var offer = Offers().OfferFor(model, installed);
+
+        _civitai.Invocations.Should().BeEmpty();
+        offer.Versions.Single(v => v.VersionId == V1).State.Should().Be(OfferState.Installed, "what is installed is the caller's snapshot");
+        offer.Versions.Single(v => v.VersionId == V2).State.Should().Be(OfferState.Free);
+        offer.LinkedVersionId.Should().Be(NoFile, "without a link it is the newest");
+        (offer.DownloadCount, offer.ThumbsUpCount).Should().Be((1234, 56));
+        offer.PictureRatio.Should().BeApproximately(768.0 / 1152, 0.0001);
+        offer.SafePictureRatio.Should().BeApproximately(768.0 / 1152, 0.0001);
+        offer.IsVideoOnly.Should().BeFalse();
+    }
+
+    [Fact]
+    public void OfferFor_ALinkedVersion_IsTheOneTicked()
+    {
+        Offers().OfferFor(Model(), InstalledLoras.None, V2).LinkedVersionId.Should().Be(V2);
+        Offers().OfferFor(Model(), InstalledLoras.None, 999).LinkedVersionId.Should().Be(NoFile, "a version the model does not list is the newest");
+    }
+
+    [Fact]
+    public async Task OfferFor_TheRequests_NeedNoSecondCall()
+    {
+        var offer = Offers().OfferFor(Model(), InstalledLoras.None);
+
+        var requests = await Offers().RequestsAsync(offer, [V2], null, sort: false, "Browse");
+
+        requests.Should().ContainSingle().Which.AskedBy.Should().Be("Browse");
+        _civitai.Invocations.Should().BeEmpty();
+    }
 }

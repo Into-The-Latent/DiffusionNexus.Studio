@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Civitai.Models;
+using DiffusionNexus.Studio.Core.Library;
 
 namespace DiffusionNexus.Studio.Downloads.Civitai;
 
@@ -42,6 +43,21 @@ public sealed record ModelOffer(
 {
     /// <summary>Civitai's answer the offer was made from, so the requests need no second call.</summary>
     internal CivitaiModel? Source { get; init; }
+
+    // The card's numbers (Browse Civitai, #44).
+
+    public int DownloadCount { get; init; }
+
+    public int ThumbsUpCount { get; init; }
+
+    /// <summary>Width / height of <see cref="PictureUrl"/>'s picture; 1 when Civitai names no size.</summary>
+    public double PictureRatio { get; init; } = 1;
+
+    /// <summary>Width / height of <see cref="SafePictureUrl"/>'s picture; 1 when Civitai names no size.</summary>
+    public double SafePictureRatio { get; init; } = 1;
+
+    /// <summary>Every preview of the page is a video: its picture is a still frame of one.</summary>
+    public bool IsVideoOnly { get; init; }
 }
 
 public enum OfferProblem
@@ -79,4 +95,11 @@ public interface ICivitaiOffers
 
     /// <summary>Where a version would go by the settings; null when no LoRA folder is set.</summary>
     Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default);
+
+    /// <summary>
+    /// The offer for a model a search already has (Browse Civitai, #44): no call to Civitai. What is installed is the
+    /// caller's snapshot; what is in the queue is the queue's now. <paramref name="linkedVersionId"/> is the version a link
+    /// named; null or one the model does not list means the newest.
+    /// </summary>
+    ModelOffer OfferFor(CivitaiModel model, InstalledLoras installed, int? linkedVersionId = null);
 }

@@ -80,7 +80,7 @@
 
     private bool IsOpen => _focused && !_closed && CanType && HasText;
 
-    private string Placeholder => Search.Narrows is { } kind ? $"Search {SearchKinds.Noun(kind)}…" : "Search Studio…";
+    private string Placeholder => Search.Narrows is { } kind ? SearchKinds.Placeholder(kind) : "Search Studio…";
 
     protected override void OnInitialized()
     {

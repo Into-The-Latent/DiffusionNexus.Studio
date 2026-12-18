@@ -57,13 +57,16 @@
 
             @* Off while the selection is the saved filter. With nothing ticked that the user can see it is on when the
                selection differs from the saved filter; a save writes the selection, which may still hold base models SFW
-               hides. *@
-            <div class="bmf-foot">
-                @* One element whatever it says, like the count line: a live region is read out only when it was there first. *@
-                <span class="bmf-saved @(ShowsFailure ? "err" : null)" aria-live="polite">@SaveNote</span>
-                <button type="button" class="bmf-save" disabled="@IsSaved"
-                        title="The LoRA Viewer opens with the saved filter next time" @onclick="SaveAsync">Save filter</button>
-            </div>
+               hides. A page that saves its whole filter itself (Browse Civitai) gives no OnSave: no second button. *@
+            @if (OnSave.HasDelegate)
+            {
+                <div class="bmf-foot">
+                    @* One element whatever it says, like the count line: a live region is read out only when it was there first. *@
+                    <span class="bmf-saved @(ShowsFailure ? "err" : null)" aria-live="polite">@SaveNote</span>
+                    <button type="button" class="bmf-save" disabled="@IsSaved"
+                            title="The LoRA Viewer opens with the saved filter next time" @onclick="SaveAsync">Save filter</button>
+                </div>
+            }
         </div>
     }
 </div>
@@ -90,7 +93,7 @@
     /// <summary>The last save failed: the note says so while <see cref="IsSaved"/> is false.</summary>
     [Parameter] public bool SaveFailed { get; set; }
 
-    /// <summary>"Save filter" was clicked.</summary>
+    /// <summary>"Save filter" was clicked. Without it the panel has no save part: the page saves its filter itself.</summary>
     [Parameter] public EventCallback OnSave { get; set; }
 
     private bool _open;

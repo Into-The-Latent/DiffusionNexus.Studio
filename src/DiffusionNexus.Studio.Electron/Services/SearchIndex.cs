@@ -10,7 +10,10 @@ public enum SearchKind
     CivitaiLink,
     Pages,
     Datasets,
-    Loras
+    Loras,
+
+    /// <summary>Civitai itself (#44): Browse Civitai searches it; last, because it asks the internet, not the library.</summary>
+    Civitai
 }
 
 /// <summary>The words for each kind.</summary>
@@ -22,6 +25,7 @@ public static class SearchKinds
         SearchKind.CivitaiLink => "Civitai link",
         SearchKind.Pages => "Pages",
         SearchKind.Datasets => "Datasets",
+        SearchKind.Civitai => "Civitai",
         _ => "LoRAs",
     };
 
@@ -31,8 +35,13 @@ public static class SearchKinds
         SearchKind.CivitaiLink => "links",
         SearchKind.Pages => "pages",
         SearchKind.Datasets => "datasets",
+        SearchKind.Civitai => "Civitai",
         _ => "LoRAs",
     };
+
+    /// <summary>What the search box says while a page of this kind is in front.</summary>
+    public static string Placeholder(SearchKind kind) =>
+        kind == SearchKind.Civitai ? "Search Civitai, or paste a link…" : $"Search {Noun(kind)}…";
 }
 
 /// <summary>One thing the search can open.</summary>

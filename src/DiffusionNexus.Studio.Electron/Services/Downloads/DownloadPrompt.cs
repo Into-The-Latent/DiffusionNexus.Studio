@@ -2,9 +2,10 @@ using DiffusionNexus.Studio.Downloads.Civitai;
 
 namespace DiffusionNexus.Studio.Electron.Services.Downloads;
 
-/// <summary>What the download dialog was opened for: a link to look up, or an offer a page already has.</summary>
-/// <param name="AskedBy">Who asked, for the panel's "from …" ("a link", later "Browse", "Recipe").</param>
-public sealed record DownloadAsk(string? Link, ModelOffer? Offer, string AskedBy);
+/// <summary>What the download dialog was opened for: a link to look up, an offer a page already has, or several.</summary>
+/// <param name="AskedBy">Who asked, for the panel's "from …" ("a link", "Browse", later "Recipe").</param>
+/// <param name="Several">Several models at once, each with its newest version (Browse's selection, #44); null otherwise.</param>
+public sealed record DownloadAsk(string? Link, ModelOffer? Offer, string AskedBy, IReadOnlyList<ModelOffer>? Several = null);
 
 /// <summary>
 /// Which download dialog is open in this window (one per window, scoped). Every page opens the one dialog through it; the
@@ -24,11 +25,22 @@ public sealed class DownloadPrompt
         Set(new DownloadAsk(link.Trim(), null, "a link"));
     }
 
-    /// <summary>Shows an offer a page already has (Browse, later).</summary>
+    /// <summary>Shows an offer a page already has (Browse).</summary>
     public void Ask(ModelOffer offer, string askedBy)
     {
         ArgumentNullException.ThrowIfNull(offer);
         Set(new DownloadAsk(null, offer, askedBy));
+    }
+
+    /// <summary>Several models at once, each with its newest version; one is the dialog of that one model.</summary>
+    public void Ask(IReadOnlyList<ModelOffer> offers, string askedBy)
+    {
+        ArgumentNullException.ThrowIfNull(offers);
+        ArgumentOutOfRangeException.ThrowIfZero(offers.Count);
+        if (offers.Count == 1)
+            Ask(offers[0], askedBy);
+        else
+            Set(new DownloadAsk(null, null, askedBy, [.. offers]));
     }
 
     public void Close() => Set(null);

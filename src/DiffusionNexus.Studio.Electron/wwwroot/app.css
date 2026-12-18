@@ -4563,6 +4563,436 @@ html, body {
     bottom: 84px;
 }
 
+/* ---------- Browse Civitai (#44): the toolbar, the notes, the cards ---------- */
+
+.bc-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+/* The filter sits in a row of its own under the header: the header must fit 1,000 px with the sidebar open. */
+.bc-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.bc-tools select,
+.bc-tools .bmf-btn,
+.bc-show-btn,
+.bc-tools-end button {
+    height: 26px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: #1f1f1f;
+    border: 1px solid #3a3a3a;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bc-tools select:hover,
+.bc-tools .bmf-btn:hover,
+.bc-show-btn:hover,
+.bc-tools-end button:hover:not(:disabled) {
+    border-color: #4a4a4a;
+}
+
+.bc-tools .bmf-btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.bc-tools .bmf-btn.on,
+.bc-show-btn.on {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.bc-tools .bmf-wrap {
+    margin-left: 0;
+}
+
+.bc-show {
+    position: relative;
+}
+
+.bc-show-panel {
+    position: absolute;
+    top: 30px;
+    left: 0;
+    z-index: 37;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 150px;
+    padding: 6px;
+    background: #262626;
+    border: 1px solid #3d3d3d;
+    border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+}
+
+.bc-show-panel label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.bc-show-panel label:hover {
+    background: #333;
+}
+
+.bc-show-panel input {
+    accent-color: var(--accent);
+}
+
+.bc-tools-end {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.bc-tools-end button:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.bc-saved {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.bc-saved.err {
+    color: #ff9b9b;
+}
+
+.bc-notes .bc-count {
+    color: var(--text);
+    font-weight: 600;
+}
+
+/* The cards and "Load more" scroll together, so more cards land under the ones there and the place is kept. */
+.bc-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.bc-page .sgrid-grid {
+    grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+    gap: 12px;
+}
+
+/* A card is taller than wide (picture, name, button): not the plain grid's square cells. */
+.bc-page .sgrid-grid .sgrid-tile {
+    aspect-ratio: auto;
+    border-radius: 8px;
+}
+
+.bc-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #1d1d1e;
+    content-visibility: auto;
+    contain-intrinsic-size: 196px 300px;
+}
+
+.bc-pic {
+    position: relative;
+    aspect-ratio: 1 / 1.12;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #151515;
+}
+
+.bc-pic img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+}
+
+.bc-pic::after {
+    content: "";
+    position: absolute;
+    inset: 55% 0 0;
+    background: linear-gradient(transparent, rgba(0, 0, 0, .72));
+    pointer-events: none;
+}
+
+/* "No preview" (or "Video preview"): no picture, or one that failed to load (the img's onerror adds no-pic). */
+.bc-nopic {
+    display: none;
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+.bc-pic.no-pic img {
+    display: none;
+}
+
+.bc-pic.no-pic .bc-nopic {
+    display: block;
+}
+
+.bc-badges {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    max-width: calc(100% - 40px);
+}
+
+.bc-card .chip,
+.bc-chip {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(31, 184, 166, .2);
+    color: #9fe3d9;
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.bc-card .chip.have {
+    background: #1f5c3a;
+    color: #bff0cf;
+}
+
+.bc-card .chip.ea {
+    background: #6b4a12;
+    color: #ffd68a;
+}
+
+.bc-card .chip.paid {
+    background: #6a2424;
+    color: #ffb9b9;
+}
+
+.bc-card .chip.new {
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 700;
+}
+
+.bc-low {
+    position: absolute;
+    left: 9px;
+    right: 9px;
+    bottom: 8px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: #ddd;
+    font-size: 11px;
+}
+
+.bc-chip {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bc-stats {
+    margin-left: auto;
+    white-space: pre;
+}
+
+/* While one of its versions downloads. */
+.bc-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 3;
+    height: 3px;
+    background: rgba(0, 0, 0, .5);
+}
+
+.bc-bar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+}
+
+.bc-txt {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 8px 10px 9px;
+}
+
+.bc-nm {
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bc-by {
+    margin-top: -6px;
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The split button: the one click on the left, versions and folder on the right. */
+.bc-split {
+    display: flex;
+}
+
+.bc-split button {
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid #444;
+    background: #262626;
+    color: #ddd;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.bc-split .bc-go {
+    flex: 1;
+    border-radius: 6px 0 0 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bc-split .bc-more {
+    flex: none;
+    border-left: 0;
+    border-radius: 0 6px 6px 0;
+}
+
+.bc-split button:hover:not(:disabled) {
+    border-color: #5a5a5a;
+}
+
+.bc-split button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.bc-split.go button {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
+.bc-split.go .bc-more {
+    border-left: 1px solid #12897b;
+}
+
+.bc-split.go button:hover {
+    background: var(--accent-hover);
+}
+
+/* "Open on Civitai": on hover, at the picture's top left, beside the grid's checkbox. */
+.bc-open {
+    position: absolute;
+    top: 6px;
+    left: 30px;
+    z-index: 3;
+    display: flex;
+    padding: 4px;
+    border: 0;
+    border-radius: 5px;
+    background: rgba(0, 0, 0, .6);
+    color: #eee;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity .1s;
+}
+
+.bc-open .icon {
+    width: 14px;
+    height: 14px;
+}
+
+.sgrid-tile:hover .bc-open,
+.bc-open:focus-visible {
+    opacity: 1;
+}
+
+.bc-open:hover {
+    background: var(--accent);
+    color: #05221f;
+}
+
+.bc-more-row {
+    padding: 0 0 26px;
+    text-align: center;
+}
+
+.bc-load-more {
+    padding: 5px 14px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #262626;
+    color: #ddd;
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+.bc-load-more:hover {
+    border-color: #5a5a5a;
+}
+
+.bc-problem {
+    margin: 0;
+    padding: 0 14px 26px;
+    color: #ffd68a;
+    font-size: 12.5px;
+    text-align: center;
+}
+
+.bc-asking {
+    padding: 8px 14px 24px;
+    text-align: center;
+}
+
+.sbar .bc-download-n:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
+.bc-cannot {
+    color: var(--muted);
+}
+
 /* ---------------------------------------------------------------------------
    MOCKUP pages (slice 2): the marker, the note, the placeholders and the
    Gallery. Goes with Components/Mockups when the real modules arrive.

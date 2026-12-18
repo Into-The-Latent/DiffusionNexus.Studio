@@ -83,6 +83,13 @@ public sealed class CivitaiOffers(
         return new OfferAnswer(Offer(model, query.VersionId, installed), OfferProblem.None, null);
     }
 
+    public ModelOffer OfferFor(CivitaiModel model, InstalledLoras installed, int? linkedVersionId = null)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(installed);
+        return Offer(model, linkedVersionId, installed);
+    }
+
     private ModelOffer Offer(CivitaiModel model, int? linkedVersionId, InstalledLoras installed)
     {
         var queued = downloads.Current.Jobs
@@ -96,6 +103,8 @@ public sealed class CivitaiOffers(
             .ToList();
 
         var linked = linkedVersionId is { } id && versions.Any(v => v.VersionId == id) ? id : versions.FirstOrDefault()?.VersionId;
+        var picture = CivitaiNsfw.SelectPreview(model, showNsfw: true);
+        var safePicture = CivitaiNsfw.SelectPreview(model, showNsfw: false);
 
         return new ModelOffer(
             model.Id,
@@ -104,13 +113,19 @@ public sealed class CivitaiOffers(
             model.Type.ToString(),
             CivitaiCategories.InferFolderName(model.Tags),
             CivitaiNsfw.IsCardNsfw(model),
-            Small(CivitaiNsfw.SelectPreview(model, showNsfw: true)),
-            Small(CivitaiNsfw.SelectPreview(model, showNsfw: false)),
+            Small(picture),
+            Small(safePicture),
             versions,
             linked,
             LoraTypes.Contains(model.Type))
         {
             Source = model,
+            DownloadCount = model.Stats?.DownloadCount ?? 0,
+            ThumbsUpCount = model.Stats?.ThumbsUpCount ?? 0,
+            PictureRatio = Ratio(picture),
+            SafePictureRatio = Ratio(safePicture),
+            // SelectPreview prefers a still: a video is chosen only when the page has nothing else.
+            IsVideoOnly = CivitaiNsfw.IsVideoAsset(picture),
         };
     }
 
@@ -217,6 +232,9 @@ public sealed class CivitaiOffers(
     /// <summary>The version's primary file, when it has an address to download it from.</summary>
     private static CivitaiModelFile? DownloadableFile(CivitaiModelVersion version) =>
         CivitaiVersionFiles.PickPrimary(version) is { } file && !string.IsNullOrWhiteSpace(file.DownloadUrl ?? version.DownloadUrl) ? file : null;
+
+    private static double Ratio(CivitaiModelImage? image) =>
+        image is { Width: > 0, Height: > 0 } ? (double)image.Width.Value / image.Height.Value : 1;
 
     /// <summary>The small picture Civitai's CDN makes; a video's still frame.</summary>
     private static string? Small(CivitaiModelImage? image) =>
