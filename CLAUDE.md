@@ -536,6 +536,38 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   - A version from the viewer goes beside the shown file (`Path.GetDirectoryName(Card.FilePath)`, not sorted), so it joins
     the same card: the banner's one click with `folder` + `sort: false`, a row's "Download…" through
     `DownloadPrompt.Ask(offer, askedBy, folder)` ("Beside the version you have."). Nothing is deleted or replaced.
+- **The waitlist** (#47, plan `docs/superpowers/plans/2026-12-18-waitlist.md`): early-access LoRAs the user waits for. **One
+  service for the whole app**, `IWaitlist` (`CivitaiWaitlist` in `Downloads/Waitlist/`, a port of the old `CivitaiWaitlist`
+  with its comments), a singleton beside the queue, started in `Program.cs` beside `IDownloads.StartAsync`.
+  - **Its file** is `waitlist.json` beside the settings (`StudioPaths.WaitlistFile`, `WaitlistFile`): camelCase, `version` 1,
+    `oldAppRead`, `entries`; written whole through `AtomicFile` (durable) after every change, before `Changed` is raised. It
+    holds no key and no download address (the picture's is the only one). A state it does not know makes the file
+    unreadable, never a half list. **A file that cannot be read is never written over:** the list stays empty and nothing is
+    written until the user adds or removes something; then it is first set aside as `.unreadable` (`.2`, …), and when that
+    fails nothing is written. A save that fails keeps the change in memory, says so (`Problem`) and is tried with the next.
+  - **The clock asks nobody** (`TimeProvider`, a tick a minute): it raises `Changed` when a date passed and saves nothing;
+    `Current` applies `WaitlistEntry.At(now)`. **Civitai is asked only by "Check dates"** (at most three at once; a second
+    call joins the first) **and before a download from the list**, never at start and never by a timer. Each check drops
+    the gateway's cached version (`ICivitaiApiCache.InvalidateVersion`); a failure keeps the date and is `CheckFailed`.
+  - **Nothing is downloaded without a click.** "Download" checks the entry; only a version Civitai confirms free is asked of
+    `ICivitaiOffers.FindAsync(modelId)` and `RequestsAsync` (with `OfferPick.Sha256`: a LoRA's file is the one with that
+    hash when it has its own address, else the primary) and added through `IDownloads.AddAsync`. **The entry leaves when its
+    download is queued** (or the library has it: `AlreadyInLibrary`); then the panel's queue shows it. One call per version
+    at a time. Still in early access, the entry stays with the new date and the row says so.
+  - **A version gone from Civitai is followed by its file's SHA-256** (#617 of the old app, `FindRepublishedAsync`'s
+    refusals); the names shown stay, the note says where "Open on Civitai" now goes, NSFW is only ever raised.
+  - **The old app's list** (`%LocalAppData%\DiffusionNexus\civitai-waitlist.json`) is read **once and only read**, from the
+    folder above the old database the library import would read (`legacyDatabasePath`, else the default;
+    `CivitaiWaitlist.OldAppFileBeside`). An entry the list has is left out; `oldAppRead` is then saved, so a removed entry
+    never comes back. **A test run names a scratch `legacyDatabasePath` in its scratch settings** (and may write a scratch
+    `waitlist.json` with `"oldAppRead": true`), so the owner's list is never opened.
+  - **In the shell:** the panel's tab "Waitlist" between "Queue" and "Finished" (`DownloadsPanelState.Waitlist`, its count
+    and in green "{n} free"; rows are `WaitlistRow`, rendered only when their entry changed), the footer's "{n} now free"
+    (on every page; it opens the tab and downloads nothing), and **one button, `WaitButton`** ("Wait 3 days" / "On the
+    waitlist", `WaitText.Button`) on a Browse card in early access, in the dialog's early-access row (not in the dialog of
+    several) and in the LoRA Viewer block. A paid version and a model that is not a LoRA never get it. SFW mode hides NSFW
+    entries ("N hidden by SFW mode") and the footer does not count them. Components read "now" from `TimeProvider`
+    (registered in `AddStudioDownloads`), so tests set the clock.
 
 ## Browse Civitai
 

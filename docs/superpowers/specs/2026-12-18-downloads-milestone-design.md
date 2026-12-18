@@ -476,3 +476,51 @@ Class layout inside the two new projects, the persistence format of the queue, t
   "accepted its terms" sentence with "Open on Hugging Face" (not clicked); the repository link showed "This link points to a
   whole repository. Paste the link of one file." It found one fault, fixed: the Civitai group offered "Search Civitai for"
   a Hugging Face link.
+
+### #47 Waitlist (2026-12-18)
+
+- **`CivitaiWaitlist`** (not `Waitlist`: a class of the namespace's name, `…Downloads.Waitlist`, would hide it from its own
+  callers) implements `IWaitlist` as planned. Its options (`WaitlistOptions`: file, clock, the old list's place, a hook that
+  refuses saves for tests) are internal; `AddStudioDownloads` builds it by hand, as the queue. Every change, check and
+  download waits for the start (and begins it when nothing did), so no change can write over a file that was not read yet.
+- **The old app's list is found by the library import's rule:** `OldAppFileBeside(ILegacyImportService.ResolveSourcePathAsync())`,
+  the folder above the database's (`…\DiffusionNexus\Data\Diffusion_Nexus-core.db` → `…\DiffusionNexus\civitai-waitlist.json`).
+  A scratch `DIFFUSIONNEXUS_STUDIO_DATA` alone does not move the old database's default (it never did for the import), so a
+  test run names a scratch `legacyDatabasePath`. An old status Studio does not know reads as Waiting. An own file that cannot
+  be read counts as "old list read" (Studio writes its file only after reading the old one), so the old list never brings
+  back what was removed since.
+- **The notes:** the old app's follow note ("This version is gone; the same file is now on Civitai as …") is recognized as
+  a follow note too. A followed file that was gone again and is checked once more keeps one " That one is gone too.". A file
+  followed to a version the list got during the same check is Gone with "… which is already on your waitlist." instead of a
+  second entry. Where Civitai names no model name for the followed version, the note says "model {id}".
+- `OfferPick.Sha256`: the file by that hash is taken only when it has its own address (the version's address downloads the
+  primary's bytes); its hash also counts for "installed", and the payload's file is that file
+  (`CivitaiLoraMapper.ToLora(model, version, file)`).
+- "Download" asks for the model with the gateway's cached model dropped (`InvalidateModel`): a followed version may be new
+  to an older cached answer. "No LoRA folder" is found with `TargetDirectoryAsync` before the requests are made, not from an
+  exception's text.
+- **Texts not in the plan:** "The waitlist could not be read. Its file is kept." (start) and "The waitlist could not be read
+  and was set aside." (after the first change); "It is no longer on the waitlist." (a Download whose entry went meanwhile);
+  "The download could not be added: Civitai no longer lists this version." / "… Civitai lists no file for it."; "It is
+  still in early access: no end date named." (the plan's "… no end date named." read with its first half); the footer
+  part's tooltip "Show the waitlist". After "Download all free ones" the sentences of those that stayed show once each above
+  the rows (the rows' own sentence belongs to their own button).
+- SFW mode hides an NSFW entry in the tab as it hides an NSFW job ("N hidden by SFW mode"), and the tab's count and the
+  footer's "now free" count only what shows: the panel's rule for every list.
+- `TimeProvider` is registered once (`TryAddSingleton(TimeProvider.System)` in `AddStudioDownloads`); the rows, the button
+  and the Browse page's toast read "now" from it. A row's "Free in 5 hours" is worked out when it renders: it does not count
+  down by itself while the panel stays open (the clock renders it when a date passes).
+- **The check in the running app** (headless, a scratch data folder with a scratch LoRA folder, a scratch
+  `legacyDatabasePath` and a scratch `waitlist.json` with `"oldAppRead": true`; no key; SFW mode). The LoRA Viewer showed
+  "No DiffusionNexus library found at E:\Temp\…\oldapp\Data\Diffusion_Nexus-core.db": the import's rule named the scratch
+  path, and that folder was never created. Browse (Newest, every "Show" tick on) had two early-access cards; "Maystorm -
+  Marvel Comics (Anima)" read "Wait 7 days" with the tooltip; the click toasted "… v1.0 is on the waitlist: free in 7 days"
+  with "Show", the button turned "On the waitlist", the badge stayed; "Show" opened the tab with "Waitlist 1", "1 LoRA",
+  "Check dates" and the row "v1.0 · Anima", "Free in 7 days". At 1,440 and 1,000 px with the sidebar and the panel open
+  nothing overflowed. "Check dates" read "Checking…" and was off, then on again; the row kept its date and `lastCheckedAt`
+  was set. With the scratch date set to yesterday, after a restart the footer said "1 now free"; its click opened the tab
+  ("1 free" in green) with "Free now · 87.6 MB" and "Download"; the click read "Checking with Civitai…", nothing was queued,
+  the row said "Free in 7 days" and "It is still in early access: free in 7 days.", and the file had Civitai's date again.
+  An entry for epi_noiseoffset v2-pynoise (model 13941, 19.5 MB, free) dated yesterday: "Download" queued it ("from
+  Waitlist"), it left the list, and it ended "In your library · checked" in `…\loras\SD 1.5\Tool`. "Remove from the
+  waitlist" emptied the list; after a restart it stayed empty.
