@@ -76,10 +76,11 @@
             {
                 <p class="bc-count">@LibraryText.Count(view.Visible.Count, "result", "results")</p>
             }
-            @if (installed.Is == InstalledKnowledge.NotYet && !Session.Filter.ShowInstalled)
+            @if (installed.Is == InstalledKnowledge.NotYet && !Session.Filter.ShowInstalled && !Session.Filter.IsModels)
             {
                 @* The "Installed" tick cannot hide what is not known yet: said, so the list does not seem to ignore it. Only
-                   while the library opens (review round 2): when it cannot be known, the sentence above says why. *@
+                   while the library opens (review round 2): when it cannot be known, the sentence above says why. Not on the
+                   Models side, which never waits for the library (review round 1 of #46). *@
                 <p class="bc-installed-unknown">Your library is still opening: installed LoRAs are not hidden yet.</p>
             }
             @if (view.Counts.HiddenByFilter > 0)

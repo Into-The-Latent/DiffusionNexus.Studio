@@ -59,6 +59,9 @@ public sealed class ModelKindGuessTests
     [InlineData("models/flux-2-klein-9b-Q4_K_M.GGUF", DownloadKind.DiffusionModel)]
     // A GGUF text encoder stays a text encoder.
     [InlineData("t5-v1_1-xxl-encoder-Q8_0.gguf", DownloadKind.TextEncoder)]
+    // Review round 1 of #46 (S4): still as before.
+    [InlineData("split_files/diffusion_models/qwen_image_fp8.gguf", DownloadKind.DiffusionModel)]
+    [InlineData("text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors", DownloadKind.TextEncoder)]
     public void FromFile_ProposesTheKind(string path, DownloadKind expected) =>
         ModelKindGuess.FromFile(path, FileNameOf(path)).Should().Be(expected);
 
@@ -69,6 +72,18 @@ public sealed class ModelKindGuessTests
     [InlineData("eclipse.safetensors")]
     [InlineData("unetwork.safetensors")]
     [InlineData("split_files/model.safetensors")]
+    // Review round 1 of #46 (S4): what is neither of the four, or holds several.
+    [InlineData("sd3_medium_incl_clips_t5xxlfp8.safetensors")]
+    [InlineData("split_files/clip_vision/clip_vision_h.safetensors")]
+    [InlineData("clip_vision_g.safetensors")]
+    [InlineData("vae_approx/taef1_decoder.safetensors")]
+    [InlineData("checkpoints/flux_including_t5.safetensors")]
+    [InlineData("Qwen2.5-VL-7B-Instruct-Q8_0.gguf")]
+    [InlineData("Qwen3-4B-Q4_K_M.gguf")]
+    [InlineData("gemma-3-12b-it-Q4_0.gguf")]
+    [InlineData("Meta-Llama-3.1-8B-Q8_0.gguf")]
+    [InlineData("mistral-7b.gguf")]
+    [InlineData("some-llm-q4.gguf")]
     public void FromFile_NothingToTell_ProposesNothing(string path) =>
         ModelKindGuess.FromFile(path, FileNameOf(path)).Should().BeNull();
 

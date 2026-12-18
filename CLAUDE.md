@@ -505,21 +505,30 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   stores the names).
   - **`ModelKinds` (`Downloads/Models/`) is the one place for the kinds:** names, plurals and ComfyUI's subfolders
     (`checkpoints`, `diffusion_models`, `vae`, `text_encoders`, as the Installer SDK's `ExtraModelPathsConfig`), and the
-    target: `{DownloadFolders.ForModels}\{subfolder}`, or a folder the user picked taken as it is. A model never goes into a
-    LoRA folder and a LoRA never into the model folder: the guard is in `RequestsAsync` (a LoRA pick ignores `FileIds` and
-    `Kind`), and the LoRA Viewer opens a model's dialog without its "beside" folder.
-  - **A model has no library entry.** It is never handed to the LoRA library, and "installed" means the queue holds a
-    finished job with the file's key (`CivitaiOffers.FinishedKeys`); after "Clear finished" it is offered again, and the
-    queue's hash rule finishes it at once. The library is never asked for a model: a model is offered and requested while the
-    library opens or is broken (Browse's cards too), a LoRA still waits.
+    target: `{DownloadFolders.ForModels}\{subfolder}`, or a folder the user picked taken as it is. A LoRA never goes into the
+    model folder (the guard is in `RequestsAsync`: a LoRA pick ignores `FileIds` and `Kind`). By the settings a model never
+    goes into a LoRA folder; a folder the user picks is taken as it is, and the dialog says when it is inside a LoRA folder
+    ("This folder is inside one of your LoRA folders. Programs that read it may list the file as a LoRA.", review round 1).
+    The LoRA Viewer opens a model's dialog without its "beside" folder.
+  - **A model has no library entry.** It is never handed to the LoRA library. A model's file is "installed" when the queue
+    holds a finished job with its key (`CivitaiOffers.FinishedKeys`), or when the library, **if it can be read right now**,
+    holds its version id or its SHA-256 (a checkpoint in a LoRA folder; review round 1). A library that is not open counts
+    as "nothing known": a model is offered and requested while the library opens or is broken (Browse's cards too), never
+    refused or held back for it; a LoRA still waits. A model's file asked for again is refused "{name} {version} is already
+    downloaded." After "Clear finished" it is offered again, and the queue's hash rule finishes it at once; a file deleted on
+    disk stays "Installed" until its row is removed from "Finished".
   - **The proposal is never shown as a fact** (`ModelKindGuess`): Civitai's VAE is a VAE, a checkpoint a checkpoint (a GGUF
     one a diffusion model); a file by its folder names first, then its name, whole parts only (`clipboard` is not `clip`).
     The dialog shows it in the "Kind" select; without one it says "Studio could not tell what kind of model this is." and
     Download stays off until a kind is chosen. From Civitai only Checkpoint and VAE (`CivitaiOffers.IsModelType`).
   - A version's files (`VersionOffer.Files`, `FileOffer` with a label from Civitai's file details): a model lists every
-    model file (`.safetensors`, `.sft`, `.gguf`, `.ckpt`, `.pt`, `.pth`, `.bin`) with an address, the primary first; the
-    version's own state, size and name stay its primary file's. A row's meta line names a model's kind; its done text is
-    "Saved", never "In your library".
+    model file (`.safetensors`, `.sft`, `.gguf`, `.ckpt`, `.pt`, `.pth`, `.bin`) with an address, the primary first.
+    **A model's own file is the first of those** (review round 1): the primary when it is a model file, never a primary ZIP;
+    the version's state, size and name, the one click, the proposal and a request without chosen files all use it, and a
+    version without a model file is "No file". In the dialog a model's version can be ticked while any of its files is free,
+    so a downloaded or downloading primary never puts the others out of reach. A label leaves out a word Civitai sent that
+    Studio's enums do not know (`CivitaiFileMetadata.FpIsKnown`, …). A row's meta line names a model's kind; its done text
+    is "Saved", never "In your library".
   - **Hugging Face:** one file per link (`HuggingFaceLink.Parse`; a repository or folder link gets "This link points to a
     whole repository. Paste the link of one file."). `HuggingFaceOffers` is the one class that asks Hugging Face (the transfer
     aside): one HEAD on the resolve address when the dialog opens, never while typing, on a client that **does not follow
@@ -527,6 +536,11 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     `X-Linked-ETag` when it is a SHA-256. 401/403 is "needs an account that accepted its terms" with "Open on Hugging Face".
     The search box's `HuggingFaceLinkSearchSource` (group "Hugging Face link", beside the Civitai link) offers "Download
     {file} from Hugging Face"; an HF link never narrows a page. A refusal in the transfer has Hugging Face's own sentence.
+    Review round 1: `hf.co` links count (requests still go to huggingface.co); a pull request's revision `refs/pr/{n}` is
+    kept encoded in the resolve address; a dataset's or a space's link gets "This link is to a dataset or a space. Studio
+    downloads model files."; the dialog finds the file in the queue by `IHuggingFaceOffers.KeyOf` and says "This file is
+    already downloaded." or "This file is downloading." with Download off. The key never reaches the host a redirect leads
+    to, in the HEAD and in the transfer (`SdkFileTransportRedirectTests`).
 - **The LoRA Viewer's versions** (#45, `LoraCivitaiVersions` in the detail panel):
   - The block "On Civitai" asks `ICivitaiOffers.FindAsync(pageId)` only when a card's panel opens (never at start, never for
     the whole library), and judges again on the queue's and the library's events without a call (`RefreshAsync`). The local

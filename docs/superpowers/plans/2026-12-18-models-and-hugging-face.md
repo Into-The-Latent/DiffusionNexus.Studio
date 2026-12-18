@@ -26,7 +26,7 @@ Issue #46, rules: no second queue, dialog or panel; a model that needs an accoun
 ## Global Constraints
 
 - One way in: no second queue, transfer, dialog or panel. Every request is made by an offers class and added through `IDownloads`.
-- A model never enters the LoRA library and never goes into a LoRA folder; a LoRA never goes into the model folder. The guard sits where requests are made, so no page can get around it.
+- A model never enters the LoRA library; a LoRA never goes into the model folder. By the settings a model never goes into a LoRA folder; a folder the user picks is taken as it is, and the dialog says when it is inside a LoRA folder. The guard sits where requests are made, so no page can get around it. (Changed in review round 1.)
 - A model download never waits for the library and is never refused because the library is not open.
 - Only `DiffusionNexus.Studio.Civitai` calls Civitai. Hugging Face is called from one class (`HuggingFaceOffers`) and by the transfer. The Hugging Face key goes only to `huggingface.co`, never to a host it redirects to, and never into a URL, a log, the queue's file, rendered HTML or an exception text.
 - Nothing is asked of Civitai or Hugging Face at app start.

@@ -24,6 +24,6 @@ public sealed class HuggingFaceLinkSearchSource(IHuggingFaceOffers offers) : ISe
         var link = text.Trim();
         return HuggingFaceLink.Parse(link) is { } file
             ? new SearchAnswer([new SearchEntry($"Download {file.FileName} from Hugging Face", "", ItemKey: link, Model: new CivitaiModelRef(link))])
-            : new SearchAnswer([], HuggingFaceOffers.NotAFileText);
+            : new SearchAnswer([], HuggingFaceLink.KindOf(link) == HuggingFaceLinkKind.Other ? HuggingFaceLink.OtherText : HuggingFaceOffers.NotAFileText);
     }
 }

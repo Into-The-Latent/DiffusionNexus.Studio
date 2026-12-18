@@ -80,4 +80,41 @@ public sealed class ModelDownloadTests : IDisposable
         _library.VerifyNoOtherCalls();
         _database.VerifyNoOtherCalls();
     }
+
+    [Fact]
+    public async Task AHuggingFaceTransfer_Refused_FailsWithHuggingFacesSentence()
+    {
+        // Review Focus 3 (review round 1 of #46): a key is set, and the transfer is answered 403.
+        var keys = new FakeKeys { HuggingFace = "hf_fixturekeynotarealone" };
+        var settings = new Mock<IStudioSettingsStore>();
+        settings.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: false));
+        _queue = new DownloadQueue(_transport, settings.Object, keys, RegisteredHandlers(), new DownloadsOptions(Path.Combine(_root, "downloads.json"))
+        {
+            FreeSpace = _ => long.MaxValue / 4,
+            Reachable = _ => true,
+        });
+        await _queue.StartAsync();
+
+        await _queue.AddAsync([new DownloadRequest
+        {
+            Key = "hf:black-forest-labs/FLUX.1-dev@main:ae.safetensors",
+            Title = "ae.safetensors",
+            Detail = "black-forest-labs/FLUX.1-dev · Hugging Face",
+            Kind = DownloadKind.Vae,
+            Url = "https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/ae.safetensors?download=true",
+            Auth = DownloadAuth.HuggingFace,
+            FileName = "ae.safetensors",
+            TargetDirectory = Path.Combine(_root, "models", "vae"),
+            AskedBy = "a link",
+        }]);
+        var fetch = await _transport.FetchNumberAsync(1);
+        fetch.Request.BearerToken.Should().Be("hf_fixturekeynotarealone", "the transfer gets the Hugging Face key");
+        fetch.Fail(status: 403);
+
+        await Wait.Until(() => _queue.Current.Jobs.Single().State == DownloadState.Failed, "the job to fail");
+        var job = _queue.Current.Jobs.Single();
+        job.Failure.Should().Be(DownloadFailureKind.Refused);
+        job.Message.Should().Be("Hugging Face refused this download. The model may need you to accept its terms on its page.");
+    }
 }

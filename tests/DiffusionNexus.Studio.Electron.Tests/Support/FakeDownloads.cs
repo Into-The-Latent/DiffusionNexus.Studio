@@ -358,6 +358,8 @@ internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.Hu
     public bool IsLink(string text) =>
         DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLink.KindOf(text) != DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLinkKind.None;
 
+    public string KeyOf(DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceFile file) => $"hf:{file.Repository}@{file.Revision}:{file.Path}";
+
     public async Task<DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceAnswer> FindAsync(string link, CancellationToken ct = default)
     {
         Lookups.Add(link);
@@ -377,7 +379,7 @@ internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.Hu
             ?? throw new InvalidOperationException("No model folder is set.");
         return Task.FromResult(new DownloadRequest
         {
-            Key = $"hf:{offer.File.Repository}@{offer.File.Revision}:{offer.File.Path}",
+            Key = KeyOf(offer.File),
             Title = offer.File.FileName,
             Detail = $"{offer.File.Repository} · Hugging Face",
             Kind = kind,

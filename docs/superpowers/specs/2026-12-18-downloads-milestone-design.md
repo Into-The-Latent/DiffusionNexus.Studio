@@ -477,6 +477,57 @@ Class layout inside the two new projects, the persistence format of the queue, t
   whole repository. Paste the link of one file." It found one fault, fixed: the Civitai group offered "Search Civitai for"
   a Hugging Face link.
 
+### #46 review round 1 (2026-12-18)
+
+- **B1, a model's other files:** in the dialog a model's version can be ticked while any of its files is free; ticking it
+  ticks its first free file (the primary when free). The file rows of a ticked version show every file; an Installed or
+  InQueue file shows its chip and cannot be ticked. A version without a free file shows its chip as before. A version that
+  can be ticked shows no chip of its own: its file rows say what each file is. LoRAs unchanged.
+- **S1, a LoRA folder as a model's target:** allowed. A model's or a Hugging Face file's target (after the kind's subfolder)
+  that is an enabled LoRA folder or inside one gets "This folder is inside one of your LoRA folders. Programs that read it
+  may list the file as a LoRA." (`dl-outside`), also when the settings' model folder lies inside a LoRA folder. No refusal in
+  `RequestsAsync`. The plan's constraint and `CLAUDE.md` now say: by the settings a model never goes into a LoRA folder; a
+  folder the user picks is taken as it is, and the dialog says when it is inside a LoRA folder.
+- **S2:** a model's file asked for again is refused "{name} {version} is already downloaded."
+  (`CivitaiOffers.AlreadyDownloadedText`); LoRAs keep "… is already in your library.".
+- **S3, a model's own file** (`ModelFile`): the first of the version's model files, the primary when it is one. State, size,
+  name, the one click, the proposal and a request without chosen files use it; a version without a model file is NoFile; a
+  primary ZIP is never downloaded as the model.
+- **S4, the proposal:** `clip_vision` or `vae_approx` anywhere in the path or name, and `incl` / `including` in the name,
+  propose nothing; the GGUF fallback proposes nothing for a name with `qwen`, `llama`, `gemma`, `mistral`, `instruct`, `vl`
+  or `llm`.
+- **S5, labels:** `CivitaiFileMetadata` keeps the words Civitai sent (`FpWord`, `SizeWord`, `FormatWord`, read with the
+  tolerant string converter); `Fp`, `Size`, `Format` read from them exactly as before (an unknown word as the enum's first
+  value), and `FpIsKnown` / `SizeIsKnown` / `FormatIsKnown` tell a label to leave an unknown word (nf4) out.
+- **S6:** the type's word only for TextualInversion, Hypernetwork, AestheticGradient, Controlnet, Upscaler and MotionModule;
+  every other type reads "Studio does not download this type yet.".
+- **S7:** the Models side does not say "Your library is still opening: installed LoRAs are not hidden yet.".
+- **S8:** the dialog finds a Hugging Face file in the queue by its key (`IHuggingFaceOffers.KeyOf`, the one place it is
+  made) when the offer arrives and on every queue change: finished → "This file is already downloaded.", queued, running
+  or paused → "This file is downloading.", Download off; a failed or removed job lets it be downloaded again.
+- **S9, what the library holds of a model:** `FindAsync`, `RefreshAsync` and `RequestsAsync` read the library for models
+  too; a model's file is installed when its version id or its SHA-256 is in it. A library that is not open is "nothing
+  known" (`HeldNowAsync`), never a refusal or a wait; `OfferFor` uses the caller's snapshot, and Browse judges a model card
+  with the session's snapshot. A version id the library holds makes every file of that version Installed; a SHA-256 only
+  its own file.
+- **S10, a wrong Hugging Face key: nothing changed.** Measured on 2026-12-18 with a made-up token (`hf_` and 30 random
+  letters) on a public file (`comfyanonymous/flux_text_encoders`, `clip_l.safetensors`): the HEAD answered 302 with the
+  file's headers, as without a token. Hugging Face does not refuse a wrong token on a public file, so there is no second
+  try without it to build.
+- **S11, links:** `hf.co` is read like `huggingface.co` (requests still go to huggingface.co); a pull request's revision
+  (`refs%2Fpr%2F{n}`, or `refs/pr/{n}` followed by more path) is a revision, kept encoded in `ResolveUrl`; any other
+  `refs` revision is no file; `/datasets/` and `/spaces/` links are `HuggingFaceLinkKind.Other` with "This link is to a
+  dataset or a space. Studio downloads model files." (the search row and `FindAsync`).
+- **Tests the review asked for:** the container's `HuggingFaceOffers` client answers a local 302 as it is and never asks
+  the second host, with its 15 s timeout (Review Focus 4); `SdkFileTransportRedirectTests` runs the real transport against
+  two local servers (70 MB, parts), with and without a refused part that makes the SDK renew the link: the key reaches the
+  first host and never the second; a queue run with `Auth = HuggingFace` answered 403 with a key fails with Hugging Face's
+  refusal sentence (Review Focus 3). These passed at once: they pin what already held.
+- **Accepted as they are:** the card tooltip "{version} into your folder for models"; the heading "Hugging Face link";
+  "Studio does not download this type yet."; a 429 or 5xx from Hugging Face reads "Hugging Face could not be reached.".
+  **Known limit:** a model whose file was deleted on disk stays "Installed" until its row is removed from "Finished" (what
+  is installed of a model is the queue's list, not the disk).
+
 ### #47 Waitlist (2026-12-18)
 
 - **`CivitaiWaitlist`** (not `Waitlist`: a class of the namespace's name, `…Downloads.Waitlist`, would hide it from its own

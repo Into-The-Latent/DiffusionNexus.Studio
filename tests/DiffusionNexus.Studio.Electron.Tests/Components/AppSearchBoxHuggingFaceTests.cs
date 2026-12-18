@@ -118,4 +118,22 @@ public sealed class AppSearchBoxHuggingFaceTests : BunitContext
         index.Find(RepositoryLink, ContentMode.Sfw).Groups.Select(g => g.Kind).Should().Equal(SearchKind.HuggingFaceLink);
         index.Find("flux vae", ContentMode.Sfw).Groups.Select(g => g.Kind).Should().Equal(SearchKind.Civitai);
     }
+
+    [Fact]
+    public void ADatasetLink_SaysStudioDownloadsModelFiles()
+    {
+        // Review round 1 of #46 (S11).
+        var answer = new HuggingFaceLinkSearchSource(_hf).Find("https://huggingface.co/datasets/owner/repo/resolve/main/data.parquet", ContentMode.Sfw);
+
+        answer.Entries.Should().BeEmpty();
+        answer.Message.Should().Be("This link is to a dataset or a space. Studio downloads model files.");
+    }
+
+    [Fact]
+    public void AnHfCoFileLink_OffersItsRow()
+    {
+        var answer = new HuggingFaceLinkSearchSource(_hf).Find("https://hf.co/Comfy-Org/z_image/blob/main/split_files/text_encoders/qwen_3_4b.safetensors", ContentMode.Sfw);
+
+        answer.Entries.Single().Title.Should().Be("Download qwen_3_4b.safetensors from Hugging Face");
+    }
 }

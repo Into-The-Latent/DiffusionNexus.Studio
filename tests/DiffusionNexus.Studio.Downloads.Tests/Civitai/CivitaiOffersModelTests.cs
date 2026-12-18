@@ -250,7 +250,7 @@ public sealed class CivitaiOffersModelTests
         var made = await offers.RequestsAsync([new OfferPick(found.Offer!, [CkV2])], null, false, "a link");
 
         made.Requests.Should().ContainSingle();
-        _library.Verify(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()), Times.Never(), "the library is not asked for models");
+        // Review round 1 (S9): the library is asked, and its "not open" is "nothing known", never a refusal or a wait.
     }
 
     [Fact]
@@ -287,12 +287,11 @@ public sealed class CivitaiOffersModelTests
         // The only file asked for is refused; of several it is left out and named.
         var only = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link");
         var refused = (await only.Should().ThrowAsync<OfferRefusedException>()).Which;
-        (refused.Problem, refused.Message).Should().Be((OfferProblem.AlreadyInstalled, "ZImage Turbo v2 is already in your library."));
+        (refused.Problem, refused.Message).Should().Be((OfferProblem.AlreadyInstalled, "ZImage Turbo v2 is already downloaded."));
 
         var several = await Offers().RequestsAsync([new OfferPick(offer, [CkV2, CkV1])], null, false, "a link");
         several.Requests.Select(r => r.Key).Should().Equal($"civitai:file:{CkV1File}");
-        several.AlreadyInstalled.Should().Equal(new InstalledVersion(CheckpointId, CkV2, "ZImage Turbo v2 is already in your library."));
-        _library.Verify(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()), Times.Never());
+        several.AlreadyInstalled.Should().Equal(new InstalledVersion(CheckpointId, CkV2, "ZImage Turbo v2 is already downloaded."));
     }
 
     [Fact]

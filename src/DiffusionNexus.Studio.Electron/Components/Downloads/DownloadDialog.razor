@@ -91,6 +91,10 @@ else if (_hf is { } hf)
                 <div class="m">@hf.File.Repository · Hugging Face · @(hf.SizeBytes is { } size ? SizeText.Of(size) : "Size not named")</div>
             </div>
         </div>
+        @if (HfInQueue is { } inQueue)
+        {
+            <p class="dl-note">@inQueue</p>
+        }
 
         @KindPicker()
 
@@ -233,7 +237,7 @@ else if (_offer is { } model)
     /// <summary>A version's row: its tick, name, base model, size and what it is to the user. The same for a LoRA and a model.</summary>
     private RenderFragment VersionRow(VersionOffer version) => __builder =>
     {
-        var tickable = version.State == OfferState.Free;
+        var tickable = IsVersionTickable(version);
         var on = _ticked.Contains(version.VersionId);
         <label class="dl-ver @(on ? "on" : null) @(tickable ? null : "off")">
             <input type="checkbox" checked="@on" disabled="@(!tickable)" @onchange="e => TickAsync(version, e)" />
@@ -243,7 +247,8 @@ else if (_offer is { } model)
             </span>
             <span class="vm">@SizeText.Of(version.SizeBytes)</span>
             <span class="dl-ver-state">
-                @switch (version.State)
+                @* A model's version that can be ticked has a free file: its other files say what they are (B1). *@
+                @switch (tickable ? OfferState.Free : version.State)
                 {
                     case OfferState.Installed:
                         <span class="chip have">Installed</span>
@@ -314,7 +319,8 @@ else if (_offer is { } model)
 
     /// <summary>
     /// Where a model's files go (#46): the model folder with the kind's subfolder in the accent colour ("kind" for several,
-    /// each taking its own), or the folder the user picked, as it is. Never the note about LoRA folders.
+    /// each taking its own), or the folder the user picked, as it is. A target inside an enabled LoRA folder is allowed and
+    /// gets a note (review round 1 of #46); never the LoRA dialog's note.
     /// </summary>
     private RenderFragment ModelDestination(DownloadKind? kind) => @<div class="dest">
             @if (_folder is { } picked)
@@ -343,6 +349,10 @@ else if (_offer is { } model)
                     ·
                     <button type="button" class="text-button" @onclick="PickFolderAsync">Choose a folder…</button>
                 </div>
+            }
+            @if (InsideALoraFolder)
+            {
+                <div class="dl-outside">This folder is inside one of your LoRA folders. Programs that read it may list the file as a LoRA.</div>
             }
         </div>;
 
@@ -489,7 +499,42 @@ else if (_offer is { } model)
 
     private bool NoRoom => TickedCount > 0 && Free is { } free && free < TickedBytes + DownloadFailure.Reserve;
 
-    private bool CanDownload => TickedCount > 0 && Where is not null && !NoRoom && (!HasKind || _kind is not null);
+    /// <summary>
+    /// A version can be ticked: a LoRA's when it is free; a model's when one of its files is free (review round 1 of #46, B1:
+    /// a downloaded or downloading primary file never puts its other files out of reach).
+    /// </summary>
+    private bool IsVersionTickable(VersionOffer version) =>
+        IsModel ? version.Files.Any(f => f.State == OfferState.Free) : version.State == OfferState.Free;
+
+    /// <summary>
+    /// A model's or a Hugging Face file's target (after the kind's subfolder) is an enabled LoRA folder or inside one (review
+    /// round 1 of #46, S1): allowed, and said.
+    /// </summary>
+    private bool InsideALoraFolder =>
+        (HasKind || (Ask.Several is not null && SeveralAreModels)) && Where is { } where
+        && EnabledFolders.Any(f => FolderPaths.Same(where, f) || FolderPaths.IsInside(where, f));
+
+    private bool CanDownload =>
+        TickedCount > 0 && Where is not null && !NoRoom && (!HasKind || _kind is not null) && HfInQueue is null;
+
+    /// <summary>
+    /// A Hugging Face file the queue already has (review round 1 of #46), found by its request's key: finished, or still on
+    /// its way. Download is off then: the queue would add nothing, and "1 download added" would not be true.
+    /// </summary>
+    private string? HfInQueue
+    {
+        get
+        {
+            if (_hf is not { } hf)
+                return null;
+
+            var key = HuggingFace.KeyOf(hf.File);
+            var jobs = Downloads.Current.Jobs.Where(j => j.Request.Key == key).ToList();
+            return jobs.Any(j => j.State == DownloadState.Done) ? "This file is already downloaded."
+                : jobs.Any(j => j.State is DownloadState.Queued or DownloadState.Running or DownloadState.Paused) ? "This file is downloading."
+                : null;
+        }
+    }
 
     private string Summary
     {
@@ -511,6 +556,7 @@ else if (_offer is { } model)
     protected override async Task OnInitializedAsync()
     {
         ContentModes.Changed += OnModeChanged;
+        Downloads.Changed += OnDownloadsChanged;
 
         // A page that names a folder (the LoRA Viewer, #45) starts there, unsorted; the user can still change both.
         if (Ask.Folder is { } folder)
@@ -595,7 +641,7 @@ else if (_offer is { } model)
         }
 
         if (_offer is ({ IsLora: true } or { IsModel: true }) and var offer
-            && offer.Versions.FirstOrDefault(v => v.VersionId == offer.LinkedVersionId) is { State: OfferState.Free } linked)
+            && offer.Versions.FirstOrDefault(v => v.VersionId == offer.LinkedVersionId) is { } linked && IsVersionTickable(linked))
         {
             Tick(linked);
         }
@@ -867,6 +913,16 @@ else if (_offer is { } model)
     private string? Picture(ModelOffer offer) =>
         ContentModes.Mode == ContentMode.Sfw ? offer.SafePictureUrl : offer.PictureUrl ?? offer.SafePictureUrl;
 
+    // A Hugging Face file's line follows the queue (review round 1 of #46): it finishes, or its row is removed.
+    private void OnDownloadsChanged()
+    {
+        if (_disposed || _hf is null)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
     private void OnModeChanged()
     {
         if (_disposed)
@@ -890,5 +946,6 @@ else if (_offer is { } model)
     {
         _disposed = true;
         ContentModes.Changed -= OnModeChanged;
+        Downloads.Changed -= OnDownloadsChanged;
     }
 }
