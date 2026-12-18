@@ -17,6 +17,12 @@ public static class ModelKindGuess
         (["checkpoint", "checkpoints"], DownloadKind.Checkpoint),
     ];
 
+    // Review round 1 of #46: what is none of the four kinds (a CLIP vision model, a VAE preview), and a file that bundles
+    // several ("…_incl_clips_t5xxl…"). A GGUF with a language model's word is no diffusion model.
+    private static readonly string[] NotAKind = ["clip_vision", "vae_approx"];
+    private static readonly string[] Bundled = ["incl", "including"];
+    private static readonly string[] LanguageModel = ["qwen", "llama", "gemma", "mistral", "instruct", "vl", "llm"];
+
     /// <summary>A Civitai type: VAE is a VAE; a checkpoint is one, or a diffusion model when its file is a GGUF; else nothing.</summary>
     public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileName) => type switch
     {
@@ -28,12 +34,17 @@ public static class ModelKindGuess
     /// <summary>
     /// A file by its place: the folder names of <paramref name="pathInRepository"/> first (the path of the file in its
     /// repository, its own name last; / and \ both separate), then <paramref name="fileName"/>. A GGUF that matched nothing is
-    /// a diffusion model. Null when nothing can be told.
+    /// a diffusion model, unless its name has a language model's word. Null when nothing can be told, and for what is none of
+    /// the four (<c>clip_vision</c>, <c>vae_approx</c>) or a file that bundles several (<c>incl</c>, <c>including</c>).
     /// </summary>
     public static DownloadKind? FromFile(string? pathInRepository, string fileName)
     {
         var segments = (pathInRepository ?? string.Empty).Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
         var folders = segments.Length > 1 ? segments[..^1] : [];
+        var name = fileName ?? string.Empty;
+
+        if (folders.Append(name).Any(part => NotAKind.Any(word => Contains(part, word))) || Bundled.Any(word => Contains(name, word)))
+            return null;
 
         foreach (var (words, kind) in Rules)
         {
@@ -47,7 +58,7 @@ public static class ModelKindGuess
                 return kind;
         }
 
-        return IsGguf(fileName) ? DownloadKind.DiffusionModel : null;
+        return IsGguf(fileName) && !LanguageModel.Any(word => Contains(name, word)) ? DownloadKind.DiffusionModel : null;
     }
 
     private static bool IsGguf(string? fileName) => fileName?.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) == true;

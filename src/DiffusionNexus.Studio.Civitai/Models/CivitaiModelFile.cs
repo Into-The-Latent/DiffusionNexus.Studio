@@ -57,18 +57,52 @@ public sealed record CivitaiModelFile
 }
 
 /// <summary>
-/// File metadata about format and precision.
+/// File metadata about format and precision. The words are kept as Civitai sent them (#46 review round 1): the enums read
+/// as before (an unknown word as the enum's first value, as the tolerant converter does), and <c>…IsKnown</c> says whether
+/// the word is one the enum names, so a label never calls an nf4 file "fp16".
 /// </summary>
 public sealed record CivitaiFileMetadata
 {
     [JsonPropertyName("fp")]
-    public CivitaiFloatingPoint? Fp { get; init; }
+    [JsonConverter(typeof(TolerantMetaStringJsonConverter))]
+    public string? FpWord { get; init; }
 
     [JsonPropertyName("size")]
-    public CivitaiFileSize? Size { get; init; }
+    [JsonConverter(typeof(TolerantMetaStringJsonConverter))]
+    public string? SizeWord { get; init; }
 
     [JsonPropertyName("format")]
-    public CivitaiFileFormat? Format { get; init; }
+    [JsonConverter(typeof(TolerantMetaStringJsonConverter))]
+    public string? FormatWord { get; init; }
+
+    [JsonIgnore]
+    public CivitaiFloatingPoint? Fp { get => Read<CivitaiFloatingPoint>(FpWord); init => FpWord = value?.ToString(); }
+
+    [JsonIgnore]
+    public CivitaiFileSize? Size { get => Read<CivitaiFileSize>(SizeWord); init => SizeWord = value?.ToString(); }
+
+    [JsonIgnore]
+    public CivitaiFileFormat? Format { get => Read<CivitaiFileFormat>(FormatWord); init => FormatWord = value?.ToString(); }
+
+    [JsonIgnore]
+    public bool FpIsKnown => IsKnown<CivitaiFloatingPoint>(FpWord);
+
+    [JsonIgnore]
+    public bool SizeIsKnown => IsKnown<CivitaiFileSize>(SizeWord);
+
+    [JsonIgnore]
+    public bool FormatIsKnown => IsKnown<CivitaiFileFormat>(FormatWord);
+
+    // As TolerantEnumConverter reads it: a name in any case, a defined number, else the first value; no word is null.
+    private static T? Read<T>(string? word) where T : struct, Enum =>
+        word is null ? null
+        : int.TryParse(word, out var number) ? (Enum.IsDefined(typeof(T), number) ? (T)Enum.ToObject(typeof(T), number) : default(T))
+        : Enum.TryParse<T>(word, ignoreCase: true, out var value) ? value
+        : default(T);
+
+    private static bool IsKnown<T>(string? word) where T : struct, Enum =>
+        word is not null && (Enum.GetNames<T>().Contains(word, StringComparer.OrdinalIgnoreCase)
+            || (int.TryParse(word, out var number) && Enum.IsDefined(typeof(T), number)));
 }
 
 /// <summary>

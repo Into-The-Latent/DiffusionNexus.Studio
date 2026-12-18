@@ -44,8 +44,8 @@ public static class BrowseVisibility
     /// <summary>
     /// A model as its card shows it; null for one that cannot be judged (a list the client should have made whole is null):
     /// such a model is not shown and is counted as unreadable, never a crash of the page. A checkpoint or a VAE (#46) is
-    /// installed when <paramref name="finished"/> (the queue's finished jobs' keys) holds its newest version's primary file;
-    /// the library is not asked for it.
+    /// installed when <paramref name="finished"/> (the queue's finished jobs' keys) holds its newest version's own file, or
+    /// the snapshot <paramref name="installed"/> holds it (review round 1).
     /// </summary>
     public static BrowseResult? Judge(CivitaiModel model, InstalledLoras installed, bool isLinked, IReadOnlySet<string>? finished = null)
     {
@@ -56,7 +56,7 @@ public static class BrowseVisibility
         {
             var state = CivitaiOffers.NewestFirst(model).FirstOrDefault() is { } newest
                 ? CivitaiOffers.IsModelType(model.Type)
-                    ? CivitaiOffers.ModelStateOf(newest, NothingQueued, finished ?? NothingQueued)
+                    ? CivitaiOffers.ModelStateOf(newest, installed, NothingQueued, finished ?? NothingQueued)
                     : CivitaiOffers.StateOf(newest, installed, NothingQueued)
                 : OfferState.NoFile;
 
