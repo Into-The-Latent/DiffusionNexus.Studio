@@ -9,6 +9,7 @@ using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Moq;
 using Xunit;
+using DiffusionNexus.Studio.Data.Library;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Services.Downloads;
 
@@ -194,7 +195,7 @@ public sealed class BrowseSessionTests
     {
         var session = Session();
         _database.Status = DiffusionNexus.Studio.Data.Store.DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
         await session.StartAsync("");
         session.Installed.Is.Should().Be(InstalledKnowledge.NotYet);
 
@@ -202,7 +203,7 @@ public sealed class BrowseSessionTests
         _database.SetStatus(DiffusionNexus.Studio.Data.Store.DatabaseStatus.Ready);
         await Wait.Until(() => session.Installed.Is == InstalledKnowledge.Known, "the read once the library is ready");
 
-        _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library could not be opened: the disk is gone");
         _database.SetStatus(DiffusionNexus.Studio.Data.Store.DatabaseStatus.Unavailable, "the disk is gone");
         await Wait.Until(() => session.Installed.Is == InstalledKnowledge.Unavailable, "the library failing");
         session.Installed.Problem.Should().Be("Studio's library could not be opened: the disk is gone");
@@ -257,7 +258,7 @@ public sealed class BrowseSessionTests
         {
             var fail = i % 2 == 1;
             _database.Status = fail ? DiffusionNexus.Studio.Data.Store.DatabaseStatus.Unavailable : DiffusionNexus.Studio.Data.Store.DatabaseStatus.Ready;
-            _library.InstalledError = fail ? new InvalidOperationException("Studio's library could not be opened: gone") : null;
+            _library.InstalledError = fail ? new LibraryNotOpenException("Studio's library could not be opened: gone") : null;
             await Task.Run(session.RefreshInstalledAsync);
         }
 

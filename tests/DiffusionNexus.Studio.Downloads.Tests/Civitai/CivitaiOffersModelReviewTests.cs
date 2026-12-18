@@ -61,7 +61,7 @@ public sealed class CivitaiOffersModelReviewTests
         return answer.Offer!;
     }
 
-    private void LibraryNotReady() => _installed = () => throw new InvalidOperationException("Studio's library is still opening.");
+    private void LibraryNotReady() => _installed = () => throw new LibraryNotOpenException("Studio's library is still opening.");
 
     private static DownloadJob Done(DownloadRequest request) =>
         new(Guid.NewGuid(), request, DownloadState.Done, 1, 1, 0, DownloadFailureKind.None, null, Path.Combine(request.TargetDirectory, request.FileName),
@@ -78,7 +78,7 @@ public sealed class CivitaiOffersModelReviewTests
 
         var again = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link");
         var refused = (await again.Should().ThrowAsync<OfferRefusedException>()).Which;
-        (refused.Problem, refused.Message).Should().Be((OfferProblem.AlreadyInstalled, "ZImage Turbo v2 is already downloaded."));
+        (refused.Problem, refused.Message).Should().Be((OfferProblem.AlreadyInstalled, "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded."));
         CivitaiOffers.AlreadyDownloadedText("ZImage Turbo", "v2").Should().Be("ZImage Turbo v2 is already downloaded.");
 
         // The other file of that version is still free and can be asked for (B1).
@@ -178,7 +178,9 @@ public sealed class CivitaiOffersModelReviewTests
 
         var byId = (await OfferAsync()).Versions.Single(v => v.VersionId == CkV2);
         byId.State.Should().Be(OfferState.Installed);
-        byId.Files.Should().OnlyContain(f => f.State == OfferState.Installed, "the library has the version");
+        // Review round 2 (SMALL 1): the version id marks the version's own file only.
+        byId.Files.Single(f => f.FileId == CkPrimary).State.Should().Be(OfferState.Installed);
+        byId.Files.Single(f => f.FileId == CkFp8).State.Should().Be(OfferState.Free);
 
         _installed = () => new InstalledLoras(new HashSet<int>(), new HashSet<string>([CkPrimarySha.ToLowerInvariant()], StringComparer.Ordinal));
         var byHash = (await OfferAsync()).Versions.Single(v => v.VersionId == CkV2);
@@ -186,7 +188,7 @@ public sealed class CivitaiOffersModelReviewTests
         byHash.Files.Single(f => f.FileId == CkFp8).State.Should().Be(OfferState.Free, "only the file with that hash is held");
 
         var again = async () => await Offers().RequestsAsync([new OfferPick(await OfferAsync(), [CkV2])], null, false, "a link");
-        (await again.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("ZImage Turbo v2 is already downloaded.");
+        (await again.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.");
     }
 
     [Fact]

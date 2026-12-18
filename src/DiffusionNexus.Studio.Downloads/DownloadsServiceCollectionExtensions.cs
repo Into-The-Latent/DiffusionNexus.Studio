@@ -78,8 +78,10 @@ public static class DownloadsServiceCollectionExtensions
             new WaitlistOptions(StudioPaths.WaitlistFile)
             {
                 Clock = sp.GetRequiredService<TimeProvider>(),
-                OldAppFile = async ct => CivitaiWaitlist.OldAppFileBeside(
-                    await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false)),
+                OldAppFile = async ct => CivitaiWaitlist.OldAppFile(
+                    await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false),
+                    StudioPaths.HasOwnDataFolder,
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
             }));
 
         // The recipes of Civitai pictures (#48): one service for the whole app, so one load per picture at a time. Built by

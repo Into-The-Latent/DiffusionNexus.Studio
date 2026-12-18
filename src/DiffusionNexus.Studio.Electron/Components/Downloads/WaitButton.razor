@@ -14,6 +14,7 @@
 @if (Offer.IsLora && Version.State == OfferState.EarlyAccess)
 {
     _shownOnList = OnList;
+    _shownText = Text;
     @if (_shownOnList)
     {
         <button type="button" class="@Class" @onclick="() => Panel.Open(DownloadsPanelState.Waitlist)" @onclick:preventDefault="true">On the waitlist</button>
@@ -21,7 +22,7 @@
     else
     {
         <button type="button" class="@Class" title="Put it on the waitlist. Studio says when it is free." disabled="@_adding"
-                @onclick="AddAsync" @onclick:preventDefault="true">@WaitText.Button(Version.FreeAt, Clock.GetUtcNow())</button>
+                @onclick="AddAsync" @onclick:preventDefault="true">@_shownText</button>
     }
 }
 
@@ -37,12 +38,22 @@
     [Parameter] public string? Class { get; set; }
 
     private bool _shownOnList;
+    private string? _shownText;
     private bool _adding;
     private bool _disposed;
 
     private bool OnList => Waitlist.Current.Has(Version.VersionId);
 
-    protected override void OnInitialized() => Waitlist.Changed += OnChanged;
+    private string Text => WaitText.Button(Version.FreeAt, Clock.GetUtcNow());
+
+    protected override void OnInitialized()
+    {
+        Waitlist.Changed += OnChanged;
+
+        // The clock's every tick (review round 2): the time shows only for a version that is not on the list, which Changed
+        // never concerns.
+        Waitlist.Ticked += OnChanged;
+    }
 
     private async Task AddAsync()
     {
@@ -64,10 +75,11 @@
         }
     }
 
-    // Only a change of this version's place on the list renders it.
+    // Only a change of this version's place on the list, or of the time left it reads, renders it: the waitlist's tick says
+    // when the time left changed (review round 1).
     private void OnChanged()
     {
-        if (_disposed || OnList == _shownOnList)
+        if (_disposed || (OnList == _shownOnList && Text == _shownText))
             return;
 
         try { _ = InvokeAsync(StateHasChanged); }
@@ -78,5 +90,6 @@
     {
         _disposed = true;
         Waitlist.Changed -= OnChanged;
+        Waitlist.Ticked -= OnChanged;
     }
 }

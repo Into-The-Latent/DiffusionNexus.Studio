@@ -160,7 +160,7 @@ public sealed class CivitaiOffersTests
     [Fact]
     public async Task ById_WhileTheLibraryOpens_IsLibraryNotReady()
     {
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var answer = await Offers().FindAsync(ModelId);
 
@@ -294,7 +294,7 @@ public sealed class CivitaiOffersTests
     [Fact]
     public async Task Find_WhileTheLibraryOpens_IsAProblem_NeverNothingInstalled()
     {
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var answer = await Offers().FindAsync(Link);
 
@@ -451,7 +451,7 @@ public sealed class CivitaiOffersTests
     public async Task Requests_WhileTheLibraryOpens_AreRefused()
     {
         var offer = Offers().OfferFor(Model(), InstalledLoras.None);
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
 
@@ -478,7 +478,7 @@ public sealed class CivitaiOffersTests
     public async Task Refresh_WhileTheLibraryOpens_IsLibraryNotReady()
     {
         var offer = Offers().OfferFor(Model(), InstalledLoras.None);
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var answer = await Offers().RefreshAsync(offer);
 
@@ -542,7 +542,7 @@ public sealed class CivitaiOffersTests
     public async Task Plural_WhileTheLibraryOpens_EveryAnswerSaysSo()
     {
         var offers = Offers();
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var answers = await offers.RefreshAsync([offers.OfferFor(Model(), InstalledLoras.None), offers.OfferFor(Model(), InstalledLoras.None)]);
 

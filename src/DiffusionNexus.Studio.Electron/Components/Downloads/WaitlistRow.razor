@@ -6,14 +6,14 @@
 @inject TimeProvider Clock
 
 @* One entry of the Downloads panel's Waitlist tab (#47): its picture, name and version, what the clock and the last check
-   say, and "Download" when it is free. The panel hands it the entry as the clock sees it now, and renders it again only when
-   that entry changed. The panel leaves out an NSFW entry in SFW mode, so its picture never shows there. *@
+   say, and "Download" when it is free. The panel hands it the entry as the clock sees it now, whether its download call
+   runs, and the sentence of the last one that did not queue; it renders again only when one of them, or the time left it
+   would show, changed. The panel leaves out an NSFW entry in SFW mode, so its picture never shows there. *@
 @{
     // What this render shows, taken here: a change between the render and its end must not be taken for shown.
-    _shown = Entry;
-    _dirty = false;
-    var entry = Entry;
     var now = Clock.GetUtcNow();
+    _shown = (Entry, Busy, Said, Words(Entry, now));
+    var entry = Entry;
 }
 <div class="job wait @entry.State.ToString().ToLowerInvariant()">
     <div class="th" style="@(entry.PictureUrl is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
@@ -32,7 +32,7 @@
         @WaitText.Row(entry, now)
         @if (entry.IsFree)
         {
-            <button type="button" class="b go" disabled="@_busy" @onclick="DownloadAsync">@(_busy ? "Checking with Civitai…" : "Download")</button>
+            <button type="button" class="b go" disabled="@Busy" @onclick="() => OnDownload.InvokeAsync(entry.VersionId)">@(Busy ? "Checking with Civitai…" : "Download")</button>
         }
     </div>
     @if (entry.State == WaitState.CheckFailed && WaitText.FreeIn(entry.FreeAt, now) is { } freeIn)
@@ -44,7 +44,7 @@
         @* A followed file: the row keeps the names it was added under, so the note says where "Open on Civitai" goes. *@
         <div class="s note">@note</div>
     }
-    @if (_said is { } said)
+    @if (Said is { } said)
     {
         <div class="s warn said" role="status">@said</div>
     }
@@ -58,52 +58,23 @@
     /// <summary>The entry as the clock sees it now (<see cref="WaitlistSnapshot.Entries"/>).</summary>
     [Parameter, EditorRequired] public WaitlistEntry Entry { get; set; } = default!;
 
-    private WaitlistEntry? _shown;
-    private bool _dirty = true;
-    private bool _busy;
+    /// <summary>Its download call runs: the button is off and reads "Checking with Civitai…".</summary>
+    [Parameter] public bool Busy { get; set; }
 
-    // The sentence of the last "Download" that did not queue, and the entry as that answer left it: it shows until the next
-    // change of that entry.
-    private string? _said;
-    private WaitlistEntry? _saidFor;
+    /// <summary>The sentence of the last "Download" that did not queue (the panel clears it when the entry changes).</summary>
+    [Parameter] public string? Said { get; set; }
 
-    protected override void OnParametersSet()
-    {
-        if (_said is not null && !Equals(Entry, _saidFor))
-        {
-            _said = null;
-            _dirty = true;
-        }
-    }
+    /// <summary>"Download" was pressed: the panel asks the waitlist, which checks with Civitai first.</summary>
+    [Parameter] public EventCallback<int> OnDownload { get; set; }
 
-    // Only a row whose entry changed (or whose own button or sentence did) renders again: the panel renders on every change
-    // of the list.
-    protected override bool ShouldRender() => _dirty || !Equals(_shown, Entry);
+    private (WaitlistEntry? Entry, bool Busy, string? Said, string Words) _shown;
 
-    /// <summary>Asks Civitai first (the waitlist does); a download that did not queue leaves its sentence under the row.</summary>
-    private async Task DownloadAsync()
-    {
-        if (_busy)
-            return;
+    // The words that move with the clock (review round 1): "Free in 3 days" becomes "Free in 2 days" while the panel is open.
+    private static string Words(WaitlistEntry entry, DateTimeOffset now) =>
+        WaitText.Row(entry, now) + "|" + WaitText.FreeIn(entry.FreeAt, now);
 
-        var versionId = Entry.VersionId;
-        _busy = true;
-        _dirty = true;
-        try
-        {
-            var answer = await Waitlist.DownloadAsync(versionId);
-            if (answer.Result is not (WaitlistDownloadResult.Queued or WaitlistDownloadResult.AlreadyInLibrary))
-            {
-                _said = answer.Text;
-                _saidFor = Waitlist.Current.Entries.FirstOrDefault(e => e.VersionId == versionId);
-            }
-        }
-        finally
-        {
-            _busy = false;
-            _dirty = true;
-        }
-    }
+    // Only a row whose entry, button, sentence or time left changed renders again: the panel renders on every change.
+    protected override bool ShouldRender() => _shown != (Entry, Busy, Said, Words(Entry, Clock.GetUtcNow()));
 
     private Task RemoveAsync() => Waitlist.RemoveAsync(Entry.VersionId);
 

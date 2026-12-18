@@ -169,6 +169,12 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     /// <summary>Version ids the library has "now": the requests leave them out (or refuse the one asked for), and a refresh marks them Installed.</summary>
     public HashSet<int> InstalledNow { get; } = [];
 
+    /// <summary>Model files already downloaded "now" (review round 2 of #46): refused by file, as the real offers do.</summary>
+    public HashSet<int> RefusedFileIds { get; } = [];
+
+    /// <summary>When set, a request call throws it (an error nobody expected).</summary>
+    public Exception? RequestError { get; set; }
+
     /// <summary>How often the plural form was called (one read of the library each).</summary>
     public int SeveralRequestCalls { get; private set; }
 
@@ -191,10 +197,15 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     // As the real offers: never a request for a page that is neither a LoRA nor a model, nor for a version the library has.
     private OfferRequests Make(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy)
     {
+        if (RequestError is { } error)
+            throw error;
+
         if (picks.FirstOrDefault(p => !p.Offer.IsLora && !p.Offer.IsModel) is { } neither)
             throw new OfferRefusedException(OfferProblem.NotALora, CivitaiOffers.NotDownloadedYetText(neither.Offer.Type));
 
-        var asked = picks.Sum(p => p.Offer.Versions.Count(v => p.VersionIds.Contains(v.VersionId)));
+        var asked = picks.Sum(p => p.Offer.IsLora || p.FileIds is null
+            ? p.Offer.Versions.Count(v => p.VersionIds.Contains(v.VersionId))
+            : p.Offer.Versions.Where(v => p.VersionIds.Contains(v.VersionId)).Sum(v => v.Files.Count(f => p.FileIds.Contains(f.FileId))));
         var requests = new List<DownloadRequest>();
         var installed = new List<InstalledVersion>();
         foreach (var pick in picks)
@@ -204,7 +215,7 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
             RequestCalls.Add((offer, versionIds, folder, sort, askedBy));
             if (!offer.IsLora)
             {
-                requests.AddRange(ModelRequests(pick, folder));
+                requests.AddRange(ModelRequests(pick, folder, asked, installed));
                 continue;
             }
 
@@ -230,9 +241,11 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     }
 
     // A model's pick as the real offers make it: its kind's subfolder of the model folder, or the picked folder; the files
-    // chosen, else each version's primary.
-    private IEnumerable<DownloadRequest> ModelRequests(OfferPick pick, string? folder)
+    // chosen, else each version's primary. A file in RefusedFileIds is refused by file, with the file named when its version
+    // has more than one.
+    private List<DownloadRequest> ModelRequests(OfferPick pick, string? folder, int asked, List<InstalledVersion> installed)
     {
+        var made = new List<DownloadRequest>();
         if ((pick.Kind ?? pick.Offer.ProposedKind) is not { } kind)
             throw new OfferRefusedException(OfferProblem.NotALora, CivitaiOffers.NoKindText);
 
@@ -243,10 +256,22 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
             var files = pick.FileIds is { } ids ? v.Files.Where(f => ids.Contains(f.FileId)) : v.Files.Where(f => f.IsPrimary);
             foreach (var file in files)
             {
-                yield return FakeDownloads.Request(title: pick.Offer.Name, key: $"civitai:file:{file.FileId}", size: file.SizeBytes, nsfw: pick.Offer.IsNsfw, folder: target)
-                    with { Kind = kind, FileName = file.Name };
+                if (RefusedFileIds.Contains(file.FileId))
+                {
+                    var text = CivitaiOffers.AlreadyDownloadedText(pick.Offer.Name, v.Name, v.Files.Count > 1 ? file.Name : null);
+                    if (asked == 1)
+                        throw new OfferRefusedException(OfferProblem.AlreadyInstalled, text);
+
+                    installed.Add(new InstalledVersion(pick.Offer.ModelId, v.VersionId, text) { FileId = file.FileId });
+                    continue;
+                }
+
+                made.Add(FakeDownloads.Request(title: pick.Offer.Name, key: $"civitai:file:{file.FileId}", size: file.SizeBytes, nsfw: pick.Offer.IsNsfw, folder: target)
+                    with { Kind = kind, FileName = file.Name });
             }
         }
+
+        return made;
     }
 
     public Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default) =>
@@ -358,7 +383,7 @@ internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.Hu
     public bool IsLink(string text) =>
         DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLink.KindOf(text) != DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLinkKind.None;
 
-    public string KeyOf(DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceFile file) => $"hf:{file.Repository}@{file.Revision}:{file.Path}";
+    public string KeyOf(DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceFile file) => $"hf:{file.Repository.ToLowerInvariant()}@{file.Revision}:{file.Path}";
 
     public async Task<DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceAnswer> FindAsync(string link, CancellationToken ct = default)
     {
@@ -408,8 +433,16 @@ internal sealed class FakeWaitlist : IWaitlist
 
     public void RaiseChanged() => Changed?.Invoke();
 
+    public event Action? Ticked;
+
+    /// <summary>The one-minute clock's tick, as the real waitlist raises it.</summary>
+    public void RaiseTicked() => Ticked?.Invoke();
+
     /// <summary>How many handlers listen: a component that was disposed must have let go.</summary>
     public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
+    /// <summary>How many handlers listen to the tick.</summary>
+    public int TickListeners => Ticked?.GetInvocationList().Length ?? 0;
 
     public int Starts { get; private set; }
 
@@ -488,7 +521,7 @@ internal sealed class FakeWaitlist : IWaitlist
         if (DownloadGate is { } gate)
             await gate.Task.WaitAsync(ct);
 
-        var answer = DownloadAnswer?.Invoke(versionId) ?? new WaitlistDownload(WaitlistDownloadResult.Queued, "It is downloading.");
+        var answer = DownloadAnswer?.Invoke(versionId) ?? new WaitlistDownload(WaitlistDownloadResult.Queued, "It is downloading.", versionId);
         if (answer.Result is WaitlistDownloadResult.Queued or WaitlistDownloadResult.AlreadyInLibrary)
             Current = Current with { Entries = [.. Current.Entries.Where(e => e.VersionId != versionId)] };
 

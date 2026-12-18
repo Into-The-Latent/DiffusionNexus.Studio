@@ -138,7 +138,11 @@ public sealed record OfferPick(ModelOffer Offer, IReadOnlyCollection<int> Versio
 
 /// <summary>A version that was asked for and is already in the library, so no request was made for it.</summary>
 /// <param name="Text">"{name} {version} is already in your library."</param>
-public sealed record InstalledVersion(int ModelId, int VersionId, string Text);
+public sealed record InstalledVersion(int ModelId, int VersionId, string Text)
+{
+    /// <summary>A model's file that was refused (review round 2 of #46); null for a LoRA, whose version is refused whole.</summary>
+    public int? FileId { get; init; }
+}
 
 /// <summary>
 /// The requests made, and the versions asked for that the library already has (review round 2 of #44). The caller adds

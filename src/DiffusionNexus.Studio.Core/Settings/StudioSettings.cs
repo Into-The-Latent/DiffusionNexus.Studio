@@ -222,9 +222,19 @@ public static class StudioPaths
     // First, so the properties below are initialized after it.
     private static readonly string Folder = FolderFor(Environment.GetEnvironmentVariable(DataFolderVariable));
 
+    /// <summary>
+    /// Studio runs with a data folder of its own (<see cref="DataFolderVariable"/> names a full path): a test run. It then never
+    /// reads the owner's files from their usual places on a guess (the old app's waitlist, #47).
+    /// </summary>
+    public static bool HasOwnDataFolder { get; } = IsOwnDataFolder(Environment.GetEnvironmentVariable(DataFolderVariable));
+
+    /// <summary>The rule <see cref="FolderFor"/> uses: a full path names a folder of its own; anything else is ignored.</summary>
+    internal static bool IsOwnDataFolder(string? testFolder) =>
+        !string.IsNullOrWhiteSpace(testFolder) && Path.IsPathFullyQualified(testFolder);
+
     internal static string FolderFor(string? testFolder) =>
-        !string.IsNullOrWhiteSpace(testFolder) && Path.IsPathFullyQualified(testFolder)
-            ? testFolder
+        IsOwnDataFolder(testFolder)
+            ? testFolder!
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiffusionNexus.Studio");
 
     /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\settings.json</c>. Per app: the installer keeps its own.</summary>

@@ -22,13 +22,14 @@ public sealed class WaitlistPanelTests : BunitContext
     private readonly FakeWaitlist _waitlist = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeDesktopShell _shell = new();
+    private readonly FixedClock _clock = new(Now);
 
     public WaitlistPanelTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IDownloads>(_downloads);
         Services.AddSingleton<IWaitlist>(_waitlist);
-        Services.AddSingleton<TimeProvider>(new FixedClock(Now));
+        Services.AddSingleton<TimeProvider>(_clock);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IDesktopShell>(_shell);
         Services.AddSingleton<IStudioSettingsStore>(new FakeStudioSettingsStore());
@@ -38,9 +39,12 @@ public sealed class WaitlistPanelTests : BunitContext
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
+    /// <summary>A clock the test moves.</summary>
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private sealed class FreeSpaceStub : DiffusionNexus.Studio.Downloads.IFreeSpace
@@ -149,7 +153,7 @@ public sealed class WaitlistPanelTests : BunitContext
         {
             // Civitai moved the date: the entry stays, waiting again.
             _waitlist.Current = new WaitlistSnapshot([Entry(freeAt: Now.AddDays(3))], false, null);
-            return new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: free in 3 days.");
+            return new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: free in 3 days.", 104);
         };
         var cut = OpenOnWaitlist();
 
@@ -253,7 +257,7 @@ public sealed class WaitlistPanelTests : BunitContext
         cut.WaitForAssertion(() => cut.Find("button.all").TextContent.Should().Be("Download all free ones"));
 
         cut.Find("button.all").Click();
-        _waitlist.DownloadAlls.Should().Be(1);
+        cut.WaitForAssertion(() => _waitlist.Downloads.Should().Equal([1, 3], "each free one the tab shows, in its order"));
     }
 
     [Fact]
@@ -322,6 +326,188 @@ public sealed class WaitlistPanelTests : BunitContext
         await DisposeComponentsAsync();
 
         _waitlist.Listeners.Should().Be(0);
+    }
+
+    // ---------- review round 1 ----------
+
+    [Fact]
+    public void ARowsTimeLeft_CountsDown_WhileThePanelIsOpen()
+    {
+        // Finding E: "Free in 5 hours" read so 4 hours later; the truth was 1 hour.
+        Entries(Entry(1, "Counting", freeAt: Now.AddHours(5)));
+        var cut = OpenOnWaitlist();
+        cut.Find(".job .s").TextContent.Trim().Should().Be("Free in 5 hours");
+
+        _clock.Now = Now.AddHours(4);
+        cut.InvokeAsync(_waitlist.RaiseChanged);
+
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Trim().Should().Be("Free in 1 hour"));
+    }
+
+    private static string GoButton(IRenderedComponent<DownloadsPanel> cut, string name) =>
+        cut.FindAll(".job").Single(j => j.QuerySelector(".t")!.TextContent == name).QuerySelector("button.go")!.TextContent;
+
+    [Fact]
+    public void DownloadAll_TheSecondRow_ShowsBusy_WhileItsCallRuns()
+    {
+        // Review round 2: during "Download all free ones" only the first row read "Checking with Civitai…".
+        Entries(FreeOne(1, "First"), FreeOne(2, "Second"), FreeOne(3, "Third"));
+        var gate1 = new TaskCompletionSource();
+        _waitlist.DownloadGate = gate1;
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.all").Click();
+
+        GoButton(cut, "First").Should().Be("Checking with Civitai…");
+        cut.Find("button.all").TextContent.Should().Be("Downloading…");
+        cut.Find("button.all").HasAttribute("disabled").Should().BeTrue();
+
+        var gate2 = new TaskCompletionSource();
+        _waitlist.DownloadGate = gate2;
+        cut.InvokeAsync(gate1.SetResult);
+        cut.WaitForAssertion(() => _waitlist.Downloads.Should().Equal(1, 2));
+        cut.WaitForAssertion(() => cut.FindAll(".job").Should().HaveCount(2));
+        cut.WaitForAssertion(() => GoButton(cut, "Second").Should().Be("Checking with Civitai…", "its call runs"));
+        GoButton(cut, "Third").Should().Be("Download", "its call has not begun");
+        cut.Find("button.all").TextContent.Should().Be("Downloading…", "the run lasts though fewer than two are free");
+
+        _waitlist.DownloadGate = null;
+        cut.InvokeAsync(gate2.SetResult);
+        cut.WaitForAssertion(() => cut.FindAll(".job").Should().BeEmpty());
+        cut.FindAll("button.all").Should().BeEmpty("the run ended, and nothing is free any more");
+    }
+
+    [Fact]
+    public void DownloadAll_InSfwMode_DownloadsOnlyTheShownOnes()
+    {
+        // Finding B: the tab said "2 free" and "Download all free ones" downloaded three.
+        _mode.Mode = ContentMode.Sfw;
+        Entries(FreeOne(1, "Safe A"), FreeOne(2, "Safe B"), Entry(3, "Nsfw C", freeAt: Now.AddDays(-1), state: WaitState.Free, nsfw: true));
+        var cut = OpenOnWaitlist();
+        cut.Find(".tabs .n.hot").TextContent.Should().Be("2 free");
+
+        cut.Find("button.all").Click();
+
+        cut.WaitForAssertion(() => _waitlist.Downloads.Should().Equal(1, 2));
+        _waitlist.DownloadAlls.Should().Be(0, "the service's own loop knows no content mode");
+    }
+
+    [Fact]
+    public void ADownload_ThatFindsItGone_SaysTheNoteOnce()
+    {
+        const string note = "This version is no longer on Civitai.";
+        Entries(FreeOne(1, "Gone one"));
+        _waitlist.DownloadAnswer = id =>
+        {
+            // As the real waitlist does: the check made the entry Gone with its note, then the answer is the note.
+            Entries(Entry(1, "Gone one", freeAt: Now.AddDays(-1), state: WaitState.Gone, note: note));
+            return new WaitlistDownload(WaitlistDownloadResult.Gone, note, 1);
+        };
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Trim().Should().Be(note));
+        cut.FindAll(".job .s").Select(s => s.TextContent.Trim()).Count(t => t == note).Should().Be(1, "the state line says it already");
+        cut.FindAll(".job .said").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ADownload_ThatFindsItPaid_SaysNothingMore()
+    {
+        Entries(FreeOne(1, "Paid one"));
+        _waitlist.DownloadAnswer = id =>
+        {
+            Entries(Entry(1, "Paid one", state: WaitState.Paid));
+            return new WaitlistDownload(WaitlistDownloadResult.Paid, "It is for sale for good now and will not become free.", 1);
+        };
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Trim().Should().Be("For sale for good. It will not become free."));
+        cut.FindAll(".job .said").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ADownload_ThatFollows_AndIsStillEarlyAccess_SaysSoUnderTheNewRow()
+    {
+        // Finding 8: the call followed the file to version 2; its sentence belongs under the row of version 2.
+        const string followed = "The creator published this file again as \"A — B\". Studio follows that one.";
+        Entries(FreeOne(1, "Followed"));
+        _waitlist.DownloadAnswer = id =>
+        {
+            Entries(Entry(2, "Followed", freeAt: Now.AddDays(3), note: followed));
+            return new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: free in 3 days.", 2);
+        };
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job .said").TextContent.Should().Be("It is still in early access: free in 3 days."));
+        cut.FindAll(".job .s").Select(s => s.TextContent.Trim()).Should().Equal(
+            "Free in 3 days", followed, "It is still in early access: free in 3 days.");
+    }
+
+    [Fact]
+    public void DownloadAll_SaysEachSentenceUnderItsRow()
+    {
+        Entries(FreeOne(1, "First"), FreeOne(2, "Second"), Entry(3, "Third", freeAt: Now.AddDays(9)));
+        _waitlist.DownloadAnswer = id =>
+        {
+            if (id == 1)
+            {
+                Entries(Entry(1, "First", freeAt: Now.AddDays(3)), FreeOne(2, "Second"), Entry(3, "Third", freeAt: Now.AddDays(9)));
+                return new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: free in 3 days.", 1);
+            }
+
+            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "Civitai could not be reached. Nothing was downloaded.", 2);
+        };
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.all").Click();
+
+        cut.WaitForAssertion(() => cut.FindAll(".job .said").Should().HaveCount(2));
+        string? Said(string name) =>
+            cut.FindAll(".job").Single(j => j.QuerySelector(".t")!.TextContent == name).QuerySelector(".said")?.TextContent;
+        Said("First").Should().Be("It is still in early access: free in 3 days.");
+        Said("Second").Should().Be("Civitai could not be reached. Nothing was downloaded.");
+        Said("Third").Should().BeNull();
+        cut.FindAll(".list > .dl-notice").Should().BeEmpty("no combined notice above the rows any more");
+
+        // A sentence goes when its entry changes again.
+        Entries(Entry(1, "First", freeAt: Now.AddDays(4)), FreeOne(2, "Second"), Entry(3, "Third", freeAt: Now.AddDays(9)));
+        cut.InvokeAsync(_waitlist.RaiseChanged);
+        cut.WaitForAssertion(() => Said("First").Should().BeNull());
+        Said("Second").Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task AnOldEntry_NotNsfw_InSfwMode_ShowsNoPicture()
+    {
+        // Finding C: the old app's picture of an entry it calls safe may be an NSFW one; read as the waitlist reads it.
+        var folder = Path.Combine(Path.GetTempPath(), $"dn-studio-oldlist-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var file = Path.Combine(folder, "civitai-waitlist.json");
+            File.WriteAllText(file, """
+                [{"ModelId":1,"VersionId":11,"ModelName":"Old one","VersionName":"v1","PreviewImageUrl":"https://image.civitai.com/x/first-image-of-the-version.jpeg","IsNsfw":false,"EarlyAccessDeadline":"2126-01-01T00:00:00Z","Status":"Waiting"}]
+                """);
+            var old = await WaitlistFile.ReadOldAppAsync(file, CancellationToken.None);
+            _mode.Mode = ContentMode.Sfw;
+            Entries([.. old]);
+
+            var cut = OpenOnWaitlist();
+
+            cut.Find(".job .t").TextContent.Should().Be("Old one");
+            cut.Markup.Should().NotContain("first-image-of-the-version");
+            cut.Find(".job .th").GetAttribute("style").Should().BeNull();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     // ---------- the footer ----------

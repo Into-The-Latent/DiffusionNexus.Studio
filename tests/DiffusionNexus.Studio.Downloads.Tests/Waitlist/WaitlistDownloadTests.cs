@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Civitai.Models;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Downloads.Tests.Support;
 using DiffusionNexus.Studio.Downloads.Waitlist;
 using FluentAssertions;
 using Moq;
@@ -46,7 +47,7 @@ public sealed class WaitlistDownloadTests : IDisposable
 
         var result = await list.DownloadAsync(600);
 
-        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.Queued, "Test LoRA v600 is downloading."));
+        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.Queued, "Test LoRA v600 is downloading.", 600));
         var request = _f.Added.Single().Single();
         (request.Key, request.FileName, request.AskedBy, request.Kind).Should().Be(("civitai:file:6000", "f600.safetensors", "Waitlist", DownloadKind.Lora));
         request.TargetDirectory.Should().StartWith(Root, "the settings' folder, sorted as set");
@@ -64,7 +65,7 @@ public sealed class WaitlistDownloadTests : IDisposable
 
         var result = await list.DownloadAsync(600);
 
-        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: free in 10 days."));
+        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: free in 10 days.", 600));
         NothingQueued();
         var entry = list.Current.Entries.Single();
         (entry.State, entry.FreeAt).Should().Be((WaitState.Waiting, Now.AddDays(13)));
@@ -78,7 +79,7 @@ public sealed class WaitlistDownloadTests : IDisposable
         _f.VersionIs(600, Version(600, deadline: null, permanent: false));
 
         (await list.DownloadAsync(600)).Should().Be(
-            new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: no end date named."));
+            new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: no end date named.", 600));
     }
 
     [Fact]
@@ -88,7 +89,7 @@ public sealed class WaitlistDownloadTests : IDisposable
         _f.VersionIs(600, Version(600, deadline: null, permanent: true));
 
         (await list.DownloadAsync(600)).Should().Be(
-            new WaitlistDownload(WaitlistDownloadResult.Paid, "It is for sale for good now and will not become free."));
+            new WaitlistDownload(WaitlistDownloadResult.Paid, "It is for sale for good now and will not become free.", 600));
         NothingQueued();
         list.Current.Entries.Single().State.Should().Be(WaitState.Paid);
     }
@@ -99,7 +100,7 @@ public sealed class WaitlistDownloadTests : IDisposable
         var list = await FreeByTheClockAsync();
         _f.VersionIs(600, null);
 
-        (await list.DownloadAsync(600)).Should().Be(new WaitlistDownload(WaitlistDownloadResult.Gone, "This version is no longer on Civitai."));
+        (await list.DownloadAsync(600)).Should().Be(new WaitlistDownload(WaitlistDownloadResult.Gone, "This version is no longer on Civitai.", 600));
         NothingQueued();
     }
 
@@ -116,7 +117,7 @@ public sealed class WaitlistDownloadTests : IDisposable
 
         var result = await list.DownloadAsync(602);
 
-        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.Queued, "Test LoRA v602 is downloading."));
+        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.Queued, "Test LoRA v602 is downloading.", 700));
         var request = _f.Added.Single().Single();
         (request.Key, request.CivitaiModelId).Should().Be(("civitai:file:7000", 88));
         list.Current.Entries.Should().BeEmpty();
@@ -159,7 +160,7 @@ public sealed class WaitlistDownloadTests : IDisposable
 
         var result = await list.DownloadAsync(600);
 
-        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.AlreadyInLibrary, "Test LoRA v600 is already in your library."));
+        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.AlreadyInLibrary, "Test LoRA v600 is already in your library.", 600));
         NothingQueued();
         list.Current.Entries.Should().BeEmpty();
     }
@@ -173,7 +174,7 @@ public sealed class WaitlistDownloadTests : IDisposable
 
         var result = await list.DownloadAsync(600);
 
-        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "Civitai could not be reached. Nothing was downloaded."));
+        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "Civitai could not be reached. Nothing was downloaded.", 600));
         NothingQueued();
         var entry = list.Current.Entries.Single();
         entry.FreeAt.Should().Be(Now.AddDays(2), "a failed check keeps the old date");
@@ -189,7 +190,7 @@ public sealed class WaitlistDownloadTests : IDisposable
 
         var result = await list.DownloadAsync(600);
 
-        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "The download could not be added: Civitai could not be reached."));
+        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "The download could not be added: Civitai could not be reached.", 600));
         NothingQueued();
         list.Current.Entries.Should().ContainSingle();
     }
@@ -203,7 +204,7 @@ public sealed class WaitlistDownloadTests : IDisposable
 
         var result = await list.DownloadAsync(600);
 
-        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.NoLoraFolder, "No LoRA folder is set. Add one in Settings."));
+        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.NoLoraFolder, "No LoRA folder is set. Add one in Settings.", 600));
         NothingQueued();
         list.Current.Entries.Should().ContainSingle();
     }
@@ -224,10 +225,53 @@ public sealed class WaitlistDownloadTests : IDisposable
         answer.SetResult(Free(600));
         var results = await Task.WhenAll(first, second);
 
-        results.Should().AllBeEquivalentTo(new WaitlistDownload(WaitlistDownloadResult.Queued, "Test LoRA v600 is downloading."));
+        results.Should().AllBeEquivalentTo(new WaitlistDownload(WaitlistDownloadResult.Queued, "Test LoRA v600 is downloading.", 600));
         _f.Added.Should().ContainSingle();
         _f.Civitai.Verify(c => c.GetModelVersionAsync(600, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
         removals.Should().Be(1, "the entry is removed once");
+    }
+
+    [Fact]
+    public async Task ADownload_ThatFollows_GuardsTheNewIdToo()
+    {
+        // Review round 1, finding F: the call follows the file to version 701 while it runs; a click on the new row joins it.
+        const string sha = "AABBCC";
+        var list = await FreeByTheClockAsync(603, sha);
+        _f.VersionIs(603, null);
+        var moved = Free(701, sha: sha.ToLowerInvariant(), modelId: 88);
+        _f.HashFinds(sha, moved);
+        _f.VersionIs(701, moved);
+        var model = new TaskCompletionSource<CivitaiModel?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var modelCalls = 0;
+        _f.Civitai.Setup(c => c.GetModelAsync(88, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { Interlocked.Increment(ref modelCalls); return model.Task; });
+
+        var first = list.DownloadAsync(603);
+        await Wait.Until(() => Volatile.Read(ref modelCalls) == 1, "the first call to reach the offers");
+        list.Current.Entries.Should().ContainSingle(e => e.VersionId == 701, "the follow is applied");
+        var second = list.DownloadAsync(701);
+        await Task.Delay(100);
+        model.SetResult(Model(88, "Moved", moved));
+        var results = await Task.WhenAll(first, second);
+
+        Volatile.Read(ref modelCalls).Should().Be(1, "the second call joined the first");
+        _f.Added.Should().ContainSingle();
+        results[1].Should().Be(results[0]);
+        results[0].Should().Be(new WaitlistDownload(WaitlistDownloadResult.Queued, "Test LoRA v603 is downloading.", 701));
+    }
+
+    [Fact]
+    public async Task ADownload_ThatFollows_AndIsStillEarlyAccess_NamesTheNewVersion()
+    {
+        const string sha = "AABBCC";
+        var list = await FreeByTheClockAsync(603, sha);
+        _f.VersionIs(603, null);
+        _f.HashFinds(sha, Version(701, Now.AddDays(13), sha: sha, modelId: 88));
+
+        var result = await list.DownloadAsync(603);
+
+        result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.StillEarlyAccess, "It is still in early access: free in 10 days.", 701));
+        list.Current.Entries.Single().VersionId.Should().Be(701);
     }
 
     [Fact]

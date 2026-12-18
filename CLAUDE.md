@@ -512,21 +512,38 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     The LoRA Viewer opens a model's dialog without its "beside" folder.
   - **A model has no library entry.** It is never handed to the LoRA library. A model's file is "installed" when the queue
     holds a finished job with its key (`CivitaiOffers.FinishedKeys`), or when the library, **if it can be read right now**,
-    holds its version id or its SHA-256 (a checkpoint in a LoRA folder; review round 1). A library that is not open counts
-    as "nothing known": a model is offered and requested while the library opens or is broken (Browse's cards too), never
-    refused or held back for it; a LoRA still waits. A model's file asked for again is refused "{name} {version} is already
-    downloaded." After "Clear finished" it is offered again, and the queue's hash rule finishes it at once; a file deleted on
-    disk stays "Installed" until its row is removed from "Finished".
+    holds its SHA-256, or its version id **for the version's own file only, and only when none of the version's model files
+    is held by its hash** (then the id is all that is known; a checkpoint in a LoRA folder; review rounds 1 to 3). **A failed
+    library read of any kind** (not open, a locked file, a busy disk; only the caller's cancel goes on)
+    is "nothing known" for a model: it is offered and requested while the library opens, is broken or cannot be read
+    (Browse's cards too), never refused or held back for it. **For a LoRA** "not open" keeps the library's own sentence
+    (only a `LibraryNotOpenException`'s text is shown as one, review round 3; the library throws it from its "unless ready"
+    guard), and any other failed read refuses with "Your library could not be read right now. Try again in a moment."
+    (`OfferProblem.LibraryNotReady`), never a download on a guess. No exception of an offers call escapes a click: the
+    dialog's and Browse's handlers say any failure ("The download(s) could not be added: …"). A model's file asked for again
+    is refused "{name} {version} is already downloaded." ("{name} {version} · {file} is already downloaded." when its
+    version has several model files; `InstalledVersion.FileId`); the dialog names each once, unticks only the refused files
+    and adds the free ones with the same click; the layout's notice then says "{n} downloads added." and the left-out
+    sentences (`DownloadsAdded`, review round 3). After "Clear finished" it is offered again, and the queue's hash rule
+    finishes it at once; a file deleted on disk stays "Installed" until its row is removed from "Finished".
   - **The proposal is never shown as a fact** (`ModelKindGuess`): Civitai's VAE is a VAE, a checkpoint a checkpoint (a GGUF
     one a diffusion model); a file by its folder names first, then its name, whole parts only (`clipboard` is not `clip`).
+    Review rounds 1 to 3: `clip_vision`, `vae_approx` and `visual` are no kind; a file that bundles several (`incl`,
+    `including`, `with`/`baked`/`no` right before `vae`) proposes nothing unless a folder names its kind; in the file name a
+    rule word right after a digit is part of a version (`0.9vae` is no VAE: the SDXL base and refiner are checkpoints); a
+    training run's folder (`checkpoint-1000`) is no checkpoint folder; a GGUF with a language model's word (and no
+    `image`) proposes nothing; and a VAE proposal for a file known to be above 2 GB is dropped (`ModelKindGuess.LargestVae`;
+    the size is the only other input). `ModelKindGuessTests.RealNames` holds 46 real file names with what ComfyUI wants.
     The dialog shows it in the "Kind" select; without one it says "Studio could not tell what kind of model this is." and
     Download stays off until a kind is chosen. From Civitai only Checkpoint and VAE (`CivitaiOffers.IsModelType`).
   - A version's files (`VersionOffer.Files`, `FileOffer` with a label from Civitai's file details): a model lists every
     model file (`.safetensors`, `.sft`, `.gguf`, `.ckpt`, `.pt`, `.pth`, `.bin`) with an address, the primary first.
     **A model's own file is the first of those** (review round 1): the primary when it is a model file, never a primary ZIP;
     the version's state, size and name, the one click, the proposal and a request without chosen files all use it, and a
-    version without a model file is "No file". In the dialog a model's version can be ticked while any of its files is free,
-    so a downloaded or downloading primary never puts the others out of reach. A label leaves out a word Civitai sent that
+    version without a model file is "No file". A file's state is Installed, InQueue, else what the version's access gives
+    it (Paid, EarlyAccess), else Free (review round 2): an early-access or paid version's files are never free. In the
+    dialog a model's version can be ticked while any of its files is free, so a downloaded or downloading primary never puts
+    the others out of reach. A label leaves out a word Civitai sent that
     Studio's enums do not know (`CivitaiFileMetadata.FpIsKnown`, …). A row's meta line names a model's kind; its done text
     is "Saved", never "In your library".
   - **Hugging Face:** one file per link (`HuggingFaceLink.Parse`; a repository or folder link gets "This link points to a
@@ -557,9 +574,13 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     `oldAppRead`, `entries`; written whole through `AtomicFile` (durable) after every change, before `Changed` is raised. It
     holds no key and no download address (the picture's is the only one). A state it does not know makes the file
     unreadable, never a half list. **A file that cannot be read is never written over:** the list stays empty and nothing is
-    written until the user adds or removes something; then it is first set aside as `.unreadable` (`.2`, …), and when that
-    fails nothing is written. A save that fails keeps the change in memory, says so (`Problem`) and is tried with the next.
-  - **The clock asks nobody** (`TimeProvider`, a tick a minute): it raises `Changed` when a date passed and saves nothing;
+    written until the user adds or removes something; then it is first **copied** aside as `.unreadable` (`.2`, …), once,
+    and the atomic write replaces the original (review round 1: moved aside, a write that then failed left no file, and the
+    old app's list came back). When the copy fails nothing is written; when the write fails the original stays where it is.
+    A save that fails keeps the change in memory, says so (`Problem`) and is tried with the next.
+  - **The clock asks nobody** (`TimeProvider`, a tick a minute): it raises `Ticked` on every tick and `Changed` when a date
+    passed or the time left in words changed (`(VersionId, State, WaitText.Left)`; rows render again then, `WaitButton` on
+    both: its "Wait 5 hours" is for a version not on the list, which `Changed` never concerns) and saves nothing;
     `Current` applies `WaitlistEntry.At(now)`. **Civitai is asked only by "Check dates"** (at most three at once; a second
     call joins the first) **and before a download from the list**, never at start and never by a timer. Each check drops
     the gateway's cached version (`ICivitaiApiCache.InvalidateVersion`); a failure keeps the date and is `CheckFailed`.
@@ -570,18 +591,31 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     at a time. Still in early access, the entry stays with the new date and the row says so.
   - **A version gone from Civitai is followed by its file's SHA-256** (#617 of the old app, `FindRepublishedAsync`'s
     refusals); the names shown stay, the note says where "Open on Civitai" now goes, NSFW is only ever raised.
-  - **The old app's list** (`%LocalAppData%\DiffusionNexus\civitai-waitlist.json`) is read **once and only read**, from the
-    folder above the old database the library import would read (`legacyDatabasePath`, else the default;
-    `CivitaiWaitlist.OldAppFileBeside`). An entry the list has is left out; `oldAppRead` is then saved, so a removed entry
-    never comes back. **A test run names a scratch `legacyDatabasePath` in its scratch settings** (and may write a scratch
-    `waitlist.json` with `"oldAppRead": true`), so the owner's list is never opened.
+  - **The old app's list** (`%LocalAppData%\DiffusionNexus\civitai-waitlist.json`) is read **once and only read**
+    (`CivitaiWaitlist.OldAppFile`, review rounds 1 and 2). **A normal run reads it from the old app's usual place,
+    `%LocalAppData%\DiffusionNexus`, always**: the old app writes its list there whatever its database's place. **A run with
+    its own data folder (`StudioPaths.HasOwnDataFolder`) never reads it from that usual place**, whatever its settings say:
+    only from the folder above the old database the library import would read (`legacyDatabasePath`) when that lies in a
+    folder named `Data` and is not the usual place (full paths, case and trailing separators ignored), and from nothing for
+    a database path that is not plain and local (two separators at its start: a share, `\\?\`, `\\.\`; relative; blank).
+    A junction that leads to the usual place is accepted as it is: only someone writing a test run's settings can make
+    one. So a test run needs no scratch `legacyDatabasePath` to stay off the owner's list; a scratch `waitlist.json` with
+    `"oldAppRead": true` stays as a second guard for checks. An entry the list has is left out; `oldAppRead` is then saved,
+    so a removed entry never comes back.
+  - **An old entry's picture is kept only when the old list marks it NSFW** (review round 1): the old app stored the
+    version's first picture whatever its rating. Any other shows its icon until a check with Civitai succeeds; then a
+    missing picture is filled by the rule of a download's picture (`CivitaiOffers.PictureOf`: the safe one for an entry
+    that is not NSFW, none when there is none).
   - **In the shell:** the panel's tab "Waitlist" between "Queue" and "Finished" (`DownloadsPanelState.Waitlist`, its count
     and in green "{n} free"; rows are `WaitlistRow`, rendered only when their entry changed), the footer's "{n} now free"
     (on every page; it opens the tab and downloads nothing), and **one button, `WaitButton`** ("Wait 3 days" / "On the
     waitlist", `WaitText.Button`) on a Browse card in early access, in the dialog's early-access row (not in the dialog of
     several) and in the LoRA Viewer block. A paid version and a model that is not a LoRA never get it. SFW mode hides NSFW
-    entries ("N hidden by SFW mode") and the footer does not count them. Components read "now" from `TimeProvider`
-    (registered in `AddStudioDownloads`), so tests set the clock.
+    entries ("N hidden by SFW mode") and the footer does not count them. **"Download" and "Download all free ones" run in the
+    panel** (review round 1): the latter is each free entry the tab shows, one after the other (never the service's
+    `DownloadAllFreeAsync`, which knows no content mode); a sentence of a "Download" that did not queue shows under the row
+    of `WaitlistDownload.VersionId` (a followed file's new id) until that entry changes, none for Gone and Paid (the state
+    line says it). Components read "now" from `TimeProvider` (registered in `AddStudioDownloads`), so tests set the clock.
 
 ## Browse Civitai
 

@@ -199,7 +199,7 @@ public sealed class WaitlistFileTests : IDisposable
 
         entries.Select(e => e.VersionId).Should().Equal([101, 102, 103, 104, 105], "an entry without a version id is left out");
         entries[0].Should().Be(new WaitlistEntry(
-            11, 101, "Waiting LoRA", "v1", "Krea 2", "Style", "w.safetensors", 1048576, "AAAA", "https://image.civitai.com/x/101.jpeg", false,
+            11, 101, "Waiting LoRA", "v1", "Krea 2", "Style", "w.safetensors", 1048576, "AAAA", null, false,
             new DateTimeOffset(2026, 8, 13, 10, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero), null,
             WaitState.Waiting, null));
         entries[1].Should().Be(new WaitlistEntry(
@@ -211,6 +211,21 @@ public sealed class WaitlistFileTests : IDisposable
         entries[3].Note.Should().Be("The model version no longer exists on Civitai.", "MovedNote ?? StatusDetail");
         entries[4].Note.Should().Be("boom");
         entries[4].FreeAt.Should().Be(new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task OldApp_KeepsAPicture_OnlyForAnEntryItMarksNsfw()
+    {
+        // Review round 1: the old app stored the version's first picture whatever its rating, and marked an entry NSFW only
+        // for a page without any safe picture. A picture of an entry it calls safe may be an NSFW one.
+        WriteOld("""
+            [{"ModelId":1,"VersionId":11,"ModelName":"Safe","VersionName":"v1","PreviewImageUrl":"https://image.civitai.com/x/first.jpeg","IsNsfw":false,"Status":"Waiting"},
+             {"ModelId":2,"VersionId":22,"ModelName":"Nsfw","VersionName":"v1","PreviewImageUrl":"https://image.civitai.com/x/nsfw.jpeg","IsNsfw":true,"Status":"Waiting"}]
+            """);
+
+        var entries = await WaitlistFile.ReadOldAppAsync(OldFile, CancellationToken.None);
+
+        entries.Select(e => (e.VersionId, e.PictureUrl)).Should().Equal((11, (string?)null), (22, "https://image.civitai.com/x/nsfw.jpeg"));
     }
 
     [Fact]

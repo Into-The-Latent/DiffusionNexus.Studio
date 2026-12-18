@@ -16,18 +16,22 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Downloads;
 public sealed class WaitButtonTests : BunitContext
 {
     private readonly FakeWaitlist _waitlist = new();
+    private readonly FixedClock _clock = new(Now);
 
     public WaitButtonTests()
     {
         Services.AddSingleton<IWaitlist>(_waitlist);
-        Services.AddSingleton<TimeProvider>(new FixedClock(Now));
+        Services.AddSingleton<TimeProvider>(_clock);
         Services.AddScoped<DownloadsPanelState>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
+    /// <summary>A clock the test moves.</summary>
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private DownloadsPanelState Panel => Services.GetRequiredService<DownloadsPanelState>();
@@ -116,6 +120,21 @@ public sealed class WaitButtonTests : BunitContext
     }
 
     [Fact]
+    public void ItCountsDown_OnTheWaitlistsTick_ForAVersionNotOnTheList()
+    {
+        // Review round 2: the time shows only for a version that is not on the list, so Changed (which follows the list's
+        // entries) never comes for it; the clock's every tick (Ticked) does.
+        var cut = RenderButton(EarlyAccess(Now.AddHours(5)));
+        cut.Find("button").TextContent.Should().Be("Wait 5 hours");
+        _waitlist.Current.Has(104).Should().BeFalse();
+
+        _clock.Now = Now.AddHours(4);
+        cut.InvokeAsync(_waitlist.RaiseTicked);
+
+        cut.WaitForAssertion(() => cut.Find("button").TextContent.Should().Be("Wait 1 hour"));
+    }
+
+    [Fact]
     public void AModelThatIsNotALora_GetsNone()
     {
         RenderButton(EarlyAccess(Now.AddDays(3)), type: "Checkpoint").FindAll("button").Should().BeEmpty();
@@ -135,8 +154,11 @@ public sealed class WaitButtonTests : BunitContext
         RenderButton(EarlyAccess(Now.AddDays(3)));
         _waitlist.Listeners.Should().Be(1);
 
+        _waitlist.TickListeners.Should().Be(1);
+
         await DisposeComponentsAsync();
 
         _waitlist.Listeners.Should().Be(0);
+        _waitlist.TickListeners.Should().Be(0);
     }
 }
