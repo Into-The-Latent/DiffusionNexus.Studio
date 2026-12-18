@@ -50,11 +50,16 @@ public static class ModelKindGuess
     // An allow-list on purpose: a family nobody knows yet gets no proposal ("you choose"), never a wrong folder.
     private static readonly string[] WholeCheckpointFamilies = ["SD 1", "SD 2", "SDXL", "Pony", "Illustrious", "NoobAI"];
 
+    // The one exception to the prefixes: Pony V7 is AuraFlow-based, and its "Checkpoint" files may be the diffusion model
+    // alone. When unsure the rule ends at "you choose".
+    private static readonly string[] NotWholeCheckpointFamilies = ["Pony V7"];
+
     /// <summary>
     /// A Civitai type: VAE is a VAE (none when its file is known to be above <see cref="LargestVae"/>); a "Checkpoint" is a
     /// diffusion model when its file is a GGUF, a checkpoint only when <paramref name="baseModel"/> (Civitai's spelling, of the
     /// version whose file is judged) belongs to a family whose checkpoints are whole (its name starts with SD 1, SD 2, SDXL,
-    /// Pony, Illustrious or NoobAI), and nothing for any other base model or none (review round 4); else nothing.
+    /// Pony, Illustrious or NoobAI, but not Pony V7), and nothing for any other base model or none (review round 4); else
+    /// nothing.
     /// </summary>
     public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileName, long? sizeBytes, string? baseModel) => SizeChecked(type switch
     {
@@ -67,7 +72,8 @@ public static class ModelKindGuess
     /// <summary>Whether a Civitai base model's checkpoints are whole (<see cref="WholeCheckpointFamilies"/>), case ignored.</summary>
     public static bool IsWholeCheckpointFamily(string? baseModel) =>
         !string.IsNullOrWhiteSpace(baseModel)
-        && WholeCheckpointFamilies.Any(family => baseModel.Trim().StartsWith(family, StringComparison.OrdinalIgnoreCase));
+        && WholeCheckpointFamilies.Any(family => baseModel.Trim().StartsWith(family, StringComparison.OrdinalIgnoreCase))
+        && !NotWholeCheckpointFamilies.Any(family => baseModel.Trim().StartsWith(family, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// A file by its place: the folder names of <paramref name="pathInRepository"/> first (the path of the file in its

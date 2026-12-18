@@ -587,11 +587,11 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - **BIG 1, a Civitai "Checkpoint" that is only a diffusion model:** `ModelKindGuess.FromCivitai` takes the base model of the
   version whose file is judged (`CivitaiOffers.Offer` passes the newest version with a model file) and proposes Checkpoint
   only for a whole-checkpoint family (`IsWholeCheckpointFamily`: the name starts, case ignored, with `SD 1`, `SD 2`, `SDXL`,
-  `Pony`, `Illustrious` or `NoobAI`). A GGUF stays a diffusion model, a VAE a VAE; anything else proposes nothing, so
+  `Pony`, `Illustrious` or `NoobAI`, except `Pony V7`, which is AuraFlow-based). A GGUF stays a diffusion model, a VAE a VAE; anything else proposes nothing, so
   Browse's one click opens the dialog, its "Kind" starts at "Choose what it is…", and the dialog of several cannot tick the
   row. Of the bundled catalog's names the rule covers SD 1.4, SD 1.5, SD 1.5 LCM, SD 1.5 Hyper, SD 2.0, SD 2.0 768, SD 2.1,
   SD 2.1 768, SD 2.1 Unclip, SDXL 0.9, SDXL 1.0, SDXL 1.0 LCM, SDXL Distilled, SDXL Hyper, SDXL Lightning, SDXL Turbo,
-  Pony, Pony V7, Illustrious and NoobAI; every other name (SD 3 and SD 3.5 …, Stable Cascade, SVD, Flux, Qwen, Wan, Hunyuan,
+  Pony, Illustrious and NoobAI; every other name (Pony V7, SD 3 and SD 3.5 …, Stable Cascade, SVD, Flux, Qwen, Wan, Hunyuan,
   Chroma, HiDream, LTXV, ZImage, Anima, Kolors, Playground, PixArt, AuraFlow, Lumina, Mochi, CogVideoX, Other, …) gets none.
   The test fixture's checkpoint is now SDXL 1.0 (it was ZImageTurbo, which proposes nothing now).
 - **BIG 2:** `vit` and OpenCLIP (`open` right before `clip`, any separators) are no kind.

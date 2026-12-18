@@ -445,7 +445,7 @@ public sealed class ModelKindGuessTests
     public static TheoryData<string?, DownloadKind?> CivitaiBaseModels => new()
     {
         { "SDXL 1.0", CK }, { "SDXL Lightning", CK }, { "Pony", CK }, { "Illustrious", CK }, { "NoobAI", CK },
-        { "SD 1.5", CK }, { "SD 2.1", CK }, { "sdxl 1.0", CK },
+        { "SD 1.5", CK }, { "SD 2.1", CK }, { "sdxl 1.0", CK }, { "Pony V7", null }, { "pony v7", null },
         { "Flux.1 D", null }, { "Flux.1 Krea", null }, { "Qwen", null }, { "ZImageTurbo", null }, { "Wan Video 14B t2v", null },
         { "Hunyuan Video", null }, { "Chroma", null }, { "HiDream", null }, { "SD 3.5", null }, { "Brand New 9", null }, { null, null },
         { "", null },

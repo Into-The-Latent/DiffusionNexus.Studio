@@ -528,7 +528,8 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     finishes it at once; a file deleted on disk stays "Installed" until its row is removed from "Finished".
   - **The proposal is never shown as a fact** (`ModelKindGuess`): Civitai's VAE is a VAE; a Civitai "Checkpoint" is a
     diffusion model when its file is a GGUF, and a checkpoint **only when its version's base model belongs to a family whose
-    checkpoints are whole** (the name starts with SD 1, SD 2, SDXL, Pony, Illustrious or NoobAI; review round 4). Any other
+    checkpoints are whole** (the name starts with SD 1, SD 2, SDXL, Pony, Illustrious or NoobAI, but not Pony V7, which is
+    AuraFlow-based; review round 4). Any other
     base model, or none, proposes nothing: for Flux, Qwen-Image, Wan, HunyuanVideo, Chroma, Z-Image, HiDream, LTX … a
     "Checkpoint" upload is mostly the diffusion model alone, and an allow-list fails a new family to "you choose", never to
     a wrong folder (Browse's one click then opens the dialog). A file by its folder names first, then its name, whole parts
