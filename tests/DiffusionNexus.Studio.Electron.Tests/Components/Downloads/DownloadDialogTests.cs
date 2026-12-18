@@ -984,6 +984,56 @@ public sealed class DownloadDialogTests : BunitContext
         Go(cut).HasAttribute("disabled").Should().BeTrue();
     }
 
+    // ---------- review round 1 of #46 (S8): a Hugging Face file the queue already has ----------
+
+    private const string HfKey = "hf:Comfy-Org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors";
+
+    private static DownloadJob HfJob(DownloadState state) =>
+        FakeDownloads.Job(FakeDownloads.Request(title: "qwen_3_4b.safetensors", key: HfKey, auth: DownloadAuth.HuggingFace) with { Kind = DownloadKind.TextEncoder }, state);
+
+    [Fact]
+    public void AHuggingFaceFileAlreadyDownloaded_SaysSo_AndDownloadIsOff()
+    {
+        _downloads.Current = new DownloadsSnapshot([HfJob(DownloadState.Done)], false);
+
+        var cut = OpenHuggingFace(HfFile());
+
+        cut.Find(".dl-note").TextContent.Trim().Should().Be("This file is already downloaded.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void AHuggingFaceFileDownloading_SaysSo_AndFollowsTheQueue()
+    {
+        _downloads.Current = new DownloadsSnapshot([HfJob(DownloadState.Running)], false);
+        var cut = OpenHuggingFace(HfFile());
+
+        cut.Find(".dl-note").TextContent.Trim().Should().Be("This file is downloading.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        _downloads.Current = new DownloadsSnapshot([HfJob(DownloadState.Done)], false);
+        cut.InvokeAsync(_downloads.RaiseChanged);
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Trim().Should().Be("This file is already downloaded."));
+
+        // Removed from the list: it can be asked for again.
+        _downloads.Current = DownloadsSnapshot.Empty;
+        cut.InvokeAsync(_downloads.RaiseChanged);
+        cut.WaitForAssertion(() => cut.FindAll(".dl-note").Should().BeEmpty());
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void AHuggingFaceFile_ThatFailedOrIsElsewhere_CanBeDownloaded()
+    {
+        _downloads.Current = new DownloadsSnapshot(
+            [HfJob(DownloadState.Failed), FakeDownloads.Job(FakeDownloads.Request(key: "hf:other/repo@main:a.safetensors"), DownloadState.Done)], false);
+
+        var cut = OpenHuggingFace(HfFile());
+
+        cut.FindAll(".dl-note").Should().BeEmpty();
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
     private sealed class FakeFreeSpace : IFreeSpace
     {
         public long? Free { get; set; } = 1000L * 1024 * MB;

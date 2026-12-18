@@ -91,6 +91,10 @@ else if (_hf is { } hf)
                 <div class="m">@hf.File.Repository · Hugging Face · @(hf.SizeBytes is { } size ? SizeText.Of(size) : "Size not named")</div>
             </div>
         </div>
+        @if (HfInQueue is { } inQueue)
+        {
+            <p class="dl-note">@inQueue</p>
+        }
 
         @KindPicker()
 
@@ -487,7 +491,27 @@ else if (_offer is { } model)
 
     private bool NoRoom => TickedCount > 0 && Free is { } free && free < TickedBytes + DownloadFailure.Reserve;
 
-    private bool CanDownload => TickedCount > 0 && Where is not null && !NoRoom && (!HasKind || _kind is not null);
+    private bool CanDownload =>
+        TickedCount > 0 && Where is not null && !NoRoom && (!HasKind || _kind is not null) && HfInQueue is null;
+
+    /// <summary>
+    /// A Hugging Face file the queue already has (review round 1 of #46), found by its request's key: finished, or still on
+    /// its way. Download is off then: the queue would add nothing, and "1 download added" would not be true.
+    /// </summary>
+    private string? HfInQueue
+    {
+        get
+        {
+            if (_hf is not { } hf)
+                return null;
+
+            var key = HuggingFace.KeyOf(hf.File);
+            var jobs = Downloads.Current.Jobs.Where(j => j.Request.Key == key).ToList();
+            return jobs.Any(j => j.State == DownloadState.Done) ? "This file is already downloaded."
+                : jobs.Any(j => j.State is DownloadState.Queued or DownloadState.Running or DownloadState.Paused) ? "This file is downloading."
+                : null;
+        }
+    }
 
     private string Summary
     {
@@ -509,6 +533,7 @@ else if (_offer is { } model)
     protected override async Task OnInitializedAsync()
     {
         ContentModes.Changed += OnModeChanged;
+        Downloads.Changed += OnDownloadsChanged;
 
         // A page that names a folder (the LoRA Viewer, #45) starts there, unsorted; the user can still change both.
         if (Ask.Folder is { } folder)
@@ -865,6 +890,16 @@ else if (_offer is { } model)
     private string? Picture(ModelOffer offer) =>
         ContentModes.Mode == ContentMode.Sfw ? offer.SafePictureUrl : offer.PictureUrl ?? offer.SafePictureUrl;
 
+    // A Hugging Face file's line follows the queue (review round 1 of #46): it finishes, or its row is removed.
+    private void OnDownloadsChanged()
+    {
+        if (_disposed || _hf is null)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
     private void OnModeChanged()
     {
         if (_disposed)
@@ -888,5 +923,6 @@ else if (_offer is { } model)
     {
         _disposed = true;
         ContentModes.Changed -= OnModeChanged;
+        Downloads.Changed -= OnDownloadsChanged;
     }
 }

@@ -35,6 +35,12 @@ public interface IHuggingFaceOffers
     bool IsLink(string text);
 
     /// <summary>
+    /// The key of the file's download request (<c>hf:{repository}@{revision}:{path}</c>), made here alone, so the dialog can
+    /// find the file in the queue (review round 1 of #46).
+    /// </summary>
+    string KeyOf(HuggingFaceFile file);
+
+    /// <summary>
     /// One HEAD request for the file, not followed to where it redirects, with the Hugging Face key only when one is set.
     /// Never throws but the caller's cancel.
     /// </summary>

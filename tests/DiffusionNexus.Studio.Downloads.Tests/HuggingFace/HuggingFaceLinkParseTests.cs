@@ -95,4 +95,51 @@ public sealed partial class HuggingFaceLinkTests
     {
         HuggingFaceLink.Parse(link)!.FileName.Should().Be(fileName);
     }
+
+    // ---- Review round 1 of #46 (S11): links that name a file in another way ----
+
+    [Theory]
+    [InlineData("https://hf.co/Comfy-Org/z_image/blob/main/split_files/text_encoders/qwen_3_4b.safetensors")]
+    [InlineData("hf.co/Comfy-Org/z_image/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors?download=true")]
+    [InlineData("https://HF.CO/Comfy-Org/z_image/blob/main/split_files/text_encoders/qwen_3_4b.safetensors")]
+    public void Parse_AnHfCoLink_IsAFile_AskedOfHuggingFaceCo(string link)
+    {
+        HuggingFaceLink.KindOf(link).Should().Be(HuggingFaceLinkKind.File);
+
+        var file = HuggingFaceLink.Parse(link)!;
+
+        file.Should().Be(new HuggingFaceFile("Comfy-Org/z_image", "main", "split_files/text_encoders/qwen_3_4b.safetensors", "qwen_3_4b.safetensors"));
+        new Uri(file.ResolveUrl).Host.Should().Be("huggingface.co");
+        new Uri(file.PageUrl).Host.Should().Be("huggingface.co");
+    }
+
+    [Theory]
+    [InlineData("https://huggingface.co/owner/repo/blob/refs%2Fpr%2F3/vae/ae.safetensors")]
+    [InlineData("https://huggingface.co/owner/repo/resolve/refs%2fpr%2f3/vae/ae.safetensors")]
+    [InlineData("https://huggingface.co/owner/repo/blob/refs/pr/3/vae/ae.safetensors")]
+    public void Parse_APullRequestRevision_IsARevision_KeptEncoded(string link)
+    {
+        var file = HuggingFaceLink.Parse(link)!;
+
+        file.Should().Be(new HuggingFaceFile("owner/repo", "refs/pr/3", "vae/ae.safetensors", "ae.safetensors"));
+        file.ResolveUrl.Should().Be("https://huggingface.co/owner/repo/resolve/refs%2Fpr%2F3/vae/ae.safetensors");
+    }
+
+    [Theory]
+    [InlineData("https://huggingface.co/owner/repo/blob/refs/pr/3")]
+    [InlineData("https://huggingface.co/owner/repo/blob/refs/pr/x/a.safetensors")]
+    [InlineData("https://huggingface.co/owner/repo/blob/refs%2Fheads%2Fmain/a.safetensors")]
+    public void Parse_OtherRefs_AreNoFile(string link) => HuggingFaceLink.Parse(link).Should().BeNull();
+
+    [Theory]
+    [InlineData("https://huggingface.co/datasets/owner/repo/resolve/main/data.parquet")]
+    [InlineData("https://huggingface.co/datasets/owner/repo")]
+    [InlineData("https://huggingface.co/spaces/owner/app/blob/main/app.py")]
+    [InlineData("hf.co/spaces/owner/app")]
+    public void KindOf_ADatasetOrASpace_IsOther(string link)
+    {
+        HuggingFaceLink.KindOf(link).Should().Be(HuggingFaceLinkKind.Other);
+        HuggingFaceLink.Parse(link).Should().BeNull();
+        HuggingFaceLink.OtherText.Should().Be("This link is to a dataset or a space. Studio downloads model files.");
+    }
 }

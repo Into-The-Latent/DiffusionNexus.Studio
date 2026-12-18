@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads.HuggingFace;
 using DiffusionNexus.Studio.Downloads.Tests.Support;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Xunit;
 
@@ -252,6 +253,95 @@ public sealed class HuggingFaceOffersTests
         DownloadFailure.Text(DownloadFailureKind.NeedsKey, DownloadAuth.HuggingFace)
             .Should().Be("Hugging Face wants a key for this download. Add one in Settings.");
     }
+
+    // ---- Review round 1 of #46 ----
+
+    [Fact]
+    public void KeyOf_IsTheRequestsKey()
+    {
+        var file = HuggingFaceLink.Parse(Link)!;
+
+        Offers().KeyOf(file).Should().Be("hf:Comfy-Org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors");
+    }
+
+    [Fact]
+    public async Task ADatasetOrSpaceLink_SaysSo_AndAsksNothing()
+    {
+        var answer = await Offers().FindAsync("https://huggingface.co/datasets/owner/repo/resolve/main/data.parquet");
+
+        answer.Should().Be(new HuggingFaceAnswer(null, HuggingFaceProblem.NotAFile, "This link is to a dataset or a space. Studio downloads model files."));
+        _http.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnHfCoLink_IsAskedOfHuggingFaceCo()
+    {
+        _http.Answer = _ => Redirect();
+
+        await Offers().FindAsync("https://hf.co/Comfy-Org/z_image/blob/main/split_files/text_encoders/qwen_3_4b.safetensors");
+
+        _http.Requests.Single().Url.Should().Be(Resolve);
+    }
+
+    [Fact]
+    public async Task TheContainersClient_DoesNotFollowRedirects()
+    {
+        // Review Focus 4, on the registration the app uses: a 302 from the first host is the answer, the second host is
+        // never asked.
+        var services = new ServiceCollection();
+        services.AddSingleton<IApiKeys>(_keys);
+        services.AddSingleton(new Mock<IStudioSettingsStore>().Object);
+        services.AddSingleton(new Mock<DiffusionNexus.Studio.Data.Library.ILoraLibrary>().Object);
+        services.AddSingleton(new Mock<DiffusionNexus.Studio.Data.Store.IStudioDatabase>().Object);
+        services.AddStudioDownloads();
+        var offers = (HuggingFaceOffers)services.BuildServiceProvider().GetRequiredService<IHuggingFaceOffers>();
+
+        int first = FreePort(), second = FreePort();
+        using var origin = new HttpListener();
+        origin.Prefixes.Add($"http://localhost:{first}/");
+        using var cdn = new HttpListener();
+        cdn.Prefixes.Add($"http://localhost:{second}/");
+        origin.Start();
+        cdn.Start();
+        var cdnAsked = 0;
+        _ = Task.Run(async () =>
+        {
+            var context = await origin.GetContextAsync();
+            context.Response.StatusCode = 302;
+            context.Response.RedirectLocation = $"http://localhost:{second}/blob";
+            context.Response.Close();
+        });
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var context = await cdn.GetContextAsync();
+                Interlocked.Increment(ref cdnAsked);
+                context.Response.Close();
+            }
+            catch (HttpListenerException) { }
+            catch (ObjectDisposedException) { }
+        });
+
+        using var request = new HttpRequestMessage(HttpMethod.Head, $"http://localhost:{first}/owner/repo/resolve/main/a.safetensors");
+        using var response = await offers.Client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Found);
+        Volatile.Read(ref cdnAsked).Should().Be(0);
+        offers.Client.Timeout.Should().Be(TimeSpan.FromSeconds(15));
+        origin.Stop();
+        cdn.Stop();
+    }
+
+    private static int FreePort()
+    {
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
 
     internal sealed record SentRequest(HttpMethod Method, string Url, string Host, string? Authorization);
 

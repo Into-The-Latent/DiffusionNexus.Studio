@@ -22,12 +22,25 @@ public sealed class HuggingFaceOffers(HttpClient http, IApiKeys keys, IStudioSet
     /// <summary>The handler the app's client is built on: redirects are never followed, so the key never leaves huggingface.co.</summary>
     public static SocketsHttpHandler NewHandler() => new() { AllowAutoRedirect = false };
 
+    /// <summary>The client the offers ask with: the container's never follows a redirect (Review Focus 4).</summary>
+    internal HttpClient Client => http;
+
     public bool IsLink(string text) => HuggingFaceLink.KindOf(text) != HuggingFaceLinkKind.None;
+
+    public string KeyOf(HuggingFaceFile file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        return $"hf:{file.Repository}@{file.Revision}:{file.Path}";
+    }
 
     public async Task<HuggingFaceAnswer> FindAsync(string link, CancellationToken ct = default)
     {
         if (HuggingFaceLink.Parse(link) is not { } file)
-            return new HuggingFaceAnswer(null, HuggingFaceProblem.NotAFile, NotAFileText);
+        {
+            // A dataset or a space has its own sentence (review round 1 of #46); anything else names no one file.
+            var text = HuggingFaceLink.KindOf(link) == HuggingFaceLinkKind.Other ? HuggingFaceLink.OtherText : NotAFileText;
+            return new HuggingFaceAnswer(null, HuggingFaceProblem.NotAFile, text);
+        }
 
         try
         {
@@ -96,7 +109,7 @@ public sealed class HuggingFaceOffers(HttpClient http, IApiKeys keys, IStudioSet
 
         return new DownloadRequest
         {
-            Key = $"hf:{file.Repository}@{file.Revision}:{file.Path}",
+            Key = KeyOf(file),
             Title = file.FileName,
             Detail = $"{file.Repository} · Hugging Face",
             Kind = kind,
