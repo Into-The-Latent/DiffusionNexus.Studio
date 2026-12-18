@@ -91,6 +91,9 @@ public sealed class ModelKindGuessTests
     [InlineData("Meta-Llama-3.1-8B-Q8_0.gguf")]
     [InlineData("mistral-7b.gguf")]
     [InlineData("some-llm-q4.gguf")]
+    // #54: an ELLA adapter (an SD 1.5 adapter for a T5 encoder) is no text encoder.
+    [InlineData("ella-sd1.5-tsc-t5xl.safetensors")]
+    [InlineData("text_encoders/ella-sd1.5-tsc-t5xl.safetensors")]
     public void FromFile_NothingToTell_ProposesNothing(string path) =>
         ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().BeNull();
 
@@ -205,7 +208,7 @@ public sealed class ModelKindGuessTests
     {
         ModelKindGuess.FromFile(path, FileNameOf(path), 335 * MB).Should().Be(DownloadKind.Vae);
         ModelKindGuess.FromFile(path, FileNameOf(path), 2820 * MB).Should().Be(DownloadKind.Vae, "Wan 2.2's VAE is 2.8 GB");
-        ModelKindGuess.FromFile(path, FileNameOf(path), 4096 * MB).Should().Be(DownloadKind.Vae, "4 GB itself is not above");
+        ModelKindGuess.FromFile(path, FileNameOf(path), ModelKindGuess.LargestVae).Should().Be(DownloadKind.Vae, "the limit itself is not above");
         ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().Be(DownloadKind.Vae);
         ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", 335 * MB, null).Should().Be(DownloadKind.Vae);
         ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", null, null).Should().Be(DownloadKind.Vae);
@@ -459,6 +462,128 @@ public sealed class ModelKindGuessTests
         ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "model-Q4_K_M.gguf", 6900 * MB, baseModel).Should().Be(DownloadKind.DiffusionModel);
         ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", 335 * MB, baseModel).Should().Be(DownloadKind.Vae);
     }
+
+    // ---- #54, the review's leftovers (review round 5 of #46) ----
+
+    [Theory]
+    // Point 3: the limit sits below a whole SD 1.5 checkpoint, 4,265,146,304 bytes ("4.27 GB"), which is under 4 GiB.
+    [InlineData(2_818_839_552L, DownloadKind.Vae)] // Wan 2.2's VAE, 2.82 GB
+    [InlineData(3_400_000_000L, DownloadKind.Vae)]
+    [InlineData(4_265_146_304L, null)]
+    public void TheVaeGuard_SitsBelowAWholeSd15Checkpoint(long size, DownloadKind? expected)
+    {
+        ModelKindGuess.FromFile("sdxl_vae.safetensors", "sdxl_vae.safetensors", size).Should().Be(expected);
+        ModelKindGuess.FromFile("vae/diffusion_pytorch_model.safetensors", "diffusion_pytorch_model.safetensors", size).Should().Be(expected);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", size, null).Should().Be(expected);
+    }
+
+    [Theory]
+    // Point 6: a file name that clearly names a text encoder or a VAE wins over a checkpoints folder.
+    [InlineData("checkpoints/t5xxl_fp16.safetensors", null, DownloadKind.TextEncoder)]
+    [InlineData("checkpoints/sdxl_vae.safetensors", null, DownloadKind.Vae)]
+    [InlineData("models/checkpoints/clip_l.safetensors", null, DownloadKind.TextEncoder)]
+    [InlineData("Checkpoints/Wan2.2_VAE.pth", 2_818_839_552L, DownloadKind.Vae)]
+    // A name that only looks like one stays in the folder's kind: a version's "0.9vae", a bundled file, a size no VAE has.
+    [InlineData("checkpoints/sd_xl_base_1.0_0.9vae.safetensors", null, DownloadKind.Checkpoint)]
+    [InlineData("checkpoints/model_with_vae.safetensors", null, DownloadKind.Checkpoint)]
+    [InlineData("checkpoints/sd3_medium_incl_clips_t5xxlfp8.safetensors", null, DownloadKind.Checkpoint)]
+    [InlineData("checkpoints/anything-v4.5-vae-swapped.safetensors", 4_265_146_304L, DownloadKind.Checkpoint)]
+    [InlineData("checkpoints/flux1-dev-unet.safetensors", null, DownloadKind.Checkpoint)]
+    [InlineData("models/checkpoints/SDXL/juggernautXL_v9.safetensors", null, DownloadKind.Checkpoint)]
+    // Another folder still wins over the name.
+    [InlineData("vae/clip_l.safetensors", null, DownloadKind.Vae)]
+    [InlineData("text_encoders/t5xxl_vae.safetensors", null, DownloadKind.TextEncoder)]
+    public void FromFile_AClearName_WinsOverACheckpointsFolder(string path, long? size, DownloadKind expected) =>
+        ModelKindGuess.FromFile(path, FileNameOf(path), size).Should().Be(expected);
+
+    // Point 6: the review's extra names (round 5 of #46), with what Studio proposes. Size in bytes (null: unknown). Where that
+    // is not what ComfyUI wants the comment says so: none instead of a kind is a choice left to the user, never a wrong folder.
+    public static TheoryData<string, long?, DownloadKind?> RealNamesRoundFive => new()
+    {
+        { "clip/clip_l.safetensors", null, TE },
+        { "models/clip/t5xxl_fp8_e4m3fn.safetensors", null, TE },
+        { "clip_vision_g.safetensors", null, null },
+        { "ViT-L-14.pt", null, null },
+        { "checkpoints/t5xxl_fp16.safetensors", null, TE }, // the review's "WRONG?", decided: a clear name wins over the folder
+        { "vae/model.fp16.safetensors", null, VAE },
+        { "ae.sft", 335_304_388, null }, // ComfyUI wants VAE
+        { "flux1-dev.sft", 23_802_932_552, null }, // ComfyUI wants DM
+        { "text_encoder/pytorch_model.bin", null, TE },
+        { "unet/diffusion_pytorch_model.fp16.safetensors", null, DM },
+        { "CLIP_L.SAFETENSORS", null, TE },
+        { "checkpoint.safetensors", null, CK }, // the review wants none; the file name's checkpoint rule of #46 stays
+        { "my_checkpoints/model.safetensors", null, null },
+        { "models/checkpoints/sd_xl_base_1.0.safetensors", 6_938_078_334, CK },
+        { "big_vae.safetensors", 3_900_000_000, null }, // point 3: above 3.5 GB (the review's table had the 4 GiB limit)
+        { "big_vae.safetensors", 4_100_000_000, null }, // point 3
+        { "big_vae.safetensors", 4L * 1024 * 1024 * 1024 + 1, null },
+        { "anything-v4.5-vae-swapped.safetensors", 4_265_146_304, null }, // point 3; ComfyUI wants CK
+        { "text_encoders/ViT-L-14-TEXT-detail-improved-hiT-GmP-TE-only-HF.safetensors", null, null }, // ComfyUI wants TE
+        { "ViT-L-14-TEXT-detail-improved-hiT-GmP-TE-only-HF.safetensors", null, null }, // ComfyUI wants TE
+        { "ella-sd1.5-tsc-t5xl.safetensors", null, null }, // point 4
+        { "text_encoder_3/model-00001-of-00002.safetensors", null, TE },
+        { "models/image_encoder/model.safetensors", null, null },
+        { "sigclip_vision_patch14_384.safetensors", null, null },
+        { "taesd_decoder.safetensors", null, null },
+        { "taef1_decoder.pth", null, null },
+        { "t5-v1_1-xxl-encoder-Q5_K_M.gguf", null, TE },
+        { "umt5-xxl-encoder-Q8_0.gguf", null, TE },
+        { "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", null, null }, // ComfyUI wants TE
+        { "Qwen_Image_Distill-Q4_K_S.gguf", null, DM },
+        { "HiDream-I1-Full-Q4_K_M.gguf", null, DM },
+        { "Wan2_1_VAE_bf16.safetensors", 253_815_318, VAE },
+        { "umt5-xxl-enc-bf16.safetensors", null, TE },
+        { "models_t5_umt5-xxl-enc-bf16.pth", null, TE },
+        { "Wan2.2_VAE.pth", 2_818_839_552, VAE },
+        { "mochi_preview_vae_bf16.safetensors", 362_000_000, VAE },
+        { "text_encoders/oldt5_xxl_fp8_e4m3fn_scaled.safetensors", null, TE },
+        { "oldt5_xxl_fp8_e4m3fn_scaled.safetensors", null, null }, // ComfyUI wants TE
+        { "t5_base.safetensors", null, TE },
+        { "gemma_2_2b_fp16.safetensors", null, null }, // ComfyUI wants TE
+        { "clip_l_hidream.safetensors", null, TE },
+        { "vae_1_0/diffusion_pytorch_model.safetensors", null, VAE },
+        { "safety_checker/model.safetensors", null, null },
+        { "VAEs/orangemix.vae.pt", null, VAE },
+        { "vae/kl-f8-anime2.ckpt", null, VAE },
+        { "sam_vit_h_4b8939.pth", null, null },
+        { "depth_anything_vitl14.pth", null, null },
+        { "ip-adapter-plus_sdxl_vit-h.bin", null, null },
+        { "learned_embeds.bin", null, null },
+        { "sdxl_lightning_8step_unet.safetensors", null, DM },
+        { "checkpoints/sdxl_vae.safetensors", null, VAE }, // the review's "WRONG?", decided: a clear name wins over the folder
+        { "unet/model.onnx", null, null },
+        { "transformer/diffusion_pytorch_model-00001-of-00003.safetensors", null, DM },
+        { "text_encoder_2/model.fp16.safetensors", null, TE },
+        { "controlnet/diffusion_pytorch_model.safetensors", null, null },
+        { "clip-vit-large-patch14/model.safetensors", null, null },
+        { "Checkpoints/v1-5-pruned-emaonly.safetensors", 4_265_146_304, CK },
+        { "models/Stable-diffusion/realisticVisionV60B1_v51VAE.safetensors", null, null }, // ComfyUI wants CK
+        { "models/VAE/vae-ft-mse-840000-ema-pruned.safetensors", null, VAE },
+        { "flux1-dev-Q8_0.GGUF", null, DM },
+        { "vae/diffusion_pytorch_model.bin", null, VAE },
+        { "unet/diffusion_pytorch_model.bin", null, DM },
+        { "Qwen-Image-Edit-2509-Q4_K_M.gguf", null, DM },
+        { "Qwen3-4B-Q4_K_M.gguf", null, null }, // ComfyUI wants TE
+        { "z_image_turbo-Q4_K_M.gguf", null, DM },
+        { "vae/ae.sft", 335_304_388, VAE },
+        { "clip/ViT-L-14-TEXT-detail-improved-hiT-GmP-TE-only-HF.safetensors", null, null }, // ComfyUI wants TE
+        { "checkpoints/clip_vision/clip_vision_h.safetensors", null, null },
+        { "checkpoints/text_encoders/clip_l.safetensors", null, TE },
+        { "models/checkpoints/SDXL/juggernautXL_v9.safetensors", null, CK },
+        { "my-checkpoints/x.safetensors", null, null },
+        { "clip/clip_vision_g.safetensors", null, null },
+        { "longclip-L.pt", null, null },
+        { "t5xxl_fp16.sft", null, TE },
+        { "checkpoints/model_index.json", null, null },
+        { "vae/config.json", null, null },
+        { "vae.safetensors.part", null, null },
+        { "clip_l.safetensors ", null, null }, // ComfyUI wants TE; a trailing blank is no model file's ending
+    };
+
+    [Theory]
+    [MemberData(nameof(RealNamesRoundFive))]
+    public void FromFile_RealNames_RoundFive(string path, long? sizeBytes, DownloadKind? proposed) =>
+        ModelKindGuess.FromFile(path, FileNameOf(path), sizeBytes).Should().Be(proposed);
 
     private static string FileNameOf(string path) => path.Split('/', '\\')[^1];
 }

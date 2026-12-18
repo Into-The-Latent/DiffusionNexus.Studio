@@ -21,7 +21,8 @@ public static class ModelKindGuess
     // Review round 1 of #46: what is none of the four kinds (a CLIP vision model, a VAE preview), and a file that bundles
     // several ("…_incl_clips_t5xxl…"). A GGUF with a language model's word is no diffusion model.
     // Review round 4: a ViT is an image encoder (CLIP vision), never a text encoder.
-    private static readonly string[] NotAKind = ["clip_vision", "vae_approx", "visual", "vit"];
+    // #54: an ELLA adapter ("ella-sd1.5-tsc-t5xl") connects SD 1.5 to a T5 encoder; it is none of the four.
+    private static readonly string[] NotAKind = ["clip_vision", "vae_approx", "visual", "vit", "ella"];
     private static readonly string[] Bundled = ["incl", "including"];
     private static readonly string[] LanguageModel = ["qwen", "llama", "gemma", "mistral", "instruct", "vl", "llm", "mmproj"];
 
@@ -40,10 +41,11 @@ public static class ModelKindGuess
     private static readonly string[] CheckpointFolders = ["checkpoint", "checkpoints"];
 
     /// <summary>
-    /// Above this a file is no VAE whatever its name says (review rounds 3 and 4 of #46: VAEs are a few hundred MB, Wan 2.2's is
-    /// 2.8 GB, a whole SD 1.5 checkpoint 4.27 GB).
+    /// Above this a file is no VAE whatever its name says (review rounds 3 and 4 of #46, #54): VAEs are a few hundred MB, the
+    /// largest known is Wan 2.2's at 2.82 GB; a whole SD 1.5 checkpoint is 4,265,146,304 bytes ("4.27 GB"), which is under
+    /// 4 GiB, so the limit sits between the two at 3,500,000,000 bytes.
     /// </summary>
-    public const long LargestVae = 4L * 1024 * 1024 * 1024;
+    public const long LargestVae = 3_500_000_000L;
 
     // Review round 4 (BIG 1): the families whose Civitai "Checkpoint" files are whole checkpoints (model, text encoders and
     // VAE in one). For the newer ones (Flux, Qwen-Image, Wan, …) a "Checkpoint" upload is mostly the diffusion model alone.
@@ -84,16 +86,17 @@ public static class ModelKindGuess
     /// kind. In the file name a rule word right after a digit is part of a version (<c>0.9vae</c>), not a part of its own.
     /// Review round 4: only a model file (<see cref="ModelKinds.FileEndings"/>) gets a proposal; a ViT or OpenCLIP file is no
     /// kind; a folder is the Checkpoint rule only when its whole name is <c>checkpoint</c> or <c>checkpoints</c>. A VAE
-    /// proposal for a file known to be above <see cref="LargestVae"/> is dropped.
+    /// proposal for a file known to be above <see cref="LargestVae"/> is dropped. #54: in a checkpoints folder, a file name that
+    /// clearly names a text encoder or a VAE (not bundled, a VAE not too large) wins over the folder.
     /// </summary>
     public static DownloadKind? FromFile(string? pathInRepository, string fileName, long? sizeBytes) =>
-        SizeChecked(FromPlace(pathInRepository, fileName), sizeBytes);
+        SizeChecked(FromPlace(pathInRepository, fileName, sizeBytes), sizeBytes);
 
     /// <summary>The second guard, which does not depend on names: a VAE is never gigabytes large.</summary>
     private static DownloadKind? SizeChecked(DownloadKind? kind, long? sizeBytes) =>
         kind == DownloadKind.Vae && sizeBytes > LargestVae ? null : kind;
 
-    private static DownloadKind? FromPlace(string? pathInRepository, string fileName)
+    private static DownloadKind? FromPlace(string? pathInRepository, string fileName, long? sizeBytes)
     {
         var segments = (pathInRepository ?? string.Empty).Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
         var folders = segments.Length > 1 ? segments[..^1] : [];
@@ -111,11 +114,33 @@ public static class ModelKindGuess
             var matches = kind == DownloadKind.Checkpoint
                 ? folders.Any(folder => CheckpointFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
                 : folders.Any(folder => words.Any(word => Contains(folder, word)));
-            if (matches)
-                return kind;
+            if (!matches)
+                continue;
+
+            // #54: people keep text encoders and VAEs in their checkpoints folder too ("checkpoints/t5xxl_fp16"); a name
+            // that clearly says one of the two wins there. A bundled file and a VAE too large to be one stay checkpoints.
+            return kind == DownloadKind.Checkpoint && SizeChecked(FromName(name), sizeBytes) is DownloadKind.TextEncoder or DownloadKind.Vae
+                ? FromName(name)
+                : kind;
         }
 
-        if (Bundled.Any(word => Contains(name, word)) || BundledVae.IsMatch(name))
+        if (IsBundled(name))
+            return null;
+
+        if (FromName(name) is { } byName)
+            return byName;
+
+        var languageModel = LanguageModel.Any(word => Contains(name, word)) && !Contains(name, ImageWord);
+        return IsGguf(fileName) && !languageModel ? DownloadKind.DiffusionModel : null;
+    }
+
+    /// <summary>A file that bundles several kinds, or says it has no VAE (review rounds 1 to 3 of #46).</summary>
+    private static bool IsBundled(string name) => Bundled.Any(word => Contains(name, word)) || BundledVae.IsMatch(name);
+
+    /// <summary>The first rule a file name's own words match (a rule word right after a digit does not); null for a bundled file.</summary>
+    private static DownloadKind? FromName(string name)
+    {
+        if (IsBundled(name))
             return null;
 
         foreach (var (words, kind) in Rules)
@@ -124,8 +149,7 @@ public static class ModelKindGuess
                 return kind;
         }
 
-        var languageModel = LanguageModel.Any(word => Contains(name, word)) && !Contains(name, ImageWord);
-        return IsGguf(fileName) && !languageModel ? DownloadKind.DiffusionModel : null;
+        return null;
     }
 
     private static bool IsGguf(string? fileName) => fileName?.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) == true;
