@@ -53,9 +53,9 @@
         <div class="sum">
             <span>@LibraryText.Count(waiting.Items.Count, "LoRA", "LoRAs")</span>
             <button type="button" class="b check" disabled="@waitlist.Checking" @onclick="CheckDatesAsync">@(waitlist.Checking ? "Checking…" : "Check dates")</button>
-            @if (free >= 2)
+            @if (free >= 2 || _downloadingAll)
             {
-                <button type="button" class="b all" @onclick="DownloadAllAsync">Download all free ones</button>
+                <button type="button" class="b all" disabled="@_downloadingAll" @onclick="DownloadAllAsync">@(_downloadingAll ? "Downloading…" : "Download all free ones")</button>
             }
         </div>
     }
@@ -219,7 +219,10 @@
         if (!_downloading.Add(versionId))
             return;
 
+        // Rendered now (review round 2): in "Download all free ones" this runs after an await, where nothing else renders
+        // the row's "Checking with Civitai…".
         _said.Remove(versionId);
+        StateHasChanged();
         try
         {
             Say(await Waitlist.DownloadAsync(versionId));
@@ -236,13 +239,29 @@
     /// </summary>
     private async Task DownloadAllAsync()
     {
-        var shown = ContentRules.Filter(Waitlist.Current.Entries, e => e.IsNsfw, ContentModes.Mode).Items;
-        foreach (var versionId in shown.Where(e => e.IsFree).Select(e => e.VersionId).ToList())
+        if (_downloadingAll)
+            return;
+
+        // The button is off and reads "Downloading…" while the run lasts, also once fewer than two are free.
+        _downloadingAll = true;
+        StateHasChanged();
+        try
         {
-            await DownloadAsync(versionId);
-            StateHasChanged();
+            var shown = ContentRules.Filter(Waitlist.Current.Entries, e => e.IsNsfw, ContentModes.Mode).Items;
+            foreach (var versionId in shown.Where(e => e.IsFree).Select(e => e.VersionId).ToList())
+            {
+                await DownloadAsync(versionId);
+                StateHasChanged();
+            }
+        }
+        finally
+        {
+            _downloadingAll = false;
         }
     }
+
+    // "Download all free ones" runs.
+    private bool _downloadingAll;
 
     // Queued or in the library: the entry left the list. Gone and Paid: the row's state line says it already.
     private void Say(DiffusionNexus.Studio.Downloads.Waitlist.WaitlistDownload answer)

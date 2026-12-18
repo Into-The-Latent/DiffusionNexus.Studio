@@ -609,3 +609,22 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - Added: Review Focus 6 whole (twenty entries, some refused with "too many requests", some held: never more than three in
   flight, each ends with a state, dates kept, the button free again). Accepted as they were: the green "{n} free"; a
   followed file refused as already installed leaves the list; an old list that cannot be read counts as read.
+
+### #47 review round 2 (2026-12-18)
+
+- **"Download all free ones" showed no busy state after the first row:** the panel renders the moment a row's call is
+  registered (after an await nothing else did), and the button is off and reads "Downloading…" while its run lasts, also
+  once fewer than two are free.
+- **A card's "Wait 5 hours" did not count down:** the time shows only for a version that is not on the list, and the tick
+  raised `Changed` only for entries that are. `IWaitlist.Ticked` is raised on every tick of the one-minute clock (not on
+  the UI thread; it asks nobody, saves nothing); `WaitButton` renders again on it when its text differs. `Changed` keeps its
+  rule.
+- **Where the old list is, once more:** a normal run always reads `%LocalAppData%\DiffusionNexus\civitai-waitlist.json`
+  (looking beside a backup database in another `Data` folder found nothing there and then counted the list as read for
+  good). The `Data` rule applies only in a run with its own data folder, which still never reads the usual place.
+- **Odd spellings:** in a run with its own data folder a database path that is not plain and local gives no old list: two
+  separators at its start (`\\server\…`, `\\?\…`, `\\.\…`, `//…`), relative (`old\…`, `C:old\…`, `\old\…`) or
+  blank. A junction to the usual place is accepted as it is (only someone writing a test run's settings can make one).
+- **The test of "copied aside once" could not fail for what it named:** it now makes the write fail after the copy for three
+  saves (a folder where the temp file goes) and asserts one `.unreadable` file and the original in place, then a working
+  write with still one copy. With `_setAsidePending = false;` removed (in a scratch copy) it fails: three copies.

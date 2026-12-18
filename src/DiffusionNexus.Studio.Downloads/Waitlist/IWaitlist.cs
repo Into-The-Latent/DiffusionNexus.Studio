@@ -70,6 +70,12 @@ public interface IWaitlist
     event Action? Changed;
 
     /// <summary>
+    /// Every tick of the one-minute clock, whatever changed (review round 2): a "Wait 5 hours" for a version that is not on
+    /// the list counts down on it. Not on the UI thread; it asks nobody and saves nothing.
+    /// </summary>
+    event Action? Ticked;
+
+    /// <summary>
     /// Once, at app start: reads the file, and brings the old app's list over once. Asks Civitai nothing. A second call gets
     /// the first's task.
     /// </summary>

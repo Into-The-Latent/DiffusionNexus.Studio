@@ -46,7 +46,14 @@
 
     private string Text => WaitText.Button(Version.FreeAt, Clock.GetUtcNow());
 
-    protected override void OnInitialized() => Waitlist.Changed += OnChanged;
+    protected override void OnInitialized()
+    {
+        Waitlist.Changed += OnChanged;
+
+        // The clock's every tick (review round 2): the time shows only for a version that is not on the list, which Changed
+        // never concerns.
+        Waitlist.Ticked += OnChanged;
+    }
 
     private async Task AddAsync()
     {
@@ -83,5 +90,6 @@
     {
         _disposed = true;
         Waitlist.Changed -= OnChanged;
+        Waitlist.Ticked -= OnChanged;
     }
 }

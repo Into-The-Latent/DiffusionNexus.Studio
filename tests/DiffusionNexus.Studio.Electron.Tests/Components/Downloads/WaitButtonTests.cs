@@ -120,14 +120,16 @@ public sealed class WaitButtonTests : BunitContext
     }
 
     [Fact]
-    public void ItCountsDown_WithTheWaitlistsTick()
+    public void ItCountsDown_OnTheWaitlistsTick_ForAVersionNotOnTheList()
     {
-        // Review round 1, finding E: the button follows the waitlist's tick as the rows do.
+        // Review round 2: the time shows only for a version that is not on the list, so Changed (which follows the list's
+        // entries) never comes for it; the clock's every tick (Ticked) does.
         var cut = RenderButton(EarlyAccess(Now.AddHours(5)));
         cut.Find("button").TextContent.Should().Be("Wait 5 hours");
+        _waitlist.Current.Has(104).Should().BeFalse();
 
         _clock.Now = Now.AddHours(4);
-        cut.InvokeAsync(_waitlist.RaiseChanged);
+        cut.InvokeAsync(_waitlist.RaiseTicked);
 
         cut.WaitForAssertion(() => cut.Find("button").TextContent.Should().Be("Wait 1 hour"));
     }
@@ -152,8 +154,11 @@ public sealed class WaitButtonTests : BunitContext
         RenderButton(EarlyAccess(Now.AddDays(3)));
         _waitlist.Listeners.Should().Be(1);
 
+        _waitlist.TickListeners.Should().Be(1);
+
         await DisposeComponentsAsync();
 
         _waitlist.Listeners.Should().Be(0);
+        _waitlist.TickListeners.Should().Be(0);
     }
 }

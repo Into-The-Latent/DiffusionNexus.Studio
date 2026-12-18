@@ -346,55 +346,96 @@ public sealed class WaitlistTests : IDisposable
         _f.Downloads.Invocations.Should().BeEmpty();
     }
 
-    // ---- Where the old app's list is (review round 1, finding D) ----
+    // ---- Where the old app's list is (review rounds 1 and 2) ----
 
     private const string LocalAppData = @"C:\Users\x\AppData\Local";
 
     [Theory]
-    [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db", false)]
-    [InlineData(@"E:\Temp\scratch\old\DATA\old.db", true)]
-    public void OldAppFile_BesideADataFolder_IsTheFolderAboveIt(string database, bool ownDataFolder)
+    [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"D:\Backup\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"D:\Apps\DiffusionNexus\Diffusion_Nexus-core.db")]
+    [InlineData(@"\\server\share\Data\Diffusion_Nexus-core.db")]
+    [InlineData("")]
+    public void OldAppFile_InANormalRun_IsAlwaysTheOldAppsUsualPlace(string database)
     {
-        var folder = Path.GetDirectoryName(Path.GetDirectoryName(database))!;
+        // Review round 2: the old app writes its list to %LocalAppData%\DiffusionNexus whatever its database's place; a
+        // database in another "Data" folder (a backup) has no list beside it.
+        CivitaiWaitlist.OldAppFile(database, ownDataFolder: false, LocalAppData)
+            .Should().Be(@"C:\Users\x\AppData\Local\DiffusionNexus\civitai-waitlist.json");
+    }
 
-        CivitaiWaitlist.OldAppFile(database, ownDataFolder, LocalAppData).Should().Be(Path.Combine(folder, "civitai-waitlist.json"));
+    [Theory]
+    [InlineData(@"E:\Temp\studio47\oldapp\Data\Diffusion_Nexus-core.db", @"E:\Temp\studio47\oldapp\civitai-waitlist.json")]
+    [InlineData(@"E:\Temp\scratch\old\DATA\old.db", @"E:\Temp\scratch\old\civitai-waitlist.json")]
+    public void OldAppFile_AScratchDataFolderDatabase_InARunWithItsOwnDataFolder_IsTheFolderAboveIt(string database, string list)
+    {
+        CivitaiWaitlist.OldAppFile(database, ownDataFolder: true, LocalAppData).Should().Be(list);
     }
 
     [Theory]
     [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db")]
     [InlineData(@"c:\users\X\appdata\local\diffusionnexus\data\Diffusion_Nexus-core.db")]
     [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\.\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"C:/Users/x/AppData/Local/DiffusionNexus/Data/Diffusion_Nexus-core.db")]
     public void OldAppFile_TheDefaultDatabase_InARunWithItsOwnDataFolder_IsNone(string database)
     {
-        // Review round 1, second change: a run with its own data folder (a test run) never reads the old list from the old
-        // app's usual place, whatever its settings say: case and spelling of the path do not matter.
+        // A run with its own data folder (a test run) never reads the old list from the old app's usual place, whatever its
+        // settings say: case and spelling of the path do not matter.
         CivitaiWaitlist.OldAppFile(database, ownDataFolder: true, LocalAppData).Should().BeNull();
         CivitaiWaitlist.OldAppFile(database, ownDataFolder: true, LocalAppData + "\\").Should().BeNull("a trailing separator does not matter");
     }
 
-    [Fact]
-    public void OldAppFile_AScratchDataFolderDatabase_InARunWithItsOwnDataFolder_IsTheFolderAboveIt()
+    [Theory]
+    [InlineData(@"D:\Apps\DiffusionNexus\Diffusion_Nexus-core.db")]
+    [InlineData(@"C:\old.db")]
+    public void OldAppFile_ForADatabaseElsewhere_InARunWithItsOwnDataFolder_IsNone(string database)
     {
-        CivitaiWaitlist.OldAppFile(@"E:\Temp\studio47\oldapp\Data\Diffusion_Nexus-core.db", ownDataFolder: true, LocalAppData)
-            .Should().Be(@"E:\Temp\studio47\oldapp\civitai-waitlist.json");
+        CivitaiWaitlist.OldAppFile(database, ownDataFolder: true, LocalAppData).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\old\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"\\?\E:\Temp\old\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"\\.\E:\Temp\old\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"//server/share/old/Data/Diffusion_Nexus-core.db")]
+    [InlineData(@"\/server\share\old\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"old\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"C:old\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"\old\Data\Diffusion_Nexus-core.db")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void OldAppFile_InARunWithItsOwnDataFolder_APathThatIsNotPlainAndLocal_IsNone(string database)
+    {
+        // Review round 2: a share, a device or long-path prefix, a relative or blank path could hide the old app's usual
+        // place from the comparison; none of them is read.
+        CivitaiWaitlist.OldAppFile(database, ownDataFolder: true, LocalAppData).Should().BeNull();
     }
 
     [Fact]
-    public void OldAppFile_ForADatabaseElsewhere_IsTheOldAppsOwnPlace()
+    public async Task ANormalRun_WithADatabaseInAnotherDataFolder_ReadsTheOldListFromItsUsualPlace()
     {
-        // The old app writes its list to %LOCALAPPDATA%\DiffusionNexus whatever its database's place (a portable one).
-        CivitaiWaitlist.OldAppFile(@"D:\Apps\DiffusionNexus\Diffusion_Nexus-core.db", ownDataFolder: false, LocalAppData)
-            .Should().Be(@"C:\Users\x\AppData\Local\DiffusionNexus\civitai-waitlist.json");
-        CivitaiWaitlist.OldAppFile("", ownDataFolder: false, LocalAppData)
-            .Should().Be(@"C:\Users\x\AppData\Local\DiffusionNexus\civitai-waitlist.json");
-    }
+        // Review round 2: looked for beside a backup's database, the list was not found and then counted as read for good.
+        var root = Path.GetDirectoryName(_f.File)!;
+        var local = Path.Combine(root, "local");
+        var usual = Path.Combine(local, "DiffusionNexus", "civitai-waitlist.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(usual)!);
+        File.WriteAllText(usual, $$"""
+            [{"ModelId":7,"VersionId":101,"ModelName":"Old","VersionName":"v1","IsNsfw":false,"EarlyAccessDeadline":"{{Now.AddDays(5):O}}","Status":"Waiting"}]
+            """);
+        var database = Path.Combine(root, "backup", "Data", "Diffusion_Nexus-core.db");
 
-    [Fact]
-    public void OldAppFile_ForADatabaseElsewhere_InARunWithItsOwnDataFolder_IsNone()
-    {
-        // A test run never reads the owner's list from its usual place.
-        CivitaiWaitlist.OldAppFile(@"D:\Apps\DiffusionNexus\Diffusion_Nexus-core.db", ownDataFolder: true, LocalAppData).Should().BeNull();
-        CivitaiWaitlist.OldAppFile(@"C:\old.db", ownDataFolder: true, LocalAppData).Should().BeNull();
+        var list = new CivitaiWaitlist(_f.Civitai.Object, _f.Cache.Object, _f.Offers(), _f.Downloads.Object, _f.Keys,
+            new WaitlistOptions(_f.File) { Clock = _f.Clock, OldAppFile = _ => Task.FromResult(CivitaiWaitlist.OldAppFile(database, false, local)) });
+        try
+        {
+            await list.StartAsync();
+
+            list.Current.Entries.Select(e => e.VersionId).Should().Equal(101);
+        }
+        finally
+        {
+            list.Dispose();
+        }
     }
 
     // ---- Review round 1 ----
@@ -453,16 +494,26 @@ public sealed class WaitlistTests : IDisposable
     [Fact]
     public async Task AnUnreadableFile_IsCopiedAsideOnce_AndReplacedByTheNextWrite()
     {
+        // Review round 2: three saves whose write fails after the copy (a folder stands where the temp file must go) make one
+        // copy, and the original stays; the next write that works replaces it, still with one copy beside it.
         File.WriteAllText(_f.File, "{ damaged");
         var list = await _f.StartedAsync();
-        _f.BeforeSave = _ => throw new IOException("The disk is full.");
+        var folder = Path.GetDirectoryName(_f.File)!;
+        Directory.CreateDirectory(_f.File + ".tmp");
+
         await _f.AddEarlyAccessAsync(list, 7);
-        _f.BeforeSave = null;
-
         await _f.AddEarlyAccessAsync(list, 8);
+        await _f.AddEarlyAccessAsync(list, 9);
 
+        list.Current.Problem.Should().StartWith("The waitlist could not be saved");
+        Directory.GetFiles(folder, "waitlist.json.unreadable*").Select(Path.GetFileName).Should().Equal("waitlist.json.unreadable");
+        File.ReadAllText(_f.File).Should().Be("{ damaged", "the original stays where it is");
+
+        Directory.Delete(_f.File + ".tmp");
+        await list.RemoveAsync(9);
+
+        Directory.GetFiles(folder, "waitlist.json.unreadable*").Should().ContainSingle();
         File.ReadAllText(_f.File + ".unreadable").Should().Be("{ damaged");
-        File.Exists(_f.File + ".unreadable.2").Should().BeFalse("one copy is enough");
         (await WaitlistFile.ReadAsync(_f.File, CancellationToken.None))!.Entries.Select(e => e.VersionId).Should().BeEquivalentTo([7, 8]);
     }
 
@@ -494,6 +545,24 @@ public sealed class WaitlistTests : IDisposable
         var after = WaitText.Row(list.Current.Entries.Single(), _f.Clock.GetUtcNow());
         (before, after).Should().Be(("Free in 3 days", "Free in 2 days"));
         raised.Should().Be(1, "once, when the text moved from 3 days to 2 days; never for a tick that changed nothing shown");
+    }
+
+    [Fact]
+    public async Task TheClock_RaisesTicked_EveryMinute_AndChangedOnlyWhenWordsChange()
+    {
+        // Review round 2: a card's "Wait 5 hours" is for a version that is NOT on the list; it counts down on Ticked.
+        var list = await _f.StartedAsync();
+        await _f.AddEarlyAccessAsync(list, 7, days: 10.5);
+        int ticked = 0, changed = 0;
+        list.Ticked += () => ticked++;
+        list.Changed += () => changed++;
+
+        for (var i = 0; i < 4 * 60; i++)
+            _f.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        ticked.Should().Be(240, "one for every tick of the one-minute clock");
+        changed.Should().Be(0, "\"Free in 11 days\" did not change in four hours");
+        _f.Civitai.Invocations.Should().BeEmpty("a tick asks nobody");
     }
 
     [Fact]

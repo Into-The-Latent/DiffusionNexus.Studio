@@ -408,8 +408,16 @@ internal sealed class FakeWaitlist : IWaitlist
 
     public void RaiseChanged() => Changed?.Invoke();
 
+    public event Action? Ticked;
+
+    /// <summary>The one-minute clock's tick, as the real waitlist raises it.</summary>
+    public void RaiseTicked() => Ticked?.Invoke();
+
     /// <summary>How many handlers listen: a component that was disposed must have let go.</summary>
     public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
+    /// <summary>How many handlers listen to the tick.</summary>
+    public int TickListeners => Ticked?.GetInvocationList().Length ?? 0;
 
     public int Starts { get; private set; }
 

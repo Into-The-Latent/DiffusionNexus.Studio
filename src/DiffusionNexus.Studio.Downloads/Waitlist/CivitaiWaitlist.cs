@@ -106,28 +106,45 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
 
     public event Action? Changed;
 
+    public event Action? Ticked;
+
     /// <summary>
-    /// Where the old app's list is (review round 1 of #47), from the old database the library import reads. The old app's
-    /// folder: when the database lies in a folder named <c>Data</c>, the folder above it
-    /// (<c>…\DiffusionNexus\Data\Diffusion_Nexus-core.db</c> → <c>…\DiffusionNexus</c>); anywhere else (a portable database)
-    /// the old app's usual place, <c>%LocalAppData%\DiffusionNexus</c>, where it writes its list whatever its database's
-    /// place. A run with a data folder of its own (<see cref="StudioPaths.HasOwnDataFolder"/>, a test run) never reads the
-    /// list from that usual place, whatever its settings say: then there is none. A scratch <c>…\Data\…</c> database still
-    /// gives the scratch folder above it.
+    /// Where the old app's list is (review rounds 1 and 2 of #47). In a normal run always its usual place,
+    /// <c>%LocalAppData%\DiffusionNexus</c>: the old app writes its list there whatever its database's place. In a run with a
+    /// data folder of its own (<see cref="StudioPaths.HasOwnDataFolder"/>, a test run) only the folder above a database that
+    /// lies in a folder named <c>Data</c> (a scratch <c>…\oldapp\Data\…</c>), never that usual place, and nothing for a path
+    /// that is not a plain local one (a share or a device or long-path prefix: two separators at its start; relative; blank),
+    /// which could hide the usual place from the comparison. A junction that leads to the usual place is accepted as it is:
+    /// only someone writing a test run's settings can make one.
     /// </summary>
     /// <param name="localAppData">The user's local application data folder (a seam for tests).</param>
     public static string? OldAppFile(string databasePath, bool ownDataFolder, string localAppData)
     {
         var usual = Path.Combine(localAppData, "DiffusionNexus");
-        var data = string.IsNullOrWhiteSpace(databasePath) ? null : Path.GetDirectoryName(databasePath);
-        var folder = !string.IsNullOrEmpty(data)
-            && string.Equals(Path.GetFileName(data), "Data", StringComparison.OrdinalIgnoreCase)
-            && Path.GetDirectoryName(data) is { Length: > 0 } app
-                ? app
-                : usual;
+        if (!ownDataFolder)
+            return Path.Combine(usual, OldAppFileName);
 
-        return ownDataFolder && SameFolder(folder, usual) ? null : Path.Combine(folder, OldAppFileName);
+        if (!IsPlainLocal(databasePath))
+            return null;
+
+        var data = Path.GetDirectoryName(databasePath);
+        if (string.IsNullOrEmpty(data)
+            || !string.Equals(Path.GetFileName(data), "Data", StringComparison.OrdinalIgnoreCase)
+            || Path.GetDirectoryName(data) is not { Length: > 0 } folder)
+        {
+            return null;
+        }
+
+        return SameFolder(folder, usual) ? null : Path.Combine(folder, OldAppFileName);
     }
+
+    /// <summary>A full local path: not blank, not relative, not starting with two separators (a share, <c>\\?\</c>, <c>\\.\</c>).</summary>
+    private static bool IsPlainLocal(string path) =>
+        !string.IsNullOrWhiteSpace(path)
+        && Path.IsPathFullyQualified(path)
+        && !(path.Length >= 2 && IsSeparator(path[0]) && IsSeparator(path[1]));
+
+    private static bool IsSeparator(char c) => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar;
 
     /// <summary>Two folders are the same: full paths, case ignored, trailing separators ignored.</summary>
     private static bool SameFolder(string a, string b) =>
@@ -262,12 +279,15 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
         return [.. Snapshot().Entries.Select(e => (e.VersionId, e.State, WaitText.Left(e.FreeAt, now)))];
     }
 
+    // Every tick raises Ticked (a "Wait …" for a version not on the list counts down on it, review round 2); Changed only
+    // when what the rows show changed.
     private void OnTick()
     {
         bool changed;
         lock (_gate)
             changed = !States().SequenceEqual(_seen);
 
+        Ticked?.Invoke();
         if (changed)
             Raise();
     }

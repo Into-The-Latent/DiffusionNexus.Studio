@@ -561,8 +561,9 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     and the atomic write replaces the original (review round 1: moved aside, a write that then failed left no file, and the
     old app's list came back). When the copy fails nothing is written; when the write fails the original stays where it is.
     A save that fails keeps the change in memory, says so (`Problem`) and is tried with the next.
-  - **The clock asks nobody** (`TimeProvider`, a tick a minute): it raises `Changed` when a date passed or the time left in
-    words changed (`(VersionId, State, WaitText.Left)`; rows and `WaitButton` render again then) and saves nothing;
+  - **The clock asks nobody** (`TimeProvider`, a tick a minute): it raises `Ticked` on every tick and `Changed` when a date
+    passed or the time left in words changed (`(VersionId, State, WaitText.Left)`; rows render again then, `WaitButton` on
+    both: its "Wait 5 hours" is for a version not on the list, which `Changed` never concerns) and saves nothing;
     `Current` applies `WaitlistEntry.At(now)`. **Civitai is asked only by "Check dates"** (at most three at once; a second
     call joins the first) **and before a download from the list**, never at start and never by a timer. Each check drops
     the gateway's cached version (`ICivitaiApiCache.InvalidateVersion`); a failure keeps the date and is `CheckFailed`.
@@ -574,12 +575,14 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   - **A version gone from Civitai is followed by its file's SHA-256** (#617 of the old app, `FindRepublishedAsync`'s
     refusals); the names shown stay, the note says where "Open on Civitai" now goes, NSFW is only ever raised.
   - **The old app's list** (`%LocalAppData%\DiffusionNexus\civitai-waitlist.json`) is read **once and only read**
-    (`CivitaiWaitlist.OldAppFile`, review round 1): the old app's folder is the one above the old database the library
-    import would read (`legacyDatabasePath`, else the default) when that lies in a folder named `Data`, else the old app's
-    usual place (`%LocalAppData%\DiffusionNexus`: it writes its list there whatever its database's place). **A run with its
-    own data folder (`StudioPaths.HasOwnDataFolder`) never reads the old list from that usual place**, whatever its settings
-    say (full paths, case and trailing separators ignored); a scratch `…\Data\…` database still gives the scratch folder
-    above it. So a test run needs no scratch `legacyDatabasePath` for this; a scratch `waitlist.json` with
+    (`CivitaiWaitlist.OldAppFile`, review rounds 1 and 2). **A normal run reads it from the old app's usual place,
+    `%LocalAppData%\DiffusionNexus`, always**: the old app writes its list there whatever its database's place. **A run with
+    its own data folder (`StudioPaths.HasOwnDataFolder`) never reads it from that usual place**, whatever its settings say:
+    only from the folder above the old database the library import would read (`legacyDatabasePath`) when that lies in a
+    folder named `Data` and is not the usual place (full paths, case and trailing separators ignored), and from nothing for
+    a database path that is not plain and local (two separators at its start: a share, `\\?\`, `\\.\`; relative; blank).
+    A junction that leads to the usual place is accepted as it is: only someone writing a test run's settings can make
+    one. So a test run needs no scratch `legacyDatabasePath` to stay off the owner's list; a scratch `waitlist.json` with
     `"oldAppRead": true` stays as a second guard for checks. An entry the list has is left out; `oldAppRead` is then saved,
     so a removed entry never comes back.
   - **An old entry's picture is kept only when the old list marks it NSFW** (review round 1): the old app stored the

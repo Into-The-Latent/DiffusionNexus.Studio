@@ -344,6 +344,39 @@ public sealed class WaitlistPanelTests : BunitContext
         cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Trim().Should().Be("Free in 1 hour"));
     }
 
+    private static string GoButton(IRenderedComponent<DownloadsPanel> cut, string name) =>
+        cut.FindAll(".job").Single(j => j.QuerySelector(".t")!.TextContent == name).QuerySelector("button.go")!.TextContent;
+
+    [Fact]
+    public void DownloadAll_TheSecondRow_ShowsBusy_WhileItsCallRuns()
+    {
+        // Review round 2: during "Download all free ones" only the first row read "Checking with Civitai…".
+        Entries(FreeOne(1, "First"), FreeOne(2, "Second"), FreeOne(3, "Third"));
+        var gate1 = new TaskCompletionSource();
+        _waitlist.DownloadGate = gate1;
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.all").Click();
+
+        GoButton(cut, "First").Should().Be("Checking with Civitai…");
+        cut.Find("button.all").TextContent.Should().Be("Downloading…");
+        cut.Find("button.all").HasAttribute("disabled").Should().BeTrue();
+
+        var gate2 = new TaskCompletionSource();
+        _waitlist.DownloadGate = gate2;
+        cut.InvokeAsync(gate1.SetResult);
+        cut.WaitForAssertion(() => _waitlist.Downloads.Should().Equal(1, 2));
+        cut.WaitForAssertion(() => cut.FindAll(".job").Should().HaveCount(2));
+        cut.WaitForAssertion(() => GoButton(cut, "Second").Should().Be("Checking with Civitai…", "its call runs"));
+        GoButton(cut, "Third").Should().Be("Download", "its call has not begun");
+        cut.Find("button.all").TextContent.Should().Be("Downloading…", "the run lasts though fewer than two are free");
+
+        _waitlist.DownloadGate = null;
+        cut.InvokeAsync(gate2.SetResult);
+        cut.WaitForAssertion(() => cut.FindAll(".job").Should().BeEmpty());
+        cut.FindAll("button.all").Should().BeEmpty("the run ended, and nothing is free any more");
+    }
+
     [Fact]
     public void DownloadAll_InSfwMode_DownloadsOnlyTheShownOnes()
     {
