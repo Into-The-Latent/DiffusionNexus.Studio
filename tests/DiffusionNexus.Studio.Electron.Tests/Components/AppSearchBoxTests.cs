@@ -76,6 +76,7 @@ public class AppSearchBoxTests : BunitContext
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton(new SearchIndex([new PageSearchSource(), new FakeDatasets(), _loras]));
         Services.AddScoped<PageSearch>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 

@@ -1,0 +1,21 @@
+@using DiffusionNexus.Studio.Downloads.Civitai
+
+@* The page's picture, name and maker at the top of the download dialog. The picture is the one the dialog may show in
+   the content mode (none rather than an NSFW one in SFW mode). *@
+<div class="dl-model">
+    <div class="th" style="@(Picture is { } url ? $"background-image:url('{CssSafe(url)}')" : null)"></div>
+    <div>
+        <div class="t">@Offer.Name</div>
+        <div class="m">@(string.IsNullOrEmpty(Offer.Creator) ? Offer.Type : $"{Offer.Type} · by {Offer.Creator}")</div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ModelOffer Offer { get; set; } = default!;
+
+    [Parameter] public string? Picture { get; set; }
+
+    // The address goes into url('…'): a quote or a bracket must not end it.
+    private static string CssSafe(string url) =>
+        url.Replace("'", "%27", StringComparison.Ordinal).Replace("(", "%28", StringComparison.Ordinal).Replace(")", "%29", StringComparison.Ordinal);
+}

@@ -1,0 +1,328 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@inject ICivitaiOffers Offers
+@inject IDownloads Downloads
+@inject IStudioSettingsStore SettingsStore
+@inject IContentModeService ContentModes
+@inject IDesktopShell Shell
+@inject IFreeSpace Space
+@inject NavigationManager Navigation
+
+@* The one download dialog (#43): a page's versions with what each is to the user, where the ticked ones go, and whether
+   the drive has room. Every page that downloads opens this one, through DownloadPrompt. *@
+@if (_offer is not { IsLora: true } offer)
+{
+    <Dialog Title="Download" ConfirmLabel="" ShowConfirm="false" CancelLabel="@(_loading ? "Cancel" : "Close")" OnConfirm="() => { }" OnCancel="OnClose">
+        @if (_loading)
+        {
+            <LibraryWaiting Text="Asking Civitai" Class="dl-asking" />
+        }
+        else
+        {
+            @if (_offer is { } other)
+            {
+                <ModelHead Offer="other" Picture="@Picture(other)" />
+            }
+            <p class="dl-note">@_problem</p>
+        }
+    </Dialog>
+}
+else
+{
+    <Dialog Title="Download" Summary="@Summary" ConfirmLabel="@(Ticked.Count > 1 ? $"Download {Ticked.Count}" : "Download")"
+            ConfirmDisabled="@(!CanDownload)" OnConfirm="DownloadAsync" OnCancel="OnClose">
+        <ModelHead Offer="offer" Picture="@Picture(offer)" />
+
+        <h4>Versions</h4>
+        @foreach (var version in offer.Versions)
+        {
+            var tickable = version.State == OfferState.Free;
+            var on = _ticked.Contains(version.VersionId);
+            <label class="dl-ver @(on ? "on" : null) @(tickable ? null : "off")">
+                <input type="checkbox" checked="@on" disabled="@(!tickable)" @onchange="e => TickAsync(version, e)" />
+                <span class="dl-ver-name">
+                    <span class="vn">@version.Name</span>
+                    <span class="vm">@(version.BaseModel ?? "Base model not named")</span>
+                </span>
+                <span class="vm">@SizeText.Of(version.SizeBytes)</span>
+                <span class="dl-ver-state">
+                    @switch (version.State)
+                    {
+                        case OfferState.Installed:
+                            <span class="chip have">Installed</span>
+                            break;
+                        case OfferState.InQueue:
+                            <span class="chip">Downloading</span>
+                            break;
+                        case OfferState.Paid:
+                            <span class="chip paid">Paid</span>
+                            <button type="button" class="text-button" @onclick="() => OpenOnCivitaiAsync(version)" @onclick:preventDefault="true">Open on Civitai</button>
+                            break;
+                        case OfferState.EarlyAccess:
+                            <span class="chip paid">@(version.FreeAt is { } at ? $"Early access until {at.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "Early access")</span>
+                            <button type="button" class="text-button" @onclick="() => OpenOnCivitaiAsync(version)" @onclick:preventDefault="true">Open on Civitai</button>
+                            break;
+                        case OfferState.NoFile:
+                            <span class="chip">No file</span>
+                            break;
+                    }
+                </span>
+            </label>
+        }
+
+        <h4>Goes to</h4>
+        <div class="dest">
+            @if (Root is null)
+            {
+                <div class="why">
+                    No LoRA folder is set.
+                    <button type="button" class="text-button" @onclick="OpenSettings">Open Settings</button>
+                    ·
+                    <button type="button" class="text-button" @onclick="PickFolderAsync">Choose a folder…</button>
+                </div>
+            }
+            else
+            {
+                @* The subfolder the sorting adds is in the accent colour. *@
+                <div class="path">@Root@(Subfolder is { Length: > 0 } ? Separator : null)<em>@Subfolder</em></div>
+                <div class="why">
+                    @(_folder is null ? "Your LoRA folder for downloads, sorted as set in Settings." : "The folder you chose, sorted as set in Settings.")
+                    <button type="button" class="text-button" @onclick="ToggleSortAsync">@(_sort ? "Do not sort" : "Sort into subfolders")</button>
+                    ·
+                    <button type="button" class="text-button" @onclick="() => _choosing = !_choosing">Change folder…</button>
+                </div>
+                @if (_choosing)
+                {
+                    <div class="dl-folders" role="menu">
+                        @foreach (var folder in EnabledFolders)
+                        {
+                            <button type="button" role="menuitem" @onclick="() => ChooseAsync(folder)">@folder</button>
+                        }
+                        <button type="button" role="menuitem" @onclick="PickFolderAsync">Another folder…</button>
+                    </div>
+                }
+            }
+        </div>
+        @if (_error is not null)
+        {
+            <p class="dl-error" role="alert">@_error</p>
+        }
+    </Dialog>
+}
+
+@code {
+    [Parameter, EditorRequired] public DownloadAsk Ask { get; set; } = default!;
+
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+
+    /// <summary>The downloads were added: how many. The layout then closes the dialog and says so.</summary>
+    [Parameter] public EventCallback<int> OnAdded { get; set; }
+
+    private const string Separator = "\\";
+
+    private bool _loading = true;
+    private ModelOffer? _offer;
+    private string? _problem;
+    private StudioSettings _settings = new(UpdateChannel.Stable);
+    private readonly HashSet<int> _ticked = [];
+
+    // Another folder than the settings' (one of the LoRA folders, or any the user picked); null: the settings decide.
+    private string? _folder;
+    private bool _sort = true;
+    private bool _choosing;
+    private string? _target;
+    private string? _error;
+    private bool _disposed;
+
+    private IReadOnlyList<VersionOffer> Ticked =>
+        _offer is { } offer ? [.. offer.Versions.Where(v => _ticked.Contains(v.VersionId))] : [];
+
+    private string? Root => _folder ?? DownloadFolders.ForLoras(_settings);
+
+    private IEnumerable<string> EnabledFolders =>
+        (_settings.Imported.LoraFolders ?? []).Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path);
+
+    /// <summary>The part below the folder, shown in the accent colour: what the sorting adds.</summary>
+    private string? Subfolder =>
+        Root is { } root && _target is { } target && target.Length > root.Length && target.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+            ? target[root.Length..].TrimStart('\\', '/')
+            : null;
+
+    private long TickedBytes => Ticked.Sum(v => v.SizeBytes ?? 0);
+
+    private long? Free => Root is null ? null : Space.FreeBytes(_target ?? Root);
+
+    private string Drive => DownloadFailure.DriveOf(_target ?? Root ?? "");
+
+    private bool NoRoom => Ticked.Count > 0 && Free is { } free && free < TickedBytes + DownloadFailure.Reserve;
+
+    private bool CanDownload => Ticked.Count > 0 && Root is not null && !NoRoom;
+
+    private string Summary
+    {
+        get
+        {
+            if (Ticked.Count == 0)
+                return "Nothing ticked";
+
+            if (NoRoom)
+                return DownloadFailure.NoSpace(Drive, TickedBytes + DownloadFailure.Reserve, Free!.Value);
+
+            var files = Ticked.Count == 1 ? "1 file" : $"{Ticked.Count} files";
+            return Free is { } free
+                ? $"{files} · {SizeText.Of(TickedBytes)} · {SizeText.Of(free)} free on {Drive}"
+                : $"{files} · {SizeText.Of(TickedBytes)}";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        ContentModes.Changed += OnModeChanged;
+        _settings = (await SettingsStore.LoadAsync()).Settings;
+
+        OfferAnswer answer;
+        if (Ask.Offer is { } given)
+        {
+            answer = new OfferAnswer(given, OfferProblem.None, null);
+        }
+        else
+        {
+            try
+            {
+                answer = await Offers.FindAsync(Ask.Link ?? "");
+            }
+            catch (Exception)
+            {
+                answer = new OfferAnswer(null, OfferProblem.Failed, CivitaiOffers.FailedText);
+            }
+        }
+
+        _loading = false;
+        _offer = answer.Offer;
+        _problem = answer.Offer is { IsLora: false } other ? NotALora(other.Type) : answer.Text;
+        if (_offer is { IsLora: true } offer
+            && offer.Versions.FirstOrDefault(v => v.VersionId == offer.LinkedVersionId) is { State: OfferState.Free } linked)
+        {
+            _ticked.Add(linked.VersionId);
+        }
+
+        await TargetAsync();
+    }
+
+    /// <summary>"This is a checkpoint. Studio downloads LoRAs for now." with the type's own word.</summary>
+    private static string NotALora(string type)
+    {
+        if (type is "Other" or "Unknown" || string.IsNullOrWhiteSpace(type))
+            return "This is not a LoRA. Studio downloads LoRAs for now.";
+
+        // "TextualInversion" is "textual inversion"; a word in capitals (VAE) stays as it is.
+        var word = type.All(char.IsUpper)
+            ? type
+            : string.Concat(type.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
+        var article = "aeiou".Contains(char.ToLowerInvariant(word[0])) ? "an" : "a";
+        return $"This is {article} {word}. Studio downloads LoRAs for now.";
+    }
+
+    /// <summary>Where the first ticked version goes (the linked one, else the newest, while none is ticked).</summary>
+    private async Task TargetAsync()
+    {
+        _target = null;
+        if (_offer is not { } offer || offer.Versions.Count == 0)
+            return;
+
+        var version = Ticked.FirstOrDefault()
+            ?? offer.Versions.FirstOrDefault(v => v.VersionId == offer.LinkedVersionId)
+            ?? offer.Versions[0];
+        _target = await Offers.TargetDirectoryAsync(offer, version, _folder, _sort);
+    }
+
+    private async Task TickAsync(VersionOffer version, ChangeEventArgs e)
+    {
+        if (e.Value is true)
+            _ticked.Add(version.VersionId);
+        else
+            _ticked.Remove(version.VersionId);
+
+        await TargetAsync();
+    }
+
+    private async Task ToggleSortAsync()
+    {
+        _sort = !_sort;
+        await TargetAsync();
+    }
+
+    private async Task ChooseAsync(string folder)
+    {
+        _choosing = false;
+        _folder = folder;
+        await TargetAsync();
+    }
+
+    private async Task PickFolderAsync()
+    {
+        _choosing = false;
+        if (await Shell.PickFolderAsync("Choose a folder for the download", Root) is { } picked)
+        {
+            _folder = picked;
+            await TargetAsync();
+        }
+    }
+
+    private async Task OpenSettings()
+    {
+        Navigation.NavigateTo("settings");
+        await OnClose.InvokeAsync();
+    }
+
+    /// <summary>The version's page: civitai.red for an NSFW model, civitai.com otherwise, as the old app decides.</summary>
+    private Task OpenOnCivitaiAsync(VersionOffer version)
+    {
+        var host = _offer!.IsNsfw ? "civitai.red" : "civitai.com";
+        return Shell.OpenExternalAsync($"https://{host}/models/{_offer.ModelId}?modelVersionId={version.VersionId}");
+    }
+
+    private async Task DownloadAsync()
+    {
+        if (_offer is not { } offer || !CanDownload)
+            return;
+
+        try
+        {
+            var requests = await Offers.RequestsAsync(offer, [.. _ticked], _folder, _sort, Ask.AskedBy);
+            await Downloads.AddAsync(requests);
+            await OnAdded.InvokeAsync(requests.Count);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
+        {
+            _error = $"The downloads could not be added: {ex.Message}";
+        }
+    }
+
+    // SFW mode: the safe picture or none; NSFW mode: the page's picture. Never an NSFW picture in SFW mode.
+    private string? Picture(ModelOffer offer) =>
+        ContentModes.Mode == ContentMode.Sfw ? offer.SafePictureUrl : offer.PictureUrl ?? offer.SafePictureUrl;
+
+    private void OnModeChanged()
+    {
+        if (_disposed)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ContentModes.Changed -= OnModeChanged;
+    }
+}

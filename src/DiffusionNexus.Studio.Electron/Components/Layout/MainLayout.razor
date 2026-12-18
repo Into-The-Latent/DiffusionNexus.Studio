@@ -4,7 +4,11 @@
 @using DiffusionNexus.Studio.Core.Settings
 @using Microsoft.AspNetCore.Components.Sections
 @using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@using DiffusionNexus.Studio.Electron.Components.Downloads
 @inject IShellSettings ShellSettings
+@inject DownloadPrompt Prompt
+@inject PageSearch Search
 @inject IContentModeService ContentModes
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
@@ -52,6 +56,16 @@
     }
 
     <ShellFooter />
+
+    @* The one download dialog, opened from any page through DownloadPrompt (#43). Keyed by what it was opened for, so a
+       second link starts it afresh. *@
+    @if (Prompt.Current is { } ask)
+    {
+        <DownloadDialog @key="ask" Ask="ask" OnClose="Prompt.Close" OnAdded="OnDownloadsAdded" />
+    }
+
+    @* What the shell just did (downloads added). Pages keep their own notices. *@
+    <Toast @ref="_toast" />
 </div>
 
 <div id="blazor-error-ui" data-nosnippet>
@@ -73,6 +87,7 @@
     {
         ShellSettings.Changed += OnShellSettingsChanged;
         DockedViewer.Changed += OnShellSettingsChanged;
+        Prompt.Changed += OnShellSettingsChanged;
 
         // Program.cs loads both before the first request, so these complete at once. Kept for safety: if
         // a load ever finishes later, its Changed event re-renders every part that shows the mode.
@@ -80,6 +95,16 @@
     }
 
     private void OnShellSettingsChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private Toast? _toast;
+
+    /// <summary>The dialog added downloads: it closes, the search box empties (the link is done), and a notice says so.</summary>
+    private void OnDownloadsAdded(int count)
+    {
+        Prompt.Close();
+        Search.Clear();
+        _toast?.Show(count == 1 ? "1 download added" : $"{count} downloads added");
+    }
 
     private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);
 
@@ -108,6 +133,7 @@
     {
         ShellSettings.Changed -= OnShellSettingsChanged;
         DockedViewer.Changed -= OnShellSettingsChanged;
+        Prompt.Changed -= OnShellSettingsChanged;
 
         // The prerendered instance never got a circuit (no first OnAfterRender), and calling JS there
         // throws InvalidOperationException, not JSDisconnectedException.

@@ -4047,6 +4047,173 @@ html, body {
     color: #fff;
 }
 
+/* ---------- Downloads (#43): the download dialog ---------- */
+
+.dl-model {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin: 2px 0 4px;
+}
+
+.dl-model .th {
+    width: 62px;
+    height: 62px;
+    flex: none;
+    border-radius: 8px;
+    background: #2a2a2a center 20% / cover;
+}
+
+.dl-model .t {
+    font-size: 14px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.dl-model .m {
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.dl-ver {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto auto;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 6px;
+    padding: 8px 10px;
+    border: 1px solid #363636;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.dl-ver:hover {
+    border-color: #555;
+}
+
+.dl-ver.on {
+    border-color: var(--accent);
+    background: rgba(31, 184, 166, .07);
+}
+
+.dl-ver.off {
+    cursor: default;
+}
+
+.dl-ver.off .dl-ver-name,
+.dl-ver.off > .vm {
+    opacity: .65;
+}
+
+.dl-ver-name {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.dl-ver .vn {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dl-ver .vm {
+    color: var(--muted);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.dl-ver-state {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+}
+
+.dl-ver .chip {
+    padding: 1px 7px;
+    border-radius: 9px;
+    background: #333;
+    color: #ddd;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.dl-ver .chip.have {
+    background: rgba(31, 184, 166, .18);
+    color: #9fe3d9;
+}
+
+.dl-ver .chip.paid {
+    background: rgba(240, 179, 94, .16);
+    color: #ffd68a;
+}
+
+.dest {
+    padding: 10px 12px;
+    border: 1px solid #363636;
+    border-radius: 7px;
+}
+
+.dest .path {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.dest .path em {
+    color: #9fe3d9;
+    font-style: normal;
+}
+
+.dest .why {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.dl-folders {
+    display: flex;
+    flex-direction: column;
+    margin-top: 8px;
+    padding: 4px;
+    border: 1px solid #3d3d3d;
+    border-radius: 7px;
+    background: #262626;
+}
+
+.dl-folders button {
+    padding: 6px 9px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.dl-folders button:hover {
+    background: #333;
+}
+
+.dlg-body p.dl-note {
+    margin: 10px 0 4px;
+}
+
+.dlg-body p.dl-error {
+    color: #ff9b9b;
+}
+
+.dl-asking {
+    margin: 10px 0 6px;
+}
+
 /* ---------------------------------------------------------------------------
    MOCKUP pages (slice 2): the marker, the note, the placeholders and the
    Gallery. Goes with Components/Mockups when the real modules arrive.

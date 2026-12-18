@@ -19,9 +19,9 @@ public static class DownloadFailure
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This kind's sentence needs numbers or a folder."),
     };
 
-    /// <param name="drive">"D:", as <see cref="DriveOf"/> names it.</param>
+    /// <param name="drive">"D:", as <see cref="DriveOf"/> names it; the sentence's own colon follows the letter.</param>
     public static string NoSpace(string drive, long needed, long free) =>
-        $"Not enough room on {drive}: {SizeText.Of(needed)} needed, {SizeText.Of(free)} free.";
+        $"Not enough room on {drive.TrimEnd(':')}: {SizeText.Of(needed)} needed, {SizeText.Of(free)} free.";
 
     public static string FolderUnusable(string folder) => $"The folder {folder} cannot be written to.";
 

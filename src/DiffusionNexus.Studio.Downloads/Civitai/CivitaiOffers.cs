@@ -25,7 +25,10 @@ public sealed class CivitaiOffers(
 
     private static readonly CivitaiModelType[] LoraTypes = [CivitaiModelType.LORA, CivitaiModelType.LoCon, CivitaiModelType.DoRA];
 
-    public bool IsModelLink(string text) => Parse(text) is not null;
+    public bool IsModelLink(string text) => IsModelLinkText(text);
+
+    /// <summary><see cref="IsModelLink"/> without an instance: the search box's narrowing asks it on every key.</summary>
+    public static bool IsModelLinkText(string? text) => Parse(text) is not null;
 
     /// <summary>A link that names a model or a version; null for anything else (an image, a bare number, a name).</summary>
     private static CivitaiLinkQuery? Parse(string? text) =>

@@ -23,6 +23,7 @@ public class ShellTests : BunitContext
     private readonly FakeShellSettings _shell = new();
     private readonly FakeContentModeService _mode = new();
     private readonly UpdaterLog _log = new();
+    private readonly FakeCivitaiOffers _offers = new();
 
     public ShellTests()
     {
@@ -35,7 +36,18 @@ public class ShellTests : BunitContext
         Services.AddSingleton(_log);
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
         Services.AddScoped<PageSearch>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.WindowFocus>();
+
+        // The download dialog's (#43).
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(_offers);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
+        Services.AddSingleton<IStudioSettingsStore>(new FakeStudioSettingsStore
+        {
+            Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture\Loras", true)] }),
+        });
+        Services.AddSingleton<IDesktopShell>(new FakeDesktopShell());
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.IFreeSpace>(new NoFreeSpaceAnswer());
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -370,6 +382,31 @@ public class ShellTests : BunitContext
         Render<IndexPage>();
 
         Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/datasets");
+    }
+
+    [Fact]
+    public async Task A_download_prompt_opens_the_one_dialog_and_adding_closes_it_with_a_notice()
+    {
+        const string link = "https://civitai.com/models/2833924";
+        _offers.Answers[link] = new DiffusionNexus.Studio.Downloads.Civitai.OfferAnswer(FakeCivitaiOffers.Sample(), DiffusionNexus.Studio.Downloads.Civitai.OfferProblem.None, null);
+        var cut = RenderLayout();
+        var prompt = Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
+        var search = Services.GetRequiredService<PageSearch>();
+
+        await cut.InvokeAsync(() => prompt.Ask(link));
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
+        await cut.InvokeAsync(() => search.SetText("cyber"));
+        await cut.InvokeAsync(() => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty());
+        cut.Find(".toast").TextContent.Should().Be("1 download added");
+        prompt.Current.Should().BeNull();
+        search.Text.Should().BeEmpty("the link is done: the search box empties");
+    }
+
+    private sealed class NoFreeSpaceAnswer : DiffusionNexus.Studio.Downloads.IFreeSpace
+    {
+        public long? FreeBytes(string folder) => null;
     }
 
     [Fact]

@@ -19,6 +19,7 @@ public static class DownloadsServiceCollectionExtensions
         // ILoraLibrary and IStudioDatabase (AddStudioData) and ICivitaiClient (AddStudioCivitai).
         services.AddSingleton<IDownloadKindHandler, LoraDownloadHandler>();
         services.AddSingleton<ICivitaiOffers, CivitaiOffers>();
+        services.AddSingleton<IFreeSpace, DriveFreeSpace>();
 
         // Until the Installer SDK 2.8.0 package is published, no transfer is possible: NoTransport fails every fetch with a
         // sentence. The SDK transport takes its place in #43's last step.

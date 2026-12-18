@@ -531,8 +531,8 @@ public sealed class DownloadQueueTests : IDisposable
         await StateIs(queue, "civitai:file:1", DownloadState.Failed);
         var job = Job(queue, "civitai:file:1");
         job.Failure.Should().Be(DownloadFailureKind.NoSpace);
-        var drive = Path.GetPathRoot(Loras)!.TrimEnd('\\');
-        job.Message.Should().Be($"Not enough room on {drive}: 1.2 GB needed, 100.0 MB free.");
+        var letter = Path.GetPathRoot(Loras)!.TrimEnd('\\', ':');
+        job.Message.Should().Be($"Not enough room on {letter}: 1.2 GB needed, 100.0 MB free.");
         _transport.Fetches.Should().BeEmpty();
     }
 

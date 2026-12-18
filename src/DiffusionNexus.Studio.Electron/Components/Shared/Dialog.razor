@@ -16,8 +16,8 @@
             {
                 <span class="dlg-sum">@Summary</span>
             }
-            <button type="button" class="dlg-cancel" @onclick="OnCancel">Cancel</button>
-            @if (Busy is null)
+            <button type="button" class="dlg-cancel" @onclick="OnCancel">@CancelLabel</button>
+            @if (Busy is null && ShowConfirm)
             {
                 <button type="button" class="dlg-go @(Danger ? "danger" : null)" disabled="@(ConfirmDisabled || _confirming)" @onclick="ConfirmAsync">@ConfirmLabel</button>
             }
@@ -34,6 +34,12 @@
     [Parameter] public string? Summary { get; set; }
 
     [Parameter, EditorRequired] public string ConfirmLabel { get; set; } = "";
+
+    /// <summary>The other answer's words: "Close" where there is nothing to confirm.</summary>
+    [Parameter] public string CancelLabel { get; set; } = "Cancel";
+
+    /// <summary>False for a dialog that only tells something (a problem): it then has the one answer.</summary>
+    [Parameter] public bool ShowConfirm { get; set; } = true;
 
     [Parameter] public bool ConfirmDisabled { get; set; }
 
