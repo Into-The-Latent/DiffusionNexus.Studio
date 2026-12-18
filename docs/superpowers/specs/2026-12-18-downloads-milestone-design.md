@@ -256,3 +256,41 @@ Class layout inside the two new projects, the persistence format of the queue, t
   before and after each kill, refused saves, and a replay of every kill point (after each disk change and save) for a scenario
   and three random seeds. Against the queue of round 3 they fail (files downloaded again in the rename window, second copies).
   What still depends on timing: the thread pool's interleaving between the random steps (a yield, or about 15 ms now and then).
+
+### #53 the review's leftovers (2026-12-18)
+
+The fifth review of #43 found seven small faults and four holes in the guarantee tests; all fixed in one PR.
+
+- **A retried hand-over is a run:** `RetryAsync` marks the job `HandingOver` with its run (a `TaskCompletionSource` task)
+  under the lock before it looks at the file, and clears both at its end. "Remove" pressed meanwhile waits for it, so an add
+  of the same key can no longer hand the file over a second time. A done job stays a finished row while it is retried:
+  `Shown` does not show it as being handed over, or the queue's line would count "1 being added" for a row its list does not
+  hold.
+- **A file held at the start is not a stranger's:** `VerifyAtStartAsync` uses the three answers of `CheckFileAsync`. One that
+  cannot be read right now fails the job with the existing sentence ("The file is in use by another program right now: …",
+  or the drive's) and keeps its name; "Try again" and the next start look again. `CollisionPolicy.ResolveAsync` looks at the
+  job's own stored name first and never passes it over when its file cannot be read (`CollisionResolution.InUse`; the queue
+  fails the job with the same sentence).
+- **"The drive is not there right now" goes** on a handed-over done job when an add finds its own file again.
+- **Each candidate is hashed once** per naming: the scan remembers what it compared, and the loop does not read it again.
+- **A second Remove** of a job being removed waits for that removal's end, whatever came of it.
+- **"Cancel download" answered late:** the panel reads the job again; one that finished meanwhile, or whose file is being
+  added to the library, is not removed (the dialog said its bytes would be deleted, and there are none to delete).
+- **"· checked"** reads `FileSha256`, the hash Studio compared, not the request's.
+- `Disk(…)` before a file's hash, the handler call and `DownloadFailure.DriveOf`; `FilesBroken` allows two done keys of one
+  content on one file.
+- **Found by the stronger tests:** the save that held a job's chosen name was refused, then Studio was killed between the
+  transport's rename and its state delete. The list knew no name; the folder held the complete file with a lone
+  `.part.json`, which made that name "taken", and the file was downloaded again under the next name. The scan for an earlier
+  copy now lets only a part, a name another job holds or a folder rule a copy out: a transfer always has its part and never
+  writes over a file, so a lone state beside a complete file is a kill's leftover.
+- **The guarantee tests remember what the user asked:** each kill point carries the pauses (not continued since) and the
+  removals of jobs with bytes; a fresh queue must neither run nor queue a paused job, nor bring a removed one back to fetch
+  it from zero. A kill point is taken right after each Pause, with the transfer still unwinding in the scenario
+  (`DiskTransport.CancelsWaitFor`). The random runs meet a drive that is away (an empty folder keeps the file's name taken,
+  as nothing could be written on a drive that is away), a file another program holds, and one it replaced (asked for again
+  before the queue settles); after a kill, files left complete are held now and then while Studio starts, and the replay does
+  the same once more for such kill points. The test's handler takes a file it cannot read now as "not in the library yet".
+  Against the review's four mutations (the removal's mark not saved, a drive away read as "gone", an add that answers with
+  the done job whatever its file holds, a pause not saved when pressed) the guarantee tests now fail, the scenario each time.
+  The Downloads tests take about 38 s (31 s before).
