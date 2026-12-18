@@ -186,3 +186,51 @@ Class layout inside the two new projects, the persistence format of the queue, t
   tried again when the library opens and on "Add it to the library", and "Clear list" keeps it; a handed-over job drops its
   payload; the "New" mark also follows the Civitai page (`DownloadRequest.CivitaiModelId`); the panel's counts follow a mode
   switch; "Civitai asks to wait a moment." stays while the one retry waits, for every link typed meanwhile.
+
+### #44 Browse Civitai (2026-12-18)
+
+- **The client reads a page item by item** when the whole page cannot be read: the models that read stay, the rest is
+  counted in `CivitaiPagedResponse.Unreadable`, and the cursor is kept (Review Focus 2). The plan expected the page to throw
+  and be counted; a whole page has no number of models to count. A body that is not JSON still throws. Two ported client
+  tests that showed the payload in the message now use the single-model endpoint.
+- `BrowseSearch.LoadNextAsync` takes `Func<CivitaiModel, bool>` (the plan: `BrowseResult`): the search holds no installed
+  snapshot, the session judges. A batch counts **its own** new visible cards towards the 50; the old app counted all
+  loaded ones, so its "Load more" was one page whatever the filter hid.
+- `BrowseSearch` takes the catalog's names (for "every base model is no filter"); `BrowseView` carries the text note
+  (`Note`), so `BrowseVisibility.View` takes the text. `BrowseSorter` is its own file (the old sorter's cases for an unknown
+  sort word, a null model and the in-place reorder have nothing to test here).
+- **No automatic top-up after a tick change** (the old `MaybeTopUpVisibleResults`): a tick never asks Civitai; the page
+  says how many it hides, with "Show them", and "Load more" is there (Review Focus 4).
+- `CivitaiLinkLookup` is ported without its log lines (Studio has no log for it). Its status line shows under the link's
+  card, or alone when there is none. An image link says it is not a model link (recipes come with #48).
+- The saved filter is `BrowseFilterSetting` in Core (words); `BrowseFilterSettings` in the Downloads project maps it, and an
+  unknown word there is no saved filter. The store refuses an empty word or name before writing.
+- `ModelOffer` got `DownloadCount`, `ThumbsUpCount`, `PictureRatio`, `SafePictureRatio`, `IsVideoOnly`; `ICivitaiOffers`
+  got `OfferFor`. `CivitaiOffers.NewestFirst` and `StateOf` are shared with `BrowseVisibility`, so a card's badge and the
+  dialog's state are one rule.
+- The page: filter changes search at once (only the text waits, 200 ms on top of the box's); coming back puts the results'
+  text back into the box (`PageSearch.Restore`, new); the scroll place is kept by `shell.js` (`keepScroll`), per window,
+  not by the session. "Open on Civitai" sits at the picture's top left beside the checkbox, on hover. A video-only model
+  shows its still frame, and "Video preview" when that fails to load. "Download {n}" is always in the selection bar (off
+  at 0).
+- **The Civitai rows live in `CivitaiSearchSource`**, the last group: "Search Civitai for …", and for a model link "Show it in
+  Browse Civitai" under the link's dialog row (in its own group, not in `CivitaiLinkSearchSource`, which stays as #43 built
+  it). `SearchEntry.HandOver`, `SearchIndex.Find(…, page)` and `PageSearch.Path` are new; `PageSearch.SetText` lets a model
+  link through on Browse only.
+- The layout empties the box only after a link's dialog (on Browse the box holds the search), and reports the dialog's
+  additions (`DownloadPrompt.Added`), which clear Browse's selection. `DownloadAsk.Several` and
+  `DownloadPrompt.Ask(offers, askedBy)` carry several models; one model is that model's own dialog.
+- `BaseModelFilter` has no save part without `OnSave`: Browse saves its whole filter with its own button.
+- The catalog's cache is `StudioPaths.CivitaiCacheFolder` (`cache\civitai`), not the old app's `%LocalAppData%\DiffusionNexus\Cache`.
+- The route page came with the sidebar entry in the first commit: the shell test wants a page for every entry.
+- **The check in the running app** (headless, scratch folders, anonymous, SFW mode, a counting handler in a build made
+  for the check only): the page opened with 104 cards from two pages (96 hidden by SFW mode); the sidebar showed Train,
+  Models, Images, Create; at 1,440 and 1,000 px, with the panel open, nothing overlapped (the toolbar wraps to two rows at
+  1,000 with the panel). "pixel art" gave 81 cards and the note; "Most downloaded" and SDXL 1.0 sent `sort=Most Downloaded`
+  and `baseModels=SDXL 1.0` and changed the cards. **Civitai refused every anonymous download (11 LoRAs, 5 to 75 MB, old and
+  new): "Civitai wants a key for this download."** So the one click was seen up to the toast, the footer ("N failed") and the
+  panel's sentence with "Open Settings"; a file arriving, the card turning "Installed" and the LoRA Viewer having it were
+  not seen in the running app (the page test covers the card). Three selected cards gave "Download 3" and the dialog of
+  several; a model link on Browse showed its card with "Your link" and the note; on Datasets the same link offered the
+  dialog row and "Show it in Browse Civitai", which opened Browse with the card. Leaving for the LoRA Viewer and coming
+  back sent no request (counted) and showed the same cards.
