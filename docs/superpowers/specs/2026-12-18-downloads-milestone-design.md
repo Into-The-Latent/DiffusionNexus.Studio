@@ -728,3 +728,44 @@ Class layout inside the two new projects, the persistence format of the queue, t
   "Paid" and "Open on Civitai", an unlinked LoRA): "1 download added", the row turned "Downloading", then "Installed" without
   a reload, and the foot "Nothing left to download". Image 152581876 (a re-saved file): the no-data sentence with
   "… still comes from Civitai, so the LoRAs can be downloaded.", the LoRA with "weight unknown".
+
+### #49 Recipes page (2026-12-18)
+
+- **The groups:** the shared grid draws them (`SelectableGrid.HeadingBefore`, owner's choice after the first stop): a heading
+  across the row before a group's first card, never an item, so one grid and one selection model span the day groups. A
+  grid without the parameter renders byte for byte as before (`WithoutHeadings_TheGridIsAsBefore`). The selection model
+  could not be shared by several grids (each grid's `SetItems` replaces the visible list), which is why.
+- **The list is plain code** (`RecipeList`, `RecipeDateGrouper`); `RecipeList.Missing` takes "now" (early access is judged
+  by `TimeProvider`). `OldAppRecipesResult` carries `CopiedIds` (the page is told of each) and `OwedIds`.
+- **The old app's folder rule is one method**, `OldAppFolder.Find`, used by the waitlist (`CivitaiWaitlist.OldAppFile`,
+  name and tests unchanged) and the recipes (`OldAppRecipes.OldRoot`).
+- **Owed recipes** (owner, after Task 1): the marker `old-app-recipes-read` lists, one per line, the ids whose copy failed
+  for a passing reason; the next start tries only those and drops one the old folder no longer has. An empty marker: done.
+- **A newer Studio's recipe** has the broken card's title "Recipe could not be read" and the byline "Made by a newer
+  version of DiffusionNexus Studio". A broken recipe whose folder is gone is dated "now".
+- **Small pictures:** `RecipePreviews` makes them `DatasetPreviews`' way (SkiaSharp, 480 px WebP) in `cache\recipes`,
+  served by `/recipes/pictures/{id}?size=thumb`; no small picture is a 404, never the original.
+- **The day changes:** `RecipesSession` relabels and regroups at local midnight (one `TimeProvider` timer) and when the page
+  is shown, without reading the store.
+- **Opening:** the card's title (a tile tool, with the star) opens the recipe on a click, a double-click on the tile opens
+  it too; the grid's clicks select. One `TileTool` per card holds both buttons.
+- **Texts not in the plan:** the confirm button of both questions is "Delete"; "1 of them is an NSFW recipe that SFW mode
+  hides." (the singular of the plan's sentence); "Download missing LoRAs" without a number while the library is not known
+  (its title then "Checking your library"); "No picture" also on an unreadable card; the page's first read shows the
+  library pages' "Loading"; a failed keep or delete the service did not say itself reads "Could not change the recipe: …" /
+  "Could not delete {N recipes}: …"; the recipe page's star problem uses the same sentence. The search note is the shared
+  one ("1 of 6 recipes matches …").
+- **The check in the running app** (headless, a scratch data folder, a scratch `legacyDatabasePath`
+  `E:\Temp\studio49\oldapp\Data\Diffusion_Nexus-core.db`, a scratch `waitlist.json` with `"oldAppRead": true` and the
+  marker in the scratch `Recipes` before the first start; no key; SFW mode; pictures rated PG only): six pictures from
+  `images?nsfw=None` (152024191, 152001647, 151923281, 152113885, 151947708, 152099386) each opened their recipe ("←
+  Recipes") and the page listed them under "Today · 6 recipes" with status lines; two more (13147295, 28785255) were pasted
+  for small LoRAs. Starred two: "★ Kept 2", and after a restart all eight there with the same two kept. "velvet" (a prompt
+  word) and "Zoom Slider" (a LoRA name) narrowed to one card each; clearing brought all back. Opened from Kept: "← Back to
+  Kept" with "★"; Back gave the Kept view. A recipe opened from History at 376 px of scroll came back at 284 px: the
+  cards' `content-visibility` estimate; removed, it came back at 376 px. "Download missing LoRAs (3)" for the two SD 1.5
+  recipes (Add More Details shared): "3 downloads added", the panel with the three rows, and both cards turned "Ready: all
+  LoRAs are here" without a reload. "Clear history…": "Delete all 6 recipes in History? This frees 12.4 MB. Kept recipes
+  are not touched."; after Yes "History 0", "★ Kept 2", "2 recipes · 19.9 MB on disk". A made-up old app folder with two
+  of the cleared recipes (one marked kept) came over at the next start (History 1, Kept 3, the kept one kept), the marker
+  empty, and the made-up folder's names, sizes and write times were unchanged.

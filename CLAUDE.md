@@ -80,7 +80,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   A new window puts `<AppLogo />` in its header too.
 - **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the search both read
   it. A planned entry is shown dimmed, is not a link and is not in search. The groups (owner, #44): Train (Datasets,
-  Training) · Models (LoRA Viewer, Browse Civitai) · Images (Gallery, Image Comparer) · Create (Image Editor, Workflows)
+  Training) · Models (LoRA Viewer, Browse Civitai) · Images (Gallery, Image Comparer) · Create (Recipes, Image Editor, Workflows)
   · the foot (Installer Manager, Updates, Settings).
 - **One search box for the whole app** (#29, design `docs/superpowers/specs/2026-12-13-one-search-box-design.md`;
   owner decision): `AppSearchBox` in the header. **A page with a list registers for narrowing and never draws a
@@ -746,6 +746,41 @@ with their weights and whether they are installed.
   and adds them through `IDownloads`; a model has its own "Download…" (the dialog); early access has the `WaitButton`.
   The picture comes from `GET /recipes/pictures/{id}` (`RecipePictureEndpoint`), which serves only the file `IRecipes`
   names for the id.
+
+- **The Recipes page** (#49, plan `docs/superpowers/plans/2026-12-18-recipes-page.md`, `/recipes`, first under Create): every
+  pasted picture, in History until the star keeps it (Kept).
+  - **The list is plain code** in `Downloads/Recipes/` (`RecipeList`: card, needs, what a selection misses, the search's
+    match; `RecipeDateGrouper`), a port of the old `RecipeCardViewModel` / `RecipesTabViewModel` with their comments,
+    tested without Blazor. The page draws it on the shared grid with **one heading per day group** (`HeadingBefore`), one
+    selection model across the groups.
+  - **`RecipesSession`** (scoped, one per window) keeps the view, the search text, the selection, the cards and what is
+    installed, so a recipe opened from the list ("← Back to History" / "← Back to Kept"; from a pasted link "← Recipes")
+    comes back to the same view, search, selection and place (`keepScroll`, one place per view). **Who reads the store:**
+    only the session, through `IRecipes.ListAsync` (off the thread, unchanged `recipe.json` files are not parsed again), on
+    its first visit and on `IRecipes.Changed`: one read at a time, at most one more after it. What is installed is read as
+    `BrowseSession` reads it, and a new answer (a LoRA arrived) judges the cards again **from memory**; so does a new day
+    (checked when the page is shown, and by one `TimeProvider` timer at local midnight). Typing narrows after 250 ms and
+    reads nothing. The recipe page uses the same session for its star (`StartListAsync`: the list only).
+  - A card keeps its `RecipeItem` per picture id; its `RecipeCardState` (values and status) is replaced whole, and
+    `RecipeCard` renders only for a new state. "Checking your library" until what is installed is known; then the old app's
+    status line, "Ready: all LoRAs are here" for ready. Small pictures come from `/recipes/pictures/{id}?size=thumb`
+    (`RecipePreviews`, `DatasetPreviews`' way in `cache\recipes`, keyed by the original's path, size and time); a card never
+    loads the original.
+  - **Nothing is deleted without a click**, and every delete asks first, naming what goes: "Delete…" for the selection,
+    "Clear history…" for every readable recipe in History, the ones SFW mode hides named in the question; after Yes each is
+    checked again on disk, so one kept meanwhile stays. Unreadable recipes are shown (never hidden by the mode), never part
+    of "Clear history…", deletable by selecting them; a newer Studio's recipe is shown and never kept, unkept or written.
+  - "Download missing LoRAs ({n})" asks each missing version once across the selection (`RecipeList.Missing`), one pick per
+    model through `ICivitaiOffers.RequestsAsync` (asked by "Recipes"), and names in its title what is left out (not on
+    Civitai, could not be loaded, early access or paid).
+  - **The old app's recipes come over once** (`OldAppRecipes`, `IRecipes.StartAsync` in `Program.cs`): each folder of the
+    old app's `Recipes` whose picture id Studio does not have, copied as it is (so "kept" comes with it) through a staging
+    folder, never overwriting; the old folder is only read (opened sharing read and write). The folder is found by **the
+    waitlist's rule, one shared method** (`OldAppFolder.Find`): a normal run reads `%LocalAppData%\DiffusionNexus\Recipes`;
+    a run with its own data folder never reads that place, only `{folder above a scratch Data database}\Recipes`. The
+    marker `old-app-recipes-read` in Studio's recipes folder says it was done and lists the ids still owed (a copy that
+    failed for a passing reason, tried again at the next start, and only those): a recipe the user deletes never comes
+    back. A test run writes the marker into its scratch `Recipes` before the first start as a second guard.
 
 ## Releasing: the release button
 
