@@ -63,7 +63,8 @@ public static class CollisionPolicy
             yield return $"{stem}_{i}{extension}";
     }
 
-    private static async Task<bool> MatchesAsync(string path, string? expectedSha256, CancellationToken ct)
+    /// <summary>Whether the file there has the SHA-256; false when none is given or the file cannot be read.</summary>
+    internal static async Task<bool> MatchesAsync(string path, string? expectedSha256, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(expectedSha256))
             return false;

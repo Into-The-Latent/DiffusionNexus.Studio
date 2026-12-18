@@ -115,6 +115,15 @@ public sealed record DownloadJob(
     /// transfer slot, cannot be paused, and a removal waits for it and deletes nothing.
     /// </summary>
     public bool HandingOver { get; init; }
+
+    /// <summary>
+    /// The size of the file the job left at <see cref="FinalPath"/> when it arrived; null when it could not be read (or the
+    /// list is older). A file there of another size is not this job's: the path alone never ties a job to a file.
+    /// </summary>
+    public long? FileSize { get; init; }
+
+    /// <summary>The SHA-256 of that file when one was checked (upper-case hex); null when none was.</summary>
+    public string? FileSha256 { get; init; }
 }
 
 /// <summary>The whole queue at one moment.</summary>

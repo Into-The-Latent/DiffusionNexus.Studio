@@ -73,6 +73,37 @@ internal static partial class DriveSpace
         return full;
     }
 
+    /// <summary>
+    /// Whether the drive or share a file lies on can be reached now: some folder on the way to it is there (junctions followed,
+    /// so a link to a share that is offline counts as not there). Only then may a file that is not found be called gone: a
+    /// USB drive or a NAS share that mounts later must not close anything for good. False when it cannot be found out.
+    /// </summary>
+    public static bool IsReachable(string filePath)
+    {
+        try
+        {
+            return Path.GetDirectoryName(Path.GetFullPath(filePath)) is { } folder && NearestExisting(RealFolder(folder)) is not null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The root (drive or share) a file really lies on, for a sentence: "E:\", "\\nas\share".</summary>
+    public static string RootOf(string filePath)
+    {
+        try
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(filePath)) ?? filePath;
+            return Path.GetPathRoot(RealFolder(folder)) ?? folder;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return Path.GetPathRoot(filePath) ?? filePath;
+        }
+    }
+
     /// <summary>The folder itself, or the nearest folder above it that is there; null when none is.</summary>
     private static string? NearestExisting(string full)
     {

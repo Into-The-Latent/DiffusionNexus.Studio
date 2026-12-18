@@ -26,9 +26,13 @@ internal sealed class DownloadsFile(string path)
 
     public string Path { get; } = path;
 
-    /// <summary>A job as the file keeps it: the job, whether its handler still has to run, and whether its file had arrived
-    /// (an older file without the field reads as not arrived).</summary>
-    public sealed record StoredJob(DownloadJob Job, bool ArrivalPending, bool Arrived = false);
+    /// <summary>A job as the file keeps it: the job, whether its handler still has to run, whether its file had arrived, and
+    /// whether its removal had begun (an older file without the fields reads as neither).</summary>
+    /// <param name="Removing">
+    /// Saved before the removal stops or deletes anything: a job loaded with it is never started or shown as a download; the
+    /// start finishes its removal.
+    /// </param>
+    public sealed record StoredJob(DownloadJob Job, bool ArrivalPending, bool Arrived = false, bool Removing = false);
 
     /// <summary>What the file holds.</summary>
     public sealed record Stored(int Format, bool AllPaused, IReadOnlyList<StoredJob> Jobs);
