@@ -149,7 +149,10 @@ public sealed record OfferRequests(IReadOnlyList<DownloadRequest> Requests, IRea
 /// <summary>What Civitai offers for a link, and the download requests for what the user ticked.</summary>
 public interface ICivitaiOffers
 {
-    /// <summary>True for a text that is a link to a Civitai model (with or without a version). Images and bare numbers are not, in this issue.</summary>
+    /// <summary>
+    /// True for a text that is a link to a Civitai model (with or without a version). A bare number is not; nor is a picture
+    /// link, which opens its recipe instead (#48).
+    /// </summary>
     bool IsModelLink(string text);
 
     Task<OfferAnswer> FindAsync(string link, CancellationToken ct = default);

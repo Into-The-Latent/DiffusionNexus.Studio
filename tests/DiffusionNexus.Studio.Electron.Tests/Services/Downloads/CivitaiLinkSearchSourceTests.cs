@@ -44,7 +44,9 @@ public sealed class CivitaiLinkSearchSourceTests
         var source = Source();
 
         source.Find("mihaila", ContentMode.Nsfw).Should().Be(new SearchAnswer([]));
-        source.Find("https://civitai.com/images/1", ContentMode.Nsfw).Entries.Should().BeEmpty();
+        // A picture link is not a model link: its one row opens the recipe (#48), and nothing is looked up.
+        source.Find("https://civitai.com/images/1", ContentMode.Nsfw).Entries.Should().ContainSingle()
+            .Which.Should().Match<SearchEntry>(e => e.Href == "recipe/1" && e.Model == null);
         _offers.Lookups.Should().BeEmpty();
         source.Kind.Should().Be(SearchKind.CivitaiLink);
     }

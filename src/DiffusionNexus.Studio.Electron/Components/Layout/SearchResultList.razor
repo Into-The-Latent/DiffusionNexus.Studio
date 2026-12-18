@@ -44,6 +44,10 @@
                             </span>
                         }
                         <span class="sr-title" title="@entry.Title">@Title(entry.Title)</span>
+                        @if (entry.Detail is { } detail)
+                        {
+                            <span class="sr-detail">@detail</span>
+                        }
                     }
                     else
                     {
