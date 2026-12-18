@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
@@ -32,6 +33,9 @@ builder.Services.AddElectron();
 
 builder.Services.AddStudioCore();
 builder.Services.AddStudioData(new StudioDataOptions(StudioPaths.DatabaseFile, StudioPaths.ThumbnailFolder));
+
+// The one door to Civitai's API: one pacer, one cooldown and one cache behind both lanes.
+builder.Services.AddStudioCivitai();
 
 // The host-owned services. In an extension method rather than loose statements here, because
 // nothing in this file is reachable from a test: it is top-level statements in an executable with

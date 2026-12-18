@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Library;
@@ -74,6 +75,7 @@ public class DependencyInjectionTests
         services.AddStudioData(new StudioDataOptions(
             Path.Combine(folder, "studio.db"), Path.Combine(folder, "thumbnails"), Path.Combine(folder, "old", "Diffusion_Nexus-core.db")));
 
+        services.AddStudioCivitai();
         services.AddStudioHostServices();
         services.AddStudioMockups();
 
@@ -133,6 +135,16 @@ public class DependencyInjectionTests
         var library = provider.GetRequiredService<ILoraLibrary>();
 
         library.Should().BeSameAs(provider.GetRequiredService<ILoraLibrary>());
+    }
+
+    [Fact]
+    public void The_civitai_client_resolves_as_the_gateway_in_both_lanes()
+    {
+        using var provider = BuildAppContainer();
+
+        // Resolving sends nothing: the gateway calls Civitai only when a page asks it something.
+        provider.GetRequiredService<ICivitaiClient>().Should().BeOfType<CivitaiApiGateway>();
+        provider.GetRequiredKeyedService<ICivitaiClient>("background").Should().BeOfType<CivitaiApiGateway>();
     }
 
     [Fact]
