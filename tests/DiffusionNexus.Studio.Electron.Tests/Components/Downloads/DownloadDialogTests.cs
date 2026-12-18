@@ -986,7 +986,7 @@ public sealed class DownloadDialogTests : BunitContext
 
     // ---------- review round 1 of #46 (S8): a Hugging Face file the queue already has ----------
 
-    private const string HfKey = "hf:Comfy-Org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors";
+    private const string HfKey = "hf:comfy-org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors";
 
     private static DownloadJob HfJob(DownloadState state) =>
         FakeDownloads.Job(FakeDownloads.Request(title: "qwen_3_4b.safetensors", key: HfKey, auth: DownloadAuth.HuggingFace) with { Kind = DownloadKind.TextEncoder }, state);
@@ -1128,6 +1128,55 @@ public sealed class DownloadDialogTests : BunitContext
         _hf.Answers[HfLink] = HfFile();
         var file = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(HfLink, null, "a link")).Add(d => d.OnClose, () => { }));
         file.WaitForAssertion(() => file.Find(".dest .dl-outside").TextContent.Should().Be(LoraFolderNote));
+    }
+
+    // ---------- review round 2 of #46: refused files (SMALL 3) and an error nobody expected (BIG 1) ----------
+
+    [Fact]
+    public void RefusedModelFiles_AreNamedOnce_AndTheFreeOneIsAddedByTheSameClick()
+    {
+        _offers.RefusedFileIds.Add(50021);
+        var cut = OpenModel();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+        Go(cut).TextContent.Should().Be("Download 2");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _downloads.Added.Single().Select(r => r.Key).Should().Equal("civitai:file:50022");
+        cut.FindAll(".dl-error").Select(e => e.TextContent).Should().Equal("ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.");
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeFalse("only the refused file is unticked");
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+    }
+
+    [Fact]
+    public void AllModelFilesRefused_AddNothing_AndNameEachOnce()
+    {
+        _offers.RefusedFileIds.UnionWith([50021, 50022]);
+        var cut = OpenModel();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dl-error").TextContent.Should().Be(
+            "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded. ZImage Turbo v2 · ZImage fp8.safetensors is already downloaded."));
+        _downloads.Added.Should().BeEmpty();
+        _added.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("model")]
+    [InlineData("lora")]
+    public void AnErrorNobodyExpected_OnDownload_IsSaid_NotThrown(string what)
+    {
+        _offers.RequestError = new NullReferenceException("Something nobody expected.");
+        var cut = what == "model" ? OpenModel() : Open();
+
+        var click = () => Go(cut).Click();
+
+        click.Should().NotThrow();
+        cut.WaitForAssertion(() => cut.Find(".dl-error").TextContent.Should().Be("The downloads could not be added: Something nobody expected."));
+        _added.Should().BeNull();
     }
 
     private sealed class FakeFreeSpace : IFreeSpace

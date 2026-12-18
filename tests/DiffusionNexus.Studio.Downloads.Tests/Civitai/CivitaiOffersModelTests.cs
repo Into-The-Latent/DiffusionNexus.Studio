@@ -287,11 +287,11 @@ public sealed class CivitaiOffersModelTests
         // The only file asked for is refused; of several it is left out and named.
         var only = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link");
         var refused = (await only.Should().ThrowAsync<OfferRefusedException>()).Which;
-        (refused.Problem, refused.Message).Should().Be((OfferProblem.AlreadyInstalled, "ZImage Turbo v2 is already downloaded."));
+        (refused.Problem, refused.Message).Should().Be((OfferProblem.AlreadyInstalled, "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded."));
 
         var several = await Offers().RequestsAsync([new OfferPick(offer, [CkV2, CkV1])], null, false, "a link");
         several.Requests.Select(r => r.Key).Should().Equal($"civitai:file:{CkV1File}");
-        several.AlreadyInstalled.Should().Equal(new InstalledVersion(CheckpointId, CkV2, "ZImage Turbo v2 is already downloaded."));
+        several.AlreadyInstalled.Should().Equal(new InstalledVersion(CheckpointId, CkV2, "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.") { FileId = CkPrimary });
     }
 
     [Fact]

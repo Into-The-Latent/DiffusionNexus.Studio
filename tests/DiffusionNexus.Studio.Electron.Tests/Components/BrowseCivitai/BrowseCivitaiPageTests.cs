@@ -1157,4 +1157,32 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         Side(cut, "LoRAs").Click();
         cut.WaitForAssertion(() => cut.Find(".bc-installed-unknown").TextContent.Should().Be("Your library is still opening: installed LoRAs are not hidden yet."));
     }
+
+    // ---------- review round 2 of #46 (BIG 1): a library read that fails while the library is open ----------
+
+    [Fact]
+    public void OneClickOnAModel_WhileTheLibraryCannotBeRead_Downloads()
+    {
+        WithModelFolder();
+        _answer = _ => Task.FromResult(Page(Model(1), CheckpointModel(5)));
+        var cut = RenderWithCards(2);
+        _library.InstalledError = new Microsoft.Data.Sqlite.SqliteException("database is locked", 5);
+
+        CardOf(cut, "Model 5").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Single().TargetDirectory.Should().Be(Models + @"\checkpoints");
+    }
+
+    [Fact]
+    public void OneClickOnALora_WhileTheLibraryCannotBeRead_SaysSo_AndAddsNothing()
+    {
+        var cut = RenderWithCards();
+        _library.InstalledError = new Microsoft.Data.Sqlite.SqliteException("database is locked", 5);
+
+        CardOf(cut, "Model 2").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Your library could not be read right now. Try again in a moment."));
+        _downloads.Added.Should().BeEmpty();
+    }
 }

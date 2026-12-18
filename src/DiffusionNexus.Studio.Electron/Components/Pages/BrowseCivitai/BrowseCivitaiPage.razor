@@ -467,8 +467,9 @@
             // The folder went between the two reads: the dialog explains.
             Prompt.Ask(card.Offer, AskedBy);
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException)
+        catch (Exception ex)
         {
+            // Anything else (review round 2 of #46): said, never thrown out of the click, which would end the window's circuit.
             _toast?.Show($"The download could not be added: {ex.Message}");
         }
     }
@@ -513,8 +514,9 @@
             // The folder went between the two reads: the dialog explains.
             Prompt.Ask(card.Offer, AskedBy);
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException)
+        catch (Exception ex)
         {
+            // Anything else (review round 2 of #46): said, never thrown out of the click, which would end the window's circuit.
             _toast?.Show($"The download could not be added: {ex.Message}");
         }
     }

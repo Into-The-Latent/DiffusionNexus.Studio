@@ -806,8 +806,10 @@ else if (_offer is { } model)
             var asked = Ticked.Select(v => (offer.ModelId, v.VersionId)).ToList();
             await AddAsync(() => Offers.RequestsAsync(offer, [.. asked.Select(a => a.VersionId)], _folder, _sort, Ask.AskedBy), asked);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
+        catch (Exception ex)
         {
+            // Every failure of the click is said here (review round 2 of #46): an exception nobody listed (a library or a
+            // queue error) must never escape the handler, which ends the window's circuit.
             _error = $"The downloads could not be added: {ex.Message}";
         }
     }
@@ -825,8 +827,10 @@ else if (_offer is { } model)
             await Downloads.AddAsync([request]);
             await OnAdded.InvokeAsync(1);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
+        catch (Exception ex)
         {
+            // Every failure of the click is said here (review round 2 of #46): an exception nobody listed (a library or a
+            // queue error) must never escape the handler, which ends the window's circuit.
             _error = $"The downloads could not be added: {ex.Message}";
         }
     }
@@ -846,16 +850,19 @@ else if (_offer is { } model)
                 () => Offers.RequestsAsync([.. ticked.Select(r => new OfferPick(r.Offer, [r.Version.VersionId]))], _folder, models ? false : _sort, Ask.AskedBy),
                 [.. ticked.Select(r => (r.Offer.ModelId, r.Version.VersionId))]);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
+        catch (Exception ex)
         {
+            // Every failure of the click is said here (review round 2 of #46): an exception nobody listed (a library or a
+            // queue error) must never escape the handler, which ends the window's circuit.
             _error = $"The downloads could not be added: {ex.Message}";
         }
     }
 
     /// <summary>
-    /// Makes the requests and adds them. When the library has some of the asked versions by now (review round 2 of #44),
-    /// nothing is added: the button's count would not be what was added. The dialog says which, they are no longer ticked,
-    /// and the rows are judged again, so the next click adds exactly what the button names.
+    /// Makes the requests and adds them. When the library has some of the asked LoRA versions by now (review round 2 of
+    /// #44), nothing is added: the button's count would not be what was added. The dialog says which, they are no longer
+    /// ticked, and the rows are judged again, so the next click adds exactly what the button names. A model's refused files
+    /// (review round 2 of #46) are named and unticked, and the free ones are added by the same click.
     /// </summary>
     private async Task AddAsync(Func<Task<OfferRequests>> make, IReadOnlyList<(int ModelId, int VersionId)> asked)
     {
@@ -873,6 +880,11 @@ else if (_offer is { } model)
         if (made.AlreadyInstalled.Count > 0)
         {
             await LeaveOutAsync(made.AlreadyInstalled);
+            if (made.Requests.Count == 0 || made.AlreadyInstalled.Any(i => i.FileId is null))
+                return;
+
+            await Downloads.AddAsync(made.Requests);
+            await OnAdded.InvokeAsync(made.Requests.Count);
             return;
         }
 
@@ -883,12 +895,24 @@ else if (_offer is { } model)
 
     private async Task LeaveOutAsync(IReadOnlyList<InstalledVersion> installed)
     {
-        _error = string.Join(" ", installed.Select(i => i.Text));
+        // Each sentence once; only what was refused is unticked: a model's file, or a LoRA's whole version.
+        _error = string.Join(" ", installed.Select(i => i.Text).Distinct());
         foreach (var version in installed)
         {
-            _ticked.Remove(version.VersionId);
-            if (_offer?.Versions.FirstOrDefault(v => v.VersionId == version.VersionId) is { } offered)
-                _tickedFiles.ExceptWith(offered.Files.Select(f => f.FileId));
+            var offered = _offer?.Versions.FirstOrDefault(v => v.VersionId == version.VersionId);
+            if (version.FileId is { } fileId)
+            {
+                _tickedFiles.Remove(fileId);
+                if (offered is null || !offered.Files.Any(f => _tickedFiles.Contains(f.FileId)))
+                    _ticked.Remove(version.VersionId);
+            }
+            else
+            {
+                _ticked.Remove(version.VersionId);
+                if (offered is not null)
+                    _tickedFiles.ExceptWith(offered.Files.Select(f => f.FileId));
+            }
+
             if (Ask.Several is not null)
                 _tickedModels.Remove(version.ModelId);
         }
