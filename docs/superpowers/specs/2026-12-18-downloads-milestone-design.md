@@ -397,3 +397,23 @@ Class layout inside the two new projects, the persistence format of the queue, t
   installed with v2 still selected, and both files lay in the same folder. "Download…" on v1 opened the dialog with v1 ticked,
   that folder and "Beside the version you have." A LoRA without a Civitai page cannot enter a scratch library without
   Civitai or the old app's database, so that case is covered by the tests only, as is a failing Civitai.
+
+### #45 review round 1 (2026-12-18)
+
+- **"Try again" could ask Civitai twice** (Blazor Server keeps a removed button's handler until the browser acknowledges the
+  render): it does nothing while a question runs, and each time is a question of its own (a fresh cancellation), so an older
+  answer that arrives late is dropped and never replaces good rows.
+- **The test for Review Focus 1 could not fail** (one gate for both lookups: the first answer always landed first). The fake
+  has a gate per lookup (`FakeCivitaiOffers.IdGates`); the first card's answer now arrives after the second card's rows.
+  With the `IsCurrent` check removed (in a scratch copy) it fails.
+- **Every queue or library event was a full read of the library**, side by side. The block judges again one read at a
+  time, with at most one more after it (`BrowseSession.RefreshInstalledAsync`'s rule); the last event's state still shows.
+- **With no LoRA folder in the settings** the dialog started beside a file said it "will not show in the LoRA Viewer", but
+  then the library counts every file. The note now follows `LoraFolderMatcher`: none for no list or an empty list; a list
+  whose folders are all off claims nothing, so there it stays.
+- **The open panel kept the card instance of the double-click.** After a reload the page hands the panel the reloaded
+  instance (same key); the panel keeps its state and focus and reads its detail again quietly with it, so a model row a
+  download added to the card lists its version. The quiet read always uses the current card.
+- Added tests: Review Focus 2 with a version inserted before the selected one (value, files and strip kept; the options'
+  `@key` itself is seen only in the running app), and Review Focus 4 (with Civitai failing or asking to wait, the local
+  part is whole).

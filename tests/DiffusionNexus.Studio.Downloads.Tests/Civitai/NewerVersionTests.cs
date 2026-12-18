@@ -98,6 +98,31 @@ public sealed class NewerVersionTests
         NewerVersion.Of(Offer(V(3, "v3", null, OfferState.Free), V(2, "v2", null, OfferState.Installed))).Should().BeNull();
     }
 
+    /// <summary>More cases against the rule, from review round 1 (they held already).</summary>
+    public static TheoryData<VersionOffer[], int?> MoreCases => new()
+    {
+        // Several installed of one base model: the newest installed decides.
+        { [V(5, "v5", Sdxl, OfferState.Free), V(4, "v4", Sdxl, OfferState.Installed), V(3, "v3", Sdxl, OfferState.Free), V(2, "v2", Sdxl, OfferState.Installed)], 5 },
+        { [V(5, "v5", Sdxl, OfferState.Installed), V(4, "v4", Sdxl, OfferState.Free), V(3, "v3", Sdxl, OfferState.Installed)], null },
+        // Two base models each with a newer one: the first in Civitai's order.
+        { [V(6, "v6", Pony, OfferState.Free), V(5, "v5", Sdxl, OfferState.Free), V(4, "v4", Sdxl, OfferState.Installed), V(3, "v3", Pony, OfferState.Installed)], 6 },
+        // Case differs on both sides.
+        { [V(3, "v3", "pony", OfferState.InQueue), V(2, "v2", "PONY", OfferState.Installed)], 3 },
+        // The installed one has no base model: nothing, whatever is above.
+        { [V(3, "v3", Sdxl, OfferState.Free), V(2, "v2", null, OfferState.Installed)], null },
+        // Only a paid one above the installed: nothing.
+        { [V(4, "v4", Sdxl, OfferState.Paid), V(3, "v3", Sdxl, OfferState.Installed)], null },
+        // A trailing blank is another base model (Civitai sends none).
+        { [V(3, "v3", "SDXL 1.0 ", OfferState.Free), V(2, "v2", Sdxl, OfferState.Installed)], null },
+        // No versions.
+        { [], null },
+    };
+
+    [Theory]
+    [MemberData(nameof(MoreCases))]
+    public void MoreCases_FollowTheRule(VersionOffer[] newestFirst, int? announced) =>
+        (NewerVersion.Of(Offer(newestFirst))?.VersionId).Should().Be(announced);
+
     [Fact]
     public void NoFile_IsNot() =>
         NewerVersion.Of(Offer(V(3, "v3", Sdxl, OfferState.NoFile), V(2, "v2", Sdxl, OfferState.Installed))).Should().BeNull();

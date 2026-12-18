@@ -1,3 +1,4 @@
+using System.Reflection;
 using Bunit;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data.Library;
@@ -263,24 +264,26 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
     // ---------- another card, the same card ----------
 
     [Fact]
-    public void AnotherCard_DropsTheFirstAnswer()
+    public void AnotherCard_TheFirstAnswerArrivingLast_IsDropped()
     {
+        // Review round 1: with one gate for both lookups the first answer always landed first, so the test could not fail.
+        // Here the first card's lookup is held until the second card's rows show.
         Answer(Offer(V(13, "first-v3", OfferState.Free), V(12, "first-v2", OfferState.Installed)), 1);
         Answer(Offer(V(23, "second-v1", OfferState.Installed)), 2);
-        _offers.Gate = new TaskCompletionSource();
+        var first = _offers.IdGates[0] = new TaskCompletionSource();
         var cut = Open(Card(1, name: "First"));
+        cut.Find(".lv-civitai .lv-waiting").GetAttribute("aria-label").Should().Be("Asking Civitai…");
 
         cut.Render(p => p.Add(c => c.Card, Card(2, name: "Second")));
 
         _offers.IdLookups.Should().Equal(1, 2);
         _offers.IdTokens[0].IsCancellationRequested.Should().BeTrue("the first question is given up on");
-        _offers.IdTokens[1].IsCancellationRequested.Should().BeFalse();
-        cut.Find(".lv-civitai .lv-waiting").GetAttribute("aria-label").Should().Be("Asking Civitai…");
-
-        // Both answers arrive; only the second card's is shown.
-        cut.InvokeAsync(_offers.Gate.SetResult);
-
         cut.WaitForAssertion(() => RowNames(cut).Should().Equal("second-v1"));
+
+        // The first card's answer arrives now, after the second's: it never shows.
+        cut.InvokeAsync(first.SetResult);
+
+        RowNames(cut).Should().Equal("second-v1");
         cut.Markup.Should().NotContain("first-v");
         cut.FindAll(".lv-update").Should().BeEmpty();
     }
@@ -317,6 +320,61 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
 
         cut.WaitForAssertion(() => RowNames(cut).Should().Equal("v3", "v2", "v1"));
         _offers.IdLookups.Should().HaveCount(2);
+    }
+
+    // Review round 1: Blazor Server keeps a removed button's handler until the browser acknowledges the render that removed
+    // it, so "Try again" can be reached twice; the tests call the handler as such a late click would (and render after it,
+    // as the event's own render would).
+    private static Task AskAgain(IRenderedComponent<LoraCivitaiVersions> cut) =>
+        (Task)typeof(LoraCivitaiVersions).GetMethod("AskAgainAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(cut.Instance, null)!;
+
+    [Fact]
+    public void TryAgain_ReachedTwice_AsksCivitaiOnce()
+    {
+        _offers.ById[PageId] = new OfferAnswer(null, OfferProblem.TryLater, CivitaiOffers.TryLaterText);
+        var cut = Open();
+        cut.WaitForAssertion(() => cut.Find(".lv-civitai button.text-button").TextContent.Should().Be("Try again"));
+        var held = _offers.IdGates[1] = new TaskCompletionSource();
+        Answer(WithANewerOne());
+
+        cut.InvokeAsync(() =>
+        {
+            _ = AskAgain(cut);
+            _ = AskAgain(cut);
+        });
+
+        _offers.IdLookups.Should().HaveCount(2, "the first question and one Try again: the second click comes while it runs");
+        cut.InvokeAsync(held.SetResult);
+        cut.Render();
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("v3", "v2", "v1"));
+        _offers.IdLookups.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void TryAgain_AnOlderAnswerArrivingAfterANewerOne_IsDropped()
+    {
+        _offers.ById[PageId] = new OfferAnswer(null, OfferProblem.TryLater, CivitaiOffers.TryLaterText);
+        var cut = Open();
+        cut.WaitForAssertion(() => cut.Find(".lv-civitai button.text-button").TextContent.Should().Be("Try again"));
+
+        // An older Try again is held; the guard against a second one while it runs is lifted here, to show the second line
+        // of defence: every Try again is a question of its own, and an older one's answer is dropped.
+        var older = _offers.IdGates[1] = new TaskCompletionSource();
+        cut.InvokeAsync(() => _ = AskAgain(cut));
+        typeof(LoraCivitaiVersions).GetField("_asking", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(cut.Instance, false);
+        Answer(WithANewerOne());
+        cut.InvokeAsync(() => AskAgain(cut));
+        cut.Render();
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("v3", "v2", "v1"));
+        _offers.IdTokens[1].IsCancellationRequested.Should().BeTrue("the newer Try again gives the older up");
+
+        // The older one answers last, with a problem: the good rows stay.
+        _offers.ById[PageId] = new OfferAnswer(null, OfferProblem.TryLater, CivitaiOffers.TryLaterText);
+        cut.InvokeAsync(older.SetResult);
+        cut.Render();
+
+        RowNames(cut).Should().Equal("v3", "v2", "v1");
+        Block(cut).Should().NotContain("Civitai asks to wait a moment.");
     }
 
     [Fact]
@@ -362,6 +420,53 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
         _library.RaiseCardsChanged();
         cut.WaitForAssertion(() => State(Row(cut, "v1")).Should().Be("Installed"));
         _offers.IdLookups.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ManyQueueEvents_AreReadAtMostTwice_AndTheLastStateShows()
+    {
+        // Review round 1: each event was a full read of the library, side by side. Now one read runs, and at most one more
+        // after it for whatever came in meanwhile (BrowseSession.RefreshInstalledAsync's rule).
+        Answer(WithANewerOne());
+        var cut = Open();
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(3));
+
+        _offers.RefreshGate = new TaskCompletionSource();
+        _downloads.RaiseChanged();
+        cut.WaitForAssertion(() => _offers.RefreshCalls.Should().Be(1));
+        for (var i = 0; i < 29; i++)
+        {
+            _downloads.RaiseChanged();
+            _library.RaiseCardsChanged();
+        }
+
+        // The last events' state: v3 arrived.
+        _offers.InstalledNow.Add(103);
+        cut.InvokeAsync(_offers.RefreshGate.SetResult);
+
+        cut.WaitForAssertion(() => State(Row(cut, "v3")).Should().Be("Installed"));
+        cut.WaitForAssertion(() => _offers.RefreshCalls.Should().Be(2));
+        cut.FindAll(".lv-update").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ARefreshOfTheOldCard_IsDropped_ByANewCard()
+    {
+        Answer(WithANewerOne());
+        Answer(Offer(V(23, "second-v1", OfferState.Installed)), 2);
+        var cut = Open();
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(3));
+
+        _offers.RefreshGate = new TaskCompletionSource();
+        _downloads.RaiseChanged();
+        cut.WaitForAssertion(() => _offers.RefreshCalls.Should().Be(1));
+        cut.Render(p => p.Add(c => c.Card, Card(2)));
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("second-v1"));
+
+        cut.InvokeAsync(_offers.RefreshGate.SetResult);
+
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("second-v1"));
+        cut.Markup.Should().NotContain("v3");
     }
 
     [Fact]

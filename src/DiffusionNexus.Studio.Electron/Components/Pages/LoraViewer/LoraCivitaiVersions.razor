@@ -130,8 +130,9 @@
     private bool _busy;
     private bool _showAll;
 
-    // Only the newest refresh's answer is taken.
-    private int _refreshes;
+    // One judgement of the offer at a time, and whether another was asked for meanwhile (review round 1).
+    private bool _refreshing;
+    private bool _refreshAgain;
 
     /// <summary>The folder of the card's shown file: a version from here goes beside it. Null when it cannot be named.</summary>
     private string? Beside => Path.GetDirectoryName(Card.FilePath) is { } folder && !string.IsNullOrWhiteSpace(folder) ? folder : null;
@@ -199,12 +200,18 @@
         _problem = answer.Offer is null ? answer : null;
     }
 
-    /// <summary>"Try again": asks once more, once per click.</summary>
+    /// <summary>
+    /// "Try again": asks once more (review round 1). Blazor Server keeps a removed button's handler until the browser
+    /// acknowledges the render that removed it, so this can be reached twice: while a question runs it does nothing. Each
+    /// time is a question of its own, so an older one's answer, should it still arrive, is dropped by <see cref="IsCurrent"/>.
+    /// </summary>
     private Task AskAgainAsync()
     {
-        if (_ask is not { } ask || Card.CivitaiPageId is not { } pageId)
+        if (_asking || _disposed || Card.CivitaiPageId is not { } pageId)
             return Task.CompletedTask;
 
+        _ask?.Cancel();
+        var ask = _ask = new CancellationTokenSource();
         _problem = null;
         _asking = true;
         return AskAsync(pageId, ask);
@@ -287,29 +294,51 @@
     }
 
     /// <summary>
-    /// The offer judged again by what is installed and queued now, without a call to Civitai. Only the newest refresh's
-    /// answer is taken; one that answers a problem or fails keeps the rows that are shown.
+    /// The offer judged again by what is installed and queued now, without a call to Civitai. Each judgement reads the
+    /// whole library, so it runs once at a time, with at most one more after it however many events arrive meanwhile
+    /// (review round 1; <c>BrowseSession.RefreshInstalledAsync</c>'s rule): the last event's state still reaches the
+    /// screen. An answer for a card that was replaced meanwhile is dropped; one that answers a problem or fails keeps the
+    /// rows that are shown. Runs on the component's dispatcher only, so the two flags need no lock.
     /// </summary>
     private async Task RefreshAsync()
     {
-        if (_offer is not { } offer || _ask is not { } ask)
+        if (_refreshing)
+        {
+            _refreshAgain = true;
             return;
+        }
 
-        var refresh = ++_refreshes;
-        OfferAnswer answer;
+        _refreshing = true;
         try
         {
-            answer = await Offers.RefreshAsync(offer, ask.Token);
+            do
+            {
+                _refreshAgain = false;
+                if (_disposed || _offer is not { } offer || _ask is not { } ask)
+                    return;
+
+                OfferAnswer answer;
+                try
+                {
+                    answer = await Offers.RefreshAsync(offer, ask.Token);
+                }
+                catch (Exception)
+                {
+                    continue;
+                }
+
+                if (IsCurrent(ask) && answer.Offer is { } judged)
+                {
+                    _offer = judged;
+                    StateHasChanged();
+                }
+            }
+            while (_refreshAgain);
         }
-        catch (Exception)
+        finally
         {
-            return;
+            _refreshing = false;
         }
-
-        if (!IsCurrent(ask) || refresh != _refreshes || answer.Offer is not { } judged)
-            return;
-
-        _offer = judged;
     }
 
     // ---------- events: raised on any thread, worked on the component's dispatcher ----------
