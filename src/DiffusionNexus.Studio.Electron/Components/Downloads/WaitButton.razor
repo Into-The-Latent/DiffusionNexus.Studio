@@ -1,0 +1,82 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Downloads.Waitlist
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@inject IWaitlist Waitlist
+@inject DownloadsPanelState Panel
+@inject TimeProvider Clock
+
+@* "Wait 3 days" / "On the waitlist" (#47): the one button for an early-access LoRA, wherever a version is offered (a Browse
+   card, the download dialog, the LoRA Viewer; the recipes of #48 and #49 later). Not on the list, a click puts it there,
+   from what the page already holds (no call to Civitai); on the list, a click opens the panel on the Waitlist tab. A version
+   for sale for good never gets it (its state is Paid), nor does a model that is not a LoRA. It follows the waitlist itself,
+   so a removal in the panel or in another window turns it back. *@
+@if (Offer.IsLora && Version.State == OfferState.EarlyAccess)
+{
+    _shownOnList = OnList;
+    @if (_shownOnList)
+    {
+        <button type="button" class="@Class" @onclick="() => Panel.Open(DownloadsPanelState.Waitlist)" @onclick:preventDefault="true">On the waitlist</button>
+    }
+    else
+    {
+        <button type="button" class="@Class" title="Put it on the waitlist. Studio says when it is free." disabled="@_adding"
+                @onclick="AddAsync" @onclick:preventDefault="true">@WaitText.Button(Version.FreeAt, Clock.GetUtcNow())</button>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public ModelOffer Offer { get; set; } = default!;
+
+    [Parameter, EditorRequired] public VersionOffer Version { get; set; } = default!;
+
+    /// <summary>The version was put on the list (the Browse page toasts it).</summary>
+    [Parameter] public EventCallback<WaitlistEntry> OnAdded { get; set; }
+
+    /// <summary>The button's class: the card's left button, or a text button in a row.</summary>
+    [Parameter] public string? Class { get; set; }
+
+    private bool _shownOnList;
+    private bool _adding;
+    private bool _disposed;
+
+    private bool OnList => Waitlist.Current.Has(Version.VersionId);
+
+    protected override void OnInitialized() => Waitlist.Changed += OnChanged;
+
+    private async Task AddAsync()
+    {
+        if (_adding)
+            return;
+
+        _adding = true;
+        try
+        {
+            if (await Waitlist.AddAsync(Offer, Version.VersionId) == WaitlistAdd.Added
+                && Waitlist.Current.Entries.FirstOrDefault(e => e.VersionId == Version.VersionId) is { } entry)
+            {
+                await OnAdded.InvokeAsync(entry);
+            }
+        }
+        finally
+        {
+            _adding = false;
+        }
+    }
+
+    // Only a change of this version's place on the list renders it.
+    private void OnChanged()
+    {
+        if (_disposed || OnList == _shownOnList)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Waitlist.Changed -= OnChanged;
+    }
+}

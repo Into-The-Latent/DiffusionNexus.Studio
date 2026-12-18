@@ -26,6 +26,7 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
 
     private readonly FakeCivitaiOffers _offers = new();
     private readonly FakeDownloads _downloads = new();
+    private readonly FakeWaitlist _waitlist = new();
     private readonly FakeLoraLibrary _library = new();
 
     public LoraCivitaiVersionsTests()
@@ -33,6 +34,8 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<ICivitaiOffers>(_offers);
         Services.AddSingleton<IDownloads>(_downloads);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>(_waitlist);
+        Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton<ILoraLibrary>(_library);
         Services.AddScoped<DownloadPrompt>();
         Services.AddScoped<DownloadsPanelState>();
@@ -138,7 +141,8 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
         Row(cut, "v9").QuerySelector(".vm")!.TextContent.Should().Be("Pony · 5.0 MB");
         Row(cut, "v8").QuerySelector(".vm").Should().BeNull("neither the base model nor the size is known");
         Row(cut, "v7").QuerySelector(".vm")!.TextContent.Should().Be("Pony");
-        State(Row(cut, "v9")).Should().Be(shown);
+        // The first part of the state: the chip or the button (an early-access row has "Wait …" beside its chip).
+        Row(cut, "v9").QuerySelector(".lv-ver-state > *")!.TextContent.Trim().Should().Be(shown);
 
         var control = Row(cut, "v9").QuerySelector(".lv-ver-state > *")!;
         if (state == OfferState.Free)
@@ -148,6 +152,26 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
 
         if (state == OfferState.EarlyAccess)
             control.GetAttribute("title").Should().Be("Free on 1 Jan 2126");
+    }
+
+    [Fact]
+    public void AnEarlyAccessRow_OffersToWait()
+    {
+        Answer(Offer(V(9, "v9", OfferState.EarlyAccess, freeAt: DateTimeOffset.UtcNow.AddDays(2).AddHours(-1)), V(8, "v8", OfferState.Installed)));
+
+        var cut = Open();
+
+        cut.WaitForAssertion(() => RowNames(cut).Should().Equal("v9", "v8"));
+        var state = Row(cut, "v9").QuerySelector(".lv-ver-state")!;
+        state.QuerySelector(".chip")!.TextContent.Should().Be("Early access");
+        state.QuerySelector(".text-button")!.TextContent.Should().Be("Wait 2 days");
+        Row(cut, "v8").QuerySelector(".text-button").Should().BeNull("only early access is waited for");
+
+        state.QuerySelector(".text-button")!.Click();
+
+        _waitlist.Adds.Should().ContainSingle().Which.VersionId.Should().Be(9);
+        cut.WaitForAssertion(() => Row(cut, "v9").QuerySelector(".lv-ver-state .text-button")!.TextContent.Should().Be("On the waitlist"));
+        Prompt.Current.Should().BeNull("waiting opens no dialog");
     }
 
     // ---------- the banner ----------

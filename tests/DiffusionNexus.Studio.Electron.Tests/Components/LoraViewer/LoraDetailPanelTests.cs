@@ -61,6 +61,8 @@ public class LoraDetailPanelTests : BunitContext
         // The block "On Civitai" (#45): the fixture cards have no Civitai page, so it asks nothing.
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(_offers);
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>(new FakeWaitlist());
+        Services.AddSingleton(TimeProvider.System);
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
 

@@ -8,6 +8,7 @@
 @using DiffusionNexus.Studio.Downloads
 @using DiffusionNexus.Studio.Downloads.Civitai
 @using DiffusionNexus.Studio.Downloads.Civitai.Browse
+@using DiffusionNexus.Studio.Downloads.Waitlist
 @using DiffusionNexus.Studio.Electron.Components.Grid
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
@@ -23,6 +24,7 @@
 @inject DownloadsPanelState Panel
 @inject IDesktopShell Shell
 @inject IJSRuntime JS
+@inject TimeProvider Clock
 
 @* Browse Civitai (#44, mockup "3 Browse"): search, filter and download LoRAs from Civitai. The searching is
    BrowseSearch, the window's state BrowseSession; this page draws them with the shared grid, selection bar, base-model
@@ -115,7 +117,7 @@
                             OnOpen="OpenDialog" Title="c => c.Name" AspectRatio="_safeOnly ? SafeRatio : PictureRatio">
                 <Tile Context="card">
                     <CivitaiCard Card="card" SafeOnly="_safeOnly" OnDownload="DownloadAsync" OnMore="OpenDialog"
-                                 OnOpenPage="OpenPageAsync" OnShowQueue="ShowQueue" />
+                                 OnOpenPage="OpenPageAsync" OnShowQueue="ShowQueue" OnWaitlisted="Waitlisted" />
                 </Tile>
             </SelectableGrid>
 
@@ -537,6 +539,16 @@
     private Task OpenPageAsync(BrowseCard card) => Shell.OpenExternalAsync(card.CivitaiUrl);
 
     private void ShowQueue() => Panel.Open();
+
+    /// <summary>A card put its early-access version on the waitlist (#47): said, with "Show" opening the Waitlist tab.</summary>
+    private void Waitlisted(WaitlistEntry entry)
+    {
+        var what = $"{entry.ModelName} {entry.VersionName} is on the waitlist";
+        _toast?.Show(
+            WaitText.Left(entry.FreeAt, Clock.GetUtcNow()) is { } left ? $"{what}: free in {left}" : what,
+            "Show",
+            () => Panel.Open(DownloadsPanelState.Waitlist));
+    }
 
     // ---------- events: raised on any thread, worked on the page's dispatcher ----------
 

@@ -26,6 +26,7 @@ public sealed class DownloadDialogTests : BunitContext
     private readonly FakeCivitaiOffers _offers = new();
     private readonly FakeHuggingFaceOffers _hf = new();
     private readonly FakeDownloads _downloads = new();
+    private readonly FakeWaitlist _waitlist = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeDesktopShell _shell = new();
     private readonly FakeStudioSettingsStore _settings = new();
@@ -46,6 +47,9 @@ public sealed class DownloadDialogTests : BunitContext
         Services.AddSingleton<ICivitaiOffers>(_ => _realOffers ?? _offers);
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers>(_hf);
         Services.AddSingleton<IDownloads>(_downloads);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>(_waitlist);
+        Services.AddSingleton(TimeProvider.System);
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IDesktopShell>(_shell);
         Services.AddSingleton<IStudioSettingsStore>(_settings);
@@ -112,6 +116,26 @@ public sealed class DownloadDialogTests : BunitContext
     }
 
     [Fact]
+    public void AnEarlyAccessRow_OffersToWait()
+    {
+        var cut = Open();
+
+        // The chip stays; the button comes before "Open on Civitai".
+        Row(cut, "V4").QuerySelector(".chip")!.TextContent.Should().Be("Early access until 2126-01-01");
+        var buttons = Row(cut, "V4").QuerySelectorAll(".text-button").Select(b => b.TextContent.Trim()).ToList();
+        buttons.Should().HaveCount(2);
+        buttons[0].Should().StartWith("Wait ").And.EndWith(" days");
+        buttons[1].Should().Be("Open on Civitai");
+
+        Row(cut, "V4").QuerySelector(".text-button")!.Click();
+
+        _waitlist.Adds.Should().ContainSingle().Which.VersionId.Should().Be(104);
+        cut.WaitForAssertion(() => Row(cut, "V4").QuerySelector(".text-button")!.TextContent.Trim().Should().Be("On the waitlist"));
+        Box(cut, "V4").HasAttribute("checked").Should().BeFalse("the button never ticks the row");
+        _downloads.Added.Should().BeEmpty();
+    }
+
+    [Fact]
     public void PaidAndEarlyAccess_OpenOnCivitai()
     {
         var cut = Open();
@@ -128,7 +152,8 @@ public sealed class DownloadDialogTests : BunitContext
         _offers.Answers[Link] = new OfferAnswer(FakeCivitaiOffers.Sample(nsfw: true), OfferProblem.None, null);
         var cut = Open();
 
-        Row(cut, "V4").QuerySelector(".text-button")!.Click();
+        // V4 is in early access: "Wait …" comes first (#47), then "Open on Civitai".
+        Row(cut, "V4").QuerySelectorAll(".text-button").Single(b => b.TextContent.Trim() == "Open on Civitai").Click();
 
         _shell.OpenedUrls.Should().Equal("https://civitai.red/models/2833924?modelVersionId=104");
     }
