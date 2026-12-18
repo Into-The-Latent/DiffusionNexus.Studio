@@ -56,14 +56,15 @@ public class ShellTests : BunitContext
         Render<MainLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => { })));
 
     [Fact]
-    public void Sidebar_lists_groups_and_entries_in_order()
+    public void Sidebar_ShowsTheGroups_InOrder()
     {
         var cut = Render<Sidebar>();
 
-        cut.FindAll(".grp").Select(e => e.TextContent.Trim()).Should().Equal("Train", "Library", "Create");
+        // The headings are written in capitals by the style sheet.
+        cut.FindAll(".grp").Select(e => e.TextContent.Trim()).Should().Equal("Train", "Models", "Images", "Create");
         cut.Find(".grp").ClassList.Should().Contain("first");
         cut.FindAll(".mod .lbl").Select(e => e.TextContent.Trim()).Should().Equal(
-            "Datasets", "Training", "LoRA Viewer", "Gallery", "Image Comparer",
+            "Datasets", "Training", "LoRA Viewer", "Browse Civitai", "Gallery", "Image Comparer",
             "Image Editor", "Workflows", "Installer Manager", "Updates", "Settings");
     }
 
@@ -74,7 +75,7 @@ public class ShellTests : BunitContext
 
         var gallery = cut.Find("a.mod[href='gallery']");
         gallery.GetAttribute("title").Should().Be("Gallery");
-        cut.FindAll("a.mod").Should().HaveCount(9);
+        cut.FindAll("a.mod").Should().HaveCount(10);
     }
 
     [Fact]

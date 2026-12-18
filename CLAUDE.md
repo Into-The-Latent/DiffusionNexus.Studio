@@ -79,7 +79,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   Icons comment of the `.csproj`) and `<AppLogo />` beside the app name in every window's header.
   A new window puts `<AppLogo />` in its header too.
 - **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the search both read
-  it. A planned entry is shown dimmed, is not a link and is not in search.
+  it. A planned entry is shown dimmed, is not a link and is not in search. The groups (owner, #44): Train (Datasets,
+  Training) · Models (LoRA Viewer, Browse Civitai) · Images (Gallery, Image Comparer) · Create (Image Editor, Workflows)
+  · the foot (Installer Manager, Updates, Settings).
 - **One search box for the whole app** (#29, design `docs/superpowers/specs/2026-12-13-one-search-box-design.md`;
   owner decision): `AppSearchBox` in the header. **A page with a list registers for narrowing and never draws a
   search box of its own.**

@@ -1,10 +1,14 @@
 namespace DiffusionNexus.Studio.Electron.Services;
 
-/// <summary>Where a sidebar entry sits. Train comes first: building datasets is what the app is about.</summary>
+/// <summary>
+/// Where a sidebar entry sits (owner decision for #44). Train comes first: building datasets is what the app is about.
+/// Models holds what is installed and where more comes from; Images the pictures; Create the tools that make something.
+/// </summary>
 public enum NavGroup
 {
     Train,
-    Library,
+    Models,
+    Images,
     Create,
 
     /// <summary>The block at the sidebar's foot: tools and app pages rather than modules.</summary>
@@ -29,9 +33,11 @@ public static class NavItems
         new("Datasets", "datasets", NavGroup.Train, """<path d="M3 7h18M3 12h18M3 17h10"/>"""),
         new("Training", "", NavGroup.Train, """<path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-6"/>""", Planned: true),
 
-        new("LoRA Viewer", "lora-viewer", NavGroup.Library, """<path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11"/>"""),
-        new("Gallery", "gallery", NavGroup.Library, """<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/>"""),
-        new("Image Comparer", "image-comparer", NavGroup.Library, """<path d="M12 3v18M5 7h4v10H5zM15 7h4v10h-4z"/>"""),
+        new("LoRA Viewer", "lora-viewer", NavGroup.Models, """<path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11"/>"""),
+        new("Browse Civitai", "browse-civitai", NavGroup.Models, """<path d="M7 17a4 4 0 0 1-.7-7.9A6 6 0 0 1 17.8 9 4 4 0 0 1 17 17"/><path d="M12 11v10m-3-3 3 3 3-3"/>"""),
+
+        new("Gallery", "gallery", NavGroup.Images, """<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/>"""),
+        new("Image Comparer", "image-comparer", NavGroup.Images, """<path d="M12 3v18M5 7h4v10H5zM15 7h4v10h-4z"/>"""),
 
         new("Image Editor", "image-editor", NavGroup.Create, """<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>"""),
         new("Workflows", "workflows", NavGroup.Create, """<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v3a3 3 0 0 0 3 3h6"/>"""),

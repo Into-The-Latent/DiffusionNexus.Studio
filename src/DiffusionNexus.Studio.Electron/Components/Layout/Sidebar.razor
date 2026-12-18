@@ -4,7 +4,7 @@
 @inject UpdaterLog Log
 
 <nav class="pane @(Collapsed ? "collapsed" : null)">
-    @foreach (var group in new[] { NavGroup.Train, NavGroup.Library, NavGroup.Create })
+    @foreach (var group in new[] { NavGroup.Train, NavGroup.Models, NavGroup.Images, NavGroup.Create })
     {
         @* Train in the accent colour: building datasets is what the app is about. *@
         <div class="grp @(group == NavGroup.Train ? "first" : null)">@group</div>

@@ -53,6 +53,14 @@ public class SearchIndexTests
         Titles(Index().Find("  gallery ", ContentMode.Nsfw)).Should().Equal("Gallery");
 
     [Fact]
+    public void BrowseCivitai_IsFoundByTheSearch()
+    {
+        var found = Index().Find("civitai", ContentMode.Nsfw).Groups.SelectMany(g => g.Shown).ToList();
+
+        found.Select(e => (e.Title, e.Href)).Should().Equal(("Browse Civitai", "browse-civitai"));
+    }
+
+    [Fact]
     public void Search_never_lists_Training() =>
         Index().Find("train", ContentMode.Nsfw).Groups.Should().BeEmpty();
 
