@@ -4499,6 +4499,11 @@ html, body {
     color: #ff9b9b;
 }
 
+/* "Open Settings" after the sentence: Blazor drops the blank between them. */
+.dl .job .s .text-button {
+    margin-left: 6px;
+}
+
 .dl .job .s.ok {
     color: #9fe3b0;
 }
