@@ -6,6 +6,7 @@
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Downloads
 @using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Downloads.Models
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Downloads
@@ -19,16 +20,18 @@
 
 @* The one download dialog (#43): a page's versions with what each is to the user, where the ticked ones go, and whether
    the drive has room. Every page that downloads opens this one, through DownloadPrompt. With several models (Browse
-   Civitai's selection, #44) it lists each model's newest version instead of one model's versions. *@
+   Civitai's selection, #44) it lists each model's newest version instead of one model's versions. A model (#46: a
+   checkpoint, a VAE) lists the files of a ticked version, asks for its kind and goes to the model folder. *@
 @if (Ask.Several is not null && _several is not null)
 {
     var rows = SeveralRows();
-    <Dialog Title="Download selected" Summary="@Summary" ConfirmLabel="@(Ticked.Count > 1 ? $"Download {Ticked.Count}" : "Download")"
+    var models = SeveralAreModels;
+    <Dialog Title="Download selected" Summary="@Summary" ConfirmLabel="@(TickedCount > 1 ? $"Download {TickedCount}" : "Download")"
             ConfirmDisabled="@(!CanDownload)" OnConfirm="DownloadAsync" OnCancel="OnClose">
-        <h4>@LibraryText.Count(rows.Count, "LoRA", "LoRAs")</h4>
+        <h4>@(models ? LibraryText.Count(rows.Count, "model", "models") : LibraryText.Count(rows.Count, "LoRA", "LoRAs"))</h4>
         @foreach (var (model, version) in rows)
         {
-            var tickable = version.State == OfferState.Free && model.IsLora;
+            var tickable = IsTickable(model, version, models);
             var on = tickable && _tickedModels.Contains(model.ModelId);
             <label class="dl-ver @(on ? "on" : null) @(tickable ? null : "off")">
                 <input type="checkbox" checked="@on" disabled="@(!tickable)" @onchange="e => TickModel(model, e)" />
@@ -40,8 +43,11 @@
                 <span class="dl-ver-state">
                     @switch (version.State)
                     {
-                        case var _ when !model.IsLora:
+                        case var _ when !(models ? model.IsModel : model.IsLora):
                             <span class="chip">Not a LoRA</span>
+                            break;
+                        case OfferState.Free when models && model.ProposedKind is null:
+                            <span class="vm">Open it alone to choose its kind</span>
                             break;
                         case OfferState.Installed:
                             <span class="chip have">Installed</span>
@@ -64,14 +70,14 @@
         }
 
         <h4>Goes to</h4>
-        @Destination(SeveralSubfolder)
+        @(models ? ModelDestination(null) : Destination(SeveralSubfolder))
         @if (_error is not null)
         {
             <p class="dl-error" role="alert">@_error</p>
         }
     </Dialog>
 }
-else if (_offer is not { IsLora: true } offer)
+else if (_offer is not { IsLora: true } and not { IsModel: true })
 {
     <Dialog Title="Download" ConfirmLabel="" ShowConfirm="false" CancelLabel="@(_loading ? "Cancel" : "Close")" OnConfirm="() => { }" OnCancel="OnClose">
         @if (_loading)
@@ -88,47 +94,16 @@ else if (_offer is not { IsLora: true } offer)
         }
     </Dialog>
 }
-else
+else if (_offer is { IsLora: true } offer)
 {
-    <Dialog Title="Download" Summary="@Summary" ConfirmLabel="@(Ticked.Count > 1 ? $"Download {Ticked.Count}" : "Download")"
+    <Dialog Title="Download" Summary="@Summary" ConfirmLabel="@(TickedCount > 1 ? $"Download {TickedCount}" : "Download")"
             ConfirmDisabled="@(!CanDownload)" OnConfirm="DownloadAsync" OnCancel="OnClose">
         <ModelHead Offer="offer" Picture="@Picture(offer)" />
 
         <h4>Versions</h4>
         @foreach (var version in offer.Versions)
         {
-            var tickable = version.State == OfferState.Free;
-            var on = _ticked.Contains(version.VersionId);
-            <label class="dl-ver @(on ? "on" : null) @(tickable ? null : "off")">
-                <input type="checkbox" checked="@on" disabled="@(!tickable)" @onchange="e => TickAsync(version, e)" />
-                <span class="dl-ver-name">
-                    <span class="vn">@version.Name</span>
-                    <span class="vm">@(version.BaseModel ?? "Base model not named")</span>
-                </span>
-                <span class="vm">@SizeText.Of(version.SizeBytes)</span>
-                <span class="dl-ver-state">
-                    @switch (version.State)
-                    {
-                        case OfferState.Installed:
-                            <span class="chip have">Installed</span>
-                            break;
-                        case OfferState.InQueue:
-                            <span class="chip">Downloading</span>
-                            break;
-                        case OfferState.Paid:
-                            <span class="chip paid">Paid</span>
-                            <button type="button" class="text-button" @onclick="() => OpenOnCivitaiAsync(version)" @onclick:preventDefault="true">Open on Civitai</button>
-                            break;
-                        case OfferState.EarlyAccess:
-                            <span class="chip paid">@(version.FreeAt is { } at ? $"Early access until {at.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "Early access")</span>
-                            <button type="button" class="text-button" @onclick="() => OpenOnCivitaiAsync(version)" @onclick:preventDefault="true">Open on Civitai</button>
-                            break;
-                        case OfferState.NoFile:
-                            <span class="chip">No file</span>
-                            break;
-                    }
-                </span>
-            </label>
+            @VersionRow(version)
         }
 
         <h4>Goes to</h4>
@@ -139,8 +114,114 @@ else
         }
     </Dialog>
 }
+else if (_offer is { } model)
+{
+    @* A model (#46): its versions, the files of a ticked version, its kind and the model folder. *@
+    <Dialog Title="Download" Summary="@Summary" ConfirmLabel="@(TickedCount > 1 ? $"Download {TickedCount}" : "Download")"
+            ConfirmDisabled="@(!CanDownload)" OnConfirm="DownloadAsync" OnCancel="OnClose">
+        <ModelHead Offer="model" Picture="@Picture(model)" />
+
+        <h4>Versions</h4>
+        @foreach (var version in model.Versions)
+        {
+            @VersionRow(version)
+            @if (_ticked.Contains(version.VersionId) && version.Files.Count > 1)
+            {
+                @foreach (var file in version.Files)
+                {
+                    var fileTickable = file.State == OfferState.Free;
+                    var fileOn = fileTickable && _tickedFiles.Contains(file.FileId);
+                    <label class="dl-file @(fileOn ? "on" : null) @(fileTickable ? null : "off")" @key="file.FileId">
+                        <input type="checkbox" checked="@fileOn" disabled="@(!fileTickable)" @onchange="e => TickFileAsync(version, file, e)" />
+                        <span class="dl-ver-name">
+                            <span class="vn">@file.Name</span>
+                            @if (file.Label.Length > 0)
+                            {
+                                <span class="vm">@file.Label</span>
+                            }
+                        </span>
+                        <span class="vm">@SizeText.Of(file.SizeBytes)</span>
+                        <span class="dl-ver-state">
+                            @switch (file.State)
+                            {
+                                case OfferState.Installed:
+                                    <span class="chip have">Installed</span>
+                                    break;
+                                case OfferState.InQueue:
+                                    <span class="chip">Downloading</span>
+                                    break;
+                            }
+                        </span>
+                    </label>
+                }
+            }
+        }
+
+        <h4>Kind</h4>
+        <div class="dl-kind">
+            <select value="@(_kind?.ToString() ?? "")" @onchange="ChooseKind" aria-label="Kind">
+                @if (_kind is null)
+                {
+                    <option value="">Choose what it is…</option>
+                }
+                @foreach (var kind in ModelKinds.All)
+                {
+                    <option value="@kind">@ModelKinds.Name(kind)</option>
+                }
+            </select>
+            @if (_kind is null)
+            {
+                <span class="why">Studio could not tell what kind of model this is.</span>
+            }
+        </div>
+
+        <h4>Goes to</h4>
+        @ModelDestination(_kind)
+        @if (_error is not null)
+        {
+            <p class="dl-error" role="alert">@_error</p>
+        }
+    </Dialog>
+}
 
 @code {
+    /// <summary>A version's row: its tick, name, base model, size and what it is to the user. The same for a LoRA and a model.</summary>
+    private RenderFragment VersionRow(VersionOffer version) => __builder =>
+    {
+        var tickable = version.State == OfferState.Free;
+        var on = _ticked.Contains(version.VersionId);
+        <label class="dl-ver @(on ? "on" : null) @(tickable ? null : "off")">
+            <input type="checkbox" checked="@on" disabled="@(!tickable)" @onchange="e => TickAsync(version, e)" />
+            <span class="dl-ver-name">
+                <span class="vn">@version.Name</span>
+                <span class="vm">@(version.BaseModel ?? "Base model not named")</span>
+            </span>
+            <span class="vm">@SizeText.Of(version.SizeBytes)</span>
+            <span class="dl-ver-state">
+                @switch (version.State)
+                {
+                    case OfferState.Installed:
+                        <span class="chip have">Installed</span>
+                        break;
+                    case OfferState.InQueue:
+                        <span class="chip">Downloading</span>
+                        break;
+                    case OfferState.Paid:
+                        <span class="chip paid">Paid</span>
+                        <button type="button" class="text-button" @onclick="() => OpenOnCivitaiAsync(version)" @onclick:preventDefault="true">Open on Civitai</button>
+                        break;
+                    case OfferState.EarlyAccess:
+                        <span class="chip paid">@(version.FreeAt is { } at ? $"Early access until {at.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "Early access")</span>
+                        <button type="button" class="text-button" @onclick="() => OpenOnCivitaiAsync(version)" @onclick:preventDefault="true">Open on Civitai</button>
+                        break;
+                    case OfferState.NoFile:
+                        <span class="chip">No file</span>
+                        break;
+                }
+            </span>
+        </label>
+    };
+
     /// <summary>
     /// Where the ticked files go: the folder, the part the sorting adds in the accent colour, and the ways to change both.
     /// One for the dialog of one model and the dialog of several.
@@ -184,6 +265,40 @@ else
             }
         </div>;
 
+    /// <summary>
+    /// Where a model's files go (#46): the model folder with the kind's subfolder in the accent colour ("kind" for several,
+    /// each taking its own), or the folder the user picked, as it is. Never the note about LoRA folders.
+    /// </summary>
+    private RenderFragment ModelDestination(DownloadKind? kind) => @<div class="dest">
+            @if (_folder is { } picked)
+            {
+                <div class="path">@picked</div>
+                <div class="why">
+                    The folder you chose.
+                    <button type="button" class="text-button" @onclick="PickFolderAsync">Change folder…</button>
+                </div>
+            }
+            else if (DownloadFolders.ForModels(_settings) is { } root)
+            {
+                <div class="path">@root@Separator<em>@(Ask.Several is not null ? "kind" : kind is { } k ? ModelKinds.Subfolder(k) : null)</em></div>
+                <div class="why">
+                    @(Ask.Several is null && kind is { } named
+                        ? $"Your folder for models. {ModelKinds.Plural(named)} have their own subfolder."
+                        : "Your folder for models. Each kind has its own subfolder.")
+                    <button type="button" class="text-button" @onclick="PickFolderAsync">Change folder…</button>
+                </div>
+            }
+            else
+            {
+                <div class="why">
+                    No model folder is set.
+                    <button type="button" class="text-button" @onclick="OpenSettings">Open Settings</button>
+                    ·
+                    <button type="button" class="text-button" @onclick="PickFolderAsync">Choose a folder…</button>
+                </div>
+            }
+        </div>;
+
     [Parameter, EditorRequired] public DownloadAsk Ask { get; set; } = default!;
 
     [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
@@ -198,6 +313,10 @@ else
     private string? _problem;
     private StudioSettings _settings = new(UpdateChannel.Stable);
     private readonly HashSet<int> _ticked = [];
+
+    // A model's ticked files, by Civitai's file id, and the kind its files are downloaded as (#46): the proposal at first.
+    private readonly HashSet<int> _tickedFiles = [];
+    private DownloadKind? _kind;
 
     // Another folder than the settings' (one of the LoRA folders, or any the user picked); null: the settings decide.
     private string? _folder;
@@ -217,10 +336,25 @@ else
     /// </summary>
     private string WaitingText => Ask.Link is not null ? "Asking Civitai" : "Checking your library";
 
+    /// <summary>The one offer is a model (#46): its files, its kind and the model folder.</summary>
+    private bool IsModel => Ask.Several is null && _offer is { IsLora: false, IsModel: true };
+
+    /// <summary>The dialog of several lists models (Browse's Models side, #46): there is no LoRA among them.</summary>
+    private bool SeveralAreModels => AreModels(_several ?? []);
+
+    private static bool AreModels(IReadOnlyList<ModelOffer> offers) => offers.Any(o => o.IsModel) && !offers.Any(o => o.IsLora);
+
     private IReadOnlyList<VersionOffer> Ticked =>
         Ask.Several is not null
-            ? [.. SeveralRows().Where(r => IsTickable(r.Offer, r.Version) && _tickedModels.Contains(r.Offer.ModelId)).Select(r => r.Version)]
+            ? [.. SeveralRows().Where(r => IsTickable(r.Offer, r.Version, SeveralAreModels) && _tickedModels.Contains(r.Offer.ModelId)).Select(r => r.Version)]
             : _offer is { } offer ? [.. offer.Versions.Where(v => _ticked.Contains(v.VersionId))] : [];
+
+    /// <summary>A model's ticked files, of its ticked versions, in the offer's order (#46).</summary>
+    private IReadOnlyList<(VersionOffer Version, FileOffer File)> TickedFiles =>
+        [.. Ticked.SelectMany(v => v.Files.Where(f => f.State == OfferState.Free && _tickedFiles.Contains(f.FileId)).Select(f => (v, f)))];
+
+    /// <summary>How many files the button and the foot count: a model's ticked files, else the ticked versions.</summary>
+    private int TickedCount => IsModel ? TickedFiles.Count : Ticked.Count;
 
     /// <summary>The models of the dialog of several, each with its newest version, as far as the content mode shows them.</summary>
     private List<(ModelOffer Offer, VersionOffer Version)> SeveralRows() =>
@@ -248,6 +382,19 @@ else
     private string? Root => _folder ?? DownloadFolders.ForLoras(_settings);
 
     /// <summary>
+    /// Where a model's files go (#46): the picked folder as it is, else the model folder (with the kind's subfolder for one
+    /// model with a kind); null when no model folder is set.
+    /// </summary>
+    private string? ModelTarget =>
+        _folder ?? (IsModel && _kind is { } kind ? ModelKinds.TargetDirectory(_settings, kind, null) : DownloadFolders.ForModels(_settings));
+
+    /// <summary>The folder the drive's room is asked for, and the files go to; null when there is none.</summary>
+    private string? Where =>
+        IsModel || (Ask.Several is not null && SeveralAreModels) ? ModelTarget
+        : Root is null ? null
+        : _target ?? Root;
+
+    /// <summary>
     /// The dialog still goes where the page asked it to start, unsorted (the LoRA Viewer, #45: beside the version the user
     /// has). After "Sort into subfolders" or another folder the usual sentences apply.
     /// </summary>
@@ -267,27 +414,27 @@ else
         (_target ?? Root) is { } where
         && !EnabledFolders.Any(f => FolderPaths.Same(where, f) || FolderPaths.IsInside(where, f));
 
-    private long TickedBytes => Ticked.Sum(v => v.SizeBytes ?? 0);
+    private long TickedBytes => IsModel ? TickedFiles.Sum(t => t.File.SizeBytes ?? 0) : Ticked.Sum(v => v.SizeBytes ?? 0);
 
-    private long? Free => Root is null ? null : Space.FreeBytes(_target ?? Root);
+    private long? Free => Where is { } where ? Space.FreeBytes(where) : null;
 
-    private string Drive => DownloadFailure.DriveOf(_target ?? Root ?? "");
+    private string Drive => DownloadFailure.DriveOf(Where ?? "");
 
-    private bool NoRoom => Ticked.Count > 0 && Free is { } free && free < TickedBytes + DownloadFailure.Reserve;
+    private bool NoRoom => TickedCount > 0 && Free is { } free && free < TickedBytes + DownloadFailure.Reserve;
 
-    private bool CanDownload => Ticked.Count > 0 && Root is not null && !NoRoom;
+    private bool CanDownload => TickedCount > 0 && Where is not null && !NoRoom && (!IsModel || _kind is not null);
 
     private string Summary
     {
         get
         {
-            if (Ticked.Count == 0)
+            if (TickedCount == 0)
                 return "Nothing ticked";
 
             if (NoRoom)
                 return DownloadFailure.NoSpace(Drive, TickedBytes + DownloadFailure.Reserve, Free!.Value);
 
-            var files = Ticked.Count == 1 ? "1 file" : $"{Ticked.Count} files";
+            var files = TickedCount == 1 ? "1 file" : $"{TickedCount} files";
             return Free is { } free
                 ? $"{files} · {SizeText.Of(TickedBytes)} · {SizeText.Of(free)} free on {Drive}"
                 : $"{files} · {SizeText.Of(TickedBytes)}";
@@ -325,7 +472,8 @@ else
             // Every model whose newest version can be downloaded is ticked: the user chose them on the page.
             _loading = false;
             _several = judged;
-            foreach (var model in judged.Where(o => o.Versions.Count > 0 && IsTickable(o, o.Versions[0])))
+            var models = AreModels(judged);
+            foreach (var model in judged.Where(o => o.Versions.Count > 0 && IsTickable(o, o.Versions[0], models)))
                 _tickedModels.Add(model.ModelId);
             return;
         }
@@ -350,11 +498,18 @@ else
 
         _loading = false;
         _offer = answer.Offer;
-        _problem = answer.Offer is { IsLora: false } other ? CivitaiOffers.NotDownloadedYetText(other.Type) : answer.Text;
-        if (_offer is { IsLora: true } offer
+        _problem = answer.Offer is { IsLora: false, IsModel: false } other ? CivitaiOffers.NotDownloadedYetText(other.Type) : answer.Text;
+        if (_offer is { IsLora: false, IsModel: true } asModel)
+        {
+            // A model never goes beside a LoRA (#46): the model folder, unless the user picks another.
+            _folder = null;
+            _kind = asModel.ProposedKind;
+        }
+
+        if (_offer is ({ IsLora: true } or { IsModel: true }) and var offer
             && offer.Versions.FirstOrDefault(v => v.VersionId == offer.LinkedVersionId) is { State: OfferState.Free } linked)
         {
-            _ticked.Add(linked.VersionId);
+            Tick(linked);
         }
 
         await TargetAsync();
@@ -373,14 +528,18 @@ else
         }
     }
 
-    /// <summary>A row of the dialog of several can be ticked: a LoRA, free to download now.</summary>
-    private static bool IsTickable(ModelOffer model, VersionOffer version) => model.IsLora && version.State == OfferState.Free;
+    /// <summary>
+    /// A row of the dialog of several can be ticked: free to download now, and a LoRA among LoRAs, or a model among models
+    /// whose kind Studio could tell (#46: one without a proposal is opened alone to choose it).
+    /// </summary>
+    private static bool IsTickable(ModelOffer model, VersionOffer version, bool models) =>
+        version.State == OfferState.Free && (models ? model.IsModel && model.ProposedKind is not null : model.IsLora);
 
     /// <summary>Where the first ticked version goes (the linked one, else the newest, while none is ticked).</summary>
     private async Task TargetAsync()
     {
         _target = null;
-        if (_offer is not { } offer || offer.Versions.Count == 0)
+        if (_offer is not { } offer || offer.Versions.Count == 0 || IsModel)
             return;
 
         var version = Ticked.FirstOrDefault()
@@ -397,15 +556,51 @@ else
             _tickedModels.Remove(model.ModelId);
     }
 
+    /// <summary>Ticks a version; a model's version ticks its primary file with it (#46).</summary>
+    private void Tick(VersionOffer version)
+    {
+        _ticked.Add(version.VersionId);
+        if (IsModel && (version.Files.FirstOrDefault(f => f.IsPrimary && f.State == OfferState.Free)
+                ?? version.Files.FirstOrDefault(f => f.State == OfferState.Free)) is { } file)
+        {
+            _tickedFiles.Add(file.FileId);
+        }
+    }
+
     private async Task TickAsync(VersionOffer version, ChangeEventArgs e)
     {
         if (e.Value is true)
-            _ticked.Add(version.VersionId);
+        {
+            Tick(version);
+        }
         else
+        {
             _ticked.Remove(version.VersionId);
+            _tickedFiles.ExceptWith(version.Files.Select(f => f.FileId));
+        }
 
         await TargetAsync();
     }
+
+    /// <summary>A model's file (#46); at least one file of a ticked version stays ticked: unticking the last unticks the version.</summary>
+    private async Task TickFileAsync(VersionOffer version, FileOffer file, ChangeEventArgs e)
+    {
+        if (e.Value is true)
+        {
+            _tickedFiles.Add(file.FileId);
+        }
+        else
+        {
+            _tickedFiles.Remove(file.FileId);
+            if (!version.Files.Any(f => _tickedFiles.Contains(f.FileId)))
+                _ticked.Remove(version.VersionId);
+        }
+
+        await TargetAsync();
+    }
+
+    private void ChooseKind(ChangeEventArgs e) =>
+        _kind = Enum.TryParse<DownloadKind>(e.Value as string, out var kind) && ModelKinds.IsModel(kind) ? kind : null;
 
     private async Task ToggleSortAsync()
     {
@@ -423,7 +618,8 @@ else
     private async Task PickFolderAsync()
     {
         _choosing = false;
-        if (await Shell.PickFolderAsync("Choose a folder for the download", Root) is { } picked)
+        var start = IsModel || (Ask.Several is not null && SeveralAreModels) ? ModelTarget : Root;
+        if (await Shell.PickFolderAsync("Choose a folder for the download", start) is { } picked)
         {
             _folder = picked;
             await TargetAsync();
@@ -456,6 +652,19 @@ else
 
         try
         {
+            if (IsModel)
+            {
+                // The ticked files of the ticked versions, as the kind chosen; to the folder picked, else the model folder.
+                var files = TickedFiles;
+                var pick = new OfferPick(offer, [.. files.Select(f => f.Version.VersionId).Distinct()])
+                {
+                    FileIds = [.. files.Select(f => f.File.FileId)],
+                    Kind = _kind,
+                };
+                await AddAsync(() => Offers.RequestsAsync([pick], _folder, sort: false, Ask.AskedBy), [.. files.Select(f => (offer.ModelId, f.Version.VersionId))]);
+                return;
+            }
+
             var asked = Ticked.Select(v => (offer.ModelId, v.VersionId)).ToList();
             await AddAsync(() => Offers.RequestsAsync(offer, [.. asked.Select(a => a.VersionId)], _folder, _sort, Ask.AskedBy), asked);
         }
@@ -473,9 +682,11 @@ else
 
         try
         {
-            var ticked = SeveralRows().Where(r => IsTickable(r.Offer, r.Version) && _tickedModels.Contains(r.Offer.ModelId)).ToList();
+            // Models (#46) each take their proposed kind and their primary file, into the model folder: never sorted.
+            var models = SeveralAreModels;
+            var ticked = SeveralRows().Where(r => IsTickable(r.Offer, r.Version, models) && _tickedModels.Contains(r.Offer.ModelId)).ToList();
             await AddAsync(
-                () => Offers.RequestsAsync([.. ticked.Select(r => new OfferPick(r.Offer, [r.Version.VersionId]))], _folder, _sort, Ask.AskedBy),
+                () => Offers.RequestsAsync([.. ticked.Select(r => new OfferPick(r.Offer, [r.Version.VersionId]))], _folder, models ? false : _sort, Ask.AskedBy),
                 [.. ticked.Select(r => (r.Offer.ModelId, r.Version.VersionId))]);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
@@ -519,6 +730,8 @@ else
         foreach (var version in installed)
         {
             _ticked.Remove(version.VersionId);
+            if (_offer?.Versions.FirstOrDefault(v => v.VersionId == version.VersionId) is { } offered)
+                _tickedFiles.ExceptWith(offered.Files.Select(f => f.FileId));
             if (Ask.Several is not null)
                 _tickedModels.Remove(version.ModelId);
         }

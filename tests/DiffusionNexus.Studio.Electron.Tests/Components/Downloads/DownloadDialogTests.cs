@@ -604,6 +604,243 @@ public sealed class DownloadDialogTests : BunitContext
         prompt.Current.AskedBy.Should().Be("LoRA Viewer");
     }
 
+    // ---------- models (#46) ----------
+
+    private const string ModelLink = "https://civitai.com/models/500";
+    private const string Models = @"X:\Fixture\Models";
+
+    private IRenderedComponent<DownloadDialog> OpenModel(ModelOffer? offer = null, bool withModelFolder = true)
+    {
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = _settings.Settings.Imported with { BaseModelFolders = withModelFolder ? [new(Models, true, true)] : [] },
+        };
+        if (!withModelFolder)
+            _offers.ModelRoot = null;
+        _offers.Answers[ModelLink] = new OfferAnswer(offer ?? FakeCivitaiOffers.ModelSample(), OfferProblem.None, null);
+        return Open(new DownloadAsk(ModelLink, null, "a link"));
+    }
+
+    private static IReadOnlyList<AngleSharp.Dom.IElement> Files(IRenderedComponent<DownloadDialog> cut) => cut.FindAll(".dl-file");
+
+    private static AngleSharp.Dom.IElement File(IRenderedComponent<DownloadDialog> cut, string name) =>
+        Files(cut).Single(f => f.QuerySelector(".vn")!.TextContent.Trim() == name);
+
+    private static void ChooseKind(IRenderedComponent<DownloadDialog> cut, DownloadKind kind) => cut.Find(".dl-kind select").Change(kind.ToString());
+
+    [Fact]
+    public void AModel_ShowsVersionsKindAndTheModelFolder()
+    {
+        var cut = OpenModel();
+
+        cut.Find(".dl-model .m").TextContent.Should().Be("Checkpoint · by maker");
+        cut.FindAll("h4").Select(h => h.TextContent).Should().Equal("Versions", "Kind", "Goes to");
+        cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("v3", "v2", "v1");
+        Row(cut, "v3").QuerySelector(".chip")!.TextContent.Should().Be("Paid");
+        Box(cut, "v2").HasAttribute("checked").Should().BeTrue("the linked version");
+
+        cut.FindAll(".dl-kind option").Select(o => o.TextContent).Should().Equal("Checkpoint", "Diffusion model", "VAE", "Text encoder");
+        cut.Find(".dl-kind select").GetAttribute("value").Should().Be("Checkpoint");
+
+        cut.Find(".dest .path").TextContent.Should().Be(Models + @"\checkpoints");
+        cut.Find(".dest .path em").TextContent.Should().Be("checkpoints");
+        cut.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Checkpoints have their own subfolder.");
+        cut.FindAll(".dest .text-button").Select(b => b.TextContent).Should().Equal("Change folder…");
+        Foot(cut).Should().Be("1 file · 12.0 GB · 1000.0 GB free on X:");
+        Go(cut).TextContent.Should().Be("Download");
+    }
+
+    [Fact]
+    public void AVersionWithSeveralFiles_ListsThem_PrimaryTicked()
+    {
+        var cut = OpenModel();
+
+        Files(cut).Select(f => f.QuerySelector(".vn")!.TextContent.Trim())
+            .Should().Equal("ZImage fp16.safetensors", "ZImage fp8.safetensors", "ZImage-Q4_K_M.gguf");
+        File(cut, "ZImage fp16.safetensors").TextContent.Should().Contain("fp16 · pruned · SafeTensor").And.Contain("12.0 GB");
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeFalse();
+        File(cut, "ZImage-Q4_K_M.gguf").QuerySelector(".chip")!.TextContent.Should().Be("Installed");
+        File(cut, "ZImage-Q4_K_M.gguf").QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+
+        // Ticking the fp8 one as well counts two files; a version with one file lists none under it.
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+        Foot(cut).Should().Be("2 files · 18.0 GB · 1000.0 GB free on X:");
+        Go(cut).TextContent.Should().Be("Download 2");
+
+        Box(cut, "v1").Change(true);
+        Files(cut).Should().HaveCount(3, "v1 has one file: nothing is listed under it");
+        Foot(cut).Should().StartWith("3 files · 30.0 GB");
+    }
+
+    [Fact]
+    public void UntickingTheLastFile_UnticksTheVersion()
+    {
+        var cut = OpenModel();
+
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.Change(false);
+
+        Box(cut, "v2").HasAttribute("checked").Should().BeFalse();
+        Files(cut).Should().BeEmpty("only a ticked version lists its files");
+        Foot(cut).Should().Be("Nothing ticked");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        // Ticking the version again ticks its primary file.
+        Box(cut, "v2").Change(true);
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+    }
+
+    [Fact]
+    public void ChangingTheKind_ChangesTheSubfolder()
+    {
+        var cut = OpenModel();
+
+        ChooseKind(cut, DownloadKind.Vae);
+
+        cut.Find(".dest .path").TextContent.Should().Be(Models + @"\vae");
+        cut.Find(".dest .path em").TextContent.Should().Be("vae");
+        cut.Find(".dest .why").TextContent.Should().Contain("VAEs have their own subfolder.");
+    }
+
+    [Fact]
+    public void NoProposal_DownloadIsOff_UntilAKindIsChosen()
+    {
+        var cut = OpenModel(FakeCivitaiOffers.ModelSample(proposed: null));
+
+        cut.FindAll(".dl-kind option").Select(o => o.TextContent).Should().Equal("Choose what it is…", "Checkpoint", "Diffusion model", "VAE", "Text encoder");
+        cut.Find(".dl-kind").TextContent.Should().Contain("Studio could not tell what kind of model this is.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        ChooseKind(cut, DownloadKind.TextEncoder);
+
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".dest .path em").TextContent.Should().Be("text_encoders");
+        cut.Find(".dl-kind").TextContent.Should().NotContain("could not tell");
+    }
+
+    [Fact]
+    public void NoModelFolder_Explains()
+    {
+        var cut = OpenModel(withModelFolder: false);
+
+        cut.Find(".dest").TextContent.Should().Contain("No model folder is set.");
+        cut.FindAll(".dest .text-button").Select(b => b.TextContent).Should().Equal("Open Settings", "Choose a folder…");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        _shell.PickedFolder = @"W:\Picked";
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Choose a folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Picked"));
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void APickedFolder_IsShownAsItIs()
+    {
+        _shell.PickedFolder = @"W:\Picked";
+        var cut = OpenModel();
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Picked"));
+        cut.FindAll(".dest .path em").Should().BeEmpty("a picked folder is taken as it is, without a subfolder");
+        cut.Find(".dest .why").TextContent.Should().Contain("The folder you chose.");
+    }
+
+    [Fact]
+    public void AModel_NeverShowsTheLoraFolderNote()
+    {
+        var cut = OpenModel();
+
+        cut.FindAll(".dl-outside").Should().BeEmpty();
+        cut.Markup.Should().NotContain("LoRA folders");
+    }
+
+    [Fact]
+    public void AModel_FromTheLoraViewer_GoesToTheModelFolder_NotBesideTheLora()
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Models, true, true)] } };
+        var cut = Open(new DownloadAsk(null, FakeCivitaiOffers.ModelSample(), "LoRA Viewer") { Folder = Root + @"\Krea 2" });
+
+        cut.Find(".dest .path").TextContent.Should().Be(Models + @"\checkpoints");
+    }
+
+    [Fact]
+    public void Download_AsksForTheTickedFiles_WithTheKind()
+    {
+        var cut = OpenModel();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+        ChooseKind(cut, DownloadKind.DiffusionModel);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(2));
+        var pick = _offers.Picks.Should().ContainSingle().Which;
+        pick.VersionIds.Should().Equal(5002);
+        pick.FileIds.Should().BeEquivalentTo([50021, 50022]);
+        pick.Kind.Should().Be(DownloadKind.DiffusionModel);
+        _offers.RequestCalls.Single().Should().Match<(ModelOffer Offer, IReadOnlyCollection<int> Versions, string? Folder, bool Sort, string AskedBy)>(
+            c => c.Folder == null && !c.Sort && c.AskedBy == "a link");
+        _downloads.Added.Single().Should().OnlyContain(r => r.Kind == DownloadKind.DiffusionModel && r.TargetDirectory == Models + @"\diffusion_models");
+    }
+
+    private static ModelOffer OneFileModel(int id, string name, DownloadKind? proposed, string type = "Checkpoint", long size = 2L * 1024 * MB) =>
+        new(id, name, "maker", type, null, false, null, null,
+            [
+                new VersionOffer(id * 10, "v1", "Flux.1 D", size, OfferState.Free, null, $"{name}.safetensors")
+                {
+                    Files = [new FileOffer(id * 100, $"{name}.safetensors", size, "", OfferState.Free, true)],
+                },
+            ],
+            null, false)
+        { IsModel = true, ProposedKind = proposed };
+
+    [Fact]
+    public void SeveralModels_ListThem_WithoutAKindSelect()
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Models, true, true)] } };
+        var cut = OpenSeveral(OneFileModel(1, "Big Checkpoint", DownloadKind.Checkpoint), OneFileModel(2, "Flux VAE", DownloadKind.Vae, "VAE", 300 * MB));
+
+        cut.FindAll("h4").Select(h => h.TextContent).Should().Equal("2 models", "Goes to");
+        cut.FindAll(".dl-kind").Should().BeEmpty();
+        cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("Big Checkpoint", "Flux VAE");
+        cut.FindAll(".dl-ver input").Should().OnlyContain(i => i.HasAttribute("checked"));
+        cut.Find(".dest .path").TextContent.Should().Be(Models + @"\kind");
+        cut.Find(".dest .path em").TextContent.Should().Be("kind");
+        cut.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Each kind has its own subfolder.");
+        cut.FindAll(".dl-outside").Should().BeEmpty();
+        Foot(cut).Should().Be("2 files · 2.3 GB · 1000.0 GB free on X:");
+        Go(cut).TextContent.Should().Be("Download 2");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(2));
+        _offers.Picks.Should().HaveCount(2).And.OnlyContain(p => p.FileIds == null && p.Kind == null);
+        _downloads.Added.Single().Select(r => r.TargetDirectory).Should().Equal(Models + @"\checkpoints", Models + @"\vae");
+    }
+
+    [Fact]
+    public void ARowWithoutAProposal_CannotBeTicked()
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Models, true, true)] } };
+        var cut = OpenSeveral(OneFileModel(1, "Big Checkpoint", DownloadKind.Checkpoint), OneFileModel(2, "Unknown", null));
+
+        var row = cut.FindAll(".dl-ver")[1];
+        row.QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+        row.QuerySelector(".dl-ver-state")!.TextContent.Trim().Should().Be("Open it alone to choose its kind");
+        Go(cut).TextContent.Should().Be("Download");
+    }
+
+    [Fact]
+    public void AnUnsupportedType_SaysSo()
+    {
+        _offers.Answers[ModelLink] = new OfferAnswer(FakeCivitaiOffers.Sample(type: "TextualInversion"), OfferProblem.None, null);
+        var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(ModelLink, null, "a link")).Add(d => d.OnClose, () => { }));
+
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("This is a textual inversion. Studio does not download these yet."));
+        cut.FindAll(".dlg-go").Should().BeEmpty();
+    }
+
     private sealed class FakeFreeSpace : IFreeSpace
     {
         public long? Free { get; set; } = 1000L * 1024 * MB;

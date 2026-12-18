@@ -414,4 +414,22 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
         Block(cut).Should().Contain("This is a textual inversion. Studio does not download these yet.");
         cut.FindAll(".lv-update").Should().BeEmpty();
     }
+
+    [Fact]
+    public void AModel_OpensTheDialog_ForTheModelFolder_NeverBesideTheLora()
+    {
+        // #46: a checkpoint page goes to the model folder, never into the LoRA folder beside the card's file.
+        Answer(FakeCivitaiOffers.ModelSample());
+
+        var cut = Open();
+        cut.WaitForAssertion(() => cut.FindAll(".lv-ver button").Should().NotBeEmpty());
+        Block(cut).Should().NotContain("does not download");
+        cut.FindAll(".lv-update").Should().BeEmpty("no banner for a model");
+
+        cut.FindAll(".lv-ver button").First(b => b.TextContent == "Download…").Click();
+
+        Prompt.Current!.Offer!.IsModel.Should().BeTrue();
+        Prompt.Current.Folder.Should().BeNull();
+        _offers.RequestCalls.Should().BeEmpty();
+    }
 }

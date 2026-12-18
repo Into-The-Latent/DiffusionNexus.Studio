@@ -79,7 +79,7 @@
                         case OfferState.InQueue:
                             <span class="chip">Downloading</span>
                             break;
-                        case OfferState.Free when shown.IsLora:
+                        case OfferState.Free when shown.IsLora || shown.IsModel:
                             <button type="button" class="text-button" @onclick="() => AskFor(shown, version)">Download…</button>
                             break;
                         case OfferState.EarlyAccess:
@@ -228,9 +228,12 @@
     private static string? FreeOn(VersionOffer version) =>
         version.FreeAt is { } at ? $"Free on {at.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}" : null;
 
-    /// <summary>"Download…" on a row: the one dialog, with that version ticked, starting beside the shown file.</summary>
+    /// <summary>
+    /// "Download…" on a row: the one dialog, with that version ticked, starting beside the shown file. A model (#46) never
+    /// goes beside a LoRA: its dialog starts with the model folder.
+    /// </summary>
     private void AskFor(ModelOffer offer, VersionOffer version) =>
-        Prompt.Ask(offer with { LinkedVersionId = version.VersionId }, AskedBy, Beside);
+        Prompt.Ask(offer with { LinkedVersionId = version.VersionId }, AskedBy, offer.IsModel ? null : Beside);
 
     /// <summary>
     /// The banner's one click: the newer version beside the shown file, not sorted, so it joins the same card. Without a
