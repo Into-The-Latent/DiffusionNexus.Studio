@@ -22,6 +22,8 @@ public abstract class SettingsSectionContext : BunitContext
 
     internal LoraFolderChanges FolderChanges { get; } = new();
 
+    internal ModelFolderChanges ModelFolderChanges { get; } = new();
+
     internal FakeApiKeyCheck Check { get; } = new();
 
     internal ApiKeys Keys { get; }
@@ -50,6 +52,7 @@ public abstract class SettingsSectionContext : BunitContext
         Services.AddSingleton<IStudioSettingsStore>(Settings);
         Services.AddSingleton<IDesktopShell>(Shell);
         Services.AddSingleton(FolderChanges);
+        Services.AddSingleton(ModelFolderChanges);
         Services.AddSingleton<IApiKeys>(Keys);
         Services.AddSingleton<IApiKeyCheck>(Check);
         Services.AddSingleton<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>(Import);

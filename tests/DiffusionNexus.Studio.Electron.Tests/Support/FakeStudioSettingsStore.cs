@@ -9,7 +9,14 @@ namespace DiffusionNexus.Studio.Electron.Tests.Support;
 /// </summary>
 internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 {
-    public StudioSettings Settings { get; set; } = new(UpdateChannel.Stable);
+    // Volatile: a save that ends after the page was left writes it on another thread than the test reads it on.
+    private volatile StudioSettings _settings = new(UpdateChannel.Stable);
+
+    public StudioSettings Settings
+    {
+        get => _settings;
+        set => _settings = value;
+    }
 
     /// <summary>When set, <see cref="LoadAsync"/> throws it.</summary>
     public Exception? LoadError { get; set; }

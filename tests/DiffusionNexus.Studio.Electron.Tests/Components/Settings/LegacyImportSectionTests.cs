@@ -987,6 +987,7 @@ public class LegacyImportSectionTests : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>(new SettingsSectionContext.FakeApiKeyCheck());
         Services.AddScoped<WindowFocus>();
         Services.AddSingleton<IFolderReachability>(new FolderReachability());
+        Services.AddSingleton(new DiffusionNexus.Studio.Core.Settings.ModelFolderChanges());
         SetRendererInfo(new Microsoft.AspNetCore.Components.RendererInfo("Server", isInteractive: true));
 
         var page = Render<SettingsPage>();

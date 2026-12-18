@@ -169,4 +169,45 @@ public class ApiKeyCheckTests
         result.Text.Should().NotContain(Key);
         result.ToString().Should().NotContain(Key);
     }
+
+    // ---------- review round 2: what a key may hold ----------
+
+    [Theory]
+    [InlineData("abcä123")]
+    [InlineData("abc\u200B123")]
+    [InlineData("abc 123")]
+    [InlineData("abc\t123")]
+    public async Task ANonAsciiKey_IsNotAKey_AndNoRequestIsMade(string key)
+    {
+        var (check, handler) = With(HttpStatusCode.OK);
+
+        var result = await check.CheckAsync(ApiKeyKind.Civitai, key);
+
+        result.Should().Be(new KeyCheck(KeyVerdict.NotAKey, "This does not look like a key: it holds a character a key cannot have."));
+        handler.Requests.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("abc\n123")]
+    [InlineData("abc\r\n123")]
+    public async Task AKeyWithALineBreakInside_DoesNotThrow(string key)
+    {
+        var (check, handler) = With(HttpStatusCode.OK);
+
+        var result = await check.CheckAsync(ApiKeyKind.HuggingFace, key);
+
+        result.Verdict.Should().Be(KeyVerdict.NotAKey);
+        handler.Requests.Should().BeEmpty();
+    }
+
+    // Whatever else building or sending the request throws is no verdict about the key, and never escapes.
+    [Fact]
+    public async Task AnyOtherFailure_NotChecked()
+    {
+        var (check, _) = With((_, _) => throw new InvalidOperationException("odd " + Key));
+
+        var result = await check.CheckAsync(ApiKeyKind.Civitai, Key);
+
+        result.Should().Be(new KeyCheck(KeyVerdict.NotChecked, "It could not be tried: the request could not be made."));
+    }
 }

@@ -168,4 +168,30 @@ public class ApiKeysTests : IDisposable
         keys.ToString().Should().NotContain("abc123");
         (await new JsonStudioSettingsStore(SettingsPath).LoadAsync()).ToString().Should().NotContain("321cba");
     }
+
+    // ---------- review round 2: what a key may hold ----------
+
+    [Theory]
+    [InlineData("abc123", true)]
+    [InlineData("hf_AbC-._~!#$%&'*+/=?^`|{}[]:;<>,@\"\\0", true)]
+    [InlineData("abcä123", false)]
+    [InlineData("abc\u200B123", false)]
+    [InlineData("abc 123", false)]
+    [InlineData("abc\t123", false)]
+    [InlineData("abc\n123", false)]
+    [InlineData("abc\u007F", false)]
+    [InlineData("", false)]
+    public void IsPlausible_PrintableAsciiWithoutBlanks(string key, bool expected) => ApiKeys.IsPlausible(key).Should().Be(expected);
+
+    [Theory]
+    [InlineData("abcä123")]
+    [InlineData("abc\u200B123")]
+    [InlineData("abc 123")]
+    public async Task Save_ANonAsciiKey_Throws(string key)
+    {
+        var save = () => Keys().SaveAsync(ApiKeyKind.Civitai, key);
+
+        (await save.Should().ThrowAsync<ArgumentException>()).Which.Message.Should().NotContain(key);
+        File.Exists(SettingsPath).Should().BeFalse();
+    }
 }

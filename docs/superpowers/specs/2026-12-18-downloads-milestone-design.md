@@ -130,3 +130,11 @@ Class layout inside the two new projects, the persistence format of the queue, t
     DiffusionNexus".
   - **Not fixed, on purpose:** unknown fields inside a list entry are dropped when the list is rewritten; no build writes
     any.
+- **Review round 2:**
+  - An entry with a blank path is never a download folder (`DownloadFolders`, also by choice or `isDefault`); the sections
+    mark by `ForLorasAt` / `ForModelsAt`.
+  - A key holds only printable ASCII without blanks (`ApiKeys.IsPlausible`). Anything else is `KeyVerdict.NotAKey` without a
+    request ("This does not look like a key: it holds a character a key cannot have."), with no "Save it anyway", and
+    `ApiKeys.SaveAsync` refuses it. `ApiKeyCheck` answers `NotChecked` for any other failure of building or sending the request.
+  - New singleton `ModelFolderChanges`; both folder sections read the file again when their list changed elsewhere (also by a
+    section that was left), never on their own raise.

@@ -22,7 +22,7 @@
         var folders = settings.Imported.LoraFolders ?? [];
         var target = DownloadFolders.ForLoras(settings);
         <div class="li-part">
-            <FolderList Rows="@Rows(folders, target)" Generation="_generation" OnEnabled="SetEnabledAsync"
+            <FolderList Rows="@Rows(settings)" Generation="_generation" OnEnabled="SetEnabledAsync"
                         OnUseForDownloads="UseForDownloadsAsync" OnRemove="at => _removing = at" />
             @if (target is null)
             {
@@ -79,6 +79,9 @@
     private ImportPhase _phase;
     private bool _disposed;
 
+    // True while this section raises LoraFolderChanges itself (the handlers run inside Raise, on this thread).
+    private bool _raising;
+
     // One step after the other: the reads and the changes. A change queued here is saved also after the page was left;
     // only the page's own display is then not updated.
     private Task _steps = Task.CompletedTask;
@@ -90,6 +93,7 @@
         _phase = Import.Current.Phase;
         Focus.Returned += OnReturned;
         Import.Changed += OnImportChanged;
+        FolderChanges.Changed += OnFoldersChanged;
         await Queue(ReadAsync);
     }
 
@@ -98,6 +102,16 @@
         _disposed = true;
         Focus.Returned -= OnReturned;
         Import.Changed -= OnImportChanged;
+        FolderChanges.Changed -= OnFoldersChanged;
+    }
+
+    // Another instance of this section changed the list, perhaps one that was left before its change landed (review
+    // round 2): read the file again. Not for this section's own raise: its change already shows the list the edit returned.
+    private void OnFoldersChanged()
+    {
+        if (_raising) return;
+
+        Post(() => Queue(ReadAsync));
     }
 
     // Another window or the old app may have changed the file, and the folders may have come back.
@@ -143,10 +157,11 @@
         StateHasChanged();
     }
 
-    private IReadOnlyList<FolderList.Row> Rows(IReadOnlyList<FolderSetting> folders, string? target)
+    private IReadOnlyList<FolderList.Row> Rows(StudioSettings settings)
     {
-        // The first enabled entry that ForLoras names: an imported list may hold one folder twice.
-        var marked = target is null ? -1 : folders.ToList().FindIndex(f => f.Enabled && f.Path == target);
+        // By place, with DownloadFolders' own rule: a list may hold one folder twice, and an empty entry is never marked.
+        var folders = settings.Imported.LoraFolders ?? [];
+        var marked = DownloadFolders.ForLorasAt(settings);
         return [.. folders.Select((f, i) => new FolderList.Row(f.Path, f.Enabled, i == marked, !_unreachable.Contains(f.Path)))];
     }
 
@@ -227,9 +242,20 @@
             return;
         }
 
-        // The LoRA Viewer's cards follow the folders: told also when the page is gone.
+        // The LoRA Viewer's cards and the other instances of this section follow the folders: told also when the page is
+        // gone.
         if (changed)
-            FolderChanges.Raise();
+        {
+            _raising = true;
+            try
+            {
+                FolderChanges.Raise();
+            }
+            finally
+            {
+                _raising = false;
+            }
+        }
 
         if (_settings is { } settings)
             _settings = settings with { Imported = settings.Imported with { LoraFolders = after } };

@@ -14,9 +14,12 @@ public class LoraFoldersSectionTests : SettingsSectionContext
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
+    // Raised on the renderer's thread, or on whatever thread a save ends on after the page was left: counted safely.
     private int _raised;
 
-    public LoraFoldersSectionTests() => FolderChanges.Changed += () => _raised++;
+    public LoraFoldersSectionTests() => FolderChanges.Changed += () => Interlocked.Increment(ref _raised);
+
+    private int Raised => Volatile.Read(ref _raised);
 
     private void Listed(string? chosen, params FolderSetting[] folders) =>
         Settings.Settings = new StudioSettings(UpdateChannel.Stable, LoraDownloadFolder: chosen)
@@ -90,7 +93,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
 
         cut.WaitForAssertion(() => Paths(cut).Should().Equal(Existing, Second), Patience);
         Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, true), new FolderSetting(Second, true));
-        _raised.Should().Be(1);
+        Raised.Should().Be(1);
     }
 
     [Fact]
@@ -104,7 +107,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
         Shell.FolderPickCalls.Should().Be(1);
         Settings.SavedKeys.Should().BeEmpty();
         Paths(cut).Should().Equal(Existing);
-        _raised.Should().Be(0);
+        Raised.Should().Be(0);
     }
 
     [Fact]
@@ -119,7 +122,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
         cut.WaitForAssertion(() => cut.Find(".li-error").TextContent.Should().Be("This folder is already in the list."), Patience);
         Settings.SavedKeys.Should().BeEmpty();
         Paths(cut).Should().Equal(@"E:\AI\Loras");
-        _raised.Should().Be(0);
+        Raised.Should().Be(0);
     }
 
     [Fact]
@@ -150,7 +153,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
         Settings.Settings.LoraDownloadFolder.Should().Be(Existing, "the choice stays; the mark moves by itself");
         Row(cut, Existing).QuerySelector(".fl-on")!.HasAttribute("checked").Should().BeFalse();
         cut.FindAll(".li-error").Should().BeEmpty();
-        _raised.Should().Be(1);
+        Raised.Should().Be(1);
     }
 
     [Fact]
@@ -165,7 +168,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
         cut.WaitForAssertion(() => Row(cut, Second).QuerySelector(".fl-mark").Should().NotBeNull(), Patience);
         Settings.Settings.LoraDownloadFolder.Should().Be(Second);
         Settings.SavedKeys.Should().Equal("loraDownloadFolder");
-        _raised.Should().Be(0, "the list itself did not change");
+        Raised.Should().Be(0, "the list itself did not change");
     }
 
     [Fact]
@@ -188,7 +191,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
         cut.FindAll(".dlg").Should().BeEmpty();
         Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Second, true));
         Directory.Exists(Existing).Should().BeTrue("no file is deleted");
-        _raised.Should().Be(1);
+        Raised.Should().Be(1);
     }
 
     [Fact]
@@ -216,7 +219,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
         cut.FindAll(".dlg").Should().BeEmpty();
         Paths(cut).Should().Equal(Existing);
         Settings.SavedKeys.Should().BeEmpty();
-        _raised.Should().Be(0);
+        Raised.Should().Be(0);
     }
 
     [Fact]
@@ -267,7 +270,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
             .Should().Be($@"Example: {Existing}\example.safetensors"), Patience);
         (Settings.Settings.LoraSortByBaseModel, Settings.Settings.LoraSortByCategory).Should().Be((false, false));
         Settings.SavedKeys.Should().Equal("loraSort", "loraSort");
-        _raised.Should().Be(0);
+        Raised.Should().Be(0);
     }
 
     [Fact]
@@ -283,7 +286,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
             .Should().Be("The settings could not be saved: the file is broken"), Patience);
         cut.Find(".fl-on").HasAttribute("checked").Should().BeTrue();
         cut.Find(".fl-mark").Should().NotBeNull();
-        _raised.Should().Be(0);
+        Raised.Should().Be(0);
     }
 
     [Fact]
@@ -303,7 +306,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
             .Should().Equal(new FolderSetting(Existing, false), new FolderSetting(Second, false)), Patience);
         cut.WaitForAssertion(() => cut.FindAll(".fl-on[checked]").Should().BeEmpty(), Patience);
         Settings.SavedKeys.Should().Equal("loraFolders", "loraFolders");
-        _raised.Should().Be(2);
+        Raised.Should().Be(2);
     }
 
     // ---------- review round 1 ----------
@@ -370,9 +373,9 @@ public class LoraFoldersSectionTests : SettingsSectionContext
         await DisposeComponentsAsync();
         Settings.SaveGate.SetResult();
 
-        Until(() => Settings.Settings.Imported.LoraFolders![1].Enabled == false);
+        // Review round 2: the count is raised a moment after the save, on another thread: waited for together.
+        Until(() => Settings.Settings.Imported.LoraFolders![1].Enabled == false && Raised == 2);
         Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, false), new FolderSetting(Second, false));
-        _raised.Should().Be(2);
         Reachability.Gate.SetResult();
     }
 
@@ -408,7 +411,7 @@ public class LoraFoldersSectionTests : SettingsSectionContext
 
         cut.WaitForAssertion(() => Paths(cut).Should().Equal(Second), Patience);
         Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Second, true));
-        _raised.Should().Be(0);
+        Raised.Should().Be(0);
     }
 
     [Fact]
@@ -431,5 +434,66 @@ public class LoraFoldersSectionTests : SettingsSectionContext
 
         cut.WaitForAssertion(() => Paths(cut).Should().Equal(Existing), Patience);
         Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, false));
+    }
+
+    // ---------- review round 2 ----------
+
+    // An empty entry is never the download folder, neither chosen nor as the first enabled one.
+    [Fact]
+    public void AnEmptyEntry_NeverTakesTheDownloads()
+    {
+        Listed("", new("", true), new(Existing, true));
+
+        var cut = RenderSection();
+
+        cut.FindAll(".fl-row")[0].QuerySelector(".fl-mark").Should().BeNull();
+        cut.FindAll(".fl-row")[0].QuerySelector(".fl-use").Should().BeNull();
+        cut.FindAll(".fl-row")[1].QuerySelector(".fl-mark")!.TextContent.Should().Be("Downloads go here");
+        cut.Find(".lf-example").TextContent.Should().Be($@"Example: {Existing}\Krea 2\Style\example.safetensors");
+    }
+
+    [Fact]
+    public void OnlyEmptyEntriesEnabled_SaysNoDownloadFolder()
+    {
+        Listed(null, new("", true), new(Existing, false));
+
+        var cut = RenderSection();
+
+        cut.FindAll(".fl-mark").Should().BeEmpty();
+        cut.FindAll(".lf-none").Select(p => p.TextContent).Should().Equal("No folder for downloads yet.");
+        cut.FindAll(".lf-example").Should().BeEmpty();
+    }
+
+    // A change made by a section that was left lands after the section was opened again: the new one shows it.
+    [Fact]
+    public async Task AnEditThatLandsAfterTheSectionWasOpenedAgain_Shows()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(null, new(Existing, true), new(Second, true));
+        var first = RenderSection();
+        Settings.SaveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Do(first, () => first.FindAll(".fl-on")[0].Change(false));
+        await DisposeComponentsAsync();
+
+        var again = RenderSection();
+        again.FindAll(".fl-on")[0].HasAttribute("checked").Should().BeTrue("the change has not landed yet");
+        Settings.SaveGate.SetResult();
+
+        again.WaitForAssertion(() => again.FindAll(".fl-on")[0].HasAttribute("checked").Should().BeFalse(), Patience);
+    }
+
+    // Its own change raises the signal too; that reads at most once more, never again and again.
+    [Fact]
+    public void ItsOwnChange_DoesNotReadInALoop()
+    {
+        Listed(null, new FolderSetting(Existing, true));
+        var cut = RenderSection();
+        var loads = Settings.LoadCalls;
+
+        Do(cut, () => cut.Find(".fl-on").Change(false));
+        cut.WaitForAssertion(() => Raised.Should().Be(1), Patience);
+        Thread.Sleep(200);
+
+        Settings.LoadCalls.Should().BeLessThanOrEqualTo(loads + 1);
     }
 }

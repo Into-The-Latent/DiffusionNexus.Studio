@@ -188,6 +188,13 @@
             // Not cancelled when the page is left: Save was pressed, so a key that works is stored all the same. The check
             // ends by itself (its HttpClient's timeout).
             var check = await Check.CheckAsync(block.Kind, key, CancellationToken.None);
+            if (check.Verdict == KeyVerdict.NotAKey)
+            {
+                // Such a text can never be sent, so there is no "Save it anyway" for it.
+                block.Error = check.Text;
+                return;
+            }
+
             if (check.Verdict == KeyVerdict.Rejected)
             {
                 // Nothing saved; the text stays in the box, and the user may still save it: the check must never be the
@@ -207,7 +214,7 @@
 
     private async Task SaveAnywayAsync(KeyBlock block)
     {
-        if (ApiKeys.Clean(block.Typed) is not { } key || block.Trying) return;
+        if (ApiKeys.Clean(block.Typed) is not { } key || !ApiKeys.IsPlausible(key) || block.Trying) return;
 
         block.Error = null;
         block.Rejected = false;
@@ -260,6 +267,11 @@
             {
                 // The store's messages name the file, never the key.
                 block.Error = $"The settings could not be saved: {ex.Message}";
+            }
+            catch (ArgumentException)
+            {
+                // ApiKeys refuses a text that cannot be a key; its message names no part of it.
+                block.Error = ApiKeyCheck.NotAKeyText;
             }
             catch (CryptographicException)
             {

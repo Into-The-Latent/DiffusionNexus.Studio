@@ -9,6 +9,7 @@
 @inject WindowFocus Focus
 @inject ILegacyImportService Import
 @inject IFolderReachability Reach
+@inject ModelFolderChanges FolderChanges
 
 @* Settings, "Model folders" (#42): where checkpoints, VAEs and text encoders go. The same rows as the LoRA folders; the
    folder marked as default takes the downloads. The list lives in settings.json under the key the import writes, and every
@@ -22,7 +23,7 @@
         var folders = settings.Imported.BaseModelFolders ?? [];
         var target = DownloadFolders.ForModels(settings);
         <div class="li-part">
-            <FolderList Rows="@Rows(folders, target)" Generation="_generation" OnEnabled="SetEnabledAsync"
+            <FolderList Rows="@Rows(settings)" Generation="_generation" OnEnabled="SetEnabledAsync"
                         OnUseForDownloads="UseForDownloadsAsync" OnRemove="at => _removing = at" />
             @if (target is null)
             {
@@ -62,6 +63,7 @@
     private int _looks;
     private ImportPhase _phase;
     private bool _disposed;
+    private bool _raising;
     private Task _steps = Task.CompletedTask;
 
     protected override async Task OnInitializedAsync()
@@ -71,6 +73,7 @@
         _phase = Import.Current.Phase;
         Focus.Returned += OnReturned;
         Import.Changed += OnImportChanged;
+        FolderChanges.Changed += OnFoldersChanged;
         await Queue(ReadAsync);
     }
 
@@ -79,6 +82,15 @@
         _disposed = true;
         Focus.Returned -= OnReturned;
         Import.Changed -= OnImportChanged;
+        FolderChanges.Changed -= OnFoldersChanged;
+    }
+
+    // As LoraFoldersSection: another instance changed the list.
+    private void OnFoldersChanged()
+    {
+        if (_raising) return;
+
+        Post(() => Queue(ReadAsync));
     }
 
     private void OnReturned() => Post(() => Queue(ReadAsync));
@@ -119,13 +131,11 @@
         StateHasChanged();
     }
 
-    private IReadOnlyList<FolderList.Row> Rows(IReadOnlyList<BaseModelFolderSetting> folders, string? target)
+    private IReadOnlyList<FolderList.Row> Rows(StudioSettings settings)
     {
-        // DownloadFolders.ForModels' rule by place, not by path: a list may hold one folder twice, and the default is a
-        // mark on one entry.
-        var list = folders.ToList();
-        var marked = target is null ? -1 : list.FindIndex(f => f.Enabled && f.IsDefault);
-        if (target is not null && marked < 0) marked = list.FindIndex(f => f.Enabled);
+        // By place, with DownloadFolders' own rule: a list may hold one folder twice, and an empty entry is never marked.
+        var folders = settings.Imported.BaseModelFolders ?? [];
+        var marked = DownloadFolders.ForModelsAt(settings);
         return [.. folders.Select((f, i) => new FolderList.Row(f.Path, f.Enabled, i == marked, !_unreachable.Contains(f.Path)))];
     }
 
@@ -178,6 +188,20 @@
             _error = $"The settings could not be saved: {ex.Message}";
             _generation++;
             return;
+        }
+
+        // Other instances of this section read the file again: told also when the page is gone.
+        if (changed)
+        {
+            _raising = true;
+            try
+            {
+                FolderChanges.Raise();
+            }
+            finally
+            {
+                _raising = false;
+            }
         }
 
         if (_settings is { } settings)

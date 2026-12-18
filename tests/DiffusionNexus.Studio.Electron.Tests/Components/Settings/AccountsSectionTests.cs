@@ -327,7 +327,8 @@ public class AccountsSectionTests : SettingsSectionContext
         await DisposeComponentsAsync();
         Settings.SaveGate.SetResult();
 
-        Until(() => Settings.Settings.Imported.HuggingfaceApiKeyProtected is not null);
+        // Review round 2: both waited for, not one and then the other read.
+        Until(() => Settings.Settings.Imported is { HuggingfaceApiKeyProtected: not null, CivitaiApiKeyProtected: not null });
         (await Keys.GetAsync(ApiKeyKind.Civitai)).Should().Be(Key);
         (await Keys.GetAsync(ApiKeyKind.HuggingFace)).Should().Be(Key + "-hf");
     }
@@ -367,5 +368,28 @@ public class AccountsSectionTests : SettingsSectionContext
         Protector.CannotProtect = false;
         Press(cut, ApiKeyKind.Civitai, ".ak-save");
         cut.WaitForAssertion(() => State(cut, ApiKeyKind.Civitai).Should().Be("A key is saved · Works"), Patience);
+    }
+
+    // ---------- review round 2 ----------
+
+    // A key with a character no key has can never be sent: said so, and no "Save it anyway".
+    [Theory]
+    [InlineData("abcä123")]
+    [InlineData("abc\u200B123")]
+    [InlineData("abc 123")]
+    public async Task AKeyThatCannotBeAKey_SaysSo_AndOffersNoSaveAnyway(string typed)
+    {
+        Check.Answer = new KeyCheck(KeyVerdict.NotAKey, ApiKeyCheck.NotAKeyText);
+        var cut = RenderSection();
+
+        Type(cut, ApiKeyKind.Civitai, typed);
+        Press(cut, ApiKeyKind.Civitai, ".ak-save");
+
+        cut.WaitForAssertion(() => Block(cut, ApiKeyKind.Civitai).QuerySelector(".li-error")!.TextContent
+            .Should().Be("This does not look like a key: it holds a character a key cannot have."), Patience);
+        Block(cut, ApiKeyKind.Civitai).QuerySelector(".ak-anyway").Should().BeNull();
+        State(cut, ApiKeyKind.Civitai).Should().Be("No key");
+        (await Keys.GetStateAsync(ApiKeyKind.Civitai)).Should().Be(ApiKeyState.None);
+        cut.Markup.Should().NotContain(typed);
     }
 }

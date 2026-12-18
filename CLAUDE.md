@@ -319,8 +319,9 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     one folder twice.
   - Removing a folder removes a list entry, never a file.
 - **Which folder downloads go to is `DownloadFolders` (Core) alone:** the chosen LoRA folder when it is listed and enabled, else
-  the first enabled; the model folder marked `isDefault`, else the first enabled. A choice that no longer fits is never repaired
-  in the file; the mark moves by itself. The subfolder is `LoraFolderRule`, a port of the old `LoraPathBuilder`.
+  the first enabled; the model folder marked `isDefault`, else the first enabled. **An entry with a blank path is never a
+  download folder**, neither chosen nor as the fallback. A choice that no longer fits is never repaired in the file; the mark
+  moves by itself. The sections mark the row by place with `ForLorasAt` / `ForModelsAt`, never with a rule of their own. The subfolder is `LoraFolderRule`, a port of the old `LoraPathBuilder`.
 - Adding a folder goes through `FolderListEdit.CanAdd`: the same folder in another spelling, one inside a listed folder and one
   that holds a listed folder are refused (`FolderPaths`: case ignored, / and \ alike, whole segments).
 - **One `FolderList` component draws both lists' rows**; the sections own the list and the saves.
@@ -330,14 +331,19 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     and on a new phase of the import (`ILegacyImportService.Changed`). Accounts reads its keys again on a new phase too.
   - Whether a folder is there is asked of `IFolderReachability` and never awaited by a save: a dead network drive takes
     seconds.
-- **Whoever changes the LoRA folder list raises `LoraFolderChanges`** (singleton): the card list treats it like `CardsChanged`,
-  because the folders decide which cards there are.
+- **Whoever changes the LoRA folder list raises `LoraFolderChanges`, and the model folder list `ModelFolderChanges`**
+  (singletons, raised also after the page was left): the card list treats the first like `CardsChanged`, because the folders
+  decide which cards there are, and an instance of a section opened again meanwhile reads the file again. A section ignores
+  its own raise.
 - **Keys** (`IApiKeys`, the only way to the plain key): DPAPI for the current user in the old app's exact format
   (`DpapiKeyProtector`), so a key either app saved reads in the other. One that cannot be read here is `Unreadable`, never an
   exception.
   - **A plain key never reaches HTML, a log line, a URL, an exception message or a `ToString()`.** The key box is not bound (no
     `value`), and a check sends the key as `Authorization: Bearer`.
   - A key DPAPI cannot protect (`CryptographicException`) shows "The key could not be stored: Windows could not protect it."
+  - **A key holds only printable ASCII without blanks** (`ApiKeys.IsPlausible`, 0x21 to 0x7E). Anything else cannot be sent in
+    a header: the check answers `NotAKey` without a request, the page offers no "Save it anyway", and `ApiKeys.SaveAsync`
+    refuses it. The check never throws anything but the caller's cancel.
   - The import section's "Settings in Studio that came from DiffusionNexus" counts only what the import alone sets (gallery
     folders, dataset categories): the folders and keys may have been set in Studio.
   - `IApiKeyCheck` tries a key before it is saved: Civitai `/api/v1/me`, Hugging Face `whoami-v2`. Its "works" for Civitai is

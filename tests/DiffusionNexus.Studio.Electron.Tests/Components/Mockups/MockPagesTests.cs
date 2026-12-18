@@ -45,6 +45,7 @@ public class MockPagesTests : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>(new Settings.SettingsSectionContext.FakeApiKeyCheck());
         Services.AddScoped<WindowFocus>();
         Services.AddSingleton<IFolderReachability>(new FolderReachability());
+        Services.AddSingleton(new DiffusionNexus.Studio.Core.Settings.ModelFolderChanges());
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 

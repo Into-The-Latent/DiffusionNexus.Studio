@@ -35,6 +35,8 @@ public static class HostServiceCollectionExtensions
         // The one list of LoRA cards: the LoRA Viewer and the search read it. It goes out of date when the Settings page
         // changes the LoRA folders (#42).
         services.AddSingleton<LoraFolderChanges>();
+        // The Settings page's model folder section raises it, so another instance of it reads the file again (#42).
+        services.AddSingleton<ModelFolderChanges>();
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
         // The datasets: the folders themselves are the data (#36). One editor, because the changes of one dataset wait for
