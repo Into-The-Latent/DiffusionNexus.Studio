@@ -527,3 +527,32 @@ Class layout inside the two new projects, the persistence format of the queue, t
   "Studio does not download this type yet."; a 429 or 5xx from Hugging Face reads "Hugging Face could not be reached.".
   **Known limit:** a model whose file was deleted on disk stays "Installed" until its row is removed from "Finished" (what
   is installed of a model is the queue's list, not the disk).
+
+### #46 review round 2 (2026-12-18)
+
+- **BIG 1, a library read that fails while the library is open.** `CivitaiOffers.ReadLibraryAsync` is the one read: "not
+  open" (`InvalidOperationException`) keeps the library's sentence, any other failure (a `SqliteException` of a locked
+  file, an `IOException`) is "Your library could not be read right now. Try again in a moment." (`LibraryUnreadableText`),
+  and only the caller's cancel goes on as an exception. A model takes a failed read as "nothing known" (`HeldNowAsync`,
+  `RefreshAsync`, `RequestsAsync` without a LoRA pick); a LoRA is refused (`OfferRefusedException`, `LibraryNotReady`) or
+  answered `LibraryNotReady` with the sentence, also in a call that mixes a LoRA and a model.
+- **The handlers:** `DownloadDialog`'s three click handlers (`DownloadAsync` for one model or LoRA, `DownloadSeveralAsync`,
+  `DownloadFileAsync` for a Hugging Face file) catch every exception and show "The downloads could not be added: {message}"
+  (before: three listed types). Browse's one click for a LoRA (`DownloadAsync`) and for a model (`DownloadModelAsync`) keep
+  their refusal (toast with its sentence) and "folder gone" (the dialog) paths, and every other exception is the toast "The
+  download could not be added: {message}" (before: two listed types). `LoraCivitaiVersions`' banner already caught every
+  exception ("The download could not be added: …" under the banner, the rows judged again). The dialog's opening and
+  refresh already turned any exception into "Civitai could not be reached.".
+- **SMALL 1:** the library's version id marks only the version's own file (`ModelFile`); another file is installed by its
+  own SHA-256 or its own finished job.
+- **SMALL 2:** a model's file is Installed, InQueue, else Paid or EarlyAccess by its version's access, else Free; an
+  early-access or paid version's other files never read Free and cannot be ticked.
+- **SMALL 3:** `InstalledVersion.FileId` (null for a LoRA). A refused model file's sentence names the file when its version
+  has more than one model file ("{name} {version} · {file} is already downloaded."). The dialog shows each sentence once,
+  unticks only the refused files (a LoRA: its version), and adds the free ones with the same click when at least one request
+  came back; then it reports them as added like any click (the layout closes it and says how many were added).
+- **SMALL 4:** a folder rule wins over "bundled" (`checkpoints/…_incl_clips…` is a checkpoint); a GGUF's language-model
+  words take the proposal away only without a whole part `image` (Qwen-Image GGUFs are diffusion models); `mmproj` is a
+  language-model word.
+- **SMALL 5:** `HuggingFaceOffers.KeyOf` writes the repository in lower case; the path keeps its case.
+- Left as it is: `SdkFileTransportRedirectTests` and its 70 MB (the SDK's part threshold is internal).

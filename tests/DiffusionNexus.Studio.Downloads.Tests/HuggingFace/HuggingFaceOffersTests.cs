@@ -197,7 +197,7 @@ public sealed class HuggingFaceOffersTests
 
         request.Should().BeEquivalentTo(new DownloadRequest
         {
-            Key = "hf:Comfy-Org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors",
+            Key = "hf:comfy-org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors",
             Title = "qwen_3_4b.safetensors",
             Detail = "Comfy-Org/z_image · Hugging Face",
             Kind = DownloadKind.TextEncoder,
@@ -257,11 +257,23 @@ public sealed class HuggingFaceOffersTests
     // ---- Review round 1 of #46 ----
 
     [Fact]
+    public void KeyOf_IgnoresTheCaseOfTheRepository_NotOfThePath()
+    {
+        // Review round 2 of #46 (SMALL 5): Hugging Face reads a repository's name in any case; the queue knows one key per file.
+        var a = Offers().KeyOf(HuggingFaceLink.Parse("https://huggingface.co/Comfy-Org/z_image/resolve/main/X.safetensors")!);
+        var b = Offers().KeyOf(HuggingFaceLink.Parse("https://huggingface.co/comfy-org/Z_IMAGE/resolve/main/X.safetensors")!);
+        var c = Offers().KeyOf(HuggingFaceLink.Parse("https://huggingface.co/comfy-org/z_image/resolve/main/x.safetensors")!);
+
+        a.Should().Be(b).And.Be("hf:comfy-org/z_image@main:X.safetensors");
+        c.Should().NotBe(a, "a path's case is its own");
+    }
+
+    [Fact]
     public void KeyOf_IsTheRequestsKey()
     {
         var file = HuggingFaceLink.Parse(Link)!;
 
-        Offers().KeyOf(file).Should().Be("hf:Comfy-Org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors");
+        Offers().KeyOf(file).Should().Be("hf:comfy-org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors");
     }
 
     [Fact]

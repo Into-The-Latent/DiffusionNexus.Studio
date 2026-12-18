@@ -62,6 +62,13 @@ public sealed class ModelKindGuessTests
     // Review round 1 of #46 (S4): still as before.
     [InlineData("split_files/diffusion_models/qwen_image_fp8.gguf", DownloadKind.DiffusionModel)]
     [InlineData("text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors", DownloadKind.TextEncoder)]
+    // Review round 2 of #46 (SMALL 4): a folder wins over "bundled"; an image model's GGUF stays a diffusion model.
+    [InlineData("checkpoints/flux_including_t5.safetensors", DownloadKind.Checkpoint)]
+    [InlineData("checkpoints/sd3_medium_incl_clips.safetensors", DownloadKind.Checkpoint)]
+    [InlineData("qwen-image-Q4_K_M.gguf", DownloadKind.DiffusionModel)]
+    [InlineData("Qwen_Image_Edit-Q4_K_M.gguf", DownloadKind.DiffusionModel)]
+    [InlineData("qwen-image-edit-2509-Q4_K_M.gguf", DownloadKind.DiffusionModel)]
+    [InlineData("Qwen-Image-Lightning-8steps-Q4_K_M.gguf", DownloadKind.DiffusionModel)]
     public void FromFile_ProposesTheKind(string path, DownloadKind expected) =>
         ModelKindGuess.FromFile(path, FileNameOf(path)).Should().Be(expected);
 
@@ -77,7 +84,7 @@ public sealed class ModelKindGuessTests
     [InlineData("split_files/clip_vision/clip_vision_h.safetensors")]
     [InlineData("clip_vision_g.safetensors")]
     [InlineData("vae_approx/taef1_decoder.safetensors")]
-    [InlineData("checkpoints/flux_including_t5.safetensors")]
+    [InlineData("mmproj-F16.gguf")]
     [InlineData("Qwen2.5-VL-7B-Instruct-Q8_0.gguf")]
     [InlineData("Qwen3-4B-Q4_K_M.gguf")]
     [InlineData("gemma-3-12b-it-Q4_0.gguf")]
