@@ -210,6 +210,31 @@ public sealed class CollisionPolicyTests : IDisposable
     }
 
     [Fact]
+    public async Task ResolveAsync_ACompleteCopyWithTheStateAKillLeftBesideIt_IsReused()
+    {
+        // The transport renames the part, then deletes its state: a kill between leaves the complete file with a lone state.
+        // A live transfer always has its part, and never writes over a file that is there: this one is finished.
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors"), "mine");
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors.part.json"), "{}");
+
+        var resolution = await Resolve("V1.safetensors", "42", Sha256Of("mine"));
+
+        resolution.TargetPath.Should().Be(Path.Combine(_dir, "V1.safetensors"));
+        resolution.ExistingContentMatches.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ACopyWithAnUnfinishedPartBesideIt_IsNotReused()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors"), "mine");
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors.part"), "mi");
+
+        var resolution = await Resolve("V1.safetensors", "42", Sha256Of("mine"));
+
+        resolution.TargetPath.Should().Be(Path.Combine(_dir, "V1_42.safetensors"), "a part beside it belongs to a transfer");
+    }
+
+    [Fact]
     public async Task ResolveAsync_AnotherNameHeldByAnotherProgram_IsPassedOver()
     {
         var foreign = Path.Combine(_dir, "V1.safetensors");

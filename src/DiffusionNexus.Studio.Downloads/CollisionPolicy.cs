@@ -39,12 +39,15 @@ public static class CollisionPolicy
     {
         ArgumentNullException.ThrowIfNull(reserved);
 
-        // Taken: a name another job holds, and one whose part is there but not this job's (the transport would cut a foreign
-        // "<name>.part" to nothing). For the job's own name only an unfinished part counts, not a lone state file.
+        // A transfer may write there: a name another job holds, one with an unfinished part (the transport would cut a foreign
+        // "<name>.part" to nothing), a folder.
+        bool Busy(string path) => reserved(path) || File.Exists(path + ".part") || Directory.Exists(path);
+
+        // Taken for a new download: also a lone state file, except beside the job's own name (a kill's leftover there).
         bool Taken(string path)
         {
             var own = ownPath is not null && string.Equals(Path.GetFullPath(path), Path.GetFullPath(ownPath), StringComparison.OrdinalIgnoreCase);
-            return reserved(path) || File.Exists(path + ".part") || (!own && File.Exists(path + ".part.json")) || Directory.Exists(path);
+            return Busy(path) || (!own && File.Exists(path + ".part.json"));
         }
 
         // The files whose content was compared and is not this download's: each is read once (a 6 GB checkpoint takes
@@ -68,12 +71,15 @@ public static class CollisionPolicy
 
         // With a hash, every name that may hold this download already (the plain one, the suffixed one, and the numbered
         // ones up to the first gap) is looked at before a free one is taken: an earlier copy is reused, never fetched again.
+        // A complete file with a lone state file beside it is one too: a transfer always has its part and never writes over a
+        // file that is there, so that state is what a kill between the transport's rename and its state delete left (#53:
+        // also when the list never learned the job's name, because its save was refused).
         if (sha is not null)
         {
             foreach (var candidate in ExistingCandidateNames(targetDir, fileName, suffix))
             {
                 var path = Path.Combine(targetDir, candidate);
-                if (!File.Exists(path) || Taken(path) || notThis.Contains(Path.GetFullPath(path)))
+                if (!File.Exists(path) || Busy(path) || notThis.Contains(Path.GetFullPath(path)))
                     continue;
 
                 if (await MatchesAsync(path, sha, ct).ConfigureAwait(false))

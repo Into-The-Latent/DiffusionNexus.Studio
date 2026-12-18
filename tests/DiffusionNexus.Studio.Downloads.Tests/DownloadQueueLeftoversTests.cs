@@ -100,6 +100,28 @@ public sealed partial class DownloadQueueTests
         Job(queue, Key).FinalPath.Should().Be(path);
     }
 
+    [Fact]
+    public async Task AKillInTheRenameWindow_WhoseNameNeverReachedTheList_IsNotDownloadedAgain()
+    {
+        // The list could not be saved when the name was chosen (another program held it), then Studio was killed between the
+        // transport's rename and its state delete: the list knows no name, the folder holds the complete file and a lone state.
+        var request = Request(size: "the bytes".Length, sha256: Wait.Sha256("the bytes"), suffix: "42");
+        var job = new DownloadJob(Guid.NewGuid(), request, DownloadState.Running, 0, request.SizeBytes, 0, DownloadFailureKind.None, null, null,
+            _clock.GetUtcNow(), null);
+        new DownloadsFile(ListFile).Write(new DownloadsFile.Stored(DownloadsFile.Format, false, [new DownloadsFile.StoredJob(job, false)]));
+        var path = Path.Combine(Loras, "toy.safetensors");
+        File.WriteAllText(path, "the bytes");
+        File.WriteAllText(path + ".part.json", "{}");
+
+        var queue = await StartedQueue();
+
+        await StateIs(queue, Key, DownloadState.Done);
+        _transport.Fetches.Should().BeEmpty("its complete file lies in the folder");
+        Job(queue, Key).FinalPath.Should().Be(path);
+        _transport.Deleted.Should().Contain(path, "the leftover state file goes");
+        Directory.GetFiles(Loras).Select(Path.GetFileName).Should().NotContain("toy_42.safetensors");
+    }
+
     // ---------- 3: "not right now" goes once the file is its own again ----------
 
     [Fact]
