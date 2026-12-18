@@ -671,6 +671,45 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   unknown word is no saved filter. "Save filter" saves all of it, ticks included; "Reset" goes to the defaults and leaves
   the saved one alone. `BaseModelFilter` without `OnSave` has no save part: one control per job.
 
+## Recipes
+
+#48 (plan `docs/superpowers/plans/2026-12-18-recipe-from-a-picture-link.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).
+A Civitai picture link in the search box opens `/recipe/{id}`: the picture's prompt, settings, and the LoRAs and models it used
+with their weights and whether they are installed.
+
+- **The recipe code is the old app's, carried over, not rewritten** (`Downloads/Recipes/`, from `DiffusionNexus.UI\Services\
+  CivitaiRecipe\`, `PngChunkReader`, `Distiller\ComfyUiPromptTracer`, the static half of `ImageMetadataParser` as
+  `A1111Parameters`), with its tests and the example's two fixture files (`TestData/Recipes`, byte for byte, `-text`). Its
+  comments hold what Civitai really does (`nsfw=X`, the PNG under a `.jpeg` address, parameters only in `eXIf`, the zeroed
+  negative). A reader's rule changes only when a ported test demands it. What differs: the log lines are gone (Studio has
+  no log), the site data and the picture file come through `ICivitaiSiteClient`, the key from `IApiKeys`, `RecipeStatus`
+  judges with `InstalledLoras` and the offers' rule, and the store has no default root.
+- **Never guess:** a value that was not read is null in the data and "unknown" on the page; no default weight, sampler or
+  size. A LoRA used twice shows both weights ("weight 1 / 0.8").
+- **The sources, in the old app's order:** the original file (ComfyUI graph or the settings text; PNG, JPEG, a PNG's
+  `eXIf`), judged by its first bytes; with a Civitai key also Civitai's own data for the picture, which stands in only when
+  the file carries none ("the file wins"). LoRAs a workflow switched off are not part of the recipe.
+- **The store** is `StudioPaths.RecipesFolder` (`{data folder}\Recipes\{id}\recipe.json` + `original.png|jpg|webp`), the
+  old app's layout and JSON unchanged (`SavedRecipe.CurrentFormat` 1), so #49 can bring the old recipes over as they are.
+  Every loaded recipe is saved (a re-paste moves its date); a download waits in `.staging` until the save adopts it, and
+  nothing is ever deleted by itself. The JSON holds no key.
+- **`IRecipes`** (`Recipes`, a singleton) is the one service the shell uses: one load per picture at a time (a second call
+  joins the first; the load stops only when every caller gave up), the saved copy with "Could not refresh this recipe from
+  Civitai (…). Showing the saved copy." when Civitai fails, "The recipe could not be saved: …" when the save fails.
+- **Only `DiffusionNexus.Studio.Civitai` talks to Civitai:** the API through `ICivitaiClient`, the page data
+  (`image.getGenerationData`, with the key as Bearer, to `civitai.com` only, on a client that follows no redirect) and the
+  picture file (https on Civitai's own hosts only, no key, 2 minutes) through `ICivitaiSiteClient`. Nothing is asked while
+  typing: the search box's row only reads the link (`CivitaiLinkSearchSource.PictureIdOf`); the page asks when it opens.
+  A picture link never narrows a page and gets no "Search Civitai for …" row; a post link and a bare number get no row.
+- **SFW mode and an NSFW (or unrated) picture:** the whole recipe is withheld, picture, prompt and names: "This picture is
+  rated {label}. In SFW mode Studio does not show its recipe." Switching to NSFW shows it without asking again.
+- **The page judges its rows through the offers** (`ICivitaiOffers.OfferFor` with what is installed, read once and again,
+  coalesced, on `CardsChanged`, the queue's `Changed` and the library opening). "Checking your library" until it is known.
+  Only a free LoRA can be ticked; "Download the missing" makes the offers' requests (one pick per model, asked by "Recipe")
+  and adds them through `IDownloads`; a model has its own "Download…" (the dialog); early access has the `WaitButton`.
+  The picture comes from `GET /recipes/pictures/{id}` (`RecipePictureEndpoint`), which serves only the file `IRecipes`
+  names for the id.
+
 ## Releasing: the release button
 
 Actions → **Release** → **Run workflow** (`.github/workflows/release.yml`). The form only appears once

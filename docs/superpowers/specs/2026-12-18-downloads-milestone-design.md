@@ -575,3 +575,49 @@ Class layout inside the two new projects, the persistence format of the queue, t
   An entry for epi_noiseoffset v2-pynoise (model 13941, 19.5 MB, free) dated yesterday: "Download" queued it ("from
   Waitlist"), it left the list, and it ended "In your library · checked" in `…\loras\SD 1.5\Tool`. "Remove from the
   waitlist" emptied the list; after a restart it stayed empty.
+
+### #48 Recipe (2026-12-18)
+
+- **Carried over, not rewritten:** the old app's readers, scan, tracer, matcher, merge, status, store and loading service
+  are in `Downloads/Recipes/` with their tests (also the tracer's three test files, the zTXt test of `PngChunkReader` and
+  three of the A1111 parser's tests). Every ported test passed unchanged in its expectations. Left behind: the Distiller's
+  formatter, so one assertion of `ComfyUiPromptTracerCustomSamplerTests` (the A1111 label) and the two round-trip tests;
+  the store test's log assertion (Studio has no log). `ImageGenerationData` and `LoraInfo` are internal here.
+- **Where the logic differs from the old code:** the log lines are gone; `RecipeStore` has no `DefaultRoot` (the old app's
+  own folder); `RecipeStatus.Compute` takes `InstalledLoras` and judges a version by the offers' rule
+  (`CivitaiOffers.IsInstalled`: the version id or its downloadable primary file's SHA-256; the old index took any file's);
+  `HasFileHashPrefix` moved onto `RecipeStatus`. The service's picture download writes into a file it opens before the
+  request (it opened it after the status check), and a failed request deletes the staging folder as before.
+- **`ICivitaiSiteClient`** (Civitai project): two clients, the page data's never redirected. A picture address is taken when
+  it is https and the name before the top-level one is "civitai" (stricter than `CivitaiLinkQuery`, which also takes
+  `civitai.example.com`). Its sentences: "The address is not one of Civitai's picture addresses." and "Civitai did not send
+  the picture within 2 minutes." (they show inside "Could not download the original image file (…).").
+- **`Recipes`**: the loads are shared per picture with a count of callers; one caller's cancel does not stop another's
+  load. The reason in "Could not refresh … ({reason}). Showing the saved copy." is the problem's sentence without its full
+  stop. `Recipes.RetryFailedAsync` writes through `RecipeStore.Update`, so a recipe deleted meanwhile is not brought back.
+- **The search box:** `SearchEntry` has a `Detail` (the row's quieter second text, `.sr-detail`). The picture row is in the
+  "Civitai link" group (the mockup said "Civitai picture"), is marked first on every page, and choosing it clears the
+  search (`PageSearch.Clear`) and opens `/recipe/{id}`. A picture link never narrows a page (`PageSearch.SetText`),
+  also on Browse Civitai.
+- **The page:** the right column has "LoRAs and models used" above "Generation data", as the mockup has it. "Size" is the
+  picture's size as Civitai names it. A prompt over 300 characters shows four lines and "Show all". An empty negative
+  prompt (image 65653762 writes "Negative prompt: " with nothing after it) reads "none given". "Open on Civitai" opens the
+  recipe's own address (civitai.red for an NSFW picture, as the app opens NSFW pages). Texts not in the plan: "This
+  picture is not rated. In SFW mode Studio does not show its recipe." (an unrated picture; "rated unrated" read badly),
+  "No file" (a version without a file), the offers' "This is a textual inversion. Studio does not download these yet." for
+  a resource that is neither a LoRA nor a model Studio downloads, the foot's "Checking your library" while the library
+  opens and the library's own sentence (with "Try again" when it could not be read) when it cannot be known, the refusal
+  of several versions installed meanwhile ("… is already in your library." each, nothing added). The page uses the real
+  offers in its tests (the fake's `OfferFor` throws).
+- **The check in the running app** (headless, a scratch data folder with a scratch LoRA folder, a scratch
+  `legacyDatabasePath` and a scratch `waitlist.json` with `"oldAppRead": true`; no key; SFW mode; safe pictures only):
+  the example 143992601 is rated PG and showed in SFW mode: "Open its recipe · Picture 143992601 on Civitai" in the "Civitai
+  link" group, Enter opened the page and emptied the box; the five LoRAs with weights 3, 0.5, 1, 0.65, 1, the checkpoint
+  with its own "Download…", the source note "… (settings text; LoRA weights from the ComfyUI workflow)", the zeroed negative.
+  At 1,000 px with the sidebar and the panel open the two columns overflowed; fixed with a container query (one column
+  under 760 px of page). Pasted again: the saved copy in 0.06 s with "Asking Civitai", the fresh one 0.2 s later. Image
+  65653762 (two Flux LoRAs, 40 MB): "2 downloads added"; one LoRA needed a key ("Civitai wants a key for this download.")
+  and went back to "Missing", the other ended "Installed". Image 69852268 (one 8.4 MB SDXL LoRA, a paid checkpoint with
+  "Paid" and "Open on Civitai", an unlinked LoRA): "1 download added", the row turned "Downloading", then "Installed" without
+  a reload, and the foot "Nothing left to download". Image 152581876 (a re-saved file): the no-data sentence with
+  "… still comes from Civitai, so the LoRAs can be downloaded.", the LoRA with "weight unknown".
