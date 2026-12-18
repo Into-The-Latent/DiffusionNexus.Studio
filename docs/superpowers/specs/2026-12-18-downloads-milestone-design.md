@@ -590,10 +590,13 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - **"Download all free ones" downloaded what SFW mode hid:** the panel calls `DownloadAsync` for each free entry it shows,
   in its order. `DownloadAllFreeAsync` stays on the interface for callers without a mode.
 - **Where the old list is:** `CivitaiWaitlist.OldAppFile(databasePath, ownDataFolder, localAppData)` (was
-  `OldAppFileBeside`): a database in a `Data` folder → the folder above; else with a data folder of Studio's own
-  (`StudioPaths.HasOwnDataFolder`, the same rule `StudioPaths` uses for the folder, `IsOwnDataFolder`) → none; else
-  `%LocalAppData%\DiffusionNexus`. The default database lies in `Data`, so a test run still names a scratch
-  `legacyDatabasePath`.
+  `OldAppFileBeside`). The old app's folder is the one above a database in a `Data` folder, else
+  `%LocalAppData%\DiffusionNexus` (the old app writes its list there whatever its database's place). **A run with a data
+  folder of Studio's own** (`StudioPaths.HasOwnDataFolder`, the same rule `StudioPaths` uses for the folder,
+  `IsOwnDataFolder`) **never reads the list from that usual place**, whatever its settings say (compared as full paths,
+  case and trailing separators ignored): the first order of the rules let the `Data` rule find the owner's list through
+  the default database. A scratch `…\Data\…` database still gives the scratch folder above it. A test run needs no scratch
+  `legacyDatabasePath` for this; the scratch `waitlist.json` with `"oldAppRead": true` stays as a second guard for checks.
 - **The time left counts down:** the tick compares `(VersionId, State, WaitText.Left)` and raises `Changed` when the words
   changed (at most once a minute, in the last hour); `WaitlistRow` renders again when the words it would show differ
   (`ShouldRender` compares entry, busy, sentence and words), `WaitButton` when its text differs.

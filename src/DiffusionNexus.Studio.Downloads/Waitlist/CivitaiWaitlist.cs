@@ -107,26 +107,34 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     public event Action? Changed;
 
     /// <summary>
-    /// Where the old app's list is (review round 1 of #47), from the old database the library import reads: in a folder
-    /// named <c>Data</c>, the folder above it (<c>…\DiffusionNexus\Data\Diffusion_Nexus-core.db</c> →
-    /// <c>…\DiffusionNexus\civitai-waitlist.json</c>); anywhere else (a portable database) the old app's own place, because it
-    /// writes its list to <c>%LocalAppData%\DiffusionNexus</c> whatever its database's place; but a run with a data folder of
-    /// its own (<see cref="StudioPaths.HasOwnDataFolder"/>, a test run) then reads none, never the owner's list from its
-    /// usual place on a guess.
+    /// Where the old app's list is (review round 1 of #47), from the old database the library import reads. The old app's
+    /// folder: when the database lies in a folder named <c>Data</c>, the folder above it
+    /// (<c>…\DiffusionNexus\Data\Diffusion_Nexus-core.db</c> → <c>…\DiffusionNexus</c>); anywhere else (a portable database)
+    /// the old app's usual place, <c>%LocalAppData%\DiffusionNexus</c>, where it writes its list whatever its database's
+    /// place. A run with a data folder of its own (<see cref="StudioPaths.HasOwnDataFolder"/>, a test run) never reads the
+    /// list from that usual place, whatever its settings say: then there is none. A scratch <c>…\Data\…</c> database still
+    /// gives the scratch folder above it.
     /// </summary>
     /// <param name="localAppData">The user's local application data folder (a seam for tests).</param>
     public static string? OldAppFile(string databasePath, bool ownDataFolder, string localAppData)
     {
+        var usual = Path.Combine(localAppData, "DiffusionNexus");
         var data = string.IsNullOrWhiteSpace(databasePath) ? null : Path.GetDirectoryName(databasePath);
-        if (!string.IsNullOrEmpty(data)
+        var folder = !string.IsNullOrEmpty(data)
             && string.Equals(Path.GetFileName(data), "Data", StringComparison.OrdinalIgnoreCase)
-            && Path.GetDirectoryName(data) is { Length: > 0 } app)
-        {
-            return Path.Combine(app, OldAppFileName);
-        }
+            && Path.GetDirectoryName(data) is { Length: > 0 } app
+                ? app
+                : usual;
 
-        return ownDataFolder ? null : Path.Combine(localAppData, "DiffusionNexus", OldAppFileName);
+        return ownDataFolder && SameFolder(folder, usual) ? null : Path.Combine(folder, OldAppFileName);
     }
+
+    /// <summary>Two folders are the same: full paths, case ignored, trailing separators ignored.</summary>
+    private static bool SameFolder(string a, string b) =>
+        string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+            StringComparison.OrdinalIgnoreCase);
 
     public WaitlistSnapshot Current
     {

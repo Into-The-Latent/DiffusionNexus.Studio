@@ -352,13 +352,31 @@ public sealed class WaitlistTests : IDisposable
 
     [Theory]
     [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db", false)]
-    [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db", true)]
     [InlineData(@"E:\Temp\scratch\old\DATA\old.db", true)]
     public void OldAppFile_BesideADataFolder_IsTheFolderAboveIt(string database, bool ownDataFolder)
     {
         var folder = Path.GetDirectoryName(Path.GetDirectoryName(database))!;
 
         CivitaiWaitlist.OldAppFile(database, ownDataFolder, LocalAppData).Should().Be(Path.Combine(folder, "civitai-waitlist.json"));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db")]
+    [InlineData(@"c:\users\X\appdata\local\diffusionnexus\data\Diffusion_Nexus-core.db")]
+    [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\.\Data\Diffusion_Nexus-core.db")]
+    public void OldAppFile_TheDefaultDatabase_InARunWithItsOwnDataFolder_IsNone(string database)
+    {
+        // Review round 1, second change: a run with its own data folder (a test run) never reads the old list from the old
+        // app's usual place, whatever its settings say: case and spelling of the path do not matter.
+        CivitaiWaitlist.OldAppFile(database, ownDataFolder: true, LocalAppData).Should().BeNull();
+        CivitaiWaitlist.OldAppFile(database, ownDataFolder: true, LocalAppData + "\\").Should().BeNull("a trailing separator does not matter");
+    }
+
+    [Fact]
+    public void OldAppFile_AScratchDataFolderDatabase_InARunWithItsOwnDataFolder_IsTheFolderAboveIt()
+    {
+        CivitaiWaitlist.OldAppFile(@"E:\Temp\studio47\oldapp\Data\Diffusion_Nexus-core.db", ownDataFolder: true, LocalAppData)
+            .Should().Be(@"E:\Temp\studio47\oldapp\civitai-waitlist.json");
     }
 
     [Fact]

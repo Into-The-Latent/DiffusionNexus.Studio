@@ -574,13 +574,14 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   - **A version gone from Civitai is followed by its file's SHA-256** (#617 of the old app, `FindRepublishedAsync`'s
     refusals); the names shown stay, the note says where "Open on Civitai" now goes, NSFW is only ever raised.
   - **The old app's list** (`%LocalAppData%\DiffusionNexus\civitai-waitlist.json`) is read **once and only read**
-    (`CivitaiWaitlist.OldAppFile`, review round 1): when the old database the library import would read
-    (`legacyDatabasePath`, else the default) lies in a folder named `Data`, the folder above it; else, in a run with its own
-    data folder (`StudioPaths.HasOwnDataFolder`), none; else the old app's own place (`%LocalAppData%\DiffusionNexus`: it
-    writes its list there whatever its database's place). An entry the list has is left out; `oldAppRead` is then saved, so
-    a removed entry never comes back. **A test run names a scratch `legacyDatabasePath` in its scratch settings** (the
-    default database lies in `Data`, so without it the owner's list would be read; a scratch `waitlist.json` with
-    `"oldAppRead": true` is the second guard), so the owner's list is never opened.
+    (`CivitaiWaitlist.OldAppFile`, review round 1): the old app's folder is the one above the old database the library
+    import would read (`legacyDatabasePath`, else the default) when that lies in a folder named `Data`, else the old app's
+    usual place (`%LocalAppData%\DiffusionNexus`: it writes its list there whatever its database's place). **A run with its
+    own data folder (`StudioPaths.HasOwnDataFolder`) never reads the old list from that usual place**, whatever its settings
+    say (full paths, case and trailing separators ignored); a scratch `…\Data\…` database still gives the scratch folder
+    above it. So a test run needs no scratch `legacyDatabasePath` for this; a scratch `waitlist.json` with
+    `"oldAppRead": true` stays as a second guard for checks. An entry the list has is left out; `oldAppRead` is then saved,
+    so a removed entry never comes back.
   - **An old entry's picture is kept only when the old list marks it NSFW** (review round 1): the old app stored the
     version's first picture whatever its rating. Any other shows its icon until a check with Civitai succeeds; then a
     missing picture is filled by the rule of a download's picture (`CivitaiOffers.PictureOf`: the safe one for an entry
