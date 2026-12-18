@@ -182,3 +182,7 @@ Class layout inside the two new projects, the persistence format of the queue, t
   nothing); the collision suffix is made safe; every path is checked to lie in its folder right before the transfer.
 - Free space and the drive's name follow junctions (Windows asked for the folder itself).
 - Long names are shortened so the part's state stays within 240 characters; the list is written durably.
+- A file saved outside the LoRA folders is not called "In your library" (row and dialog say so); a hand-over that failed is
+  tried again when the library opens and on "Add it to the library", and "Clear list" keeps it; a handed-over job drops its
+  payload; the "New" mark also follows the Civitai page (`DownloadRequest.CivitaiModelId`); the panel's counts follow a mode
+  switch; "Civitai asks to wait a moment." stays while the one retry waits, for every link typed meanwhile.

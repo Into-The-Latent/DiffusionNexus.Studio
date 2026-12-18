@@ -2,6 +2,7 @@
 @using System.Globalization
 @using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Downloads
 @using DiffusionNexus.Studio.Downloads.Civitai
@@ -99,6 +100,10 @@ else
                     ·
                     <button type="button" class="text-button" @onclick="() => _choosing = !_choosing">Change folder…</button>
                 </div>
+                @if (OutsideTheLoraFolders)
+                {
+                    <div class="dl-outside">This folder is not one of your LoRA folders, so the LoRA will not show in the LoRA Viewer.</div>
+                }
                 @if (_choosing)
                 {
                     <div class="dl-folders" role="menu">
@@ -155,6 +160,11 @@ else
         Root is { } root && _target is { } target && target.Length > root.Length && target.StartsWith(root, StringComparison.OrdinalIgnoreCase)
             ? target[root.Length..].TrimStart('\\', '/')
             : null;
+
+    /// <summary>The file would go where the LoRA Viewer does not look: no enabled LoRA folder holds it.</summary>
+    private bool OutsideTheLoraFolders =>
+        (_target ?? Root) is { } where
+        && !EnabledFolders.Any(f => FolderPaths.Same(where, f) || FolderPaths.IsInside(where, f));
 
     private long TickedBytes => Ticked.Sum(v => v.SizeBytes ?? 0);
 

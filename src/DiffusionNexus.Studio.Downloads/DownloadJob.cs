@@ -76,8 +76,14 @@ public sealed record DownloadRequest
     /// <summary>Whether SFW mode hides the job (its picture, and the job itself in the panel).</summary>
     public bool IsNsfw { get; init; }
 
-    /// <summary>The kind handler's own JSON (for a LoRA: a <c>LoraToAdd</c>). Never a key.</summary>
+    /// <summary>
+    /// The kind handler's own JSON (for a LoRA: a <c>LoraToAdd</c>). Never a key. Dropped once the job is done and handed
+    /// over, so the list does not carry every description and prompt for ever.
+    /// </summary>
     public string? Payload { get; init; }
+
+    /// <summary>The Civitai page (model id) the file belongs to, when it comes from Civitai: kept when the payload goes.</summary>
+    public int? CivitaiModelId { get; init; }
 }
 
 /// <summary>One file in the queue, as it stands.</summary>
@@ -96,7 +102,14 @@ public sealed record DownloadJob(
     string? Message,
     string? FinalPath,
     DateTimeOffset AddedAt,
-    DateTimeOffset? FinishedAt);
+    DateTimeOffset? FinishedAt)
+{
+    /// <summary>
+    /// Done, but the handler answered a sentence or threw: the file is not where it belongs yet (a LoRA not in the library).
+    /// It is tried again when asked (<see cref="IDownloads.RetryArrivalAsync"/>), when the library opens, and at the next start.
+    /// </summary>
+    public bool HandOverOpen { get; init; }
+}
 
 /// <summary>The whole queue at one moment.</summary>
 /// <param name="Jobs">In the order they were added.</param>
@@ -145,8 +158,11 @@ public interface IDownloads
     /// <summary>Cancels a running job, deletes its part and forgets it. A done job's file stays.</summary>
     Task RemoveAsync(Guid id, CancellationToken ct = default);
 
-    /// <summary>Forgets the done jobs; their files stay.</summary>
+    /// <summary>Forgets the done jobs whose hand-over succeeded; their files stay. One whose hand-over is open stays listed.</summary>
     Task ClearFinishedAsync(CancellationToken ct = default);
+
+    /// <summary>Hands a done job's file to its handler again ("Add it to the library"); nothing when its hand-over is not open.</summary>
+    Task RetryArrivalAsync(Guid id, CancellationToken ct = default);
 }
 
 /// <summary>What happens to a file of one kind once it has arrived.</summary>

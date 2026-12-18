@@ -25,12 +25,25 @@ public static class DownloadsServiceCollectionExtensions
         services.AddSingleton<IFileTransport, SdkFileTransport>();
 
         // Built by hand: its constructor names the internal transport seam. Resolving it reads nothing; StartAsync does.
-        services.AddSingleton<IDownloads>(sp => new DownloadQueue(
-            sp.GetRequiredService<IFileTransport>(),
-            sp.GetRequiredService<IStudioSettingsStore>(),
-            sp.GetRequiredService<IApiKeys>(),
-            sp.GetServices<IDownloadKindHandler>(),
-            new DownloadsOptions(StudioPaths.DownloadsFile)));
+        services.AddSingleton<IDownloads>(sp =>
+        {
+            var queue = new DownloadQueue(
+                sp.GetRequiredService<IFileTransport>(),
+                sp.GetRequiredService<IStudioSettingsStore>(),
+                sp.GetRequiredService<IApiKeys>(),
+                sp.GetServices<IDownloadKindHandler>(),
+                new DownloadsOptions(StudioPaths.DownloadsFile));
+
+            // A LoRA that arrived while Studio's library could not take it goes in as soon as the library is open, in the
+            // same session. Both singletons: never unsubscribed.
+            var database = sp.GetRequiredService<DiffusionNexus.Studio.Data.Store.IStudioDatabase>();
+            database.Changed += () =>
+            {
+                if (database.Status == DiffusionNexus.Studio.Data.Store.DatabaseStatus.Ready)
+                    _ = queue.RetryOpenArrivalsAsync();
+            };
+            return queue;
+        });
 
         return services;
     }

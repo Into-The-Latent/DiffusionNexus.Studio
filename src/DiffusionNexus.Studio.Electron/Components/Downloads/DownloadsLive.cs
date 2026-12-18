@@ -24,6 +24,9 @@ public abstract class DownloadsLive : ComponentBase, IDisposable
     {
         Downloads.Changed += OnChanged;
         Downloads.Progressed += OnChanged;
+
+        // What they count depends on the mode: a switch renders them at once, as it does the list beside them.
+        ContentModes.Changed += OnChanged;
     }
 
     private void OnChanged()
@@ -40,6 +43,7 @@ public abstract class DownloadsLive : ComponentBase, IDisposable
         _disposed = true;
         Downloads.Changed -= OnChanged;
         Downloads.Progressed -= OnChanged;
+        ContentModes.Changed -= OnChanged;
         GC.SuppressFinalize(this);
     }
 }

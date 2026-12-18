@@ -24,6 +24,14 @@ public sealed partial class DownloadQueueTests
         }, "the open fetches to match the running jobs");
     }
 
+    /// <summary>The list's text; empty while a save moves the new file into place.</summary>
+    private string ListText()
+    {
+        try { return File.ReadAllText(ListFile); }
+        catch (IOException) { return ""; }
+        catch (UnauthorizedAccessException) { return ""; }
+    }
+
     /// <summary>Limit 1: a runs, b has run once (it has a part) and waits behind a.</summary>
     private async Task<(DownloadQueue Queue, DownloadJob A, DownloadJob B, string BPath)> BWaitsBehindAAsync()
     {
@@ -390,6 +398,69 @@ public sealed partial class DownloadQueueTests
         second.Complete();
         await StateIs(queue, "civitai:file:1", DownloadState.Done);
         _transport.Deleted.Should().BeEmpty();
+    }
+
+    // ---------- Fix 15 and 17: the hand-over ----------
+
+    [Fact]
+    public async Task ADoneJob_KeepsNoPayload()
+    {
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request() with { Payload = "{\"big\":\"payload\"}" }]);
+        (await _transport.FetchNumberAsync(1)).Complete();
+
+        await StateIs(queue, "civitai:file:1", DownloadState.Done);
+        Job(queue, "civitai:file:1").Request.Payload.Should().BeNull();
+        await Wait.Until(() => ListText() is { Length: > 0 } text && !text.Contains("big"), "the list without the payload");
+    }
+
+    [Fact]
+    public async Task AJobWhoseHandOverIsOpen_KeepsItsPayload_AndCanBeTriedAgainNow()
+    {
+        _handler.Answer = "The file is saved, but Studio could not add it to the library: it is still opening.";
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request() with { Payload = "{\"big\":\"payload\"}" }])).Single();
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, "civitai:file:1", DownloadState.Done);
+        Job(queue, "civitai:file:1").Request.Payload.Should().NotBeNull();
+        Job(queue, "civitai:file:1").HandOverOpen.Should().BeTrue();
+
+        _handler.Answer = null;
+        await queue.RetryArrivalAsync(job.Id);
+
+        Job(queue, "civitai:file:1").HandOverOpen.Should().BeFalse();
+        Job(queue, "civitai:file:1").Message.Should().BeNull();
+        Job(queue, "civitai:file:1").Request.Payload.Should().BeNull();
+        _handler.Arrived.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task ClearFinished_LeavesTheJobsWhoseHandOverIsOpen()
+    {
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request()]);
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, "civitai:file:1", DownloadState.Done);
+
+        await queue.ClearFinishedAsync();
+
+        queue.Current.Jobs.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task OpenHandOvers_AreTriedAgain_WhenAsked_InTheSameSession()
+    {
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request()]);
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, "civitai:file:1", DownloadState.Done);
+
+        _handler.Answer = null;
+        await queue.RetryOpenArrivalsAsync();
+
+        Job(queue, "civitai:file:1").HandOverOpen.Should().BeFalse();
     }
 
     // ---------- Fix 3: the real drive ----------

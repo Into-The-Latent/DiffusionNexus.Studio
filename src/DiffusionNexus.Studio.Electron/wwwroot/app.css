@@ -4210,6 +4210,19 @@ html, body {
     color: #ff9b9b;
 }
 
+.dest .dl-outside {
+    margin-top: 6px;
+    color: #ffd68a;
+    font-size: 12px;
+}
+
+.dl .dl-uncleared {
+    margin: 0;
+    padding: 9px 12px;
+    color: #ffd68a;
+    font-size: 12px;
+}
+
 .dl-asking {
     margin: 10px 0 6px;
 }

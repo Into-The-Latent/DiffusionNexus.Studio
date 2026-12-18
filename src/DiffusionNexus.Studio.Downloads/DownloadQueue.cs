@@ -171,34 +171,75 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         await PumpAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Done jobs whose handler did not finish are handed over once more, one after the other.</summary>
-    private async Task RetryArrivalsAsync()
+    private Task RetryArrivalsAsync() => RetryOpenArrivalsAsync();
+
+    /// <summary>
+    /// Done jobs whose hand-over is open are handed over once more, one after the other: at the start, and when the host says
+    /// the handler's target is ready (Studio's library opened).
+    /// </summary>
+    public async Task RetryOpenArrivalsAsync()
     {
         List<Entry> pending;
         lock (_gate)
-            pending = [.. _entries.Where(e => e.ArrivalPending && e.Job.FinalPath is { } path && File.Exists(path))];
+            pending = [.. _entries.Where(e => e.ArrivalPending && e.Job.State == DownloadState.Done)];
 
         foreach (var entry in pending)
+            await RetryAsync(entry).ConfigureAwait(false);
+    }
+
+    public async Task RetryArrivalAsync(Guid id, CancellationToken ct = default)
+    {
+        Entry? entry;
+        lock (_gate)
+            entry = Find(id) is { ArrivalPending: true, Job.State: DownloadState.Done } found ? found : null;
+
+        if (entry is not null)
+            await RetryAsync(entry).ConfigureAwait(false);
+    }
+
+    private readonly SemaphoreSlim _retrying = new(1, 1);
+
+    /// <summary>One hand-over again, one at a time (the start, the library opening and a click may meet).</summary>
+    private async Task RetryAsync(Entry entry)
+    {
+        await _retrying.WaitAsync().ConfigureAwait(false);
+        try
         {
             DownloadJob job;
             lock (_gate)
-                job = entry.Job;
+            {
+                if (!entry.ArrivalPending || !_entries.Contains(entry))
+                    return;
 
-            var (message, stillPending) = await ArriveAsync(job, job.FinalPath!, job.Request.Sha256).ConfigureAwait(false);
+                job = entry.Job;
+            }
+
+            if (job.FinalPath is not { } path || !File.Exists(path))
+                return;
+
+            var (message, stillPending) = await ArriveAsync(job, path, job.Request.Sha256).ConfigureAwait(false);
             lock (_gate)
             {
                 if (!_entries.Contains(entry))
-                    continue;
+                    return;
 
-                entry.Job = entry.Job with { Message = message };
                 entry.ArrivalPending = stillPending;
+                entry.Job = entry.Job with { Message = message, Request = WithoutPayloadWhenHandedOver(entry) };
                 Publish();
             }
 
             Save();
             Changed?.Invoke();
         }
+        finally
+        {
+            _retrying.Release();
+        }
     }
+
+    /// <summary>The payload stays only while the hand-over is open: the handler needs it then, never after.</summary>
+    private static DownloadRequest WithoutPayloadWhenHandedOver(Entry entry) =>
+        entry.ArrivalPending ? entry.Job.Request : entry.Job.Request with { Payload = null };
 
     /// <summary>The handler again for a file that had arrived (it is idempotent); a file that went meanwhile is said so.</summary>
     private async Task ArrivedAtStartAsync(Entry entry)
@@ -486,7 +527,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     {
         lock (_gate)
         {
-            if (_entries.RemoveAll(e => e.Job.State == DownloadState.Done) == 0)
+            // A job whose file is not handed over yet stays: forgetting it would leave its file out of the library for good.
+            if (_entries.RemoveAll(e => e.Job.State == DownloadState.Done && !e.ArrivalPending) == 0)
                 return Task.CompletedTask;
 
             Publish();
@@ -798,6 +840,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 Message = message,
                 FinishedAt = _options.Clock.GetUtcNow(),
             };
+            entry.Job = entry.Job with { Request = WithoutPayloadWhenHandedOver(entry) };
             Publish();
         }
 
@@ -925,7 +968,11 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// <summary>A new snapshot for <see cref="Current"/>; under the lock. Counts a version for the file.</summary>
     private void Publish()
     {
-        _current = new DownloadsSnapshot([.. _entries.Select(e => e.Job)], _allPaused, _notice);
+        _current = new DownloadsSnapshot(
+            [.. _entries.Select(e => e.Job.HandOverOpen == (e.ArrivalPending && e.Job.State == DownloadState.Done)
+                ? e.Job
+                : e.Job with { HandOverOpen = e.ArrivalPending && e.Job.State == DownloadState.Done })],
+            _allPaused, _notice);
         _version++;
     }
 

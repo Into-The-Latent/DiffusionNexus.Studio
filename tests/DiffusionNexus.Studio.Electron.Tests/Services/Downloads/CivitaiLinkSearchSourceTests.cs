@@ -111,6 +111,40 @@ public sealed class CivitaiLinkSearchSourceTests
         _waits.Should().Contain(TimeSpan.FromSeconds(3), "it waits as long as Civitai asked");
     }
 
+    private CivitaiLinkSearchSource HoldingTheRetry(TaskCompletionSource retry) => new(_offers, _clock, (wait, _) =>
+        wait == TimeSpan.FromSeconds(30) ? retry.Task : Task.CompletedTask);
+
+    [Fact]
+    public async Task WhileTheRetryWaits_TheSentenceStays()
+    {
+        var retry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _offers.Answers[Link] = new OfferAnswer(null, OfferProblem.TryLater, CivitaiOffers.TryLaterText, TimeSpan.FromSeconds(30));
+        var source = HoldingTheRetry(retry);
+        (await AnswerAsync(source, Link)).Message.Should().Be(CivitaiOffers.TryLaterText);
+
+        _clock.Advance(TimeSpan.FromSeconds(20));
+
+        source.Find(Link, ContentMode.Nsfw).Message.Should().Be(CivitaiOffers.TryLaterText, "the retry still waits");
+        _offers.Lookups.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AnotherLinkDuringTheWait_SaysToWaitToo_ThenIsLookedUp()
+    {
+        var retry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string other = "https://civitai.com/models/1";
+        _offers.Answers[Link] = new OfferAnswer(null, OfferProblem.TryLater, CivitaiOffers.TryLaterText, TimeSpan.FromSeconds(30));
+        _offers.Answers[other] = new OfferAnswer(FakeCivitaiOffers.Sample(), OfferProblem.None, null);
+        var source = HoldingTheRetry(retry);
+        await AnswerAsync(source, Link);
+
+        source.Find(other, ContentMode.Nsfw).Message.Should().Be(CivitaiOffers.TryLaterText);
+        retry.SetResult();
+
+        await Wait.Until(() => _offers.Lookups.Contains(other), "the other link to be looked up after the wait");
+        await Wait.Until(() => source.Find(other, ContentMode.Nsfw).Entries.Count == 1, "its answer");
+    }
+
     [Fact]
     public async Task OneLookupAtATime_ForTheLastLink()
     {

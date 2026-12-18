@@ -35,6 +35,9 @@ public sealed class CivitaiLinkSearchSource : ISearchSource
     private bool _running;
     private bool _settlePending;
 
+    // Civitai asked to wait and the one retry waits: every link says so meanwhile, and the last one is looked up after it.
+    private bool _waiting;
+
     public CivitaiLinkSearchSource(ICivitaiOffers offers)
         : this(offers, TimeProvider.System, (wait, ct) => Task.Delay(wait, ct))
     {
@@ -64,6 +67,12 @@ public sealed class CivitaiLinkSearchSource : ISearchSource
         var link = text.Trim();
         lock (_gate)
         {
+            if (_waiting)
+            {
+                _wanted = link;
+                return new SearchAnswer([], CivitaiOffers.TryLaterText);
+            }
+
             if (Fresh(link) is { } answer)
                 return Answer(link, answer, mode);
 
@@ -140,9 +149,18 @@ public sealed class CivitaiLinkSearchSource : ISearchSource
             {
                 // Once: the gateway's wait, then one more try. Meanwhile the list says Civitai asks to wait.
                 Keep(link, answer);
+                lock (_gate)
+                    _waiting = true;
                 Changed?.Invoke();
                 try { await _delay(answer.RetryAfter ?? DefaultRetry, CancellationToken.None).ConfigureAwait(false); }
                 catch (OperationCanceledException) { }
+
+                // The link wanted now, which may be another one typed during the wait.
+                lock (_gate)
+                {
+                    _waiting = false;
+                    link = _wanted ?? link;
+                }
 
                 answer = await LookUpAsync(link).ConfigureAwait(false);
             }

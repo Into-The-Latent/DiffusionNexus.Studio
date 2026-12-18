@@ -234,6 +234,7 @@ public sealed class DownloadsPanelTests : BunitContext
     [Fact]
     public void Finished_NewestFirst_WithOpenFolder()
     {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", true)] });
         var at = new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
         Jobs(
             Job(Request("Older") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Loras\older.safetensors", finishedAt: at),
@@ -323,6 +324,69 @@ public sealed class DownloadsPanelTests : BunitContext
         _downloads.RaiseChanged();
 
         row.WaitForAssertion(() => row.Find(".s.bad").TextContent.Should().StartWith("Civitai wants a key for this download."));
+    }
+
+    [Fact]
+    public void AModeSwitch_ChangesTheQueueLineAndTheDriveLines_AtOnce()
+    {
+        Jobs(Running(), Job(Request("Hidden", "b", nsfw: true), DownloadState.Queued));
+        var cut = OpenPanel();
+        cut.Find(".dl .sum span").TextContent.Should().Be("1 running · 1 waiting · 406.0 MB left · 2.0 MB/s");
+
+        _mode.SetModeAsync(ContentMode.Sfw);
+
+        cut.WaitForAssertion(() => cut.Find(".dl .sum span").TextContent.Should().Be("1 running · 178.0 MB left · 2.0 MB/s"));
+        cut.Find(".disk .row").TextContent.Should().Contain("178.0 MB still to come");
+    }
+
+    private static DownloadJob OpenHandOver(string title = "Not in yet", string key = "h") =>
+        Job(Request(title, key), DownloadState.Done, finalPath: $@"X:\Fixture\Loras\{key}.safetensors", finishedAt: DateTimeOffset.UtcNow,
+            message: "The file is saved, but Studio could not add it to the library: it is still opening.") with { HandOverOpen = true };
+
+    [Fact]
+    public void AnOpenHandOver_OffersToAddItNow()
+    {
+        var job = OpenHandOver();
+        Jobs(job);
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.Find(".job .text-button").TextContent.Should().Be("Add it to the library");
+        cut.Find(".job .text-button").Click();
+
+        _downloads.Calls.Should().Equal(("RetryArrival", job.Id));
+    }
+
+    [Fact]
+    public void ClearList_SaysWhatCouldNotBeCleared()
+    {
+        Jobs(OpenHandOver(), Job(Request("In", "i"), DownloadState.Done, finalPath: @"X:\Fixture\Loras\i.safetensors", finishedAt: DateTimeOffset.UtcNow));
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.FindAll(".dl .sum button").Single(b => b.TextContent == "Clear list").Click();
+        _downloads.Current = new DownloadsSnapshot([OpenHandOver()], false);
+        _downloads.RaiseChanged();
+
+        cut.WaitForAssertion(() => cut.Find(".dl-uncleared").TextContent.Should().Be("1 could not be cleared: their files are not in the library yet."));
+    }
+
+    [Fact]
+    public void AFolderOutsideTheLoraFolders_IsNotCalledTheLibrary()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture\Loras", true)] });
+        Jobs(
+            Job(Request("Inside") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Fixture\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow),
+            Job(Request("Outside", "o") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"Y:\Elsewhere\out.safetensors", finishedAt: DateTimeOffset.UtcNow.AddMinutes(1)),
+            Job(Request("Unchecked", "u"), DownloadState.Done, finalPath: @"Y:\Elsewhere\u.safetensors", finishedAt: DateTimeOffset.UtcNow.AddMinutes(2)));
+
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.WaitForAssertion(() =>
+        {
+            var lines = cut.FindAll(".job .s").Select(s => s.TextContent).ToList();
+            lines[0].Should().StartWith("Saved · ").And.EndWith(" · not in a LoRA folder").And.NotContain("checked");
+            lines[1].Should().StartWith("Saved · checked · ").And.EndWith(" · not in a LoRA folder");
+            lines[2].Should().StartWith("In your library · checked · ");
+        });
     }
 
     [Fact]

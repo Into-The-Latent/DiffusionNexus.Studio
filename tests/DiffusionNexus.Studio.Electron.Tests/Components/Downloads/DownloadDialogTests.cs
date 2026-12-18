@@ -162,6 +162,20 @@ public sealed class DownloadDialogTests : BunitContext
     }
 
     [Fact]
+    public void AFolderOutsideTheLoraFolders_IsSaidInTheDialog()
+    {
+        _shell.PickedFolder = @"W:\Picked";
+        var cut = Open();
+        cut.FindAll(".dl-outside").Should().BeEmpty();
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+        cut.FindAll(".dl-folders button").Single(b => b.TextContent.Trim() == "Another folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dl-outside").TextContent.Should().Be(
+            "This folder is not one of your LoRA folders, so the LoRA will not show in the LoRA Viewer."));
+    }
+
+    [Fact]
     public void ChangeFolder_ToAnyFolder()
     {
         _shell.PickedFolder = @"W:\Picked";

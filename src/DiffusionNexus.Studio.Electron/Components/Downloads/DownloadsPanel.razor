@@ -41,7 +41,7 @@
             <span>@LibraryText.Count(finished.Count, "download", "downloads")</span>
             @if (finished.Count > 0)
             {
-                <button type="button" class="b" @onclick="() => Downloads.ClearFinishedAsync()">Clear list</button>
+                <button type="button" class="b" @onclick="ClearAsync">Clear list</button>
             }
         </div>
     }
@@ -57,6 +57,10 @@
         @if ((onQueue ? queue : finished).Count == 0)
         {
             <div class="empty2">@(onQueue ? "Nothing is downloading. Whatever any page downloads shows up here." : "Nothing finished yet.")</div>
+        }
+        @if (_triedToClear && finished.Count(j => j.HandOverOpen) is > 0 and var left)
+        {
+            <p class="dl-uncleared" role="status">@left could not be cleared: their files are not in the library yet.</p>
         }
         @if (hidden > 0)
         {
@@ -76,6 +80,15 @@
 
 @code {
     private DownloadJob? _cancel;
+
+    // "Clear list" was pressed: the finished jobs it had to leave (their hand-over is open) are named.
+    private bool _triedToClear;
+
+    private async Task ClearAsync()
+    {
+        _triedToClear = true;
+        await Downloads.ClearFinishedAsync();
+    }
     private bool _disposed;
 
     /// <summary>How often the panel itself rendered (not its rows): for the test that progress renders the rows only.</summary>

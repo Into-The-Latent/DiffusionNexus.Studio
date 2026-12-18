@@ -5,7 +5,10 @@
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Downloads
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
 @inject IDownloads Downloads
+@inject IStudioSettingsStore SettingsStore
 @inject IDesktopShell Shell
 @inject NavigationManager Navigation
 
@@ -52,7 +55,13 @@
         <div class="m">@job.Request.Detail · from @job.Request.AskedBy</div>
         @if (job.State == DownloadState.Done)
         {
-            <div class="s @(job.Message is null ? "ok" : "warn")">@(job.Message ?? Arrived(job))</div>
+            <div class="s @(job.Message is null ? "ok" : "warn")">
+                @(job.Message ?? Arrived(job))
+                @if (job.HandOverOpen)
+                {
+                    <button type="button" class="text-button" @onclick="() => Downloads.RetryArrivalAsync(job.Id)">Add it to the library</button>
+                }
+            </div>
             <div class="path" title="@Folder(job)">@Folder(job)</div>
         }
         else
@@ -110,12 +119,32 @@
         catch (ObjectDisposedException) { }
     }
 
-    private static string Arrived(DownloadJob job)
+    // The enabled LoRA folders: only a LoRA inside one is in the library (the LoRA Viewer counts no other).
+    private IReadOnlyList<string> _loraFolders = [];
+
+    protected override async Task OnInitializedAsync()
     {
-        var where = job.Request.Kind == DownloadKind.Lora ? "In your library" : "Saved";
+        try
+        {
+            _loraFolders = [.. ((await SettingsStore.LoadAsync()).Settings.Imported.LoraFolders ?? [])
+                .Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path)];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _loraFolders = [];
+        }
+    }
+
+    private string Arrived(DownloadJob job)
+    {
         var checkedPart = string.IsNullOrWhiteSpace(job.Request.Sha256) ? "" : " · checked";
         var when = job.FinishedAt is { } at ? $" · {LibraryText.Moment(at)}" : "";
-        return where + checkedPart + when;
+        var inLibrary = job.Request.Kind == DownloadKind.Lora && job.FinalPath is { } path && _loraFolders.Any(f => FolderPaths.IsInside(path, f));
+        if (inLibrary)
+            return "In your library" + checkedPart + when;
+
+        // Honest: a LoRA saved outside the LoRA folders shows no card.
+        return "Saved" + checkedPart + when + (job.Request.Kind == DownloadKind.Lora ? " · not in a LoRA folder" : "");
     }
 
     private static string Folder(DownloadJob job) =>

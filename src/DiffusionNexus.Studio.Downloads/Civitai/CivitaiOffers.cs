@@ -180,6 +180,7 @@ public sealed class CivitaiOffers(
                 PictureUrl = offer.IsNsfw ? offer.PictureUrl : offer.SafePictureUrl,
                 IsNsfw = offer.IsNsfw,
                 Payload = JsonSerializer.Serialize(lora),
+                CivitaiModelId = offer.ModelId,
             });
         }
 

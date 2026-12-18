@@ -16,6 +16,9 @@ public sealed class NewLoraMarks
     private readonly HashSet<Guid> _counted = [];
     private readonly HashSet<string> _paths = new(StringComparer.OrdinalIgnoreCase);
 
+    // The Civitai pages a LoRA arrived for: a version that joins a card without being its shown one marks it too.
+    private readonly HashSet<int> _pages = [];
+
     /// <summary>The session is the process: the marks are made when the LoRA Viewer is first opened, often after a LoRA arrived.</summary>
     public NewLoraMarks(IDownloads downloads)
         : this(downloads, () => new DateTimeOffset(System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime(), TimeSpan.Zero))
@@ -40,7 +43,7 @@ public sealed class NewLoraMarks
     {
         ArgumentNullException.ThrowIfNull(card);
         lock (_gate)
-            return _paths.Contains(card.FilePath);
+            return _paths.Contains(card.FilePath) || (card.CivitaiPageId is { } page && _pages.Contains(page));
     }
 
     /// <summary>The card was opened.</summary>
@@ -49,7 +52,11 @@ public sealed class NewLoraMarks
         ArgumentNullException.ThrowIfNull(card);
         bool removed;
         lock (_gate)
+        {
             removed = _paths.Remove(card.FilePath);
+            if (card.CivitaiPageId is { } page)
+                removed |= _pages.Remove(page);
+        }
 
         if (removed)
             Changed?.Invoke();
@@ -61,8 +68,9 @@ public sealed class NewLoraMarks
         bool had;
         lock (_gate)
         {
-            had = _paths.Count > 0;
+            had = _paths.Count > 0 || _pages.Count > 0;
             _paths.Clear();
+            _pages.Clear();
         }
 
         if (had)
@@ -85,7 +93,11 @@ public sealed class NewLoraMarks
             {
                 // Each job once: a mark taken away by opening the card does not come back with the next event.
                 if (_counted.Add(job.Id))
+                {
                     added |= _paths.Add(path);
+                    if (job.Request.CivitaiModelId is { } page)
+                        added |= _pages.Add(page);
+                }
             }
         }
 

@@ -56,6 +56,22 @@ public sealed class NewLoraMarksTests : BunitContext
     }
 
     [Fact]
+    public void AnOlderVersionDownloadedIntoAnExistingCard_MarksThatCard()
+    {
+        var card = Card(1, "Toy World", pageId: 2833924);
+        var job = FakeDownloads.Job(FakeDownloads.Request() with { CivitaiModelId = 2833924 }, DownloadState.Done,
+            finalPath: @"X:\Fixture\Loras\an_older_version.safetensors", finishedAt: new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero));
+        _downloads.Current = new([job], false);
+
+        var marks = new NewLoraMarks(_downloads, () => new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+
+        marks.IsNew(card).Should().BeTrue("the download belongs to the card's Civitai page");
+        marks.IsNew(Card(2, "Other page", pageId: 1)).Should().BeFalse();
+        marks.Seen(card);
+        marks.IsNew(card).Should().BeFalse();
+    }
+
+    [Fact]
     public void LeavingTheViewer_ForgetsTheMarks()
     {
         var card = Card(1, "Toy World");

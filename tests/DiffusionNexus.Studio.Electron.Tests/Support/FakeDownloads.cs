@@ -51,6 +51,12 @@ internal sealed class FakeDownloads : IDownloads
         return Task.CompletedTask;
     }
 
+    public Task RetryArrivalAsync(Guid id, CancellationToken ct = default)
+    {
+        Calls.Add(("RetryArrival", id));
+        return Task.CompletedTask;
+    }
+
     public Task ClearFinishedAsync(CancellationToken ct = default)
     {
         Calls.Add(("ClearFinished", Guid.Empty));
