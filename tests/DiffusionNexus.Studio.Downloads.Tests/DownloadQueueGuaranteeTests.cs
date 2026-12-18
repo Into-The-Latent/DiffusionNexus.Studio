@@ -101,6 +101,9 @@ public abstract class DownloadQueueRandomOperationTests
                 },
                 BeforeSave = _ =>
                 {
+                    // A killed queue writes no list any more (its transport is cut too: no part, no rename, no delete).
+                    if (handler.Dead)
+                        throw new IOException("Studio was killed.");
                     if (Volatile.Read(ref refusing))
                         throw new IOException("Another program holds the list.");
                 },
@@ -149,7 +152,7 @@ public abstract class DownloadQueueRandomOperationTests
                         {
                             var requests = Keys.All.OrderBy(_ => random.Next()).Take(1 + random.Next(3)).Select(k => Keys.Request(k, loras)).ToList();
                             var (into, givesUp) = (queue, random.Next(4) == 0 ? random.Next(3) : -1);
-                            requests.ForEach(r => replay.Added(r.Key));
+                            requests.ForEach(r => replay.Added(r.Key, queue.Current.Jobs));
                             calls.Add(($"step {at}: add", Counted(adding, [.. requests.Select(r => r.Key)], async () =>
                             {
                                 using var cancel = givesUp < 0 ? new CancellationTokenSource() : new CancellationTokenSource(givesUp);
@@ -207,15 +210,16 @@ public abstract class DownloadQueueRandomOperationTests
                             mustNotFetch.Remove(pick.Request.Key);
                             var (into, id, cancelled) = (queue, pick.Id, random.Next(3) == 0);
 
-                            // Remembered when its part holds bytes and no add of its key is under way (one could bring a failed
-                            // job back, queued again from what is left).
+                            // Its bytes are remembered when no add of its key is under way (one could bring a failed job back,
+                            // queued again from what is left); its pause no longer binds either way.
+                            long bytes = 0;
                             if (!Busy(adding, pick.Request.Key))
                             {
-                                long bytes;
                                 lock (disk)
                                     bytes = KillReplay.PartBytes(pick);
-                                replay.RemovePressed(pick.Id, pick.Request.Key, bytes);
                             }
+
+                            replay.RemovePressed(pick.Id, pick.Request.Key, bytes);
 
                             removePressed.Add(pick.Id);
                             calls.Add(($"step {at}: remove {pick.Request.Key}", Task.Run(async () =>
@@ -293,6 +297,7 @@ public abstract class DownloadQueueRandomOperationTests
                                 list = ReadList(listFile);
                                 files = KillReplay.Snapshot(loras);
                                 transport.Cut();
+                                handler.Dead = true;
                                 File.WriteAllText(copy, list);
                             }
 
@@ -370,7 +375,7 @@ public abstract class DownloadQueueRandomOperationTests
 
                                 Volatile.Write(ref away, true);
                                 var keys = gone.Select(g => g.Job.Request.Key).ToList();
-                                keys.ForEach(replay.Added);
+                                keys.ForEach(k => replay.Added(k, queue.Current.Jobs));
                                 var add = queue.AddAsync([.. keys.Select(k => Keys.Request(k, loras))]);
                                 var retry = queue.RetryOpenArrivalsAsync();
                                 var both = Task.WhenAll(add, retry);
@@ -432,7 +437,7 @@ public abstract class DownloadQueueRandomOperationTests
 
                                 using (held)
                                 {
-                                    replay.Added(job.Request.Key);
+                                    replay.Added(job.Request.Key, queue.Current.Jobs);
                                     var add = queue.AddAsync([Keys.Request(job.Request.Key, loras)]);
                                     var retry = queue.RetryArrivalAsync(job.Id);
                                     var both = Task.WhenAll(add, retry);
@@ -668,6 +673,12 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
             await StateIs("k1", DownloadState.Paused);
             await Wait.Until(() => transport.Open.Count == 2, "k6 to start");
 
+            // k1 is asked for again while paused: an add never continues a paused job, also after a kill.
+            replay.Added("k1", queue.Current.Jobs);
+            (await queue.AddAsync([Keys.Request("k1", Loras)])).Single().State.Should().Be(DownloadState.Paused);
+            lock (disk)
+                replay.Capture();
+
             // k2 fails; k1 continues from its part.
             Of("k2").Fail();
             await StateIs("k2", DownloadState.Failed);
@@ -742,8 +753,8 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
             await queue.RemoveAsync(jobs[0].Id);
 
             // k1 is asked for again and runs; k2's own file is asked for again (done, nothing to fetch).
-            replay.Added("k1");
-            replay.Added("k2");
+            replay.Added("k1", queue.Current.Jobs);
+            replay.Added("k2", queue.Current.Jobs);
             await queue.AddAsync([Keys.Request("k1", Loras), Keys.Request("k2", Loras)]);
             await Wait.Until(() => transport.Open.Any(f => KillReplay.Owner(queue, f) == "k1"), "k1 to run again");
             Of("k1").Some(Keys.Content("k1"), 3);

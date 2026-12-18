@@ -63,10 +63,16 @@ internal sealed class CheckingHandler(int seed) : IDownloadKindHandler
     /// <summary>The drive is away a moment (the test moved the finished files aside): a file not found is not handed over wrongly.</summary>
     public volatile bool Away;
 
+    /// <summary>Its process was killed: from now on it hands nothing over and reads nothing (a killed process does nothing).</summary>
+    public volatile bool Dead;
+
     public ConcurrentQueue<string> Wrong { get; } = new();
 
     public async Task<string?> ArrivedAsync(DownloadJob job, string finalPath, string? sha256, CancellationToken ct)
     {
+        if (Dead)
+            return "The file is saved, but Studio could not add it to the library: Studio was killed.";
+
         string? text = null;
         try { text = File.ReadAllText(finalPath); }
         catch (IOException ex) when (ex is not (FileNotFoundException or DirectoryNotFoundException) || Away)
@@ -162,13 +168,20 @@ internal sealed class KillReplay(string root, string loras, string list)
         lock (_gate) _paused.Clear();
     }
 
-    /// <summary>A key was asked for: a failed job of it is queued again, and a new job of it may come.</summary>
-    public void Added(string key)
+    /// <summary>
+    /// A key was asked for: a failed job of it is queued again, and a new job of it may come. A job of it that is paused now
+    /// stays paused (an add never continues a paused job), so its pause still binds; any other pause of the key no longer does.
+    /// </summary>
+    public void Added(string key, IReadOnlyList<DownloadJob> now)
     {
         lock (_gate)
         {
             foreach (var id in _paused.Where(p => p.Value == key).Select(p => p.Key).ToList())
-                _paused.Remove(id);
+            {
+                if (now.FirstOrDefault(j => j.Id == id) is not { State: DownloadState.Paused })
+                    _paused.Remove(id);
+            }
+
             foreach (var id in _removed.Where(r => r.Value.Key == key).Select(r => r.Key).ToList())
                 _removed.Remove(id);
         }
@@ -177,10 +190,13 @@ internal sealed class KillReplay(string root, string loras, string list)
     /// <summary>Remove was pressed on a job whose part held bytes: a kill from now on never brings it back without them.</summary>
     public void RemovePressed(Guid id, string key, long bytes)
     {
-        if (bytes <= 0)
-            return;
-
-        lock (_gate) _removed[id] = (key, bytes);
+        lock (_gate)
+        {
+            // A removal that fails leaves the job failed, and an add then queues it again: its pause no longer binds.
+            _paused.Remove(id);
+            if (bytes > 0)
+                _removed[id] = (key, bytes);
+        }
     }
 
     /// <summary>The end of a run: what comes now (settling) is the test's doing, not the user's.</summary>
