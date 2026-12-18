@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The one way in for downloads: the queue (one job per file, kept across restarts), the transport seam, and a handler per
+    kind for what happens when a file has arrived. Nothing outside this project opens a connection for a file, writes a
+    downloaded file or keeps a list of downloads. The queue itself knows neither Civitai nor LoRAs; Civitai/ holds the
+    Civitai offers and the LoRA handler.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DiffusionNexus.Studio.Civitai/DiffusionNexus.Studio.Civitai.csproj" />
+    <ProjectReference Include="../DiffusionNexus.Studio.Core/DiffusionNexus.Studio.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Downloads.Tests" />
+  </ItemGroup>
+</Project>

@@ -14,11 +14,11 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | AngleSharp.Css | 1.4.1 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | AngleSharp.Diffing | 1.1.1 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | bunit | 2.15.2 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Castle.Core | 5.2.1 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Castle.Core | 5.2.1 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | ElectronNET.Core | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | ElectronNET.Core.API | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | ElectronNET.Core.AspNet | 0.7.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| FluentAssertions | 7.2.2 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| FluentAssertions | 7.2.2 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Humanizer.Core | 2.14.1 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Microsoft.AspNetCore.Authorization | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.AspNetCore.Components | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
@@ -36,7 +36,7 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.CodeAnalysis.CSharp.Workspaces | 5.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Microsoft.CodeAnalysis.Workspaces.Common | 5.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Microsoft.CodeAnalysis.Workspaces.MSBuild | 5.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
-| Microsoft.CodeCoverage | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.CodeCoverage | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Data.Sqlite.Core | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Microsoft.EntityFrameworkCore | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Microsoft.EntityFrameworkCore.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
@@ -53,7 +53,7 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.Extensions.Configuration.FileExtensions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Configuration.Json | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.DependencyInjection | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Civitai, DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Civitai, DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.DependencyModel | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Microsoft.Extensions.Diagnostics | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Diagnostics.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
@@ -69,14 +69,14 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.Extensions.Validation | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop.WebAssembly | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.NET.Test.Sdk | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.TestPlatform.ObjectModel | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.TestPlatform.TestHost | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.NET.Test.Sdk | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.TestPlatform.ObjectModel | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.TestPlatform.TestHost | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.VisualStudio.SolutionPersistence | 1.0.52 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
-| Microsoft.Win32.SystemEvents | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests | no | allowed |
+| Microsoft.Win32.SystemEvents | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests | no | allowed |
 | Microsoft.Win32.SystemEvents | 8.0.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Mono.TextTemplating | 3.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
-| Moq | 4.21.0 | BSD-3-Clause | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Moq | 4.21.0 | BSD-3-Clause | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Newtonsoft.Json | 13.0.4 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | SkiaSharp | 4.159.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | SkiaSharp.NativeAssets.macOS | 4.159.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
@@ -96,22 +96,22 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | System.Composition.Hosting | 9.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | System.Composition.Runtime | 9.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | System.Composition.TypedParts | 9.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
-| System.Configuration.ConfigurationManager | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| System.Diagnostics.EventLog | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| System.Drawing.Common | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests | no | allowed |
+| System.Configuration.ConfigurationManager | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Diagnostics.EventLog | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Drawing.Common | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests | no | allowed |
 | System.Drawing.Common | 8.0.22 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | System.Security.Cryptography.ProtectedData | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| System.Security.Cryptography.ProtectedData | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests | no | allowed |
-| System.Security.Permissions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| System.Windows.Extensions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit.abstractions | 2.0.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit.analyzers | 1.18.0 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit.assert | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit.core | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit.extensibility.core | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit.extensibility.execution | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| xunit.runner.visualstudio | 4.0.2 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Security.Cryptography.ProtectedData | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests | no | allowed |
+| System.Security.Permissions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Windows.Extensions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.abstractions | 2.0.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.analyzers | 1.18.0 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.assert | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.core | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.extensibility.core | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.extensibility.execution | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| xunit.runner.visualstudio | 4.0.2 | Apache-2.0 | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | @socket.io/component-emitter | 3.1.2 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
 | @types/cors | 2.8.19 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
 | @types/node | 22.20.7 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
