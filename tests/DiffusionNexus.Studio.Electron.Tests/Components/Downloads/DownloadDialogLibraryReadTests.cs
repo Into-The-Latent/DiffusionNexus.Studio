@@ -81,7 +81,7 @@ public sealed class DownloadDialogLibraryReadTests : BunitContext
         Render<DownloadDialog>(p => p
             .Add(d => d.Ask, new DownloadAsk(null, Offer(model), "Browse"))
             .Add(d => d.OnClose, () => { })
-            .Add(d => d.OnAdded, n => { _added = n; }));
+            .Add(d => d.OnAdded, n => { _added = n.Count; }));
 
     [Fact]
     public void ALockedLibrary_OpensTheModelAnyway()

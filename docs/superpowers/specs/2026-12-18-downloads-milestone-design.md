@@ -556,3 +556,28 @@ Class layout inside the two new projects, the persistence format of the queue, t
   language-model word.
 - **SMALL 5:** `HuggingFaceOffers.KeyOf` writes the repository in lower case; the path keeps its case.
 - Left as it is: `SdkFileTransportRedirectTests` and its 70 MB (the SDK's part threshold is internal).
+
+### #46 review round 3 (2026-12-18)
+
+- **F1, proposals for real file names** (`ModelKindGuess`): in the file name a rule word right after a digit does not
+  match (`sd_xl_base_1.0_0.9vae` is no VAE; folder names keep the old rule); `with`, `baked` or `no` right before `vae` is a
+  bundled file; `visual` is no kind; a `checkpoint-<digits>` folder is not the Checkpoint rule. `FromFile` and
+  `FromCivitai` take the file's size (`long? sizeBytes`; the Hugging Face offer passes its HEAD's size, the Civitai offer its
+  own file's): a VAE proposal is dropped when the size is known and above 2 GB (`LargestVae`); nothing else uses it. The
+  reviewer's 46 real names are `ModelKindGuessTests.RealNames`; before the fix five of them failed (`sd_xl_base_1.0_0.9vae`,
+  `sd_xl_refiner_1.0_0.9vae`, `…_visual_fp16`, `Realistic_Vision_V5.1-inpainting_with_vae`,
+  `checkpoint-1000/pytorch_lora_weights`).
+- **F2:** the library's version id marks the version's own file only when none of the version's model files is held by its
+  hash; when one is, only the files whose own hash is held count.
+- **F3:** the dialog's `OnAdded` carries `DownloadsAdded(Count, LeftOut)`, and so do `DownloadPrompt.ReportAdded` and its
+  `Added` event (Browse uses the count). After a partly refused click the layout's notice reads "{n} downloads added." (1:
+  "1 download added.") and the left-out sentences, each once; without any it is as before. A click that adds nothing leaves
+  the dialog open with its error lines.
+- **F4:** `LibraryNotOpenException : InvalidOperationException` (Data, `Library/`) is what `LoraLibrary`'s "unless ready"
+  guard throws, with the same sentences. `CivitaiOffers.ReadLibraryAsync` keeps the text of that type only; any other
+  failure (a disposed context's `ObjectDisposedException`, another `InvalidOperationException`) is
+  `LibraryUnreadableText`. `BrowseSession.ReadInstalledAsync` shows the library's sentence as "Unavailable" only for that
+  type; any other failure is tried again and then "What is installed could not be read: {reason}" as before (round 2 of
+  #44 decided that line names the reason). `LoraDownloadHandler` is unchanged: its row line "The file is saved, but Studio
+  could not add it to the library: {reason}" names any failure's reason by design (#43), it does not present it as "not
+  open". The LoRA Viewer's block shows the offers' answer, so it follows `ReadLibraryAsync`.

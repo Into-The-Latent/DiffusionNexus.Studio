@@ -91,7 +91,7 @@ public sealed class HuggingFaceOffers(HttpClient http, IApiKeys keys, IStudioSet
         etag = etag?.Trim('"');
         var sha256 = etag is { Length: 64 } && etag.All(char.IsAsciiHexDigit) ? etag : null;
 
-        return new HuggingFaceOffer(file, size, sha256, ModelKindGuess.FromFile(file.Path, file.FileName));
+        return new HuggingFaceOffer(file, size, sha256, ModelKindGuess.FromFile(file.Path, file.FileName, size));
     }
 
     private static string? Header(HttpResponseMessage response, string name) =>

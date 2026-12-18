@@ -512,19 +512,28 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     The LoRA Viewer opens a model's dialog without its "beside" folder.
   - **A model has no library entry.** It is never handed to the LoRA library. A model's file is "installed" when the queue
     holds a finished job with its key (`CivitaiOffers.FinishedKeys`), or when the library, **if it can be read right now**,
-    holds its SHA-256, or its version id **for the version's own file only** (a checkpoint in a LoRA folder; review rounds
-    1 and 2). **A failed library read of any kind** (not open, a locked file, a busy disk; only the caller's cancel goes on)
+    holds its SHA-256, or its version id **for the version's own file only, and only when none of the version's model files
+    is held by its hash** (then the id is all that is known; a checkpoint in a LoRA folder; review rounds 1 to 3). **A failed
+    library read of any kind** (not open, a locked file, a busy disk; only the caller's cancel goes on)
     is "nothing known" for a model: it is offered and requested while the library opens, is broken or cannot be read
-    (Browse's cards too), never refused or held back for it. **For a LoRA** "not open" keeps the library's own sentence, and
-    any other failed read refuses with "Your library could not be read right now. Try again in a moment."
+    (Browse's cards too), never refused or held back for it. **For a LoRA** "not open" keeps the library's own sentence
+    (only a `LibraryNotOpenException`'s text is shown as one, review round 3; the library throws it from its "unless ready"
+    guard), and any other failed read refuses with "Your library could not be read right now. Try again in a moment."
     (`OfferProblem.LibraryNotReady`), never a download on a guess. No exception of an offers call escapes a click: the
     dialog's and Browse's handlers say any failure ("The download(s) could not be added: …"). A model's file asked for again
     is refused "{name} {version} is already downloaded." ("{name} {version} · {file} is already downloaded." when its
     version has several model files; `InstalledVersion.FileId`); the dialog names each once, unticks only the refused files
-    and adds the free ones with the same click. After "Clear finished" it is offered again, and the queue's hash rule
+    and adds the free ones with the same click; the layout's notice then says "{n} downloads added." and the left-out
+    sentences (`DownloadsAdded`, review round 3). After "Clear finished" it is offered again, and the queue's hash rule
     finishes it at once; a file deleted on disk stays "Installed" until its row is removed from "Finished".
   - **The proposal is never shown as a fact** (`ModelKindGuess`): Civitai's VAE is a VAE, a checkpoint a checkpoint (a GGUF
     one a diffusion model); a file by its folder names first, then its name, whole parts only (`clipboard` is not `clip`).
+    Review rounds 1 to 3: `clip_vision`, `vae_approx` and `visual` are no kind; a file that bundles several (`incl`,
+    `including`, `with`/`baked`/`no` right before `vae`) proposes nothing unless a folder names its kind; in the file name a
+    rule word right after a digit is part of a version (`0.9vae` is no VAE: the SDXL base and refiner are checkpoints); a
+    training run's folder (`checkpoint-1000`) is no checkpoint folder; a GGUF with a language model's word (and no
+    `image`) proposes nothing; and a VAE proposal for a file known to be above 2 GB is dropped (`ModelKindGuess.LargestVae`;
+    the size is the only other input). `ModelKindGuessTests.RealNames` holds 46 real file names with what ComfyUI wants.
     The dialog shows it in the "Kind" select; without one it says "Studio could not tell what kind of model this is." and
     Download stays off until a kind is chosen. From Civitai only Checkpoint and VAE (`CivitaiOffers.IsModelType`).
   - A version's files (`VersionOffer.Files`, `FileOffer` with a label from Civitai's file details): a model lists every

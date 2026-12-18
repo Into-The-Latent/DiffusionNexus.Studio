@@ -61,7 +61,7 @@ public sealed class CivitaiOffersModelReviewTests
         return answer.Offer!;
     }
 
-    private void LibraryNotReady() => _installed = () => throw new InvalidOperationException("Studio's library is still opening.");
+    private void LibraryNotReady() => _installed = () => throw new LibraryNotOpenException("Studio's library is still opening.");
 
     private static DownloadJob Done(DownloadRequest request) =>
         new(Guid.NewGuid(), request, DownloadState.Done, 1, 1, 0, DownloadFailureKind.None, null, Path.Combine(request.TargetDirectory, request.FileName),

@@ -61,7 +61,7 @@ public sealed class LoraDownloadHandlerTests
     public async Task Handler_LibraryRefuses_SaysSo_AndTriesAgainAtTheNextStart()
     {
         _library.SetupSequence(l => l.AddDownloadedAsync(It.IsAny<LoraToAdd>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Studio's library could not be opened: the file is locked."))
+            .ThrowsAsync(new LibraryNotOpenException("Studio's library could not be opened: the file is locked."))
             .Returns(Task.CompletedTask);
         var handler = Handler();
 

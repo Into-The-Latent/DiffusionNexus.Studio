@@ -15,6 +15,12 @@ public sealed record DownloadAsk(string? Link, ModelOffer? Offer, string AskedBy
 }
 
 /// <summary>
+/// What a dialog's click added (review round 3 of #46): how many downloads, and the sentences of what it left out (files or
+/// versions already there). The layout closes the dialog and says both; a page that only counts uses <see cref="Count"/>.
+/// </summary>
+public sealed record DownloadsAdded(int Count, IReadOnlyList<string> LeftOut);
+
+/// <summary>
 /// Which download dialog is open in this window (one per window, scoped). Every page opens the one dialog through it; the
 /// layout renders it while <see cref="Current"/> is set. Used on the window's dispatcher only.
 /// </summary>
@@ -25,14 +31,15 @@ public sealed class DownloadPrompt
     /// <summary><see cref="Current"/> changed.</summary>
     public event Action? Changed;
 
-    /// <summary>A dialog added downloads: what it was opened for, and how many (Browse clears its selection, #44).</summary>
-    public event Action<DownloadAsk, int>? Added;
+    /// <summary>A dialog added downloads: what it was opened for, and what it added (Browse clears its selection, #44).</summary>
+    public event Action<DownloadAsk, DownloadsAdded>? Added;
 
     /// <summary>The layout says the open dialog added downloads, before it closes it.</summary>
-    public void ReportAdded(DownloadAsk ask, int count)
+    public void ReportAdded(DownloadAsk ask, DownloadsAdded added)
     {
         ArgumentNullException.ThrowIfNull(ask);
-        Added?.Invoke(ask, count);
+        ArgumentNullException.ThrowIfNull(added);
+        Added?.Invoke(ask, added);
     }
 
     /// <summary>

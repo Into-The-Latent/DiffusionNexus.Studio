@@ -58,7 +58,7 @@ public sealed class CivitaiOffersModelTests
     }
 
     private void LibraryNotReady() =>
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
     private static DownloadJob Done(DownloadRequest request) =>
         new(Guid.NewGuid(), request, DownloadState.Done, 1, 1, 0, DownloadFailureKind.None, null, Path.Combine(request.TargetDirectory, request.FileName),

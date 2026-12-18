@@ -344,10 +344,11 @@ public class LoraLibraryDownloadTests : IAsyncLifetime
 
         var act = () => library.AddDownloadedAsync(Download());
 
-        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be(message);
+        // Review round 3 of #46: "not open" has its own type, so its text is the only one shown as the library's sentence.
+        (await act.Should().ThrowExactlyAsync<LibraryNotOpenException>()).Which.Message.Should().Be(message);
         (await CountsAsync()).Should().OnlyContain(n => n == 0);
         raised.Should().BeFalse();
-        await library.Invoking(l => l.GetInstalledAsync()).Should().ThrowAsync<InvalidOperationException>().WithMessage(message);
+        await library.Invoking(l => l.GetInstalledAsync()).Should().ThrowExactlyAsync<LibraryNotOpenException>().WithMessage(message);
     }
 
     [Fact]

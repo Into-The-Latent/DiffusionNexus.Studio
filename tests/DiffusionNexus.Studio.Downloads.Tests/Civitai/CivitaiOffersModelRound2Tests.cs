@@ -117,7 +117,7 @@ public sealed class CivitaiOffersModelRound2Tests
     public async Task ALibraryThatIsNotOpen_KeepsItsOwnSentence_ForALora()
     {
         var lora = Offers().OfferFor(Model(), InstalledLoras.None);
-        _installed = () => throw new InvalidOperationException("Studio's library is still opening.");
+        _installed = () => throw new LibraryNotOpenException("Studio's library is still opening.");
 
         var requests = () => Offers().RequestsAsync([new OfferPick(lora, [V1])], null, true, "x");
         (await requests.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Studio's library is still opening.");

@@ -109,17 +109,22 @@
     /// The dialog added downloads: it closes, the search box empties when it held the link (the link is done), and a
     /// notice says so. A dialog a page opened leaves the box alone: on Browse Civitai it holds the search (#44).
     /// </summary>
-    private void OnDownloadsAdded(int count)
+    private void OnDownloadsAdded(DownloadsAdded added)
     {
+        var count = added.Count;
         var ask = Prompt.Current;
         if (ask is not null)
-            Prompt.ReportAdded(ask, count);
+            Prompt.ReportAdded(ask, added);
 
         var fromLink = ask?.Link is not null;
         Prompt.Close();
         if (fromLink)
             Search.Clear();
-        _toast?.Show(count == 1 ? "1 download added" : $"{count} downloads added", "Show", () => PanelState.Open());
+        // What the click left out is said after the count, each sentence once (review round 3 of #46); without it the
+        // notice is as before.
+        var counted = count == 1 ? "1 download added" : $"{count} downloads added";
+        var leftOut = added.LeftOut.Distinct().ToList();
+        _toast?.Show(leftOut.Count == 0 ? counted : $"{counted}. {string.Join(" ", leftOut)}", "Show", () => PanelState.Open());
     }
 
     private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);

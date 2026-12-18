@@ -185,8 +185,8 @@ public sealed class CivitaiOffers(
 
     /// <summary>
     /// One read of the library. A problem is a sentence: the library's own when it is not open
-    /// (<see cref="InvalidOperationException"/>), <see cref="LibraryUnreadableText"/> for any other failure (review round 2 of
-    /// #46: a locked file, a busy disk); then <c>Installed</c> is <see cref="InstalledLoras.None"/>, which is "nothing known"
+    /// (<see cref="LibraryNotOpenException"/>, review round 3), <see cref="LibraryUnreadableText"/> for any other failure
+    /// (review round 2 of #46: a locked file, a busy disk, a disposed context); then <c>Installed</c> is <see cref="InstalledLoras.None"/>, which is "nothing known"
     /// for a model and never used for a LoRA. Only the caller's cancel goes on as an exception.
     /// </summary>
     private async Task<(InstalledLoras Installed, string? Problem)> ReadLibraryAsync(CancellationToken ct)
@@ -199,8 +199,10 @@ public sealed class CivitaiOffers(
         {
             throw;
         }
-        catch (InvalidOperationException ex)
+        catch (LibraryNotOpenException ex)
         {
+            // Only "not open" has a sentence of the library's own (review round 3): any other text (a disposed context's) is
+            // never shown as one.
             return (InstalledLoras.None, ex.Message);
         }
         catch (Exception)
@@ -232,7 +234,7 @@ public sealed class CivitaiOffers(
         var safePicture = CivitaiNsfw.SelectPreview(model, showNsfw: false);
 
         // The proposal comes from the type and the newest version's own file (a GGUF checkpoint is a diffusion model).
-        var proposedFile = newestFirst.Select(ModelFile).FirstOrDefault(f => f is not null)?.Name;
+        var proposedFile = newestFirst.Select(ModelFile).FirstOrDefault(f => f is not null);
 
         return new ModelOffer(
             model.Id,
@@ -255,7 +257,7 @@ public sealed class CivitaiOffers(
             // SelectPreview prefers a still: a video is chosen only when the page has nothing else.
             IsVideoOnly = CivitaiNsfw.IsVideoAsset(picture),
             IsModel = isModel,
-            ProposedKind = isModel ? ModelKindGuess.FromCivitai(model.Type, proposedFile) : null,
+            ProposedKind = isModel ? ModelKindGuess.FromCivitai(model.Type, proposedFile?.Name, CivitaiLoraMapper.SizeBytes(proposedFile)) : null,
         };
     }
 
@@ -293,12 +295,20 @@ public sealed class CivitaiOffers(
     /// </summary>
     private static bool IsDownloaded(CivitaiModelVersion version, CivitaiModelFile file, InstalledLoras installed, IReadOnlySet<string> finished)
     {
-        // The library's version id names the version's own file only (review round 2): any other file of the version is
-        // there by its own bytes or its own finished download.
-        var sha256 = file.Hashes?.SHA256?.ToLowerInvariant();
+        // The library's version id names the version's own file only (review round 2), and only when none of the version's
+        // model files is held by its hash (review round 3): then the id is all that is known. When one is, the hashes say
+        // which file the library has.
         return finished.Contains(RequestKey(version, file))
-            || (sha256 is not null && installed.Sha256.Contains(sha256))
-            || (installed.CivitaiVersionIds.Contains(version.Id) && ReferenceEquals(file, ModelFile(version)));
+            || IsHeldByHash(file, installed)
+            || (installed.CivitaiVersionIds.Contains(version.Id)
+                && ReferenceEquals(file, ModelFile(version))
+                && !ModelFiles(version).Any(f => IsHeldByHash(f, installed)));
+    }
+
+    private static bool IsHeldByHash(CivitaiModelFile file, InstalledLoras installed)
+    {
+        var sha256 = file.Hashes?.SHA256?.ToLowerInvariant();
+        return sha256 is not null && installed.Sha256.Contains(sha256);
     }
 
     /// <summary>What is left of the rule once "installed" is ruled out: in the queue, paid, early access, no file, free.</summary>

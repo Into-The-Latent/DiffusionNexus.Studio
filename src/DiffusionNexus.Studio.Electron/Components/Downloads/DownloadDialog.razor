@@ -359,7 +359,7 @@ else if (_offer is { } model)
     [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
 
     /// <summary>The downloads were added: how many. The layout then closes the dialog and says so.</summary>
-    [Parameter] public EventCallback<int> OnAdded { get; set; }
+    [Parameter] public EventCallback<DownloadsAdded> OnAdded { get; set; }
 
     private const string Separator = "\\";
 
@@ -825,7 +825,7 @@ else if (_offer is { } model)
             var request = await HuggingFace.RequestAsync(hf, kind, _folder, Ask.AskedBy);
             _error = null;
             await Downloads.AddAsync([request]);
-            await OnAdded.InvokeAsync(1);
+            await OnAdded.InvokeAsync(new DownloadsAdded(1, []));
         }
         catch (Exception ex)
         {
@@ -883,14 +883,15 @@ else if (_offer is { } model)
             if (made.Requests.Count == 0 || made.AlreadyInstalled.Any(i => i.FileId is null))
                 return;
 
+            // The layout closes the dialog: what was left out goes with the count, so its notice says it (review round 3).
             await Downloads.AddAsync(made.Requests);
-            await OnAdded.InvokeAsync(made.Requests.Count);
+            await OnAdded.InvokeAsync(new DownloadsAdded(made.Requests.Count, [.. made.AlreadyInstalled.Select(i => i.Text).Distinct()]));
             return;
         }
 
         _error = null;
         await Downloads.AddAsync(made.Requests);
-        await OnAdded.InvokeAsync(made.Requests.Count);
+        await OnAdded.InvokeAsync(new DownloadsAdded(made.Requests.Count, []));
     }
 
     private async Task LeaveOutAsync(IReadOnlyList<InstalledVersion> installed)

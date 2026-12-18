@@ -32,6 +32,7 @@ public sealed class DownloadDialogTests : BunitContext
     private readonly FakeFreeSpace _space = new();
     private int _closed;
     private int? _added;
+    private IReadOnlyList<string>? _leftOut;
 
     // The real offers, for a test that counts the library's reads; the fake answers when it is null.
     private ICivitaiOffers? _realOffers;
@@ -58,7 +59,7 @@ public sealed class DownloadDialogTests : BunitContext
         var cut = Render<DownloadDialog>(p => p
             .Add(d => d.Ask, ask ?? new DownloadAsk(Link, null, "a link"))
             .Add(d => d.OnClose, () => { _closed++; })
-            .Add(d => d.OnAdded, n => { _added = n; }));
+            .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
         cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
         return cut;
     }
@@ -342,7 +343,7 @@ public sealed class DownloadDialogTests : BunitContext
         var cut = Render<DownloadDialog>(p => p
             .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", offers))
             .Add(d => d.OnClose, () => { _closed++; })
-            .Add(d => d.OnAdded, n => { _added = n; }));
+            .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
         cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
         return cut;
     }
@@ -894,7 +895,7 @@ public sealed class DownloadDialogTests : BunitContext
         var cut = Render<DownloadDialog>(p => p
             .Add(d => d.Ask, new DownloadAsk(HfLink, null, "a link"))
             .Add(d => d.OnClose, () => { _closed++; })
-            .Add(d => d.OnAdded, n => { _added = n; }));
+            .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
         cut.WaitForAssertion(() => cut.FindAll(".lv-waiting").Should().BeEmpty());
         return cut;
     }
@@ -1147,6 +1148,31 @@ public sealed class DownloadDialogTests : BunitContext
         cut.FindAll(".dl-error").Select(e => e.TextContent).Should().Equal("ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.");
         File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeFalse("only the refused file is unticked");
         File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+    }
+
+    [Fact]
+    public void APartlyRefusedClick_ReportsTheCountAndTheSentences()
+    {
+        // Review round 3 of #46 (F3): the layout closes the dialog, so what was left out travels with the count.
+        _offers.RefusedFileIds.Add(50021);
+        var cut = OpenModel();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _leftOut.Should().Equal("ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.");
+    }
+
+    [Fact]
+    public void AClickWithNothingLeftOut_ReportsNoSentences()
+    {
+        var cut = OpenModel();
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _leftOut.Should().BeEmpty();
     }
 
     [Fact]
