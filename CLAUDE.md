@@ -377,10 +377,22 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   every 5 s of progress, **never with a key** (the key is read from `IApiKeys` when a transfer starts). An unreadable file or
   one of a newer format is set aside as `.unreadable` (`.2`, … never overwritten) and the panel says so. After a restart a
   running job is queued again and goes on from its part.
-- **Names:** `DownloadNames.Safe` (no path parts, no device names, nothing outside the folder), then `CollisionPolicy`: a
-  file with the same SHA-256 is the download (done without a transfer), another file is never replaced
-  (`{stem}_{version id}`, then `_2`, `_3`, …), and a name another job holds is taken. A file has its final name only when
-  it is complete and its hash is right (the transport's rule).
+- **Names:** `DownloadNames.Safe` (no path parts, no device names), shortened by `DownloadNames.Fit` so the part's state file
+  stays within 240 characters (a folder that leaves no room fails "The folder's path is too long for this file: …"), then
+  `CollisionPolicy`: a file with the same SHA-256 is the download (done without a transfer), another file is never replaced
+  (`{stem}_{version id}` with the id made safe too, then `_2`, `_3`, …). **A name is free only when neither it, nor
+  `<name>.part`, nor `<name>.part.json` exists and no other job holds it**; the job's own stored name is continued. Every path
+  is checked with `LiesDirectlyIn` right before it goes to the transport. A job whose name changes deletes its old part. A file
+  has its final name only when it is complete and its hash is right (the transport's rule).
+- **Marks on a job** (round 1 of the review): `Removing` is set in the step that cancels its run; from then on nothing starts,
+  resumes, pauses or counts it, and a request with its key is a new job; the part is deleted only once the run has ended, and a
+  part that cannot go leaves the job failed with nothing running. `Arrived` is saved the moment the file is complete, before the
+  handler runs: such a job never transfers or picks a name again; at the next start it goes straight to the handler, or fails
+  "The file was there and is gone: …". A Resume that meets a job still unwinding from a pause lets it go on when the run ends.
+- **Space** is asked of Windows for the folder itself (its nearest existing folder, `GetDiskFreeSpaceEx`), so a junction to
+  another drive counts that drive; the drive a sentence names is the folder's real one (`DriveSpace.RealFolder`).
+- `downloads.json` is written durably (flushed to the disk before it takes the name: `AtomicFile.WriteAllText(…, durable: true)`;
+  the dataset files keep the default).
 - **The transport** is `SdkFileTransport` on the Installer SDK's `FileDownloader.DownloadResumableAsync` (2.8.0; its contract is
   the SDK's `docs/version-history.md`, section 2.8.0), behind the seam `IFileTransport`. One `HttpClient` without an overall
   timeout. The job's stored `FinalPath` is the one spelling it ever hands over. "This file is already being downloaded" (the

@@ -31,11 +31,21 @@ public static class DownloadFailure
     /// <summary>The handler threw: the file is there all the same.</summary>
     public static string NotFinished(string reason) => $"The file is saved, but Studio could not finish with it: {reason}";
 
-    /// <summary>"D:" for <c>D:\Loras</c>; the share for a network path.</summary>
+    /// <summary>
+    /// "D:" for <c>D:\Loras</c>, the drive the folder really is on (a junction followed); the share for a network path; the
+    /// folder itself when its drive cannot be found out.
+    /// </summary>
     public static string DriveOf(string folder)
     {
-        var root = Path.GetPathRoot(Path.GetFullPath(folder)) ?? folder;
-        return root.TrimEnd('\\', '/');
+        try
+        {
+            var root = Path.GetPathRoot(DriveSpace.RealFolder(folder));
+            return string.IsNullOrEmpty(root) ? folder : root.TrimEnd('\\', '/');
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return folder;
+        }
     }
 
     private static string Site(DownloadAuth auth) => auth == DownloadAuth.HuggingFace ? "Hugging Face" : "Civitai";

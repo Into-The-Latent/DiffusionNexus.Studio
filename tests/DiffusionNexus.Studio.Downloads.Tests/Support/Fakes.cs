@@ -149,11 +149,16 @@ internal sealed class FakeHandler(DownloadKind kind = DownloadKind.Lora) : IDown
 
     public string? Answer { get; set; }
 
-    public Task<string?> ArrivedAsync(DownloadJob job, string finalPath, string? sha256, CancellationToken ct)
+    /// <summary>When set, the handler waits for it after recording the call (Studio closing while it runs).</summary>
+    public Task? Gate { get; set; }
+
+    public async Task<string?> ArrivedAsync(DownloadJob job, string finalPath, string? sha256, CancellationToken ct)
     {
         Arrived.Enqueue((job, finalPath, File.Exists(finalPath), sha256));
+        if (Gate is { } gate)
+            await gate;
         if (Throws is not null) throw Throws;
-        return Task.FromResult(Answer);
+        return Answer;
     }
 }
 

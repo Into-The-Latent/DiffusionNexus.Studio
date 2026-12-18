@@ -30,7 +30,10 @@ public static class CollisionPolicy
         foreach (var candidate in CandidateNames(fileName, suffix))
         {
             var path = Path.Combine(targetDir, candidate);
-            if (reserved(path))
+
+            // Taken too: a name another job holds, and one whose part is there but not this job's (the transport would cut
+            // a foreign "<name>.part" to nothing). The job's own stored name never comes here: it is continued directly.
+            if (reserved(path) || File.Exists(path + ".part") || File.Exists(path + ".part.json") || Directory.Exists(path))
                 continue;
 
             if (!File.Exists(path))
@@ -52,8 +55,9 @@ public static class CollisionPolicy
         var stem = Path.GetFileNameWithoutExtension(fileName);
         var extension = Path.GetExtension(fileName);
 
-        if (!string.IsNullOrWhiteSpace(suffix))
-            yield return $"{stem}_{suffix.Trim()}{extension}";
+        // The suffix is made safe like a name, and dropped when nothing safe is left of it.
+        if (DownloadNames.SafeSuffix(suffix) is { } safeSuffix)
+            yield return $"{stem}_{safeSuffix}{extension}";
 
         for (var i = 2; ; i++)
             yield return $"{stem}_{i}{extension}";

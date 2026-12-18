@@ -46,6 +46,44 @@ public static class DownloadNames
         return text;
     }
 
+    /// <summary>The longest full path of a download's state file (<c>&lt;file&gt;.part.json</c>) the queue lets come about.</summary>
+    public const int MaxPathLength = 240;
+
+    /// <summary>
+    /// A collision suffix (a Civitai version id) made safe like a name: no slashes, no invalid characters, no dots or blanks
+    /// at its ends; null when nothing is left.
+    /// </summary>
+    public static string? SafeSuffix(string? suffix)
+    {
+        if (string.IsNullOrWhiteSpace(suffix))
+            return null;
+
+        var chars = suffix.Select(c => c is '/' or '\\' || Invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray();
+        var text = new string(chars).Trim().Trim('.', ' ', '_');
+        return text.Length == 0 ? null : text;
+    }
+
+    /// <summary>
+    /// The name shortened (its stem; the extension stays) so the file's part state, with any collision suffix the queue may
+    /// add, stays within <see cref="MaxPathLength"/>. Null when the folder leaves no room for a stem of 8 characters.
+    /// </summary>
+    public static string? Fit(string safeName, string folder, string? suffix)
+    {
+        var extension = Path.GetExtension(safeName);
+        var stem = Path.GetFileNameWithoutExtension(safeName);
+        var folderLength = Path.GetFullPath(folder).TrimEnd('\\', '/').Length + 1;
+        var suffixRoom = 1 + Math.Max(SafeSuffix(suffix)?.Length ?? 0, 4);
+        var room = MaxPathLength - folderLength - ".part.json".Length - extension.Length - suffixRoom;
+        if (room < 8)
+            return null;
+
+        if (stem.Length <= room)
+            return safeName;
+
+        var shortened = stem[..room].TrimEnd('.', ' ');
+        return (shortened.Length == 0 ? Fallback : shortened) + extension;
+    }
+
     /// <summary>Whether the path lies directly in the folder (no part of it climbs out or goes deeper).</summary>
     public static bool LiesDirectlyIn(string path, string folder)
     {

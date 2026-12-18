@@ -26,8 +26,9 @@ internal sealed class DownloadsFile(string path)
 
     public string Path { get; } = path;
 
-    /// <summary>A job as the file keeps it: the job, and whether its handler still has to run.</summary>
-    public sealed record StoredJob(DownloadJob Job, bool ArrivalPending);
+    /// <summary>A job as the file keeps it: the job, whether its handler still has to run, and whether its file had arrived
+    /// (an older file without the field reads as not arrived).</summary>
+    public sealed record StoredJob(DownloadJob Job, bool ArrivalPending, bool Arrived = false);
 
     /// <summary>What the file holds.</summary>
     public sealed record Stored(int Format, bool AllPaused, IReadOnlyList<StoredJob> Jobs);
@@ -60,7 +61,8 @@ internal sealed class DownloadsFile(string path)
     public void Write(Stored list)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path))!);
-        AtomicFile.WriteAllText(Path, JsonSerializer.Serialize(list, Options));
+        // Durable: flushed to the disk before it takes the list's name, so a power cut never leaves a list of zeros.
+        AtomicFile.WriteAllText(Path, JsonSerializer.Serialize(list, Options), durable: true);
     }
 
     /// <summary>Null for anything this build cannot read whole: not JSON, another format, a job without its request.</summary>

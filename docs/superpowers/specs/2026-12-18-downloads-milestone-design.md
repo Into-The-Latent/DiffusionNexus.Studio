@@ -172,3 +172,13 @@ Class layout inside the two new projects, the persistence format of the queue, t
   It found three faults, fixed in four commits: the "New" mark missed a LoRA that arrived before the viewer was first
   opened; a row kept a failed job's "running" line (Blazor does not render an unchanged child, and the row took what it showed
   after the render); and a failed job counted as "Downloading" in the dialog.
+
+### #43 review round 1 (2026-12-18)
+
+- A job being removed is marked in the step that cancels its run, so it is never started, resumed or counted again; its part
+  goes only once its run has ended.
+- A file that arrived is marked (saved) before its handler runs: closing Studio meanwhile never downloads it a second time.
+- A name counts as free only when neither it nor its `.part` / `.part.json` exists (a foreign part file is never cut to
+  nothing); the collision suffix is made safe; every path is checked to lie in its folder right before the transfer.
+- Free space and the drive's name follow junctions (Windows asked for the folder itself).
+- Long names are shortened so the part's state stays within 240 characters; the list is written durably.

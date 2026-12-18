@@ -11,7 +11,7 @@ namespace DiffusionNexus.Studio.Downloads.Tests;
 /// The queue against a transport the test holds, in a temp folder that stands for Studio's data folder and a LoRA folder.
 /// Nothing here opens a connection.
 /// </summary>
-public sealed class DownloadQueueTests : IDisposable
+public sealed partial class DownloadQueueTests : IDisposable
 {
     private const long MB = 1024 * 1024;
 
@@ -465,6 +465,8 @@ public sealed class DownloadQueueTests : IDisposable
         fetch.Complete();
         await StateIs(queue, "civitai:file:1", DownloadState.Done);
 
+        // The last save may still be on its way (its temp file is not shared while it is written).
+        await Wait.Until(() => !File.Exists(ListFile + ".tmp"), "the last save to end");
         foreach (var file in Directory.GetFiles(_root, "*", SearchOption.AllDirectories))
             File.ReadAllText(file).Should().NotContain(key, $"{file} must not hold the key");
         queue.Current.ToString().Should().NotContain(key);
