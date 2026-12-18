@@ -130,6 +130,23 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
             : new OfferAnswer(null, OfferProblem.NotFound, CivitaiOffers.NotFoundText);
     }
 
+    /// <summary>The answers by model id (the LoRA Viewer, #45); a missing id is not found.</summary>
+    public Dictionary<int, OfferAnswer> ById { get; } = [];
+
+    /// <summary>The model ids asked for, in order.</summary>
+    public List<int> IdLookups { get; } = [];
+
+    public async Task<OfferAnswer> FindAsync(int modelId, CancellationToken ct = default)
+    {
+        IdLookups.Add(modelId);
+        if (Gate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        return ById.TryGetValue(modelId, out var answer)
+            ? answer
+            : new OfferAnswer(null, OfferProblem.NotFound, CivitaiOffers.NotFoundText);
+    }
+
     /// <summary>Version ids the library has "now": the requests leave them out (or refuse the one asked for), and a refresh marks them Installed.</summary>
     public HashSet<int> InstalledNow { get; } = [];
 

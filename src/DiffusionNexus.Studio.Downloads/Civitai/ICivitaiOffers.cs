@@ -115,6 +115,12 @@ public interface ICivitaiOffers
     Task<OfferAnswer> FindAsync(string link, CancellationToken ct = default);
 
     /// <summary>
+    /// The offer for a Civitai model page by its id (the LoRA Viewer, #45): the same answers as for a link. No version is
+    /// linked (<see cref="ModelOffer.LinkedVersionId"/> is the newest); an id of 0 or less is <see cref="OfferProblem.NotFound"/>.
+    /// </summary>
+    Task<OfferAnswer> FindAsync(int modelId, CancellationToken ct = default);
+
+    /// <summary>
     /// The requests for the chosen versions, in the offer's order, to the folder the settings name (or
     /// <paramref name="folder"/>, another the user picked), sorted into subfolders unless <paramref name="sort"/> is false.
     /// A version without a file is left out. Throws <see cref="InvalidOperationException"/> when no LoRA folder is set.

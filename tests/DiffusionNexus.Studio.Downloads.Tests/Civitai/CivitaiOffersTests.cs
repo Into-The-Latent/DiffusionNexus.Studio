@@ -109,6 +109,75 @@ public sealed class CivitaiOffersTests
         _civitai.Verify(c => c.GetModelAsync(ModelId, "fixture-key", It.IsAny<CancellationToken>()));
     }
 
+    // ---- By model id (the LoRA Viewer, #45) ----
+
+    [Fact]
+    public async Task ById_GivesTheOffer_NewestFirst()
+    {
+        var answer = await Offers().FindAsync(ModelId);
+
+        answer.Problem.Should().Be(OfferProblem.None, answer.Text);
+        answer.Offer!.ModelId.Should().Be(ModelId);
+        answer.Offer.Versions.Select(v => v.VersionId).Should().Equal(NoFile, Paid, EarlyAccess, V2, V1);
+        answer.Offer.LinkedVersionId.Should().Be(NoFile, "an id names no version: the newest is the one ticked");
+        answer.Offer.Versions.Single(v => v.VersionId == V1).State.Should().Be(OfferState.Free);
+    }
+
+    [Theory]
+    [InlineData(ModelId)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task ById_UnknownModel_IsNotFound(int modelId)
+    {
+        _civitai.Setup(c => c.GetModelAsync(ModelId, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync((CivitaiModel?)null);
+
+        var answer = await Offers().FindAsync(modelId);
+
+        answer.Should().Be(new OfferAnswer(null, OfferProblem.NotFound, "Civitai has no model under this link."));
+        if (modelId <= 0)
+            _civitai.Invocations.Should().BeEmpty("an id that is no model id is never sent");
+    }
+
+    [Fact]
+    public async Task ById_TooManyRequests_IsTryLater_WithTheWait()
+    {
+        _civitai.Setup(c => c.GetModelAsync(ModelId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new CivitaiRateLimitedException("Too many requests.", TimeSpan.FromSeconds(30)));
+
+        var answer = await Offers().FindAsync(ModelId);
+
+        answer.Should().Be(new OfferAnswer(null, OfferProblem.TryLater, "Civitai asks to wait a moment.", TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public async Task ById_ABrokenConnection_IsFailed()
+    {
+        _civitai.Setup(c => c.GetModelAsync(ModelId, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("No such host."));
+
+        (await Offers().FindAsync(ModelId)).Should().Be(new OfferAnswer(null, OfferProblem.Failed, "Civitai could not be reached."));
+    }
+
+    [Fact]
+    public async Task ById_WhileTheLibraryOpens_IsLibraryNotReady()
+    {
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+
+        var answer = await Offers().FindAsync(ModelId);
+
+        answer.Should().Be(new OfferAnswer(null, OfferProblem.LibraryNotReady, "Studio's library is still opening."));
+    }
+
+    [Fact]
+    public async Task ById_AsksCivitaiOnce()
+    {
+        _keys.Civitai = "fixture-key";
+
+        await Offers().FindAsync(ModelId);
+
+        _civitai.Verify(c => c.GetModelAsync(ModelId, "fixture-key", It.IsAny<CancellationToken>()), Times.Once());
+        _civitai.VerifyNoOtherCalls();
+    }
+
     // ---- States ----
 
     [Fact]
