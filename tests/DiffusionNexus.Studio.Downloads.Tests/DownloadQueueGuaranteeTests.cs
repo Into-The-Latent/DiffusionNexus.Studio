@@ -356,8 +356,11 @@ public abstract class DownloadQueueRandomOperationTests
                                 Volatile.Write(ref away, true);
                                 lock (disk)
                                 {
+                                    // Only a done job whose file is its own: one another program replaced is rightly forgotten by
+                                    // any add, also one still under way from an earlier step that lands after this choice.
                                     foreach (var done in queue.Current.Jobs
-                                                 .Where(j => j.State == DownloadState.Done && j.FinalPath is not null && !removePressed.Contains(j.Id))
+                                                 .Where(j => j.State == DownloadState.Done && j.FinalPath is not null && !removePressed.Contains(j.Id)
+                                                     && Holds(j.FinalPath, j.Request.Key))
                                                  .OrderBy(_ => random.Next()).Take(2).ToList())
                                     {
                                         // In its place an empty folder of its name: not a file, so the job's file is not found, and
