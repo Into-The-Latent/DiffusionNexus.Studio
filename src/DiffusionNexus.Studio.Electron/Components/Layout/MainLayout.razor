@@ -70,8 +70,8 @@
         <DownloadDialog @key="ask" Ask="ask" OnClose="Prompt.Close" OnAdded="OnDownloadsAdded" />
     }
 
-    @* What the shell just did (downloads added). Pages keep their own notices. *@
-    <Toast @ref="_toast" />
+    @* What the shell just did (downloads added). Pages keep their own notices; this one sits above them. *@
+    <Toast @ref="_toast" Class="shell" />
 </div>
 
 <div id="blazor-error-ui" data-nosnippet>

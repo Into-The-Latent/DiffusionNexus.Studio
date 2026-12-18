@@ -401,6 +401,7 @@ public class ShellTests : BunitContext
 
         cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty());
         cut.Find(".toast").TextContent.Should().Contain("1 download added");
+        cut.Find(".toast").ClassList.Should().Contain("shell", "it sits above a page's own notice");
         prompt.Current.Should().BeNull();
         search.Text.Should().BeEmpty("the link is done: the search box empties");
 

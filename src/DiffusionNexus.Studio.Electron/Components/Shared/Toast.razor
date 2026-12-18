@@ -3,7 +3,7 @@
 @* A short notice that goes away by itself: what was just done. Nothing the user must act on belongs here. *@
 @if (_text is not null)
 {
-    <div class="toast" role="status">
+    <div class="toast @Class" role="status">
         @_text
         @if (_action is { } action)
         {
@@ -14,6 +14,9 @@
 
 @code {
     [Parameter] public TimeSpan Duration { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>"shell" for the layout's own notice: it sits above a page's, so the two never lie on top of each other.</summary>
+    [Parameter] public string? Class { get; set; }
 
     private string? _text;
     private string? _actionLabel;

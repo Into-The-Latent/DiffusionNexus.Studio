@@ -4540,6 +4540,11 @@ html, body {
     margin-left: 12px;
 }
 
+/* The layout's notice ("2 downloads added") sits above a page's, so both can show at once. */
+.toast.shell {
+    bottom: 84px;
+}
+
 /* ---------------------------------------------------------------------------
    MOCKUP pages (slice 2): the marker, the note, the placeholders and the
    Gallery. Goes with Components/Mockups when the real modules arrive.
