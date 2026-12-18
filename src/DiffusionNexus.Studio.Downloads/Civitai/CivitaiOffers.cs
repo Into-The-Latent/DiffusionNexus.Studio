@@ -426,15 +426,17 @@ public sealed class CivitaiOffers(
 
                 if (offer.IsLora)
                 {
-                    if (IsInstalled(version, installed))
+                    // The file a pick names by its hash (#47: a waitlisted file followed to a new version), else the primary.
+                    var file = LoraFile(version, pick.Sha256);
+                    if (IsInstalled(version, installed) || IsInstalledFile(file, installed))
                     {
                         if (Refuse(offer, version, asked, alreadyInstalled))
                             continue;
                     }
 
-                    if (DownloadableFile(version) is { } file)
+                    if (file is not null)
                         requests.Add(Request(offer, version, file, Target(loraRoot!, version.BaseModel, offer.Category, sort, current), askedBy)
-                            with { Payload = JsonSerializer.Serialize(CivitaiLoraMapper.ToLora(model, version)) });
+                            with { Payload = JsonSerializer.Serialize(CivitaiLoraMapper.ToLora(model, version, file)) });
                     continue;
                 }
 
@@ -513,6 +515,21 @@ public sealed class CivitaiOffers(
     /// <summary>The same file is the same download, whoever asks: by Civitai's file id, else by the version.</summary>
     private static string RequestKey(CivitaiModelVersion version, CivitaiModelFile? file) =>
         file is { Id: > 0 } ? $"civitai:file:{file.Id}" : $"civitai:version:{version.Id}";
+
+    /// <summary>
+    /// A LoRA's file to download: <see cref="CivitaiVersionFiles.PickBySha256OrPrimary"/>, the one whose SHA-256 is
+    /// <paramref name="sha256"/> when the version has it with an address of its own (#617 of the old app: a republished file
+    /// need not be the primary one), else the primary (<see cref="DownloadableFile"/>). A file without its own address is
+    /// never taken by its hash: the version's address downloads the primary's bytes.
+    /// </summary>
+    private static CivitaiModelFile? LoraFile(CivitaiModelVersion version, string? sha256) =>
+        CivitaiVersionFiles.FindBySha256(version, sha256) is { } byHash && !string.IsNullOrWhiteSpace(byHash.DownloadUrl)
+            ? byHash
+            : DownloadableFile(version);
+
+    /// <summary>The library has this file, by its SHA-256 (a file picked by its hash need not be the primary).</summary>
+    private static bool IsInstalledFile(CivitaiModelFile? file, InstalledLoras installed) =>
+        file?.Hashes?.SHA256 is { Length: > 0 } sha256 && installed.Sha256.Contains(sha256.ToLowerInvariant());
 
     /// <summary>The version's primary file, when it has an address to download it from.</summary>
     private static CivitaiModelFile? DownloadableFile(CivitaiModelVersion version) =>

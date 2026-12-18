@@ -2,11 +2,12 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Downloads.HuggingFace;
 using DiffusionNexus.Studio.Downloads.Models;
+using DiffusionNexus.Studio.Downloads.Waitlist;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DiffusionNexus.Studio.Downloads;
 
-/// <summary>The download system's half of the container: one queue for the whole app.</summary>
+/// <summary>The download system's half of the container: one queue and one waitlist for the whole app.</summary>
 public static class DownloadsServiceCollectionExtensions
 {
     /// <summary>
@@ -58,6 +59,22 @@ public static class DownloadsServiceCollectionExtensions
             };
             return queue;
         });
+
+        // The waitlist for early-access LoRAs (#47): one for the whole app, beside the queue. Built by hand: its options are
+        // internal. Resolving it reads nothing; StartAsync does. The old app's list is the one beside the old database the
+        // library import would read (the setting, else the default), so a test run whose settings name a scratch database
+        // never reads the owner's list. It is read once, and only read.
+        services.AddSingleton<IWaitlist>(sp => new CivitaiWaitlist(
+            sp.GetRequiredService<DiffusionNexus.Studio.Civitai.ICivitaiClient>(),
+            sp.GetRequiredService<DiffusionNexus.Studio.Civitai.ICivitaiApiCache>(),
+            sp.GetRequiredService<ICivitaiOffers>(),
+            sp.GetRequiredService<IDownloads>(),
+            sp.GetRequiredService<IApiKeys>(),
+            new WaitlistOptions(StudioPaths.WaitlistFile)
+            {
+                OldAppFile = async ct => CivitaiWaitlist.OldAppFileBeside(
+                    await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false)),
+            }));
 
         return services;
     }

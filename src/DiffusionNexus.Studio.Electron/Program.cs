@@ -118,6 +118,10 @@ _ = LibraryStartup.StartOpening(app.Services.GetRequiredService<IStudioDatabase>
 // The list of downloads: read in the background, and what was running goes on by itself (#43). Nothing waits for it.
 _ = app.Services.GetRequiredService<IDownloads>().StartAsync();
 
+// The waitlist (#47): read in the background, and the old app's list brought over once. It asks Civitai nothing and
+// downloads nothing by itself.
+_ = app.Services.GetRequiredService<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>().StartAsync();
+
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
 _ = app.Services.GetRequiredService<DatasetPreviews>().SweepAsync();
 
