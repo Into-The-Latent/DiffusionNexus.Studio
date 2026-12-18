@@ -13,6 +13,13 @@ public sealed record CivitaiPagedResponse<T>
 
     [JsonPropertyName("metadata")]
     public CivitaiPaginationMetadata? Metadata { get; init; }
+
+    /// <summary>
+    /// How many of the page's items had a shape the client could not read: they are not in <see cref="Items"/>. Counted by
+    /// the client, never sent by Civitai.
+    /// </summary>
+    [JsonIgnore]
+    public int Unreadable { get; init; }
 }
 
 /// <summary>

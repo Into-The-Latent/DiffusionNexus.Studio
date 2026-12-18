@@ -91,9 +91,7 @@ public sealed class CivitaiOffers(
             .Select(j => j.Request.Key)
             .ToHashSet(StringComparer.Ordinal);
 
-        var versions = model.ModelVersions
-            .OrderByDescending(v => v.PublishedAt ?? v.CreatedAt)
-            .ThenByDescending(v => v.Id)
+        var versions = NewestFirst(model)
             .Select(v => VersionOffer(v, installed, queued))
             .ToList();
 
@@ -116,22 +114,34 @@ public sealed class CivitaiOffers(
         };
     }
 
+    /// <summary>A page's versions, newest first: the order the dialog lists them and the one "newest" means everywhere.</summary>
+    internal static IEnumerable<CivitaiModelVersion> NewestFirst(CivitaiModel model) =>
+        model.ModelVersions
+            .OrderByDescending(v => v.PublishedAt ?? v.CreatedAt)
+            .ThenByDescending(v => v.Id);
+
     /// <summary>
     /// Its state, in this order: installed (by version id or by the file's bytes), in the queue, paid for good, early
-    /// access, no file to download, free.
+    /// access, no file to download, free. Browse Civitai judges its cards by the same rule.
     /// </summary>
-    private static VersionOffer VersionOffer(CivitaiModelVersion version, InstalledLoras installed, HashSet<string> queued)
+    internal static OfferState StateOf(CivitaiModelVersion version, InstalledLoras installed, IReadOnlySet<string> queued)
     {
         var file = DownloadableFile(version);
         var sha256 = file?.Hashes?.SHA256?.ToLowerInvariant();
 
-        var state =
+        return
             installed.CivitaiVersionIds.Contains(version.Id) || (sha256 is not null && installed.Sha256.Contains(sha256)) ? OfferState.Installed
             : queued.Contains(RequestKey(version, file)) ? OfferState.InQueue
             : version.IsPermanentlyPaid() ? OfferState.Paid
             : version.IsEarlyAccessActive() ? OfferState.EarlyAccess
             : file is null ? OfferState.NoFile
             : OfferState.Free;
+    }
+
+    private static VersionOffer VersionOffer(CivitaiModelVersion version, InstalledLoras installed, HashSet<string> queued)
+    {
+        var file = DownloadableFile(version);
+        var state = StateOf(version, installed, queued);
 
         return new VersionOffer(
             version.Id,

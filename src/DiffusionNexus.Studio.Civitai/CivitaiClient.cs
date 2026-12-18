@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using DiffusionNexus.Studio.Civitai.Models;
@@ -105,7 +106,7 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
         var queryString = query?.ToQueryString() ?? string.Empty;
         var url = string.IsNullOrEmpty(queryString) ? "models" : $"models?{queryString}";
 
-        return await GetAsync<CivitaiPagedResponse<CivitaiModel>>(url, apiKey, cancellationToken)
+        return await GetAsync(url, apiKey, cancellationToken, ReadPageItemByItem<CivitaiModel>)
                ?? new CivitaiPagedResponse<CivitaiModel>();
     }
 
@@ -264,7 +265,12 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
     private static bool IsTransientStatus(System.Net.HttpStatusCode status)
         => (int)status >= 500;
 
-    private async Task<T?> GetAsync<T>(string endpoint, string? apiKey, CancellationToken cancellationToken)
+    private Task<T?> GetAsync<T>(string endpoint, string? apiKey, CancellationToken cancellationToken)
+        where T : class
+        => GetAsync(endpoint, apiKey, cancellationToken, DeserializeOrThrow<T>);
+
+    /// <param name="read">Turns a successful response's body into the answer (the body, the endpoint).</param>
+    private async Task<T?> GetAsync<T>(string endpoint, string? apiKey, CancellationToken cancellationToken, Func<string, string, T?> read)
         where T : class
     {
         const int maxRetries = 3;
@@ -348,7 +354,7 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
                 }
 
                 var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                return DeserializeOrThrow<T>(responseBody, endpoint);
+                return read(responseBody, endpoint);
             }
             // Connection reset / DNS blip / TLS failure: HttpRequestException with no
             // StatusCode. The ones this method throws itself always carry a status, so
@@ -416,6 +422,82 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
             throw new JsonException(
                 $"Failed to deserialize Civitai response for {endpoint} as {typeof(T).Name}: {ex.Message} Raw response: {snippet}",
                 ex);
+        }
+    }
+
+    /// <summary>
+    /// Reads a page whole, or, when one of its items has a shape this client cannot read, item by item: the items that read
+    /// stay, the others are counted in <see cref="CivitaiPagedResponse{T}.Unreadable"/>, and the page's cursor is kept, so
+    /// the next page can still be asked for (Studio #44). One odd model used to cost the whole page. A body that is not
+    /// JSON at all still throws, with the payload in the message.
+    /// </summary>
+    private static CivitaiPagedResponse<T>? ReadPageItemByItem<T>(string responseBody, string endpoint)
+        where T : class
+    {
+        try
+        {
+            return DeserializeOrThrow<CivitaiPagedResponse<T>>(responseBody, endpoint);
+        }
+        // A filter, so a body that cannot be read item by item either throws the first exception unchanged.
+        catch (JsonException) when (TryReadItemByItem(responseBody, out CivitaiPagedResponse<T>? page))
+        {
+            return page;
+        }
+    }
+
+    private static bool TryReadItemByItem<T>(string responseBody, [NotNullWhen(true)] out CivitaiPagedResponse<T>? page)
+        where T : class
+    {
+        page = null;
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(responseBody);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("items", out var items)
+                || items.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            var read = new List<T>();
+            var unreadable = 0;
+            foreach (var item in items.EnumerateArray())
+            {
+                try
+                {
+                    if (item.Deserialize<T>(JsonOptions) is { } value) read.Add(value);
+                    else unreadable++;
+                }
+                catch (JsonException)
+                {
+                    unreadable++;
+                }
+            }
+
+            CivitaiPaginationMetadata? metadata = null;
+            if (document.RootElement.TryGetProperty("metadata", out var meta))
+            {
+                try
+                {
+                    metadata = meta.Deserialize<CivitaiPaginationMetadata>(JsonOptions);
+                }
+                catch (JsonException)
+                {
+                    // Without its metadata the page still has its items; there is just no next page to ask for.
+                }
+            }
+
+            page = new CivitaiPagedResponse<T> { Items = read, Metadata = metadata, Unreadable = unreadable };
+            return true;
         }
     }
 
