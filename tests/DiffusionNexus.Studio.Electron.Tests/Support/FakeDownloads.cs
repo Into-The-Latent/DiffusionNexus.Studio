@@ -243,22 +243,26 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
         return new OfferRequests(requests, installed);
     }
 
-    // A model's pick as the real offers make it: its kind's subfolder of the model folder, or the picked folder; the files
-    // chosen, else each version's primary. A file in RefusedFileIds is refused by file, with the file named when its version
-    // has more than one.
+    // A model's pick as the real offers make it: the files chosen, else each version's primary; each file as the chosen kind,
+    // else its own proposal (#54), into that kind's subfolder of the model folder, or the picked folder. A file without
+    // either refuses the call. A file in RefusedFileIds is refused by file, with the file named when its version has more
+    // than one.
     private List<DownloadRequest> ModelRequests(OfferPick pick, string? folder, int asked, List<InstalledVersion> installed)
     {
         var made = new List<DownloadRequest>();
-        if ((pick.Kind ?? pick.Offer.ProposedKind) is not { } kind)
+        var chosen = pick.Offer.Versions.Where(v => pick.VersionIds.Contains(v.VersionId))
+            .Select(v => (Version: v, Files: pick.FileIds is { } ids ? v.Files.Where(f => ids.Contains(f.FileId)).ToList() : [.. v.Files.Where(f => f.IsPrimary)]))
+            .ToList();
+        if (chosen.SelectMany(c => c.Files).Any(f => (pick.Kind ?? f.ProposedKind) is null))
             throw new OfferRefusedException(OfferProblem.NotALora, CivitaiOffers.NoKindText);
 
-        var target = folder ?? (ModelRoot is { } root ? Path.Combine(root, DiffusionNexus.Studio.Downloads.Models.ModelKinds.Subfolder(kind)) : null)
-            ?? throw new InvalidOperationException("No model folder is set.");
-        foreach (var v in pick.Offer.Versions.Where(v => pick.VersionIds.Contains(v.VersionId)))
+        foreach (var (v, files) in chosen)
         {
-            var files = pick.FileIds is { } ids ? v.Files.Where(f => ids.Contains(f.FileId)) : v.Files.Where(f => f.IsPrimary);
             foreach (var file in files)
             {
+                var kind = (pick.Kind ?? file.ProposedKind)!.Value;
+                var target = folder ?? (ModelRoot is { } root ? Path.Combine(root, DiffusionNexus.Studio.Downloads.Models.ModelKinds.Subfolder(kind)) : null)
+                    ?? throw new InvalidOperationException("No model folder is set.");
                 if (RefusedFileIds.Contains(file.FileId))
                 {
                     var text = CivitaiOffers.AlreadyDownloadedText(pick.Offer.Name, v.Name, v.Files.Count > 1 ? file.Name : null);
@@ -335,7 +339,7 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
 
     /// <summary>
     /// A checkpoint page (#46): a newest version with three files (the primary fp16 first, fp8, GGUF), an older one with one,
-    /// and a paid one.
+    /// and a paid one. Every version and safetensors file proposes <paramref name="proposed"/>; the GGUF a diffusion model (#54).
     /// </summary>
     public static ModelOffer ModelSample(DownloadKind? proposed = DownloadKind.Checkpoint, string type = "Checkpoint", int id = 500, string name = "ZImage Turbo") => new(
         id, name, "maker", type, null, false,
@@ -343,20 +347,23 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
         [
             new VersionOffer(5003, "v3", "ZImageTurbo", 9L * 1024 * 1024 * 1024, OfferState.Paid, null, "v3.safetensors")
             {
-                Files = [new FileOffer(50031, "v3.safetensors", 9L * 1024 * 1024 * 1024, "", OfferState.Paid, true)],
+                Files = [new FileOffer(50031, "v3.safetensors", 9L * 1024 * 1024 * 1024, "", OfferState.Paid, true) { ProposedKind = proposed }],
+                ProposedKind = proposed,
             },
             new VersionOffer(5002, "v2", "ZImageTurbo", 12L * 1024 * 1024 * 1024, OfferState.Free, null, "ZImage fp16.safetensors")
             {
                 Files =
                 [
-                    new FileOffer(50021, "ZImage fp16.safetensors", 12L * 1024 * 1024 * 1024, "fp16 · pruned · SafeTensor", OfferState.Free, true),
-                    new FileOffer(50022, "ZImage fp8.safetensors", 6L * 1024 * 1024 * 1024, "fp8 · SafeTensor", OfferState.Free, false),
-                    new FileOffer(50023, "ZImage-Q4_K_M.gguf", 4L * 1024 * 1024 * 1024, "GGUF", OfferState.Installed, false),
+                    new FileOffer(50021, "ZImage fp16.safetensors", 12L * 1024 * 1024 * 1024, "fp16 · pruned · SafeTensor", OfferState.Free, true) { ProposedKind = proposed },
+                    new FileOffer(50022, "ZImage fp8.safetensors", 6L * 1024 * 1024 * 1024, "fp8 · SafeTensor", OfferState.Free, false) { ProposedKind = proposed },
+                    new FileOffer(50023, "ZImage-Q4_K_M.gguf", 4L * 1024 * 1024 * 1024, "GGUF", OfferState.Installed, false) { ProposedKind = DownloadKind.DiffusionModel },
                 ],
+                ProposedKind = proposed,
             },
             new VersionOffer(5001, "v1", "ZImageTurbo", 12L * 1024 * 1024 * 1024, OfferState.Free, null, "ZImage v1.safetensors")
             {
-                Files = [new FileOffer(50011, "ZImage v1.safetensors", 12L * 1024 * 1024 * 1024, "", OfferState.Free, true)],
+                Files = [new FileOffer(50011, "ZImage v1.safetensors", 12L * 1024 * 1024 * 1024, "", OfferState.Free, true) { ProposedKind = proposed }],
+                ProposedKind = proposed,
             },
         ],
         5002,

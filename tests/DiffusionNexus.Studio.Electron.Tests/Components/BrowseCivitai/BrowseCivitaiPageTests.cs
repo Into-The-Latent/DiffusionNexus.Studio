@@ -1256,4 +1256,55 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         Prompt.Current!.Offer!.ProposedKind.Should().BeNull();
         _downloads.Added.Should().BeEmpty("nobody saw a proposal: the one click never guesses the checkpoints folder");
     }
+
+    // ---------- #54: a page with versions of two families ----------
+
+    /// <summary>A checkpoint page whose newest version is of <paramref name="newestBase"/> and an older one of <paramref name="olderBase"/>.</summary>
+    private static CivitaiModel TwoFamilies(int id, string newestBase, string newestFile, string olderBase, string olderFile)
+    {
+        var newest = CheckpointModel(id).ModelVersions[0];
+        return CheckpointModel(id) with
+        {
+            ModelVersions =
+            [
+                newest with { BaseModel = newestBase, Files = [newest.Files[0] with { Name = newestFile }] },
+                newest with
+                {
+                    Id = id * 10 + 1,
+                    Name = "v0",
+                    BaseModel = olderBase,
+                    PublishedAt = DateTimeOffset.Parse("2026-10-01T00:00:00Z"),
+                    Files = [newest.Files[0] with { Id = id * 100 + 1, Name = olderFile }],
+                },
+            ],
+        };
+    }
+
+    [Fact]
+    public void OneClickOnAModel_WithAnOlderVersionOfAnotherFamily_TakesTheNewestVersionsKind()
+    {
+        WithModelFolder();
+        _answer = _ => Task.FromResult(Page(TwoFamilies(9, "SDXL 1.0", "newXL.safetensors", "Flux.1 D", "fluxDev_fp8.safetensors")));
+        var cut = RenderWithCards(1);
+
+        CardOf(cut, "Model 9").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        var request = _downloads.Added[0].Should().ContainSingle().Subject;
+        (request.FileName, request.Kind, request.TargetDirectory).Should().Be(("newXL.safetensors", DownloadKind.Checkpoint, Models + @"\checkpoints"));
+        Prompt.Current.Should().BeNull();
+    }
+
+    [Fact]
+    public void OneClickOnAModel_WhoseNewestVersionHasNoProposal_OpensTheDialog_ThoughAnOlderOneHasOne()
+    {
+        WithModelFolder();
+        _answer = _ => Task.FromResult(Page(TwoFamilies(9, "Flux.1 D", "fluxDev_fp8.safetensors", "SDXL 1.0", "oldXL.safetensors")));
+        var cut = RenderWithCards(1);
+
+        CardOf(cut, "Model 9").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => Prompt.Current.Should().NotBeNull());
+        _downloads.Added.Should().BeEmpty();
+    }
 }

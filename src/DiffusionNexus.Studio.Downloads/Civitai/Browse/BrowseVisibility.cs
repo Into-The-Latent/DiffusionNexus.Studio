@@ -56,7 +56,7 @@ public static class BrowseVisibility
         {
             var state = CivitaiOffers.NewestFirst(model).FirstOrDefault() is { } newest
                 ? CivitaiOffers.IsModelType(model.Type)
-                    ? CivitaiOffers.ModelStateOf(newest, installed, NothingQueued, finished ?? NothingQueued)
+                    ? CivitaiOffers.ModelStateOf(model.Type, newest, installed, NothingQueued, finished ?? NothingQueued)
                     : CivitaiOffers.StateOf(newest, installed, NothingQueued)
                 : OfferState.NoFile;
 

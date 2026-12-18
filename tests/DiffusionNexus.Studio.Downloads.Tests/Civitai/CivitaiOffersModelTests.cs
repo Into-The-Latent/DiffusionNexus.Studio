@@ -109,7 +109,22 @@ public sealed class CivitaiOffersModelTests
     [Fact]
     public async Task ACheckpointOfAWholeFamily_ProposesCheckpoint_ByTheVersionItsFileComesFrom()
     {
-        (await OfferAsync()).ProposedKind.Should().Be(DownloadKind.Checkpoint, "the fixture's versions are SDXL 1.0");
+        // #54: the two versions are of different families, so the proposal shows whose file it reads.
+        _civitai.Setup(c => c.GetModelAsync(CheckpointId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Checkpoint(baseModel: "SDXL 1.0", olderBaseModel: "Flux.1 D"));
+        var sdxlNewest = await OfferAsync();
+
+        sdxlNewest.ProposedKind.Should().Be(DownloadKind.Checkpoint, "the page's proposal is its newest version's");
+        sdxlNewest.Versions.Single(v => v.VersionId == CkV2).ProposedKind.Should().Be(DownloadKind.Checkpoint);
+        sdxlNewest.Versions.Single(v => v.VersionId == CkV1).ProposedKind.Should().BeNull("the Flux.1 D version is judged by its own base model");
+
+        _civitai.Setup(c => c.GetModelAsync(CheckpointId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Checkpoint(baseModel: "Flux.1 D", olderBaseModel: "SDXL 1.0"));
+        var fluxNewest = await OfferAsync();
+
+        fluxNewest.ProposedKind.Should().BeNull();
+        fluxNewest.Versions.Single(v => v.VersionId == CkV2).ProposedKind.Should().BeNull();
+        fluxNewest.Versions.Single(v => v.VersionId == CkV1).ProposedKind.Should().Be(DownloadKind.Checkpoint, "the SDXL 1.0 version's file is a whole checkpoint");
     }
 
     [Fact]
@@ -201,7 +216,13 @@ public sealed class CivitaiOffersModelTests
     [Fact]
     public async Task ModelRequests_WithoutAKind_AreRefused()
     {
-        var offer = await OfferAsync() with { ProposedKind = null };
+        // #54: a request reads its version's and its file's proposal, so all of them are taken away here.
+        var found = await OfferAsync();
+        var offer = found with
+        {
+            ProposedKind = null,
+            Versions = [.. found.Versions.Select(v => v with { ProposedKind = null, Files = [.. v.Files.Select(f => f with { ProposedKind = null })] })],
+        };
 
         var act = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link");
 
@@ -222,7 +243,12 @@ public sealed class CivitaiOffersModelTests
         requests[1].FileName.Should().Be("ZImage-Q4_K_M.gguf");
         requests[1].Detail.Should().Be("v2 · SDXL 1.0 · GGUF");
         requests[2].Detail.Should().Be("v1 · SDXL 1.0", "a file without a label adds nothing");
-        requests.Should().OnlyContain(r => r.TargetDirectory == Path.Combine(Models, "checkpoints"));
+
+        // #54: without a chosen kind each file takes its own proposal: a GGUF beside the checkpoint is a diffusion model.
+        requests.Select(r => (r.Kind, r.TargetDirectory)).Should().Equal(
+            (DownloadKind.Checkpoint, Path.Combine(Models, "checkpoints")),
+            (DownloadKind.DiffusionModel, Path.Combine(Models, "diffusion_models")),
+            (DownloadKind.Checkpoint, Path.Combine(Models, "checkpoints")));
     }
 
     [Fact]

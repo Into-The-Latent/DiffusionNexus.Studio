@@ -212,7 +212,8 @@ else if (_offer is { } model)
 @code {
     /// <summary>
     /// "Kind" (#46): the proposal is selected; without one, "Choose what it is…" is first and Download stays off. A guess is
-    /// never shown as a fact: it is a choice the user can change.
+    /// never shown as a fact: it is a choice the user can change. For a Civitai model the proposal is the one its ticked files
+    /// share (#54, <see cref="FollowTicks"/>).
     /// </summary>
     private RenderFragment KindPicker() => @<text>
         <h4>Kind</h4>
@@ -371,9 +372,11 @@ else if (_offer is { } model)
     private StudioSettings _settings = new(UpdateChannel.Stable);
     private readonly HashSet<int> _ticked = [];
 
-    // A model's ticked files, by Civitai's file id, and the kind its files are downloaded as (#46): the proposal at first.
+    // A model's ticked files, by Civitai's file id, and the kind its files are downloaded as (#46): the proposal the ticked
+    // files share, until the user picks a kind (#54); from then on the user's.
     private readonly HashSet<int> _tickedFiles = [];
     private DownloadKind? _kind;
+    private bool _kindChosen;
 
     // A Hugging Face file link (#46): what it offers, or why it offers nothing.
     private HuggingFaceAnswer? _hfAnswer;
@@ -635,9 +638,10 @@ else if (_offer is { } model)
         _problem = answer.Offer is { IsLora: false, IsModel: false } other ? CivitaiOffers.NotDownloadedYetText(other.Type) : answer.Text;
         if (_offer is { IsLora: false, IsModel: true } asModel)
         {
-            // A model never goes beside a LoRA (#46): the model folder, unless the user picks another.
+            // A model never goes beside a LoRA (#46): the model folder, unless the user picks another. Its kind is the linked
+            // version's own proposal (#54: never the page's, which is the newest version's), then what its ticked files share.
             _folder = null;
-            _kind = asModel.ProposedKind;
+            _kind = asModel.Versions.FirstOrDefault(v => v.VersionId == asModel.LinkedVersionId)?.ProposedKind;
         }
 
         if (_offer is ({ IsLora: true } or { IsModel: true }) and var offer
@@ -646,6 +650,7 @@ else if (_offer is { } model)
             Tick(linked);
         }
 
+        FollowTicks();
         await TargetAsync();
     }
 
@@ -713,6 +718,7 @@ else if (_offer is { } model)
             _tickedFiles.ExceptWith(version.Files.Select(f => f.FileId));
         }
 
+        FollowTicks();
         await TargetAsync();
     }
 
@@ -730,11 +736,30 @@ else if (_offer is { } model)
                 _ticked.Remove(version.VersionId);
         }
 
+        FollowTicks();
         await TargetAsync();
     }
 
-    private void ChooseKind(ChangeEventArgs e) =>
+    /// <summary>
+    /// A model's "Kind" follows the ticks until the user picks a kind (#54): the proposal the ticked files share. When they
+    /// differ, or one has none, it is "Choose what it is…" and Download stays off. With nothing ticked it stays as it is.
+    /// </summary>
+    private void FollowTicks()
+    {
+        if (_kindChosen || !IsModel)
+            return;
+
+        var proposals = TickedFiles.Select(t => t.File.ProposedKind).Distinct().ToList();
+        if (proposals.Count > 0)
+            _kind = proposals.Count == 1 ? proposals[0] : null;
+    }
+
+    private void ChooseKind(ChangeEventArgs e)
+    {
+        // From the user's pick on, the kind is the user's: the ticks no longer change it (#54).
+        _kindChosen = true;
         _kind = Enum.TryParse<DownloadKind>(e.Value as string, out var kind) && ModelKinds.IsModel(kind) ? kind : null;
+    }
 
     private async Task ToggleSortAsync()
     {
@@ -932,6 +957,8 @@ else if (_offer is { } model)
             _offer = judged;
             await TargetAsync();
         }
+
+        FollowTicks();
     }
 
     // SFW mode: the safe picture or none; NSFW mode: the page's picture. Never an NSFW picture in SFW mode.
