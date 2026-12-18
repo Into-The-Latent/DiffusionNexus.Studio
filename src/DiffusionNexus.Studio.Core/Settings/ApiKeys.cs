@@ -43,7 +43,10 @@ public interface IApiKeys
     /// <summary>The plain key; null for <see cref="ApiKeyState.None"/> and <see cref="ApiKeyState.Unreadable"/>.</summary>
     Task<string?> GetAsync(ApiKeyKind kind, CancellationToken ct = default);
 
-    /// <summary>Saves <see cref="ApiKeys.Clean"/> of the text; throws ArgumentException when that is nothing.</summary>
+    /// <summary>
+    /// Saves <see cref="ApiKeys.Clean"/> of the text; throws ArgumentException when that is nothing or not
+    /// <see cref="ApiKeys.IsPlausible"/>.
+    /// </summary>
     Task SaveAsync(ApiKeyKind kind, string plain, CancellationToken ct = default);
 
     Task RemoveAsync(ApiKeyKind kind, CancellationToken ct = default);
@@ -68,6 +71,13 @@ public sealed class ApiKeys(IStudioSettingsStore store, IKeyProtector protector)
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 
+    /// <summary>
+    /// Whether a cleaned text can be a key at all: printable ASCII without blanks (0x21 to 0x7E). Anything else (a typo
+    /// like "ä", an invisible U+200B from a paste, a blank or a line break inside) can never be sent in a header.
+    /// </summary>
+    public static bool IsPlausible(string cleaned) =>
+        !string.IsNullOrEmpty(cleaned) && cleaned.All(c => c is >= '!' and <= '~');
+
     public async Task<ApiKeyState> GetStateAsync(ApiKeyKind kind, CancellationToken ct = default)
     {
         var protectedText = await ReadProtectedAsync(kind, ct).ConfigureAwait(false);
@@ -86,6 +96,7 @@ public sealed class ApiKeys(IStudioSettingsStore store, IKeyProtector protector)
     {
         // The message names no part of the text: it may be a key with a typo.
         var clean = Clean(plain) ?? throw new ArgumentException("The key is empty.", nameof(plain));
+        if (!IsPlausible(clean)) throw new ArgumentException("The key holds a character a key cannot have.", nameof(plain));
         await WriteAsync(kind, protector.Protect(clean), ct).ConfigureAwait(false);
         Changed?.Invoke();
     }

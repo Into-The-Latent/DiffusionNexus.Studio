@@ -12,6 +12,9 @@ public enum KeyVerdict
 
     /// <summary>The site gave no answer about the key: no connection, a timeout, a server error.</summary>
     NotChecked,
+
+    /// <summary>The text cannot be a key (it holds a character no key has), so it was never sent.</summary>
+    NotAKey,
 }
 
 /// <summary>A verdict and the sentence for the page. Neither ever holds the key.</summary>
@@ -20,7 +23,10 @@ public sealed record KeyCheck(KeyVerdict Verdict, string Text);
 /// <summary>Asks Civitai or Hugging Face whether a key works, before the Settings page saves it (#42).</summary>
 public interface IApiKeyCheck
 {
-    /// <summary>Never throws for what the site or the network does; the caller's cancel goes on as a cancel.</summary>
+    /// <summary>
+    /// Never throws for what the site, the network or the text does; the caller's cancel goes on as a cancel. A text that
+    /// cannot be a key (<see cref="ApiKeys.IsPlausible"/>) is <see cref="KeyVerdict.NotAKey"/>, without a request.
+    /// </summary>
     Task<KeyCheck> CheckAsync(ApiKeyKind kind, string plain, CancellationToken ct = default);
 }
 
@@ -31,6 +37,9 @@ public interface IApiKeyCheck
 /// </summary>
 public sealed class ApiKeyCheck(HttpClient http) : IApiKeyCheck
 {
+    /// <summary>The sentence for <see cref="KeyVerdict.NotAKey"/>.</summary>
+    public const string NotAKeyText = "This does not look like a key: it holds a character a key cannot have.";
+
     // Measured on 2026-12-18: Civitai's public list (models?limit=1) answers 200 for a made-up key, so it cannot tell a
     // wrong key from none; /me answers 401 for a made-up key and for none, under Bearer and ApiKey alike. NOT measured:
     // that /me answers 200 for a real key, which could not be tried without one. So the page lets a rejected key be saved
@@ -48,11 +57,13 @@ public sealed class ApiKeyCheck(HttpClient http) : IApiKeyCheck
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, probe);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", plain);
+        // Never sent: such a text throws before any connection, and no site could ever accept it.
+        if (!ApiKeys.IsPlausible(plain)) return new KeyCheck(KeyVerdict.NotAKey, NotAKeyText);
 
         try
         {
+            using var request = new HttpRequestMessage(HttpMethod.Get, probe);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", plain);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (response.IsSuccessStatusCode) return new KeyCheck(KeyVerdict.Works, "Works");
 
@@ -69,6 +80,12 @@ public sealed class ApiKeyCheck(HttpClient http) : IApiKeyCheck
         {
             // The exception's message is not used: what a handler puts in it is not ours to show.
             return NotChecked($"no connection to {site}.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Whatever else building or sending the request throws is no verdict about the key, and never escapes: the
+            // page would lose its circuit. Its message is not shown either.
+            return NotChecked("the request could not be made.");
         }
     }
 

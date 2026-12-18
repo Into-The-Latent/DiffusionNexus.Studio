@@ -154,14 +154,19 @@ public interface IStudioSettingsStore
     // they throw InvalidDataException for a file that is there but unusable.
 
     /// <summary>
-    /// Sets the LoRA folders, in the order given. An empty list is written as <c>[]</c>, never removed: an absent key
-    /// would let "Import again" bring the old app's folders back. Throws ArgumentException, before anything is
-    /// written, for a null, empty or blank path (a load would drop the whole list).
+    /// Changes the LoRA folder list as it is in the file right now, in one read-change-write under the lock: THE way to change
+    /// a folder list, so a page that opened before an import never writes over the folders the import added. The edit gets
+    /// the current list (empty when the key is absent or unusable) and returns the new one, or null to leave the file
+    /// alone. Returns the list that is in the file afterwards. An empty list is written as <c>[]</c>, never removed: an
+    /// absent key would let "Import again" bring the old app's folders back. Throws ArgumentException, before anything is
+    /// written, for an entry with a null path (a load would drop the whole list); an empty path already in the list stays.
     /// </summary>
-    Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default);
+    Task<IReadOnlyList<FolderSetting>> EditLoraFoldersAsync(
+        Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default);
 
-    /// <summary>Sets the model folders, in the order given; empty and blank paths as <see cref="SaveLoraFoldersAsync"/>.</summary>
-    Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default);
+    /// <summary>The model folders' <see cref="EditLoraFoldersAsync"/>.</summary>
+    Task<IReadOnlyList<BaseModelFolderSetting>> EditBaseModelFoldersAsync(
+        Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit, CancellationToken ct = default);
 
     /// <summary>Sets the LoRA folder downloads go to; null removes the key, so the first enabled folder applies.</summary>
     Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default);

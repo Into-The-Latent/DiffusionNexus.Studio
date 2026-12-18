@@ -170,24 +170,40 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
         SaveKeyAsync(LoraViewerSortKey, sort.ToString(), replaceUnusableFile: false, ct);
 
-    // An empty list stays in the file as []: an absent key is "not set", and "Import again" fills it with the old
-    // app's folders. A blank path is refused before anything is written: ReadList would drop the whole list.
-    public Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default)
+    public Task<IReadOnlyList<FolderSetting>> EditLoraFoldersAsync(
+        Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default) =>
+        EditListAsync(LoraFoldersKey, edit, folder => folder.Path, ct);
+
+    public Task<IReadOnlyList<BaseModelFolderSetting>> EditBaseModelFoldersAsync(
+        Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit, CancellationToken ct = default) =>
+        EditListAsync(BaseModelFoldersKey, edit, folder => folder.Path, ct);
+
+    // A folder list changed as the file holds it now, in the one read-change-write (review round 1 of #42: a page that kept
+    // the list from when it opened wrote over the folders an import added meanwhile). An empty list stays in the file as
+    // [], so "Import again" does not fill it. Only a null path is refused: ReadList would drop the whole list for it. An
+    // empty path an older file holds is read back as it is, and must not block every other change of its list.
+    private async Task<IReadOnlyList<T>> EditListAsync<T>(
+        string key, Func<IReadOnlyList<T>, IReadOnlyList<T>?> edit, Func<T, string?> pathOf, CancellationToken ct) where T : class
     {
-        ArgumentNullException.ThrowIfNull(folders);
-        if (folders.Any(folder => folder is null || string.IsNullOrWhiteSpace(folder.Path)))
-            throw new ArgumentException("A folder path is null, empty or blank.", nameof(folders));
+        ArgumentNullException.ThrowIfNull(edit);
+        IReadOnlyList<T> after = [];
+        await UpdateAsync(document =>
+        {
+            var current = ReadList<T>(document, key) ?? [];
+            if (edit(current) is not { } next)
+            {
+                after = current;
+                return false;
+            }
 
-        return SaveKeyAsync(LoraFoldersKey, ToNode(folders)!, replaceUnusableFile: false, ct);
-    }
+            if (next.Any(entry => entry is null || pathOf(entry) is null))
+                throw new ArgumentException("A folder entry or its path is null.", nameof(edit));
 
-    public Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(folders);
-        if (folders.Any(folder => folder is null || string.IsNullOrWhiteSpace(folder.Path)))
-            throw new ArgumentException("A folder path is null, empty or blank.", nameof(folders));
-
-        return SaveKeyAsync(BaseModelFoldersKey, ToNode(folders)!, replaceUnusableFile: false, ct);
+            after = [.. next];
+            document[key] = ToNode(after);
+            return true;
+        }, replaceUnusableFile: false, ct).ConfigureAwait(false);
+        return after;
     }
 
     public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) =>

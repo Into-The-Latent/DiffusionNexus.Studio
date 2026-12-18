@@ -57,6 +57,13 @@ public class FolderListEditTests
         other.Should().Be(@"E:\AI\Loras");
     }
 
+    // Review round 1: an empty entry an older file holds is no folder; it refuses nothing (a UNC path starts with \\).
+    [Theory]
+    [InlineData(@"\\server\share\Loras")]
+    [InlineData(@"G:\More")]
+    public void CanAdd_IgnoresAnEmptyListedEntry(string candidate) =>
+        FolderListEdit.CanAdd(["", "  ", @"E:\AI\Loras"], candidate).Should().Be(FolderRefusal.None);
+
     [Theory]
     [InlineData(FolderRefusal.None, "")]
     [InlineData(FolderRefusal.Blank, "Choose a folder.")]

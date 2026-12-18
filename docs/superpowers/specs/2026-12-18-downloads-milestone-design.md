@@ -115,6 +115,29 @@ Class layout inside the two new projects, the persistence format of the queue, t
   `System.Security.Cryptography.ProtectedData` 10.0.16.
 - The model folders' empty state is the one line "No folder for downloads yet."; the plan named none.
 - The remove dialogs carry the plan's sentence only, not the folder's path.
+- **Review round 1:**
+  - The folder lists change only through the store's `EditLoraFoldersAsync` / `EditBaseModelFoldersAsync` (one
+    read-change-write on what the file holds), not through a save of the whole list: a section that opened before an import
+    wrote the import's folders away. The sections read the settings again on a new phase of the import and on
+    `WindowFocus.Returned`; Accounts reads its keys again on a new phase.
+  - A change that was queued is saved also after the page was left, and the look at the folders (`IFolderReachability`, a
+    new seam) is never awaited by a save. A key being tried when the page is left is still stored when it works: Save was
+    pressed.
+  - Rows are matched by their place, and only if that place still holds the clicked path.
+  - An entry with an empty path stays and shows as "(empty entry)"; only a null path is refused by the store.
+  - A key DPAPI cannot protect shows "The key could not be stored: Windows could not protect it."
+  - The import section no longer counts LoRA folders, base model folders and keys under "Settings in Studio that came from
+    DiffusionNexus".
+  - **Not fixed, on purpose:** unknown fields inside a list entry are dropped when the list is rewritten; no build writes
+    any.
+- **Review round 2:**
+  - An entry with a blank path is never a download folder (`DownloadFolders`, also by choice or `isDefault`); the sections
+    mark by `ForLorasAt` / `ForModelsAt`.
+  - A key holds only printable ASCII without blanks (`ApiKeys.IsPlausible`). Anything else is `KeyVerdict.NotAKey` without a
+    request ("This does not look like a key: it holds a character a key cannot have."), with no "Save it anyway", and
+    `ApiKeys.SaveAsync` refuses it. `ApiKeyCheck` answers `NotChecked` for any other failure of building or sending the request.
+  - New singleton `ModelFolderChanges`; both folder sections read the file again when their list changed elsewhere (also by a
+    section that was left), never on their own raise.
 
 ### #43 The download system (2026-12-18, without the SDK transport yet)
 

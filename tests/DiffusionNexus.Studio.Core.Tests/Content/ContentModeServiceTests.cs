@@ -186,8 +186,12 @@ public class ContentModeServiceTests : IDisposable
         public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
-        public Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default) => Task.CompletedTask;
-        public Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<FolderSetting>> EditLoraFoldersAsync(
+            Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<FolderSetting>>([]);
+        public Task<IReadOnlyList<BaseModelFolderSetting>> EditBaseModelFoldersAsync(
+            Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<BaseModelFolderSetting>>([]);
         public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveDownloadsAtOnceAsync(int count, CancellationToken ct = default) => Task.CompletedTask;

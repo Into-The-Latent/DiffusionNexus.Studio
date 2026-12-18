@@ -63,4 +63,42 @@ public class DownloadFoldersTests
         DownloadFolders.ForModels(Models()).Should().BeNull();
         DownloadFolders.ForModels(Models(new BaseModelFolderSetting(@"E:\A", false, true))).Should().BeNull();
     }
+
+    // ---------- review round 2: an empty entry is never a download folder ----------
+
+    [Fact]
+    public void ForLoras_SkipsAnEmptyEntry()
+    {
+        var s = new StudioSettings(UpdateChannel.Stable)
+        { Imported = ImportedSettings.None with { LoraFolders = [new("", true), new(@"X:\A", true)] } };
+        DownloadFolders.ForLoras(s).Should().Be(@"X:\A");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void ForLoras_AnEmptyEntryChosen_IsNotTaken(string chosen) =>
+        DownloadFolders.ForLoras(Loras(chosen, new(chosen, true), new(@"X:\A", true))).Should().Be(@"X:\A");
+
+    [Fact]
+    public void ForLoras_OnlyEmptyEntries_IsNull() =>
+        DownloadFolders.ForLoras(Loras(null, new("", true), new("   ", true), new(@"X:\A", false))).Should().BeNull();
+
+    [Fact]
+    public void ForModels_SkipsAnEmptyEntry_AlsoWhenItIsTheDefault()
+    {
+        DownloadFolders.ForModels(Models(new("", true, true), new(@"X:\A", true, false), new(@"X:\B", true, true))).Should().Be(@"X:\B");
+        DownloadFolders.ForModels(Models(new(" ", true, true), new(@"X:\A", true, false))).Should().Be(@"X:\A");
+        DownloadFolders.ForModels(Models(new BaseModelFolderSetting("", true, true))).Should().BeNull();
+    }
+
+    // The sections mark by place: the same rule, as an index.
+    [Fact]
+    public void TheIndexes_FollowTheSameRule()
+    {
+        DownloadFolders.ForLorasAt(Loras(@"X:\B", new("", true), new(@"X:\A", true), new(@"X:\B", true))).Should().Be(2);
+        DownloadFolders.ForLorasAt(Loras(null, new FolderSetting("", true))).Should().Be(-1);
+        DownloadFolders.ForModelsAt(Models(new("", true, true), new(@"X:\A", true, false), new(@"X:\A", true, true))).Should().Be(2);
+        DownloadFolders.ForModelsAt(Models()).Should().Be(-1);
+    }
 }

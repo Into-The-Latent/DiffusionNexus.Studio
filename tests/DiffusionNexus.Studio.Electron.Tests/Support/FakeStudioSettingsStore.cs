@@ -9,7 +9,14 @@ namespace DiffusionNexus.Studio.Electron.Tests.Support;
 /// </summary>
 internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 {
-    public StudioSettings Settings { get; set; } = new(UpdateChannel.Stable);
+    // Volatile: a save that ends after the page was left writes it on another thread than the test reads it on.
+    private volatile StudioSettings _settings = new(UpdateChannel.Stable);
+
+    public StudioSettings Settings
+    {
+        get => _settings;
+        set => _settings = value;
+    }
 
     /// <summary>When set, <see cref="LoadAsync"/> throws it.</summary>
     public Exception? LoadError { get; set; }
@@ -115,21 +122,46 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) =>
         Save(Settings with { Imported = Settings.Imported with { DatasetStoragePath = path } });
 
-    // The Settings page's folders, folder rule and keys (#42): a blank path is refused as the real store does.
-    public Task SaveLoraFoldersAsync(IReadOnlyList<FolderSetting> folders, CancellationToken ct = default)
+    // The Settings page's folders, folder rule and keys (#42). The edits work on the list as it is after the gate, as the real
+    // store reads the file under its lock; a null path is refused as there.
+    public async Task<IReadOnlyList<FolderSetting>> EditLoraFoldersAsync(
+        Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default)
     {
-        if (folders.Any(folder => string.IsNullOrWhiteSpace(folder.Path)))
-            throw new ArgumentException("A folder path is null, empty or blank.", nameof(folders));
+        IReadOnlyList<FolderSetting> after = [];
+        await SaveAfterGate(settings =>
+        {
+            var current = settings.Imported.LoraFolders ?? [];
+            if (edit(current) is not { } next)
+            {
+                after = current;
+                return null;
+            }
 
-        return SaveAfterGate(settings => settings with { Imported = settings.Imported with { LoraFolders = [.. folders] } }, "loraFolders", ct);
+            if (next.Any(folder => folder.Path is null)) throw new ArgumentException("A folder path is null.", nameof(edit));
+            after = [.. next];
+            return settings with { Imported = settings.Imported with { LoraFolders = after } };
+        }, "loraFolders", ct);
+        return after;
     }
 
-    public Task SaveBaseModelFoldersAsync(IReadOnlyList<BaseModelFolderSetting> folders, CancellationToken ct = default)
+    public async Task<IReadOnlyList<BaseModelFolderSetting>> EditBaseModelFoldersAsync(
+        Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit, CancellationToken ct = default)
     {
-        if (folders.Any(folder => string.IsNullOrWhiteSpace(folder.Path)))
-            throw new ArgumentException("A folder path is null, empty or blank.", nameof(folders));
+        IReadOnlyList<BaseModelFolderSetting> after = [];
+        await SaveAfterGate(settings =>
+        {
+            var current = settings.Imported.BaseModelFolders ?? [];
+            if (edit(current) is not { } next)
+            {
+                after = current;
+                return null;
+            }
 
-        return SaveAfterGate(settings => settings with { Imported = settings.Imported with { BaseModelFolders = [.. folders] } }, "baseModelFolders", ct);
+            if (next.Any(folder => folder.Path is null)) throw new ArgumentException("A folder path is null.", nameof(edit));
+            after = [.. next];
+            return settings with { Imported = settings.Imported with { BaseModelFolders = after } };
+        }, "baseModelFolders", ct);
+        return after;
     }
 
     public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) =>
@@ -152,7 +184,8 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
     // The change is applied to the settings as they are when the write happens, after the gate, as the real store reads
     // the file again under its lock: two saves that overlap both land.
-    private async Task SaveAfterGate(Func<StudioSettings, StudioSettings> change, string key, CancellationToken ct)
+    // A change that answers null writes nothing and is not counted.
+    private async Task SaveAfterGate(Func<StudioSettings, StudioSettings?> change, string key, CancellationToken ct)
     {
         if (SaveError is not null)
             throw SaveError;
@@ -160,8 +193,10 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         if (SaveGate is { } gate)
             await gate.Task.WaitAsync(ct);
 
+        if (change(Settings) is not { } changed) return;
+
         SavedKeys.Add(key);
-        Settings = change(Settings);
+        Settings = changed;
     }
 
     private Task Save(StudioSettings settings)

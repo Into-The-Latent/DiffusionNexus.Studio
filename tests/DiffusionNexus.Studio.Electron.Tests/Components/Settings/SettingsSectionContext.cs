@@ -11,7 +11,8 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Settings;
 /// <summary>
 /// The Settings sections of #42 over the fake settings file, the fake desktop and real folders in the temp folder (whether a
 /// folder is reachable is asked of the disk). The keys go through the real <see cref="ApiKeys"/> with a protector that
-/// reverses the text, and the check is a fake that answers what the test sets.
+/// reverses the text, and the check is a fake that answers what the test sets. The import is a fake the test drives, and the
+/// look at the folders goes to the disk unless a test holds it.
 /// </summary>
 public abstract class SettingsSectionContext : BunitContext
 {
@@ -21,12 +22,18 @@ public abstract class SettingsSectionContext : BunitContext
 
     internal LoraFolderChanges FolderChanges { get; } = new();
 
+    internal ModelFolderChanges ModelFolderChanges { get; } = new();
+
     internal FakeApiKeyCheck Check { get; } = new();
 
     internal ApiKeys Keys { get; }
 
     /// <summary>The protector <see cref="Keys"/> uses; a test makes it fail to read.</summary>
     internal ReversingProtector Protector { get; } = new();
+
+    internal FakeLegacyImportService Import { get; } = new();
+
+    internal HeldReachability Reachability { get; } = new();
 
     /// <summary>A folder that is there; <see cref="Missing"/> is one that is not.</summary>
     protected string Existing { get; }
@@ -45,8 +52,11 @@ public abstract class SettingsSectionContext : BunitContext
         Services.AddSingleton<IStudioSettingsStore>(Settings);
         Services.AddSingleton<IDesktopShell>(Shell);
         Services.AddSingleton(FolderChanges);
+        Services.AddSingleton(ModelFolderChanges);
         Services.AddSingleton<IApiKeys>(Keys);
         Services.AddSingleton<IApiKeyCheck>(Check);
+        Services.AddSingleton<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>(Import);
+        Services.AddSingleton<IFolderReachability>(Reachability);
         Services.AddScoped<WindowFocus>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
@@ -67,9 +77,30 @@ public abstract class SettingsSectionContext : BunitContext
     {
         public bool Unreadable { get; set; }
 
-        public string Protect(string plain) => new([.. plain.Reverse()]);
+        /// <summary>When set, Protect throws as DPAPI does when Windows cannot protect the key.</summary>
+        public bool CannotProtect { get; set; }
+
+        public string Protect(string plain) =>
+            CannotProtect ? throw new System.Security.Cryptography.CryptographicException("The fixture cannot protect it.") : new([.. plain.Reverse()]);
 
         public string? Unprotect(string protectedText) => Unreadable ? null : new string([.. protectedText.Reverse()]);
+    }
+
+    /// <summary>The disk's answer, held while <see cref="Gate"/> is set and not completed; counts the looks.</summary>
+    internal sealed class HeldReachability : IFolderReachability
+    {
+        private readonly FolderReachability _disk = new();
+
+        public TaskCompletionSource? Gate { get; set; }
+
+        public int Looks { get; private set; }
+
+        public async Task<IReadOnlySet<string>> FindUnreachableAsync(IReadOnlyList<string> paths)
+        {
+            Looks++;
+            if (Gate is { } gate) await gate.Task;
+            return await _disk.FindUnreachableAsync(paths);
+        }
     }
 
     /// <summary>Answers <see cref="Answer"/>; while <see cref="Gate"/> is set, only once it is completed.</summary>

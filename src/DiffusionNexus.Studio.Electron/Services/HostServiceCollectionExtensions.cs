@@ -35,6 +35,8 @@ public static class HostServiceCollectionExtensions
         // The one list of LoRA cards: the LoRA Viewer and the search read it. It goes out of date when the Settings page
         // changes the LoRA folders (#42).
         services.AddSingleton<LoraFolderChanges>();
+        // The Settings page's model folder section raises it, so another instance of it reads the file again (#42).
+        services.AddSingleton<ModelFolderChanges>();
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
         // The datasets: the folders themselves are the data (#36). One editor, because the changes of one dataset wait for
@@ -54,6 +56,7 @@ public static class HostServiceCollectionExtensions
             ? new DpapiKeyProtector()
             : throw new PlatformNotSupportedException("The keys are protected with Windows DPAPI."));
         services.AddSingleton<IApiKeys, ApiKeys>();
+        services.AddSingleton<IFolderReachability, FolderReachability>();
         services.AddSingleton<IApiKeyCheck>(_ => new ApiKeyCheck(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }));
 
         // The search. Every ISearchSource registered anywhere feeds it.
