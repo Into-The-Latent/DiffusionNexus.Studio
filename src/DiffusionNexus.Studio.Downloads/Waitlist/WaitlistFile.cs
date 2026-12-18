@@ -158,7 +158,10 @@ internal static class WaitlistFile
         old.FileName ?? string.Empty,
         old.SizeBytes > 0 ? old.SizeBytes : null,
         Blank(old.ExpectedSha256),
-        Blank(old.PreviewImageUrl),
+        // Review round 1: the old app stored the version's first picture whatever its rating, and marked an entry NSFW only
+        // for a page without any safe picture. So its picture is kept only for an entry it marks NSFW (which SFW mode hides
+        // whole); any other shows its icon until a check with Civitai finds a safe picture.
+        old.IsNsfw ? Blank(old.PreviewImageUrl) : null,
         old.IsNsfw,
         old.AddedAt,
         old.EarlyAccessDeadline,

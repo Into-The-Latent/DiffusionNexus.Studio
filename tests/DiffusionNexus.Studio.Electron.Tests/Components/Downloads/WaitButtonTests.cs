@@ -16,18 +16,22 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Downloads;
 public sealed class WaitButtonTests : BunitContext
 {
     private readonly FakeWaitlist _waitlist = new();
+    private readonly FixedClock _clock = new(Now);
 
     public WaitButtonTests()
     {
         Services.AddSingleton<IWaitlist>(_waitlist);
-        Services.AddSingleton<TimeProvider>(new FixedClock(Now));
+        Services.AddSingleton<TimeProvider>(_clock);
         Services.AddScoped<DownloadsPanelState>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
+    /// <summary>A clock the test moves.</summary>
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private DownloadsPanelState Panel => Services.GetRequiredService<DownloadsPanelState>();
@@ -113,6 +117,19 @@ public sealed class WaitButtonTests : BunitContext
         cut.InvokeAsync(() => _waitlist.RemoveAsync(104));
 
         cut.WaitForAssertion(() => cut.Find("button").TextContent.Should().Be("Wait 3 days"));
+    }
+
+    [Fact]
+    public void ItCountsDown_WithTheWaitlistsTick()
+    {
+        // Review round 1, finding E: the button follows the waitlist's tick as the rows do.
+        var cut = RenderButton(EarlyAccess(Now.AddHours(5)));
+        cut.Find("button").TextContent.Should().Be("Wait 5 hours");
+
+        _clock.Now = Now.AddHours(4);
+        cut.InvokeAsync(_waitlist.RaiseChanged);
+
+        cut.WaitForAssertion(() => cut.Find("button").TextContent.Should().Be("Wait 1 hour"));
     }
 
     [Fact]

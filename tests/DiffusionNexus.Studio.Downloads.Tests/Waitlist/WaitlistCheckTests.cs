@@ -412,6 +412,142 @@ public sealed class WaitlistCheckTests : IDisposable
         list.Current.Checking.Should().BeFalse();
     }
 
+    // ---- A missing picture (review round 1, finding C) ----
+
+    private async Task<CivitaiWaitlist> WithOldEntryAsync(bool nsfw)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_f.OldFile)!);
+        File.WriteAllText(_f.OldFile, $$"""
+            [{"ModelId":77,"VersionId":500,"ModelName":"Old","VersionName":"v500","PreviewImageUrl":"https://image.civitai.com/x/old.jpeg",
+              "IsNsfw":{{(nsfw ? "true" : "false")}},"EarlyAccessDeadline":"{{Now.AddDays(5):O}}","Status":"Waiting"}]
+            """);
+        var list = await _f.StartedAsync();
+        Single(list).PictureUrl.Should().Be(nsfw ? "https://image.civitai.com/x/old.jpeg" : null);
+        return list;
+    }
+
+    private static CivitaiModelVersion WithPictures(CivitaiModelVersion version, params (string Url, int Level)[] pictures) => version with
+    {
+        Images = [.. pictures.Select((p, i) => new CivitaiModelImage { Id = i + 1, Url = p.Url, NsfwLevel = p.Level, Width = 512, Height = 512, Type = "image" })],
+    };
+
+    [Fact]
+    public async Task ACheck_FillsAMissingPicture_WithASafeOne()
+    {
+        var list = await WithOldEntryAsync(nsfw: false);
+        _f.VersionIs(500, WithPictures(Version(500, Now.AddDays(14)),
+            ("https://image.civitai.com/x/nsfw/original=true/1.jpeg", 8), ("https://image.civitai.com/x/safe/original=true/2.jpeg", 1)));
+
+        await list.CheckDatesAsync();
+
+        Single(list).PictureUrl.Should().Contain("/x/safe/").And.NotContain("original=true", "the small picture, as the offers make it");
+    }
+
+    [Fact]
+    public async Task ACheck_NeverFillsAMissingPicture_WithAnNsfwOne()
+    {
+        var list = await WithOldEntryAsync(nsfw: false);
+        _f.VersionIs(500, WithPictures(Version(500, Now.AddDays(14)), ("https://image.civitai.com/x/nsfw/original=true/1.jpeg", 8)));
+
+        await list.CheckDatesAsync();
+
+        Single(list).PictureUrl.Should().BeNull();
+        Single(list).FreeAt.Should().Be(Now.AddDays(14), "the check itself was applied");
+    }
+
+    [Fact]
+    public async Task ACheck_KeepsAPictureTheEntryHas()
+    {
+        var list = await WithOldEntryAsync(nsfw: true);
+        _f.VersionIs(500, WithPictures(Version(500, Now.AddDays(14)), ("https://image.civitai.com/x/other/original=true/9.jpeg", 1)));
+
+        await list.CheckDatesAsync();
+
+        Single(list).PictureUrl.Should().Be("https://image.civitai.com/x/old.jpeg");
+    }
+
+    [Fact]
+    public async Task ACheck_ThatFindsItGone_LeavesAMissingPictureEmpty()
+    {
+        var list = await WithOldEntryAsync(nsfw: false);
+        _f.VersionIs(500, null);
+
+        await list.CheckDatesAsync();
+
+        Single(list).PictureUrl.Should().BeNull();
+    }
+
+    // ---- Review Focus 6, whole: twenty entries, some refused, some held ----
+
+    [Fact]
+    public async Task Check_TwentyEntries_SomeRefused_SomeHeld_AtMostThreeAtOnce_EachEndsWithAState()
+    {
+        var list = await _f.StartedAsync();
+        for (var i = 1; i <= 20; i++)
+            await _f.AddEarlyAccessAsync(list, i, days: 2 + i);
+        var before = list.Current.Entries.ToDictionary(e => e.VersionId, e => e.FreeAt);
+
+        var gate = new object();
+        int running = 0, most = 0;
+        var held = new List<(int Id, TaskCompletionSource<CivitaiModelVersion?> Answer)>();
+        _f.Civitai.Setup(c => c.GetModelVersionAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns((int id, string? _, CancellationToken _) =>
+            {
+                lock (gate)
+                {
+                    running++;
+                    most = Math.Max(most, running);
+                }
+
+                async Task<CivitaiModelVersion?> Answer()
+                {
+                    try
+                    {
+                        if (id % 3 == 0)
+                            throw new CivitaiRateLimitedException("Too many requests.", TimeSpan.FromSeconds(30));
+
+                        if (id % 3 == 1)
+                        {
+                            var answer = new TaskCompletionSource<CivitaiModelVersion?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                            lock (gate) held.Add((id, answer));
+                            return await answer.Task;
+                        }
+
+                        await Task.Yield();
+                        return Version(id, Now.AddDays(40));
+                    }
+                    finally
+                    {
+                        lock (gate) running--;
+                    }
+                }
+
+                return Answer();
+            });
+
+        var check = list.CheckDatesAsync();
+        var released = 0;
+        while (!check.IsCompleted)
+        {
+            await Task.Delay(20);
+            lock (gate)
+            {
+                most.Should().BeLessThanOrEqualTo(3);
+                for (; released < held.Count; released++)
+                    held[released].Answer.SetResult(Version(held[released].Id, Now.AddDays(50)));
+            }
+        }
+
+        await check;
+        most.Should().BeLessThanOrEqualTo(3).And.BePositive();
+        var after = list.Current;
+        after.Checking.Should().BeFalse("the button is free again");
+        after.Entries.Should().HaveCount(20);
+        after.Entries.Where(e => e.VersionId % 3 == 0).Should().OnlyContain(e => e.State == WaitState.CheckFailed && e.FreeAt == before[e.VersionId]);
+        after.Entries.Where(e => e.VersionId % 3 == 1).Should().OnlyContain(e => e.State == WaitState.Waiting && e.FreeAt == Now.AddDays(50));
+        after.Entries.Where(e => e.VersionId % 3 == 2).Should().OnlyContain(e => e.State == WaitState.Waiting && e.FreeAt == Now.AddDays(40));
+    }
+
     [Fact]
     public async Task ACheck_OfAnEmptyList_WritesNothing()
     {

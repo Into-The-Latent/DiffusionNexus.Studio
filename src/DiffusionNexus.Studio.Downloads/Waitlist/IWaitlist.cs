@@ -53,7 +53,7 @@ public enum WaitlistDownloadResult
 }
 
 /// <param name="Text">The sentence for the row.</param>
-public sealed record WaitlistDownload(WaitlistDownloadResult Result, string Text);
+public sealed record WaitlistDownload(WaitlistDownloadResult Result, string Text, int VersionId);
 
 /// <summary>
 /// The waitlist for early-access LoRAs (#47): one for the whole app, with a small file of its own. The clock makes an entry

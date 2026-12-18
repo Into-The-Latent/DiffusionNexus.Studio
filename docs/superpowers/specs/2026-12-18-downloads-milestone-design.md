@@ -575,3 +575,34 @@ Class layout inside the two new projects, the persistence format of the queue, t
   An entry for epi_noiseoffset v2-pynoise (model 13941, 19.5 MB, free) dated yesterday: "Download" queued it ("from
   Waitlist"), it left the list, and it ended "In your library · checked" in `…\loras\SD 1.5\Tool`. "Remove from the
   waitlist" emptied the list; after a restart it stayed empty.
+
+### #47 review round 1 (2026-12-18)
+
+- **A removed old entry could come back** (big): the unreadable `waitlist.json` was moved aside before the new list was
+  written; a write that then failed left no file, `oldAppRead` was lost, and the next start read the old app's list again.
+  The file is now **copied** aside (`CopyAside`, once per start) and the atomic write replaces it; a failed write leaves the
+  original in place, so the next start still finds it unreadable and reads nothing of the old list.
+- **An old entry could show an NSFW picture in SFW mode** (big): the old app stored the version's first picture whatever
+  its rating and marked an entry NSFW only for a page without a safe picture. `WaitlistFile` keeps the picture only for an
+  entry marked NSFW; any other shows its icon. A check that Civitai answers fills a missing picture with
+  `CivitaiOffers.PictureOf(version, isNsfw)` (`CivitaiNsfw.SelectPreview` on the answer, small as the offers make it): never
+  an NSFW one for an entry that is not NSFW; a gone version leaves it empty.
+- **"Download all free ones" downloaded what SFW mode hid:** the panel calls `DownloadAsync` for each free entry it shows,
+  in its order. `DownloadAllFreeAsync` stays on the interface for callers without a mode.
+- **Where the old list is:** `CivitaiWaitlist.OldAppFile(databasePath, ownDataFolder, localAppData)` (was
+  `OldAppFileBeside`): a database in a `Data` folder → the folder above; else with a data folder of Studio's own
+  (`StudioPaths.HasOwnDataFolder`, the same rule `StudioPaths` uses for the folder, `IsOwnDataFolder`) → none; else
+  `%LocalAppData%\DiffusionNexus`. The default database lies in `Data`, so a test run still names a scratch
+  `legacyDatabasePath`.
+- **The time left counts down:** the tick compares `(VersionId, State, WaitText.Left)` and raises `Changed` when the words
+  changed (at most once a minute, in the last hour); `WaitlistRow` renders again when the words it would show differ
+  (`ShouldRender` compares entry, busy, sentence and words), `WaitButton` when its text differs.
+- **The one-call guard follows a followed file:** a download call runs on a `TaskCompletionSource` registered under its id;
+  the step that applies a follow registers it under the new id too, so a click on the new row joins it. Every id is freed
+  before the callers hear the answer.
+- **The sentences:** `WaitlistDownload` has `VersionId` (the entry's after the call). The panel owns the calls (`Busy`,
+  `Said`, `OnDownload` on `WaitlistRow`) and shows a sentence under the row of that id, for one "Download" and for "Download
+  all free ones" alike, until that entry changes; none for Gone and Paid. The combined notice above the rows is gone.
+- Added: Review Focus 6 whole (twenty entries, some refused with "too many requests", some held: never more than three in
+  flight, each ends with a state, dates kept, the button free again). Accepted as they were: the green "{n} free"; a
+  followed file refused as already installed leaves the list; an old list that cannot be read counts as read.

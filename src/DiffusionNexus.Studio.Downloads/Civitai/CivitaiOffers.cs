@@ -590,6 +590,14 @@ public sealed class CivitaiOffers(
     private static double Ratio(CivitaiModelImage? image) =>
         image is { Width: > 0, Height: > 0 } ? (double)image.Width.Value / image.Height.Value : 1;
 
+    /// <summary>
+    /// A version's picture by the rule of a download's picture (<see cref="DownloadRequest.PictureUrl"/>): for an NSFW entry
+    /// its first picture, else its first safe one, small as the offers make it; null when it has none that may show. The
+    /// waitlist fills an entry's missing picture with it after a check (review round 1 of #47).
+    /// </summary>
+    internal static string? PictureOf(CivitaiModelVersion version, bool isNsfw) =>
+        Small(CivitaiNsfw.SelectPreview(new CivitaiModel { ModelVersions = [version] }, showNsfw: isNsfw));
+
     /// <summary>The small picture Civitai's CDN makes; a video's still frame.</summary>
     private static string? Small(CivitaiModelImage? image) =>
         image is null

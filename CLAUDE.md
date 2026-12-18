@@ -557,9 +557,12 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     `oldAppRead`, `entries`; written whole through `AtomicFile` (durable) after every change, before `Changed` is raised. It
     holds no key and no download address (the picture's is the only one). A state it does not know makes the file
     unreadable, never a half list. **A file that cannot be read is never written over:** the list stays empty and nothing is
-    written until the user adds or removes something; then it is first set aside as `.unreadable` (`.2`, …), and when that
-    fails nothing is written. A save that fails keeps the change in memory, says so (`Problem`) and is tried with the next.
-  - **The clock asks nobody** (`TimeProvider`, a tick a minute): it raises `Changed` when a date passed and saves nothing;
+    written until the user adds or removes something; then it is first **copied** aside as `.unreadable` (`.2`, …), once,
+    and the atomic write replaces the original (review round 1: moved aside, a write that then failed left no file, and the
+    old app's list came back). When the copy fails nothing is written; when the write fails the original stays where it is.
+    A save that fails keeps the change in memory, says so (`Problem`) and is tried with the next.
+  - **The clock asks nobody** (`TimeProvider`, a tick a minute): it raises `Changed` when a date passed or the time left in
+    words changed (`(VersionId, State, WaitText.Left)`; rows and `WaitButton` render again then) and saves nothing;
     `Current` applies `WaitlistEntry.At(now)`. **Civitai is asked only by "Check dates"** (at most three at once; a second
     call joins the first) **and before a download from the list**, never at start and never by a timer. Each check drops
     the gateway's cached version (`ICivitaiApiCache.InvalidateVersion`); a failure keeps the date and is `CheckFailed`.
@@ -570,18 +573,28 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     at a time. Still in early access, the entry stays with the new date and the row says so.
   - **A version gone from Civitai is followed by its file's SHA-256** (#617 of the old app, `FindRepublishedAsync`'s
     refusals); the names shown stay, the note says where "Open on Civitai" now goes, NSFW is only ever raised.
-  - **The old app's list** (`%LocalAppData%\DiffusionNexus\civitai-waitlist.json`) is read **once and only read**, from the
-    folder above the old database the library import would read (`legacyDatabasePath`, else the default;
-    `CivitaiWaitlist.OldAppFileBeside`). An entry the list has is left out; `oldAppRead` is then saved, so a removed entry
-    never comes back. **A test run names a scratch `legacyDatabasePath` in its scratch settings** (and may write a scratch
-    `waitlist.json` with `"oldAppRead": true`), so the owner's list is never opened.
+  - **The old app's list** (`%LocalAppData%\DiffusionNexus\civitai-waitlist.json`) is read **once and only read**
+    (`CivitaiWaitlist.OldAppFile`, review round 1): when the old database the library import would read
+    (`legacyDatabasePath`, else the default) lies in a folder named `Data`, the folder above it; else, in a run with its own
+    data folder (`StudioPaths.HasOwnDataFolder`), none; else the old app's own place (`%LocalAppData%\DiffusionNexus`: it
+    writes its list there whatever its database's place). An entry the list has is left out; `oldAppRead` is then saved, so
+    a removed entry never comes back. **A test run names a scratch `legacyDatabasePath` in its scratch settings** (the
+    default database lies in `Data`, so without it the owner's list would be read; a scratch `waitlist.json` with
+    `"oldAppRead": true` is the second guard), so the owner's list is never opened.
+  - **An old entry's picture is kept only when the old list marks it NSFW** (review round 1): the old app stored the
+    version's first picture whatever its rating. Any other shows its icon until a check with Civitai succeeds; then a
+    missing picture is filled by the rule of a download's picture (`CivitaiOffers.PictureOf`: the safe one for an entry
+    that is not NSFW, none when there is none).
   - **In the shell:** the panel's tab "Waitlist" between "Queue" and "Finished" (`DownloadsPanelState.Waitlist`, its count
     and in green "{n} free"; rows are `WaitlistRow`, rendered only when their entry changed), the footer's "{n} now free"
     (on every page; it opens the tab and downloads nothing), and **one button, `WaitButton`** ("Wait 3 days" / "On the
     waitlist", `WaitText.Button`) on a Browse card in early access, in the dialog's early-access row (not in the dialog of
     several) and in the LoRA Viewer block. A paid version and a model that is not a LoRA never get it. SFW mode hides NSFW
-    entries ("N hidden by SFW mode") and the footer does not count them. Components read "now" from `TimeProvider`
-    (registered in `AddStudioDownloads`), so tests set the clock.
+    entries ("N hidden by SFW mode") and the footer does not count them. **"Download" and "Download all free ones" run in the
+    panel** (review round 1): the latter is each free entry the tab shows, one after the other (never the service's
+    `DownloadAllFreeAsync`, which knows no content mode); a sentence of a "Download" that did not queue shows under the row
+    of `WaitlistDownload.VersionId` (a followed file's new id) until that entry changes, none for Gone and Paid (the state
+    line says it). Components read "now" from `TimeProvider` (registered in `AddStudioDownloads`), so tests set the clock.
 
 ## Browse Civitai
 

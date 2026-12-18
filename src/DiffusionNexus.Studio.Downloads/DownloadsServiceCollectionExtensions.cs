@@ -77,8 +77,10 @@ public static class DownloadsServiceCollectionExtensions
             new WaitlistOptions(StudioPaths.WaitlistFile)
             {
                 Clock = sp.GetRequiredService<TimeProvider>(),
-                OldAppFile = async ct => CivitaiWaitlist.OldAppFileBeside(
-                    await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false)),
+                OldAppFile = async ct => CivitaiWaitlist.OldAppFile(
+                    await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false),
+                    StudioPaths.HasOwnDataFolder,
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
             }));
 
         return services;

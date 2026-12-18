@@ -488,7 +488,7 @@ internal sealed class FakeWaitlist : IWaitlist
         if (DownloadGate is { } gate)
             await gate.Task.WaitAsync(ct);
 
-        var answer = DownloadAnswer?.Invoke(versionId) ?? new WaitlistDownload(WaitlistDownloadResult.Queued, "It is downloading.");
+        var answer = DownloadAnswer?.Invoke(versionId) ?? new WaitlistDownload(WaitlistDownloadResult.Queued, "It is downloading.", versionId);
         if (answer.Result is WaitlistDownloadResult.Queued or WaitlistDownloadResult.AlreadyInLibrary)
             Current = Current with { Entries = [.. Current.Entries.Where(e => e.VersionId != versionId)] };
 

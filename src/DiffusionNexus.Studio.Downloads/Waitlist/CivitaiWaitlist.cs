@@ -15,7 +15,7 @@ internal sealed record WaitlistOptions(string File)
     /// <summary>
     /// The old app's list (<c>civitai-waitlist.json</c>), asked once, at the first start whose file says it was not read yet;
     /// null (or a null answer) reads nothing. The app derives it from the old database the library import would read
-    /// (<see cref="CivitaiWaitlist.OldAppFileBeside"/>), so a test run whose settings name a scratch database never reads the
+    /// (<see cref="CivitaiWaitlist.OldAppFile"/>), so a test run whose settings name a scratch database never reads the
     /// owner's real list.
     /// </summary>
     public Func<CancellationToken, Task<string?>>? OldAppFile { get; init; }
@@ -77,7 +77,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     private Task? _start;
     private Task? _check;
     private readonly Dictionary<int, Task<WaitlistDownload>> _downloading = [];
-    private IReadOnlyList<(int VersionId, WaitState State)> _seen = [];
+    private IReadOnlyList<(int VersionId, WaitState State, string? Left)> _seen = [];
     private ITimer? _timer;
 
     // One write of the file at a time; each writes the list as it is then, so a newer list is never followed by an older.
@@ -107,17 +107,25 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     public event Action? Changed;
 
     /// <summary>
-    /// The old app's list beside the old database the library import reads (<c>…\DiffusionNexus\Data\Diffusion_Nexus-core.db</c>
-    /// → <c>…\DiffusionNexus\civitai-waitlist.json</c>); null when that has no folder above its own.
+    /// Where the old app's list is (review round 1 of #47), from the old database the library import reads: in a folder
+    /// named <c>Data</c>, the folder above it (<c>…\DiffusionNexus\Data\Diffusion_Nexus-core.db</c> →
+    /// <c>…\DiffusionNexus\civitai-waitlist.json</c>); anywhere else (a portable database) the old app's own place, because it
+    /// writes its list to <c>%LocalAppData%\DiffusionNexus</c> whatever its database's place; but a run with a data folder of
+    /// its own (<see cref="StudioPaths.HasOwnDataFolder"/>, a test run) then reads none, never the owner's list from its
+    /// usual place on a guess.
     /// </summary>
-    public static string? OldAppFileBeside(string databasePath)
+    /// <param name="localAppData">The user's local application data folder (a seam for tests).</param>
+    public static string? OldAppFile(string databasePath, bool ownDataFolder, string localAppData)
     {
-        if (string.IsNullOrWhiteSpace(databasePath))
-            return null;
+        var data = string.IsNullOrWhiteSpace(databasePath) ? null : Path.GetDirectoryName(databasePath);
+        if (!string.IsNullOrEmpty(data)
+            && string.Equals(Path.GetFileName(data), "Data", StringComparison.OrdinalIgnoreCase)
+            && Path.GetDirectoryName(data) is { Length: > 0 } app)
+        {
+            return Path.Combine(app, OldAppFileName);
+        }
 
-        var data = Path.GetDirectoryName(databasePath);
-        var app = string.IsNullOrEmpty(data) ? null : Path.GetDirectoryName(data);
-        return string.IsNullOrEmpty(app) ? null : Path.Combine(app, OldAppFileName);
+        return ownDataFolder ? null : Path.Combine(localAppData, "DiffusionNexus", OldAppFileName);
     }
 
     public WaitlistSnapshot Current
@@ -238,8 +246,13 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
 
     // ---- The clock ----
 
-    private IReadOnlyList<(int, WaitState)> States() =>
-        [.. Snapshot().Entries.Select(e => (e.VersionId, e.State))];
+    // What the rows show of the clock: the state and the time left in words (review round 1: "Free in 3 days" must become
+    // "Free in 2 days" while the panel is open). A tick that changes neither raises nothing.
+    private IReadOnlyList<(int, WaitState, string?)> States()
+    {
+        var now = _clock.GetUtcNow();
+        return [.. Snapshot().Entries.Select(e => (e.VersionId, e.State, WaitText.Left(e.FreeAt, now)))];
+    }
 
     private void OnTick()
     {
@@ -263,8 +276,10 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
 
     /// <summary>
     /// Writes the list as it is now. A save that fails keeps the change in memory and says so; the next change tries again.
-    /// A file that could not be read at the start is first kept beside it under a new name, and when that fails nothing is
-    /// written over it. Never cancelled: a change that was asked for is saved.
+    /// A file that could not be read at the start is first copied beside it under a new name, and when that fails nothing is
+    /// written over it. The original stays where it is until the atomic write replaces it (review round 1): moved aside, a
+    /// write that then failed left no file at all, and the next start read the old app's list again. Never cancelled: a
+    /// change that was asked for is saved.
     /// </summary>
     private async Task SaveAsync()
     {
@@ -284,7 +299,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
                 _options.BeforeSave?.Invoke(_options.File);
                 if (setAside)
                 {
-                    SetAside();
+                    CopyAside();
                     lock (_gate)
                     {
                         _setAsidePending = false;
@@ -308,8 +323,11 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
         }
     }
 
-    /// <summary>Moves the unreadable file to <c>.unreadable</c>, or <c>.unreadable.2</c>, … (never over one); throws when it cannot.</summary>
-    private void SetAside()
+    /// <summary>
+    /// Copies the unreadable file to <c>.unreadable</c>, or <c>.unreadable.2</c>, … (never over one); throws when it cannot.
+    /// Once copied, it is not copied again: the next write replaces the original.
+    /// </summary>
+    private void CopyAside()
     {
         if (!File.Exists(_options.File))
             return;
@@ -320,7 +338,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             if (File.Exists(target))
                 continue;
 
-            File.Move(_options.File, target);
+            File.Copy(_options.File, target, overwrite: false);
             return;
         }
     }
@@ -465,6 +483,11 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
                 },
                 _ => current with { State = WaitState.Free, FreeAt = version.EarlyAccessDeadline, Note = followed },
             };
+
+            // An entry without a picture (one from the old app that is not NSFW) gets one from the answer, by the rule of a
+            // download's picture: never an NSFW one for an entry that is not NSFW (review round 1).
+            if (after.PictureUrl is null && version is not null)
+                after = after with { PictureUrl = CivitaiOffers.PictureOf(version, after.IsNsfw) };
 
             return new Checked(entry, after with { LastCheckedAt = now }, Failed: false, followedTo);
         }
@@ -622,36 +645,63 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
 
     public Task<WaitlistDownload> DownloadAsync(int versionId, CancellationToken ct = default)
     {
+        TaskCompletionSource<WaitlistDownload>? started = null;
         Task<WaitlistDownload> run;
         lock (_gate)
         {
             // Two windows, or a double click: one call per version, and the second gets what the first returns.
             if (!_downloading.TryGetValue(versionId, out run!))
-                _downloading[versionId] = run = Task.Run(() => DownloadCoreAsync(versionId), CancellationToken.None);
+            {
+                started = new TaskCompletionSource<WaitlistDownload>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _downloading[versionId] = run = started.Task;
+            }
         }
+
+        if (started is not null)
+            _ = Task.Run(() => DownloadCoreAsync(versionId, started), CancellationToken.None);
 
         return run.WaitAsync(ct);
     }
 
-    private async Task<WaitlistDownload> DownloadCoreAsync(int versionId)
+    /// <summary>
+    /// Runs one download call and ends its task. Every id the call is known under (its first, and the one a followed file
+    /// got) is freed before the callers hear the answer, so a click after it is a call of its own.
+    /// </summary>
+    private async Task DownloadCoreAsync(int versionId, TaskCompletionSource<WaitlistDownload> done)
     {
+        WaitlistDownload? answer = null;
+        Exception? failure = null;
         try
         {
-            return await DownloadOneAsync(versionId, _closing.Token).ConfigureAwait(false);
+            answer = await DownloadOneAsync(versionId, done.Task, _closing.Token).ConfigureAwait(false);
         }
-        finally
+        catch (Exception ex)
         {
-            lock (_gate)
-                _downloading.Remove(versionId);
+            failure = ex;
         }
+
+        lock (_gate)
+        {
+            foreach (var id in _downloading.Where(d => d.Value == done.Task).Select(d => d.Key).ToList())
+                _downloading.Remove(id);
+        }
+
+        if (failure is OperationCanceledException cancelled)
+            done.TrySetCanceled(cancelled.CancellationToken);
+        else if (failure is not null)
+            done.TrySetException(failure);
+        else
+            done.TrySetResult(answer!);
     }
 
     /// <summary>
     /// Asks Civitai first (as a check does). Not free afterwards: it stays, and the answer says why. Free: the offer for its
     /// model, the request for its file (by its hash: a followed file need not be the primary), added to the queue; then it
-    /// leaves the list. The library having it already removes it too, without a job.
+    /// leaves the list. The library having it already removes it too, without a job. The answer names the entry's version id
+    /// after the call: a followed file's new one.
     /// </summary>
-    private async Task<WaitlistDownload> DownloadOneAsync(int versionId, CancellationToken ct)
+    /// <param name="running">This call's task: a followed entry's new id joins it (review round 1).</param>
+    private async Task<WaitlistDownload> DownloadOneAsync(int versionId, Task<WaitlistDownload> running, CancellationToken ct)
     {
         await ReadyAsync().ConfigureAwait(false);
 
@@ -660,17 +710,24 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             entry = _entries.FirstOrDefault(e => e.VersionId == versionId);
 
         if (entry is null)
-            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.");
+            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.", versionId);
 
         var key = await _keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false);
         var result = await CheckAsync(entry, key, ct).ConfigureAwait(false);
         WaitlistEntry? applied;
         lock (_gate)
+        {
             applied = Apply(result);
+
+            // Followed to a new version: a click on the new row (this or another window) joins this call, in the same step
+            // that shows the new id.
+            if (applied is { } followed && followed.VersionId != versionId)
+                _downloading.TryAdd(followed.VersionId, running);
+        }
 
         // Removed meanwhile (another window): nothing to download.
         if (applied is not { } after)
-            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.");
+            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.", versionId);
 
         if (result.Failed || after.State != WaitState.Free)
         {
@@ -678,10 +735,10 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             Raise();
             return after.State switch
             {
-                WaitState.Waiting => new(WaitlistDownloadResult.StillEarlyAccess, StillEarlyAccessText(after.FreeAt)),
-                WaitState.Paid => new(WaitlistDownloadResult.Paid, "It is for sale for good now and will not become free."),
-                WaitState.Gone => new(WaitlistDownloadResult.Gone, after.Note ?? WaitText.GoneText),
-                _ => new(WaitlistDownloadResult.CouldNotCheck, "Civitai could not be reached. Nothing was downloaded."),
+                WaitState.Waiting => new(WaitlistDownloadResult.StillEarlyAccess, StillEarlyAccessText(after.FreeAt), after.VersionId),
+                WaitState.Paid => new(WaitlistDownloadResult.Paid, "It is for sale for good now and will not become free.", after.VersionId),
+                WaitState.Gone => new(WaitlistDownloadResult.Gone, after.Note ?? WaitText.GoneText, after.VersionId),
+                _ => new(WaitlistDownloadResult.CouldNotCheck, "Civitai could not be reached. Nothing was downloaded.", after.VersionId),
             };
         }
 
@@ -694,15 +751,15 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             var found = await _offers.FindAsync(after.ModelId, ct).ConfigureAwait(false);
             if (found.Offer is not { } offer)
             {
-                answer = CouldNotAdd(found.Text ?? CivitaiOffers.NotFoundText);
+                answer = CouldNotAdd(after.VersionId, found.Text ?? CivitaiOffers.NotFoundText);
             }
             else if (offer.Versions.FirstOrDefault(v => v.VersionId == after.VersionId) is not { } version)
             {
-                answer = CouldNotAdd("Civitai no longer lists this version.");
+                answer = CouldNotAdd(after.VersionId, "Civitai no longer lists this version.");
             }
             else if (await _offers.TargetDirectoryAsync(offer, version, folder: null, sort: true, ct).ConfigureAwait(false) is null)
             {
-                answer = new(WaitlistDownloadResult.NoLoraFolder, "No LoRA folder is set. Add one in Settings.");
+                answer = new(WaitlistDownloadResult.NoLoraFolder, "No LoRA folder is set. Add one in Settings.", after.VersionId);
             }
             else
             {
@@ -710,12 +767,12 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
                     [new OfferPick(offer, [after.VersionId]) { Sha256 = after.Sha256 }], folder: null, sort: true, AskedBy, ct).ConfigureAwait(false);
                 if (made.Requests.Count == 0)
                 {
-                    answer = CouldNotAdd("Civitai lists no file for it.");
+                    answer = CouldNotAdd(after.VersionId, "Civitai lists no file for it.");
                 }
                 else
                 {
                     await _downloads.AddAsync(made.Requests, ct).ConfigureAwait(false);
-                    answer = new(WaitlistDownloadResult.Queued, $"{entry.ModelName} {entry.VersionName} is downloading.");
+                    answer = new(WaitlistDownloadResult.Queued, $"{entry.ModelName} {entry.VersionName} is downloading.", after.VersionId);
                     leaves = true;
                 }
             }
@@ -723,12 +780,12 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
         catch (OfferRefusedException ex) when (ex.Problem == OfferProblem.AlreadyInstalled)
         {
             // The entry's goal is met: the library has it.
-            answer = new(WaitlistDownloadResult.AlreadyInLibrary, ex.Message);
+            answer = new(WaitlistDownloadResult.AlreadyInLibrary, ex.Message, after.VersionId);
             leaves = true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            answer = CouldNotAdd(ex.Message);
+            answer = CouldNotAdd(after.VersionId, ex.Message);
         }
 
         // The entry leaves once its download is in the queue: from then on the Downloads panel shows it ("Try again" if it
@@ -744,8 +801,8 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
         return answer;
     }
 
-    private static WaitlistDownload CouldNotAdd(string reason) =>
-        new(WaitlistDownloadResult.CouldNotCheck, $"The download could not be added: {reason}");
+    private static WaitlistDownload CouldNotAdd(int versionId, string reason) =>
+        new(WaitlistDownloadResult.CouldNotCheck, $"The download could not be added: {reason}", versionId);
 
     private string StillEarlyAccessText(DateTimeOffset? freeAt) =>
         WaitText.Left(freeAt, _clock.GetUtcNow()) is { } left

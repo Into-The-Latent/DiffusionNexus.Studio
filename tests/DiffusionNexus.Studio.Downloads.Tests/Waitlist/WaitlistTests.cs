@@ -346,13 +346,151 @@ public sealed class WaitlistTests : IDisposable
         _f.Downloads.Invocations.Should().BeEmpty();
     }
 
-    [Fact]
-    public void OldAppFile_IsBesideTheOldAppsDataFolder()
+    // ---- Where the old app's list is (review round 1, finding D) ----
+
+    private const string LocalAppData = @"C:\Users\x\AppData\Local";
+
+    [Theory]
+    [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db", false)]
+    [InlineData(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db", true)]
+    [InlineData(@"E:\Temp\scratch\old\DATA\old.db", true)]
+    public void OldAppFile_BesideADataFolder_IsTheFolderAboveIt(string database, bool ownDataFolder)
     {
-        CivitaiWaitlist.OldAppFileBeside(@"C:\Users\x\AppData\Local\DiffusionNexus\Data\Diffusion_Nexus-core.db")
+        var folder = Path.GetDirectoryName(Path.GetDirectoryName(database))!;
+
+        CivitaiWaitlist.OldAppFile(database, ownDataFolder, LocalAppData).Should().Be(Path.Combine(folder, "civitai-waitlist.json"));
+    }
+
+    [Fact]
+    public void OldAppFile_ForADatabaseElsewhere_IsTheOldAppsOwnPlace()
+    {
+        // The old app writes its list to %LOCALAPPDATA%\DiffusionNexus whatever its database's place (a portable one).
+        CivitaiWaitlist.OldAppFile(@"D:\Apps\DiffusionNexus\Diffusion_Nexus-core.db", ownDataFolder: false, LocalAppData)
             .Should().Be(@"C:\Users\x\AppData\Local\DiffusionNexus\civitai-waitlist.json");
-        CivitaiWaitlist.OldAppFileBeside(@"E:\Temp\scratch\old\Data\old.db").Should().Be(@"E:\Temp\scratch\old\civitai-waitlist.json");
-        CivitaiWaitlist.OldAppFileBeside(@"C:\old.db").Should().BeNull("a database at a drive's root has no old app folder");
-        CivitaiWaitlist.OldAppFileBeside("").Should().BeNull();
+        CivitaiWaitlist.OldAppFile("", ownDataFolder: false, LocalAppData)
+            .Should().Be(@"C:\Users\x\AppData\Local\DiffusionNexus\civitai-waitlist.json");
+    }
+
+    [Fact]
+    public void OldAppFile_ForADatabaseElsewhere_InARunWithItsOwnDataFolder_IsNone()
+    {
+        // A test run never reads the owner's list from its usual place.
+        CivitaiWaitlist.OldAppFile(@"D:\Apps\DiffusionNexus\Diffusion_Nexus-core.db", ownDataFolder: true, LocalAppData).Should().BeNull();
+        CivitaiWaitlist.OldAppFile(@"C:\old.db", ownDataFolder: true, LocalAppData).Should().BeNull();
+    }
+
+    // ---- Review round 1 ----
+
+    private void WriteOld(params (int Id, bool Nsfw, string? Picture)[] entries)
+    {
+        var array = new JsonArray();
+        foreach (var (id, nsfw, picture) in entries)
+        {
+            array.Add(new JsonObject
+            {
+                ["ModelId"] = 7,
+                ["VersionId"] = id,
+                ["ModelName"] = $"Old {id}",
+                ["VersionName"] = "v1",
+                ["FileName"] = $"old{id}.safetensors",
+                ["SizeBytes"] = 1024,
+                ["PreviewImageUrl"] = picture,
+                ["IsNsfw"] = nsfw,
+                ["AddedAt"] = "2026-08-13T10:00:00+00:00",
+                ["EarlyAccessDeadline"] = Now.AddDays(30).ToString("O"),
+                ["Status"] = "Waiting",
+            });
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(_f.OldFile)!);
+        File.WriteAllText(_f.OldFile, array.ToJsonString());
+    }
+
+    [Fact]
+    public async Task AnUnreadableFile_WhoseFirstWriteFails_StaysInPlace_AndTheOldListStaysRead()
+    {
+        // Review round 1, finding A: the unreadable file was moved aside before the write; when that write failed and Studio
+        // closed, no file was left, and the next start brought back what the user had removed from the old list.
+        WriteOld((101, false, null), (102, false, null));
+        var first = await _f.StartedAsync();
+        await first.RemoveAsync(101);
+        first.Dispose();
+
+        File.WriteAllText(_f.File, "{ damaged");
+        var second = await _f.StartedAsync();
+        Directory.CreateDirectory(_f.File + ".tmp");
+        await _f.AddEarlyAccessAsync(second, 7);
+        second.Current.Problem.Should().StartWith("The waitlist could not be saved");
+        File.ReadAllText(_f.File).Should().Be("{ damaged", "a failed write leaves the original where it is");
+        File.ReadAllText(_f.File + ".unreadable").Should().Be("{ damaged", "a copy is kept beside it");
+        second.Dispose();
+        Directory.Delete(_f.File + ".tmp");
+
+        var third = await _f.StartedAsync();
+
+        third.Current.Entries.Should().BeEmpty("nothing of the old list comes back");
+        File.ReadAllText(_f.File).Should().Be("{ damaged");
+    }
+
+    [Fact]
+    public async Task AnUnreadableFile_IsCopiedAsideOnce_AndReplacedByTheNextWrite()
+    {
+        File.WriteAllText(_f.File, "{ damaged");
+        var list = await _f.StartedAsync();
+        _f.BeforeSave = _ => throw new IOException("The disk is full.");
+        await _f.AddEarlyAccessAsync(list, 7);
+        _f.BeforeSave = null;
+
+        await _f.AddEarlyAccessAsync(list, 8);
+
+        File.ReadAllText(_f.File + ".unreadable").Should().Be("{ damaged");
+        File.Exists(_f.File + ".unreadable.2").Should().BeFalse("one copy is enough");
+        (await WaitlistFile.ReadAsync(_f.File, CancellationToken.None))!.Entries.Select(e => e.VersionId).Should().BeEquivalentTo([7, 8]);
+    }
+
+    [Fact]
+    public async Task AnOldEntry_NotNsfw_HasNoPicture()
+    {
+        // Review round 1, finding C: the old app's picture of an entry it calls safe may be an NSFW one.
+        WriteOld((101, false, "https://image.civitai.com/x/first-image-of-the-version.jpeg"), (102, true, "https://image.civitai.com/x/nsfw.jpeg"));
+
+        var list = await _f.StartedAsync();
+
+        list.Current.Entries.Single(e => e.VersionId == 101).PictureUrl.Should().BeNull();
+        list.Current.Entries.Single(e => e.VersionId == 102).PictureUrl.Should().Be("https://image.civitai.com/x/nsfw.jpeg");
+    }
+
+    [Fact]
+    public async Task TheClock_RaisesChanged_WhenTheTimeLeftChanges()
+    {
+        // Review round 1, finding E: "Free in 3 days" must become "Free in 2 days" on screen while the panel stays open.
+        var list = await _f.StartedAsync();
+        await _f.AddEarlyAccessAsync(list, 7, days: 3);
+        var raised = 0;
+        list.Changed += () => raised++;
+        var before = WaitText.Row(list.Current.Entries.Single(), _f.Clock.GetUtcNow());
+
+        for (var i = 0; i < 60 * 47; i++)
+            _f.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        var after = WaitText.Row(list.Current.Entries.Single(), _f.Clock.GetUtcNow());
+        (before, after).Should().Be(("Free in 3 days", "Free in 2 days"));
+        raised.Should().Be(1, "once, when the text moved from 3 days to 2 days; never for a tick that changed nothing shown");
+    }
+
+    [Fact]
+    public async Task TheClock_RaisesChanged_ForEveryMinute_InTheLastHour()
+    {
+        var list = await _f.StartedAsync();
+        await _f.AddEarlyAccessAsync(list, 7, days: 1.5);
+        _f.Clock.Advance(TimeSpan.FromDays(1.5) - TimeSpan.FromMinutes(3));
+        var raised = 0;
+        list.Changed += () => raised++;
+
+        _f.Clock.Advance(TimeSpan.FromMinutes(1));
+        _f.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        raised.Should().Be(2, "\"3 minutes\" became \"2 minutes\", then \"1 minute\"");
+        _f.Civitai.Invocations.Should().BeEmpty();
     }
 }
