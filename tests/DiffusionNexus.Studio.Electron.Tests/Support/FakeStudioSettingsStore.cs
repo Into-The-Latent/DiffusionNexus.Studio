@@ -114,6 +114,21 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         Settings = Settings with { LoraViewerSort = sort };
     }
 
+    /// <summary>Every Browse Civitai filter saved, in order.</summary>
+    public List<BrowseFilterSetting> SavedBrowseFilters { get; } = [];
+
+    public async Task SaveBrowseCivitaiFilterAsync(BrowseFilterSetting filter, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            throw SaveError;
+
+        if (SaveGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        SavedBrowseFilters.Add(filter);
+        Settings = Settings with { BrowseCivitaiFilter = filter };
+    }
+
     public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) =>
         Save(Settings with { DatasetsFlattened = flattened });
 
