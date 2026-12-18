@@ -350,7 +350,7 @@ else
 
         _loading = false;
         _offer = answer.Offer;
-        _problem = answer.Offer is { IsLora: false } other ? CivitaiOffers.NotALoraText(other.Type) : answer.Text;
+        _problem = answer.Offer is { IsLora: false } other ? CivitaiOffers.NotDownloadedYetText(other.Type) : answer.Text;
         if (_offer is { IsLora: true } offer
             && offer.Versions.FirstOrDefault(v => v.VersionId == offer.LinkedVersionId) is { State: OfferState.Free } linked)
         {

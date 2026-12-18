@@ -99,9 +99,9 @@
         {
             <button type="button" class="text-button lv-ver-all" @onclick="() => _showAll = true">Show all @shown.Versions.Count</button>
         }
-        @if (!shown.IsLora)
+        @if (!shown.IsLora && !shown.IsModel)
         {
-            <p class="lv-detail-none">@CivitaiOffers.NotALoraText(shown.Type)</p>
+            <p class="lv-detail-none">@CivitaiOffers.NotDownloadedYetText(shown.Type)</p>
         }
     }
 </section>

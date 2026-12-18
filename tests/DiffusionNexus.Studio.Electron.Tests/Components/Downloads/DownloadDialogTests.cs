@@ -286,10 +286,10 @@ public sealed class DownloadDialogTests : BunitContext
     [Fact]
     public void NotALora_SaysSo()
     {
-        _offers.Answers[Link] = new OfferAnswer(FakeCivitaiOffers.Sample(type: "Checkpoint"), OfferProblem.None, null);
+        _offers.Answers[Link] = new OfferAnswer(FakeCivitaiOffers.Sample(type: "TextualInversion"), OfferProblem.None, null);
         var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(Link, null, "a link")).Add(d => d.OnClose, () => { _closed++; }));
 
-        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("This is a checkpoint. Studio downloads LoRAs for now."));
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("This is a textual inversion. Studio does not download these yet."));
         cut.FindAll(".dl-ver").Should().BeEmpty();
         cut.FindAll(".dlg-go").Should().BeEmpty();
         cut.Find(".dlg-cancel").TextContent.Should().Be("Close");
@@ -402,7 +402,7 @@ public sealed class DownloadDialogTests : BunitContext
     [Fact]
     public void Several_ANonLoraRow_CannotBeTicked()
     {
-        var checkpoint = Lora(2, "Big Model") with { Type = "Checkpoint", IsLora = false };
+        var checkpoint = Lora(2, "Big Model") with { Type = "TextualInversion", IsLora = false };
         var cut = OpenSeveral(Lora(1, "A"), checkpoint);
 
         var row = cut.FindAll(".dl-ver")[1];

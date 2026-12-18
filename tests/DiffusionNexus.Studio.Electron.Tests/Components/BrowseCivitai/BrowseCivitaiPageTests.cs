@@ -703,7 +703,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         _downloads.Added.Should().BeEmpty();
 
         cut.Find(".bc-more").Click();
-        Prompt.Current!.Offer!.IsLora.Should().BeFalse("the dialog says why: \"This is a checkpoint. Studio downloads LoRAs for now.\"");
+        Prompt.Current!.Offer!.IsLora.Should().BeFalse("the dialog says why");
     }
 
     [Fact]

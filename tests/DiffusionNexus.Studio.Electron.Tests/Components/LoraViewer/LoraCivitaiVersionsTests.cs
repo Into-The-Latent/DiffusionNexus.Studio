@@ -405,13 +405,13 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
     [Fact]
     public void NotALora_ListsWithoutButtons_AndSaysWhy()
     {
-        Answer(FakeCivitaiOffers.Sample(type: "Checkpoint"));
+        Answer(FakeCivitaiOffers.Sample(type: "TextualInversion"));
 
         var cut = Open();
 
         cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(5));
         cut.FindAll(".lv-ver button").Should().BeEmpty();
-        Block(cut).Should().Contain("This is a checkpoint. Studio downloads LoRAs for now.");
+        Block(cut).Should().Contain("This is a textual inversion. Studio does not download these yet.");
         cut.FindAll(".lv-update").Should().BeEmpty();
     }
 }

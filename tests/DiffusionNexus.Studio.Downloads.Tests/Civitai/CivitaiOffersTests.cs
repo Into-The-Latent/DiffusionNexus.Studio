@@ -432,10 +432,9 @@ public sealed class CivitaiOffersTests
     // ---- Review round 1 of #44: the root guards ----
 
     [Theory]
-    [InlineData("Checkpoint", "This is a checkpoint. Studio downloads LoRAs for now.")]
-    [InlineData("TextualInversion", "This is a textual inversion. Studio downloads LoRAs for now.")]
-    [InlineData("VAE", "This is a VAE. Studio downloads LoRAs for now.")]
-    [InlineData("Other", "This is not a LoRA. Studio downloads LoRAs for now.")]
+    [InlineData("TextualInversion", "This is a textual inversion. Studio does not download these yet.")]
+    [InlineData("Hypernetwork", "This is a hypernetwork. Studio does not download these yet.")]
+    [InlineData("Other", "Studio does not download this type yet.")]
     public async Task Requests_ForAModelThatIsNotALora_AreNeverMade(string type, string sentence)
     {
         var offer = Offers().OfferFor(Model(type), InstalledLoras.None);
@@ -445,7 +444,7 @@ public sealed class CivitaiOffersTests
         var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
         refused.Problem.Should().Be(OfferProblem.NotALora);
         refused.Message.Should().Be(sentence);
-        CivitaiOffers.NotALoraText(type).Should().Be(sentence);
+        CivitaiOffers.NotDownloadedYetText(type).Should().Be(sentence);
     }
 
     [Fact]

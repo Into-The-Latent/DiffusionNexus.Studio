@@ -43,6 +43,32 @@ internal static class CivitaiFixtures
              ]}
             """)!;
 
+    // A checkpoint page (#46), made up: its newest version has several model files (Civitai lists the fp8 one first, the
+    // primary second), a training ZIP and a file without an address; the older version has one file.
+    public const int CheckpointId = 500;
+    public const int CkV2 = 5002, CkV1 = 5001;
+    public const int CkPrimary = 50021, CkFp8 = 50022, CkGguf = 50023, CkZip = 50024, CkNoAddress = 50025, CkV1File = 50011;
+    public const string CkPrimarySha = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+    public static CivitaiModel Checkpoint(string type = "Checkpoint", string primaryName = "ZImage fp16.safetensors") =>
+        JsonSerializer.Deserialize<CivitaiModel>($$"""
+            {"id":{{CheckpointId}},"name":"ZImage Turbo","type":"{{type}}","nsfw":false,"creator":{"username":"maker"},"tags":["base model"],
+             "modelVersions":[
+               {"id":{{CkV2}},"name":"v2","baseModel":"ZImageTurbo","publishedAt":"2026-11-01T00:00:00Z",
+                "files":[
+                  {"id":{{CkFp8}},"sizeKB":6144,"name":"ZImage fp8.safetensors","type":"Model","metadata":{"fp":"fp8","format":"SafeTensor"},"downloadUrl":"https://civitai.com/api/download/models/{{CkV2}}?type=Model&format=SafeTensor&fp=fp8"},
+                  {"id":{{CkPrimary}},"sizeKB":12288,"name":"{{primaryName}}","type":"Model","metadata":{"fp":"fp16","size":"pruned","format":"SafeTensor"},"hashes":{"SHA256":"{{CkPrimarySha}}"},"downloadUrl":"https://civitai.com/api/download/models/{{CkV2}}","primary":true},
+                  {"id":{{CkGguf}},"sizeKB":4096,"name":"ZImage-Q4_K_M.gguf","type":"Model","metadata":{"format":"GGUF"},"downloadUrl":"https://civitai.com/api/download/models/{{CkV2}}?type=Model&format=GGUF"},
+                  {"id":{{CkZip}},"sizeKB":10,"name":"training.zip","type":"Training Data","downloadUrl":"https://civitai.com/api/download/models/{{CkV2}}?type=Training%20Data"},
+                  {"id":{{CkNoAddress}},"sizeKB":10,"name":"hidden.safetensors","type":"Model"}
+                ],
+                "images":[{"id":7,"url":"https://image.civitai.com/x/ck.jpeg","nsfwLevel":1,"width":512,"height":512,"type":"image"}]},
+               {"id":{{CkV1}},"name":"v1","baseModel":"ZImageTurbo","publishedAt":"2026-10-01T00:00:00Z",
+                "files":[{"id":{{CkV1File}},"sizeKB":12288,"name":"ZImage v1.safetensors","type":"Model","downloadUrl":"https://civitai.com/api/download/models/{{CkV1}}","primary":true}],
+                "images":[]}
+             ]}
+            """)!;
+
     /// <summary>One version as <c>model-versions/{id}</c> answers it, with its model's id.</summary>
     public static CivitaiModelVersion Version(int versionId) =>
         Model().ModelVersions.Single(v => v.Id == versionId) with { ModelId = ModelId };
