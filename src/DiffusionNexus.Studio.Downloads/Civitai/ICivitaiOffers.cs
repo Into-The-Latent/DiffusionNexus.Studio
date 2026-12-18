@@ -73,11 +73,15 @@ public enum OfferProblem
 
     /// <summary>The model is not a LoRA (a checkpoint, a VAE, …): Studio downloads LoRAs for now (#46 lifts it).</summary>
     NotALora,
+
+    /// <summary>The one version asked for is already in the library (review round 2 of #44): it is never downloaded again.</summary>
+    AlreadyInstalled,
 }
 
 /// <summary>
-/// <see cref="ICivitaiOffers.RequestsAsync"/> refused to make requests (review round 1 of #44): the model is not a LoRA, or
-/// what is installed is not known. The message is the sentence for the user.
+/// <see cref="ICivitaiOffers.RequestsAsync(ModelOffer, IReadOnlyCollection{int}, string?, bool, string, CancellationToken)"/>
+/// refused to make requests (review round 1 of #44): the model is not a LoRA, what is installed is not known, or the one
+/// version asked for is installed. The message is the sentence for the user.
 /// </summary>
 public sealed class OfferRefusedException(OfferProblem problem, string message) : InvalidOperationException(message)
 {
@@ -88,6 +92,19 @@ public sealed class OfferRefusedException(OfferProblem problem, string message) 
 /// <param name="Text">The problem's sentence; null without one.</param>
 /// <param name="RetryAfter">For <see cref="OfferProblem.TryLater"/>: the wait Civitai asked for, when it said.</param>
 public sealed record OfferAnswer(ModelOffer? Offer, OfferProblem Problem, string? Text, TimeSpan? RetryAfter = null);
+
+/// <summary>One model's versions to make requests for (the dialog of several asks for many models at once).</summary>
+public sealed record OfferPick(ModelOffer Offer, IReadOnlyCollection<int> VersionIds);
+
+/// <summary>A version that was asked for and is already in the library, so no request was made for it.</summary>
+/// <param name="Text">"{name} {version} is already in your library."</param>
+public sealed record InstalledVersion(int ModelId, int VersionId, string Text);
+
+/// <summary>
+/// The requests made, and the versions asked for that the library already has (review round 2 of #44). The caller adds
+/// only <see cref="Requests"/>, and says which were left out: a count shown before must equal what was added.
+/// </summary>
+public sealed record OfferRequests(IReadOnlyList<DownloadRequest> Requests, IReadOnlyList<InstalledVersion> AlreadyInstalled);
 
 /// <summary>What Civitai offers for a link, and the download requests for what the user ticked.</summary>
 public interface ICivitaiOffers
@@ -101,9 +118,18 @@ public interface ICivitaiOffers
     /// The requests for the chosen versions, in the offer's order, to the folder the settings name (or
     /// <paramref name="folder"/>, another the user picked), sorted into subfolders unless <paramref name="sort"/> is false.
     /// A version without a file is left out. Throws <see cref="InvalidOperationException"/> when no LoRA folder is set.
+    /// What is installed is read here, fresh (review round 2 of #44): a version the library has is never asked for. For
+    /// the one version asked for that is <see cref="OfferRefusedException"/> with <see cref="OfferProblem.AlreadyInstalled"/>;
+    /// of several, the installed ones are left out and listed in <see cref="OfferRequests.AlreadyInstalled"/>.
     /// </summary>
-    Task<IReadOnlyList<DownloadRequest>> RequestsAsync(
+    Task<OfferRequests> RequestsAsync(
         ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default);
+
+    /// <summary>
+    /// The requests of several models with one read of the library (review round 2 of #44): the same rules as for one
+    /// model, the picks in their order. One version asked for in all is refused as for one model.
+    /// </summary>
+    Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy, CancellationToken ct = default);
 
     /// <summary>Where a version would go by the settings; null when no LoRA folder is set.</summary>
     Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default);
@@ -120,4 +146,10 @@ public interface ICivitaiOffers
     /// problem <see cref="OfferProblem.LibraryNotReady"/> while the library is not open, never "nothing installed".
     /// </summary>
     Task<OfferAnswer> RefreshAsync(ModelOffer offer, CancellationToken ct = default);
+
+    /// <summary>
+    /// Several offers judged again with one read of the library (review round 2 of #44): one answer per offer, in their
+    /// order; while the library is not open every answer is <see cref="OfferProblem.LibraryNotReady"/>.
+    /// </summary>
+    Task<IReadOnlyList<OfferAnswer>> RefreshAsync(IReadOnlyList<ModelOffer> offers, CancellationToken ct = default);
 }

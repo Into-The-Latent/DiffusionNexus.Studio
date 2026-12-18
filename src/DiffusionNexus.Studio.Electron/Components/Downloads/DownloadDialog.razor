@@ -76,7 +76,7 @@ else if (_offer is not { IsLora: true } offer)
     <Dialog Title="Download" ConfirmLabel="" ShowConfirm="false" CancelLabel="@(_loading ? "Cancel" : "Close")" OnConfirm="() => { }" OnCancel="OnClose">
         @if (_loading)
         {
-            <LibraryWaiting Text="Asking Civitai" Class="dl-asking" />
+            <LibraryWaiting Text="@WaitingText" Class="dl-asking" />
         }
         else
         {
@@ -209,6 +209,12 @@ else
     private readonly HashSet<int> _tickedModels = [];
     private IReadOnlyList<ModelOffer>? _several;
 
+    /// <summary>
+    /// What the dialog waits for (review round 2 of #44): a link asks Civitai; a handed-over offer and the dialog of several
+    /// only read the library.
+    /// </summary>
+    private string WaitingText => Ask.Link is not null ? "Asking Civitai" : "Checking your library";
+
     private IReadOnlyList<VersionOffer> Ticked =>
         Ask.Several is not null
             ? [.. SeveralRows().Where(r => IsTickable(r.Offer, r.Version) && _tickedModels.Contains(r.Offer.ModelId)).Select(r => r.Version)]
@@ -288,20 +294,17 @@ else
         if (Ask.Several is { } several)
         {
             // Judged again as the dialog opens (review round 1 of #44): what is installed and queued now, and never while
-            // the library cannot say what is installed.
-            var judged = new List<ModelOffer>(several.Count);
-            foreach (var handed in several)
+            // the library cannot say what is installed. One read of the library for all of them (review round 2): one per
+            // model was 200 full reads before the dialog showed for 200 selected models.
+            var answers = await RefreshAsync(several);
+            if (answers.FirstOrDefault(a => a.Offer is null) is { } problem)
             {
-                var again = await RefreshAsync(handed);
-                if (again.Offer is null)
-                {
-                    _loading = false;
-                    _problem = again.Text;
-                    return;
-                }
-
-                judged.Add(again.Offer);
+                _loading = false;
+                _problem = problem.Text;
+                return;
             }
+
+            List<ModelOffer> judged = [.. answers.Select(a => a.Offer!)];
 
             // Every model whose newest version can be downloaded is ticked: the user chose them on the page.
             _loading = false;
@@ -315,7 +318,7 @@ else
         if (Ask.Offer is { } given)
         {
             // An offer a page handed over is checked as a link is: judged again, LibraryNotReady while the library opens.
-            answer = await RefreshAsync(given);
+            answer = (await RefreshAsync([given]))[0];
         }
         else
         {
@@ -341,15 +344,16 @@ else
         await TargetAsync();
     }
 
-    private async Task<OfferAnswer> RefreshAsync(ModelOffer offer)
+    private async Task<IReadOnlyList<OfferAnswer>> RefreshAsync(IReadOnlyList<ModelOffer> offers)
     {
         try
         {
-            return await Offers.RefreshAsync(offer);
+            return await Offers.RefreshAsync(offers);
         }
         catch (Exception)
         {
-            return new OfferAnswer(null, OfferProblem.Failed, CivitaiOffers.FailedText);
+            var failed = new OfferAnswer(null, OfferProblem.Failed, CivitaiOffers.FailedText);
+            return [.. offers.Select(_ => failed)];
         }
     }
 
@@ -436,9 +440,8 @@ else
 
         try
         {
-            var requests = await Offers.RequestsAsync(offer, [.. _ticked], _folder, _sort, Ask.AskedBy);
-            await Downloads.AddAsync(requests);
-            await OnAdded.InvokeAsync(requests.Count);
+            var asked = Ticked.Select(v => (offer.ModelId, v.VersionId)).ToList();
+            await AddAsync(() => Offers.RequestsAsync(offer, [.. asked.Select(a => a.VersionId)], _folder, _sort, Ask.AskedBy), asked);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
         {
@@ -446,7 +449,7 @@ else
         }
     }
 
-    /// <summary>Each ticked model's newest version, handed to the queue in one call.</summary>
+    /// <summary>Each ticked model's newest version, made with one read of the library and handed to the queue in one call.</summary>
     private async Task DownloadSeveralAsync()
     {
         if (!CanDownload)
@@ -455,16 +458,66 @@ else
         try
         {
             var ticked = SeveralRows().Where(r => IsTickable(r.Offer, r.Version) && _tickedModels.Contains(r.Offer.ModelId)).ToList();
-            var requests = new List<DownloadRequest>();
-            foreach (var (model, version) in ticked)
-                requests.AddRange(await Offers.RequestsAsync(model, [version.VersionId], _folder, _sort, Ask.AskedBy));
-
-            await Downloads.AddAsync(requests);
-            await OnAdded.InvokeAsync(requests.Count);
+            await AddAsync(
+                () => Offers.RequestsAsync([.. ticked.Select(r => new OfferPick(r.Offer, [r.Version.VersionId]))], _folder, _sort, Ask.AskedBy),
+                [.. ticked.Select(r => (r.Offer.ModelId, r.Version.VersionId))]);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
         {
             _error = $"The downloads could not be added: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Makes the requests and adds them. When the library has some of the asked versions by now (review round 2 of #44),
+    /// nothing is added: the button's count would not be what was added. The dialog says which, they are no longer ticked,
+    /// and the rows are judged again, so the next click adds exactly what the button names.
+    /// </summary>
+    private async Task AddAsync(Func<Task<OfferRequests>> make, IReadOnlyList<(int ModelId, int VersionId)> asked)
+    {
+        OfferRequests made;
+        try
+        {
+            made = await make();
+        }
+        catch (OfferRefusedException refused) when (refused.Problem == OfferProblem.AlreadyInstalled && asked.Count == 1)
+        {
+            // The one version asked for is refused with its sentence.
+            made = new OfferRequests([], [new InstalledVersion(asked[0].ModelId, asked[0].VersionId, refused.Message)]);
+        }
+
+        if (made.AlreadyInstalled.Count > 0)
+        {
+            await LeaveOutAsync(made.AlreadyInstalled);
+            return;
+        }
+
+        _error = null;
+        await Downloads.AddAsync(made.Requests);
+        await OnAdded.InvokeAsync(made.Requests.Count);
+    }
+
+    private async Task LeaveOutAsync(IReadOnlyList<InstalledVersion> installed)
+    {
+        _error = string.Join(" ", installed.Select(i => i.Text));
+        foreach (var version in installed)
+        {
+            _ticked.Remove(version.VersionId);
+            if (Ask.Several is not null)
+                _tickedModels.Remove(version.ModelId);
+        }
+
+        // The rows say "Installed" again; one read of the library. When it cannot be read now, the ticks are off all the same.
+        if (Ask.Several is not null && _several is { } several)
+        {
+            var answers = await RefreshAsync(several);
+            if (answers.All(a => a.Offer is not null))
+                _several = [.. answers.Select(a => a.Offer!)];
+        }
+        else if (_offer is { } offer && (await RefreshAsync([offer]))[0].Offer is { } judged)
+        {
+            _offer = judged;
+            await TargetAsync();
         }
     }
 

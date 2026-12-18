@@ -132,7 +132,7 @@ public sealed class CivitaiOffersTests
     [Fact]
     public async Task States_InQueue()
     {
-        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Single();
+        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Requests.Single();
         _downloads.SetupGet(d => d.Current).Returns(new DownloadsSnapshot(
             [new DownloadJob(Guid.NewGuid(), request, DownloadState.Running, 0, null, 0, DownloadFailureKind.None, null, null, DateTimeOffset.UtcNow, null)], false));
 
@@ -145,7 +145,7 @@ public sealed class CivitaiOffersTests
     public async Task States_AFailedOrDoneJob_IsNotInQueue(DownloadState state)
     {
         // Found in the running app: a version whose download had failed showed "Downloading" and could not be ticked again.
-        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Single();
+        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Requests.Single();
         _downloads.SetupGet(d => d.Current).Returns(new DownloadsSnapshot(
             [new DownloadJob(Guid.NewGuid(), request, state, 0, null, 0, DownloadFailureKind.NeedsKey, "x", null, DateTimeOffset.UtcNow, null)], false));
 
@@ -239,7 +239,7 @@ public sealed class CivitaiOffersTests
     {
         var offer = await OfferAsync();
 
-        var request = (await Offers().RequestsAsync(offer, [V1], null, true, "a link")).Single();
+        var request = (await Offers().RequestsAsync(offer, [V1], null, true, "a link")).Requests.Single();
 
         request.Key.Should().Be($"civitai:file:{V1File}");
         request.Title.Should().Be("Mihaila Krea");
@@ -270,7 +270,7 @@ public sealed class CivitaiOffersTests
     {
         var offer = await OfferAsync();
 
-        var requests = await Offers().RequestsAsync(offer, [V1, NoFile, V2], null, true, "a link");
+        var requests = (await Offers().RequestsAsync(offer, [V1, NoFile, V2], null, true, "a link")).Requests;
 
         requests.Select(r => r.CollisionSuffix).Should().Equal(V2.ToString(), V1.ToString());
     }
@@ -282,7 +282,7 @@ public sealed class CivitaiOffersTests
         _keys.Civitai = key;
         var offer = await OfferAsync();
 
-        var requests = await Offers().RequestsAsync(offer, [V1, V2], null, true, "a link");
+        var requests = (await Offers().RequestsAsync(offer, [V1, V2], null, true, "a link")).Requests;
 
         JsonSerializer.Serialize(requests).Should().NotContain(key);
         requests.Select(r => r.ToString()).Should().NotContain(t => t.Contains(key));
@@ -354,7 +354,7 @@ public sealed class CivitaiOffersTests
     {
         var offer = Offers().OfferFor(Model(), InstalledLoras.None);
 
-        var requests = await Offers().RequestsAsync(offer, [V2], null, sort: false, "Browse");
+        var requests = (await Offers().RequestsAsync(offer, [V2], null, sort: false, "Browse")).Requests;
 
         requests.Should().ContainSingle().Which.AskedBy.Should().Be("Browse");
         _civitai.Invocations.Should().BeEmpty();
@@ -416,5 +416,70 @@ public sealed class CivitaiOffersTests
 
         (answer.Problem, answer.Text).Should().Be((OfferProblem.LibraryNotReady, "Studio's library is still opening."));
         answer.Offer.Should().BeNull("never \"nothing installed\"");
+    }
+    // ---- Review round 2 of #44: what is installed is never asked for again ----
+
+    public static TheoryData<string, bool> InstalledBy => new() { { "id", false }, { "id", true }, { "hash", false }, { "hash", true } };
+
+    [Theory]
+    [MemberData(nameof(InstalledBy))]
+    public async Task Requests_ForAnInstalledVersion_AreNeverMade(string by, bool several)
+    {
+        // The offer was made when nothing was installed (a page's old snapshot); the library has V2 now.
+        var offer = Offers().OfferFor(Model(), InstalledLoras.None);
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ReturnsAsync(by == "id"
+            ? new InstalledLoras(new HashSet<int> { V2 }, new HashSet<string>(StringComparer.Ordinal))
+            : new InstalledLoras(new HashSet<int>(), new HashSet<string>(StringComparer.Ordinal) { V2Sha.ToLowerInvariant() }));
+
+        if (!several)
+        {
+            var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
+
+            var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
+            refused.Problem.Should().Be(OfferProblem.AlreadyInstalled);
+            refused.Message.Should().Be("Mihaila Krea V2 is already in your library.");
+            return;
+        }
+
+        var made = await Offers().RequestsAsync(offer, [V1, V2], null, sort: true, "Browse");
+        made.Requests.Select(r => r.CollisionSuffix).Should().Equal(V1.ToString());
+        made.AlreadyInstalled.Should().Equal(new InstalledVersion(ModelId, V2, "Mihaila Krea V2 is already in your library."));
+
+        // The same through the plural form, for the dialog of several.
+        var picks = await Offers().RequestsAsync([new OfferPick(offer, [V2]), new OfferPick(offer with { Name = "Second" }, [V1])], null, true, "Browse");
+        picks.Requests.Select(r => r.CollisionSuffix).Should().Equal(V1.ToString());
+        picks.AlreadyInstalled.Select(i => i.Text).Should().Equal("Mihaila Krea V2 is already in your library.");
+
+        var onePick = () => Offers().RequestsAsync([new OfferPick(offer, [V2])], null, true, "Browse");
+        (await onePick.Should().ThrowAsync<OfferRefusedException>()).Which.Problem.Should().Be(OfferProblem.AlreadyInstalled);
+    }
+
+    [Fact]
+    public async Task Plural_ReadTheLibraryOnce()
+    {
+        var offers = Offers();
+        var many = Enumerable.Range(0, 5).Select(i => offers.OfferFor(Model(), InstalledLoras.None) with { Name = $"M{i}" }).ToList();
+
+        var answers = await offers.RefreshAsync(many);
+        answers.Should().HaveCount(5).And.OnlyContain(a => a.Problem == OfferProblem.None);
+        _library.Verify(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()), Times.Once());
+
+        var made = await offers.RequestsAsync([.. many.Select(o => new OfferPick(o, [V1]))], null, true, "Browse");
+        made.Requests.Should().HaveCount(5);
+        _library.Verify(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _civitai.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Plural_WhileTheLibraryOpens_EveryAnswerSaysSo()
+    {
+        var offers = Offers();
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+
+        var answers = await offers.RefreshAsync([offers.OfferFor(Model(), InstalledLoras.None), offers.OfferFor(Model(), InstalledLoras.None)]);
+
+        answers.Should().HaveCount(2).And.OnlyContain(a => a.Problem == OfferProblem.LibraryNotReady && a.Offer == null);
+        var act = () => offers.RequestsAsync([new OfferPick(offers.OfferFor(Model(), InstalledLoras.None), [V1])], null, true, "Browse");
+        (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Problem.Should().Be(OfferProblem.LibraryNotReady);
     }
 }

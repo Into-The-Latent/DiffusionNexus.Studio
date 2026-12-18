@@ -869,4 +869,115 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         before.Should().OnlyContain(b => b.Instance.Renders == b.Renders, "the cards that were there are not drawn again");
         cut.FindAll(".bc-load-more").Should().BeEmpty("the last page named no next one");
     }
+
+    // ---------- review round 2 ----------
+
+    private BrowseSession Session => Services.GetRequiredService<BrowseSession>();
+
+    [Fact]
+    public async Task ALoraInstalledMeanwhile_IsNotDownloadedAgain()
+    {
+        // First visit: nothing installed, known.
+        RenderWithCards();
+        await DisposeComponentsAsync();
+
+        // Meanwhile (elsewhere in the app) version 20 became installed; the read on coming back is slow, so the cards are
+        // built from the session's old snapshot.
+        _library.Installed = Installed(20);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.InstalledGate = gate.Task;
+
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.FindAll(".bc-card").Should().HaveCount(3));
+        CardOf(cut, "Model 2").QuerySelector(".bc-go")!.Click();
+        gate.SetResult();
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Model 2 v1 is already in your library."));
+        cut.WaitForAssertion(() => CardOf(cut, "Model 2").QuerySelector(".bc-go")!.TextContent.Trim().Should().Be("Installed"));
+        _downloads.Added.Should().BeEmpty("the one way in judges with the library as it is now");
+        Prompt.Current.Should().BeNull();
+    }
+
+    [Fact]
+    public void ALibraryThatCannotBeOpened_NeverSaysItIsStillOpening()
+    {
+        _database.Status = DatabaseStatus.Unavailable;
+        _database.Error = "the disk is gone";
+        _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
+        var cut = RenderWithCards();
+
+        cut.Find(".bc-show-btn").Click();
+        cut.FindAll(".bc-show-panel input")[0].Change(false);
+
+        cut.WaitForAssertion(() => cut.Find(".bc-library").TextContent.Should().Be("Studio's library could not be opened: the disk is gone"));
+        cut.FindAll(".bc-installed-unknown").Should().BeEmpty("the library is not opening, it failed: its own sentence is enough");
+    }
+
+    [Fact]
+    public void AFailedReadWithTheLibraryOpen_IsTriedAgainByItself()
+    {
+        Session.RetryWait = (_, _) => Task.CompletedTask;
+        _database.Status = DatabaseStatus.Ready;
+        _library.InstalledErrorsFirst.Enqueue(new IOException("database is locked"));
+
+        var cut = RenderWithCards();
+
+        cut.WaitForAssertion(() => CardOf(cut, "Model 1").QuerySelector(".bc-go")!.TextContent.Trim().Should().StartWith("Download v1"));
+        cut.FindAll(".bc-installed-unknown").Should().BeEmpty();
+        cut.FindAll(".bc-installed-unreadable").Should().BeEmpty();
+        _library.InstalledReads.Should().Be(2, "the failed read and the one tried again");
+    }
+
+    [Fact]
+    public void AReadThatKeepsFailing_SaysSo_AndTryAgainReadsAgain()
+    {
+        var waits = new List<TimeSpan>();
+        Session.RetryWait = (wait, _) =>
+        {
+            lock (waits) waits.Add(wait);
+            return Task.CompletedTask;
+        };
+        _database.Status = DatabaseStatus.Ready;
+        _library.InstalledError = new IOException("database is locked");
+
+        var cut = RenderWithCards();
+
+        cut.WaitForAssertion(() => cut.Find(".bc-installed-unreadable").TextContent.Should().Be("What is installed could not be read: database is locked Try again"));
+        cut.FindAll(".bc-go").Should().OnlyContain(b => b.HasAttribute("disabled"), "nothing is offered on a guess");
+        cut.FindAll(".bc-installed-unknown").Should().BeEmpty("nothing is opening");
+        waits.Should().HaveCountGreaterThan(1).And.BeInAscendingOrder("the wait grows");
+        var reads = _library.InstalledReads;
+
+        _library.InstalledError = null;
+        _library.Installed = Installed(20);
+        cut.Find(".bc-installed-unreadable .text-button").Click();
+
+        cut.WaitForAssertion(() => CardOf(cut, "Model 2").QuerySelector(".bc-go")!.TextContent.Trim().Should().Be("Installed"));
+        CardOf(cut, "Model 1").QuerySelector(".bc-go")!.TextContent.Trim().Should().StartWith("Download v1");
+        cut.FindAll(".bc-installed-unreadable").Should().BeEmpty();
+        _library.InstalledReads.Should().Be(reads + 1);
+        _queries.Should().ContainSingle("reading the library asks Civitai nothing");
+    }
+
+    [Fact]
+    public async Task TheBoxAndTheResults_NeverDisagree_WhenTheTextChangesDuringTheStart()
+    {
+        // The first start is held while it reads what is installed. In that gap "dog" is typed (its search waits for the
+        // start), the page is left (another page empties the box) and opened again with the empty box.
+        var installed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.InstalledGate = installed.Task;
+        var first = RenderPage();
+        await first.InvokeAsync(() => Search.SetText("dog"));
+        await DisposeComponentsAsync();
+        Search.Clear();
+
+        var cut = RenderPage();
+        installed.SetResult();
+
+        cut.WaitForAssertion(() => cut.FindAll(".bc-card").Should().HaveCount(3));
+        await Wait.Until(() => Session.Search is { IsLoading: false }, "the last search");
+        await cut.InvokeAsync(() => { });
+        Session.Search!.Text.Should().Be(Search.Text, "the box and the results never disagree");
+        Search.Text.Should().BeEmpty();
+    }
 }

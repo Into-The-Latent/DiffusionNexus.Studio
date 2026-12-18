@@ -12,12 +12,32 @@ namespace DiffusionNexus.Studio.Electron.Services.Downloads;
 /// <summary>What the session knows of what is installed (review round 1 of #44): never a made-up "nothing installed".</summary>
 public enum InstalledKnowledge
 {
-    /// <summary>The library is still opening.</summary>
+    /// <summary>The library is still opening: read again once it is open.</summary>
     NotYet,
     Known,
 
-    /// <summary>The library could not be opened: <see cref="BrowseSession.LibraryProblem"/> says why.</summary>
+    /// <summary>The library could not be opened: <see cref="InstalledAnswer.Problem"/> is its sentence.</summary>
     Unavailable,
+
+    /// <summary>
+    /// The library is open, but reading what is installed kept failing (review round 2 of #44):
+    /// <see cref="InstalledAnswer.Problem"/> says why, and "Try again" reads once more.
+    /// </summary>
+    Unreadable,
+}
+
+/// <summary>
+/// What is installed and how well it is known, as one value (review round 2 of #44). The session replaces it in one step:
+/// two fields written one after the other from the thread pool could be read by the renderer in between, a known state
+/// with an old snapshot.
+/// </summary>
+/// <param name="Loras">What the library has; empty unless <paramref name="Is"/> is Known.</param>
+/// <param name="Problem">The sentence above the cards while it cannot be known; null otherwise.</param>
+public sealed record InstalledAnswer(InstalledKnowledge Is, InstalledLoras Loras, string? Problem)
+{
+    public static InstalledAnswer NotYet { get; } = new(InstalledKnowledge.NotYet, InstalledLoras.None, null);
+
+    public static InstalledAnswer Known(InstalledLoras loras) => new(InstalledKnowledge.Known, loras, null);
 }
 
 /// <summary>
@@ -43,7 +63,17 @@ public sealed class BrowseSession(
     private readonly object _installedGate = new();
     private bool _readingInstalled;
     private bool _readInstalledAgain;
+    private InstalledAnswer _installed = InstalledAnswer.NotYet;
+
+    // Ends the waits between tries of a failed read when the window goes. Never disposed, as _batch.
+    private readonly CancellationTokenSource _life = new();
     private bool _disposed;
+
+    /// <summary>The waits before a failed read of what is installed is tried again: a few tries, a little longer each.</summary>
+    internal static readonly TimeSpan[] RetryWaits = [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
+
+    /// <summary>"What is installed could not be read: {reason}", above the cards when every try failed.</summary>
+    public static string UnreadableText(string reason) => $"What is installed could not be read: {reason}";
 
     public BrowseFilter Filter { get; private set; } = BrowseFilter.Default;
 
@@ -68,17 +98,15 @@ public sealed class BrowseSession(
     /// <summary>The current search; null before the first visit in the circuit.</summary>
     public BrowseSearch? Search { get; private set; }
 
-    /// <summary>What the library has, as last read; only meaningful while <see cref="InstalledIs"/> is Known.</summary>
-    public InstalledLoras Installed { get; private set; } = InstalledLoras.None;
-
     /// <summary>
-    /// Whether <see cref="Installed"/> is known (review round 1 of #44). While it is not, nothing may be offered for
-    /// download: "nothing installed" would offer the LoRAs the user has.
+    /// What is installed and whether it is known, as last read: one value, replaced whole (review round 2 of #44). Read it
+    /// once and use that value; while it is not Known nothing may be offered for download ("nothing installed" would offer
+    /// the LoRAs the user has).
     /// </summary>
-    public InstalledKnowledge InstalledIs { get; private set; } = InstalledKnowledge.NotYet;
+    public InstalledAnswer Installed => Volatile.Read(ref _installed);
 
-    /// <summary>The library's sentence while <see cref="InstalledIs"/> is <see cref="InstalledKnowledge.Unavailable"/>.</summary>
-    public string? LibraryProblem { get; private set; }
+    /// <summary>The wait before a failed read of what is installed is tried again. Tests replace it so they never sleep.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> RetryWait { get; set; } = Task.Delay;
 
     /// <summary>Counts the searches of this window: a new search is a new list (the page keeps a list's scroll place by it).</summary>
     public int SearchNumber { get; private set; }
@@ -178,11 +206,12 @@ public sealed class BrowseSession(
 
     /// <summary>Whether a card would be shown now: the batch pages on until enough are.</summary>
     private bool IsVisible(CivitaiModel model) =>
-        BrowseVisibility.IsShown(BrowseVisibility.Judge(model, Installed, isLinked: false), Filter, contentModes.Mode);
+        BrowseVisibility.IsShown(BrowseVisibility.Judge(model, Installed.Loras, isLinked: false), Filter, contentModes.Mode);
 
     /// <summary>
-    /// Reads what is installed again (a download finished, the library changed or opened). One read at a time, and at most
-    /// one more after it, however many events arrive meanwhile. While the library opens it keeps the last snapshot.
+    /// Reads what is installed again (a download finished, the library changed or opened, "Try again"). One read at a time,
+    /// and at most one more after it, however many events arrive meanwhile. A read that fails while the library is open is
+    /// tried again by itself (review round 2 of #44); the last answer stands until a read has an answer.
     /// </summary>
     public async Task RefreshInstalledAsync()
     {
@@ -200,32 +229,13 @@ public sealed class BrowseSession(
 
         while (true)
         {
-            try
+            if (await ReadInstalledAsync().ConfigureAwait(false) is { } answer && !_disposed)
             {
-                Installed = await library.GetInstalledAsync().ConfigureAwait(false);
-                InstalledIs = InstalledKnowledge.Known;
-                LibraryProblem = null;
-            }
-            catch (InvalidOperationException ex)
-            {
-                // Never "nothing installed". Still opening: not known yet, read again when it is ready. Failed for good: the
-                // page says the library's sentence and offers no download.
-                if (database.Status == DiffusionNexus.Studio.Data.Store.DatabaseStatus.Unavailable)
-                {
-                    InstalledIs = InstalledKnowledge.Unavailable;
-                    LibraryProblem = ex.Message;
-                }
-                else
-                {
-                    InstalledIs = InstalledKnowledge.NotYet;
-                }
-            }
-            catch (Exception)
-            {
-                // A read that fails keeps the last answer; the next event reads again.
+                // One step: the renderer never sees the new knowledge with the old snapshot, or the other way round.
+                Volatile.Write(ref _installed, answer);
+                Raise();
             }
 
-            Raise();
             lock (_installedGate)
             {
                 if (!_readInstalledAgain || _disposed)
@@ -235,6 +245,51 @@ public sealed class BrowseSession(
                 }
 
                 _readInstalledAgain = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// One read with its tries; null when the window went meanwhile. Never "nothing installed": still opening is NotYet (read
+    /// again when it is ready), a library that failed is Unavailable with its sentence, and a read that keeps failing while
+    /// the library is open is Unreadable. Never "still opening" when nothing is opening: the first build kept "not yet" after
+    /// such a failure, and the cards said "Checking your library" for good.
+    /// </summary>
+    private async Task<InstalledAnswer?> ReadInstalledAsync()
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return InstalledAnswer.Known(await library.GetInstalledAsync(_life.Token).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (_life.IsCancellationRequested)
+            {
+                return null;
+            }
+            catch (Exception) when (database.Status.IsOpening())
+            {
+                return InstalledAnswer.NotYet;
+            }
+            catch (InvalidOperationException ex) when (database.Status == DatabaseStatus.Unavailable)
+            {
+                return new InstalledAnswer(InstalledKnowledge.Unavailable, InstalledLoras.None, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                // The library is open and its read failed (a locked file, a busy disk): the database will not change its
+                // status again, so nothing else would read again.
+                if (attempt >= RetryWaits.Length)
+                    return new InstalledAnswer(InstalledKnowledge.Unreadable, InstalledLoras.None, UnreadableText(ex.Message));
+            }
+
+            try
+            {
+                await RetryWait(RetryWaits[attempt], _life.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
             }
         }
     }
@@ -306,6 +361,7 @@ public sealed class BrowseSession(
     {
         _disposed = true;
         _batch.Cancel();
+        _life.Cancel();
         if (_listening) database.Changed -= OnDatabaseChanged;
         if (Search is not null) Search.Changed -= OnSearchChanged;
     }

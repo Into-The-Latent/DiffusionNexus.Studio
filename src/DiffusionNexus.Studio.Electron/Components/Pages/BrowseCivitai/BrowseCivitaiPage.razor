@@ -46,11 +46,18 @@
                        IsSaved="Session.IsSaved" JustSaved="Session.JustSaved" SaveFailed="Session.SaveFailed"
                        OnSave="Session.SaveAsync" OnReset="() => ChangeFilter(BrowseFilter.Default)" />
 
+        // What is installed as the cards were built with it: the notes and the cards never tell two stories.
+        var installed = _installed;
         <div class="lv-notes bc-notes">
-            @if (Session.InstalledIs == InstalledKnowledge.Unavailable)
+            @if (installed.Is == InstalledKnowledge.Unavailable)
             {
                 @* What is installed cannot be known: no card offers a download, and this says why. *@
-                <p class="bc-library" role="alert">@Session.LibraryProblem</p>
+                <p class="bc-library" role="alert">@installed.Problem</p>
+            }
+            else if (installed.Is == InstalledKnowledge.Unreadable)
+            {
+                @* The library is open, but reading it kept failing (review round 2): said, with a way to read again. *@
+                <p class="bc-installed-unreadable" role="alert">@installed.Problem <button type="button" class="text-button" @onclick="ReadInstalledAgain">Try again</button></p>
             }
             @if (view.IsLinkLookup)
             {
@@ -67,9 +74,10 @@
             {
                 <p class="bc-count">@LibraryText.Count(view.Visible.Count, "result", "results")</p>
             }
-            @if (Session.InstalledIs != InstalledKnowledge.Known && !Session.Filter.ShowInstalled)
+            @if (installed.Is == InstalledKnowledge.NotYet && !Session.Filter.ShowInstalled)
             {
-                @* The "Installed" tick cannot hide what is not known yet: said, so the list does not seem to ignore it. *@
+                @* The "Installed" tick cannot hide what is not known yet: said, so the list does not seem to ignore it. Only
+                   while the library opens (review round 2): when it cannot be known, the sentence above says why. *@
                 <p class="bc-installed-unknown">Your library is still opening: installed LoRAs are not hidden yet.</p>
             }
             @if (view.Counts.HiddenByFilter > 0)
@@ -147,6 +155,7 @@
     private Dictionary<int, BrowseCard> _byId = [];
     private BrowseView? _view;
     private BrowseSearch? _viewOf;
+    private InstalledAnswer _installed = InstalledAnswer.NotYet;
     private bool _safeOnly;
     private bool _rebuildFailed;
     private IReadOnlyList<string> _baseModelOptions = [];
@@ -190,7 +199,11 @@
             return;
         }
 
-        _ = Post(() => Session.StartAsync(Search.Text));
+        _ = Post(async () =>
+        {
+            await Session.StartAsync(Search.Text);
+            SearchTheBoxText();
+        });
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -244,6 +257,7 @@
             _rebuildFailed = true;
             _cards = [];
             _byId = [];
+            _installed = Session.Installed;
             _viewOf = search;
             return _view = new BrowseView([], new BrowseCounts(0, 0, 0, 0), false, search.IsLinkLookup, BrowseSearch.UnreadableAnswerText);
         }
@@ -252,9 +266,11 @@
     private BrowseView RebuildCards(BrowseSearch search)
     {
         var mode = ContentModes.Mode;
+
+        // Read once: the session replaces it whole, so the cards and the notes are built from one answer.
         var installed = Session.Installed;
         _safeOnly = mode == ContentMode.Sfw;
-        var view = BrowseVisibility.View(search.Models, Session.Filter, mode, installed, search.HasMore, search.IsLinkLookup, search.Unreadable, search.Problem, search.Text);
+        var view = BrowseVisibility.View(search.Models, Session.Filter, mode, installed.Loras, search.HasMore, search.IsLinkLookup, search.Unreadable, search.Problem, search.Text);
 
         var running = Downloads.Current.Jobs
             .Where(j => j.State == DownloadState.Running && j.Request.CivitaiModelId is not null)
@@ -265,7 +281,7 @@
         var byId = new Dictionary<int, BrowseCard>(view.Visible.Count);
         foreach (var result in view.Visible)
         {
-            var card = BrowseCard.Of(result, Offers.OfferFor(result.Model, installed, search.LinkedVersionOf(result.Model.Id)), running, Session.InstalledIs);
+            var card = BrowseCard.Of(result, Offers.OfferFor(result.Model, installed.Loras, search.LinkedVersionOf(result.Model.Id)), running, installed.Is);
             if (_byId.TryGetValue(card.ModelId, out var before) && before.Shows(card))
                 card = before;
 
@@ -275,6 +291,7 @@
 
         _cards = cards;
         _byId = byId;
+        _installed = installed;
         _view = view;
         _viewOf = search;
 
@@ -311,6 +328,9 @@
     private void ShowHidden() => ChangeFilter(Session.Filter.ShowingAll);
 
     private void LoadMore() => _ = Session.LoadMoreAsync();
+
+    // "Try again" beside "What is installed could not be read": the library is read once more, Civitai is asked nothing.
+    private void ReadInstalledAgain() => _ = Session.RefreshInstalledAsync();
 
     // A batch's problem asks for that batch again; a view that could not be built starts the search afresh.
     private void TryAgain()
@@ -357,11 +377,26 @@
 
             _waitingFor = null;
 
-            // A text typed while the first visit still reads the saved filter waits for it.
+            // A text typed while the first visit still reads the saved filter waits for it. Meanwhile the box may have
+            // changed again, or the page gone: then a newer path decides (review round 2).
             await Session.StartAsync(text);
-            if (Session.Search?.Text != text)
-                Session.Begin(Session.Filter, text);
+            if (!wait.IsCancellationRequested)
+                SearchTheBoxText();
         });
+    }
+
+    /// <summary>
+    /// After a start has finished: the text searched is the box's text, in every path (review round 2). A start can have
+    /// taken another text than the one the box holds now (handed over, typed, or a page that went while it read), and the
+    /// box and the results must never disagree. A text still in its wait is that path's to search.
+    /// </summary>
+    private void SearchTheBoxText()
+    {
+        if (_disposed || _waitingFor is not null || Session.Search is not { } search)
+            return;
+
+        if (search.Text != Search.Text)
+            Session.Begin(Session.Filter, Search.Text);
     }
 
     // ---------- downloading ----------
@@ -393,7 +428,7 @@
 
         try
         {
-            var requests = await Offers.RequestsAsync(card.Offer, [newest.VersionId], folder: null, sort: true, AskedBy);
+            var requests = (await Offers.RequestsAsync(card.Offer, [newest.VersionId], folder: null, sort: true, AskedBy)).Requests;
             if (requests.Count == 0)
             {
                 Prompt.Ask(card.Offer, AskedBy);
@@ -405,9 +440,12 @@
         }
         catch (OfferRefusedException refused)
         {
-            // Not a LoRA, or what is installed is not known: never a download on a guess. The card offers neither, so this is
-            // a state that changed under the click.
+            // Not a LoRA, what is installed is not known, or the library has it by now (review round 2: the card was built
+            // from an older snapshot): never a download on a guess. The card offers none of these, so this is a state that
+            // changed under the click; reading the library again turns the card.
             _toast?.Show(refused.Message);
+            if (refused.Problem == OfferProblem.AlreadyInstalled)
+                _ = Session.RefreshInstalledAsync();
         }
         catch (InvalidOperationException)
         {

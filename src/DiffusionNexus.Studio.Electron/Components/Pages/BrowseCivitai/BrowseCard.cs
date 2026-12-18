@@ -45,7 +45,7 @@ public sealed class BrowseCard
         LibraryUnavailable = libraryUnavailable;
     }
 
-    /// <summary>Studio's library could not be opened: the page says so, and no card offers a download.</summary>
+    /// <summary>What is installed cannot be known (the library could not be opened, or reading it kept failing): the page says so, and no card offers a download.</summary>
     public bool LibraryUnavailable { get; }
 
     public int ModelId => Result.Model.Id;
@@ -92,7 +92,7 @@ public sealed class BrowseCard
         };
 
         var olderInstalled = newest?.State != OfferState.Installed && offer.Versions.Skip(1).Any(v => v.State == OfferState.Installed);
-        return new BrowseCard(result, offer, action, olderInstalled, queued, installed == InstalledKnowledge.Unavailable);
+        return new BrowseCard(result, offer, action, olderInstalled, queued, installed is InstalledKnowledge.Unavailable or InstalledKnowledge.Unreadable);
     }
 
     /// <summary>Whether the two show the same: the same answer from Civitai, the same flags and the same button.</summary>

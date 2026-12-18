@@ -115,13 +115,24 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
     /// <summary>When set, <see cref="GetInstalledAsync"/> waits for it first.</summary>
     public Task? InstalledGate { get; set; }
 
-    public int InstalledReads { get; private set; }
+    /// <summary>The next reads throw these, one each, before <see cref="InstalledError"/> and <see cref="Installed"/> apply.</summary>
+    public Queue<Exception> InstalledErrorsFirst { get; } = new();
+
+    private int _installedReads;
+
+    public int InstalledReads => Volatile.Read(ref _installedReads);
 
     public async Task<InstalledLoras> GetInstalledAsync(CancellationToken ct = default)
     {
-        InstalledReads++;
+        Interlocked.Increment(ref _installedReads);
         if (InstalledGate is { } gate)
             await gate;
+
+        lock (InstalledErrorsFirst)
+        {
+            if (InstalledErrorsFirst.TryDequeue(out var first))
+                throw first;
+        }
 
         return InstalledError is { } error ? throw error : Installed;
     }

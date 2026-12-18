@@ -132,7 +132,7 @@ public sealed class BrowseSessionTests
         _library.Installed = new InstalledLoras(new HashSet<int> { 10 }, new HashSet<string>(StringComparer.Ordinal));
         await session.RefreshInstalledAsync();
 
-        session.Installed.CivitaiVersionIds.Should().Contain(10);
+        session.Installed.Loras.CivitaiVersionIds.Should().Contain(10);
         raised.Should().BeGreaterThan(0);
         Asked.Should().Be(asked);
     }
@@ -196,16 +196,16 @@ public sealed class BrowseSessionTests
         _database.Status = DiffusionNexus.Studio.Data.Store.DatabaseStatus.Opening;
         _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
         await session.StartAsync("");
-        session.InstalledIs.Should().Be(InstalledKnowledge.NotYet);
+        session.Installed.Is.Should().Be(InstalledKnowledge.NotYet);
 
         _library.InstalledError = null;
         _database.SetStatus(DiffusionNexus.Studio.Data.Store.DatabaseStatus.Ready);
-        await Wait.Until(() => session.InstalledIs == InstalledKnowledge.Known, "the read once the library is ready");
+        await Wait.Until(() => session.Installed.Is == InstalledKnowledge.Known, "the read once the library is ready");
 
         _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
         _database.SetStatus(DiffusionNexus.Studio.Data.Store.DatabaseStatus.Unavailable, "the disk is gone");
-        await Wait.Until(() => session.InstalledIs == InstalledKnowledge.Unavailable, "the library failing");
-        session.LibraryProblem.Should().Be("Studio's library could not be opened: the disk is gone");
+        await Wait.Until(() => session.Installed.Is == InstalledKnowledge.Unavailable, "the library failing");
+        session.Installed.Problem.Should().Be("Studio's library could not be opened: the disk is gone");
     }
 
     [Fact]
@@ -221,5 +221,94 @@ public sealed class BrowseSessionTests
         await Task.WhenAll(start, again);
 
         session.Search!.Text.Should().Be("dog");
+    }
+
+    // ---- review round 2 ----
+
+    [Fact]
+    public async Task WhatIsInstalled_IsPublishedInOneStep()
+    {
+        // Reads that alternate between a known snapshot and a library that failed, published from the thread pool, while
+        // the renderer's side reads: every value it gets is whole, never "known" with an empty snapshot or a problem.
+        var session = Session();
+        var some = new InstalledLoras(new HashSet<int> { 10 }, new HashSet<string>(StringComparer.Ordinal));
+        _library.Installed = some;
+        var seen = new List<InstalledAnswer>();
+        session.Changed += () => { lock (seen) seen.Add(session.Installed); };
+
+        using var stop = new CancellationTokenSource();
+        var reader = Task.Run(() =>
+        {
+            var torn = 0;
+            while (!stop.IsCancellationRequested)
+            {
+                var answer = session.Installed;
+                if (answer.Is == InstalledKnowledge.Known ? answer.Problem is not null || !ReferenceEquals(answer.Loras, some)
+                    : answer.Is == InstalledKnowledge.Unavailable && (answer.Problem is null || answer.Loras.CivitaiVersionIds.Count > 0))
+                {
+                    torn++;
+                }
+            }
+
+            return torn;
+        });
+
+        for (var i = 0; i < 200; i++)
+        {
+            var fail = i % 2 == 1;
+            _database.Status = fail ? DiffusionNexus.Studio.Data.Store.DatabaseStatus.Unavailable : DiffusionNexus.Studio.Data.Store.DatabaseStatus.Ready;
+            _library.InstalledError = fail ? new InvalidOperationException("Studio's library could not be opened: gone") : null;
+            await Task.Run(session.RefreshInstalledAsync);
+        }
+
+        stop.Cancel();
+        (await reader).Should().Be(0, "a value is replaced whole");
+        lock (seen)
+        {
+            seen.Should().HaveCount(200);
+            seen.Where((_, i) => i % 2 == 0).Should().OnlyContain(a => a.Is == InstalledKnowledge.Known && ReferenceEquals(a.Loras, some) && a.Problem == null);
+            seen.Where((_, i) => i % 2 == 1).Should().OnlyContain(a => a.Is == InstalledKnowledge.Unavailable && a.Problem == "Studio's library could not be opened: gone" && a.Loras.CivitaiVersionIds.Count == 0);
+        }
+
+        typeof(BrowseSession).GetProperties().Select(p => p.Name).Should().NotContain(["InstalledIs", "LibraryProblem"], "one value, never two fields read apart");
+    }
+
+    [Fact]
+    public async Task AReadThatFailsWhileTheLibraryIsOpen_IsTriedAgain_WithAGrowingWait_ThenSaysSo()
+    {
+        var session = Session();
+        var waits = new List<TimeSpan>();
+        session.RetryWait = (wait, _) => { waits.Add(wait); return Task.CompletedTask; };
+        _library.InstalledError = new IOException("database is locked");
+
+        await session.RefreshInstalledAsync();
+
+        session.Installed.Is.Should().Be(InstalledKnowledge.Unreadable);
+        session.Installed.Problem.Should().Be("What is installed could not be read: database is locked");
+        waits.Should().Equal(BrowseSession.RetryWaits);
+        _library.InstalledReads.Should().Be(1 + BrowseSession.RetryWaits.Length);
+
+        _library.InstalledError = null;
+        await session.RefreshInstalledAsync();
+        session.Installed.Is.Should().Be(InstalledKnowledge.Known, "\"Try again\" reads once more");
+    }
+
+    [Fact]
+    public async Task TheTries_EndWithTheWindow()
+    {
+        var session = Session();
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.RetryWait = async (_, ct) => { waiting.TrySetResult(); await Task.Delay(Timeout.Infinite, ct); };
+        _library.InstalledError = new IOException("database is locked");
+        var raised = 0;
+        session.Changed += () => Interlocked.Increment(ref raised);
+
+        var refresh = session.RefreshInstalledAsync();
+        await waiting.Task;
+        session.Dispose();
+        await refresh;
+
+        session.Installed.Is.Should().Be(InstalledKnowledge.NotYet, "nothing is published after the window went");
+        raised.Should().Be(0);
     }
 }

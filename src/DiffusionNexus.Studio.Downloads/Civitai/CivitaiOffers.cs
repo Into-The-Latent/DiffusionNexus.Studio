@@ -80,13 +80,21 @@ public sealed class CivitaiOffers(
             return new OfferAnswer(null, OfferProblem.LibraryNotReady, ex.Message);
         }
 
-        return new OfferAnswer(Offer(model, query.VersionId, installed), OfferProblem.None, null);
+        return new OfferAnswer(Offer(model, query.VersionId, installed, Queued()), OfferProblem.None, null);
     }
 
     public async Task<OfferAnswer> RefreshAsync(ModelOffer offer, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(offer);
+        return (await RefreshAsync([offer], ct).ConfigureAwait(false))[0];
+    }
 
+    public async Task<IReadOnlyList<OfferAnswer>> RefreshAsync(IReadOnlyList<ModelOffer> offers, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(offers);
+
+        // One read for all of them (review round 2 of #44): the dialog of several judged each model with a full read of
+        // the library, 200 reads before it showed for 200 selected models.
         InstalledLoras installed;
         try
         {
@@ -95,11 +103,20 @@ public sealed class CivitaiOffers(
         catch (InvalidOperationException ex)
         {
             // As for a link: never "nothing installed", which would offer a LoRA the user has as Free.
-            return new OfferAnswer(null, OfferProblem.LibraryNotReady, ex.Message);
+            var notReady = new OfferAnswer(null, OfferProblem.LibraryNotReady, ex.Message);
+            return [.. offers.Select(_ => notReady)];
         }
 
-        return new OfferAnswer(offer.Source is { } model ? Offer(model, offer.LinkedVersionId, installed) : offer, OfferProblem.None, null);
+        var queued = Queued();
+        return
+        [
+            .. offers.Select(offer => new OfferAnswer(
+                offer.Source is { } model ? Offer(model, offer.LinkedVersionId, installed, queued) : offer, OfferProblem.None, null)),
+        ];
     }
+
+    /// <summary>"{name} {version} is already in your library.": a version asked for that the library has (review round 2 of #44).</summary>
+    public static string AlreadyInstalledText(string name, string version) => $"{name} {version} is already in your library.";
 
     /// <summary>"This is a checkpoint. Studio downloads LoRAs for now." with the type's own word (#43's dialog sentence).</summary>
     public static string NotALoraText(string type)
@@ -119,17 +136,18 @@ public sealed class CivitaiOffers(
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(installed);
-        return Offer(model, linkedVersionId, installed);
+        return Offer(model, linkedVersionId, installed, Queued());
     }
 
-    private ModelOffer Offer(CivitaiModel model, int? linkedVersionId, InstalledLoras installed)
-    {
-        var queued = downloads.Current.Jobs
-            // Queued, running or paused; a failed one can be asked for again (that queues it again).
+    /// <summary>The keys of the jobs that are queued, running or paused; a failed one can be asked for again (that queues it again).</summary>
+    private HashSet<string> Queued() =>
+        downloads.Current.Jobs
             .Where(j => j.State is DownloadState.Queued or DownloadState.Running or DownloadState.Paused)
             .Select(j => j.Request.Key)
             .ToHashSet(StringComparer.Ordinal);
 
+    private static ModelOffer Offer(CivitaiModel model, int? linkedVersionId, InstalledLoras installed, HashSet<string> queued)
+    {
         var versions = NewestFirst(model)
             .Select(v => VersionOffer(v, installed, queued))
             .ToList();
@@ -174,15 +192,21 @@ public sealed class CivitaiOffers(
     internal static OfferState StateOf(CivitaiModelVersion version, InstalledLoras installed, IReadOnlySet<string> queued)
     {
         var file = DownloadableFile(version);
-        var sha256 = file?.Hashes?.SHA256?.ToLowerInvariant();
 
         return
-            installed.CivitaiVersionIds.Contains(version.Id) || (sha256 is not null && installed.Sha256.Contains(sha256)) ? OfferState.Installed
+            IsInstalled(version, installed) ? OfferState.Installed
             : queued.Contains(RequestKey(version, file)) ? OfferState.InQueue
             : version.IsPermanentlyPaid() ? OfferState.Paid
             : version.IsEarlyAccessActive() ? OfferState.EarlyAccess
             : file is null ? OfferState.NoFile
             : OfferState.Free;
+    }
+
+    /// <summary>The library has the version: by its id, or by its file's SHA-256 (the same file under another page).</summary>
+    internal static bool IsInstalled(CivitaiModelVersion version, InstalledLoras installed)
+    {
+        var sha256 = DownloadableFile(version)?.Hashes?.SHA256?.ToLowerInvariant();
+        return installed.CivitaiVersionIds.Contains(version.Id) || (sha256 is not null && installed.Sha256.Contains(sha256));
     }
 
     private static VersionOffer VersionOffer(CivitaiModelVersion version, InstalledLoras installed, HashSet<string> queued)
@@ -200,21 +224,37 @@ public sealed class CivitaiOffers(
             file?.Name ?? string.Empty);
     }
 
-    public async Task<IReadOnlyList<DownloadRequest>> RequestsAsync(
+    public Task<OfferRequests> RequestsAsync(
         ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(offer);
         ArgumentNullException.ThrowIfNull(versionIds);
+        return RequestsAsync([new OfferPick(offer, versionIds)], folder, sort, askedBy, ct);
+    }
+
+    public async Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(picks);
+        foreach (var pick in picks)
+        {
+            ArgumentNullException.ThrowIfNull(pick);
+            ArgumentNullException.ThrowIfNull(pick.Offer);
+            ArgumentNullException.ThrowIfNull(pick.VersionIds);
+        }
 
         // The root guards (review round 1 of #44), here at the one way in, so no page can get around them: a model that is
         // not a LoRA never becomes a LoRA download (a checkpoint into the LoRA folder and the LoRA library), and nothing is
         // asked for while what is installed is not known (a LoRA the user has would be downloaded again).
-        if (!offer.IsLora)
-            throw new OfferRefusedException(OfferProblem.NotALora, NotALoraText(offer.Type));
+        if (picks.FirstOrDefault(p => !p.Offer.IsLora) is { } notALora)
+            throw new OfferRefusedException(OfferProblem.NotALora, NotALoraText(notALora.Offer.Type));
 
+        // What is installed is judged with this read, never with the snapshot the caller's offer was made from (review round
+        // 2 of #44): a page that came back showed its old cards while a new read still ran, and a LoRA installed meanwhile was
+        // queued a second time. One read serves all the picks.
+        InstalledLoras installed;
         try
         {
-            await library.GetInstalledAsync(ct).ConfigureAwait(false);
+            installed = await library.GetInstalledAsync(ct).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex)
         {
@@ -223,41 +263,62 @@ public sealed class CivitaiOffers(
 
         var current = (await settings.LoadAsync(ct).ConfigureAwait(false)).Settings;
         var root = folder ?? DownloadFolders.ForLoras(current) ?? throw new InvalidOperationException("No LoRA folder is set.");
-        var model = offer.Source ?? await civitai.GetModelAsync(offer.ModelId, await keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
-            ?? throw new InvalidOperationException(NotFoundText);
 
+        // One version asked for in all is refused with its sentence; of several, the installed ones are left out and named.
+        var asked = picks.Sum(p => p.Offer.Versions.Count(v => p.VersionIds.Contains(v.VersionId)));
         var requests = new List<DownloadRequest>();
-        foreach (var versionOffer in offer.Versions.Where(v => versionIds.Contains(v.VersionId)))
+        var alreadyInstalled = new List<InstalledVersion>();
+        foreach (var (offer, versionIds) in picks)
         {
-            var version = model.ModelVersions.FirstOrDefault(v => v.Id == versionOffer.VersionId);
-            if (version is null || DownloadableFile(version) is not { } file)
-                continue;
+            var model = offer.Source ?? await civitai.GetModelAsync(offer.ModelId, await keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException(NotFoundText);
 
-            var lora = CivitaiLoraMapper.ToLora(model, version);
-            requests.Add(new DownloadRequest
+            foreach (var versionOffer in offer.Versions.Where(v => versionIds.Contains(v.VersionId)))
             {
-                Key = RequestKey(version, file),
-                Title = offer.Name,
-                Detail = string.IsNullOrWhiteSpace(version.BaseModel) ? version.Name : $"{version.Name} · {version.BaseModel}",
-                Kind = DownloadKind.Lora,
-                Url = file.DownloadUrl ?? version.DownloadUrl!,
-                Auth = DownloadAuth.Civitai,
-                FileName = file.Name,
-                TargetDirectory = Target(root, version.BaseModel, offer.Category, sort, current),
-                SizeBytes = CivitaiLoraMapper.SizeBytes(file),
-                Sha256 = string.IsNullOrWhiteSpace(file.Hashes?.SHA256) ? null : file.Hashes!.SHA256,
-                CollisionSuffix = version.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                AskedBy = askedBy,
-                // The panel shows the job's picture only where the mode allows: an NSFW job's in NSFW mode, else a safe one.
-                PictureUrl = offer.IsNsfw ? offer.PictureUrl : offer.SafePictureUrl,
-                IsNsfw = offer.IsNsfw,
-                Payload = JsonSerializer.Serialize(lora),
-                CivitaiModelId = offer.ModelId,
-            });
+                var version = model.ModelVersions.FirstOrDefault(v => v.Id == versionOffer.VersionId);
+                if (version is null)
+                    continue;
+
+                if (IsInstalled(version, installed))
+                {
+                    var text = AlreadyInstalledText(offer.Name, version.Name);
+                    if (asked == 1)
+                        throw new OfferRefusedException(OfferProblem.AlreadyInstalled, text);
+
+                    alreadyInstalled.Add(new InstalledVersion(offer.ModelId, version.Id, text));
+                    continue;
+                }
+
+                if (DownloadableFile(version) is { } file)
+                    requests.Add(Request(offer, model, version, file, root, sort, current, askedBy));
+            }
         }
 
-        return requests;
+        return new OfferRequests(requests, alreadyInstalled);
     }
+
+    private static DownloadRequest Request(
+        ModelOffer offer, CivitaiModel model, CivitaiModelVersion version, CivitaiModelFile file, string root, bool sort, StudioSettings current, string askedBy) =>
+        new()
+        {
+            Key = RequestKey(version, file),
+            Title = offer.Name,
+            Detail = string.IsNullOrWhiteSpace(version.BaseModel) ? version.Name : $"{version.Name} · {version.BaseModel}",
+            Kind = DownloadKind.Lora,
+            Url = file.DownloadUrl ?? version.DownloadUrl!,
+            Auth = DownloadAuth.Civitai,
+            FileName = file.Name,
+            TargetDirectory = Target(root, version.BaseModel, offer.Category, sort, current),
+            SizeBytes = CivitaiLoraMapper.SizeBytes(file),
+            Sha256 = string.IsNullOrWhiteSpace(file.Hashes?.SHA256) ? null : file.Hashes!.SHA256,
+            CollisionSuffix = version.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            AskedBy = askedBy,
+            // The panel shows the job's picture only where the mode allows: an NSFW job's in NSFW mode, else a safe one.
+            PictureUrl = offer.IsNsfw ? offer.PictureUrl : offer.SafePictureUrl,
+            IsNsfw = offer.IsNsfw,
+            Payload = JsonSerializer.Serialize(CivitaiLoraMapper.ToLora(model, version)),
+            CivitaiModelId = offer.ModelId,
+        };
 
     public async Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default)
     {
