@@ -476,14 +476,16 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   its part first (tried again for 2 s; one that cannot go keeps the job, failed, with a sentence).
 - **Kind handlers** (`IDownloadKindHandler`): what happens when a file has arrived. A sentence from it (or an exception) keeps
   the job done with that message and hands it over again at the next start. `LoraDownloadHandler` adds the LoRA to the library
-  (`ILoraLibrary.AddDownloadedAsync`, payload `LoraToAdd`), waiting while the library opens.
+  (`ILoraLibrary.AddDownloadedAsync`, payload `LoraToAdd`), waiting while the library opens. Every model kind has a
+  `ModelFileHandler` that does nothing (#46): a kind without a handler ends "nothing in this build takes this kind of file".
 - **Offers** (`ICivitaiOffers`): a link to what the dialog shows. States: Installed (version id or hash, via
   `GetInstalledAsync`), InQueue, Paid, EarlyAccess, NoFile, Free. While the library opens the answer is the problem
   `LibraryNotReady`, never "nothing installed".
-  - **The root guards are in `RequestsAsync`** (review round 1 of #44), so no page can get around them: a model that is not a
-    LoRA (`ModelOffer.IsLora`) and a library that cannot say what is installed refuse with `OfferRefusedException` (the
-    problem and its sentence, `CivitaiOffers.NotALoraText`). The dialog judges an offer a page handed over again
-    (`RefreshAsync`, no call to Civitai), as it judges a link.
+  - **The root guards are in `RequestsAsync`** (review round 1 of #44), so no page can get around them: a page that is neither
+    a LoRA (`ModelOffer.IsLora`) nor a model Studio downloads (`ModelOffer.IsModel`, #46) and, for LoRAs, a library that cannot
+    say what is installed refuse with `OfferRefusedException` (the problem and its sentence,
+    `CivitaiOffers.NotDownloadedYetText`: "This is a textual inversion. Studio does not download these yet."). The dialog
+    judges an offer a page handed over again (`RefreshAsync`, no call to Civitai), as it judges a link.
   - **`RequestsAsync` refuses what is installed** (review round 2 of #44): it judges the asked versions with the library it has
     just read, never with the snapshot the caller's offer was made from (`CivitaiOffers.IsInstalled`: the version's id or its
     file's SHA-256). The one version asked for refuses with `OfferProblem.AlreadyInstalled` ("{name} {version} is already in
@@ -498,6 +500,33 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   after the last different link, one lookup at a time, kept five minutes); it never narrows the page; Enter or a click opens
   the dialog. The LoRA Viewer marks a card whose file arrived in this session "New" (`NewLoraMarks`) until it is opened or
   the viewer is left.
+- **Models** (#46, plan `docs/superpowers/plans/2026-12-18-models-and-hugging-face.md`): checkpoints, diffusion models, VAEs and
+  text encoders go through the same offers, dialog, queue and panel as LoRAs. `DownloadKind` has the four appended (the list
+  stores the names).
+  - **`ModelKinds` (`Downloads/Models/`) is the one place for the kinds:** names, plurals and ComfyUI's subfolders
+    (`checkpoints`, `diffusion_models`, `vae`, `text_encoders`, as the Installer SDK's `ExtraModelPathsConfig`), and the
+    target: `{DownloadFolders.ForModels}\{subfolder}`, or a folder the user picked taken as it is. A model never goes into a
+    LoRA folder and a LoRA never into the model folder: the guard is in `RequestsAsync` (a LoRA pick ignores `FileIds` and
+    `Kind`), and the LoRA Viewer opens a model's dialog without its "beside" folder.
+  - **A model has no library entry.** It is never handed to the LoRA library, and "installed" means the queue holds a
+    finished job with the file's key (`CivitaiOffers.FinishedKeys`); after "Clear finished" it is offered again, and the
+    queue's hash rule finishes it at once. The library is never asked for a model: a model is offered and requested while the
+    library opens or is broken (Browse's cards too), a LoRA still waits.
+  - **The proposal is never shown as a fact** (`ModelKindGuess`): Civitai's VAE is a VAE, a checkpoint a checkpoint (a GGUF
+    one a diffusion model); a file by its folder names first, then its name, whole parts only (`clipboard` is not `clip`).
+    The dialog shows it in the "Kind" select; without one it says "Studio could not tell what kind of model this is." and
+    Download stays off until a kind is chosen. From Civitai only Checkpoint and VAE (`CivitaiOffers.IsModelType`).
+  - A version's files (`VersionOffer.Files`, `FileOffer` with a label from Civitai's file details): a model lists every
+    model file (`.safetensors`, `.sft`, `.gguf`, `.ckpt`, `.pt`, `.pth`, `.bin`) with an address, the primary first; the
+    version's own state, size and name stay its primary file's. A row's meta line names a model's kind; its done text is
+    "Saved", never "In your library".
+  - **Hugging Face:** one file per link (`HuggingFaceLink.Parse`; a repository or folder link gets "This link points to a
+    whole repository. Paste the link of one file."). `HuggingFaceOffers` is the one class that asks Hugging Face (the transfer
+    aside): one HEAD on the resolve address when the dialog opens, never while typing, on a client that **does not follow
+    redirects**, so the key goes to huggingface.co only; size from `X-Linked-Size` (else a 200's `Content-Length`), hash from
+    `X-Linked-ETag` when it is a SHA-256. 401/403 is "needs an account that accepted its terms" with "Open on Hugging Face".
+    The search box's `HuggingFaceLinkSearchSource` (group "Hugging Face link", beside the Civitai link) offers "Download
+    {file} from Hugging Face"; an HF link never narrows a page. A refusal in the transfer has Hugging Face's own sentence.
 - **The LoRA Viewer's versions** (#45, `LoraCivitaiVersions` in the detail panel):
   - The block "On Civitai" asks `ICivitaiOffers.FindAsync(pageId)` only when a card's panel opens (never at start, never for
     the whole library), and judges again on the queue's and the library's events without a call (`RefreshAsync`). The local
@@ -585,6 +614,13 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   - **A model that is not a LoRA** (a link or a bare number can find a checkpoint) offers no download: its button is off and
     says "Not a LoRA", it is never counted in "Download {n}", the dialog of several lists it as a row that cannot be ticked,
     and "▾" opens the dialog that says why.
+- **"LoRAs | Models"** (#46): the toolbar's first control (`span.seg.bc-side`). The side is the filter's type
+  (`BrowseTypes.AllModels`, `Checkpoint`, `Vae` on the Models side; `BrowseFilter.IsModels`), so a saved filter comes back on
+  its side. Switching sets that side's "all" type, keeps the other filters, clears the selection and searches anew. A model
+  card's one click takes the newest version's primary file with the proposed kind to the model folder; without a model folder
+  or a proposal the dialog opens. "Download {n}" counts only models with a proposal (`BrowseCard.CanDownloadWithOthers`).
+  What is installed of a model is the queue's (`BrowseVisibility.Judge(…, finished)`), so a finished download turns its card
+  on the queue's event, without the library.
 - **The saved filter** is `browseCivitaiFilter` (the enums' names as words, `BrowseFilterSettings`): whole or nothing, an
   unknown word is no saved filter. "Save filter" saves all of it, ticks included; "Reset" goes to the defaults and leaves
   the saved one alone. `BaseModelFilter` without `OnSave` has no save part: one control per job.

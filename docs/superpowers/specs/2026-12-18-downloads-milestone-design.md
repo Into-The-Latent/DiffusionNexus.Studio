@@ -397,3 +397,62 @@ Class layout inside the two new projects, the persistence format of the queue, t
   installed with v2 still selected, and both files lay in the same folder. "Download…" on v1 opened the dialog with v1 ticked,
   that folder and "Beside the version you have." A LoRA without a Civitai page cannot enter a scratch library without
   Civitai or the old app's database, so that case is covered by the tests only, as is a failing Civitai.
+
+### #46 Models and Hugging Face (2026-12-18)
+
+- **`ModelKinds`, `ModelKindGuess` and `ModelFileHandler`** live in `Downloads/Models/` (namespace `…Downloads.Models`). That
+  namespace hid the Browse tests' helper `Models(…)` (a `using static`), which is now `ModelList(…)`; the tests of the new
+  folder are in `tests/…Downloads.Tests/Models/`. The queue has a `ModelFileHandler` per model kind (one that answers null):
+  without one it ends a job "nothing in this build takes this kind of file". The queue's logic is unchanged.
+- The proposal's word rule: a word counts when no letter of it touches a letter outside it (digits, `-`, `_`, `.` separate),
+  so `t5xxl` is `t5` and `clipboard` is not `clip`; the folders of a path are read before the file name, each in the rules'
+  order (text encoder, VAE, diffusion model, checkpoint).
+- **Civitai's enums got `fp8` (`CivitaiFloatingPoint`) and `GGUF` (`CivitaiFileFormat`), appended.** The tolerant converter
+  reads an unknown word as the enum's first value, so an fp8 file was labelled "fp16" and a GGUF file "SafeTensor": a file
+  label would have said a false thing. Other unknown words (nf4, e4m3, …) still read as the first value.
+- `VersionOffer.Files` and `FileOffer` as planned; a LoRA lists its primary file (state = the version's). A model's file is
+  Installed when a finished job has its key, InQueue while one is queued, else its version's state (Installed and InQueue of
+  the version, which are its primary's, do not pass to the other files). `CivitaiOffers.FinishedKeys(snapshot)` is shared with
+  Browse; `CivitaiOffers.IsModelType` says which Civitai types are models; `ModelStateOf` is `StateOf` for models.
+- `NotDownloadedYetText` for "Other"/"Unknown" says "Studio does not download this type yet." (the plan's template would read
+  "This is an other."). `CivitaiOffers.NoKindText` holds "Choose what kind of model this is.".
+- **The LoRA Viewer's panel** offers "Download…" for a model's free version too, and opens its dialog without the "beside"
+  folder (Review Focus 1): a model never goes into the LoRA folder of the card. The banner stays LoRA-only.
+- The dialog: the kind select is `div.dl-kind` (its "could not tell" line `span.why`); a model's files are `label.dl-file`
+  rows (not `.dl-ver`, so the version list stays the versions). "Change folder…" for a model opens the folder picker at once
+  (the LoRA folders' menu would offer LoRA folders). The dialog of several is a models' dialog when its list has a model and
+  no LoRA; a row of another sort there keeps the chip "Not a LoRA". Its "Goes to" for models has "Change folder…" as well.
+- Browse: `BrowseTypes` got `AllModels`, `Checkpoint`, `Vae`; the side is the type (`BrowseFilter.IsModels`, `AllOf`). The
+  session takes `IDownloads` (what is installed of a model). A model card is never "Checking your library" and never off
+  because the library failed; its tooltip says "{version} into your folder for models". "Download {n}" counts a model only
+  with a proposal (`BrowseCard.CanDownloadWithOthers`), so the count equals what the dialog can tick.
+- **Hugging Face:** `HuggingFaceLink` (the port's `GetFileName` and `NormalizeResolveUrl` with their tests, plus `KindOf` and
+  `Parse`) reads the link's text itself: `Uri` would fold a `..` away. A segment that decodes to `.`, `..`, empty or one with
+  a slash is no file (the link is then a "repository" one). hf.co links are not read as file links. The HEAD's size is
+  `X-Linked-Size`, and `Content-Length` **only for a 200**: measured, the redirect of an LFS file has `Content-Length: 1050`
+  (its body), which would have been shown as the size. Its client is built in `AddStudioDownloads` on a
+  `SocketsHttpHandler { AllowAutoRedirect = false }` with a 15 s timeout.
+- The search box's group for a Hugging Face link is its own kind, `SearchKind.HuggingFaceLink` ("Hugging Face link"), placed
+  right after the Civitai link (a shared kind would have headed an HF row "Civitai link"). The row reuses
+  `SearchEntry.Model` (`CivitaiModelRef`, the link), so the box opens the dialog as for Civitai. `PageSearch.SetText` lets no
+  HF link narrow a page, and `CivitaiSearchSource` offers no "Search Civitai for" an HF link (found in the running app).
+- The dialog's Hugging Face branch: "Asking Hugging Face" while the HEAD runs; a problem is its sentence, with "Open on
+  Hugging Face" for one that needs the terms accepted; the head is the file name and "{repository} · Hugging Face · {size}"
+  ("Size not named"), then Kind and Goes to as for a model; the foot shows "–" for an unknown size.
+- **The check in the running app** (headless, a scratch data folder with a scratch LoRA folder and model folder, no key, SFW
+  mode). The model folder was written into the scratch settings file and shown by the Settings page ("Downloads go here"):
+  its "Add folder…" needs Electron's folder picker, which a headless run does not have. Browse → "Models": 60 cards of
+  checkpoints and VAEs (39 hidden by SFW mode), the type select "All model types", "Checkpoint", "VAE"; at 1,440 and 1,000 px
+  with the sidebar and the panel open nothing overflowed. The VAE "Z-Image Turbo VAE" (159.9 MB; Civitai let the anonymous
+  client download it, other VAEs asked for a login): one click, the toast "… is downloading to models\vae", the row
+  "v1.0 · ZImageTurbo · SafeTensor · VAE · from Browse", done "Saved · checked · …", the file in `…\models\vae\` with
+  Civitai's size, the card "Installed", nothing in the LoRA folder or the LoRA Viewer. After "Clear list" one more click on
+  the card finished in about 4 s without a second file (the queue's hash rule). The dialog of "RealVisXL V5.0" listed its
+  newest version's fp16 (ticked) and fp32 files with "fp16 · full · SafeTensor" and sizes, the kind "Checkpoint" and
+  `…\models\checkpoints`; nothing was downloaded. The Hugging Face link of `comfyanonymous/flux_text_encoders`
+  `clip_l.safetensors` gave the row "Download clip_l.safetensors from Hugging Face", the dialog with the name, "234.7 MB",
+  the proposal "Text encoder" and `…\models\text_encoders`; it ran in the same panel ("… · Hugging Face · Text encoder ·
+  from a link") and ended "Saved · checked" in `…\text_encoders\`. A FLUX.1-dev file link without a key showed the
+  "accepted its terms" sentence with "Open on Hugging Face" (not clicked); the repository link showed "This link points to a
+  whole repository. Paste the link of one file." It found one fault, fixed: the Civitai group offered "Search Civitai for"
+  a Hugging Face link.
