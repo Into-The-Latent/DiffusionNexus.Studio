@@ -311,3 +311,9 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   - **The replay's gap:** an add of a key kept clearing the pause of that key's job. It now keeps the pause of a job that is
     paused at that moment (an add never continues a paused job); the scenario asks for a paused key again. No fault of the
     queue showed; an add that continued a paused job fails the scenario and a random kill seed.
+  - **A flake under load was the test's, twice over** ("…'s file was only away, and the add made a new job"). The drive-away
+    step moved the files before it made the drive unreachable, so an add still under way from the step before found a file
+    missing on a drive that was there, and rightly made a new job; and it chose done jobs whose file another program had
+    replaced, which such an add rightly forgets. Both were made certain on a copy (an add placed in each window gives the
+    message every time) and gone with the fix: the drive is away before its files go, and only files that are their job's
+    own are taken away. The queue was right in both.
