@@ -11,6 +11,7 @@ using Xunit;
 namespace DiffusionNexus.Studio.Downloads.Tests.HuggingFace;
 
 /// <summary>What a Hugging Face file link offers (#46), against a fake handler. Nothing here calls Hugging Face.</summary>
+[Collection(Support.LocalListenersCollection.Name)]
 public sealed class HuggingFaceOffersTests
 {
     private const string Link = "https://huggingface.co/Comfy-Org/z_image/blob/main/split_files/text_encoders/qwen_3_4b.safetensors";
@@ -309,6 +310,7 @@ public sealed class HuggingFaceOffersTests
         var offers = (HuggingFaceOffers)services.BuildServiceProvider().GetRequiredService<IHuggingFaceOffers>();
 
         int first = FreePort(), second = FreePort();
+        while (second == first) second = FreePort();
         using var origin = new HttpListener();
         origin.Prefixes.Add($"http://localhost:{first}/");
         using var cdn = new HttpListener();

@@ -257,6 +257,61 @@ Class layout inside the two new projects, the persistence format of the queue, t
   and three random seeds. Against the queue of round 3 they fail (files downloaded again in the rename window, second copies).
   What still depends on timing: the thread pool's interleaving between the random steps (a yield, or about 15 ms now and then).
 
+### #53 the review's leftovers (2026-12-18)
+
+The fifth review of #43 found seven small faults and four holes in the guarantee tests; all fixed in one PR.
+
+- **A retried hand-over is a run:** `RetryAsync` marks the job `HandingOver` with its run (a `TaskCompletionSource` task)
+  under the lock before it looks at the file, and clears both at its end. "Remove" pressed meanwhile waits for it, so an add
+  of the same key can no longer hand the file over a second time. A done job stays a finished row while it is retried:
+  `Shown` does not show it as being handed over, or the queue's line would count "1 being added" for a row its list does not
+  hold.
+- **A file held at the start is not a stranger's:** `VerifyAtStartAsync` uses the three answers of `CheckFileAsync`. One that
+  cannot be read right now fails the job with the existing sentence ("The file is in use by another program right now: …",
+  or the drive's) and keeps its name; "Try again" and the next start look again. `CollisionPolicy.ResolveAsync` looks at the
+  job's own stored name first and never passes it over when its file cannot be read (`CollisionResolution.InUse`; the queue
+  fails the job with the same sentence).
+- **"The drive is not there right now" goes** on a handed-over done job when an add finds its own file again.
+- **Each candidate is hashed once** per naming: the scan remembers what it compared, and the loop does not read it again.
+- **A second Remove** of a job being removed waits for that removal's end, whatever came of it.
+- **"Cancel download" answered late:** the panel reads the job again; one that finished meanwhile, or whose file is being
+  added to the library, is not removed (the dialog said its bytes would be deleted, and there are none to delete).
+- **"· checked"** reads `FileSha256`, the hash Studio compared, not the request's.
+- `Disk(…)` before a file's hash, the handler call and `DownloadFailure.DriveOf`; `FilesBroken` allows two done keys of one
+  content on one file.
+- **Found by the stronger tests:** the save that held a job's chosen name was refused, then Studio was killed between the
+  transport's rename and its state delete. The list knew no name; the folder held the complete file with a lone
+  `.part.json`, which made that name "taken", and the file was downloaded again under the next name. The scan for an earlier
+  copy now lets only a part, a name another job holds or a folder rule a copy out: a transfer always has its part and never
+  writes over a file, so a lone state beside a complete file is a kill's leftover.
+- **The guarantee tests remember what the user asked:** each kill point carries the pauses (not continued since) and the
+  removals of jobs with bytes; a fresh queue must neither run nor queue a paused job, nor bring a removed one back to fetch
+  it from zero. A kill point is taken right after each Pause, with the transfer still unwinding in the scenario
+  (`DiskTransport.CancelsWaitFor`). The random runs meet a drive that is away (an empty folder keeps the file's name taken,
+  as nothing could be written on a drive that is away), a file another program holds, and one it replaced (asked for again
+  before the queue settles); after a kill, files left complete are held now and then while Studio starts, and the replay does
+  the same once more for such kill points. The test's handler takes a file it cannot read now as "not in the library yet".
+  Against the review's four mutations (the removal's mark not saved, a drive away read as "gone", an add that answers with
+  the done job whatever its file holds, a pause not saved when pressed) the guarantee tests now fail, the scenario each time.
+  The Downloads tests take about 38 s (31 s before).
+- **The review of #53** found four more small points:
+  - **A file held only a moment** (a virus scanner lets go 200 ms later) left a failed row at the start. A file that is there
+    but cannot be read is now read again, ten times `DownloadsOptions.HeldFileRetry` (200 ms) apart, before it is "not right
+    now": in `CheckFileAsync` (the start, a retried hand-over, an add, "Try again") and for the job's own name in
+    `CollisionPolicy.ResolveAsync` (`ownRetry`). The wait honours the caller's token and is never under the lock; a drive
+    that is away is answered at once. The tests shorten the pause.
+  - **"Try again" recognises its own file by the start's rule:** a file under the job's stored name with no part beside it is
+    checked by its hash, else its size, before the collision rule (which knew only the hash): a size-only request killed in
+    the rename window and failed at the start no longer fetches its file again under a second name. A request with neither
+    keeps the old behaviour.
+  - **Tests that read the list** wait out a save and read again for a moment (`ReadPatiently`, `SettledListAsync`):
+    `TheFile_HoldsNoKey` failed once in ten runs while a save moved a new list into place.
+  - **A killed queue does nothing in the guarantee tests:** its handler returns at once and reads nothing, and its list
+    writes are refused (its transport was already cut: no part, no rename, no delete).
+  - **The replay's gap:** an add of a key kept clearing the pause of that key's job. It now keeps the pause of a job that is
+    paused at that moment (an add never continues a paused job); the scenario asks for a paused key again. No fault of the
+    queue showed; an add that continued a paused job fails the scenario and a random kill seed.
+
 ### #44 Browse Civitai (2026-12-18)
 
 - **The client reads a page item by item** when the whole page cannot be read: the models that read stay, the rest is
@@ -582,6 +637,32 @@ Class layout inside the two new projects, the persistence format of the queue, t
   could not add it to the library: {reason}" names any failure's reason by design (#43), it does not present it as "not
   open". The LoRA Viewer's block shows the offers' answer, so it follows `ReadLibraryAsync`.
 
+### #46 review round 4 (2026-12-18)
+
+- **BIG 1, a Civitai "Checkpoint" that is only a diffusion model:** `ModelKindGuess.FromCivitai` takes the base model of the
+  version whose file is judged (`CivitaiOffers.Offer` passes the newest version with a model file) and proposes Checkpoint
+  only for a whole-checkpoint family (`IsWholeCheckpointFamily`: the name starts, case ignored, with `SD 1`, `SD 2`, `SDXL`,
+  `Pony`, `Illustrious` or `NoobAI`, except `Pony V7`, which is AuraFlow-based). A GGUF stays a diffusion model, a VAE a VAE; anything else proposes nothing, so
+  Browse's one click opens the dialog, its "Kind" starts at "Choose what it is…", and the dialog of several cannot tick the
+  row. Of the bundled catalog's names the rule covers SD 1.4, SD 1.5, SD 1.5 LCM, SD 1.5 Hyper, SD 2.0, SD 2.0 768, SD 2.1,
+  SD 2.1 768, SD 2.1 Unclip, SDXL 0.9, SDXL 1.0, SDXL 1.0 LCM, SDXL Distilled, SDXL Hyper, SDXL Lightning, SDXL Turbo,
+  Pony, Illustrious and NoobAI; every other name (Pony V7, SD 3 and SD 3.5 …, Stable Cascade, SVD, Flux, Qwen, Wan, Hunyuan,
+  Chroma, HiDream, LTXV, ZImage, Anima, Kolors, Playground, PixArt, AuraFlow, Lumina, Mochi, CogVideoX, Other, …) gets none.
+  The test fixture's checkpoint is now SDXL 1.0 (it was ZImageTurbo, which proposes nothing now).
+- **BIG 2:** `vit` and OpenCLIP (`open` right before `clip`, any separators) are no kind.
+- **SMALL 1:** a folder is the Checkpoint rule only when its whole name is `checkpoint` or `checkpoints`; round 3's
+  training-step rule is folded into it, and the round-3 row `checkpoints-1000/model.safetensors` now proposes nothing.
+- **SMALL 2:** `ModelKinds.FileEndings` and `IsModelFile` are the one list of model file endings; `CivitaiOffers.ModelFiles`
+  and `FromFile` use it, and a file that is not a model file gets no proposal.
+- **SMALL 3:** `LargestVae` is 4 GB.
+- **The reviewer's 171 names** are `ModelKindGuessTests.RealNamesRoundFour`, with what Studio proposes; a comment names
+  ComfyUI's folder where Studio proposes nothing. 15 rows failed before and pass now. Two rows keep an answer the reviewer
+  marked wrong, because the decisions keep it: `ace_step_transformer/diffusion_pytorch_model.safetensors` proposes
+  DiffusionModel (the `transformer` folder rule stays), and `anything-v4.5-vae-swapped.safetensors` with an unknown size
+  proposes Vae (only the size can tell it from a VAE).
+- The two test classes that start local `HttpListener`s run one after the other (`LocalListenersCollection`) and never take
+  one port twice: the container-client test failed once in a full run while the 70 MB transfer test ran beside it.
+
 ### #47 Waitlist (2026-12-18)
 
 - **`CivitaiWaitlist`** (not `Waitlist`: a class of the namespace's name, `…Downloads.Waitlist`, would hide it from its own
@@ -728,6 +809,35 @@ Class layout inside the two new projects, the persistence format of the queue, t
   "Paid" and "Open on Civitai", an unlinked LoRA): "1 download added", the row turned "Downloading", then "Installed" without
   a reload, and the foot "Nothing left to download". Image 152581876 (a re-saved file): the no-data sentence with
   "… still comes from Civitai, so the LoRAs can be downloaded.", the LoRA with "weight unknown".
+
+### #48 review round 1 (2026-12-18)
+
+- **A model never waits for the library:** `RecipeRows` marks only a LoRA's row "Checking your library"; a model Studio
+  downloads is judged at once with nothing of the library and the queue's finished downloads (the offers' rule), while the
+  library opens, is unavailable or cannot be read, so its "Download…" is there.
+- **SFW mode and an NSFW model in a safe picture's recipe:** `RecipeRow.IsNsfw` is `CivitaiNsfw.IsCardNsfw(model)`; the page
+  filters the rows through `ContentRules.Filter` and says "{n} hidden by SFW mode" under them. The hidden ones are neither
+  rendered, ticked, counted nor downloaded. When every row is hidden the box stays with that line (not "Civitai lists no
+  resources"). A failed resource and an unlinked LoRA stay.
+- **The picture's address:** `IsPictureAddress` takes https on `civitai.com`, `civitai.red` and names under them, case
+  ignored; no IP address, trailing dot, user part or port other than 443.
+- **Redirects, measured** (2026-12-18, anonymous, no key, redirects not followed, headers only) on the picture addresses of
+  143992601, 69852268 and 65653762, as the API names them (`image.civitai.com/…/original=true/….jpeg`): each answered **301**
+  to `https://blobs-b2.civitai.com/file/blobs-managed-public/…`, which answered 200 with the file (image/png 2.4 MB,
+  image/jpeg 224 KB, image/png 8.3 MB). Only Civitai's own host, so the rule is the plan's first branch: the pictures'
+  handler has `AllowAutoRedirect = false`, the client follows 301, 302, 303, 307 and 308 by hand, every hop checked by
+  `IsPictureAddress` ("Civitai sent the picture's address on to another site."), at most 5; the sixth is refused with
+  "Civitai sent the picture's address on too many times." (a sentence the coordinator did not give). A relative `Location`
+  is taken against the hop's address.
+- **The size:** at most 200 MB (`CivitaiSiteClient.PictureLimit`). A `Content-Length` above it is refused before the body is
+  read; the copy goes chunk by chunk and stops before the chunk that would pass it. Both say "the picture is larger than
+  200 MB" inside "Could not download the original image file (…)."; the service deletes the staging folder as for any failed
+  download. The limit is a constructor argument so the service's tests use a small one (the sentence names 200 MB all the
+  same).
+- A prompt that was read and is empty reads "none given", one not read "unknown" (as the negative prompt).
+- Accepted as they are (coordinator): "The download could not be added: {message}"; the foot's "Download" when nothing can
+  be downloaded; civitai.red for an NSFW picture's "Open on Civitai"; the long prompt's four lines; the one column when
+  narrow; `RecipeStatus` judging by the version id or the primary file's hash.
 
 ### #49 Recipes page (2026-12-18)
 

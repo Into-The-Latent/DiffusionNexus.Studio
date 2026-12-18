@@ -5477,6 +5477,13 @@ html, body {
     font-size: 11px;
 }
 
+.resbox .rc-hidden {
+    margin: 0;
+    padding: 9px 12px 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
 .resbox .rc-refusal {
     margin: 0;
     padding: 9px 12px 0;

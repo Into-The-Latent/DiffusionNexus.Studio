@@ -29,6 +29,9 @@ public sealed partial class DownloadQueueTests : IDisposable
     private Action<string>? _saved;
     private Action<string>? _beforeSave;
 
+    // Short in tests: a held file is read again ten times this far apart before it counts as "in use".
+    private TimeSpan _heldRetry = TimeSpan.FromMilliseconds(20);
+
     public DownloadQueueTests()
     {
         Directory.CreateDirectory(DataFolder);
@@ -67,6 +70,7 @@ public sealed partial class DownloadQueueTests : IDisposable
             Reachable = path => _reachable(path),
             Saved = path => _saved?.Invoke(path),
             BeforeSave = path => _beforeSave?.Invoke(path),
+            HeldFileRetry = _heldRetry,
         });
         _queues.Add(queue);
         return queue;
@@ -418,7 +422,7 @@ public sealed partial class DownloadQueueTests : IDisposable
         var queue = await StartedQueue();
         await queue.AddAsync([Request("a", "a.safetensors")]);
         await _transport.FetchNumberAsync(1);
-        var before = File.ReadAllText(ListFile);
+        var before = await SettledListAsync();
 
         // Another program holds the file without letting it be replaced: the write fails, and the old file stays whole.
         using (new FileStream(ListFile, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -433,11 +437,11 @@ public sealed partial class DownloadQueueTests : IDisposable
         await StateIs(queue, "a", DownloadState.Paused);
         await StateIs(queue, "b", DownloadState.Paused);
         // The last change's write is the one that holds both as paused.
-        await Wait.Until(() => File.ReadAllText(ListFile).Split("\"Paused\"").Length == 3, "the list to be written again");
+        await Wait.Until(() => (ReadPatiently(ListFile) ?? "").Split("\"Paused\"").Length == 3, "the list to be written again");
         // A later save (each run's end saves too) may be writing its temp file this moment: nothing stays once it ended.
         await Wait.Until(() => !File.Exists(ListFile + ".tmp"), "the last save to end");
         Directory.GetFiles(DataFolder).Select(Path.GetFileName).Should().Equal("downloads.json");
-        JsonNode.Parse(File.ReadAllText(ListFile)).Should().NotBeNull();
+        JsonNode.Parse(await SettledListAsync()).Should().NotBeNull();
     }
 
     [Fact]
@@ -481,8 +485,10 @@ public sealed partial class DownloadQueueTests : IDisposable
 
         // The last save may still be on its way (its temp file is not shared while it is written).
         await Wait.Until(() => !File.Exists(ListFile + ".tmp"), "the last save to end");
+        // A later save may replace the list while it is read: each file is read again for a moment (one that went was a
+        // save's temp file).
         foreach (var file in Directory.GetFiles(_root, "*", SearchOption.AllDirectories))
-            File.ReadAllText(file).Should().NotContain(key, $"{file} must not hold the key");
+            (ReadPatiently(file) ?? "").Should().NotContain(key, $"{file} must not hold the key");
         queue.Current.ToString().Should().NotContain(key);
     }
 

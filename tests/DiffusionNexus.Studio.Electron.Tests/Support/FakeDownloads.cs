@@ -13,6 +13,9 @@ internal sealed class FakeDownloads : IDownloads
 
     public event Action? Progressed;
 
+    /// <summary>How many handlers listen to <see cref="Changed"/>.</summary>
+    public int ChangedListeners => Changed?.GetInvocationList().Length ?? 0;
+
     public List<IReadOnlyList<DownloadRequest>> Added { get; } = [];
 
     public List<(string Call, Guid Id)> Calls { get; } = [];

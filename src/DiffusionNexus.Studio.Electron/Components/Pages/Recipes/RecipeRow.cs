@@ -33,6 +33,12 @@ public sealed record RecipeRow
 
     public bool IsLora { get; init; }
 
+    /// <summary>
+    /// The model is NSFW (<see cref="CivitaiNsfw.IsCardNsfw"/>, as Browse judges a card): SFW mode leaves the row out and says
+    /// how many it hid (review round 1 of #48). A failed resource and an unlinked LoRA have no rating and are never hidden.
+    /// </summary>
+    public bool IsNsfw { get; init; }
+
     /// <summary>A LoRA the file names that Civitai does not list.</summary>
     public bool IsUnlinked { get; init; }
 
@@ -79,8 +85,10 @@ public static class RecipeRows
 
     /// <summary>
     /// The rows in the recipe's order: the resources Civitai lists, then the LoRAs it does not. <paramref name="installed"/> is
-    /// what the page read of the library: while it opens a row of Civitai's list says "Checking your library"; when it cannot
-    /// be read, a row has no state (the foot says why). Never a made-up "nothing installed".
+    /// what the page read of the library: while it opens a LoRA's row says "Checking your library"; when it cannot be read, a
+    /// LoRA's row has no state (the foot says why). Never a made-up "nothing installed". A model Studio downloads never waits
+    /// for the library (review round 1): it is judged at once with what is known, the queue's finished downloads included.
+    /// Every row is made, NSFW ones too: the page filters them through the content mode.
     /// </summary>
     public static IReadOnlyList<RecipeRow> Of(CivitaiImageRecipe recipe, InstalledAnswer installed, ICivitaiOffers offers, ContentMode mode)
     {
@@ -126,7 +134,8 @@ public static class RecipeRows
             TypeChip = model is null || isLora ? null : TypeLabel(model.Type),
             Weight = WeightText(resource.Use, isLora),
             IsLora = isLora,
-            Checking = checking,
+            IsNsfw = model is not null && CivitaiNsfw.IsCardNsfw(model),
+            Checking = checking && isLora,
             PageUrl = (model?.Id ?? version?.ModelId) is > 0 and var modelId
                 ? $"https://{(model is not null && CivitaiNsfw.IsCardNsfw(model) ? "civitai.red" : "civitai.com")}/models/{modelId}?modelVersionId={resource.VersionId}"
                 : null,
@@ -156,7 +165,8 @@ public static class RecipeRows
         if (listed is null)
             return row with { Checking = false, Note = NotListedNote };
 
-        if (!known)
+        // Only a LoRA waits for the library; a model is judged with what is known (nothing of the library yet).
+        if (!known && isLora)
             return row;
 
         // A page that is neither a LoRA nor a model Studio downloads is listed, never offered (unless the library has it).

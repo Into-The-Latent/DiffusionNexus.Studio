@@ -9,6 +9,16 @@ namespace DiffusionNexus.Studio.Downloads.Models;
 /// </summary>
 public static class ModelKinds
 {
+    /// <summary>
+    /// The file types a model's file comes in: what ComfyUI loads, never a training ZIP, a config or an ONNX file. Civitai's
+    /// files of a version and every kind proposal are judged by it (review round 4 of #46).
+    /// </summary>
+    public static IReadOnlyList<string> FileEndings { get; } = [".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin"];
+
+    /// <summary>Whether the name ends in one of <see cref="FileEndings"/>, case ignored.</summary>
+    public static bool IsModelFile(string? fileName) =>
+        fileName is not null && FileEndings.Any(e => fileName.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Every kind that is a model, in the order the dialog's select lists them.</summary>
     public static IReadOnlyList<DownloadKind> All { get; } =
         [DownloadKind.Checkpoint, DownloadKind.DiffusionModel, DownloadKind.Vae, DownloadKind.TextEncoder];
