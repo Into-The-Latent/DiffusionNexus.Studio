@@ -403,6 +403,41 @@ public sealed class DownloadsPanelTests : BunitContext
         row.QuerySelectorAll(".act button").Should().BeEmpty();
     }
 
+    // Review round 3: a hand-over is not a transfer. It is not "running", and its file has arrived: nothing of it is "left".
+    private static DownloadJob BeingAdded(string key = "h") =>
+        Running("Being added", done: 100 * MB, key: key) with { HandingOver = true, BytesPerSecond = 0 };
+
+    [Fact]
+    public void TheQueuesLine_CountsTransfers_NotHandOvers()
+    {
+        Jobs(Running(), BeingAdded(), Running("Also running", key: "c"), Job(Request("Waiting", "w"), DownloadState.Queued));
+
+        var cut = OpenPanel();
+
+        cut.Find(".dl .sum span").TextContent.Should().Be("2 running · 1 waiting · 584.0 MB left · 4.0 MB/s · 1 being added to your library");
+        cut.Find(".disk .row").TextContent.Should().Contain("584.0 MB still to come");
+    }
+
+    [Fact]
+    public void OnlyAHandOver_SaysSo_WithNothingLeft()
+    {
+        Jobs(BeingAdded());
+
+        var cut = OpenPanel();
+
+        cut.Find(".dl .sum span").TextContent.Should().Be("1 being added to your library");
+        cut.FindAll(".disk .row").Should().BeEmpty();
+        cut.FindAll(".dl .sum button").Should().BeEmpty("there is nothing to pause");
+    }
+
+    [Fact]
+    public void TheFooter_DoesNotCountAHandOver()
+    {
+        Jobs(Running(), BeingAdded());
+
+        Render<DownloadsFooterCell>().Find(".dlcell").TextContent.Trim().Should().Be("Plastic Toy World · 178.0 MB left · 2.0 MB/s");
+    }
+
     [Fact]
     public void AnOpenHandOver_CanBeRemovedFromTheList_AndNothingIsDeleted()
     {
