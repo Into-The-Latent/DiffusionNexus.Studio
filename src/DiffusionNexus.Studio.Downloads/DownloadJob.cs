@@ -109,6 +109,12 @@ public sealed record DownloadJob(
     /// It is tried again when asked (<see cref="IDownloads.RetryArrivalAsync"/>), when the library opens, and at the next start.
     /// </summary>
     public bool HandOverOpen { get; init; }
+
+    /// <summary>
+    /// Its file has arrived and its handler is at work on it (a LoRA going into the library): not a transfer. It holds no
+    /// transfer slot, cannot be paused, and a removal waits for it and deletes nothing.
+    /// </summary>
+    public bool HandingOver { get; init; }
 }
 
 /// <summary>The whole queue at one moment.</summary>

@@ -186,3 +186,12 @@ Class layout inside the two new projects, the persistence format of the queue, t
   tried again when the library opens and on "Add it to the library", and "Clear list" keeps it; a handed-over job drops its
   payload; the "New" mark also follows the Civitai page (`DownloadRequest.CivitaiModelId`); the panel's counts follow a mode
   switch; "Civitai asks to wait a moment." stays while the one retry waits, for every link typed meanwhile.
+
+### #43 review round 2 (2026-12-18)
+
+- A hand-over holds no transfer slot, cannot be paused, and a removal waits for it; the pump runs after every state change
+  (`Raise()`), not only after a transfer.
+- An add with the key of a job being removed waits for the removal, then applies the same-key rule to what came of it.
+- Names are cut between whole characters; a lone surrogate never comes out of `DownloadNames.Safe`.
+- The search box answers from its cache first, also while Civitai asks to wait, and never looks up a cached link after it.
+- Free space is asked for the real folder (junction followed) through the `DriveSpace.Ask` seam.

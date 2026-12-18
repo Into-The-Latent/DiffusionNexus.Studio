@@ -119,6 +119,23 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         /// runs: a job with it never transfers or picks a name again; at the next start it goes straight to the handler.
         /// </summary>
         public bool Arrived { get; set; }
+
+        /// <summary>Its handler is at work on the arrived file: no transfer, no slot, no pause; a removal waits for it.</summary>
+        public bool HandingOver { get; set; }
+
+        /// <summary>Ends when its removal has ended (whatever came of it): an add with its key waits for it.</summary>
+        public TaskCompletionSource? Removal { get; set; }
+    }
+
+    /// <summary>
+    /// After every change of a job's state: the event, and the pump, so a slot that came free or a job that became startable
+    /// is never left waiting, whatever path made the change.
+    /// </summary>
+    private void Raise()
+    {
+        Changed?.Invoke();
+        if (!_disposed)
+            _ = PumpAsync();
     }
 
     // ---------- start ----------
@@ -151,21 +168,26 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 else if (job.State != DownloadState.Done && job.FinalPath is { } path)
                     job = job with { BytesDone = SafePartialBytes(path) };
 
-                _entries.Add(new Entry(job, stored.ArrivalPending && job.State == DownloadState.Done) { Arrived = arrived });
+                _entries.Add(new Entry(job, stored.ArrivalPending && job.State == DownloadState.Done) { Arrived = arrived, HandingOver = arrived });
             }
 
             Publish();
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
 
         // A file that had arrived when Studio closed (the handler was still at work) is never downloaded again.
         List<Entry> arrivedAtStart;
         lock (_gate)
             arrivedAtStart = [.. _entries.Where(e => e.Arrived)];
         foreach (var entry in arrivedAtStart)
-            _ = Task.Run(() => ArrivedAtStartAsync(entry));
+        {
+            // Its run is the hand-over: a removal waits for it like for a transfer.
+            var handOver = Task.Run(() => ArrivedAtStartAsync(entry));
+            lock (_gate)
+                entry.Run ??= handOver;
+        }
 
         _ = Task.Run(RetryArrivalsAsync);
         await PumpAsync().ConfigureAwait(false);
@@ -229,7 +251,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
 
             Save();
-            Changed?.Invoke();
+            Raise();
         }
         finally
         {
@@ -268,6 +290,21 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
         await StartAsync(CancellationToken.None).WaitAsync(ct).ConfigureAwait(false);
 
+        // A job with one of these keys is being removed: wait for the removal to end, then the same-key rule applies to what
+        // came of it (gone: a new job; failed: that job again). Never two jobs with one key.
+        var keys = requests.Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+        while (true)
+        {
+            Task[] removals;
+            lock (_gate)
+                removals = [.. _entries.Where(e => e.Removing && e.Removal is not null && keys.Contains(e.Job.Request.Key)).Select(e => e.Removal!.Task)];
+
+            if (removals.Length == 0)
+                break;
+
+            await Task.WhenAll(removals).WaitAsync(ct).ConfigureAwait(false);
+        }
+
         var answer = new List<DownloadJob>(requests.Count);
         lock (_gate)
         {
@@ -278,7 +315,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         await PumpAsync().ConfigureAwait(false);
         return answer;
     }
@@ -324,7 +361,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             if (Find(id) is not { } entry)
                 return;
 
-            if (entry.Job.State == DownloadState.Running)
+            if (entry.Job.State == DownloadState.Running && !entry.HandingOver)
             {
                 entry.Stop = StopReason.Pause;
                 entry.GoOnAfterStop = false;
@@ -348,7 +385,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
     }
 
     public void Resume(Guid id)
@@ -359,7 +396,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 return;
 
             // Still unwinding from a pause a moment ago: it goes on when the run has ended.
-            if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause)
+            if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause && !entry.HandingOver)
             {
                 entry.GoOnAfterStop = true;
                 return;
@@ -374,7 +411,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         _ = PumpAsync();
     }
 
@@ -386,7 +423,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             _allPaused = true;
             foreach (var entry in _entries.Where(e => !e.Removing))
             {
-                if (entry.Job.State == DownloadState.Running && entry.Cancel is not null)
+                if (entry.Job.State == DownloadState.Running && entry.Cancel is not null && !entry.HandingOver)
                 {
                     entry.Stop = StopReason.Pause;
                     entry.GoOnAfterStop = false;
@@ -402,7 +439,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         cancels.ForEach(Cancel);
     }
 
@@ -415,7 +452,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             {
                 if (entry.Job.State == DownloadState.Paused)
                     entry.Job = entry.Job with { State = DownloadState.Queued };
-                else if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause)
+                else if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause && !entry.HandingOver)
                     entry.GoOnAfterStop = true;
             }
 
@@ -423,7 +460,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         _ = PumpAsync();
     }
 
@@ -440,6 +477,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
             // In the same step as the cancel: from here on the pump never starts it, and nothing resumes it.
             entry.Removing = true;
+            entry.Removal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             if (entry.Run is { } running && !running.IsCompleted)
             {
                 entry.Stop = StopReason.Remove;
@@ -448,6 +486,18 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
         }
 
+        try
+        {
+            await RemoveCoreAsync(entry, run, cancel, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            entry.Removal?.TrySetResult();
+        }
+    }
+
+    private async Task RemoveCoreAsync(Entry entry, Task? run, CancellationTokenSource? cancel, CancellationToken ct)
+    {
         if (cancel is not null)
             Cancel(cancel);
 
@@ -493,7 +543,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         await PumpAsync().ConfigureAwait(false);
     }
 
@@ -535,7 +585,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
         return Task.CompletedTask;
     }
 
@@ -552,7 +602,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             if (_allPaused || _disposed)
                 return;
 
-            var running = _entries.Count(e => e.Job.State == DownloadState.Running);
+            // Transfers only: a job whose file is being handed over holds no slot.
+            var running = _entries.Count(e => e.Job.State == DownloadState.Running && !e.HandingOver);
             foreach (var entry in _entries.Where(e => e.Job.State == DownloadState.Queued && !e.Removing).Take(Math.Max(0, limit - running)).ToList())
             {
                 var cancel = new CancellationTokenSource();
@@ -621,7 +672,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             if (stop == StopReason.Pause)
             {
                 Save();
-                Changed?.Invoke();
+                Raise();
             }
         }
         catch (Exception ex)
@@ -813,13 +864,16 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         lock (_gate)
         {
             entry.Arrived = true;
-            entry.Job = entry.Job with { FinalPath = finalPath };
+            entry.HandingOver = true;
+            entry.Job = entry.Job with { FinalPath = finalPath, BytesPerSecond = 0 };
             job = entry.Job;
             Publish();
         }
 
-        // Saved before the handler runs: Studio closed meanwhile must never download the file a second time.
+        // Saved before the handler runs: Studio closed meanwhile must never download the file a second time. The slot is
+        // free from here on: the next job starts while the handler works.
         Save();
+        Raise();
 
         var (message, pending) = await ArriveAsync(job, finalPath, sha256).ConfigureAwait(false);
         long? size = null;
@@ -830,6 +884,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         {
             entry.ArrivalPending = pending;
             entry.Arrived = false;
+            entry.HandingOver = false;
             entry.Job = entry.Job with
             {
                 State = DownloadState.Done,
@@ -845,7 +900,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
     }
 
     /// <summary>Hands the file to its kind's handler. Never throws: a missing or failing handler is a sentence.</summary>
@@ -872,6 +927,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         {
             var path = entry.Job.FinalPath;
             entry.Arrived = false;
+            entry.HandingOver = false;
             entry.Job = entry.Job with
             {
                 State = DownloadState.Failed,
@@ -884,7 +940,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         Save();
-        Changed?.Invoke();
+        Raise();
     }
 
     /// <summary>Progress from the transport: the numbers at once, the event at most twice a second, the file every 5 s.</summary>
@@ -965,13 +1021,20 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             throw new ArgumentException("A download needs a full folder path.", nameof(request));
     }
 
+    /// <summary>The job as the pages see it: with the marks only the queue keeps.</summary>
+    private static DownloadJob Shown(Entry e)
+    {
+        var open = e.ArrivalPending && e.Job.State == DownloadState.Done;
+        return e.Job.HandOverOpen == open && e.Job.HandingOver == e.HandingOver
+            ? e.Job
+            : e.Job with { HandOverOpen = open, HandingOver = e.HandingOver };
+    }
+
     /// <summary>A new snapshot for <see cref="Current"/>; under the lock. Counts a version for the file.</summary>
     private void Publish()
     {
         _current = new DownloadsSnapshot(
-            [.. _entries.Select(e => e.Job.HandOverOpen == (e.ArrivalPending && e.Job.State == DownloadState.Done)
-                ? e.Job
-                : e.Job with { HandOverOpen = e.ArrivalPending && e.Job.State == DownloadState.Done })],
+            [.. _entries.Select(Shown)],
             _allPaused, _notice);
         _version++;
     }

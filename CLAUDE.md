@@ -389,6 +389,13 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   part that cannot go leaves the job failed with nothing running. `Arrived` is saved the moment the file is complete, before the
   handler runs: such a job never transfers or picks a name again; at the next start it goes straight to the handler, or fails
   "The file was there and is gone: …". A Resume that meets a job still unwinding from a pause lets it go on when the run ends.
+- **A hand-over is not a transfer** (round 2): a job whose file arrived and whose handler works on it is `HandingOver` (on
+  `DownloadJob`). It holds no slot (the limit counts transfers), cannot be paused, and a removal waits for it and deletes nothing.
+  **Every state change ends in `Raise()`: the event and the pump**, so no path can leave a free slot unused.
+- **Same key during a removal:** the add waits for the removal to end, then the same-key rule applies (gone: a new job; the
+  removal failed: that job, queued again). Never two jobs with one key.
+- **Names are cut between whole characters** (`StringInfo` text elements), and a lone surrogate becomes `_`: the list stores
+  the name, and half an emoji would come back as U+FFFD.
 - **The hand-over:** a done job whose handler answered a sentence or threw has `HandOverOpen`. It is tried again when Studio's
   library opens (same session), with "Add it to the library" on its finished row, and at the next start; "Clear list" leaves it
   ("{n} could not be cleared: their files are not in the library yet."). Once handed over, a job's payload is dropped.

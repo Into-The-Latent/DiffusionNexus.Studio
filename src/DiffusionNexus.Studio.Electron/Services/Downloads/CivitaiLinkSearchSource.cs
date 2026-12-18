@@ -67,14 +67,15 @@ public sealed class CivitaiLinkSearchSource : ISearchSource
         var link = text.Trim();
         lock (_gate)
         {
+            // The cache first, always: a link whose answer is fresh shows it, also while Civitai asks to wait.
+            if (Fresh(link) is { } answer)
+                return Answer(link, answer, mode);
+
             if (_waiting)
             {
                 _wanted = link;
                 return new SearchAnswer([], CivitaiOffers.TryLaterText);
             }
-
-            if (Fresh(link) is { } answer)
-                return Answer(link, answer, mode);
 
             // Another link, or the same one whose answer ran out and nothing is on its way for it.
             if (_wanted != link || (!_running && !_settlePending))
@@ -156,13 +157,16 @@ public sealed class CivitaiLinkSearchSource : ISearchSource
                 catch (OperationCanceledException) { }
 
                 // The link wanted now, which may be another one typed during the wait.
+                OfferAnswer? cached;
                 lock (_gate)
                 {
                     _waiting = false;
                     link = _wanted ?? link;
+                    cached = Fresh(link) is { Problem: not OfferProblem.TryLater } kept ? kept : null;
                 }
 
-                answer = await LookUpAsync(link).ConfigureAwait(false);
+                // Its answer came meanwhile (or was there): nothing to ask Civitai.
+                answer = cached ?? await LookUpAsync(link).ConfigureAwait(false);
             }
 
             Keep(link, answer);
