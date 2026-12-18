@@ -13,8 +13,11 @@ public static class DownloadText
     public static bool IsActive(DownloadJob job) =>
         (job.State is DownloadState.Queued or DownloadState.Running or DownloadState.Paused) && !job.HandingOver;
 
-    /// <summary>"· 1 being added to your library", after the rest of the queue's line; empty when none is.</summary>
+    /// <summary>"1 being added to your library", after the rest of the queue's line; empty when none is.</summary>
     public static string BeingAdded(int count) => count > 0 ? $"{count} being added to your library" : "";
+
+    /// <summary>A job whose file goes to the library now; one whose file is only being checked at the start is not counted.</summary>
+    public static bool IsBeingAdded(DownloadJob job) => job.HandingOver && !job.Checking;
 
     /// <summary>What is still to come of a job; 0 when its size is not known.</summary>
     public static long Left(DownloadJob job) => job.BytesTotal is { } total ? Math.Max(0, total - job.BytesDone) : 0;
