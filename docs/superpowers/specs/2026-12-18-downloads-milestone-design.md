@@ -728,3 +728,32 @@ Class layout inside the two new projects, the persistence format of the queue, t
   "Paid" and "Open on Civitai", an unlinked LoRA): "1 download added", the row turned "Downloading", then "Installed" without
   a reload, and the foot "Nothing left to download". Image 152581876 (a re-saved file): the no-data sentence with
   "… still comes from Civitai, so the LoRAs can be downloaded.", the LoRA with "weight unknown".
+
+### #48 review round 1 (2026-12-18)
+
+- **A model never waits for the library:** `RecipeRows` marks only a LoRA's row "Checking your library"; a model Studio
+  downloads is judged at once with nothing of the library and the queue's finished downloads (the offers' rule), while the
+  library opens, is unavailable or cannot be read, so its "Download…" is there.
+- **SFW mode and an NSFW model in a safe picture's recipe:** `RecipeRow.IsNsfw` is `CivitaiNsfw.IsCardNsfw(model)`; the page
+  filters the rows through `ContentRules.Filter` and says "{n} hidden by SFW mode" under them. The hidden ones are neither
+  rendered, ticked, counted nor downloaded. When every row is hidden the box stays with that line (not "Civitai lists no
+  resources"). A failed resource and an unlinked LoRA stay.
+- **The picture's address:** `IsPictureAddress` takes https on `civitai.com`, `civitai.red` and names under them, case
+  ignored; no IP address, trailing dot, user part or port other than 443.
+- **Redirects, measured** (2026-12-18, anonymous, no key, redirects not followed, headers only) on the picture addresses of
+  143992601, 69852268 and 65653762, as the API names them (`image.civitai.com/…/original=true/….jpeg`): each answered **301**
+  to `https://blobs-b2.civitai.com/file/blobs-managed-public/…`, which answered 200 with the file (image/png 2.4 MB,
+  image/jpeg 224 KB, image/png 8.3 MB). Only Civitai's own host, so the rule is the plan's first branch: the pictures'
+  handler has `AllowAutoRedirect = false`, the client follows 301, 302, 303, 307 and 308 by hand, every hop checked by
+  `IsPictureAddress` ("Civitai sent the picture's address on to another site."), at most 5; the sixth is refused with
+  "Civitai sent the picture's address on too many times." (a sentence the coordinator did not give). A relative `Location`
+  is taken against the hop's address.
+- **The size:** at most 200 MB (`CivitaiSiteClient.PictureLimit`). A `Content-Length` above it is refused before the body is
+  read; the copy goes chunk by chunk and stops before the chunk that would pass it. Both say "the picture is larger than
+  200 MB" inside "Could not download the original image file (…)."; the service deletes the staging folder as for any failed
+  download. The limit is a constructor argument so the service's tests use a small one (the sentence names 200 MB all the
+  same).
+- A prompt that was read and is empty reads "none given", one not read "unknown" (as the negative prompt).
+- Accepted as they are (coordinator): "The download could not be added: {message}"; the foot's "Download" when nothing can
+  be downloaded; civitai.red for an NSFW picture's "Open on Civitai"; the long prompt's four lines; the one column when
+  narrow; `RecipeStatus` judging by the version id or the primary file's hash.

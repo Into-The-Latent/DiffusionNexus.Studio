@@ -732,13 +732,23 @@ with their weights and whether they are installed.
   Civitai (…). Showing the saved copy." when Civitai fails, "The recipe could not be saved: …" when the save fails.
 - **Only `DiffusionNexus.Studio.Civitai` talks to Civitai:** the API through `ICivitaiClient`, the page data
   (`image.getGenerationData`, with the key as Bearer, to `civitai.com` only, on a client that follows no redirect) and the
-  picture file (https on Civitai's own hosts only, no key, 2 minutes) through `ICivitaiSiteClient`. Nothing is asked while
+  picture file through `ICivitaiSiteClient`. Nothing is asked while
   typing: the search box's row only reads the link (`CivitaiLinkSearchSource.PictureIdOf`); the page asks when it opens.
   A picture link never narrows a page and gets no "Search Civitai for …" row; a post link and a bare number get no row.
+- **The picture file** (review round 1): only https on Civitai's own domains, `civitai.com` / `civitai.red` and names under
+  them, case ignored; never an IP address, a trailing dot, a user part or another port (`IsPictureAddress`). No key, 2
+  minutes, at most 200 MB ("the picture is larger than 200 MB": an announced size is refused before a byte is written, a
+  longer body is cut off and its staging folder deleted). Civitai answers a picture's address with a 301 to its file store
+  (`blobs-b2.civitai.com`): the pictures' handler follows no redirect itself, the client follows them by hand, each hop
+  checked by the same rule ("Civitai sent the picture's address on to another site."), at most 5 ("… on too many times.").
 - **SFW mode and an NSFW (or unrated) picture:** the whole recipe is withheld, picture, prompt and names: "This picture is
   rated {label}. In SFW mode Studio does not show its recipe." Switching to NSFW shows it without asking again.
+- **SFW mode and an NSFW model in a safe picture's recipe** (review round 1): its row is left out (`CivitaiNsfw.IsCardNsfw`,
+  as Browse judges a card, through `ContentRules.Filter`), and a line under the rows says "{n} hidden by SFW mode". It is not
+  ticked, counted or downloaded. A failed resource and an unlinked LoRA have no rating and stay.
 - **The page judges its rows through the offers** (`ICivitaiOffers.OfferFor` with what is installed, read once and again,
-  coalesced, on `CardsChanged`, the queue's `Changed` and the library opening). "Checking your library" until it is known.
+  coalesced, on `CardsChanged`, the queue's `Changed` and the library opening). A LoRA's row says "Checking your library"
+  until it is known; a model never waits (review round 1): it is judged at once with the queue's finished downloads.
   Only a free LoRA can be ticked; "Download the missing" makes the offers' requests (one pick per model, asked by "Recipe")
   and adds them through `IDownloads`; a model has its own "Download…" (the dialog); early access has the `WaitButton`.
   The picture comes from `GET /recipes/pictures/{id}` (`RecipePictureEndpoint`), which serves only the file `IRecipes`
