@@ -12,6 +12,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The transfer: FileDownloader.DownloadResumableAsync (pause, continue after a restart, the key, the hash before the
+         final name). From GitHub Packages (nuget.config, GITHUB_PACKAGES_TOKEN). -->
+    <PackageReference Include="DiffusionNexus.Installer.SDK.Services" Version="2.8.0" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../DiffusionNexus.Studio.Civitai/DiffusionNexus.Studio.Civitai.csproj" />
     <ProjectReference Include="../DiffusionNexus.Studio.Core/DiffusionNexus.Studio.Core.csproj" />
     <!-- The LoRA handler stores what arrived through ILoraLibrary; the offers ask it what is installed. -->
