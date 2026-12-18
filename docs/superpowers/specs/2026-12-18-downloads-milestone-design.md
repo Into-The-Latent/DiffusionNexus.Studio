@@ -294,3 +294,20 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   Against the review's four mutations (the removal's mark not saved, a drive away read as "gone", an add that answers with
   the done job whatever its file holds, a pause not saved when pressed) the guarantee tests now fail, the scenario each time.
   The Downloads tests take about 38 s (31 s before).
+- **The review of #53** found four more small points:
+  - **A file held only a moment** (a virus scanner lets go 200 ms later) left a failed row at the start. A file that is there
+    but cannot be read is now read again, ten times `DownloadsOptions.HeldFileRetry` (200 ms) apart, before it is "not right
+    now": in `CheckFileAsync` (the start, a retried hand-over, an add, "Try again") and for the job's own name in
+    `CollisionPolicy.ResolveAsync` (`ownRetry`). The wait honours the caller's token and is never under the lock; a drive
+    that is away is answered at once. The tests shorten the pause.
+  - **"Try again" recognises its own file by the start's rule:** a file under the job's stored name with no part beside it is
+    checked by its hash, else its size, before the collision rule (which knew only the hash): a size-only request killed in
+    the rename window and failed at the start no longer fetches its file again under a second name. A request with neither
+    keeps the old behaviour.
+  - **Tests that read the list** wait out a save and read again for a moment (`ReadPatiently`, `SettledListAsync`):
+    `TheFile_HoldsNoKey` failed once in ten runs while a save moved a new list into place.
+  - **A killed queue does nothing in the guarantee tests:** its handler returns at once and reads nothing, and its list
+    writes are refused (its transport was already cut: no part, no rename, no delete).
+  - **The replay's gap:** an add of a key kept clearing the pause of that key's job. It now keeps the pause of a job that is
+    paused at that moment (an add never continues a paused job); the scenario asks for a paused key again. No fault of the
+    queue showed; an add that continued a paused job fails the scenario and a random kill seed.

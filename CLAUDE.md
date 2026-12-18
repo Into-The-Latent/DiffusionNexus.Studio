@@ -414,7 +414,10 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     OWN name taken (`ownPath`), for every other job any of the three files does.
   - Round 4: a job's file is checked with three answers (`CheckFileAsync`): its own; not its own; or not right now (its drive
     is away: "The drive is not there right now: {root}"; another program holds it: "The file is in use by another program
-    right now: {path}"). "Not right now" never closes a hand-over or forgets a done job, at the start, on a retry or on an add.
+    right now: {path}"). A held file is read again first (#53 review: ten times `DownloadsOptions.HeldFileRetry`, 200 ms,
+    apart; the caller's token ends the wait; never under the lock); a drive that is away is answered at once. "Try again"
+    checks a file under the job's stored name with no part beside it by the same rule (its hash, else its size) before the
+    collision rule. "Not right now" never closes a hand-over or forgets a done job, at the start, on a retry or on an add.
     The add compares the recorded hash too when the size matches (two versions of a LoRA often have one size).
   - #53: the start's check of a file a kill left under the job's name has the same three answers: "not right now" fails the
     job with that sentence and keeps its name ("Try again" and the next start look again); it is never taken for a stranger's
@@ -470,7 +473,9 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     runs nor waits to run after the start; a job whose Remove was pressed with bytes in its part never comes back to be
     fetched from zero. A kill point is also taken right after each Pause. The random runs meet a drive that is away (its name
     stays taken), a file another program holds and one it replaced (asked for again before settling), and files held while
-    Studio starts after a kill; a kill point with a complete file left unmarked is replayed once more with it held. Each of
+    Studio starts after a kill; a kill point with a complete file left unmarked is replayed once more with it held. A killed
+    queue does nothing more (its transport is cut, its handler dead, its saves refused), and an add keeps a paused job's
+    pause. Tests that read the list directly wait out a save and read patiently (`SettledListAsync`, `ReadPatiently`). Each of
     the review's four mutations (no mark save, "away" read as gone, an add that ignores the file, a pause not saved) fails them.
   **New queue behaviour must pass them**; a fault they find gets its own test as well.
 - **What the row shows:** a job being handed over reads "Adding it to your library" (no bar, no Pause, no Cancel). A finished row
