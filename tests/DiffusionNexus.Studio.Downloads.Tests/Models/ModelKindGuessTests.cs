@@ -16,7 +16,7 @@ public sealed class ModelKindGuessTests
     [InlineData(CivitaiModelType.Checkpoint, "x.gguf", DownloadKind.DiffusionModel)]
     [InlineData(CivitaiModelType.Checkpoint, "Flux-Q4_K_M.GGUF", DownloadKind.DiffusionModel)]
     public void FromCivitai_ProposesTheKind(CivitaiModelType type, string? fileName, DownloadKind expected) =>
-        ModelKindGuess.FromCivitai(type, fileName, null).Should().Be(expected);
+        ModelKindGuess.FromCivitai(type, fileName, null, "SDXL 1.0").Should().Be(expected);
 
     [Theory]
     [InlineData(CivitaiModelType.TextualInversion)]
@@ -25,7 +25,7 @@ public sealed class ModelKindGuessTests
     [InlineData(CivitaiModelType.Upscaler)]
     [InlineData(CivitaiModelType.Other)]
     public void FromCivitai_AnyOtherType_ProposesNothing(CivitaiModelType type) =>
-        ModelKindGuess.FromCivitai(type, "x.safetensors", null).Should().BeNull();
+        ModelKindGuess.FromCivitai(type, "x.safetensors", null, "SDXL 1.0").Should().BeNull();
 
     [Theory]
     // The folders of the path first.
@@ -179,7 +179,8 @@ public sealed class ModelKindGuessTests
     // A training run's folder is no checkpoint folder.
     [InlineData("checkpoint-1000/pytorch_lora_weights.safetensors", null)]
     [InlineData("output/checkpoint-250/model.safetensors", null)]
-    [InlineData("checkpoints-1000/model.safetensors", DownloadKind.Checkpoint)]
+    // Review round 4 (SMALL 1): only a folder named exactly "checkpoint" or "checkpoints" is the Checkpoint rule.
+    [InlineData("checkpoints-1000/model.safetensors", null)]
     [InlineData("checkpoint/model.safetensors", DownloadKind.Checkpoint)]
     public void FromFile_RoundThreeRules(string path, DownloadKind? expected) =>
         ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().Be(expected);
@@ -189,11 +190,12 @@ public sealed class ModelKindGuessTests
     [Theory]
     [InlineData("sdxl_vae.safetensors")]
     [InlineData("vae/diffusion_pytorch_model.safetensors")]
-    public void AVaeProposal_ForAFileAboveTwoGigabytes_IsDropped(string path)
+    public void AVaeProposal_ForAFileAboveFourGigabytes_IsDropped(string path)
     {
+        // Review round 4 (SMALL 3): the limit is 4 GB.
         ModelKindGuess.FromFile(path, FileNameOf(path), 6900 * MB).Should().BeNull();
-        ModelKindGuess.FromFile(path, FileNameOf(path), 2048 * MB + 1).Should().BeNull();
-        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "big_vae.safetensors", 6900 * MB).Should().BeNull();
+        ModelKindGuess.FromFile(path, FileNameOf(path), 4096 * MB + 1).Should().BeNull();
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "big_vae.safetensors", 6900 * MB, "SDXL 1.0").Should().BeNull();
     }
 
     [Theory]
@@ -202,17 +204,260 @@ public sealed class ModelKindGuessTests
     public void AVaeProposal_ForA335MegabyteFile_OrAnUnknownSize_Stays(string path)
     {
         ModelKindGuess.FromFile(path, FileNameOf(path), 335 * MB).Should().Be(DownloadKind.Vae);
-        ModelKindGuess.FromFile(path, FileNameOf(path), 2048 * MB).Should().Be(DownloadKind.Vae, "2 GB itself is not above");
+        ModelKindGuess.FromFile(path, FileNameOf(path), 2820 * MB).Should().Be(DownloadKind.Vae, "Wan 2.2's VAE is 2.8 GB");
+        ModelKindGuess.FromFile(path, FileNameOf(path), 4096 * MB).Should().Be(DownloadKind.Vae, "4 GB itself is not above");
         ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().Be(DownloadKind.Vae);
-        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", 335 * MB).Should().Be(DownloadKind.Vae);
-        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", null).Should().Be(DownloadKind.Vae);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", 335 * MB, null).Should().Be(DownloadKind.Vae);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", null, null).Should().Be(DownloadKind.Vae);
     }
 
     [Fact]
     public void TheSize_TakesNothingElseAway()
     {
         ModelKindGuess.FromFile("t5xxl_fp16.safetensors", "t5xxl_fp16.safetensors", 9500 * MB).Should().Be(DownloadKind.TextEncoder);
-        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "big.safetensors", 22000 * MB).Should().Be(DownloadKind.Checkpoint);
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "big.safetensors", 22000 * MB, "SDXL 1.0").Should().Be(DownloadKind.Checkpoint);
+    }
+
+    // ---- Review round 4 of #46: 171 more real file names (the reviewer's list), with what Studio proposes ----
+
+    private const DownloadKind TE = DownloadKind.TextEncoder;
+    private const DownloadKind VAE = DownloadKind.Vae;
+    private const DownloadKind DM = DownloadKind.DiffusionModel;
+    private const DownloadKind CK = DownloadKind.Checkpoint;
+
+    // path in repository (with the name), size in MB (null: unknown), what Studio proposes. Where that is not what ComfyUI
+    // wants the comment says so: none instead of a kind is a choice left to the user, never a wrong folder.
+    public static TheoryData<string, long?, DownloadKind?> RealNamesRoundFour => new()
+    {
+        { "t5xxl_fp8_e4m3fn.safetensors", 4700, TE },
+        { "t5xxl_fp8_e4m3fn_scaled.safetensors", 4900, TE },
+        { "clip_g.safetensors", 1300, TE },
+        { "split_files/text_encoders/clip_l.safetensors", 235, TE },
+        { "split_files/text_encoders/llama_3.1_8b_instruct_fp8_scaled.safetensors", 8500, TE },
+        { "llama_3.1_8b_instruct_fp8_scaled.safetensors", 8500, null }, // ComfyUI wants TE
+        { "split_files/text_encoders/gemma_3_12B_it.safetensors", 24000, TE },
+        { "qwen_2.5_vl_7b_fp8_scaled.safetensors", 9000, null }, // ComfyUI wants TE
+        { "umt5-xxl-enc-bf16.safetensors", 11000, TE },
+        { "umt5-xxl-enc-fp8_e4m3fn.safetensors", 6700, TE },
+        { "clip_l_hidream.safetensors", 240, TE },
+        { "clip_g_hidream.safetensors", 1390, TE },
+        { "text_encoder/model.safetensors", 492, TE },
+        { "text_encoder_2/model.fp16.safetensors", 1390, TE },
+        { "text_encoder_3/model-00001-of-00002.safetensors", 4990, TE },
+        { "t5-v1_1-xxl-encoder-f16.gguf", 9500, TE },
+        { "umt5-xxl-encoder-Q8_0.gguf", 6000, TE },
+        { "ViT-L-14-TEXT-detail-improved-hiT-GmP-TE-only-HF.safetensors", 246, null }, // ComfyUI wants TE
+        { "split_files/text_encoders/oldt5_xxl_fp8_e4m3fn_scaled.safetensors", 4900, TE },
+        { "oldt5_xxl_fp8_e4m3fn_scaled.safetensors", 4900, null }, // ComfyUI wants TE
+        { "byt5_small_glyphxl_fp16.safetensors", 440, null }, // ComfyUI wants TE
+        { "t2i/clip_text_encoder/pytorch_model.bin", 1400, TE },
+        { "t2i/mt5/pytorch_model.bin", 6600, null }, // ComfyUI wants TE
+        { "llava_llama3_fp16.safetensors", 16000, null }, // ComfyUI wants TE
+        { "chatglm3-fp16.safetensors", 12500, null }, // ComfyUI wants TE
+        { "Qwen2.5-VL-7B-Instruct-UD-Q4_K_XL.gguf", 4700, null }, // ComfyUI wants TE
+        { "gemma-3-12b-it-qat-Q4_0.gguf", 6900, null }, // ComfyUI wants TE
+        { "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors", 2500, null },
+        { "CLIP-ViT-bigG-14-laion2B-39B-b160k.safetensors", 3700, null },
+        { "open_clip_pytorch_model.bin", 3900, null },
+        { "open_clip_model.safetensors", 3900, null },
+        { "models/image_encoder/model.safetensors", 2500, null },
+        { "sdxl_models/image_encoder/model.safetensors", 3700, null },
+        { "clip_vision_vit_h.safetensors", 1260, null },
+        { "image_encoder/model.safetensors", 1260, null },
+        { "clip-vit-large-patch14/model.safetensors", 1700, null },
+        { "clip_vision_l.safetensors", 300, null },
+        { "wan21NSFWClipVisionH_v10.safetensors", 1260, null },
+        { "CLIP-GmP-ViT-L-14/ViT-L-14-GmP-ft-state_dict.pt", 1700, null },
+        { "ae.safetensors", 335, null }, // ComfyUI wants VAE
+        { "split_files/vae/ae.safetensors", 335, VAE },
+        { "flux2-vae.safetensors", 336, VAE },
+        { "split_files/vae/flux2-vae.safetensors", 336, VAE },
+        { "wan_2.1_vae.safetensors", 254, VAE },
+        { "wan2.2_vae.safetensors", 1410, VAE },
+        { "Wan2.1_VAE.pth", 508, VAE },
+        { "Wan2.2_VAE.pth", 2820, VAE },
+        { "Wan2_2_VAE_bf16.safetensors", 1410, VAE },
+        { "hunyuan-video-t2v-720p/vae/pytorch_model.pt", 986, VAE },
+        { "hunyuanvideo15_vae_fp16.safetensors", 2400, VAE },
+        { "vae-ft-mse-840000-ema-pruned.safetensors", 335, VAE },
+        { "vae-ft-ema-560000-ema-pruned.ckpt", 335, VAE },
+        { "Anything-V3.0.vae.pt", 823, VAE },
+        { "anything-v4.0.vae.pt", 823, VAE },
+        { "Counterfeit-V2.5.vae.pt", 823, VAE },
+        { "orangemix.vae.pt", 823, VAE },
+        { "kl-f8-anime2.ckpt", 405, null }, // ComfyUI wants VAE
+        { "ClearVAE_V2.3.safetensors", 335, null }, // ComfyUI wants VAE
+        { "sdxl.vae.safetensors", 335, VAE },
+        { "t2i/sdxl-vae-fp16-fix/diffusion_pytorch_model.safetensors", 335, VAE },
+        { "vae_1_0/diffusion_pytorch_model.safetensors", 335, VAE },
+        { "split_files/vae/mochi_vae.safetensors", 920, VAE },
+        { "split_files/vae/hunyuan_image_2.1_vae_fp16.safetensors", 400, VAE },
+        { "LTX2_video_vae_bf16.safetensors", 2400, VAE },
+        { "cosmos_cv8x8x8_1.0.safetensors", 400, null }, // ComfyUI wants VAE
+        { "taesd_decoder.pth", 5, null },
+        { "vae_approx/taesdxl_decoder.pth", 5, null },
+        { "taef1_decoder.safetensors", 5, null },
+        { "lighttaew2_1.safetensors", 22, null },
+        { "flux1-dev-fp8-e4m3fn.safetensors", 11900, null }, // ComfyUI wants DM
+        { "flux1-kontext-dev.safetensors", 23800, null }, // ComfyUI wants DM
+        { "split_files/diffusion_models/flux1-krea-dev_fp8_scaled.safetensors", 11900, DM },
+        { "split_files/diffusion_models/flux2_dev_fp8mixed.safetensors", 35000, DM },
+        { "flux2-dev-Q4_K_M.gguf", 18000, DM },
+        { "flux1-fill-dev-Q8_0.gguf", 12700, DM },
+        { "Wan2.2-I2V-A14B-LowNoise-Q8_0.gguf", 15400, DM },
+        { "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", 14300, null }, // ComfyUI wants DM
+        { "Wan2_1-T2V-14B_fp8_e4m3fn.safetensors", 14300, null }, // ComfyUI wants DM
+        { "Wan2.1_14B_VACE-Q8_0.gguf", 17000, DM },
+        { "hunyuan-video-t2v-720p/transformers/mp_rank_00_model_states.pt", 25600, null }, // ComfyUI wants DM
+        { "hunyuan-video-t2v-720p-Q4_K_M.gguf", 7900, DM },
+        { "ltxv-13b-0.9.8-distilled-Q4_K_M.gguf", 8000, DM },
+        { "Chroma1-HD-Q8_0.gguf", 9600, DM },
+        { "hidream_i1_full_fp8.safetensors", 17000, null }, // ComfyUI wants DM
+        { "sdxl_lightning_4step_unet.safetensors", 5100, DM },
+        { "Hyper-SDXL-1step-Unet-Comfyui.fp16.safetensors", 5100, DM },
+        { "unet/diffusion_pytorch_model.fp16.safetensors", 5100, DM },
+        { "transformer/diffusion_pytorch_model-00001-of-00003.safetensors", 9900, DM },
+        { "Qwen-Image-Edit-2509-Q8_0.gguf", 21800, DM },
+        { "qwen-image-edit-2511-Q4_K_M.gguf", 13000, DM },
+        { "Z-Image-Turbo-Q8_0.gguf", 7200, DM },
+        { "HunyuanImage-2.1-Q4_K_M.gguf", 10000, DM },
+        { "Phantom_Wan_14B-Q4_K_M.gguf", 9000, DM },
+        { "wan2.2_ti2v_5B_fp16.safetensors", 10000, null }, // ComfyUI wants DM
+        { "iclight_sd15_fc_unet_ldm.safetensors", 1700, DM },
+        { "ace_step_transformer/diffusion_pytorch_model.safetensors", 6600, DM }, // ComfyUI wants null
+        { "v1-5-pruned-emaonly-fp16.safetensors", 2100, null }, // ComfyUI wants CK
+        { "sd3.5_large_fp8_scaled.safetensors", 14900, null }, // ComfyUI wants CK
+        { "sd3.5_medium_incl_clips_t5xxlfp8scaled.safetensors", 10900, null }, // ComfyUI wants CK
+        { "ponyDiffusionV6XL_v6StartWithThisOne.safetensors", 6900, null }, // ComfyUI wants CK
+        { "illustriousXL_v01.safetensors", 6900, null }, // ComfyUI wants CK
+        { "noobaiXLNAIXL_vPred10Version.safetensors", 6900, null }, // ComfyUI wants CK
+        { "realvisxlV50_v50LightningBakedvae.safetensors", 6900, null }, // ComfyUI wants CK
+        { "epicrealism_naturalSinRC1VAE.safetensors", 2100, null }, // ComfyUI wants CK
+        { "ponyRealism_V22MainVAE.safetensors", 6900, null }, // ComfyUI wants CK
+        { "realisticVisionV60B1_v51HyperVAE.safetensors", 2100, null }, // ComfyUI wants CK
+        { "Realistic_Vision_V6.0_NV_B1_fp16.safetensors", 2100, null }, // ComfyUI wants CK
+        { "Realistic_Vision_V5.1_fp16-no-ema.safetensors", 2100, null }, // ComfyUI wants CK
+        { "Realistic_Vision_V5.1-inpainting_fp16-no-ema.safetensors", 2100, null }, // ComfyUI wants CK
+        { "anything-v4.5-vae-swapped.safetensors", 4270, null }, // ComfyUI wants CK
+        { "anything-v4.5-vae-swapped.safetensors", null, VAE }, // ComfyUI wants CK
+        { "AbsoluteReality_1.8.1_pruned.safetensors", 2100, null }, // ComfyUI wants CK
+        { "sd-v1-5-inpainting.ckpt", 4270, null }, // ComfyUI wants CK
+        { "512-inpainting-ema.safetensors", 5200, null }, // ComfyUI wants CK
+        { "v2-1_768-ema-pruned.safetensors", 5200, null }, // ComfyUI wants CK
+        { "sd_xl_turbo_1.0_fp16.safetensors", 6900, null }, // ComfyUI wants CK
+        { "svd_xt.safetensors", 9500, null }, // ComfyUI wants CK
+        { "ltx-video-2b-v0.9.5.safetensors", 6300, null }, // ComfyUI wants CK
+        { "ltx-2-19b-dev-fp8.safetensors", 27000, null }, // ComfyUI wants CK
+        { "flux1-dev-fp8.safetensors", 17200, null }, // ComfyUI wants CK
+        { "flux1-schnell-fp8.safetensors", 17200, null }, // ComfyUI wants CK
+        { "Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors", 7100, null }, // ComfyUI wants CK
+        { "RealVisXL_V4.0.safetensors", 6900, null }, // ComfyUI wants CK
+        { "DreamShaperXL_Turbo_v2_1.safetensors", 6900, null }, // ComfyUI wants CK
+        { "sdxlUnstableDiffusers_v11Rundiffusion.safetensors", 6900, null }, // ComfyUI wants CK
+        { "ace_step_v1_3.5b.safetensors", 7700, null }, // ComfyUI wants CK
+        { "stable_cascade_stage_b.safetensors", 6200, null }, // ComfyUI wants CK
+        { "hunyuan_dit_1.2.safetensors", 8200, null }, // ComfyUI wants CK
+        { "checkpoints/model.ckpt", 4000, CK },
+        { "diffusion_pytorch_model_promax.safetensors", 2500, null },
+        { "controlnet/diffusion_pytorch_model.safetensors", 1400, null },
+        { "ControlNetModel/diffusion_pytorch_model.safetensors", 2500, null },
+        { "control_v11f1p_sd15_depth.pth", 1400, null },
+        { "flux-depth-controlnet-v3.safetensors", 1500, null },
+        { "Qwen-Image-InstantX-ControlNet-Union.safetensors", 3500, null },
+        { "split_files/model_patches/qwen_image_canny_diffsynth_controlnet.safetensors", 2400, null },
+        { "ip-adapter-plus_sdxl_vit-h.safetensors", 850, null },
+        { "ip-adapter-faceid-plusv2_sd15.bin", 150, null },
+        { "ip_adapter.safetensors", 900, null },
+        { "4x-UltraSharp.pth", 67, null },
+        { "RealESRGAN_x4plus_anime_6B.pth", 18, null },
+        { "4xNomos8kSCHAT-L.pth", 330, null },
+        { "2x-AnimeSharpV4_RCAN.safetensors", 30, null },
+        { "mm_sd_v15_v2.ckpt", 1800, null },
+        { "v3_sd15_mm.ckpt", 1600, null },
+        { "AnimateLCM_sd15_t2v.ckpt", 1800, null },
+        { "hsxl_temporal_layers.f16.safetensors", 470, null },
+        { "EasyNegative.safetensors", 1, null },
+        { "negativeXL_D.safetensors", 1, null },
+        { "lcm-lora-sdxl/pytorch_lora_weights.safetensors", 394, null },
+        { "Wan21_CausVid_14B_T2V_lora_rank32.safetensors", 320, null },
+        { "Wan2.2-Lightning_T2V-A14B-4steps-lora_HIGH_fp16.safetensors", 600, null },
+        { "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors", 740, null },
+        { "Qwen-Image-Lightning-8steps-V1.1.safetensors", 1700, null },
+        { "Hyper-FLUX.1-dev-8steps-lora.safetensors", 1400, null },
+        { "flux1-redux-dev.safetensors", 130, null },
+        { "sam_vit_h_4b8939.pth", 2560, null },
+        { "process_checkpoint/det/yolov10m.onnx", 60, null },
+        { "process_checkpoint/pose2d/vitpose_h_wholebody.onnx", 2500, null },
+        { "process_checkpoint/sam2/sam2_hiera_large.pt", 900, null },
+        { "depth_anything_v2_vitl.pth", 1300, null },
+        { "face_yolov8m.pt", 52, null },
+        { "pulid_flux_v0.9.1.safetensors", 1100, null },
+        { "split_files/latent_upscale_models/ltx-2-spatial-upscaler-x2-1.0.safetensors", 1000, null },
+        { "ltxv-spatial-upscaler-0.9.7.safetensors", 500, null },
+        { "split_files/audio_encoders/wav2vec2_large_english_fp16.safetensors", 630, null },
+        { "music_dcae_f8c8/diffusion_pytorch_model.safetensors", 300, null },
+        { "vae/config.json", 1, null },
+        { "text_encoder/config.json", 1, null },
+        { "tokenizer/vocab.json", 1, null },
+        { "vae_decoder/model.onnx", 200, null },
+    };
+
+    [Theory]
+    [MemberData(nameof(RealNamesRoundFour))]
+    public void FromFile_RealNames_RoundFour(string path, long? sizeMb, DownloadKind? proposed) =>
+        ModelKindGuess.FromFile(path, FileNameOf(path), sizeMb * MB).Should().Be(proposed);
+
+    [Theory]
+    // BIG 2: CLIP vision files are no text encoders.
+    [InlineData("CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors", null)]
+    [InlineData("CLIP-ViT-bigG-14-laion2B-39B-b160k.safetensors", null)]
+    [InlineData("open_clip_pytorch_model.bin", null)]
+    [InlineData("open_clip_model.safetensors", null)]
+    [InlineData("open-clip-model.safetensors", null)]
+    [InlineData("clip-vit-large-patch14/model.safetensors", null)]
+    [InlineData("clip_l.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip_g.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("split_files/text_encoders/clip_l.safetensors", DownloadKind.TextEncoder)]
+    // SMALL 1: a folder that only holds the word is no checkpoint folder.
+    [InlineData("process_checkpoint/det/yolov10m.onnx", null)]
+    [InlineData("process_checkpoint/pose2d/vitpose_h_wholebody.onnx", null)]
+    [InlineData("process_checkpoint/sam2/sam2_hiera_large.pt", null)]
+    [InlineData("checkpoints/model.ckpt", DownloadKind.Checkpoint)]
+    [InlineData("Checkpoints/model.safetensors", DownloadKind.Checkpoint)]
+    // SMALL 2: only a model file is proposed a kind.
+    [InlineData("vae/config.json", null)]
+    [InlineData("text_encoder/config.json", null)]
+    [InlineData("vae_decoder/model.onnx", null)]
+    [InlineData("tokenizer/vocab.json", null)]
+    [InlineData("vae/diffusion_pytorch_model.safetensors", DownloadKind.Vae)]
+    public void FromFile_RoundFourRules(string path, DownloadKind? expected) =>
+        ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().Be(expected);
+
+    [Fact]
+    public void TheFourGigabyteGuard_OnRealFiles()
+    {
+        ModelKindGuess.FromFile("Wan2.2_VAE.pth", "Wan2.2_VAE.pth", 2820 * MB).Should().Be(DownloadKind.Vae);
+        ModelKindGuess.FromFile("anything-v4.5-vae-swapped.safetensors", "anything-v4.5-vae-swapped.safetensors", 4270 * MB).Should().BeNull();
+    }
+
+    // ---- Review round 4 (BIG 1): a Civitai "Checkpoint" is one only for a family whose checkpoints are whole ----
+
+    public static TheoryData<string?, DownloadKind?> CivitaiBaseModels => new()
+    {
+        { "SDXL 1.0", CK }, { "SDXL Lightning", CK }, { "Pony", CK }, { "Illustrious", CK }, { "NoobAI", CK },
+        { "SD 1.5", CK }, { "SD 2.1", CK }, { "sdxl 1.0", CK }, { "Pony V7", null }, { "pony v7", null },
+        { "Flux.1 D", null }, { "Flux.1 Krea", null }, { "Qwen", null }, { "ZImageTurbo", null }, { "Wan Video 14B t2v", null },
+        { "Hunyuan Video", null }, { "Chroma", null }, { "HiDream", null }, { "SD 3.5", null }, { "Brand New 9", null }, { null, null },
+        { "", null },
+    };
+
+    [Theory]
+    [MemberData(nameof(CivitaiBaseModels))]
+    public void FromCivitai_ACheckpoint_IsOneOnlyForAWholeFamily(string? baseModel, DownloadKind? expected)
+    {
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "model.safetensors", 6900 * MB, baseModel).Should().Be(expected);
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "model-Q4_K_M.gguf", 6900 * MB, baseModel).Should().Be(DownloadKind.DiffusionModel);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", 335 * MB, baseModel).Should().Be(DownloadKind.Vae);
     }
 
     private static string FileNameOf(string path) => path.Split('/', '\\')[^1];

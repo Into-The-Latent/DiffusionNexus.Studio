@@ -13,6 +13,7 @@ namespace DiffusionNexus.Studio.Downloads.Tests;
 /// (another port: another server to the SDK and to HttpClient). The key reaches the first and never the second, also when a
 /// refused part makes the SDK renew the link through the first host. From the reviewer's scratch test.
 /// </summary>
+[Collection(Support.LocalListenersCollection.Name)]
 public sealed class SdkFileTransportRedirectTests(ITestOutputHelper output) : IDisposable
 {
     private const long Length = 70L * 1024 * 1024; // above the SDK's 64 MB parts threshold
@@ -62,6 +63,7 @@ public sealed class SdkFileTransportRedirectTests(ITestOutputHelper output) : ID
     {
         Directory.CreateDirectory(_root);
         int p1 = FreePort(), p2 = FreePort();
+        while (p2 == p1) p2 = FreePort();
         using var origin = new HttpListener();
         origin.Prefixes.Add($"http://localhost:{p1}/");
         using var cdn = new HttpListener();
