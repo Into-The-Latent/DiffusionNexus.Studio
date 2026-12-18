@@ -1135,4 +1135,26 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
         _downloads.Added[0].Single().TargetDirectory.Should().Be(Models + @"\checkpoints");
     }
+
+    [Fact]
+    public void TheModelsSide_WhileTheLibraryOpens_SaysNothingAboutInstalledLoras()
+    {
+        // Review round 1 of #46 (S7), from the reviewer's scratch test turned around.
+        WithModelFolder();
+        _settings.Settings = _settings.Settings with
+        {
+            BrowseCivitaiFilter = new BrowseFilterSetting("AllModels", [], "Newest", "AllTime", false, true, true),
+        };
+        _database.Status = DatabaseStatus.Opening;
+        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _answer = _ => Task.FromResult(Page(CheckpointModel(5), CheckpointModel(6)));
+
+        var cut = RenderWithCards(2);
+
+        Side(cut, "Models").ClassList.Should().Contain("on");
+        cut.FindAll(".bc-installed-unknown").Should().BeEmpty();
+
+        Side(cut, "LoRAs").Click();
+        cut.WaitForAssertion(() => cut.Find(".bc-installed-unknown").TextContent.Should().Be("Your library is still opening: installed LoRAs are not hidden yet."));
+    }
 }

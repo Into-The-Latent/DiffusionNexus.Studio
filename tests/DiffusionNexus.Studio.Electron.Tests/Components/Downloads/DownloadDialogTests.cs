@@ -1034,6 +1034,102 @@ public sealed class DownloadDialogTests : BunitContext
         Go(cut).HasAttribute("disabled").Should().BeFalse();
     }
 
+    // ---------- review round 1 of #46: the other files of a version (B1) and a LoRA folder as the target (S1) ----------
+
+    private static ModelOffer TwoFiles(OfferState primary, OfferState other, OfferState version) =>
+        new(500, "ZImage Turbo", "maker", "Checkpoint", null, false, null, null,
+            [
+                new VersionOffer(5002, "v2", "ZImageTurbo", 12L * 1024 * MB, version, null, "ZImage fp16.safetensors")
+                {
+                    Files =
+                    [
+                        new FileOffer(50021, "ZImage fp16.safetensors", 12L * 1024 * MB, "fp16", primary, true),
+                        new FileOffer(50022, "ZImage fp8.safetensors", 6L * 1024 * MB, "fp8", other, false),
+                    ],
+                },
+            ],
+            5002, false)
+        { IsModel = true, ProposedKind = DownloadKind.Checkpoint };
+
+    [Theory]
+    [InlineData(OfferState.Installed, "Installed")]
+    [InlineData(OfferState.InQueue, "Downloading")]
+    public void APrimaryDownloadedOrDownloading_LeavesTheOtherFilesWithinReach(OfferState primary, string chip)
+    {
+        var cut = OpenModel(TwoFiles(primary, OfferState.Free, primary));
+
+        Box(cut, "v2").HasAttribute("disabled").Should().BeFalse("a file of the version is free");
+        Box(cut, "v2").HasAttribute("checked").Should().BeTrue("the linked version, with its first free file");
+        File(cut, "ZImage fp16.safetensors").QuerySelector(".chip")!.TextContent.Should().Be(chip);
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+        Foot(cut).Should().StartWith("1 file · 6.0 GB");
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _offers.Picks.Single().FileIds.Should().Equal(50022);
+    }
+
+    [Fact]
+    public void AVersionWithoutAFreeFile_CannotBeTicked()
+    {
+        var cut = OpenModel(TwoFiles(OfferState.Installed, OfferState.InQueue, OfferState.Installed));
+
+        Box(cut, "v2").HasAttribute("disabled").Should().BeTrue();
+        Row(cut, "v2").QuerySelector(".chip")!.TextContent.Should().Be("Installed");
+        Files(cut).Should().BeEmpty();
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    private const string LoraFolderNote = "This folder is inside one of your LoRA folders. Programs that read it may list the file as a LoRA.";
+
+    [Theory]
+    [InlineData(Root)]
+    [InlineData(Root + @"\Models")]
+    public void AModel_PickedIntoALoraFolder_GetsTheNote(string picked)
+    {
+        _shell.PickedFolder = picked;
+        var cut = OpenModel();
+        cut.FindAll(".dl-outside").Should().BeEmpty("the model folder is no LoRA folder");
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .dl-outside").TextContent.Should().Be(LoraFolderNote));
+        Go(cut).HasAttribute("disabled").Should().BeFalse("it is allowed");
+    }
+
+    [Fact]
+    public void AModel_PickedElsewhere_GetsNoNote()
+    {
+        _shell.PickedFolder = @"W:\Elsewhere";
+        var cut = OpenModel();
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Elsewhere"));
+        cut.FindAll(".dl-outside").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AModelFolderInsideALoraFolder_GetsTheNote_ForAModelAndAHuggingFaceFile()
+    {
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Root + @"\All models", true, true)] },
+        };
+        _offers.Answers[ModelLink] = new OfferAnswer(FakeCivitaiOffers.ModelSample(), OfferProblem.None, null);
+        var model = Open(new DownloadAsk(ModelLink, null, "a link"));
+
+        model.Find(".dest .path").TextContent.Should().Be(Root + @"\All models\checkpoints");
+        model.Find(".dest .dl-outside").TextContent.Should().Be(LoraFolderNote);
+
+        _hf.Answers[HfLink] = HfFile();
+        var file = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(HfLink, null, "a link")).Add(d => d.OnClose, () => { }));
+        file.WaitForAssertion(() => file.Find(".dest .dl-outside").TextContent.Should().Be(LoraFolderNote));
+    }
+
     private sealed class FakeFreeSpace : IFreeSpace
     {
         public long? Free { get; set; } = 1000L * 1024 * MB;
