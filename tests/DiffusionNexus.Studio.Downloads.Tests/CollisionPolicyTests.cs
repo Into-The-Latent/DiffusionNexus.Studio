@@ -162,6 +162,125 @@ public sealed class CollisionPolicyTests : IDisposable
         resolution.TargetPath.Should().Be(Path.Combine(_dir, "V1_22.safetensors"));
     }
 
+    // ---------- #53 ----------
+
+    [Fact]
+    public async Task ResolveAsync_HashesEachExistingCandidateOnlyOnce()
+    {
+        // A 6 GB checkpoint read twice under the naming lock holds every other download for seconds.
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors"), "someone else's weights");
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1_42.safetensors"), "another one");
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1_2.safetensors"), "a third");
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Count(string path)
+        {
+            if (path.StartsWith(_dir, StringComparison.OrdinalIgnoreCase))
+                reads.Enqueue(Path.GetFileName(path));
+        }
+
+        CollisionPolicy.Hashing += Count;
+        try
+        {
+            var resolution = await Resolve("V1.safetensors", "42", Sha256Of("mine"));
+
+            resolution.TargetPath.Should().Be(Path.Combine(_dir, "V1_3.safetensors"));
+        }
+        finally
+        {
+            CollisionPolicy.Hashing -= Count;
+        }
+
+        reads.Should().OnlyHaveUniqueItems().And.HaveCount(3);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_TheJobsOwnNameHeldByAnotherProgram_IsNotPassedOver()
+    {
+        var own = Path.Combine(_dir, "V1.safetensors");
+        await File.WriteAllTextAsync(own, "mine");
+        await File.WriteAllTextAsync(own + ".part.json", "{}");
+
+        CollisionResolution resolution;
+        using (new FileStream(own, FileMode.Open, FileAccess.Read, FileShare.None))
+            resolution = await CollisionPolicy.ResolveAsync(_dir, "V1.safetensors", "42", Sha256Of("mine"), _ => false, CancellationToken.None, own);
+
+        resolution.TargetPath.Should().Be(own, "its own file may be complete: it is only held a moment");
+        resolution.InUse.Should().BeTrue();
+        resolution.ExistingContentMatches.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ACompleteCopyWithTheStateAKillLeftBesideIt_IsReused()
+    {
+        // The transport renames the part, then deletes its state: a kill between leaves the complete file with a lone state.
+        // A live transfer always has its part, and never writes over a file that is there: this one is finished.
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors"), "mine");
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors.part.json"), "{}");
+
+        var resolution = await Resolve("V1.safetensors", "42", Sha256Of("mine"));
+
+        resolution.TargetPath.Should().Be(Path.Combine(_dir, "V1.safetensors"));
+        resolution.ExistingContentMatches.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ACopyWithAnUnfinishedPartBesideIt_IsNotReused()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors"), "mine");
+        await File.WriteAllTextAsync(Path.Combine(_dir, "V1.safetensors.part"), "mi");
+
+        var resolution = await Resolve("V1.safetensors", "42", Sha256Of("mine"));
+
+        resolution.TargetPath.Should().Be(Path.Combine(_dir, "V1_42.safetensors"), "a part beside it belongs to a transfer");
+    }
+
+    [Fact]
+    public async Task ResolveAsync_TheJobsOwnNameHeldOnlyAMoment_IsReadAgain_AndReused()
+    {
+        var own = Path.Combine(_dir, "V1.safetensors");
+        await File.WriteAllTextAsync(own, "mine");
+
+        var held = new FileStream(own, FileMode.Open, FileAccess.Read, FileShare.None);
+        var resolving = CollisionPolicy.ResolveAsync(_dir, "V1.safetensors", "42", Sha256Of("mine"), _ => false, CancellationToken.None, own,
+            ownRetry: TimeSpan.FromMilliseconds(100));
+        await Task.Delay(150);
+        held.Dispose();
+        var resolution = await resolving;
+
+        resolution.TargetPath.Should().Be(own);
+        resolution.ExistingContentMatches.Should().BeTrue();
+        resolution.InUse.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ReadingTheJobsOwnNameAgain_IsCancellable()
+    {
+        var own = Path.Combine(_dir, "V1.safetensors");
+        await File.WriteAllTextAsync(own, "mine");
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+
+        using (new FileStream(own, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var resolving = CollisionPolicy.ResolveAsync(_dir, "V1.safetensors", "42", Sha256Of("mine"), _ => false, cancel.Token, own,
+                ownRetry: TimeSpan.FromSeconds(1));
+            await FluentActions.Awaiting(() => resolving).Should().ThrowAsync<OperationCanceledException>();
+        }
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AnotherNameHeldByAnotherProgram_IsPassedOver()
+    {
+        var foreign = Path.Combine(_dir, "V1.safetensors");
+        await File.WriteAllTextAsync(foreign, "someone else's weights");
+
+        CollisionResolution resolution;
+        using (new FileStream(foreign, FileMode.Open, FileAccess.Read, FileShare.None))
+            resolution = await Resolve("V1.safetensors", "42", Sha256Of("mine"));
+
+        resolution.TargetPath.Should().Be(Path.Combine(_dir, "V1_42.safetensors"));
+        resolution.InUse.Should().BeFalse();
+    }
+
     [Fact]
     public async Task ResolveAsync_PlainNameAccessDenied_CannotProveOwnership_SoItSuffixesWithoutThrowing()
     {
