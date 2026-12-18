@@ -57,4 +57,15 @@ internal sealed class FakeRecipes : IRecipes
     }
 
     public string? PictureFile(long imageId) => Pictures.GetValueOrDefault(imageId);
+
+    public Task StartAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    public Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<StoredRecipe>>([]);
+
+    public Task<RecipeChange> SetKeptAsync(IReadOnlyCollection<long> imageIds, bool kept, CancellationToken ct = default) =>
+        Task.FromResult(new RecipeChange(0, 0, null));
+
+    public Task<RecipeDelete> DeleteAsync(IReadOnlyCollection<long> imageIds, CancellationToken ct = default) =>
+        Task.FromResult(new RecipeDelete(0, 0, null));
 }

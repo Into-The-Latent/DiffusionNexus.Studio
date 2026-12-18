@@ -29,10 +29,11 @@ public sealed class RecipesTests : IDisposable
         try { Directory.Delete(Path.GetDirectoryName(_root)!, recursive: true); } catch { /* best-effort */ }
     }
 
-    private RecipesService NewRecipes(HttpMessageHandler? handler = null) => new(
+    private RecipesService NewRecipes(HttpMessageHandler? handler = null, Func<CancellationToken, Task<string?>>? oldAppRoot = null) => new(
         new CivitaiImageRecipeService(_client.Object, new CivitaiSiteClient(new HttpClient(handler ?? _http)), _keys, _root),
         new RecipeStore(_root),
-        _clock);
+        _clock,
+        oldAppRoot);
 
     private void HasImage(long id, params int[] versionIds) =>
         _client.Setup(c => c.GetImagesAsync(It.Is<CivitaiImagesQuery>(q => q.ImageId == id), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -343,6 +344,179 @@ public sealed class RecipesTests : IDisposable
 
         recipes.PictureFile(14).Should().BeNull();
         recipes.PictureFile(999).Should().BeNull();
+    }
+
+    // ---------- the list, keep, delete and the old app's recipes (#49) ----------
+
+    private static CivitaiImageRecipe Plain(long id) => new(
+        id,
+        new CivitaiModelImage { Id = id, Url = $"https://image.civitai.com/x/{id}.jpeg", Type = "image", BrowsingLevel = 1, Username = "someone" },
+        1,
+        null,
+        new ImageRecipeData { Format = RecipeFileFormat.Png, Source = RecipeDataSource.SettingsText, Prompt = "a cat" },
+        [],
+        []);
+
+    private void SaveDirectly(params long[] ids)
+    {
+        var store = new RecipeStore(_root);
+        foreach (var id in ids) store.Save(Plain(id), _clock.GetLocalNow());
+    }
+
+    /// <summary>Rewrites a saved recipe's file as a newer Studio would: a format this one does not know.</summary>
+    private void MakeNewerFormat(long id)
+    {
+        var path = Path.Combine(_root, id.ToString(System.Globalization.CultureInfo.InvariantCulture), "recipe.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        json["FormatVersion"] = SavedRecipe.CurrentFormat + 1;
+        File.WriteAllText(path, json.ToJsonString());
+    }
+
+    [Fact]
+    public async Task List_ReusesUnchangedRecipes()
+    {
+        SaveDirectly(1, 2);
+        var recipes = NewRecipes();
+        var first = await recipes.ListAsync();
+
+        recipes.Changed += _ => { };
+        var second = await recipes.ListAsync();
+
+        first.Select(r => r.ImageId).Should().BeEquivalentTo([1L, 2L]);
+        second.Should().HaveCount(2);
+        foreach (var stored in second)
+            stored.Should().BeSameAs(first.Single(r => r.ImageId == stored.ImageId), "an unchanged recipe.json is not parsed again");
+
+        await recipes.SetKeptAsync([1], true);
+        var third = await recipes.ListAsync();
+        third.Single(r => r.ImageId == 1).Saved!.Kept.Should().BeTrue();
+        third.Single(r => r.ImageId == 2).Should().BeSameAs(first.Single(r => r.ImageId == 2));
+    }
+
+    [Fact]
+    public async Task SetKept_OneLocked_SaysSo_AndDoesTheOthers()
+    {
+        SaveDirectly(1, 2, 3);
+        var recipes = NewRecipes();
+        await recipes.ListAsync();
+        var changed = new List<long>();
+        recipes.Changed += id => { lock (changed) changed.Add(id); };
+
+        RecipeChange change;
+        // Another program holds recipe 2's file for a moment (a backup, a virus scanner).
+        using (new FileStream(Path.Combine(_root, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            change = await recipes.SetKeptAsync([1, 2, 3], kept: true);
+        }
+
+        change.Done.Should().Be(2);
+        change.NewerFormatLeft.Should().Be(0);
+        change.Problem.Should().StartWith("Could not change the recipe: ");
+        var store = new RecipeStore(_root);
+        store.TryLoad(1)!.Saved!.Kept.Should().BeTrue();
+        store.TryLoad(2)!.Saved!.Kept.Should().BeFalse();
+        store.TryLoad(3)!.Saved!.Kept.Should().BeTrue();
+        changed.Should().BeEquivalentTo([1L, 3L]);
+    }
+
+    [Fact]
+    public async Task SetKept_LeavesNewerFormatAlone_AndCountsIt()
+    {
+        SaveDirectly(1, 2);
+        MakeNewerFormat(2);
+        var before = File.ReadAllText(Path.Combine(_root, "2", "recipe.json"));
+        var recipes = NewRecipes();
+
+        var change = await recipes.SetKeptAsync([1, 2], kept: true);
+
+        change.Should().Be(new RecipeChange(Done: 1, NewerFormatLeft: 1, Problem: null));
+        File.ReadAllText(Path.Combine(_root, "2", "recipe.json")).Should().Be(before);
+        new RecipeStore(_root).TryLoad(1)!.Saved!.Kept.Should().BeTrue();
+
+        (await recipes.SetKeptAsync([1], kept: true)).Should().Be(new RecipeChange(0, 0, null), "it is kept already");
+    }
+
+    [Fact]
+    public async Task Delete_ReturnsWhatWasFreed()
+    {
+        SaveDirectly(1, 2, 3);
+        File.WriteAllBytes(Path.Combine(_root, "1", "original.png"), new byte[1000]);
+        var broken = Path.Combine(_root, "9");
+        Directory.CreateDirectory(broken);
+        File.WriteAllText(Path.Combine(broken, "recipe.json"), "{ not json");
+        var recipes = NewRecipes();
+        var sizes = (await recipes.ListAsync()).ToDictionary(r => r.ImageId, r => r.SizeBytes);
+        var changed = new List<long>();
+        recipes.Changed += id => { lock (changed) changed.Add(id); };
+
+        var deleted = await recipes.DeleteAsync([1, 9, 77]);
+
+        deleted.Should().Be(new RecipeDelete(Deleted: 2, BytesFreed: sizes[1] + sizes[9], Problem: null));
+        sizes[1].Should().BeGreaterThan(1000);
+        Directory.Exists(Path.Combine(_root, "1")).Should().BeFalse();
+        Directory.Exists(broken).Should().BeFalse("an unreadable recipe can be deleted");
+        Directory.Exists(Path.Combine(_root, "2")).Should().BeTrue();
+        changed.Should().BeEquivalentTo([1L, 9L]);
+    }
+
+    [Fact]
+    public async Task Delete_OneLocked_SaysSo_AndDoesTheOthers()
+    {
+        SaveDirectly(1, 2);
+        var recipes = NewRecipes();
+
+        RecipeDelete deleted;
+        using (new FileStream(Path.Combine(_root, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            deleted = await recipes.DeleteAsync([1, 2]);
+        }
+
+        deleted.Deleted.Should().Be(1);
+        deleted.Problem.Should().StartWith("Could not delete 1 recipe: ");
+        Directory.Exists(Path.Combine(_root, "1")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Start_BringsTheOldRecipesOver_Once()
+    {
+        var old = Path.Combine(Path.GetDirectoryName(_root)!, "old", "Recipes");
+        var oldStore = new RecipeStore(old);
+        oldStore.Save(Plain(1), _clock.GetLocalNow());
+        oldStore.Save(Plain(2), _clock.GetLocalNow());
+        oldStore.SetKept([2], true);
+        var asked = 0;
+        var recipes = NewRecipes(oldAppRoot: _ =>
+        {
+            Interlocked.Increment(ref asked);
+            return Task.FromResult<string?>(old);
+        });
+        var changed = new List<long>();
+        recipes.Changed += id => { lock (changed) changed.Add(id); };
+
+        await Task.WhenAll(recipes.StartAsync(), recipes.StartAsync());
+
+        var listed = await recipes.ListAsync();
+        listed.Select(r => r.ImageId).Should().BeEquivalentTo([1L, 2L]);
+        listed.Single(r => r.ImageId == 2).Saved!.Kept.Should().BeTrue();
+        changed.Should().BeEquivalentTo([1L, 2L]);
+        asked.Should().Be(1);
+        _client.Invocations.Should().BeEmpty("the start asks Civitai nothing");
+        _http.Calls.Should().Be(0);
+
+        // A later start (the next run) finds the marker: a recipe the user deleted does not come back.
+        await recipes.DeleteAsync([1]);
+        await NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(old)).StartAsync();
+        (await recipes.ListAsync()).Select(r => r.ImageId).Should().Equal(2L);
+    }
+
+    [Fact]
+    public async Task Start_WhenTheOldPlaceCannotBeAsked_ReadsNothing_AndTriesAgainNextTime()
+    {
+        var recipes = NewRecipes(oldAppRoot: _ => throw new IOException("the settings could not be read"));
+
+        await recipes.StartAsync();
+
+        File.Exists(Path.Combine(_root, OldAppRecipes.MarkerName)).Should().BeFalse();
     }
 
     private sealed class Stub : HttpMessageHandler

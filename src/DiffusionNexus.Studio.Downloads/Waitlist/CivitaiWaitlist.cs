@@ -109,49 +109,13 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     public event Action? Ticked;
 
     /// <summary>
-    /// Where the old app's list is (review rounds 1 and 2 of #47). In a normal run always its usual place,
-    /// <c>%LocalAppData%\DiffusionNexus</c>: the old app writes its list there whatever its database's place. In a run with a
-    /// data folder of its own (<see cref="StudioPaths.HasOwnDataFolder"/>, a test run) only the folder above a database that
-    /// lies in a folder named <c>Data</c> (a scratch <c>…\oldapp\Data\…</c>), never that usual place, and nothing for a path
-    /// that is not a plain local one (a share or a device or long-path prefix: two separators at its start; relative; blank),
-    /// which could hide the usual place from the comparison. A junction that leads to the usual place is accepted as it is:
-    /// only someone writing a test run's settings can make one.
+    /// Where the old app's list is (review rounds 1 and 2 of #47): <see cref="OldAppFileName"/> in the old app's folder, by the
+    /// one rule the recipes share (<see cref="OldAppFolder.Find"/>, #49). In a normal run always the old app's usual place; in
+    /// a run with a data folder of its own only beside a scratch <c>Data</c> folder, else nothing.
     /// </summary>
     /// <param name="localAppData">The user's local application data folder (a seam for tests).</param>
-    public static string? OldAppFile(string databasePath, bool ownDataFolder, string localAppData)
-    {
-        var usual = Path.Combine(localAppData, "DiffusionNexus");
-        if (!ownDataFolder)
-            return Path.Combine(usual, OldAppFileName);
-
-        if (!IsPlainLocal(databasePath))
-            return null;
-
-        var data = Path.GetDirectoryName(databasePath);
-        if (string.IsNullOrEmpty(data)
-            || !string.Equals(Path.GetFileName(data), "Data", StringComparison.OrdinalIgnoreCase)
-            || Path.GetDirectoryName(data) is not { Length: > 0 } folder)
-        {
-            return null;
-        }
-
-        return SameFolder(folder, usual) ? null : Path.Combine(folder, OldAppFileName);
-    }
-
-    /// <summary>A full local path: not blank, not relative, not starting with two separators (a share, <c>\\?\</c>, <c>\\.\</c>).</summary>
-    private static bool IsPlainLocal(string path) =>
-        !string.IsNullOrWhiteSpace(path)
-        && Path.IsPathFullyQualified(path)
-        && !(path.Length >= 2 && IsSeparator(path[0]) && IsSeparator(path[1]));
-
-    private static bool IsSeparator(char c) => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar;
-
-    /// <summary>Two folders are the same: full paths, case ignored, trailing separators ignored.</summary>
-    private static bool SameFolder(string a, string b) =>
-        string.Equals(
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
-            StringComparison.OrdinalIgnoreCase);
+    public static string? OldAppFile(string databasePath, bool ownDataFolder, string localAppData) =>
+        OldAppFolder.Find(databasePath, ownDataFolder, localAppData) is { } folder ? Path.Combine(folder, OldAppFileName) : null;
 
     public WaitlistSnapshot Current
     {

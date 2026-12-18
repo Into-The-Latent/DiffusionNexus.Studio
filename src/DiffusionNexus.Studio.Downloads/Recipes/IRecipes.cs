@@ -22,6 +22,18 @@ public enum RecipeOpenProblem
 /// <param name="FromSavedCopy">The recipe is the saved copy, because the load failed.</param>
 public sealed record RecipeOpened(CivitaiImageRecipe? Recipe, RecipeOpenProblem Problem, string? Notice, bool FromSavedCopy);
 
+/// <summary>What keeping (or moving back to History) did (#49).</summary>
+/// <param name="Done">Recipes changed.</param>
+/// <param name="NewerFormatLeft">Recipes a newer Studio saved: left as they are.</param>
+/// <param name="Problem">"Could not change the recipe: {reason}" for the first that failed; null when none did.</param>
+public sealed record RecipeChange(int Done, int NewerFormatLeft, string? Problem);
+
+/// <summary>What deleting did (#49).</summary>
+/// <param name="Deleted">Recipe folders deleted.</param>
+/// <param name="BytesFreed">What they held.</param>
+/// <param name="Problem">"Could not delete {N recipes}: {first reason}"; null when every one went.</param>
+public sealed record RecipeDelete(int Deleted, long BytesFreed, string? Problem);
+
 /// <summary>
 /// The recipes of Civitai pictures (#48): the one service the shell uses. Loading is the old app's
 /// (<see cref="CivitaiImageRecipeService"/>), keeping is its store (<see cref="RecipeStore"/>, in
@@ -44,6 +56,24 @@ public interface IRecipes
     /// <summary>Where the saved picture of a recipe lies; null when it has none (a video, a failed download).</summary>
     string? PictureFile(long imageId);
 
-    /// <summary>A recipe was saved or changed; not on the UI thread.</summary>
+    /// <summary>
+    /// Brings the old app's recipes over, once (#49; <see cref="OldAppRecipes"/>): the first call runs it, a second gets the
+    /// running one. Asks Civitai nothing and never throws; what could not be asked is tried again at the next start.
+    /// </summary>
+    Task StartAsync(CancellationToken ct = default);
+
+    /// <summary>Every saved recipe, unreadable ones included; read off the caller's thread. Unchanged recipes are not parsed again.</summary>
+    Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Keeps the recipes, or moves them back to History. A failure on one does not stop the others; a recipe a newer Studio
+    /// saved, and one that cannot be read, is not changed.
+    /// </summary>
+    Task<RecipeChange> SetKeptAsync(IReadOnlyCollection<long> imageIds, bool kept, CancellationToken ct = default);
+
+    /// <summary>Deletes the recipes' folders, unreadable ones too. A failure on one does not stop the others. Only after the user said yes.</summary>
+    Task<RecipeDelete> DeleteAsync(IReadOnlyCollection<long> imageIds, CancellationToken ct = default);
+
+    /// <summary>A recipe was saved, changed, deleted or brought over; not on the UI thread.</summary>
     event Action<long>? Changed;
 }

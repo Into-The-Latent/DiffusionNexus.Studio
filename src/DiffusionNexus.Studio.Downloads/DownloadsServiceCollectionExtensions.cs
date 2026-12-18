@@ -86,7 +86,9 @@ public static class DownloadsServiceCollectionExtensions
 
         // The recipes of Civitai pictures (#48): one service for the whole app, so one load per picture at a time. Built by
         // hand: its constructor is internal. The store's root is also where a load caches the picture before it is saved.
-        // Resolving it only clears day-old staging folders; nothing is asked of Civitai until a recipe is opened.
+        // Resolving it only clears day-old staging folders; nothing is asked of Civitai until a recipe is opened. StartAsync
+        // brings the old app's recipes over once (#49), from the old app's folder by the waitlist's rule (OldAppFolder): a
+        // test run with its own data folder never reads the owner's. They are only read.
         services.AddSingleton<IRecipes>(sp => new Recipes.Recipes(
             new CivitaiImageRecipeService(
                 sp.GetRequiredService<DiffusionNexus.Studio.Civitai.ICivitaiClient>(),
@@ -94,7 +96,11 @@ public static class DownloadsServiceCollectionExtensions
                 sp.GetRequiredService<IApiKeys>(),
                 StudioPaths.RecipesFolder),
             new RecipeStore(StudioPaths.RecipesFolder),
-            sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<TimeProvider>(),
+            async ct => OldAppRecipes.OldRoot(
+                await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false),
+                StudioPaths.HasOwnDataFolder,
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))));
 
         return services;
     }
