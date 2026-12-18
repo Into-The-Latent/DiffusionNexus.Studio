@@ -1,9 +1,17 @@
 namespace DiffusionNexus.Studio.Downloads;
 
-/// <summary>What a downloaded file is, so the queue knows which handler takes it when it has arrived.</summary>
+/// <summary>
+/// What a downloaded file is, so the queue knows which handler takes it when it has arrived. The list of downloads stores
+/// the name: new kinds are appended, never renamed. Every kind but <see cref="Lora"/> is a model (#46,
+/// <see cref="Models.ModelKinds"/>): a file in a subfolder of the model folder, with no library entry.
+/// </summary>
 public enum DownloadKind
 {
     Lora,
+    Checkpoint,
+    DiffusionModel,
+    Vae,
+    TextEncoder,
 }
 
 /// <summary>Which key the transfer may send. The key itself is read when the transfer starts, never kept with the job.</summary>

@@ -100,7 +100,7 @@ public sealed class BrowseRoundOneTests
         civitai.Setup(c => c.GetModelsAsync(It.IsAny<CivitaiModelsQuery?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .Returns(() => ++calls == 1
                 ? Task.FromException<CivitaiPagedResponse<CivitaiModel>>(new InvalidOperationException("something nobody expected"))
-                : Task.FromResult(Page(Models(1))));
+                : Task.FromResult(Page(ModelList(1))));
         var search = new BrowseSearch(civitai.Object, new FakeKeys(), BrowseFilter.Default, null);
 
         var first = () => search.LoadNextAsync(_ => true);

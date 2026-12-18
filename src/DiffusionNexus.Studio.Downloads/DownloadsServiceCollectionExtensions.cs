@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads.Civitai;
+using DiffusionNexus.Studio.Downloads.Models;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DiffusionNexus.Studio.Downloads;
@@ -19,6 +20,11 @@ public static class DownloadsServiceCollectionExtensions
         // ILoraLibrary and IStudioDatabase (AddStudioData) and ICivitaiClient (AddStudioCivitai).
         services.AddSingleton<IDownloadKindHandler, LoraDownloadHandler>();
         services.AddSingleton<ICivitaiOffers, CivitaiOffers>();
+
+        // A model's file (#46) needs nothing once it has arrived: no library entry. One handler per model kind.
+        foreach (var kind in ModelKinds.All)
+            services.AddSingleton<IDownloadKindHandler>(new ModelFileHandler(kind));
+
         services.AddSingleton<IFreeSpace, DriveFreeSpace>();
 
         // The transfer: the Installer SDK's resumable download, with one HttpClient of its own and no overall timeout.

@@ -421,6 +421,38 @@ public sealed class DownloadsPanelTests : BunitContext
         });
     }
 
+    private static DownloadRequest ModelRequest(string key = "m") =>
+        Request("Flux VAE", key, folder: @"X:\Fixture\Models\vae") with { Kind = DownloadKind.Vae, Detail = "v1 · Flux.1 D" };
+
+    [Fact]
+    public void AModelRow_NamesItsKind()
+    {
+        Jobs(Job(ModelRequest(), DownloadState.Running, 50 * MB, 228 * MB, 2 * MB), Running("A LoRA", key: "l"));
+
+        var meta = OpenPanel().FindAll(".job .m").Select(m => m.TextContent).ToList();
+
+        meta.Should().Equal("v1 · Flux.1 D · VAE · from a link", "v2.0 · Krea 2 · from a link");
+    }
+
+    [Fact]
+    public void ADoneModel_ReadsSaved()
+    {
+        // Even inside a LoRA folder a model is never "In your library", and never "not in a LoRA folder".
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture", true)] });
+        Jobs(
+            Job(ModelRequest() with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Fixture\Models\vae\ae.safetensors", finishedAt: DateTimeOffset.UtcNow),
+            Job(ModelRequest("n"), DownloadState.Done, finalPath: @"X:\Fixture\Models\vae\ae_2.safetensors", finishedAt: DateTimeOffset.UtcNow.AddMinutes(1)));
+
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.WaitForAssertion(() =>
+        {
+            var lines = cut.FindAll(".job .s").Select(s => s.TextContent).ToList();
+            lines[0].Should().StartWith("Saved · ").And.NotContain("checked").And.NotContain("LoRA").And.NotContain("library");
+            lines[1].Should().StartWith("Saved · checked · ").And.NotContain("LoRA").And.NotContain("library");
+        });
+    }
+
     [Fact]
     public void AJobBeingHandedOver_ShowsThat_AndHasNoPauseOrCancel()
     {
