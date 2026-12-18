@@ -456,6 +456,14 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     LoRA (`ModelOffer.IsLora`) and a library that cannot say what is installed refuse with `OfferRefusedException` (the
     problem and its sentence, `CivitaiOffers.NotALoraText`). The dialog judges an offer a page handed over again
     (`RefreshAsync`, no call to Civitai), as it judges a link.
+  - **`RequestsAsync` refuses what is installed** (review round 2 of #44): it judges the asked versions with the library it has
+    just read, never with the snapshot the caller's offer was made from (`CivitaiOffers.IsInstalled`: the version's id or its
+    file's SHA-256). The one version asked for refuses with `OfferProblem.AlreadyInstalled` ("{name} {version} is already in
+    your library."); of several, the installed ones are left out and named in `OfferRequests.AlreadyInstalled`, and the caller
+    adds nothing then: it says which and lets the user confirm the new count (a count equals what is added).
+  - **One library read per dialog step** (review round 2): the plural forms `RefreshAsync(offers)` and
+    `RequestsAsync(picks)` read the library once for all models; the dialog of several uses them (opening, adding). Its
+    waiting line says "Asking Civitai" only for a link; a handed-over offer and several say "Checking your library".
 - **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the footer, the panel
   and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere, and "N hidden by SFW mode".
 - **The search box:** a Civitai model link is the first group ("Civitai link", `CivitaiLinkSearchSource`, looked up 400 ms
@@ -493,7 +501,9 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     item by item when the whole page fails and counts the rest in `CivitaiPagedResponse.Unreadable` with their ids
     (`UnreadableIds`: the search counts one model once, also when the text page and the tag query both send it). Metadata
     that does not read gives its cursor alone; a cursor that cannot be read, or a body that is not JSON, still throws:
-    ending there would show part of the results as all of them.
+    ending there would show part of the results as all of them. **A cursor is text, a number, `null` or absent**
+    (`NextCursorJsonConverter`, review round 2): `true`, `false`, an object or a list fails the page ("Civitai's answer could
+    not be read." with "Try again"), never "no more pages".
   - Installed, early access and paid are the newest version's, by the offers' rule (`CivitaiOffers.StateOf`): a card, a tick
     and the dialog never disagree. Early access and Paid never stack. Each is hidden only by its own tick; "Show them"
     brings back exactly the number it names (what SFW mode hides is counted there only). A link ignores the ticks, never
@@ -502,11 +512,21 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   Coming back asks Civitai nothing; an empty box gets the results' text back (`PageSearch.Restore`), and `keepScroll`
   puts the list's place back. The saved filter is read once, on the first visit in the circuit; nothing is asked in the
   static prerender and nothing at app start (the catalog, `ICivitaiBaseModelCatalog`, is read when the page first opens;
-  its cache is `cache\civitai`). The text searched after the first start is the one current when it finished.
-  - **What is installed has three answers** (`InstalledIs`): Known; NotYet while the library opens (every LoRA card's button
-    is off and says "Checking your library", "Download {n}" is off, the Installed tick hides nothing and says so); and
-    Unavailable when it failed (the library's sentence above the cards, no download from them). Never a made-up "nothing
-    installed". The session reads again on `IStudioDatabase.Changed`, without asking Civitai.
+  its cache is `cache\civitai`). **After every start the page searches the box's text** (`SearchTheBoxText`, review round
+  2): on the first visit, after a typed text's wait, and when a page went while the start read; a text still in its wait is
+  that path's to search. The box and the results never disagree.
+  - **What is installed is one value** (`BrowseSession.Installed`, an `InstalledAnswer`: knowledge, snapshot and sentence,
+    replaced in one step; review round 2). Read it once and build from that value; the page keeps the one its cards were
+    built with for the notes. Never two fields read apart.
+  - **Its four answers** (`InstalledKnowledge`): Known; NotYet while the library opens (every LoRA card's button is off and
+    says "Checking your library", "Download {n}" is off, the Installed tick hides nothing and says "Your library is still
+    opening: installed LoRAs are not hidden yet.", only then); Unavailable when the library failed (its sentence above the
+    cards, no download from them); Unreadable when the library is open but reading it kept failing ("What is installed could
+    not be read: {reason}" with "Try again", no download). Never a made-up "nothing installed", never "still opening" when
+    nothing opens. The session reads again on `IStudioDatabase.Changed`, without asking Civitai.
+  - **A read that fails while the library is open is tried again by itself** (`BrowseSession.RetryWaits`: 250 ms, 500 ms,
+    1 s; `RetryWait` is the seam tests replace), then Unreadable. The last answer stands while it tries; the window's going
+    ends the tries and publishes nothing.
   - A scroll place belongs to one search (`SearchNumber`, handed to `keepScroll`): a new search starts at its top, "Load
     more" keeps the place.
 - **Who renders when:** the page works the cards out on the session's, the mode's, the queue's and the library's events,
@@ -523,6 +543,8 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   several (`DownloadPrompt.Ask(offers, askedBy)`, each model's newest version, also for one); only its additions clear the
   selection (`DownloadPrompt.Added`, told apart by `DownloadAsk.Several`), never a card's own dialog. The layout empties
   the box only after a link's dialog: on this page the box holds the search.
+  - A card built from an older snapshot can still say "Download" for a LoRA installed meanwhile: the one click is refused by
+    `RequestsAsync` (its sentence in the toast), and the session reads the library again, which turns the card "Installed".
   - **A model that is not a LoRA** (a link or a bare number can find a checkpoint) offers no download: its button is off and
     says "Not a LoRA", it is never counted in "Download {n}", the dialog of several lists it as a row that cannot be ticked,
     and "▾" opens the dialog that says why.

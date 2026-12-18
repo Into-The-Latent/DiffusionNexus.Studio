@@ -310,3 +310,31 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - `keepScroll` takes the search's number: an old search's place is never put onto a new list.
 - The tests pin Review Focus 1 for a new text, a filter change and a link: the running batch's token is cancelled, its late
   answer never shows, and "busy" is the new search's.
+
+### #44 review round 2 (2026-12-18)
+
+- **A LoRA installed meanwhile could be downloaded again.** `RequestsAsync` read the library only to see that it was open and
+  judged with the caller's offer, made from the session's old snapshot (a page that came back showed its cards while a new read
+  still ran). It now judges the asked versions with that read (`CivitaiOffers.IsInstalled`, the offers' own rule): the one
+  version asked for refuses with `OfferProblem.AlreadyInstalled` ("{name} {version} is already in your library."), of several
+  the installed ones are left out and named (`OfferRequests.AlreadyInstalled`). The page's one click shows the sentence and
+  reads the library again; the dialog adds nothing then, says which, unticks them and judges its rows again, so its button
+  names what a click adds (the plan had no rule for that case; this keeps "a count equals the list it names").
+- **What is installed is one value** (`InstalledAnswer`, replaced in one step): the knowledge and the snapshot were two
+  fields written one after the other on the thread pool. `InstalledIs` and `LibraryProblem` are gone; the page builds the
+  cards and the notes from the one value it read.
+- **"Still opening" only while the library opens:** it also showed beside "could not be opened".
+- **A failed read with the library open stayed "Checking your library" for good** (the database never changes its status
+  again, so nothing read again). It is tried again three times (250 ms, 500 ms, 1 s), then the new answer Unreadable says
+  "What is installed could not be read: {reason}" with "Try again". A fourth knowledge value rather than reusing Unavailable:
+  Unavailable is the library's own failure and has no "Try again".
+- **A cursor of `true` or `false` read as the end.** The converter now fails on any token but text, a number and `null`; the
+  item-by-item path makes that "Civitai's answer could not be read." The ported converter tests had no case for an odd token.
+- **The dialog read the library once per model, twice** (opening and adding) and said "Asking Civitai" while it did.
+  `ICivitaiOffers` has the plural `RefreshAsync(offers)` and `RequestsAsync(picks)`, one read each; the waiting line says
+  "Checking your library" unless a link is looked up.
+- **The box and the results could disagree after a start** when a text was typed during the start and the page was left and
+  opened again with an empty box: the old page's continuation searched the typed text afterwards. Every path now ends with
+  `SearchTheBoxText`, which compares with the box as it is (and is skipped for a page that went or a text still in its wait).
+  The race the review named (a text handed to a start that had just taken its own, inside `Begin` on the thread pool) has no
+  point a test can hold; the test holds the start and changes the text in that gap through the page instead.
