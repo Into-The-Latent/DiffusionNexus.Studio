@@ -123,6 +123,9 @@ public sealed class CivitaiWholeAnswersTests
     [InlineData("""{"nextCursor":{"a":1},"totalItems":"many"}""")]
     [InlineData("""{"nextCursor":[1],"totalItems":"many"}""")]
     [InlineData("\"not an object\"")]
+    [InlineData("""{"nextCursor":true}""")]
+    [InlineData("""{"nextCursor":false}""")]
+    [InlineData("""{"nextCursor":true,"totalItems":"many"}""")]
     public async Task ACursorThatCannotBeRead_IsAFailure_NotTheEnd(string metadata)
     {
         using var client = Client(_ => "{\"items\":[" + Good + "],\"metadata\":" + metadata + "}");

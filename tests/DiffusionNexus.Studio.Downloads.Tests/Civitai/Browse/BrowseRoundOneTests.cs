@@ -166,6 +166,21 @@ public sealed class BrowseRoundOneTests
         search.Problem.Should().Be("Civitai's answer could not be read.");
     }
 
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public async Task ABooleanCursor_IsAProblem_NotASilentEnd(string cursor)
+    {
+        // Review round 2 of #44: the cursor's converter read any token it did not know as "no more pages".
+        using var client = Client(new Handler(_ => "{\"items\":[" + Item(1) + "],\"metadata\":{\"nextCursor\":" + cursor + "}}"));
+        var search = new BrowseSearch(client, new FakeKeys(), BrowseFilter.Default, null);
+
+        await search.LoadNextAsync(_ => true);
+
+        search.Problem.Should().Be("Civitai's answer could not be read.");
+        search.Models.Should().BeEmpty("a page that cannot say whether it is the last is not shown as the whole result");
+    }
+
     // ---- Fix 3: a text search that fails half-way ----
 
     [Fact]

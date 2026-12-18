@@ -65,7 +65,10 @@ public sealed record CivitaiPaginationMetadata
 
 /// <summary>
 /// Accepts <c>nextCursor</c> as either a JSON number or string and normalizes
-/// to <see cref="string"/>. Civitai's response varies by endpoint.
+/// to <see cref="string"/>. Civitai's response varies by endpoint. Any other token
+/// (<c>true</c>, <c>false</c>, an object, a list) is a failure of the page, never
+/// "no more pages" (Studio #44, review round 2): read as null it ended the search
+/// silently and showed part of the results as all of them.
 /// </summary>
 internal sealed class NextCursorJsonConverter : System.Text.Json.Serialization.JsonConverter<string?>
 {
@@ -77,7 +80,7 @@ internal sealed class NextCursorJsonConverter : System.Text.Json.Serialization.J
             System.Text.Json.JsonTokenType.Number when reader.TryGetInt64(out var l) => l.ToString(System.Globalization.CultureInfo.InvariantCulture),
             System.Text.Json.JsonTokenType.Number => reader.GetDouble().ToString("G17", System.Globalization.CultureInfo.InvariantCulture),
             System.Text.Json.JsonTokenType.Null => null,
-            _ => null
+            var other => throw new System.Text.Json.JsonException($"A cursor must be text or a number, not {other}."),
         };
     }
 
