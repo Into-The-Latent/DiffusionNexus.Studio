@@ -210,6 +210,43 @@ public sealed class DownloadsPanelTests : BunitContext
         _downloads.Calls.Should().Equal(("Remove", job.Id));
     }
 
+    // #53: the download finished while the question was open: "Cancel download" deletes nothing then, so it removes nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cancel_AnsweredAfterTheDownloadFinished_RemovesNothing(bool stillBeingAdded)
+    {
+        var job = Running();
+        Jobs(job);
+        var cut = OpenPanel();
+        cut.FindAll(".act button").Single(b => b.GetAttribute("title") == "Cancel").Click();
+        cut.Find(".dlg h3").TextContent.Should().Be("Cancel this download?");
+
+        Jobs(stillBeingAdded
+            ? job with { HandingOver = true, BytesPerSecond = 0 }
+            : job with { State = DownloadState.Done, BytesPerSecond = 0, FinalPath = @"X:\Fixture\Loras\toy.safetensors", FinishedAt = DateTimeOffset.UtcNow });
+        _downloads.RaiseChanged();
+        cut.Find(".dlg-go").Click();
+
+        _downloads.Calls.Should().BeEmpty("its file has arrived: nothing is deleted, and the job stays");
+        cut.FindAll(".dlg").Should().BeEmpty("the question is closed");
+    }
+
+    [Fact]
+    public void Cancel_AnsweredWhileItStillDownloads_RemovesIt()
+    {
+        var job = Running();
+        Jobs(job);
+        var cut = OpenPanel();
+        cut.FindAll(".act button").Single(b => b.GetAttribute("title") == "Cancel").Click();
+
+        Jobs(job with { BytesDone = 120 * MB });
+        _downloads.RaiseChanged();
+        cut.Find(".dlg-go").Click();
+
+        _downloads.Calls.Should().Equal(("Remove", job.Id));
+    }
+
     // Review round 4: every removal of a job with bytes on the disk asks first, a failed one's too.
     [Fact]
     public void RemoveOnAFailedRow_WithBytes_Asks()
@@ -271,7 +308,7 @@ public sealed class DownloadsPanelTests : BunitContext
         _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", true)] });
         var at = new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
         Jobs(
-            Job(Request("Older") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Loras\older.safetensors", finishedAt: at),
+            Job(Request("Older"), DownloadState.Done, finalPath: @"X:\Loras\older.safetensors", finishedAt: at) with { FileSha256 = "AB" },
             Job(Request("Newer", "b"), DownloadState.Done, finalPath: @"X:\Loras\Krea 2\newer.safetensors", finishedAt: at.AddHours(1),
                 message: "The file is saved, but Studio could not add it to the library: it is still opening."));
         var cut = OpenPanel(DownloadsPanelState.Finished);
@@ -408,8 +445,8 @@ public sealed class DownloadsPanelTests : BunitContext
     {
         _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture\Loras", true)] });
         Jobs(
-            Job(Request("Inside") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Fixture\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow),
-            Job(Request("Outside", "o") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"Y:\Elsewhere\out.safetensors", finishedAt: DateTimeOffset.UtcNow.AddMinutes(1)),
+            Job(Request("Inside"), DownloadState.Done, finalPath: @"X:\Fixture\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow) with { FileSha256 = "AB" },
+            Job(Request("Outside", "o"), DownloadState.Done, finalPath: @"Y:\Elsewhere\out.safetensors", finishedAt: DateTimeOffset.UtcNow.AddMinutes(1)) with { FileSha256 = "AB" },
             Job(Request("Unchecked", "u"), DownloadState.Done, finalPath: @"Y:\Elsewhere\u.safetensors", finishedAt: DateTimeOffset.UtcNow.AddMinutes(2)));
 
         var cut = OpenPanel(DownloadsPanelState.Finished);
@@ -442,7 +479,7 @@ public sealed class DownloadsPanelTests : BunitContext
         // Even inside a LoRA folder a model is never "In your library", and never "not in a LoRA folder".
         _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture", true)] });
         Jobs(
-            Job(ModelRequest() with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Fixture\Models\vae\ae.safetensors", finishedAt: DateTimeOffset.UtcNow),
+            Job(ModelRequest(), DownloadState.Done, finalPath: @"X:\Fixture\Models\vae\ae.safetensors", finishedAt: DateTimeOffset.UtcNow) with { FileSha256 = "AB" },
             Job(ModelRequest("n"), DownloadState.Done, finalPath: @"X:\Fixture\Models\vae\ae_2.safetensors", finishedAt: DateTimeOffset.UtcNow.AddMinutes(1)));
 
         var cut = OpenPanel(DownloadsPanelState.Finished);
@@ -452,6 +489,26 @@ public sealed class DownloadsPanelTests : BunitContext
             var lines = cut.FindAll(".job .s").Select(s => s.TextContent).ToList();
             lines[0].Should().StartWith("Saved · ").And.NotContain("checked").And.NotContain("LoRA").And.NotContain("library");
             lines[1].Should().StartWith("Saved · checked · ").And.NotContain("LoRA").And.NotContain("library");
+        });
+    }
+
+    // #53: "· checked" is the hash Studio compared with the file, not the one Civitai named.
+    [Fact]
+    public void Checked_IsTheHashStudioCompared_NotTheOneTheSourceNamed()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture\Loras", true)] });
+        Jobs(
+            Job(Request("Named only") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Fixture\Loras\n.safetensors", finishedAt: DateTimeOffset.UtcNow),
+            Job(Request("Compared", "c"), DownloadState.Done, finalPath: @"X:\Fixture\Loras\c.safetensors", finishedAt: DateTimeOffset.UtcNow.AddMinutes(1))
+                with { FileSha256 = "AB" });
+
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.WaitForAssertion(() =>
+        {
+            var lines = cut.FindAll(".job .s").Select(s => s.TextContent).ToList();
+            lines[0].Should().StartWith("In your library · checked · ");
+            lines[1].Should().StartWith("In your library · ").And.NotContain("checked");
         });
     }
 
@@ -578,7 +635,7 @@ public sealed class DownloadsPanelTests : BunitContext
     {
         _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", true)] });
         _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Jobs(Job(Request("In") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow));
+        Jobs(Job(Request("In"), DownloadState.Done, finalPath: @"X:\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow) with { FileSha256 = "AB" });
 
         var cut = OpenPanel(DownloadsPanelState.Finished);
 
@@ -591,7 +648,7 @@ public sealed class DownloadsPanelTests : BunitContext
     public void EnablingAFolder_ChangesTheRowsWords()
     {
         _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", false)] });
-        Jobs(Job(Request("In") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow));
+        Jobs(Job(Request("In"), DownloadState.Done, finalPath: @"X:\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow) with { FileSha256 = "AB" });
         var cut = OpenPanel(DownloadsPanelState.Finished);
         cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Should().EndWith("not in a LoRA folder"));
 

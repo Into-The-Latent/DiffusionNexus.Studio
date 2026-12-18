@@ -87,6 +87,31 @@ public sealed class CivitaiOffersModelTests
         offer.Versions.Single(v => v.VersionId == CkV1).Files.Select(f => f.FileId).Should().Equal(CkV1File);
     }
 
+    [Theory]
+    [InlineData("Flux.1 D")]
+    [InlineData("ZImageTurbo")]
+    [InlineData("Wan Video 14B t2v")]
+    public async Task ACheckpointOfASplitFamily_HasNoProposal(string baseModel)
+    {
+        // Review round 4 of #46 (BIG 1): for these families a Civitai "Checkpoint" is mostly the diffusion model alone; the
+        // user chooses, Studio never guesses the checkpoints folder.
+        _civitai.Setup(c => c.GetModelAsync(CheckpointId, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Checkpoint(baseModel: baseModel));
+
+        var offer = await OfferAsync();
+
+        (offer.IsModel, offer.ProposedKind).Should().Be((true, (DownloadKind?)null));
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "Browse");
+        (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
+        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { Kind = DownloadKind.DiffusionModel }], null, false, "x"))
+            .Requests.Single().TargetDirectory.Should().Be(Path.Combine(Models, "diffusion_models"));
+    }
+
+    [Fact]
+    public async Task ACheckpointOfAWholeFamily_ProposesCheckpoint_ByTheVersionItsFileComesFrom()
+    {
+        (await OfferAsync()).ProposedKind.Should().Be(DownloadKind.Checkpoint, "the fixture's versions are SDXL 1.0");
+    }
+
     [Fact]
     public async Task FileLabels_ComeFromTheFileDetails()
     {
@@ -155,7 +180,7 @@ public sealed class CivitaiOffersModelTests
         request.Sha256.Should().Be(CkPrimarySha);
         request.SizeBytes.Should().Be(12288L * 1024);
         request.Title.Should().Be("ZImage Turbo");
-        request.Detail.Should().Be("v2 · ZImageTurbo · fp16 · pruned · SafeTensor");
+        request.Detail.Should().Be("v2 · SDXL 1.0 · fp16 · pruned · SafeTensor");
         request.CollisionSuffix.Should().Be(CkV2.ToString());
         request.Auth.Should().Be(DownloadAuth.Civitai);
         request.CivitaiModelId.Should().Be(CheckpointId);
@@ -195,8 +220,8 @@ public sealed class CivitaiOffersModelTests
         requests.Select(r => r.Key).Should().Equal($"civitai:file:{CkFp8}", $"civitai:file:{CkGguf}", $"civitai:file:{CkV1File}");
         requests[0].Url.Should().Be($"https://civitai.com/api/download/models/{CkV2}?type=Model&format=SafeTensor&fp=fp8");
         requests[1].FileName.Should().Be("ZImage-Q4_K_M.gguf");
-        requests[1].Detail.Should().Be("v2 · ZImageTurbo · GGUF");
-        requests[2].Detail.Should().Be("v1 · ZImageTurbo", "a file without a label adds nothing");
+        requests[1].Detail.Should().Be("v2 · SDXL 1.0 · GGUF");
+        requests[2].Detail.Should().Be("v1 · SDXL 1.0", "a file without a label adds nothing");
         requests.Should().OnlyContain(r => r.TargetDirectory == Path.Combine(Models, "checkpoints"));
     }
 

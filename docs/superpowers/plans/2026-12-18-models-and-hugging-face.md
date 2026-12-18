@@ -36,7 +36,7 @@ Issue #46, rules: no second queue, dialog or panel; a model that needs an accoun
 ## Decisions
 
 - **Kinds and folders.** Four new kinds: Checkpoint → `checkpoints`, Diffusion model → `diffusion_models`, VAE → `vae`, Text encoder → `text_encoders` (ComfyUI's names, as the Installer SDK's `ExtraModelPathsConfig` uses them). The target is `{model folder}\{subfolder}`. A folder the user picks in the dialog is taken as it is, without a subfolder, as for LoRAs.
-- **Studio proposes the kind, the user can change it**, for Civitai and Hugging Face alike (one select in the dialog). When nothing can be told from the type and the name, nothing is proposed and "Download" stays off until a kind is chosen. A guess is never shown as a fact.
+- **Studio proposes the kind, the user can change it**, for Civitai and Hugging Face alike (one select in the dialog). When nothing can be told from the type and the name, nothing is proposed and "Download" stays off until a kind is chosen. A guess is never shown as a fact. (Changed in review round 4: a Civitai "Checkpoint" is proposed as a checkpoint only when its base model belongs to a family whose checkpoints are whole: SD 1, SD 2, SDXL, Pony (not Pony V7), Illustrious, NoobAI; for every other base model, or none, nothing is proposed, because for the newer families a "Checkpoint" upload is mostly the diffusion model alone. A GGUF stays a diffusion model, a VAE a VAE.)
 - **From Civitai, in this issue:** the types Checkpoint and VAE. Every other type that is not a LoRA stays refused, with the sentence "This is {a/an} {type}. Studio does not download these yet."
 - **Several files of a version** are listed under the version when there is more than one model file; the primary one is ticked. Several can be ticked.
 - **"Installed" for a model** means: the queue holds a finished download of that file. There is no library of models (the issue excludes a viewer). After "Clear finished" the card offers the download again; pressing it then finds the file by its hash and finishes at once without fetching (the queue's existing rule).
@@ -99,7 +99,7 @@ public static class ModelKindGuess
 ```
 
 Rules of the proposal (case ignored; `/` and `\` both separate):
-- `FromCivitai`: `VAE` → Vae. `Checkpoint` → DiffusionModel when the file name ends in `.gguf`, else Checkpoint. Any other type → null.
+- `FromCivitai`: `VAE` → Vae. `Checkpoint` → DiffusionModel when the file name ends in `.gguf`, else Checkpoint (since review round 4 only for a whole-checkpoint family, see Decisions; else null). Any other type → null.
 - `FromFile`, the first that matches, looked for in the folder names of the path first, then in the file name: `text_encoder`, `text_encoders`, `clip`, `t5`, `umt5` → TextEncoder; `vae` → Vae; `diffusion_model`, `diffusion_models`, `unet`, `transformer` → DiffusionModel; `checkpoint`, `checkpoints` → Checkpoint. A name that ends in `.gguf` and matched nothing → DiffusionModel. Else null. A word counts only as a whole part between separators, `-`, `_`, `.` and digits (so `clipboard` is not `clip`, but `clip_l` and `t5xxl` are).
 
 `DownloadRow`: for a kind that is a model the row's meta line carries `ModelKinds.Name(kind)` after the detail (mockup: "v2 fp8 · ZImageTurbo · Checkpoint · from Browse"). The done text for a model is "Saved" + " · checked" + when; " · not in a LoRA folder" stays for LoRAs only (it is so already; keep it under test).
