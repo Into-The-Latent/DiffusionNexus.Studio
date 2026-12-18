@@ -54,6 +54,7 @@ public static class HostServiceCollectionExtensions
             ? new DpapiKeyProtector()
             : throw new PlatformNotSupportedException("The keys are protected with Windows DPAPI."));
         services.AddSingleton<IApiKeys, ApiKeys>();
+        services.AddSingleton<IFolderReachability, FolderReachability>();
         services.AddSingleton<IApiKeyCheck>(_ => new ApiKeyCheck(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }));
 
         // The search. Every ISearchSource registered anywhere feeds it.

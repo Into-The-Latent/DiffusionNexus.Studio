@@ -1,11 +1,15 @@
 @implements IDisposable
+@using System.Security.Cryptography
+@using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Data.Legacy
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Accounts
 @inject IApiKeys Keys
 @inject IApiKeyCheck Check
 @inject IDesktopShell Desktop
+@inject ILegacyImportService Import
 
 @* Settings, "Accounts" (#42): the Civitai and Hugging Face keys, DPAPI-protected in settings.json as the old app keeps
    them. A key never reaches the page: the box is never filled with a saved key, and the typed text is not even bound
@@ -97,19 +101,23 @@
         new(ApiKeyKind.HuggingFace, "Hugging Face", "ak-huggingface", "https://huggingface.co/settings/tokens"),
     ];
 
-    private readonly CancellationTokenSource _closing = new();
     private KeyBlock? _removing;
     private bool _loaded;
     private bool _disposed;
 
-    // One save after the other, as in the folder sections. The check itself runs before a save is queued.
+    private ImportPhase _phase;
+
+    // One save after the other, as in the folder sections. The check itself runs before a save is queued. A save that was
+    // asked for is made also after the page was left: only the page's display is then not updated.
     private Task _saves = Task.CompletedTask;
 
     protected override async Task OnInitializedAsync()
     {
         if (!RendererInfo.IsInteractive) return;
 
+        _phase = Import.Current.Phase;
         Keys.Changed += OnKeysChanged;
+        Import.Changed += OnImportChanged;
         await ReadStatesAsync();
         _loaded = true;
     }
@@ -118,18 +126,27 @@
     {
         _disposed = true;
         Keys.Changed -= OnKeysChanged;
-        _closing.Cancel();
-        _closing.Dispose();
+        Import.Changed -= OnImportChanged;
     }
 
     // Another window may have saved or removed a key.
-    private void OnKeysChanged() => _ = InvokeAsync(async () =>
-    {
-        if (_disposed) return;
+    private void OnKeysChanged() => Post(ReadStatesAndShowAsync);
 
-        await ReadStatesAsync();
-        StateHasChanged();
+    // An import brings the old app's keys in a phase of its own: a new phase may bring a key, a progress step does not.
+    private void OnImportChanged() => Post(() =>
+    {
+        var phase = Import.Current.Phase;
+        if (phase == _phase) return Task.CompletedTask;
+
+        _phase = phase;
+        return ReadStatesAndShowAsync();
     });
+
+    private async Task ReadStatesAndShowAsync()
+    {
+        await ReadStatesAsync();
+        if (!_disposed) StateHasChanged();
+    }
 
     private async Task ReadStatesAsync()
     {
@@ -168,19 +185,9 @@
         block.Rejected = false;
         try
         {
-            KeyCheck check;
-            try
-            {
-                check = await Check.CheckAsync(block.Kind, key, _closing.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                // The page is closing.
-                return;
-            }
-
-            if (_disposed) return;
-
+            // Not cancelled when the page is left: Save was pressed, so a key that works is stored all the same. The check
+            // ends by itself (its HttpClient's timeout).
+            var check = await Check.CheckAsync(block.Kind, key, CancellationToken.None);
             if (check.Verdict == KeyVerdict.Rejected)
             {
                 // Nothing saved; the text stays in the box, and the user may still save it: the check must never be the
@@ -244,8 +251,6 @@
                 // That save reported its own failure; this one still runs.
             }
 
-            if (_disposed) return;
-
             try
             {
                 await save();
@@ -256,6 +261,41 @@
                 // The store's messages name the file, never the key.
                 block.Error = $"The settings could not be saved: {ex.Message}";
             }
+            catch (CryptographicException)
+            {
+                // DPAPI refused to protect it. Its message is not shown: what Windows puts in it is not ours to show.
+                block.Error = "The key could not be stored: Windows could not protect it.";
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs the work on the section's dispatcher, as LegacyImportSection does: an event already on its way when the section
+    /// went does nothing, and never throws into the thread that raised it.
+    /// </summary>
+    private void Post(Func<Task> work)
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed) return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the section.
         }
     }
 }

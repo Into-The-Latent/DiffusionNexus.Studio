@@ -1,5 +1,6 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
 using DiffusionNexus.Studio.Electron.Services;
 using FluentAssertions;
@@ -303,5 +304,132 @@ public class LoraFoldersSectionTests : SettingsSectionContext
         cut.WaitForAssertion(() => cut.FindAll(".fl-on[checked]").Should().BeEmpty(), Patience);
         Settings.SavedKeys.Should().Equal("loraFolders", "loraFolders");
         _raised.Should().Be(2);
+    }
+
+    // ---------- review round 1 ----------
+
+    private static void Until(Func<bool> condition) =>
+        SpinWait.SpinUntil(condition, Patience).Should().BeTrue("the change must arrive in the settings");
+
+    // The page opened on a file without folders; the import then wrote two. An add must not write them away.
+    [Fact]
+    public void AnImportAfterTheSectionOpened_IsNotLostByAnAdd()
+    {
+        var cut = RenderSection();
+        cut.FindAll(".fl-row").Should().BeEmpty();
+        Directory.CreateDirectory(Second);
+        Listed(null, new(@"X:\Imported\A", true), new(@"X:\Imported\B", true));
+        Shell.PickedFolder = Second;
+
+        Do(cut, () => cut.Find(".lf-add").Click());
+
+        cut.WaitForAssertion(() => Paths(cut).Should().Equal(@"X:\Imported\A", @"X:\Imported\B", Second), Patience);
+        Settings.Settings.Imported.LoraFolders.Should().Equal(
+            new FolderSetting(@"X:\Imported\A", true), new FolderSetting(@"X:\Imported\B", true), new FolderSetting(Second, true));
+    }
+
+    [Fact]
+    public void AnImport_ShowsItsFoldersWithoutAReload()
+    {
+        var cut = RenderSection();
+        cut.FindAll(".fl-row").Should().BeEmpty();
+
+        Listed(null, new FolderSetting(Existing, true));
+        Import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 0, 10, null));
+
+        cut.WaitForAssertion(() => Paths(cut).Should().Equal(Existing), Patience);
+        cut.Find(".fl-mark").TextContent.Should().Be("Downloads go here");
+    }
+
+    [Fact]
+    public void TheWindowReturning_ReadsTheSettingsAgain()
+    {
+        var cut = RenderSection();
+
+        Listed(null, new FolderSetting(Existing, true));
+        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+
+        cut.WaitForAssertion(() => Paths(cut).Should().Equal(Existing), Patience);
+    }
+
+    // The look at the folders may hang for seconds on a dead network drive: a change behind it is not held up, and one that
+    // waits for the save before it is still saved when the page is left.
+    [Fact]
+    public async Task AChangeQueuedBehindASlowFolderCheck_IsSaved_AlsoWhenThePageIsLeft()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(null, new(Existing, true), new(Second, true));
+        Reachability.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cut = RenderSection();
+
+        // The first change is being written while the second waits behind it; then the page goes. The look at the folders
+        // stays held all the while.
+        Settings.SaveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Do(cut, () => cut.FindAll(".fl-on")[0].Change(false));
+        Do(cut, () => cut.FindAll(".fl-on")[1].Change(false));
+        await DisposeComponentsAsync();
+        Settings.SaveGate.SetResult();
+
+        Until(() => Settings.Settings.Imported.LoraFolders![1].Enabled == false);
+        Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, false), new FolderSetting(Second, false));
+        _raised.Should().Be(2);
+        Reachability.Gate.SetResult();
+    }
+
+    [Fact]
+    public void OneFolderListedTwice_OnlyTheClickedRowChanges()
+    {
+        Listed(null, new(Existing, true), new(Existing, true));
+        var cut = RenderSection();
+
+        Do(cut, () => cut.FindAll(".fl-on")[1].Change(false));
+
+        cut.WaitForAssertion(() => cut.FindAll(".fl-on")[1].HasAttribute("checked").Should().BeFalse(), Patience);
+        Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, true), new FolderSetting(Existing, false));
+        cut.FindAll(".fl-on")[0].HasAttribute("checked").Should().BeTrue();
+
+        Do(cut, () => cut.FindAll(".fl-remove")[0].Click());
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".fl-row").Should().ContainSingle(), Patience);
+        Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, false));
+    }
+
+    // A row whose entry changed in the file meanwhile is not changed: the page shows the list as it is now.
+    [Fact]
+    public void ARowThatChangedMeanwhile_IsLeftAlone()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(null, new(Existing, true), new(Second, true));
+        var cut = RenderSection();
+        Listed(null, new FolderSetting(Second, true));
+
+        Do(cut, () => cut.FindAll(".fl-on")[1].Change(false));
+
+        cut.WaitForAssertion(() => Paths(cut).Should().Equal(Second), Patience);
+        Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Second, true));
+        _raised.Should().Be(0);
+    }
+
+    [Fact]
+    public void AnEmptyEntry_DoesNotBlockOtherChanges_AndCanBeRemoved()
+    {
+        Listed(null, new("", true), new(Existing, true));
+        var cut = RenderSection();
+
+        Paths(cut).Should().Equal("(empty entry)", Existing);
+        cut.FindAll(".fl-row")[0].QuerySelector(".fl-gone").Should().BeNull();
+
+        Do(cut, () => cut.FindAll(".fl-on")[1].Change(false));
+
+        cut.WaitForAssertion(() => Settings.Settings.Imported.LoraFolders
+            .Should().Equal(new FolderSetting("", true), new FolderSetting(Existing, false)), Patience);
+        cut.FindAll(".li-error").Should().BeEmpty();
+
+        Do(cut, () => cut.FindAll(".fl-remove")[0].Click());
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        cut.WaitForAssertion(() => Paths(cut).Should().Equal(Existing), Patience);
+        Settings.Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(Existing, false));
     }
 }

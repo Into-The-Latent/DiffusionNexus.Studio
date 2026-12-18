@@ -1,5 +1,6 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
 using DiffusionNexus.Studio.Electron.Services.Accounts;
 using FluentAssertions;
@@ -290,5 +291,81 @@ public class AccountsSectionTests : SettingsSectionContext
         Press(cut, kind, ".ak-get");
 
         Shell.OpenedUrls.Should().Equal(url);
+    }
+
+    // ---------- review round 1 ----------
+
+    private static void Until(Func<bool> condition) =>
+        SpinWait.SpinUntil(condition, Patience).Should().BeTrue("the key must arrive in the settings");
+
+    [Fact]
+    public void AnImport_ShowsItsKeyAsSaved()
+    {
+        var cut = RenderSection();
+        State(cut, ApiKeyKind.Civitai).Should().Be("No key");
+
+        Settings.Settings = Settings.Settings with
+        {
+            Imported = Settings.Settings.Imported with { CivitaiApiKeyProtected = new string([.. Key.Reverse()]) },
+        };
+        Import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 0, 10, null));
+
+        cut.WaitForAssertion(() => State(cut, ApiKeyKind.Civitai).Should().Be("A key is saved"), Patience);
+        NoKeyIn(cut);
+    }
+
+    [Fact]
+    public async Task AQueuedKeySave_IsSaved_AlsoWhenThePageIsLeft()
+    {
+        var cut = RenderSection();
+        Settings.SaveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Type(cut, ApiKeyKind.Civitai, Key);
+        Press(cut, ApiKeyKind.Civitai, ".ak-save");
+        Type(cut, ApiKeyKind.HuggingFace, Key + "-hf");
+        Press(cut, ApiKeyKind.HuggingFace, ".ak-save");
+        await DisposeComponentsAsync();
+        Settings.SaveGate.SetResult();
+
+        Until(() => Settings.Settings.Imported.HuggingfaceApiKeyProtected is not null);
+        (await Keys.GetAsync(ApiKeyKind.Civitai)).Should().Be(Key);
+        (await Keys.GetAsync(ApiKeyKind.HuggingFace)).Should().Be(Key + "-hf");
+    }
+
+    // Pressing Save is the intent: a check that ends after the page was left still saves a key that works.
+    [Fact]
+    public async Task AKeyBeingTriedWhenThePageIsLeft_IsSavedWhenItWorks()
+    {
+        Check.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cut = RenderSection();
+
+        Type(cut, ApiKeyKind.Civitai, Key);
+        Press(cut, ApiKeyKind.Civitai, ".ak-save");
+        await DisposeComponentsAsync();
+        Check.Gate.SetResult();
+
+        Until(() => Settings.Settings.Imported.CivitaiApiKeyProtected is not null);
+        (await Keys.GetAsync(ApiKeyKind.Civitai)).Should().Be(Key);
+    }
+
+    [Fact]
+    public async Task AKeyWindowsCannotProtect_SaysSo_AndKeepsThePage()
+    {
+        Protector.CannotProtect = true;
+        var cut = RenderSection();
+
+        Type(cut, ApiKeyKind.Civitai, Key);
+        Press(cut, ApiKeyKind.Civitai, ".ak-save");
+
+        cut.WaitForAssertion(() => Block(cut, ApiKeyKind.Civitai).QuerySelector(".li-error")!.TextContent
+            .Should().Be("The key could not be stored: Windows could not protect it."), Patience);
+        State(cut, ApiKeyKind.Civitai).Should().Be("No key");
+        (await Keys.GetStateAsync(ApiKeyKind.Civitai)).Should().Be(ApiKeyState.None);
+        NoKeyIn(cut);
+
+        // The circuit lives on: the page still answers.
+        Protector.CannotProtect = false;
+        Press(cut, ApiKeyKind.Civitai, ".ak-save");
+        cut.WaitForAssertion(() => State(cut, ApiKeyKind.Civitai).Should().Be("A key is saved · Works"), Patience);
     }
 }

@@ -101,4 +101,36 @@ public class ModelFoldersSectionTests : SettingsSectionContext
         cut.WaitForAssertion(() => cut.Find(".li-error").TextContent.Should().Be("This folder is already in the list."), Patience);
         Settings.SavedKeys.Should().BeEmpty();
     }
+
+    // Review round 1: the page opened before the import wrote its folders.
+    [Fact]
+    public void AnImportAfterTheSectionOpened_IsNotLostByAnAdd()
+    {
+        var cut = RenderSection();
+        Directory.CreateDirectory(Second);
+        Listed(new(@"X:\Imported\A", true, true), new(@"X:\Imported\B", true, false));
+        Shell.PickedFolder = Second;
+
+        Do(cut, () => cut.Find(".bm-add").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".fl-row").Should().HaveCount(3), Patience);
+        Settings.Settings.Imported.BaseModelFolders.Should().Equal(
+            new BaseModelFolderSetting(@"X:\Imported\A", true, true), new BaseModelFolderSetting(@"X:\Imported\B", true, false),
+            new BaseModelFolderSetting(Second, true, false));
+    }
+
+    [Fact]
+    public void OneFolderListedTwice_UseForDownloads_MarksOnlyTheClickedRow()
+    {
+        Listed(new(Existing, true, true), new(Existing, true, false));
+        var cut = RenderSection();
+        cut.FindAll(".fl-row")[0].QuerySelector(".fl-mark").Should().NotBeNull();
+
+        Do(cut, () => cut.FindAll(".fl-row")[1].QuerySelector(".fl-use")!.Click());
+
+        cut.WaitForAssertion(() => Settings.Settings.Imported.BaseModelFolders.Should().Equal(
+            new BaseModelFolderSetting(Existing, true, false), new BaseModelFolderSetting(Existing, true, true)), Patience);
+        cut.WaitForAssertion(() => cut.FindAll(".fl-row")[1].QuerySelector(".fl-mark").Should().NotBeNull(), Patience);
+        cut.FindAll(".fl-row")[0].QuerySelector(".fl-mark").Should().BeNull();
+    }
 }

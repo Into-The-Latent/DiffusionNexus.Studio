@@ -53,6 +53,7 @@ public class DependencyInjectionTests
         typeof(IApiKeys),
         typeof(IKeyProtector),
         typeof(DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck),
+        typeof(IFolderReachability),
         typeof(MockGalleryStore),
     };
 

@@ -1,16 +1,21 @@
 @* The rows of one folder list (#42), shared by the LoRA folders and the model folders: on / off, the path, whether it is
-   reachable, the folder downloads go to, and remove. The section owns the list and the saves; this only draws and reports. *@
+   reachable, the folder downloads go to, and remove. The section owns the list and the saves; this only draws and reports.
+   A row is reported by its place in the list and its path: a list may hold one folder twice, and the store's edit changes
+   the entry only if that place still holds that path. *@
 <ul class="fl-list">
-    @foreach (var row in Rows)
+    @for (var i = 0; i < Rows.Count; i++)
     {
+        var row = Rows[i];
+        var at = new FolderList.At(i, row.Path);
+        var empty = string.IsNullOrWhiteSpace(row.Path);
         <li class="fl-row @(row.Enabled ? null : "off")">
-            @* Keyed by the generation: after a save that failed, the page draws the old state, and a checkbox the
-               browser already flipped would otherwise keep its new look (the render tree did not change). *@
-            <input type="checkbox" class="fl-on" @key="Generation" checked="@row.Enabled" aria-label="@($"Use {row.Path}")"
-                   @onchange="e => OnEnabled.InvokeAsync((row.Path, e.Value is true))" />
+            @* Keyed by the generation: after a save that failed, the page draws the old state, and a checkbox the browser
+               already flipped would otherwise keep its new look (the render tree did not change). *@
+            <input type="checkbox" class="fl-on" @key="Generation" checked="@row.Enabled" aria-label="@($"Use {Shown(row.Path)}")"
+                   @onchange="e => OnEnabled.InvokeAsync((at, e.Value is true))" />
             <div class="fl-where">
-                <span class="li-path">@row.Path</span>
-                @if (!row.Reachable)
+                <span class="li-path @(empty ? "fl-empty" : null)">@Shown(row.Path)</span>
+                @if (!row.Reachable && !empty)
                 {
                     <span class="fl-gone">Not reachable right now</span>
                 }
@@ -19,12 +24,12 @@
             {
                 <span class="fl-mark">Downloads go here</span>
             }
-            else if (row.Enabled)
+            else if (row.Enabled && !empty)
             {
-                <button type="button" class="fl-use" @onclick="() => OnUseForDownloads.InvokeAsync(row.Path)">Use for downloads</button>
+                <button type="button" class="fl-use" @onclick="() => OnUseForDownloads.InvokeAsync(at)">Use for downloads</button>
             }
             <button type="button" class="fl-remove" title="Remove from the list (no file is deleted)"
-                    aria-label="Remove from the list (no file is deleted)" @onclick="() => OnRemove.InvokeAsync(row.Path)">✕</button>
+                    aria-label="Remove from the list (no file is deleted)" @onclick="() => OnRemove.InvokeAsync(at)">✕</button>
         </li>
     }
 </ul>
@@ -35,15 +40,25 @@
     /// <param name="Reachable">Whether the folder was there at the last look.</param>
     public sealed record Row(string Path, bool Enabled, bool TakesDownloads, bool Reachable);
 
+    /// <summary>A row as it was clicked: its place in the list and the path it showed.</summary>
+    public readonly record struct At(int Index, string Path)
+    {
+        /// <summary>Whether <paramref name="list"/> still holds this path at this place.</summary>
+        public bool IsIn<T>(IReadOnlyList<T> list, Func<T, string> pathOf) => Index < list.Count && pathOf(list[Index]) == Path;
+    }
+
     [Parameter, EditorRequired] public IReadOnlyList<Row> Rows { get; set; } = [];
 
     /// <summary>Raised with a new number after a save failed, so the checkboxes are drawn again from the list.</summary>
     [Parameter] public int Generation { get; set; }
 
-    /// <summary>A checkbox was changed: the folder and its new state as the browser shows it.</summary>
-    [Parameter, EditorRequired] public EventCallback<(string Path, bool Enabled)> OnEnabled { get; set; }
+    /// <summary>A checkbox was changed: the row and its new state as the browser shows it.</summary>
+    [Parameter, EditorRequired] public EventCallback<(At Row, bool Enabled)> OnEnabled { get; set; }
 
-    [Parameter, EditorRequired] public EventCallback<string> OnUseForDownloads { get; set; }
+    [Parameter, EditorRequired] public EventCallback<At> OnUseForDownloads { get; set; }
 
-    [Parameter, EditorRequired] public EventCallback<string> OnRemove { get; set; }
+    [Parameter, EditorRequired] public EventCallback<At> OnRemove { get; set; }
+
+    // An entry without a path (an older file may hold one) shows as such, and can be removed.
+    private static string Shown(string path) => string.IsNullOrWhiteSpace(path) ? "(empty entry)" : path;
 }

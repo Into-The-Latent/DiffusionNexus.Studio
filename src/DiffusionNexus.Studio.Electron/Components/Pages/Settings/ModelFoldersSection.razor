@@ -1,13 +1,18 @@
 @implements IDisposable
+@using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Data.Legacy
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @inject IStudioSettingsStore Settings
 @inject IDesktopShell Desktop
 @inject WindowFocus Focus
+@inject ILegacyImportService Import
+@inject IFolderReachability Reach
 
 @* Settings, "Model folders" (#42): where checkpoints, VAEs and text encoders go. The same rows as the LoRA folders; the
-   folder marked as default takes the downloads. The list lives in settings.json under the key the import writes.
+   folder marked as default takes the downloads. The list lives in settings.json under the key the import writes, and every
+   change of it is an edit of what the file holds at that moment (IStudioSettingsStore.EditBaseModelFoldersAsync).
    Removing a folder removes a list entry, never a file. *@
 <section class="li-section" aria-labelledby="bm-heading">
     <h2 class="li-heading" id="bm-heading">Model folders</h2>
@@ -18,7 +23,7 @@
         var target = DownloadFolders.ForModels(settings);
         <div class="li-part">
             <FolderList Rows="@Rows(folders, target)" Generation="_generation" OnEnabled="SetEnabledAsync"
-                        OnUseForDownloads="UseForDownloadsAsync" OnRemove="path => _removing = path" />
+                        OnUseForDownloads="UseForDownloadsAsync" OnRemove="at => _removing = at" />
             @if (target is null)
             {
                 <p class="bm-none li-quiet">No folder for downloads yet.</p>
@@ -38,7 +43,7 @@
     }
 </section>
 
-@if (_removing is { } removing)
+@if (_removing is FolderList.At removing)
 {
     <Dialog Title="Remove this folder from the list?" ConfirmLabel="Remove" Danger="true"
             OnConfirm="() => RemoveAsync(removing)" OnCancel="() => _removing = null">
@@ -48,39 +53,67 @@
 
 @code {
     // As LoraFoldersSection, without the subfolder ticks and without telling the LoRA cards: the model folders do not
-    // decide which LoRAs there are.
+    // decide which LoRAs there are. Its comments say why each step is as it is.
     private StudioSettings? _settings;
-    private HashSet<string> _unreachable = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlySet<string> _unreachable = new HashSet<string>();
     private string? _error;
-    private string? _removing;
+    private FolderList.At? _removing;
     private int _generation;
+    private int _looks;
+    private ImportPhase _phase;
     private bool _disposed;
-    private Task _saves = Task.CompletedTask;
+    private Task _steps = Task.CompletedTask;
 
     protected override async Task OnInitializedAsync()
     {
         if (!RendererInfo.IsInteractive) return;
 
+        _phase = Import.Current.Phase;
         Focus.Returned += OnReturned;
-        _settings = (await Settings.LoadAsync()).Settings;
-        _ = LookAsync();
+        Import.Changed += OnImportChanged;
+        await Queue(ReadAsync);
     }
 
     public void Dispose()
     {
         _disposed = true;
         Focus.Returned -= OnReturned;
+        Import.Changed -= OnImportChanged;
     }
 
-    private void OnReturned() => _ = InvokeAsync(LookAsync);
+    private void OnReturned() => Post(() => Queue(ReadAsync));
 
-    private async Task LookAsync()
+    private void OnImportChanged() => Post(() =>
     {
-        if (_settings?.Imported.BaseModelFolders is not { } folders) return;
+        var phase = Import.Current.Phase;
+        if (phase == _phase) return Task.CompletedTask;
 
-        var paths = folders.Select(f => f.Path).ToList();
-        var gone = await Task.Run(() => paths.Where(p => !Directory.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        _phase = phase;
+        return Queue(ReadAsync);
+    });
+
+    private async Task ReadAsync()
+    {
+        var settings = (await Settings.LoadAsync()).Settings;
         if (_disposed) return;
+
+        _settings = settings;
+        StartLook();
+        StateHasChanged();
+    }
+
+    private void StartLook()
+    {
+        if (_disposed) return;
+
+        var look = ++_looks;
+        _ = LookAsync(look, [.. (_settings?.Imported.BaseModelFolders ?? []).Select(f => f.Path)]);
+    }
+
+    private async Task LookAsync(int look, IReadOnlyList<string> paths)
+    {
+        var gone = paths.Count == 0 ? new HashSet<string>() : await Reach.FindUnreachableAsync(paths);
+        if (_disposed || look != _looks) return;
 
         _unreachable = gone;
         StateHasChanged();
@@ -88,7 +121,11 @@
 
     private IReadOnlyList<FolderList.Row> Rows(IReadOnlyList<BaseModelFolderSetting> folders, string? target)
     {
-        var marked = target is null ? -1 : folders.ToList().FindIndex(f => f.Enabled && f.Path == target);
+        // DownloadFolders.ForModels' rule by place, not by path: a list may hold one folder twice, and the default is a
+        // mark on one entry.
+        var list = folders.ToList();
+        var marked = target is null ? -1 : list.FindIndex(f => f.Enabled && f.IsDefault);
+        if (target is not null && marked < 0) marked = list.FindIndex(f => f.Enabled);
         return [.. folders.Select((f, i) => new FolderList.Row(f.Path, f.Enabled, i == marked, !_unreachable.Contains(f.Path)))];
     }
 
@@ -96,60 +133,65 @@
     {
         if (await Desktop.PickFolderAsync("Add a model folder") is not { } picked) return;
 
-        await ChangeAsync(current =>
+        var refusal = FolderRefusal.None;
+        var other = "";
+        await EditAsync(current =>
         {
-            var folders = current.Imported.BaseModelFolders ?? [];
-            var refusal = FolderListEdit.CanAdd(folders.Select(f => f.Path), picked, out var other);
-            if (refusal != FolderRefusal.None)
-            {
-                _error = FolderListEdit.Text(refusal, other);
-                return Task.FromResult<StudioSettings?>(null);
-            }
-
-            return SaveFoldersAsync(current, [.. folders, new BaseModelFolderSetting(picked, Enabled: true, IsDefault: false)]);
+            refusal = FolderListEdit.CanAdd(current.Select(f => f.Path), picked, out other);
+            return refusal == FolderRefusal.None ? [.. current, new BaseModelFolderSetting(picked, Enabled: true, IsDefault: false)] : null;
         });
+
+        if (refusal != FolderRefusal.None)
+            _error = FolderListEdit.Text(refusal, other);
     }
 
-    private Task SetEnabledAsync((string Path, bool Enabled) change) => ChangeAsync(current =>
-    {
-        var folders = current.Imported.BaseModelFolders ?? [];
-        return folders.Any(f => f.Path == change.Path && f.Enabled != change.Enabled)
-            ? SaveFoldersAsync(current, [.. folders.Select(f => f.Path == change.Path ? f with { Enabled = change.Enabled } : f)])
-            : Task.FromResult<StudioSettings?>(null);
-    });
+    private Task SetEnabledAsync((FolderList.At Row, bool Enabled) change) => EditAsync(current =>
+        change.Row.IsIn(current, f => f.Path) && current[change.Row.Index].Enabled != change.Enabled
+            ? [.. current.Select((f, i) => i == change.Row.Index ? f with { Enabled = change.Enabled } : f)]
+            : null);
 
-    private async Task RemoveAsync(string path)
+    private Task RemoveAsync(FolderList.At row)
     {
         _removing = null;
-        await ChangeAsync(current =>
-        {
-            var folders = current.Imported.BaseModelFolders ?? [];
-            return folders.Any(f => f.Path == path)
-                ? SaveFoldersAsync(current, [.. folders.Where(f => f.Path != path)])
-                : Task.FromResult<StudioSettings?>(null);
-        });
+        return EditAsync(current => row.IsIn(current, f => f.Path) ? [.. current.Where((_, i) => i != row.Index)] : null);
     }
 
-    // The default moves to this folder and off every other, in one save of the list.
-    private Task UseForDownloadsAsync(string path) => ChangeAsync(current =>
+    // The default moves to this row and off every other, in one edit of the list.
+    private Task UseForDownloadsAsync(FolderList.At row) => EditAsync(current =>
+        row.IsIn(current, f => f.Path) ? [.. current.Select((f, i) => f with { IsDefault = i == row.Index })] : null);
+
+    private Task EditAsync(Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit) => Queue(async () =>
     {
-        var folders = current.Imported.BaseModelFolders ?? [];
-        return folders.Any(f => f.Path == path)
-            ? SaveFoldersAsync(current, [.. folders.Select(f => f with { IsDefault = f.Path == path })])
-            : Task.FromResult<StudioSettings?>(null);
+        var changed = false;
+        IReadOnlyList<BaseModelFolderSetting> after;
+        try
+        {
+            after = await Settings.EditBaseModelFoldersAsync(current =>
+            {
+                var next = edit(current);
+                changed = next is not null;
+                return next;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            _error = $"The settings could not be saved: {ex.Message}";
+            _generation++;
+            return;
+        }
+
+        if (_settings is { } settings)
+            _settings = settings with { Imported = settings.Imported with { BaseModelFolders = after } };
+        if (changed)
+            _error = null;
+
+        StartLook();
     });
 
-    private async Task<StudioSettings?> SaveFoldersAsync(StudioSettings current, IReadOnlyList<BaseModelFolderSetting> folders)
+    private Task Queue(Func<Task> step)
     {
-        await Settings.SaveBaseModelFoldersAsync(folders);
-        return current with { Imported = current.Imported with { BaseModelFolders = folders } };
-    }
-
-    // One save after the other, on the settings the save before left; see LoraFoldersSection.ChangeAsync.
-    private Task ChangeAsync(Func<StudioSettings, Task<StudioSettings?>> change)
-    {
-        var before = _saves;
-        return _saves = RunAsync();
+        var before = _steps;
+        return _steps = RunAsync();
 
         async Task RunAsync()
         {
@@ -159,26 +201,36 @@
             }
             catch (Exception)
             {
-                // That change reported its own failure; this one still runs.
+                // That step reported its own failure; this one still runs.
             }
 
-            if (_settings is not { } current || _disposed) return;
+            await step();
+        }
+    }
 
-            try
+    private void Post(Func<Task> work)
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
             {
-                if (await change(current) is not { } saved) return;
+                if (_disposed) return;
 
-                _settings = saved;
-                _error = null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
-            {
-                _error = $"The settings could not be saved: {ex.Message}";
-                _generation++;
-                return;
-            }
-
-            await LookAsync();
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the section.
         }
     }
 }

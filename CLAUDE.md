@@ -309,16 +309,27 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
 - **The values stay in `settings.json` under the keys the import writes** (`loraFolders`, `baseModelFolders`,
   `civitaiApiKeyProtected`, `huggingfaceApiKeyProtected`), so imported values show up unchanged; new are `loraDownloadFolder`,
   `loraSortByBaseModel`, `loraSortByCategory` (missing: on). One save per field, as for the other keys.
+  - **A folder list changes only through `EditLoraFoldersAsync` / `EditBaseModelFoldersAsync`:** one read-change-write under the
+    store's lock, on the list the file holds at that moment. Never write a list a page kept: an import may have added folders
+    since the page opened (review round 1 of #42). The refusals of an add are checked inside the edit.
   - **An empty folder list is written as `[]`, never removed:** an absent key lets "Import again" bring the old app's folders
-    back. A blank path is refused before anything is written.
+    back. Only a null path is refused (a load would drop the list); an empty path an older file holds stays, shows as
+    "(empty entry)" and can be removed.
+  - Rows are changed by their place in the list, and only if that place still holds the path that was clicked: a list may hold
+    one folder twice.
   - Removing a folder removes a list entry, never a file.
 - **Which folder downloads go to is `DownloadFolders` (Core) alone:** the chosen LoRA folder when it is listed and enabled, else
   the first enabled; the model folder marked `isDefault`, else the first enabled. A choice that no longer fits is never repaired
   in the file; the mark moves by itself. The subfolder is `LoraFolderRule`, a port of the old `LoraPathBuilder`.
 - Adding a folder goes through `FolderListEdit.CanAdd`: the same folder in another spelling, one inside a listed folder and one
   that holds a listed folder are refused (`FolderPaths`: case ignored, / and \ alike, whole segments).
-- **One `FolderList` component draws both lists' rows**; the sections own the list and the saves. A section's saves run one
-  after the other, each on the settings the save before left.
+- **One `FolderList` component draws both lists' rows**; the sections own the list and the saves.
+  - A section's reads and saves run one after the other. **A change that was asked for is saved also after the page was left**;
+    only the display is then not updated.
+  - The sections show what the file holds: they take the list each edit returns, and read again on `WindowFocus.Returned`
+    and on a new phase of the import (`ILegacyImportService.Changed`). Accounts reads its keys again on a new phase too.
+  - Whether a folder is there is asked of `IFolderReachability` and never awaited by a save: a dead network drive takes
+    seconds.
 - **Whoever changes the LoRA folder list raises `LoraFolderChanges`** (singleton): the card list treats it like `CardsChanged`,
   because the folders decide which cards there are.
 - **Keys** (`IApiKeys`, the only way to the plain key): DPAPI for the current user in the old app's exact format
@@ -326,6 +337,9 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   exception.
   - **A plain key never reaches HTML, a log line, a URL, an exception message or a `ToString()`.** The key box is not bound (no
     `value`), and a check sends the key as `Authorization: Bearer`.
+  - A key DPAPI cannot protect (`CryptographicException`) shows "The key could not be stored: Windows could not protect it."
+  - The import section's "Settings in Studio that came from DiffusionNexus" counts only what the import alone sets (gallery
+    folders, dataset categories): the folders and keys may have been set in Studio.
   - `IApiKeyCheck` tries a key before it is saved: Civitai `/api/v1/me`, Hugging Face `whoami-v2`. Its "works" for Civitai is
     not proven with a real key, so a rejected key can still be saved ("Save it anyway"). The check never blocks storing a key.
 

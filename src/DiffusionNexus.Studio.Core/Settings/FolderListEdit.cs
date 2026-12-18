@@ -33,7 +33,8 @@ public static class FolderListEdit
         other = "";
         if (string.IsNullOrWhiteSpace(candidate)) return FolderRefusal.Blank;
 
-        var folders = listed.ToList();
+        // An empty entry an older file holds is no folder: it claims nothing (and "" would hold every \\server path).
+        var folders = listed.Where(folder => !string.IsNullOrWhiteSpace(folder)).ToList();
         (FolderRefusal Refusal, Func<string, bool> Applies)[] rules =
         [
             (FolderRefusal.AlreadyListed, folder => FolderPaths.Same(candidate, folder)),
