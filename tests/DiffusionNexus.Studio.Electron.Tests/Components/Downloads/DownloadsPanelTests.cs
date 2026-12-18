@@ -311,6 +311,21 @@ public sealed class DownloadsPanelTests : BunitContext
     }
 
     [Fact]
+    public void ARow_FollowsItsJobsStateChange()
+    {
+        // Found in the running app: a job that failed while the panel was open kept its "running" row.
+        var job = Running();
+        Jobs(job);
+        var row = Render<DownloadRow>(p => p.Add(r => r.JobId, job.Id));
+
+        Jobs(job with { State = DownloadState.Failed, Failure = DownloadFailureKind.NeedsKey, BytesPerSecond = 0,
+            Message = "Civitai wants a key for this download. Add one in Settings." });
+        _downloads.RaiseChanged();
+
+        row.WaitForAssertion(() => row.Find(".s.bad").TextContent.Should().StartWith("Civitai wants a key for this download."));
+    }
+
+    [Fact]
     public void ANoticeAboutTheList_IsShown()
     {
         _downloads.Current = new DownloadsSnapshot([], false, "The list of downloads could not be read and was set aside.");

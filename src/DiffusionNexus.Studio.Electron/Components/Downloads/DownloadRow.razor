@@ -9,8 +9,8 @@
 @inject IDesktopShell Shell
 @inject NavigationManager Navigation
 
-@* One job of the Downloads panel. It follows the queue's progress by itself, so a progress event renders the rows and
-   not the panel. *@
+@* One job of the Downloads panel. It follows its job by itself, on progress and on every change: a progress event renders
+   the rows and not the panel, and a row whose job failed or finished renders even when the panel passes it nothing new. *@
 @if (Job is { } job)
 {
     <div class="job @job.State.ToString().ToLowerInvariant()">
@@ -89,11 +89,15 @@
 
     private DownloadJob? Job => Downloads.Current.Jobs.FirstOrDefault(j => j.Id == JobId);
 
-    protected override void OnInitialized() => Downloads.Progressed += OnProgressed;
+    protected override void OnInitialized()
+    {
+        Downloads.Progressed += OnProgressed;
+        Downloads.Changed += OnProgressed;
+    }
 
     protected override void OnAfterRender(bool firstRender) => _shown = Job;
 
-    // Only a row whose job moved renders again.
+    // Only a row whose job moved or changed renders again.
     private void OnProgressed()
     {
         if (_disposed || ReferenceEquals(Job, _shown))
@@ -124,5 +128,6 @@
     {
         _disposed = true;
         Downloads.Progressed -= OnProgressed;
+        Downloads.Changed -= OnProgressed;
     }
 }
