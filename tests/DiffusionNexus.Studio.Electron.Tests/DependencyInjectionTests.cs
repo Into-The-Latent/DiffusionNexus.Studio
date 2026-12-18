@@ -61,6 +61,7 @@ public class DependencyInjectionTests
         typeof(MockGalleryStore),
         typeof(IDownloads),
         typeof(DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist),
+        typeof(TimeProvider),
         typeof(DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers),
         typeof(DiffusionNexus.Studio.Downloads.IFreeSpace),
         typeof(DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt),

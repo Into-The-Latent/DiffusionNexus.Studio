@@ -4700,6 +4700,58 @@ html, body {
     line-height: 1.5;
 }
 
+/* ---------- The waitlist (#47): the tab's green count, the rows' Download, the footer's "1 now free" ---------- */
+
+.dl .tabs .n.hot {
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 700;
+}
+
+.dl .b:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.dl .b.go {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
+.dl .b.go:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+/* The row's Download sits under its "Free now" line. */
+.dl .job .s .b {
+    display: block;
+    margin: 6px 0 2px;
+    padding: 2px 9px;
+    font-size: 11.5px;
+}
+
+.dl .job .s.note {
+    color: var(--muted);
+    white-space: normal;
+}
+
+.footer .dl-free {
+    height: 100%;
+    margin-left: -8px;
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    color: #9fe3b0;
+    font: inherit;
+    cursor: pointer;
+}
+
+.footer .dl-free:hover {
+    background: #262626;
+}
+
 .lv-tile-chip.new {
     background: var(--accent);
     color: #05221f;

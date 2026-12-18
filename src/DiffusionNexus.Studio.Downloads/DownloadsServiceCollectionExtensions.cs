@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Downloads.HuggingFace;
 using DiffusionNexus.Studio.Downloads.Models;
 using DiffusionNexus.Studio.Downloads.Waitlist;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DiffusionNexus.Studio.Downloads;
 
@@ -60,6 +61,9 @@ public static class DownloadsServiceCollectionExtensions
             return queue;
         });
 
+        // The clock the waitlist and its rows read "now" from (#47); tests put their own in.
+        services.TryAddSingleton(TimeProvider.System);
+
         // The waitlist for early-access LoRAs (#47): one for the whole app, beside the queue. Built by hand: its options are
         // internal. Resolving it reads nothing; StartAsync does. The old app's list is the one beside the old database the
         // library import would read (the setting, else the default), so a test run whose settings name a scratch database
@@ -72,6 +76,7 @@ public static class DownloadsServiceCollectionExtensions
             sp.GetRequiredService<IApiKeys>(),
             new WaitlistOptions(StudioPaths.WaitlistFile)
             {
+                Clock = sp.GetRequiredService<TimeProvider>(),
                 OldAppFile = async ct => CivitaiWaitlist.OldAppFileBeside(
                     await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false)),
             }));

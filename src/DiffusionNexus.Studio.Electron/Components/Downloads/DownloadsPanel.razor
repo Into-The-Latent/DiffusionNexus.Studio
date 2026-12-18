@@ -1,26 +1,34 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Downloads.Waitlist
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services.Downloads
 @inject IDownloads Downloads
+@inject IWaitlist Waitlist
 @inject IContentModeService ContentModes
 @inject DownloadsPanelState Panel
 @inject DiffusionNexus.Studio.Core.Settings.IStudioSettingsStore SettingsStore
 @inject DiffusionNexus.Studio.Core.Settings.LoraFolderChanges FolderChanges
 
 @* The Downloads panel (#43): the one list of downloads, beside whatever page is open. The queue in the order the jobs
-   were added; the finished ones newest first. It renders on a change of the list; the rows, the queue's line and the
-   drive lines follow the progress themselves. *@
+   were added; the waitlist of early-access LoRAs (#47), free ones first; the finished ones newest first. It renders on a
+   change of the list or the waitlist; the rows, the queue's line and the drive lines follow the progress themselves. *@
 @{
     var set = ContentRules.Filter(Downloads.Current.Jobs, j => j.Request.IsNsfw, ContentModes.Mode);
     var queue = set.Items.Where(j => j.State != DownloadState.Done).ToList();
     var finished = set.Items.Where(j => j.State == DownloadState.Done).OrderByDescending(j => j.FinishedAt).ToList();
+    var waitlist = Waitlist.Current;
+    var waiting = ContentRules.Filter(waitlist.Entries, e => e.IsNsfw, ContentModes.Mode);
+    var free = waiting.Items.Count(e => e.IsFree);
     var onQueue = Panel.Tab == DownloadsPanelState.Queue;
+    var onWaitlist = Panel.Tab == DownloadsPanelState.Waitlist;
+    var onFinished = !onQueue && !onWaitlist;
     // What SFW mode hides on this tab: nothing disappears silently.
-    var hidden = ContentModes.Mode == ContentMode.Sfw
-        ? Downloads.Current.Jobs.Count(j => j.Request.IsNsfw && (j.State == DownloadState.Done) != onQueue)
-        : 0;
+    var hidden = onWaitlist ? waiting.HiddenCount
+        : ContentModes.Mode == ContentMode.Sfw
+            ? Downloads.Current.Jobs.Count(j => j.Request.IsNsfw && (j.State == DownloadState.Done) != onQueue)
+            : 0;
 }
 <aside class="dl" aria-label="Downloads">
     <header>
@@ -30,12 +38,25 @@
     <div class="tabs" role="tablist">
         <button type="button" role="tab" class="@(onQueue ? "on" : null)" aria-selected="@(onQueue ? "true" : "false")"
                 @onclick="() => Panel.Open(DownloadsPanelState.Queue)"><span>Queue</span>@if (queue.Count > 0) { <span class="n">@queue.Count</span> }</button>
-        <button type="button" role="tab" class="@(onQueue ? null : "on")" aria-selected="@(onQueue ? "false" : "true")"
+        <button type="button" role="tab" class="@(onWaitlist ? "on" : null)" aria-selected="@(onWaitlist ? "true" : "false")"
+                @onclick="() => Panel.Open(DownloadsPanelState.Waitlist)"><span>Waitlist</span>@if (waiting.Items.Count > 0) { <span class="n">@waiting.Items.Count</span> }@if (free > 0) { <span class="n hot">@free free</span> }</button>
+        <button type="button" role="tab" class="@(onFinished ? "on" : null)" aria-selected="@(onFinished ? "true" : "false")"
                 @onclick="() => Panel.Open(DownloadsPanelState.Finished)"><span>Finished</span>@if (finished.Count > 0) { <span class="n">@finished.Count</span> }</button>
     </div>
     @if (onQueue)
     {
         <DownloadsSummary />
+    }
+    else if (onWaitlist)
+    {
+        <div class="sum">
+            <span>@LibraryText.Count(waiting.Items.Count, "LoRA", "LoRAs")</span>
+            <button type="button" class="b check" disabled="@waitlist.Checking" @onclick="CheckDatesAsync">@(waitlist.Checking ? "Checking…" : "Check dates")</button>
+            @if (free >= 2)
+            {
+                <button type="button" class="b all" @onclick="DownloadAllAsync">Download all free ones</button>
+            }
+        </div>
     }
     else
     {
@@ -48,29 +69,52 @@
         </div>
     }
     <div class="list">
-        @if (Downloads.Current.Notice is { } notice)
+        @if (onWaitlist)
         {
-            <p class="dl-notice" role="status">@notice</p>
-        }
-        @if (!onQueue && _loraFolders is null)
-        {
-            @* The rows' words depend on the LoRA folders: none renders before they are known. *@
-            <LibraryWaiting Text="@LibraryWaiting.LoadingText" Class="dl-loading" />
+            @if (waitlist.Problem is { } problem)
+            {
+                <p class="dl-notice" role="status">@problem</p>
+            }
+            @if (_allSaid is { Count: > 0 } said)
+            {
+                @* "Download all free ones": what kept some on the list, each sentence once. *@
+                <p class="dl-notice" role="status">@string.Join(" ", said)</p>
+            }
+            @foreach (var entry in waiting.Items)
+            {
+                <WaitlistRow @key="entry.VersionId" Entry="entry" />
+            }
+            @if (waiting.Items.Count == 0)
+            {
+                <div class="empty2">Early-access LoRAs you want to wait for are listed here, with the time left.</div>
+            }
         }
         else
         {
-            @foreach (var job in onQueue ? queue : finished)
+            @if (Downloads.Current.Notice is { } notice)
             {
-                <DownloadRow @key="job.Id" JobId="job.Id" OnCancel="AskCancelAsync" OnForget="job => _forget = job" LoraFolders="_loraFolders ?? []" />
+                <p class="dl-notice" role="status">@notice</p>
             }
-        }
-        @if ((onQueue ? queue : finished).Count == 0)
-        {
-            <div class="empty2">@(onQueue ? "Nothing is downloading. Whatever any page downloads shows up here." : "Nothing finished yet.")</div>
-        }
-        @if (_triedToClear && finished.Count(j => j.HandOverOpen) is > 0 and var left)
-        {
-            <p class="dl-uncleared" role="status">@left could not be cleared: their files are not in the library yet.</p>
+            @if (!onQueue && _loraFolders is null)
+            {
+                @* The rows' words depend on the LoRA folders: none renders before they are known. *@
+                <LibraryWaiting Text="@LibraryWaiting.LoadingText" Class="dl-loading" />
+            }
+            else
+            {
+                @foreach (var job in onQueue ? queue : finished)
+                {
+                    <DownloadRow @key="job.Id" JobId="job.Id" OnCancel="AskCancelAsync" OnForget="job => _forget = job" LoraFolders="_loraFolders ?? []" />
+                }
+            }
+            @if ((onQueue ? queue : finished).Count == 0)
+            {
+                <div class="empty2">@(onQueue ? "Nothing is downloading. Whatever any page downloads shows up here." : "Nothing finished yet.")</div>
+            }
+            @if (_triedToClear && finished.Count(j => j.HandOverOpen) is > 0 and var left)
+            {
+                <p class="dl-uncleared" role="status">@left could not be cleared: their files are not in the library yet.</p>
+            }
         }
         @if (hidden > 0)
         {
@@ -155,8 +199,25 @@
     protected override void OnInitialized()
     {
         Downloads.Changed += OnChanged;
+        Waitlist.Changed += OnChanged;
         ContentModes.Changed += OnChanged;
         Panel.Changed += OnChanged;
+    }
+
+    // "Check dates": the waitlist asks Civitai about every entry; the button is off while its check runs.
+    private Task CheckDatesAsync() => Waitlist.CheckDatesAsync();
+
+    // "Download all free ones": the sentences of those that stayed on the list, each once, until the next click.
+    private IReadOnlyList<string>? _allSaid;
+
+    private async Task DownloadAllAsync()
+    {
+        _allSaid = null;
+        var results = await Waitlist.DownloadAllFreeAsync();
+        _allSaid = [.. results
+            .Where(r => r.Result is not (DiffusionNexus.Studio.Downloads.Waitlist.WaitlistDownloadResult.Queued or DiffusionNexus.Studio.Downloads.Waitlist.WaitlistDownloadResult.AlreadyInLibrary))
+            .Select(r => r.Text)
+            .Distinct(StringComparer.Ordinal)];
     }
 
     // A queued job with nothing on disk goes without a question; one with bytes asks first.
@@ -190,6 +251,7 @@
     {
         _disposed = true;
         Downloads.Changed -= OnChanged;
+        Waitlist.Changed -= OnChanged;
         ContentModes.Changed -= OnChanged;
         Panel.Changed -= OnChanged;
         FolderChanges.Changed -= OnFoldersChanged;

@@ -4,6 +4,10 @@ namespace DiffusionNexus.Studio.Electron.Services.Downloads;
 public sealed class DownloadsPanelState
 {
     public const string Queue = "Queue";
+
+    /// <summary>The early-access LoRAs the user waits for (#47).</summary>
+    public const string Waitlist = "Waitlist";
+
     public const string Finished = "Finished";
 
     public bool IsOpen { get; private set; }
@@ -13,10 +17,11 @@ public sealed class DownloadsPanelState
     /// <summary><see cref="IsOpen"/> or <see cref="Tab"/> changed.</summary>
     public event Action? Changed;
 
+    /// <summary>Opens the panel on a named tab; one it does not know is the queue.</summary>
     public void Open(string tab = Queue)
     {
         IsOpen = true;
-        Tab = tab == Finished ? Finished : Queue;
+        Tab = tab is Finished or Waitlist ? tab : Queue;
         Changed?.Invoke();
     }
 
