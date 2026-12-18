@@ -19,6 +19,9 @@ internal sealed record DownloadsOptions(string File)
 
     /// <summary>Called after each write of the list, with the file's path, while no other write can begin (tests copy it).</summary>
     public Action<string>? Saved { get; init; }
+
+    /// <summary>Called right before each write of the list; an I/O exception from it fails that write (tests refuse saves).</summary>
+    public Action<string>? BeforeSave { get; init; }
 }
 
 /// <summary>
@@ -51,8 +54,11 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     private readonly object _gate = new();
     private readonly List<Entry> _entries = [];
 
-    // The jobs whose removal is under way, also after they left the list: until a removal has ended, an add with its key waits.
-    private readonly List<Entry> _removals = [];
+    // The removals under way, also after their job left the list: until a removal has ended, an add with its key waits. Each
+    // removal owns its completion: a job that one removal gave up on can be removed again before the first has quite ended.
+    private readonly List<Removal> _removals = [];
+
+    private sealed record Removal(Entry Entry, TaskCompletionSource Done);
     private bool _allPaused;
     private string? _notice;
     private bool _disposed;
@@ -150,11 +156,6 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         /// <summary>Its handler is at work on the arrived file: no transfer, no slot, no pause; a removal waits for it.</summary>
         public bool HandingOver { get; set; }
 
-        /// <summary>
-        /// Ends when its removal has ended (whatever came of it): an add with its key waits for it. Set together with
-        /// <see cref="Removing"/>, and ended only after the entry left <c>_removals</c>.
-        /// </summary>
-        public TaskCompletionSource? Removal { get; set; }
     }
 
     /// <summary>
@@ -613,7 +614,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 // One step: "is one of these keys being removed?" and "add the jobs". A removal that began elsewhere cannot land
                 // between the two, so there are never two jobs with one key. While one runs, the add waits for it, then the
                 // same-key rule applies to what came of it (gone: a new job; failed: that job again).
-                removals = [.. _removals.Where(e => keys.Contains(e.Job.Request.Key)).Select(e => e.Removal!.Task)];
+                removals = [.. _removals.Where(r => keys.Contains(r.Entry.Job.Request.Key)).Select(r => r.Done.Task)];
                 if (removals.Length == 0 && Knows(files, keys))
                 {
                     answer = new List<DownloadJob>(requests.Count);
@@ -841,29 +842,28 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// </summary>
     public async Task RemoveAsync(Guid id, CancellationToken ct = default)
     {
-        Entry? entry;
+        Removal removal;
         lock (_gate)
         {
-            entry = Find(id);
-            if (entry is null)
+            if (Find(id) is not { } entry)
                 return;
 
             // One step: the mark and the registered removal. From here on the pump never starts it, nothing resumes it, and an
             // add with its key waits for the removal. The mark counts a version, so the save below writes it.
             entry.Removing = true;
-            entry.Removal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _removals.Add(entry);
+            removal = new Removal(entry, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            _removals.Add(removal);
             Publish();
         }
 
-        var removal = entry.Removal.Task;
-        _ = Task.Run(() => RemoveInBackgroundAsync(entry));
-        await removal.WaitAsync(ct).ConfigureAwait(false);
+        _ = Task.Run(() => RemoveInBackgroundAsync(removal));
+        await removal.Done.Task.WaitAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>The removal, whatever the caller does meanwhile; it never leaves the mark behind without a removal that runs.</summary>
-    private async Task RemoveInBackgroundAsync(Entry entry)
+    private async Task RemoveInBackgroundAsync(Removal removal)
     {
+        var entry = removal.Entry;
         try
         {
             await RemoveCoreAsync(entry).ConfigureAwait(false);
@@ -887,9 +887,9 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         finally
         {
             lock (_gate)
-                _removals.Remove(entry);
+                _removals.Remove(removal);
 
-            entry.Removal!.TrySetResult();
+            removal.Done.TrySetResult();
         }
     }
 
@@ -1619,6 +1619,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             Disk("the list's file");
             try
             {
+                _options.BeforeSave?.Invoke(_file.Path);
                 _file.Write(list);
                 _written = version;
             }

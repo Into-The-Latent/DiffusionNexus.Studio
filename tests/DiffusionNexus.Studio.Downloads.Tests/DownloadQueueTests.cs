@@ -26,6 +26,7 @@ public sealed partial class DownloadQueueTests : IDisposable
     private Func<string, long?> _freeSpace = _ => 1_000_000 * MB;
     private Func<string, bool> _reachable = _ => true;
     private Action<string>? _saved;
+    private Action<string>? _beforeSave;
 
     public DownloadQueueTests()
     {
@@ -64,6 +65,7 @@ public sealed partial class DownloadQueueTests : IDisposable
             FreeSpace = path => _freeSpace(path),
             Reachable = path => _reachable(path),
             Saved = path => _saved?.Invoke(path),
+            BeforeSave = path => _beforeSave?.Invoke(path),
         });
         _queues.Add(queue);
         return queue;
@@ -431,6 +433,8 @@ public sealed partial class DownloadQueueTests : IDisposable
         await StateIs(queue, "b", DownloadState.Paused);
         // The last change's write is the one that holds both as paused.
         await Wait.Until(() => File.ReadAllText(ListFile).Split("\"Paused\"").Length == 3, "the list to be written again");
+        // A later save (each run's end saves too) may be writing its temp file this moment: nothing stays once it ended.
+        await Wait.Until(() => !File.Exists(ListFile + ".tmp"), "the last save to end");
         Directory.GetFiles(DataFolder).Select(Path.GetFileName).Should().Equal("downloads.json");
         JsonNode.Parse(File.ReadAllText(ListFile)).Should().NotBeNull();
     }

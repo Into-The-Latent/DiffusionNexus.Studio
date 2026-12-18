@@ -227,4 +227,31 @@ public sealed partial class DownloadQueueTests
         Job(queue, Key).HandOverOpen.Should().BeFalse("its own file is handed over");
         Job(queue, Key).Message.Should().BeNull();
     }
+
+    // ---------- Found by the stronger random test: a removal asked again while the first one ends ----------
+
+    [Fact]
+    public async Task ARemovalAskedAgain_WhileTheFirstStillEnds_BothReturn()
+    {
+        // The first removal's mark cannot be saved: it gives up, and waits for the hand-over before it ends. Meanwhile the job
+        // can be reached again, and a second removal begins.
+        var (queue, job, release) = await HandingOverAsync();
+        var refused = 0;
+        _beforeSave = _ =>
+        {
+            Interlocked.Increment(ref refused);
+            throw new IOException("Another program holds the list.");
+        };
+        var first = queue.RemoveAsync(job.Id);
+        await Wait.Until(() => Volatile.Read(ref refused) > 0, "the first removal's mark to be refused");
+        await Task.Delay(50);
+        _beforeSave = null;
+
+        var second = queue.RemoveAsync(job.Id);
+        release.SetResult();
+
+        var both = Task.WhenAll(first, second);
+        (await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(both, "both callers get their answer");
+        queue.Current.Jobs.Should().BeEmpty("the second removal took it");
+    }
 }
