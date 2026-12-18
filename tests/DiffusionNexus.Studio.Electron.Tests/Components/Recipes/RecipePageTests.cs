@@ -929,24 +929,32 @@ public sealed class RecipePageTests : BunitContext
     [Fact]
     public async Task LeavingThePage_LetsGoOfEveryEvent()
     {
+        // The window's RecipesSession (#49) lives as long as the window and keeps its own listeners (the store's Changed,
+        // the library, the queue, the database): counted with it already started, before the page is rendered. Whatever
+        // the page or its components take on top, they give back.
+        var session = Services.GetRequiredService<RecipesSession>();
+        await session.StartAsync();
+        var before = Listeners();
+        before.Recipes.Should().Be(1, "the session listens to the store");
+
         // An early-access LoRA: its row's WaitButton follows the waitlist.
         var cut = Open(Recipe([Uses(Model(1, earlyAccess: true))]));
         cut.WaitForAssertion(() => cut.FindAll(".rc-wait").Should().ContainSingle());
-        _mode.Listeners.Should().BeGreaterThan(0);
-        _library.CardsChangedListeners.Should().BeGreaterThan(0);
-        _downloads.ChangedListeners.Should().BeGreaterThan(0);
-        _database.ChangedSubscribers.Should().BeGreaterThan(0);
-        _waitlist.Listeners.Should().BeGreaterThan(0);
+        var open = Listeners();
+        open.Mode.Should().BeGreaterThan(before.Mode);
+        open.Library.Should().BeGreaterThan(before.Library);
+        open.Downloads.Should().BeGreaterThan(before.Downloads);
+        open.Database.Should().BeGreaterThan(before.Database);
+        open.Waitlist.Should().BeGreaterThan(before.Waitlist);
 
         await DisposeComponentsAsync();
 
-        _mode.Listeners.Should().Be(0);
-        _library.CardsChangedListeners.Should().Be(0);
-        _downloads.ChangedListeners.Should().Be(0);
-        _database.ChangedSubscribers.Should().Be(0);
-        _waitlist.Listeners.Should().Be(0);
-        _recipes.Listeners.Should().Be(0);
+        Listeners().Should().Be(before, "exactly the session's listeners are left, none of the page's");
     }
+
+    private (int Mode, int Library, int Downloads, int Database, int Waitlist, int Recipes) Listeners() =>
+        (_mode.Listeners, _library.CardsChangedListeners, _downloads.ChangedListeners, _database.ChangedSubscribers,
+            _waitlist.Listeners, _recipes.Listeners);
 
     [Fact]
     public void DownloadTheMissing_TwiceQuickly_AddsOnce()

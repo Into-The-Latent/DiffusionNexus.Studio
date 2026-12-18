@@ -44,10 +44,11 @@ internal sealed class FakeRecipes : IRecipes
             : new RecipeOpened(null, RecipeOpenProblem.NotFound, $"Civitai has no public image with ID {imageId}.", false);
     }
 
+    /// <summary>The saved copy: from <see cref="Saved"/>, else from the store's list (<see cref="Put"/>), as the real one reads both from one store.</summary>
     public Task<CivitaiImageRecipe?> SavedAsync(long imageId, CancellationToken ct = default)
     {
         SavedReads.Add(imageId);
-        return Task.FromResult(Saved.GetValueOrDefault(imageId));
+        return Task.FromResult(Saved.GetValueOrDefault(imageId) ?? Stored.FirstOrDefault(r => r.ImageId == imageId)?.Saved?.Recipe);
     }
 
     public async Task<CivitaiImageRecipe> RetryFailedAsync(CivitaiImageRecipe recipe, CancellationToken ct = default)
