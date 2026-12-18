@@ -60,7 +60,11 @@
         <div class="bc-by">@Card.Byline</div>
         <TileTool>
             <div class="bc-split @(Card.CanDownload ? "go" : null)">
-                <button type="button" class="bc-go" disabled="@(!IsActionable)" title="@ButtonTitle" @onclick="OnLeftAsync">@Card.ButtonText</button>
+                <button type="button" class="bc-go" disabled="@(!IsActionable)" title="@ButtonTitle" @onclick="OnLeftAsync">@Card.ButtonText@if (Card.Action == CardAction.Checking)
+                    {
+                        @* The waiting dots of the library's lines (LibraryWaiting): the same look wherever Studio waits for it. *@
+                        <span class="lv-waiting-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                    }</button>
                 <button type="button" class="bc-more" title="Versions and folder" aria-label="Versions and folder" @onclick="() => OnMore.InvokeAsync(Card)">@Card.MoreText</button>
             </div>
             <button type="button" class="bc-open" title="Open on Civitai" aria-label="Open on Civitai" @onclick="() => OnOpenPage.InvokeAsync(Card)"><NavIcon Svg="@ExternalIcon" /></button>
@@ -96,7 +100,13 @@
 
     private string? Picture => SafeOnly ? Card.Offer.SafePictureUrl : Card.Offer.PictureUrl ?? Card.Offer.SafePictureUrl;
 
-    private bool IsActionable => Card.Action is CardAction.Download or CardAction.Downloading or CardAction.InTheQueue or CardAction.Buy;
+    // While the library cannot be opened only what needs no library stays: the queue and the Civitai page.
+    private bool IsActionable => Card.Action switch
+    {
+        CardAction.Download => !Card.LibraryUnavailable,
+        CardAction.Downloading or CardAction.InTheQueue or CardAction.Buy => true,
+        _ => false,
+    };
 
     private string? ButtonTitle => Card.Action == CardAction.Download ? $"{Card.Newest!.Name} into your LoRA folder" : null;
 
@@ -110,7 +120,7 @@
 
     private Task OnLeftAsync() => Card.Action switch
     {
-        CardAction.Download => OnDownload.InvokeAsync(Card),
+        CardAction.Download when Card.CanDownload => OnDownload.InvokeAsync(Card),
         CardAction.Downloading or CardAction.InTheQueue => OnShowQueue.InvokeAsync(),
         CardAction.Buy => OnOpenPage.InvokeAsync(Card),
         _ => Task.CompletedTask,

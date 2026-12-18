@@ -42,15 +42,15 @@ public sealed class DownloadPrompt
         Set(new DownloadAsk(null, offer, askedBy));
     }
 
-    /// <summary>Several models at once, each with its newest version; one is the dialog of that one model.</summary>
+    /// <summary>
+    /// A selection's models, each with its newest version: the dialog of several, also for one, so its additions can be told
+    /// from a single card's (they clear the selection; review round 1 of #44).
+    /// </summary>
     public void Ask(IReadOnlyList<ModelOffer> offers, string askedBy)
     {
         ArgumentNullException.ThrowIfNull(offers);
         ArgumentOutOfRangeException.ThrowIfZero(offers.Count);
-        if (offers.Count == 1)
-            Ask(offers[0], askedBy);
-        else
-            Set(new DownloadAsk(null, null, askedBy, [.. offers]));
+        Set(new DownloadAsk(null, null, askedBy, [.. offers]));
     }
 
     public void Close() => Set(null);

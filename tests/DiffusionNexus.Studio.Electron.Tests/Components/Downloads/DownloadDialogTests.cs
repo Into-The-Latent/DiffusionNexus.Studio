@@ -394,6 +394,59 @@ public sealed class DownloadDialogTests : BunitContext
         Go(cut).TextContent.Should().Be("Download");
     }
 
+    // ---------- review round 1 of #44: what cannot be downloaded is never offered ----------
+
+    [Fact]
+    public void Several_ANonLoraRow_CannotBeTicked()
+    {
+        var checkpoint = Lora(2, "Big Model") with { Type = "Checkpoint", IsLora = false };
+        var cut = OpenSeveral(Lora(1, "A"), checkpoint);
+
+        var row = cut.FindAll(".dl-ver")[1];
+        row.QuerySelector(".dl-ver-state")!.TextContent.Trim().Should().Be("Not a LoRA");
+        row.QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+        Go(cut).TextContent.Should().Be("Download");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _offers.RequestCalls.Select(c => c.Offer.ModelId).Should().Equal(1);
+    }
+
+    [Fact]
+    public void AnOfferHandedOver_WhileTheLibraryOpens_SaysSo()
+    {
+        _offers.RefreshAnswer = new OfferAnswer(null, OfferProblem.LibraryNotReady, "Studio's library is still opening.");
+
+        var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(null, FakeCivitaiOffers.Sample(), "Browse")).Add(d => d.OnClose, () => { }));
+
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("Studio's library is still opening."));
+        cut.FindAll(".dl-ver").Should().BeEmpty("never \"nothing installed\"");
+        cut.FindAll(".dlg-go").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Several_WhileTheLibraryOpens_SaysSo()
+    {
+        _offers.RefreshAnswer = new OfferAnswer(null, OfferProblem.LibraryNotReady, "Studio's library is still opening.");
+
+        var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(1, "A"), Lora(2, "B")])).Add(d => d.OnClose, () => { }));
+
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("Studio's library is still opening."));
+        cut.FindAll(".dl-ver").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnOfferHandedOver_IsJudgedAgain_BeforeItIsShown()
+    {
+        var fresh = FakeCivitaiOffers.Sample() with { Name = "Judged again" };
+        _offers.RefreshAnswer = new OfferAnswer(fresh, OfferProblem.None, null);
+
+        var cut = Open(new DownloadAsk(null, FakeCivitaiOffers.Sample(), "Browse"));
+
+        cut.Find(".dl-model .t").TextContent.Should().Be("Judged again");
+    }
+
     private sealed class FakeFreeSpace : IFreeSpace
     {
         public long? Free { get; set; } = 1000L * 1024 * MB;

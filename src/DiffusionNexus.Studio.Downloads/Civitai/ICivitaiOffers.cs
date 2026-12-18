@@ -70,6 +70,18 @@ public enum OfferProblem
 
     /// <summary>The library is still opening or could not be opened: what is installed is not known yet.</summary>
     LibraryNotReady,
+
+    /// <summary>The model is not a LoRA (a checkpoint, a VAE, …): Studio downloads LoRAs for now (#46 lifts it).</summary>
+    NotALora,
+}
+
+/// <summary>
+/// <see cref="ICivitaiOffers.RequestsAsync"/> refused to make requests (review round 1 of #44): the model is not a LoRA, or
+/// what is installed is not known. The message is the sentence for the user.
+/// </summary>
+public sealed class OfferRefusedException(OfferProblem problem, string message) : InvalidOperationException(message)
+{
+    public OfferProblem Problem { get; } = problem;
 }
 
 /// <summary>An offer, or why there is none.</summary>
@@ -102,4 +114,10 @@ public interface ICivitaiOffers
     /// named; null or one the model does not list means the newest.
     /// </summary>
     ModelOffer OfferFor(CivitaiModel model, InstalledLoras installed, int? linkedVersionId = null);
+
+    /// <summary>
+    /// An offer a page handed over, judged again by what is installed and queued now, without a call to Civitai; the
+    /// problem <see cref="OfferProblem.LibraryNotReady"/> while the library is not open, never "nothing installed".
+    /// </summary>
+    Task<OfferAnswer> RefreshAsync(ModelOffer offer, CancellationToken ct = default);
 }

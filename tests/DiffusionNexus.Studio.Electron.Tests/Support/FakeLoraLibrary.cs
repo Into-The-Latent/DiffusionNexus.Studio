@@ -109,7 +109,22 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
         return Task.CompletedTask;
     }
 
-    public Task<InstalledLoras> GetInstalledAsync(CancellationToken ct = default) => Task.FromResult(Installed);
+    /// <summary>When set, <see cref="GetInstalledAsync"/> throws it (the library is still opening, or could not be opened).</summary>
+    public Exception? InstalledError { get; set; }
+
+    /// <summary>When set, <see cref="GetInstalledAsync"/> waits for it first.</summary>
+    public Task? InstalledGate { get; set; }
+
+    public int InstalledReads { get; private set; }
+
+    public async Task<InstalledLoras> GetInstalledAsync(CancellationToken ct = default)
+    {
+        InstalledReads++;
+        if (InstalledGate is { } gate)
+            await gate;
+
+        return InstalledError is { } error ? throw error : Installed;
+    }
 
     // ---------- the missing-files list (both pages) and the missing-files page ----------
 

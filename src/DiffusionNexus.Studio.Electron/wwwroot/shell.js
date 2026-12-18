@@ -183,10 +183,25 @@ window.dnShell = (() => {
 
         // A list that keeps its place when its page is left and opened again in the same window (Browse Civitai, #44):
         // the place is noted on every scroll and put back when the list is shown again. Per window, as the page's state.
-        keepScroll(element, key) {
+        // A place belongs to one list (`identity`, the page's search): another list starts at its top and replaces it, so
+        // an old search's place is never put onto a new one. One listener per element, whatever the calls.
+        keepScroll(element, key, identity) {
             if (!element) return;
-            if (places.has(key)) element.scrollTop = places.get(key);
-            element.addEventListener('scroll', () => places.set(key, element.scrollTop), { passive: true });
+            const place = places.get(key);
+            if (place && place.identity === identity) {
+                element.scrollTop = place.top;
+            } else {
+                element.scrollTop = 0;
+                places.set(key, { identity, top: 0 });
+            }
+            element.dnKeep = { key, identity };
+            if (!element.dnKeepListening) {
+                element.dnKeepListening = true;
+                element.addEventListener('scroll', () => {
+                    const kept = element.dnKeep;
+                    places.set(kept.key, { identity: kept.identity, top: element.scrollTop });
+                }, { passive: true });
+            }
         }
     };
 })();

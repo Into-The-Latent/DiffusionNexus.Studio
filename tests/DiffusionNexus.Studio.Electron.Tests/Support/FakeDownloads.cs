@@ -133,6 +133,10 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     public Task<IReadOnlyList<DownloadRequest>> RequestsAsync(
         ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default)
     {
+        // As the real offers: never a request for a model that is not a LoRA.
+        if (!offer.IsLora)
+            throw new OfferRefusedException(OfferProblem.NotALora, CivitaiOffers.NotALoraText(offer.Type));
+
         RequestCalls.Add((offer, versionIds, folder, sort, askedBy));
         IReadOnlyList<DownloadRequest> requests =
         [
@@ -145,6 +149,12 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
 
     public Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default) =>
         Task.FromResult(Target(offer, version, folder, sort));
+
+    /// <summary>What <see cref="RefreshAsync"/> answers; null: the offer as it was handed in.</summary>
+    public OfferAnswer? RefreshAnswer { get; set; }
+
+    public Task<OfferAnswer> RefreshAsync(ModelOffer offer, CancellationToken ct = default) =>
+        Task.FromResult(RefreshAnswer ?? new OfferAnswer(offer, OfferProblem.None, null));
 
     /// <summary>The offer for a model a search has; the tests that need it use the real offers.</summary>
     public ModelOffer OfferFor(DiffusionNexus.Studio.Civitai.Models.CivitaiModel model, DiffusionNexus.Studio.Core.Library.InstalledLoras installed, int? linkedVersionId = null) =>

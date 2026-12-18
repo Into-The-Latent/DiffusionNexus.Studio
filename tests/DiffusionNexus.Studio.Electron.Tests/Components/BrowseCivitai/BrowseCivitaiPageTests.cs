@@ -378,15 +378,15 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     }
 
     [Fact]
-    public void Selecting_OneFreeCard_OpensItsOwnDialog()
+    public void Selecting_OneFreeCard_OpensTheDialogOfSeveral()
     {
+        // "Download {n}" is always the selection's dialog, also for one: its additions clear the selection.
         var cut = RenderWithCards();
 
         CardOf(cut, "Model 2").Click();
         cut.Find(".bc-download-n").Click();
 
-        Prompt.Current!.Offer!.ModelId.Should().Be(2);
-        Prompt.Current.Several.Should().BeNull();
+        Prompt.Current!.Several!.Select(o => o.ModelId).Should().Equal(2);
     }
 
     [Fact]
@@ -683,6 +683,162 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         cut.WaitForAssertion(() => cut.Find(".bc-unreadable").TextContent.Should().Be("1 model could not be read"));
         cut.FindAll(".bc-card").Should().BeEmpty();
     }
+
+    // ---------- review round 1, part two: what the page offers ----------
+
+    private static CivitaiModel Checkpoint(int id) => Model(id) with { Type = CivitaiModelType.Checkpoint };
+
+    [Fact]
+    public void ACheckpointLink_OneClick_OffersNoDownload()
+    {
+        _civitai.Setup(c => c.GetModelAsync(5, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(Checkpoint(5));
+        var cut = RenderWithCards();
+
+        cut.InvokeAsync(() => Search.SetText("https://civitai.com/models/5"));
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 5"));
+
+        var go = cut.Find(".bc-go");
+        go.TextContent.Trim().Should().Be("Not a LoRA");
+        go.HasAttribute("disabled").Should().BeTrue();
+        _downloads.Added.Should().BeEmpty();
+
+        cut.Find(".bc-more").Click();
+        Prompt.Current!.Offer!.IsLora.Should().BeFalse("the dialog says why: \"This is a checkpoint. Studio downloads LoRAs for now.\"");
+    }
+
+    [Fact]
+    public void ACheckpointCard_OffersNoDownload_AndIsNotCounted()
+    {
+        _answer = _ => Task.FromResult(Page(Model(1), Checkpoint(2)));
+        var cut = RenderWithCards(2);
+
+        CardOf(cut, "Model 1").Click();
+        CardOf(cut, "Model 2").Click(new MouseEventArgs { CtrlKey = true });
+
+        cut.Find(".bc-download-n").TextContent.Trim().Should().Be("Download 1");
+        cut.Find(".bc-cannot").TextContent.Trim().Should().Be("1 of them cannot be downloaded now");
+        cut.Find(".bc-download-n").Click();
+        Prompt.Current!.Several!.Select(o => o.ModelId).Should().Equal(1);
+    }
+
+    [Fact]
+    public void WhileTheLibraryOpens_TheCardsSayCheckingYourLibrary_AndOfferNoDownload()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+
+        var cut = RenderWithCards();
+
+        cut.FindAll(".bc-go").Should().OnlyContain(b => b.TextContent.Trim() == "Checking your library" && b.HasAttribute("disabled"));
+        cut.FindAll(".bc-go .lv-waiting-dots").Should().HaveCount(3);
+        CardOf(cut, "Model 1").Click();
+        cut.Find(".bc-download-n").HasAttribute("disabled").Should().BeTrue();
+        _downloads.Added.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WhileTheLibraryOpens_TheInstalledTick_HidesNothing_AndSaysWhy()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        var cut = RenderWithCards();
+
+        cut.Find(".bc-show-btn").Click();
+        cut.FindAll(".bc-show-panel input")[0].Change(false);
+
+        cut.WaitForAssertion(() => cut.Find(".bc-installed-unknown").TextContent.Should().Be("Your library is still opening: installed LoRAs are not hidden yet."));
+        cut.FindAll(".bc-hidden-filter").Should().BeEmpty();
+        cut.FindAll(".bc-card").Should().HaveCount(3);
+    }
+
+    [Fact]
+    public void WhenTheLibraryBecomesReady_TheCardsShowWhatIsInstalled_WithoutAskingCivitai()
+    {
+        _database.Status = DatabaseStatus.Opening;
+        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        var cut = RenderWithCards();
+
+        _library.InstalledError = null;
+        _library.Installed = Installed(20);
+        cut.InvokeAsync(() => _database.SetStatus(DatabaseStatus.Ready));
+
+        cut.WaitForAssertion(() => CardOf(cut, "Model 2").QuerySelector(".bc-go")!.TextContent.Trim().Should().Be("Installed"));
+        CardOf(cut, "Model 1").QuerySelector(".bc-go")!.TextContent.Trim().Should().StartWith("Download v1");
+        _queries.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ALibraryThatCannotBeOpened_SaysSo_AndOffersNoDownload()
+    {
+        _database.Status = DatabaseStatus.Unavailable;
+        _database.Error = "the disk is gone";
+        _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
+
+        var cut = RenderWithCards();
+
+        cut.Find(".bc-library").TextContent.Should().Be("Studio's library could not be opened: the disk is gone");
+        cut.FindAll(".bc-go").Should().OnlyContain(b => b.HasAttribute("disabled"));
+        CardOf(cut, "Model 1").Click();
+        cut.Find(".bc-download-n").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void TheArrowsDialog_KeepsTheSelection()
+    {
+        var cut = RenderWithCards();
+        CardOf(cut, "Model 1").Click();
+        CardOf(cut, "Model 2").Click(new MouseEventArgs { CtrlKey = true });
+
+        // The "▾" of a third card, not "Download 2": its dialog adds one version.
+        CardOf(cut, "Model 3").QuerySelector(".bc-more")!.Click();
+        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, 1));
+
+        cut.Find(".sbar-count").TextContent.Should().Be("2 selected");
+    }
+
+    [Fact]
+    public async Task AHandedOverText_DuringTheFirstStart_IsSearched()
+    {
+        var installed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.InstalledGate = installed.Task;
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("browse-civitai");
+
+        // First visit: the start reads what is installed (slow), the user leaves at once.
+        RenderPage();
+        await DisposeComponentsAsync();
+        nav.NavigateTo("lora-viewer");
+
+        // On the LoRA Viewer: "Search Civitai for "dog"".
+        Search.Open("browse-civitai", "dog");
+        var cut = RenderPage();
+        Search.Text.Should().Be("dog");
+
+        installed.SetResult();
+
+        cut.WaitForAssertion(() => _queries.Where(q => q.Tag is null).Select(q => q.Query).Should().Equal("dog"));
+        Services.GetRequiredService<BrowseSession>().Search!.Text.Should().Be("dog", "the box and the results never disagree");
+    }
+
+    [Fact]
+    public void TheScrollPlace_BelongsToOneSearch()
+    {
+        _answer = q => Task.FromResult(q.Cursor is null ? PageWith("c2", [.. Enumerable.Range(1, 60).Select(i => Model(i))]) : Page(Model(100)));
+        var cut = RenderWithCards(60);
+        cut.WaitForAssertion(() => KeepScrollCalls().Should().HaveCount(1));
+        var first = KeepScrollCalls()[0];
+
+        cut.Find(".bc-load-more").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".bc-card").Should().HaveCount(61));
+        KeepScrollCalls().Should().HaveCount(1, "\"Load more\" keeps the list");
+
+        cut.Find("select.bc-sort").Change("MostDownloaded");
+        cut.WaitForAssertion(() => KeepScrollCalls().Should().HaveCount(2));
+        KeepScrollCalls()[1].Should().NotBe(first, "a new search is a new list");
+    }
+
+    private IReadOnlyList<string> KeepScrollCalls() =>
+        [.. JSInterop.Invocations.Where(i => i.Identifier == "dnShell.keepScroll").Select(i => System.Text.Json.JsonSerializer.Serialize(i.Arguments.Skip(1)))];
 
     [Fact]
     public void AProblem_ShowsTryAgain()

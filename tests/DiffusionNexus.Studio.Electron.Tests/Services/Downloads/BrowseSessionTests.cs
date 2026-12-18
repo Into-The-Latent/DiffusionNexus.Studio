@@ -20,6 +20,7 @@ public sealed class BrowseSessionTests
     private readonly FakeLoraLibrary _library = new();
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
+    private readonly FakeStudioDatabase _database = new();
     private readonly List<(CivitaiModelsQuery Query, CancellationToken Token)> _asked = [];
     private Func<CivitaiModelsQuery, Task<CivitaiPagedResponse<CivitaiModel>>> _answer = _ => Task.FromResult(Page(1, 2));
 
@@ -34,7 +35,7 @@ public sealed class BrowseSessionTests
         _catalog.Setup(c => c.GetBaseModelsAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(["Pony", "SDXL 1.0"]);
     }
 
-    private BrowseSession Session() => new(_civitai.Object, new Mock<IApiKeys>().Object, _catalog.Object, _settings, _library, _mode);
+    private BrowseSession Session() => new(_civitai.Object, new Mock<IApiKeys>().Object, _catalog.Object, _settings, _library, _database, _mode);
 
     internal static CivitaiModel Model(int id) => new()
     {
@@ -134,5 +135,91 @@ public sealed class BrowseSessionTests
         session.Installed.CivitaiVersionIds.Should().Contain(10);
         raised.Should().BeGreaterThan(0);
         Asked.Should().Be(asked);
+    }
+
+    // ---- Review Focus 1, pinned (review round 1, Fix 12): a second search while a batch is loading ----
+
+    public static TheoryData<string> Replacements => new() { "text", "filter", "link" };
+
+    [Theory]
+    [MemberData(nameof(Replacements))]
+    public async Task ASecondSearch_CancelsTheRunningBatch_DropsItsAnswer_AndIsTheBusyOne(string how)
+    {
+        var first = new TaskCompletionSource<CivitaiPagedResponse<CivitaiModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<CivitaiPagedResponse<CivitaiModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var link = new TaskCompletionSource<CivitaiModel?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken linkToken = default;
+        _civitai.Setup(c => c.GetModelAsync(5, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns((int _, string? _, CancellationToken ct) => { linkToken = ct; return link.Task; });
+        _answer = _ => Asked == 1 ? first.Task : second.Task;
+        var session = Session();
+        await session.StartAsync("cat");
+        await Wait.Until(() => Asked == 1, "the first batch to ask");
+        var running = session.Search!;
+        var runningToken = _asked[0].Token;
+
+        switch (how)
+        {
+            case "text":
+                session.Begin(session.Filter, "dog");
+                break;
+            case "filter":
+                session.Begin(session.Filter with { Sort = BrowseSort.HighestRated }, "cat");
+                break;
+            default:
+                session.Begin(session.Filter, "https://civitai.com/models/5");
+                break;
+        }
+
+        runningToken.IsCancellationRequested.Should().BeTrue("the running batch is cancelled");
+        var replacement = session.Search!;
+        replacement.Should().NotBeSameAs(running);
+        await Wait.Until(() => how == "link" ? linkToken != default : Asked == 2, "the new search to ask");
+        replacement.IsLoading.Should().BeTrue("busy is the new search's");
+
+        // The old answer arrives late: nothing of it shows, and busy is still the new search's.
+        first.SetResult(Page(8, 9));
+        await Wait.Until(() => !running.IsLoading, "the old batch to drop its answer");
+        running.Models.Should().BeEmpty();
+        session.Search.Should().BeSameAs(replacement);
+        replacement.IsLoading.Should().BeTrue();
+
+        if (how == "link") link.SetResult(Model(5)); else second.SetResult(Page(7));
+        await Wait.Until(() => !replacement.IsLoading, "the new search");
+        replacement.Models.Select(m => m.Id).Should().Equal(how == "link" ? 5 : 7);
+    }
+
+    [Fact]
+    public async Task WhatIsInstalled_HasThreeAnswers()
+    {
+        var session = Session();
+        _database.Status = DiffusionNexus.Studio.Data.Store.DatabaseStatus.Opening;
+        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        await session.StartAsync("");
+        session.InstalledIs.Should().Be(InstalledKnowledge.NotYet);
+
+        _library.InstalledError = null;
+        _database.SetStatus(DiffusionNexus.Studio.Data.Store.DatabaseStatus.Ready);
+        await Wait.Until(() => session.InstalledIs == InstalledKnowledge.Known, "the read once the library is ready");
+
+        _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
+        _database.SetStatus(DiffusionNexus.Studio.Data.Store.DatabaseStatus.Unavailable, "the disk is gone");
+        await Wait.Until(() => session.InstalledIs == InstalledKnowledge.Unavailable, "the library failing");
+        session.LibraryProblem.Should().Be("Studio's library could not be opened: the disk is gone");
+    }
+
+    [Fact]
+    public async Task ATextHandedOverDuringTheStart_IsTheOneSearched()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _library.InstalledGate = gate.Task;
+        var session = Session();
+
+        var start = session.StartAsync("");
+        var again = session.StartAsync("dog");
+        gate.SetResult();
+        await Task.WhenAll(start, again);
+
+        session.Search!.Text.Should().Be("dog");
     }
 }

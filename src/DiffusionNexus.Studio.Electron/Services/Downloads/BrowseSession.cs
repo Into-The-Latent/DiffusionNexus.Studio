@@ -4,9 +4,21 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Downloads.Civitai.Browse;
 
 namespace DiffusionNexus.Studio.Electron.Services.Downloads;
+
+/// <summary>What the session knows of what is installed (review round 1 of #44): never a made-up "nothing installed".</summary>
+public enum InstalledKnowledge
+{
+    /// <summary>The library is still opening.</summary>
+    NotYet,
+    Known,
+
+    /// <summary>The library could not be opened: <see cref="BrowseSession.LibraryProblem"/> says why.</summary>
+    Unavailable,
+}
 
 /// <summary>
 /// Browse Civitai's state in one window (#44, scoped): the filter, the search with what it loaded, the installed snapshot
@@ -19,12 +31,15 @@ public sealed class BrowseSession(
     ICivitaiBaseModelCatalog catalog,
     IStudioSettingsStore settings,
     ILoraLibrary library,
+    DiffusionNexus.Studio.Data.Store.IStudioDatabase database,
     IContentModeService contentModes) : IDisposable
 {
     // Cancels the running batch: a new text, filter or link replaces it. Never disposed, so a late read of its token
     // cannot throw (it holds no timer).
     private CancellationTokenSource _batch = new();
     private Task? _starting;
+    private string _startText = "";
+    private bool _listening;
     private readonly object _installedGate = new();
     private bool _readingInstalled;
     private bool _readInstalledAgain;
@@ -53,8 +68,20 @@ public sealed class BrowseSession(
     /// <summary>The current search; null before the first visit in the circuit.</summary>
     public BrowseSearch? Search { get; private set; }
 
-    /// <summary>What the library has, as last read; nothing while the library opens.</summary>
+    /// <summary>What the library has, as last read; only meaningful while <see cref="InstalledIs"/> is Known.</summary>
     public InstalledLoras Installed { get; private set; } = InstalledLoras.None;
+
+    /// <summary>
+    /// Whether <see cref="Installed"/> is known (review round 1 of #44). While it is not, nothing may be offered for
+    /// download: "nothing installed" would offer the LoRAs the user has.
+    /// </summary>
+    public InstalledKnowledge InstalledIs { get; private set; } = InstalledKnowledge.NotYet;
+
+    /// <summary>The library's sentence while <see cref="InstalledIs"/> is <see cref="InstalledKnowledge.Unavailable"/>.</summary>
+    public string? LibraryProblem { get; private set; }
+
+    /// <summary>Counts the searches of this window: a new search is a new list (the page keeps a list's scroll place by it).</summary>
+    public int SearchNumber { get; private set; }
 
     /// <summary>Something above changed, or the search loaded more. Raised on any thread.</summary>
     public event Action? Changed;
@@ -64,9 +91,21 @@ public sealed class BrowseSession(
     /// starts with <paramref name="text"/>. The catalog is asked beside it and never holds the search back. Later calls get
     /// the first call's task.
     /// </summary>
-    public Task StartAsync(string text) => _starting ??= StartCoreAsync(text);
+    public Task StartAsync(string text)
+    {
+        // The text that is current when the start has finished is the one searched (review round 1): one handed over while
+        // the first start still reads would otherwise be lost, and the box and the results would disagree.
+        _startText = text ?? "";
+        if (!_listening)
+        {
+            _listening = true;
+            database.Changed += OnDatabaseChanged;
+        }
 
-    private async Task StartCoreAsync(string text)
+        return _starting ??= StartCoreAsync();
+    }
+
+    private async Task StartCoreAsync()
     {
         try
         {
@@ -83,7 +122,7 @@ public sealed class BrowseSession(
 
         // Before the first batch: it counts what the filter shows, and "Installed" is part of that.
         await RefreshInstalledAsync().ConfigureAwait(false);
-        Begin(Filter, text);
+        Begin(Filter, _startText);
     }
 
     /// <summary>A new search: the running batch is cancelled and its answers are thrown away.</summary>
@@ -101,6 +140,7 @@ public sealed class BrowseSession(
         var search = new BrowseSearch(civitai, keys, filter, text, BaseModelNames);
         search.Changed += OnSearchChanged;
         Search = search;
+        SearchNumber++;
         Raise();
         _ = LoadAsync(search, _batch.Token);
     }
@@ -163,15 +203,26 @@ public sealed class BrowseSession(
             try
             {
                 Installed = await library.GetInstalledAsync().ConfigureAwait(false);
+                InstalledIs = InstalledKnowledge.Known;
+                LibraryProblem = null;
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException ex)
             {
-                // The library is still opening or could not be opened: the cards stay as they are, and the page asks
-                // again when it opens.
+                // Never "nothing installed". Still opening: not known yet, read again when it is ready. Failed for good: the
+                // page says the library's sentence and offers no download.
+                if (database.Status == DiffusionNexus.Studio.Data.Store.DatabaseStatus.Unavailable)
+                {
+                    InstalledIs = InstalledKnowledge.Unavailable;
+                    LibraryProblem = ex.Message;
+                }
+                else
+                {
+                    InstalledIs = InstalledKnowledge.NotYet;
+                }
             }
             catch (Exception)
             {
-                // A read that fails keeps the last snapshot; the next event reads again.
+                // A read that fails keeps the last answer; the next event reads again.
             }
 
             Raise();
@@ -238,6 +289,13 @@ public sealed class BrowseSession(
 
     private void OnSearchChanged() => Raise();
 
+    // The library opened (or failed): what is installed is read, without asking Civitai anything.
+    private void OnDatabaseChanged()
+    {
+        if (!database.Status.IsOpening())
+            _ = RefreshInstalledAsync();
+    }
+
     private void Raise()
     {
         if (!_disposed)
@@ -248,6 +306,7 @@ public sealed class BrowseSession(
     {
         _disposed = true;
         _batch.Cancel();
+        if (_listening) database.Changed -= OnDatabaseChanged;
         if (Search is not null) Search.Changed -= OnSearchChanged;
     }
 }

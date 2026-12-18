@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Downloads.Civitai.Browse;
+using DiffusionNexus.Studio.Electron.Services.Downloads;
 
 namespace DiffusionNexus.Studio.Electron.Components.Pages.BrowseCivitai;
 
@@ -16,6 +17,12 @@ public enum CardAction
     EarlyAccess,
     Buy,
     NoFile,
+
+    /// <summary>A checkpoint, a VAE, …: Studio downloads LoRAs for now (#46); "▾" and the dialog say why.</summary>
+    NotALora,
+
+    /// <summary>What is installed is not known yet (the library opens): nothing is offered on a guess.</summary>
+    Checking,
 }
 
 /// <summary>
@@ -28,14 +35,18 @@ public sealed class BrowseCard
     /// <summary>The same model is the same card, whatever the instance: the selection survives a rebuild.</summary>
     public static IEqualityComparer<BrowseCard> ById { get; } = EqualityComparer<BrowseCard>.Create((a, b) => a?.ModelId == b?.ModelId, c => c.ModelId);
 
-    private BrowseCard(BrowseResult result, ModelOffer offer, CardAction action, bool olderInstalled, bool isActive)
+    private BrowseCard(BrowseResult result, ModelOffer offer, CardAction action, bool olderInstalled, bool isActive, bool libraryUnavailable)
     {
         Result = result;
         Offer = offer;
         Action = action;
         OlderInstalled = olderInstalled;
         IsActive = isActive;
+        LibraryUnavailable = libraryUnavailable;
     }
+
+    /// <summary>Studio's library could not be opened: the page says so, and no card offers a download.</summary>
+    public bool LibraryUnavailable { get; }
 
     public int ModelId => Result.Model.Id;
 
@@ -56,11 +67,12 @@ public sealed class BrowseCard
     /// <summary>One of its versions is in the queue, running or waiting: the bar at the picture's foot.</summary>
     public bool IsActive { get; }
 
-    /// <summary>The one click downloads it: its newest version is free.</summary>
-    public bool CanDownload => Action == CardAction.Download;
+    /// <summary>The one click downloads it: a LoRA whose newest version is free, and what is installed is known.</summary>
+    public bool CanDownload => Action == CardAction.Download && !LibraryUnavailable;
 
     /// <param name="running">Model ids with a job that is running now.</param>
-    public static BrowseCard Of(BrowseResult result, ModelOffer offer, IReadOnlySet<int> running)
+    /// <param name="installed">Whether what is installed is known (review round 1): never offered on a guess.</param>
+    public static BrowseCard Of(BrowseResult result, ModelOffer offer, IReadOnlySet<int> running, InstalledKnowledge installed = InstalledKnowledge.Known)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(offer);
@@ -69,6 +81,8 @@ public sealed class BrowseCard
         var queued = offer.Versions.Any(v => v.State == OfferState.InQueue);
         var action = newest?.State switch
         {
+            _ when !offer.IsLora => CardAction.NotALora,
+            _ when installed == InstalledKnowledge.NotYet => CardAction.Checking,
             OfferState.Free => CardAction.Download,
             OfferState.Installed => CardAction.Installed,
             OfferState.InQueue => running.Contains(result.Model.Id) ? CardAction.Downloading : CardAction.InTheQueue,
@@ -78,7 +92,7 @@ public sealed class BrowseCard
         };
 
         var olderInstalled = newest?.State != OfferState.Installed && offer.Versions.Skip(1).Any(v => v.State == OfferState.Installed);
-        return new BrowseCard(result, offer, action, olderInstalled, queued);
+        return new BrowseCard(result, offer, action, olderInstalled, queued, installed == InstalledKnowledge.Unavailable);
     }
 
     /// <summary>Whether the two show the same: the same answer from Civitai, the same flags and the same button.</summary>
@@ -88,6 +102,7 @@ public sealed class BrowseCard
         && Action == other.Action
         && OlderInstalled == other.OlderInstalled
         && IsActive == other.IsActive
+        && LibraryUnavailable == other.LibraryUnavailable
         && Offer.Versions.Select(v => v.State).SequenceEqual(other.Offer.Versions.Select(v => v.State));
 
     /// <summary>The left part's words.</summary>
@@ -99,6 +114,8 @@ public sealed class BrowseCard
         CardAction.InTheQueue => "In the queue",
         CardAction.EarlyAccess => "Early access",
         CardAction.Buy => "Buy on Civitai",
+        CardAction.NotALora => "Not a LoRA",
+        CardAction.Checking => "Checking your library",
         _ => "No file",
     };
 

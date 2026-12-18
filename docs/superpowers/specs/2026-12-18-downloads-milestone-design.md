@@ -252,3 +252,19 @@ Class layout inside the two new projects, the persistence format of the queue, t
   models are still sent. The note now says "With a search text Civitai orders by relevance. The sort order you chose is
   applied here, to what has loaded.", and with base models ticked also "Base models are filtered page by page, so a page can
   bring few results." Nothing about the period: it was never measured.
+
+### #44 review round 1, the page and the shell (2026-12-18)
+
+- **A link could download a checkpoint as a LoRA.** The guard of #43 lived only in the single-model dialog. Now
+  `RequestsAsync` refuses a model that is not a LoRA (`OfferRefusedException` with #43's sentence; for several models the
+  dialog never ticks such a row, and a call per model would refuse it), and the card says "Not a LoRA" with its button off.
+- **While the library opened every card offered "Download"** for LoRAs the user has (the session started with "nothing
+  installed" and kept it when the read failed). "What is installed" now has three answers (known, not yet, cannot be); the
+  cards and "Download {n}" offer nothing until it is known, a library that failed says its sentence, the session reads again
+  when the library opens, and `RequestsAsync` refuses while it is not open. The dialog judges a handed-over offer again
+  (`RefreshAsync`), as it judges a link.
+- Only the dialog of several clears the selection; "Download {n}" opens it also for one model.
+- A text handed over while the first start still read was lost; the start now searches the text current when it finishes.
+- `keepScroll` takes the search's number: an old search's place is never put onto a new list.
+- The tests pin Review Focus 1 for a new text, a filter change and a link: the running batch's token is cancelled, its late
+  answer never shows, and "busy" is the new search's.

@@ -83,6 +83,38 @@ public sealed class CivitaiOffers(
         return new OfferAnswer(Offer(model, query.VersionId, installed), OfferProblem.None, null);
     }
 
+    public async Task<OfferAnswer> RefreshAsync(ModelOffer offer, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(offer);
+
+        InstalledLoras installed;
+        try
+        {
+            installed = await library.GetInstalledAsync(ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // As for a link: never "nothing installed", which would offer a LoRA the user has as Free.
+            return new OfferAnswer(null, OfferProblem.LibraryNotReady, ex.Message);
+        }
+
+        return new OfferAnswer(offer.Source is { } model ? Offer(model, offer.LinkedVersionId, installed) : offer, OfferProblem.None, null);
+    }
+
+    /// <summary>"This is a checkpoint. Studio downloads LoRAs for now." with the type's own word (#43's dialog sentence).</summary>
+    public static string NotALoraText(string type)
+    {
+        if (type is "Other" or "Unknown" || string.IsNullOrWhiteSpace(type))
+            return "This is not a LoRA. Studio downloads LoRAs for now.";
+
+        // "TextualInversion" is "textual inversion"; a word in capitals (VAE) stays as it is.
+        var word = type.All(char.IsUpper)
+            ? type
+            : string.Concat(type.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
+        var article = "aeiou".Contains(char.ToLowerInvariant(word[0])) ? "an" : "a";
+        return $"This is {article} {word}. Studio downloads LoRAs for now.";
+    }
+
     public ModelOffer OfferFor(CivitaiModel model, InstalledLoras installed, int? linkedVersionId = null)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -173,6 +205,21 @@ public sealed class CivitaiOffers(
     {
         ArgumentNullException.ThrowIfNull(offer);
         ArgumentNullException.ThrowIfNull(versionIds);
+
+        // The root guards (review round 1 of #44), here at the one way in, so no page can get around them: a model that is
+        // not a LoRA never becomes a LoRA download (a checkpoint into the LoRA folder and the LoRA library), and nothing is
+        // asked for while what is installed is not known (a LoRA the user has would be downloaded again).
+        if (!offer.IsLora)
+            throw new OfferRefusedException(OfferProblem.NotALora, NotALoraText(offer.Type));
+
+        try
+        {
+            await library.GetInstalledAsync(ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new OfferRefusedException(OfferProblem.LibraryNotReady, ex.Message);
+        }
 
         var current = (await settings.LoadAsync(ct).ConfigureAwait(false)).Settings;
         var root = folder ?? DownloadFolders.ForLoras(current) ?? throw new InvalidOperationException("No LoRA folder is set.");

@@ -17,7 +17,6 @@
 @inject ICivitaiOffers Offers
 @inject IDownloads Downloads
 @inject ILoraLibrary Library
-@inject IStudioDatabase Database
 @inject IStudioSettingsStore SettingsStore
 @inject PageSearch Search
 @inject DownloadPrompt Prompt
@@ -48,6 +47,11 @@
                        OnSave="Session.SaveAsync" OnReset="() => ChangeFilter(BrowseFilter.Default)" />
 
         <div class="lv-notes bc-notes">
+            @if (Session.InstalledIs == InstalledKnowledge.Unavailable)
+            {
+                @* What is installed cannot be known: no card offers a download, and this says why. *@
+                <p class="bc-library" role="alert">@Session.LibraryProblem</p>
+            }
             @if (view.IsLinkLookup)
             {
                 @if (view.Visible.Count > 0)
@@ -62,6 +66,11 @@
             else if (search.HasLoaded || view.Visible.Count > 0)
             {
                 <p class="bc-count">@LibraryText.Count(view.Visible.Count, "result", "results")</p>
+            }
+            @if (Session.InstalledIs != InstalledKnowledge.Known && !Session.Filter.ShowInstalled)
+            {
+                @* The "Installed" tick cannot hide what is not known yet: said, so the list does not seem to ignore it. *@
+                <p class="bc-installed-unknown">Your library is still opening: installed LoRAs are not hidden yet.</p>
             }
             @if (view.Counts.HiddenByFilter > 0)
             {
@@ -146,7 +155,7 @@
     private CancellationTokenSource? _wait;
     private string? _waitingFor;
     private ElementReference _scroll;
-    private bool _scrollKept;
+    private int? _scrollKeptFor;
     private Toast? _toast;
     private bool _disposed;
 
@@ -166,7 +175,6 @@
         ContentModes.Changed += OnModeChanged;
         Downloads.Changed += OnDownloadsChanged;
         Library.CardsChanged += OnLibraryChanged;
-        Database.Changed += OnDatabaseChanged;
         Prompt.Added += OnDownloadsAdded;
 
         if (Session.Search is { } search)
@@ -187,14 +195,15 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // The list keeps its place in this window: put back when it is shown again, noted as it scrolls.
-        if (_scrollKept || _viewOf is null || _disposed)
+        // The list keeps its place in this window: put back when it is shown again, noted as it scrolls. A place belongs to
+        // one search (review round 1): a new search is a new list, "Load more" is the same one.
+        if (_viewOf is null || _disposed || _scrollKeptFor == Session.SearchNumber)
             return;
 
-        _scrollKept = true;
+        _scrollKeptFor = Session.SearchNumber;
         try
         {
-            await JS.InvokeVoidAsync("dnShell.keepScroll", _scroll, "browse-civitai");
+            await JS.InvokeVoidAsync("dnShell.keepScroll", _scroll, "browse-civitai", Session.SearchNumber);
         }
         catch (JSDisconnectedException)
         {
@@ -210,7 +219,6 @@
         ContentModes.Changed -= OnModeChanged;
         Downloads.Changed -= OnDownloadsChanged;
         Library.CardsChanged -= OnLibraryChanged;
-        Database.Changed -= OnDatabaseChanged;
         Prompt.Added -= OnDownloadsAdded;
         _narrowing?.Dispose();
         _wait?.Cancel();
@@ -257,7 +265,7 @@
         var byId = new Dictionary<int, BrowseCard>(view.Visible.Count);
         foreach (var result in view.Visible)
         {
-            var card = BrowseCard.Of(result, Offers.OfferFor(result.Model, installed, search.LinkedVersionOf(result.Model.Id)), running);
+            var card = BrowseCard.Of(result, Offers.OfferFor(result.Model, installed, search.LinkedVersionOf(result.Model.Id)), running, Session.InstalledIs);
             if (_byId.TryGetValue(card.ModelId, out var before) && before.Shows(card))
                 card = before;
 
@@ -395,6 +403,12 @@
             await Downloads.AddAsync(requests);
             _toast?.Show($"{card.Name} {newest.Name} is downloading to {LastTwoFolders(requests[0].TargetDirectory)}", "Show", () => Panel.Open());
         }
+        catch (OfferRefusedException refused)
+        {
+            // Not a LoRA, or what is installed is not known: never a download on a guess. The card offers neither, so this is
+            // a state that changed under the click.
+            _toast?.Show(refused.Message);
+        }
         catch (InvalidOperationException)
         {
             // The folder went between the two reads: the dialog explains.
@@ -441,22 +455,16 @@
 
     private void OnLibraryChanged() => Post(Session.RefreshInstalledAsync);
 
-    // A dialog this page opened added its downloads: the selection has done its job.
+    // The dialog of the selection ("Download {n}") added its downloads: the selection has done its job. A card's own dialog
+    // ("▾", a double-click) leaves the selection alone (review round 1). Told apart by what was asked, not by a text.
     private void OnDownloadsAdded(DownloadAsk ask, int count)
     {
-        if (ask.AskedBy == AskedBy)
+        if (ask.Several is not null && ask.AskedBy == AskedBy)
             Post(() =>
             {
                 _selection.Clear();
                 return Task.CompletedTask;
             });
-    }
-
-    // The library opened: what is installed is known now.
-    private void OnDatabaseChanged()
-    {
-        if (Database.Status == DatabaseStatus.Ready)
-            Post(Session.RefreshInstalledAsync);
     }
 
     private Task Render()

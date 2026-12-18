@@ -20,7 +20,7 @@
 @* The one download dialog (#43): a page's versions with what each is to the user, where the ticked ones go, and whether
    the drive has room. Every page that downloads opens this one, through DownloadPrompt. With several models (Browse
    Civitai's selection, #44) it lists each model's newest version instead of one model's versions. *@
-@if (Ask.Several is not null)
+@if (Ask.Several is not null && _several is not null)
 {
     var rows = SeveralRows();
     <Dialog Title="Download selected" Summary="@Summary" ConfirmLabel="@(Ticked.Count > 1 ? $"Download {Ticked.Count}" : "Download")"
@@ -28,7 +28,7 @@
         <h4>@LibraryText.Count(rows.Count, "LoRA", "LoRAs")</h4>
         @foreach (var (model, version) in rows)
         {
-            var tickable = version.State == OfferState.Free;
+            var tickable = version.State == OfferState.Free && model.IsLora;
             var on = tickable && _tickedModels.Contains(model.ModelId);
             <label class="dl-ver @(on ? "on" : null) @(tickable ? null : "off")">
                 <input type="checkbox" checked="@on" disabled="@(!tickable)" @onchange="e => TickModel(model, e)" />
@@ -40,6 +40,9 @@
                 <span class="dl-ver-state">
                     @switch (version.State)
                     {
+                        case var _ when !model.IsLora:
+                            <span class="chip">Not a LoRA</span>
+                            break;
                         case OfferState.Installed:
                             <span class="chip have">Installed</span>
                             break;
@@ -202,18 +205,19 @@ else
     private string? _error;
     private bool _disposed;
 
-    // The models ticked in the dialog of several, by model id.
+    // The models ticked in the dialog of several, by model id, and the offers as judged when it opened.
     private readonly HashSet<int> _tickedModels = [];
+    private IReadOnlyList<ModelOffer>? _several;
 
     private IReadOnlyList<VersionOffer> Ticked =>
         Ask.Several is not null
-            ? [.. SeveralRows().Where(r => r.Version.State == OfferState.Free && _tickedModels.Contains(r.Offer.ModelId)).Select(r => r.Version)]
+            ? [.. SeveralRows().Where(r => IsTickable(r.Offer, r.Version) && _tickedModels.Contains(r.Offer.ModelId)).Select(r => r.Version)]
             : _offer is { } offer ? [.. offer.Versions.Where(v => _ticked.Contains(v.VersionId))] : [];
 
     /// <summary>The models of the dialog of several, each with its newest version, as far as the content mode shows them.</summary>
     private List<(ModelOffer Offer, VersionOffer Version)> SeveralRows() =>
         [
-            .. (Ask.Several ?? [])
+            .. (_several ?? [])
                 .Where(o => o.Versions.Count > 0 && ContentRules.IsVisible(o.IsNsfw, ContentModes.Mode))
                 .Select(o => (o, o.Versions[0])),
         ];
@@ -283,9 +287,26 @@ else
 
         if (Ask.Several is { } several)
         {
+            // Judged again as the dialog opens (review round 1 of #44): what is installed and queued now, and never while
+            // the library cannot say what is installed.
+            var judged = new List<ModelOffer>(several.Count);
+            foreach (var handed in several)
+            {
+                var again = await RefreshAsync(handed);
+                if (again.Offer is null)
+                {
+                    _loading = false;
+                    _problem = again.Text;
+                    return;
+                }
+
+                judged.Add(again.Offer);
+            }
+
             // Every model whose newest version can be downloaded is ticked: the user chose them on the page.
             _loading = false;
-            foreach (var model in several.Where(o => o.Versions.Count > 0 && o.Versions[0].State == OfferState.Free))
+            _several = judged;
+            foreach (var model in judged.Where(o => o.Versions.Count > 0 && IsTickable(o, o.Versions[0])))
                 _tickedModels.Add(model.ModelId);
             return;
         }
@@ -293,7 +314,8 @@ else
         OfferAnswer answer;
         if (Ask.Offer is { } given)
         {
-            answer = new OfferAnswer(given, OfferProblem.None, null);
+            // An offer a page handed over is checked as a link is: judged again, LibraryNotReady while the library opens.
+            answer = await RefreshAsync(given);
         }
         else
         {
@@ -309,7 +331,7 @@ else
 
         _loading = false;
         _offer = answer.Offer;
-        _problem = answer.Offer is { IsLora: false } other ? NotALora(other.Type) : answer.Text;
+        _problem = answer.Offer is { IsLora: false } other ? CivitaiOffers.NotALoraText(other.Type) : answer.Text;
         if (_offer is { IsLora: true } offer
             && offer.Versions.FirstOrDefault(v => v.VersionId == offer.LinkedVersionId) is { State: OfferState.Free } linked)
         {
@@ -319,19 +341,20 @@ else
         await TargetAsync();
     }
 
-    /// <summary>"This is a checkpoint. Studio downloads LoRAs for now." with the type's own word.</summary>
-    private static string NotALora(string type)
+    private async Task<OfferAnswer> RefreshAsync(ModelOffer offer)
     {
-        if (type is "Other" or "Unknown" || string.IsNullOrWhiteSpace(type))
-            return "This is not a LoRA. Studio downloads LoRAs for now.";
-
-        // "TextualInversion" is "textual inversion"; a word in capitals (VAE) stays as it is.
-        var word = type.All(char.IsUpper)
-            ? type
-            : string.Concat(type.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
-        var article = "aeiou".Contains(char.ToLowerInvariant(word[0])) ? "an" : "a";
-        return $"This is {article} {word}. Studio downloads LoRAs for now.";
+        try
+        {
+            return await Offers.RefreshAsync(offer);
+        }
+        catch (Exception)
+        {
+            return new OfferAnswer(null, OfferProblem.Failed, CivitaiOffers.FailedText);
+        }
     }
+
+    /// <summary>A row of the dialog of several can be ticked: a LoRA, free to download now.</summary>
+    private static bool IsTickable(ModelOffer model, VersionOffer version) => model.IsLora && version.State == OfferState.Free;
 
     /// <summary>Where the first ticked version goes (the linked one, else the newest, while none is ticked).</summary>
     private async Task TargetAsync()
@@ -431,7 +454,7 @@ else
 
         try
         {
-            var ticked = SeveralRows().Where(r => r.Version.State == OfferState.Free && _tickedModels.Contains(r.Offer.ModelId)).ToList();
+            var ticked = SeveralRows().Where(r => IsTickable(r.Offer, r.Version) && _tickedModels.Contains(r.Offer.ModelId)).ToList();
             var requests = new List<DownloadRequest>();
             foreach (var (model, version) in ticked)
                 requests.AddRange(await Offers.RequestsAsync(model, [version.VersionId], _folder, _sort, Ask.AskedBy));

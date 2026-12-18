@@ -359,4 +359,62 @@ public sealed class CivitaiOffersTests
         requests.Should().ContainSingle().Which.AskedBy.Should().Be("Browse");
         _civitai.Invocations.Should().BeEmpty();
     }
+
+    // ---- Review round 1 of #44: the root guards ----
+
+    [Theory]
+    [InlineData("Checkpoint", "This is a checkpoint. Studio downloads LoRAs for now.")]
+    [InlineData("TextualInversion", "This is a textual inversion. Studio downloads LoRAs for now.")]
+    [InlineData("VAE", "This is a VAE. Studio downloads LoRAs for now.")]
+    [InlineData("Other", "This is not a LoRA. Studio downloads LoRAs for now.")]
+    public async Task Requests_ForAModelThatIsNotALora_AreNeverMade(string type, string sentence)
+    {
+        var offer = Offers().OfferFor(Model(type), InstalledLoras.None);
+
+        var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
+
+        var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
+        refused.Problem.Should().Be(OfferProblem.NotALora);
+        refused.Message.Should().Be(sentence);
+        CivitaiOffers.NotALoraText(type).Should().Be(sentence);
+    }
+
+    [Fact]
+    public async Task Requests_WhileTheLibraryOpens_AreRefused()
+    {
+        var offer = Offers().OfferFor(Model(), InstalledLoras.None);
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+
+        var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
+
+        var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
+        refused.Problem.Should().Be(OfferProblem.LibraryNotReady);
+        refused.Message.Should().Be("Studio's library is still opening.");
+    }
+
+    [Fact]
+    public async Task Refresh_JudgesAnOfferAgain_WithoutAskingCivitai()
+    {
+        var offer = Offers().OfferFor(Model(), InstalledLoras.None);
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new InstalledLoras(new HashSet<int> { V2 }, new HashSet<string>(StringComparer.Ordinal)));
+
+        var answer = await Offers().RefreshAsync(offer);
+
+        answer.Problem.Should().Be(OfferProblem.None);
+        answer.Offer!.Versions.Single(v => v.VersionId == V2).State.Should().Be(OfferState.Installed);
+        _civitai.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Refresh_WhileTheLibraryOpens_IsLibraryNotReady()
+    {
+        var offer = Offers().OfferFor(Model(), InstalledLoras.None);
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+
+        var answer = await Offers().RefreshAsync(offer);
+
+        (answer.Problem, answer.Text).Should().Be((OfferProblem.LibraryNotReady, "Studio's library is still opening."));
+        answer.Offer.Should().BeNull("never \"nothing installed\"");
+    }
 }

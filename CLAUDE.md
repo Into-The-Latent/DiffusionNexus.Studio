@@ -412,6 +412,10 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
 - **Offers** (`ICivitaiOffers`): a link to what the dialog shows. States: Installed (version id or hash, via
   `GetInstalledAsync`), InQueue, Paid, EarlyAccess, NoFile, Free. While the library opens the answer is the problem
   `LibraryNotReady`, never "nothing installed".
+  - **The root guards are in `RequestsAsync`** (review round 1 of #44), so no page can get around them: a model that is not a
+    LoRA (`ModelOffer.IsLora`) and a library that cannot say what is installed refuse with `OfferRefusedException` (the
+    problem and its sentence, `CivitaiOffers.NotALoraText`). The dialog judges an offer a page handed over again
+    (`RefreshAsync`, no call to Civitai), as it judges a link.
 - **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the footer, the panel
   and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere, and "N hidden by SFW mode".
 - **The search box:** a Civitai model link is the first group ("Civitai link", `CivitaiLinkSearchSource`, looked up 400 ms
@@ -458,7 +462,13 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   Coming back asks Civitai nothing; an empty box gets the results' text back (`PageSearch.Restore`), and `keepScroll`
   puts the list's place back. The saved filter is read once, on the first visit in the circuit; nothing is asked in the
   static prerender and nothing at app start (the catalog, `ICivitaiBaseModelCatalog`, is read when the page first opens;
-  its cache is `cache\civitai`).
+  its cache is `cache\civitai`). The text searched after the first start is the one current when it finished.
+  - **What is installed has three answers** (`InstalledIs`): Known; NotYet while the library opens (every LoRA card's button
+    is off and says "Checking your library", "Download {n}" is off, the Installed tick hides nothing and says so); and
+    Unavailable when it failed (the library's sentence above the cards, no download from them). Never a made-up "nothing
+    installed". The session reads again on `IStudioDatabase.Changed`, without asking Civitai.
+  - A scroll place belongs to one search (`SearchNumber`, handed to `keepScroll`): a new search starts at its top, "Load
+    more" keeps the place.
 - **Who renders when:** the page works the cards out on the session's, the mode's, the queue's and the library's events,
   never per render. A card keeps its instance while it shows the same (`BrowseCard.Shows`), so a finished download renders
   its own card only; `CivitaiCard` renders for a new instance or a mode switch, `CivitaiCardBar` renders itself on the
@@ -470,8 +480,12 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   hand it to (`SearchIndex.Find(…, page)`).
 - **Downloading:** the one click takes the newest version, free, to the settings' folder, sorted as set ("… is downloading
   to Krea 2\Character", with "Show"); without a LoRA folder the dialog opens instead. "Download {n}" opens the dialog of
-  several (`DownloadPrompt.Ask(offers, askedBy)`, each model's newest version); `DownloadPrompt.Added` clears the
-  selection. The layout empties the box only after a link's dialog: on this page the box holds the search.
+  several (`DownloadPrompt.Ask(offers, askedBy)`, each model's newest version, also for one); only its additions clear the
+  selection (`DownloadPrompt.Added`, told apart by `DownloadAsk.Several`), never a card's own dialog. The layout empties
+  the box only after a link's dialog: on this page the box holds the search.
+  - **A model that is not a LoRA** (a link or a bare number can find a checkpoint) offers no download: its button is off and
+    says "Not a LoRA", it is never counted in "Download {n}", the dialog of several lists it as a row that cannot be ticked,
+    and "▾" opens the dialog that says why.
 - **The saved filter** is `browseCivitaiFilter` (the enums' names as words, `BrowseFilterSettings`): whole or nothing, an
   unknown word is no saved filter. "Save filter" saves all of it, ticks included; "Reset" goes to the defaults and leaves
   the saved one alone. `BaseModelFilter` without `OnSave` has no save part: one control per job.
