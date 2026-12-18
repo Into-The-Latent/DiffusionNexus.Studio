@@ -35,7 +35,10 @@ public sealed class DownloadPrompt
         Added?.Invoke(ask, count);
     }
 
-    /// <summary>Looks the link up and shows what Civitai offers for it.</summary>
+    /// <summary>
+    /// Looks the link up and shows what it offers: a Civitai model, or a Hugging Face file (#46; the dialog tells the two
+    /// apart by the link).
+    /// </summary>
     public void Ask(string link)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(link);

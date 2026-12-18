@@ -6,11 +6,13 @@
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Downloads
 @using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Downloads.HuggingFace
 @using DiffusionNexus.Studio.Downloads.Models
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Downloads
 @inject ICivitaiOffers Offers
+@inject IHuggingFaceOffers HuggingFace
 @inject IDownloads Downloads
 @inject IStudioSettingsStore SettingsStore
 @inject IContentModeService ContentModes
@@ -21,7 +23,8 @@
 @* The one download dialog (#43): a page's versions with what each is to the user, where the ticked ones go, and whether
    the drive has room. Every page that downloads opens this one, through DownloadPrompt. With several models (Browse
    Civitai's selection, #44) it lists each model's newest version instead of one model's versions. A model (#46: a
-   checkpoint, a VAE) lists the files of a ticked version, asks for its kind and goes to the model folder. *@
+   checkpoint, a VAE) lists the files of a ticked version, asks for its kind and goes to the model folder; so does a pasted
+   Hugging Face file link (#46), one file. *@
 @if (Ask.Several is not null && _several is not null)
 {
     var rows = SeveralRows();
@@ -75,6 +78,40 @@
         {
             <p class="dl-error" role="alert">@_error</p>
         }
+    </Dialog>
+}
+else if (_hf is { } hf)
+{
+    @* A Hugging Face file (#46): its name, repository and size, then "Kind" and "Goes to" as for a model. *@
+    <Dialog Title="Download" Summary="@Summary" ConfirmLabel="Download" ConfirmDisabled="@(!CanDownload)" OnConfirm="DownloadAsync" OnCancel="OnClose">
+        <div class="dl-model">
+            <div class="th"></div>
+            <div>
+                <div class="t">@hf.File.FileName</div>
+                <div class="m">@hf.File.Repository · Hugging Face · @(hf.SizeBytes is { } size ? SizeText.Of(size) : "Size not named")</div>
+            </div>
+        </div>
+
+        @KindPicker()
+
+        <h4>Goes to</h4>
+        @ModelDestination(_kind)
+        @if (_error is not null)
+        {
+            <p class="dl-error" role="alert">@_error</p>
+        }
+    </Dialog>
+}
+else if (_hfAnswer is { } hfProblem)
+{
+    <Dialog Title="Download" ConfirmLabel="" ShowConfirm="false" CancelLabel="Close" OnConfirm="() => { }" OnCancel="OnClose">
+        <p class="dl-note">
+            @hfProblem.Text
+            @if (hfProblem is { Problem: HuggingFaceProblem.NeedsAgreement, PageUrl: { } page })
+            {
+                <text> </text><button type="button" class="text-button" @onclick="() => Shell.OpenExternalAsync(page)">Open on Hugging Face</button>
+            }
+        </p>
     </Dialog>
 }
 else if (_offer is not { IsLora: true } and not { IsModel: true })
@@ -157,6 +194,23 @@ else if (_offer is { } model)
             }
         }
 
+        @KindPicker()
+
+        <h4>Goes to</h4>
+        @ModelDestination(_kind)
+        @if (_error is not null)
+        {
+            <p class="dl-error" role="alert">@_error</p>
+        }
+    </Dialog>
+}
+
+@code {
+    /// <summary>
+    /// "Kind" (#46): the proposal is selected; without one, "Choose what it is…" is first and Download stays off. A guess is
+    /// never shown as a fact: it is a choice the user can change.
+    /// </summary>
+    private RenderFragment KindPicker() => @<text>
         <h4>Kind</h4>
         <div class="dl-kind">
             <select value="@(_kind?.ToString() ?? "")" @onchange="ChooseKind" aria-label="Kind">
@@ -174,17 +228,8 @@ else if (_offer is { } model)
                 <span class="why">Studio could not tell what kind of model this is.</span>
             }
         </div>
+    </text>;
 
-        <h4>Goes to</h4>
-        @ModelDestination(_kind)
-        @if (_error is not null)
-        {
-            <p class="dl-error" role="alert">@_error</p>
-        }
-    </Dialog>
-}
-
-@code {
     /// <summary>A version's row: its tick, name, base model, size and what it is to the user. The same for a LoRA and a model.</summary>
     private RenderFragment VersionRow(VersionOffer version) => __builder =>
     {
@@ -318,6 +363,10 @@ else if (_offer is { } model)
     private readonly HashSet<int> _tickedFiles = [];
     private DownloadKind? _kind;
 
+    // A Hugging Face file link (#46): what it offers, or why it offers nothing.
+    private HuggingFaceAnswer? _hfAnswer;
+    private HuggingFaceOffer? _hf;
+
     // Another folder than the settings' (one of the LoRA folders, or any the user picked); null: the settings decide.
     private string? _folder;
     private bool _sort = true;
@@ -334,10 +383,17 @@ else if (_offer is { } model)
     /// What the dialog waits for (review round 2 of #44): a link asks Civitai; a handed-over offer and the dialog of several
     /// only read the library.
     /// </summary>
-    private string WaitingText => Ask.Link is not null ? "Asking Civitai" : "Checking your library";
+    private string WaitingText =>
+        IsHuggingFaceLink ? "Asking Hugging Face" : Ask.Link is not null ? "Asking Civitai" : "Checking your library";
+
+    /// <summary>The link is Hugging Face's (#46): its file is asked of Hugging Face, never of Civitai.</summary>
+    private bool IsHuggingFaceLink => Ask.Several is null && Ask.Offer is null && Ask.Link is { } link && HuggingFace.IsLink(link);
 
     /// <summary>The one offer is a model (#46): its files, its kind and the model folder.</summary>
     private bool IsModel => Ask.Several is null && _offer is { IsLora: false, IsModel: true };
+
+    /// <summary>One model's files or a Hugging Face file go to the model folder, with a kind (#46).</summary>
+    private bool HasKind => IsModel || _hf is not null;
 
     /// <summary>The dialog of several lists models (Browse's Models side, #46): there is no LoRA among them.</summary>
     private bool SeveralAreModels => AreModels(_several ?? []);
@@ -354,7 +410,7 @@ else if (_offer is { } model)
         [.. Ticked.SelectMany(v => v.Files.Where(f => f.State == OfferState.Free && _tickedFiles.Contains(f.FileId)).Select(f => (v, f)))];
 
     /// <summary>How many files the button and the foot count: a model's ticked files, else the ticked versions.</summary>
-    private int TickedCount => IsModel ? TickedFiles.Count : Ticked.Count;
+    private int TickedCount => _hf is not null ? 1 : IsModel ? TickedFiles.Count : Ticked.Count;
 
     /// <summary>The models of the dialog of several, each with its newest version, as far as the content mode shows them.</summary>
     private List<(ModelOffer Offer, VersionOffer Version)> SeveralRows() =>
@@ -386,11 +442,11 @@ else if (_offer is { } model)
     /// model with a kind); null when no model folder is set.
     /// </summary>
     private string? ModelTarget =>
-        _folder ?? (IsModel && _kind is { } kind ? ModelKinds.TargetDirectory(_settings, kind, null) : DownloadFolders.ForModels(_settings));
+        _folder ?? (HasKind && _kind is { } kind ? ModelKinds.TargetDirectory(_settings, kind, null) : DownloadFolders.ForModels(_settings));
 
     /// <summary>The folder the drive's room is asked for, and the files go to; null when there is none.</summary>
     private string? Where =>
-        IsModel || (Ask.Several is not null && SeveralAreModels) ? ModelTarget
+        HasKind || (Ask.Several is not null && SeveralAreModels) ? ModelTarget
         : Root is null ? null
         : _target ?? Root;
 
@@ -414,7 +470,11 @@ else if (_offer is { } model)
         (_target ?? Root) is { } where
         && !EnabledFolders.Any(f => FolderPaths.Same(where, f) || FolderPaths.IsInside(where, f));
 
-    private long TickedBytes => IsModel ? TickedFiles.Sum(t => t.File.SizeBytes ?? 0) : Ticked.Sum(v => v.SizeBytes ?? 0);
+    private long TickedBytes =>
+        _hf is { } hf ? hf.SizeBytes ?? 0 : IsModel ? TickedFiles.Sum(t => t.File.SizeBytes ?? 0) : Ticked.Sum(v => v.SizeBytes ?? 0);
+
+    /// <summary>What the foot names: a Hugging Face file whose size its answer did not name shows "–".</summary>
+    private long? ShownBytes => _hf is { SizeBytes: null } ? null : TickedBytes;
 
     private long? Free => Where is { } where ? Space.FreeBytes(where) : null;
 
@@ -422,7 +482,7 @@ else if (_offer is { } model)
 
     private bool NoRoom => TickedCount > 0 && Free is { } free && free < TickedBytes + DownloadFailure.Reserve;
 
-    private bool CanDownload => TickedCount > 0 && Where is not null && !NoRoom && (!IsModel || _kind is not null);
+    private bool CanDownload => TickedCount > 0 && Where is not null && !NoRoom && (!HasKind || _kind is not null);
 
     private string Summary
     {
@@ -436,8 +496,8 @@ else if (_offer is { } model)
 
             var files = TickedCount == 1 ? "1 file" : $"{TickedCount} files";
             return Free is { } free
-                ? $"{files} · {SizeText.Of(TickedBytes)} · {SizeText.Of(free)} free on {Drive}"
-                : $"{files} · {SizeText.Of(TickedBytes)}";
+                ? $"{files} · {SizeText.Of(ShownBytes)} · {SizeText.Of(free)} free on {Drive}"
+                : $"{files} · {SizeText.Of(ShownBytes)}";
         }
     }
 
@@ -453,6 +513,27 @@ else if (_offer is { } model)
         }
 
         _settings = (await SettingsStore.LoadAsync()).Settings;
+
+        if (IsHuggingFaceLink)
+        {
+            // A Hugging Face file (#46): one HEAD, now that the dialog is open; never while the link was typed.
+            HuggingFaceAnswer found;
+            try
+            {
+                found = await HuggingFace.FindAsync(Ask.Link!);
+            }
+            catch (Exception)
+            {
+                found = new HuggingFaceAnswer(null, HuggingFaceProblem.Failed, HuggingFaceOffers.FailedText);
+            }
+
+            _loading = false;
+            _hfAnswer = found;
+            _hf = found.Offer;
+            _kind = found.Offer?.ProposedKind;
+            _folder = null;
+            return;
+        }
 
         if (Ask.Several is { } several)
         {
@@ -618,7 +699,7 @@ else if (_offer is { } model)
     private async Task PickFolderAsync()
     {
         _choosing = false;
-        var start = IsModel || (Ask.Several is not null && SeveralAreModels) ? ModelTarget : Root;
+        var start = HasKind || (Ask.Several is not null && SeveralAreModels) ? ModelTarget : Root;
         if (await Shell.PickFolderAsync("Choose a folder for the download", start) is { } picked)
         {
             _folder = picked;
@@ -647,6 +728,12 @@ else if (_offer is { } model)
             return;
         }
 
+        if (_hf is { } hf)
+        {
+            await DownloadFileAsync(hf);
+            return;
+        }
+
         if (_offer is not { } offer || !CanDownload)
             return;
 
@@ -667,6 +754,25 @@ else if (_offer is { } model)
 
             var asked = Ticked.Select(v => (offer.ModelId, v.VersionId)).ToList();
             await AddAsync(() => Offers.RequestsAsync(offer, [.. asked.Select(a => a.VersionId)], _folder, _sort, Ask.AskedBy), asked);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
+        {
+            _error = $"The downloads could not be added: {ex.Message}";
+        }
+    }
+
+    /// <summary>A Hugging Face file (#46): its request as the kind chosen, handed to the queue like any other.</summary>
+    private async Task DownloadFileAsync(HuggingFaceOffer hf)
+    {
+        if (!CanDownload || _kind is not { } kind)
+            return;
+
+        try
+        {
+            var request = await HuggingFace.RequestAsync(hf, kind, _folder, Ask.AskedBy);
+            _error = null;
+            await Downloads.AddAsync([request]);
+            await OnAdded.InvokeAsync(1);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
         {

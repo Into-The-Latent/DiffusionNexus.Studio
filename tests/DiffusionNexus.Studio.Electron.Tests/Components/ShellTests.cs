@@ -43,6 +43,7 @@ public class ShellTests : BunitContext
 
         // The download dialog's (#43).
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(_offers);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers>(new FakeHuggingFaceOffers());
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
         Services.AddSingleton<IStudioSettingsStore>(new FakeStudioSettingsStore
         {

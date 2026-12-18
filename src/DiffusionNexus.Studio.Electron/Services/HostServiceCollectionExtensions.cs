@@ -64,6 +64,7 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<ISearchSource, DatasetSearchSource>();
         services.AddSingleton<ISearchSource, LoraSearchSource>();
         services.AddSingleton<ISearchSource, Downloads.CivitaiLinkSearchSource>();
+        services.AddSingleton<ISearchSource, Downloads.HuggingFaceLinkSearchSource>();
         services.AddSingleton<ISearchSource, Downloads.CivitaiSearchSource>();
         services.AddSingleton<SearchIndex>();
 

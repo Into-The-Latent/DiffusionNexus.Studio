@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Downloads.Civitai;
+using DiffusionNexus.Studio.Downloads.HuggingFace;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 
@@ -61,14 +62,17 @@ public sealed class PageSearch : IDisposable
 
     /// <summary>
     /// The box's text, once it counts. A Civitai model link is no search (#43): the page keeps its list as it is. Browse
-    /// Civitai is the exception (#44): a link there shows that model's card.
+    /// Civitai is the exception (#44): a link there shows that model's card. A Hugging Face link (#46) is no search on any
+    /// page: its row opens the download dialog.
     /// </summary>
     public void SetText(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
 
         var trimmed = text.Trim();
-        if (trimmed == Text || (CivitaiOffers.IsModelLinkText(trimmed) && Narrows != SearchKind.Civitai))
+        if (trimmed == Text
+            || (CivitaiOffers.IsModelLinkText(trimmed) && Narrows != SearchKind.Civitai)
+            || HuggingFaceLink.KindOf(trimmed) != HuggingFaceLinkKind.None)
             return;
 
         // Another search: a pick still waiting for its page's cards is over.

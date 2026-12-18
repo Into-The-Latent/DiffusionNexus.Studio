@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Downloads.Civitai;
+using DiffusionNexus.Studio.Downloads.HuggingFace;
 using DiffusionNexus.Studio.Electron.Components.Downloads;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Downloads;
@@ -23,6 +24,7 @@ public sealed class DownloadDialogTests : BunitContext
     private const long MB = 1024 * 1024;
 
     private readonly FakeCivitaiOffers _offers = new();
+    private readonly FakeHuggingFaceOffers _hf = new();
     private readonly FakeDownloads _downloads = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeDesktopShell _shell = new();
@@ -42,6 +44,7 @@ public sealed class DownloadDialogTests : BunitContext
             Imported: ImportedSettings.None with { LoraFolders = [new(Root, true), new(@"Y:\Second", true), new(@"Z:\Off", false)] });
 
         Services.AddSingleton<ICivitaiOffers>(_ => _realOffers ?? _offers);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers>(_hf);
         Services.AddSingleton<IDownloads>(_downloads);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IDesktopShell>(_shell);
@@ -839,6 +842,110 @@ public sealed class DownloadDialogTests : BunitContext
 
         cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("This is a textual inversion. Studio does not download these yet."));
         cut.FindAll(".dlg-go").Should().BeEmpty();
+    }
+
+    // ---------- a Hugging Face file (#46) ----------
+
+    private const string HfLink = "https://huggingface.co/Comfy-Org/z_image/blob/main/split_files/text_encoders/qwen_3_4b.safetensors";
+
+    private IRenderedComponent<DownloadDialog> OpenHuggingFace(HuggingFaceAnswer answer, bool withModelFolder = true)
+    {
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = _settings.Settings.Imported with { BaseModelFolders = withModelFolder ? [new(Models, true, true)] : [] },
+        };
+        _hf.Answers[HfLink] = answer;
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(HfLink, null, "a link"))
+            .Add(d => d.OnClose, () => { _closed++; })
+            .Add(d => d.OnAdded, n => { _added = n; }));
+        cut.WaitForAssertion(() => cut.FindAll(".lv-waiting").Should().BeEmpty());
+        return cut;
+    }
+
+    private static HuggingFaceAnswer HfFile(DownloadKind? proposed = DownloadKind.TextEncoder, long? size = 8L * 1024 * 1024 * 1024) =>
+        new(new HuggingFaceOffer(HuggingFaceLink.Parse(HfLink)!, size, null, proposed), HuggingFaceProblem.None, null);
+
+    [Fact]
+    public void AHuggingFaceFile_ShowsNameSizeKindAndFolder()
+    {
+        _hf.Gate = new TaskCompletionSource();
+        var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(HfLink, null, "a link")).Add(d => d.OnClose, () => { }));
+        cut.Find(".lv-waiting").GetAttribute("aria-label").Should().Be("Asking Hugging Face…");
+        _offers.Lookups.Should().BeEmpty("Civitai is not asked for a Hugging Face link");
+        _hf.Gate.SetResult();
+        _hf.Gate = null;
+
+        var dialog = OpenHuggingFace(HfFile());
+
+        dialog.Find(".dl-model .t").TextContent.Should().Be("qwen_3_4b.safetensors");
+        dialog.Find(".dl-model .m").TextContent.Should().Be("Comfy-Org/z_image · Hugging Face · 8.0 GB");
+        dialog.FindAll("h4").Select(h => h.TextContent).Should().Equal("Kind", "Goes to");
+        dialog.Find(".dl-kind select").GetAttribute("value").Should().Be("TextEncoder");
+        dialog.Find(".dest .path").TextContent.Should().Be(Models + @"\text_encoders");
+        dialog.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Text encoders have their own subfolder.");
+        Foot(dialog).Should().Be("1 file · 8.0 GB · 1000.0 GB free on X:");
+        Go(dialog).TextContent.Should().Be("Download");
+        dialog.FindAll(".dl-outside").Should().BeEmpty();
+
+        // Without a size, and without a proposal.
+        var bare = OpenHuggingFace(HfFile(proposed: null, size: null));
+        bare.Find(".dl-model .m").TextContent.Should().Be("Comfy-Org/z_image · Hugging Face · Size not named");
+        bare.Find(".dl-kind").TextContent.Should().Contain("Studio could not tell what kind of model this is.");
+        Go(bare).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void AGatedFile_SaysSo_AndOpensThePage()
+    {
+        var cut = OpenHuggingFace(new HuggingFaceAnswer(null, HuggingFaceProblem.NeedsAgreement, HuggingFaceOffers.NeedsAgreementText,
+            "https://huggingface.co/black-forest-labs/FLUX.1-dev"));
+
+        cut.Find(".dl-note").TextContent.Should().StartWith(
+            "This model needs a Hugging Face account that has accepted its terms. Open its page, accept them, and add your Hugging Face key in Settings.");
+        cut.FindAll(".dlg-go").Should().BeEmpty("nothing is queued");
+
+        cut.FindAll(".dl-note .text-button").Single(b => b.TextContent == "Open on Hugging Face").Click();
+
+        _shell.OpenedUrls.Should().Equal("https://huggingface.co/black-forest-labs/FLUX.1-dev");
+        _downloads.Added.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnotherHuggingFaceProblem_HasNoPageButton()
+    {
+        var cut = OpenHuggingFace(new HuggingFaceAnswer(null, HuggingFaceProblem.NotFound, HuggingFaceOffers.NotFoundText));
+
+        cut.Find(".dl-note").TextContent.Trim().Should().Be("Hugging Face has no file under this link.");
+        cut.FindAll(".dl-note .text-button").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Download_AddsOneRequest_OfTheChosenKind()
+    {
+        var cut = OpenHuggingFace(HfFile(proposed: DownloadKind.DiffusionModel));
+        ChooseKind(cut, DownloadKind.TextEncoder);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _hf.RequestCalls.Should().ContainSingle().Which.Should().Match<(HuggingFaceOffer Offer, DownloadKind Kind, string? Folder, string AskedBy)>(
+            c => c.Kind == DownloadKind.TextEncoder && c.Folder == null && c.AskedBy == "a link");
+        var request = _downloads.Added.Should().ContainSingle().Which.Should().ContainSingle().Subject;
+        request.Kind.Should().Be(DownloadKind.TextEncoder);
+        request.Auth.Should().Be(DownloadAuth.HuggingFace);
+        request.TargetDirectory.Should().Be(Models + @"\text_encoders");
+        _offers.RequestCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AHuggingFaceFile_WithoutAModelFolder_Explains()
+    {
+        _hf.ModelRoot = null;
+        var cut = OpenHuggingFace(HfFile(), withModelFolder: false);
+
+        cut.Find(".dest").TextContent.Should().Contain("No model folder is set.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
     }
 
     private sealed class FakeFreeSpace : IFreeSpace

@@ -327,3 +327,56 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
         ProposedKind = proposed,
     };
 }
+
+/// <summary>Hugging Face answers the test sets per link (#46); requests as simple as the real ones. Asks nobody.</summary>
+internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers
+{
+    public Dictionary<string, DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceAnswer> Answers { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The links looked up, in order: typing must never add one.</summary>
+    public List<string> Lookups { get; } = [];
+
+    /// <summary>When set, a lookup waits for it.</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
+    /// <summary>The model folder the settings would name; null for none.</summary>
+    public string? ModelRoot { get; set; } = @"X:\Fixture\Models";
+
+    public List<(DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffer Offer, DownloadKind Kind, string? Folder, string AskedBy)> RequestCalls { get; } = [];
+
+    public bool IsLink(string text) =>
+        DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLink.KindOf(text) != DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLinkKind.None;
+
+    public async Task<DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceAnswer> FindAsync(string link, CancellationToken ct = default)
+    {
+        Lookups.Add(link);
+        if (Gate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        return Answers.TryGetValue(link.Trim(), out var answer)
+            ? answer
+            : new(null, DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceProblem.NotFound, DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffers.NotFoundText);
+    }
+
+    public Task<DownloadRequest> RequestAsync(
+        DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffer offer, DownloadKind kind, string? folder, string askedBy, CancellationToken ct = default)
+    {
+        RequestCalls.Add((offer, kind, folder, askedBy));
+        var target = folder ?? (ModelRoot is { } root ? Path.Combine(root, DiffusionNexus.Studio.Downloads.Models.ModelKinds.Subfolder(kind)) : null)
+            ?? throw new InvalidOperationException("No model folder is set.");
+        return Task.FromResult(new DownloadRequest
+        {
+            Key = $"hf:{offer.File.Repository}@{offer.File.Revision}:{offer.File.Path}",
+            Title = offer.File.FileName,
+            Detail = $"{offer.File.Repository} · Hugging Face",
+            Kind = kind,
+            Url = offer.File.ResolveUrl + "?download=true",
+            Auth = DownloadAuth.HuggingFace,
+            FileName = offer.File.FileName,
+            TargetDirectory = target,
+            SizeBytes = offer.SizeBytes,
+            Sha256 = offer.Sha256,
+            AskedBy = askedBy,
+        });
+    }
+}

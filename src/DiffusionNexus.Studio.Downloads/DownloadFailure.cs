@@ -12,6 +12,9 @@ public static class DownloadFailure
     public static string Text(DownloadFailureKind kind, DownloadAuth auth, string? detail = null) => kind switch
     {
         DownloadFailureKind.NeedsKey => $"{Site(auth)} wants a key for this download. Add one in Settings.",
+        // Hugging Face's own (#46): early access and memberships are Civitai's words.
+        DownloadFailureKind.Refused when auth == DownloadAuth.HuggingFace =>
+            "Hugging Face refused this download. The model may need you to accept its terms on its page.",
         DownloadFailureKind.Refused => $"{Site(auth)} refused this download. It may be in early access, paid, or need a membership.",
         DownloadFailureKind.Gone => "This file is no longer there.",
         DownloadFailureKind.Damaged => "The file arrived damaged and was removed. \"Try again\" downloads it again.",
