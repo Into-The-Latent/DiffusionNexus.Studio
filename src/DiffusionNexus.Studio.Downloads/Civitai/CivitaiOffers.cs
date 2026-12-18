@@ -234,7 +234,8 @@ public sealed class CivitaiOffers(
         var safePicture = CivitaiNsfw.SelectPreview(model, showNsfw: false);
 
         // The proposal comes from the type and the newest version's own file (a GGUF checkpoint is a diffusion model).
-        var proposedFile = newestFirst.Select(ModelFile).FirstOrDefault(f => f is not null);
+        var proposedVersion = newestFirst.FirstOrDefault(v => ModelFile(v) is not null);
+        var proposedFile = proposedVersion is null ? null : ModelFile(proposedVersion);
 
         return new ModelOffer(
             model.Id,
@@ -257,7 +258,7 @@ public sealed class CivitaiOffers(
             // SelectPreview prefers a still: a video is chosen only when the page has nothing else.
             IsVideoOnly = CivitaiNsfw.IsVideoAsset(picture),
             IsModel = isModel,
-            ProposedKind = isModel ? ModelKindGuess.FromCivitai(model.Type, proposedFile?.Name, CivitaiLoraMapper.SizeBytes(proposedFile)) : null,
+            ProposedKind = isModel ? ModelKindGuess.FromCivitai(model.Type, proposedFile?.Name, CivitaiLoraMapper.SizeBytes(proposedFile), proposedVersion?.BaseModel) : null,
         };
     }
 
@@ -382,8 +383,6 @@ public sealed class CivitaiOffers(
             : OfferState.Free;
     }
 
-    // The file types a model's file comes in (#46): what ComfyUI loads, never a training ZIP or a config.
-    private static readonly string[] ModelFileEndings = [".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin"];
 
     /// <summary>
     /// A model version's files to choose from (#46): every file with an address whose name is a model file, the primary
@@ -393,7 +392,7 @@ public sealed class CivitaiOffers(
     {
         var primary = DownloadableFile(version);
         var files = version.Files
-            .Where(f => f is not null && ModelFileEndings.Any(e => f.Name.EndsWith(e, StringComparison.OrdinalIgnoreCase)))
+            .Where(f => f is not null && ModelKinds.IsModelFile(f.Name))
             .Where(f => ReferenceEquals(f, primary) || !string.IsNullOrWhiteSpace(f.DownloadUrl))
             .ToList();
         return primary is not null && files.Remove(primary) ? [primary, .. files] : files;

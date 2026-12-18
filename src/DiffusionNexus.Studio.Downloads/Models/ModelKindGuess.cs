@@ -20,7 +20,8 @@ public static class ModelKindGuess
 
     // Review round 1 of #46: what is none of the four kinds (a CLIP vision model, a VAE preview), and a file that bundles
     // several ("…_incl_clips_t5xxl…"). A GGUF with a language model's word is no diffusion model.
-    private static readonly string[] NotAKind = ["clip_vision", "vae_approx", "visual"];
+    // Review round 4: a ViT is an image encoder (CLIP vision), never a text encoder.
+    private static readonly string[] NotAKind = ["clip_vision", "vae_approx", "visual", "vit"];
     private static readonly string[] Bundled = ["incl", "including"];
     private static readonly string[] LanguageModel = ["qwen", "llama", "gemma", "mistral", "instruct", "vl", "llm", "mmproj"];
 
@@ -31,22 +32,42 @@ public static class ModelKindGuess
     // or says it has none, never a VAE: "…_with_vae", "…-baked-vae", "…_no_vae".
     private static readonly Regex BundledVae = new(@"(?<![a-z])(with|baked|no)[-_. ]*vae(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    // A training run's folder ("checkpoint-1000") holds steps of a training, not checkpoints for ComfyUI.
-    private static readonly Regex TrainingStep = new(@"^checkpoint-\d+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Review round 4: OpenCLIP's files ("open_clip_model", "open-clip-…") are image encoders, not text encoders.
+    private static readonly Regex OpenClip = new(@"(?<![a-z])open[-_. ]*clip(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>Above this a file is no VAE whatever its name says (review round 3 of #46: VAEs are a few hundred MB).</summary>
-    public const long LargestVae = 2L * 1024 * 1024 * 1024;
+    // Review round 4: a folder is the Checkpoint rule only when its whole name is this ("process_checkpoint",
+    // "checkpoint-1000" are not).
+    private static readonly string[] CheckpointFolders = ["checkpoint", "checkpoints"];
 
     /// <summary>
-    /// A Civitai type: VAE is a VAE; a checkpoint is one, or a diffusion model when its file is a GGUF; else nothing. A VAE
-    /// whose file is known to be above <see cref="LargestVae"/> proposes nothing.
+    /// Above this a file is no VAE whatever its name says (review rounds 3 and 4 of #46: VAEs are a few hundred MB, Wan 2.2's is
+    /// 2.8 GB, a whole SD 1.5 checkpoint 4.27 GB).
     /// </summary>
-    public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileName, long? sizeBytes) => SizeChecked(type switch
+    public const long LargestVae = 4L * 1024 * 1024 * 1024;
+
+    // Review round 4 (BIG 1): the families whose Civitai "Checkpoint" files are whole checkpoints (model, text encoders and
+    // VAE in one). For the newer ones (Flux, Qwen-Image, Wan, …) a "Checkpoint" upload is mostly the diffusion model alone.
+    // An allow-list on purpose: a family nobody knows yet gets no proposal ("you choose"), never a wrong folder.
+    private static readonly string[] WholeCheckpointFamilies = ["SD 1", "SD 2", "SDXL", "Pony", "Illustrious", "NoobAI"];
+
+    /// <summary>
+    /// A Civitai type: VAE is a VAE (none when its file is known to be above <see cref="LargestVae"/>); a "Checkpoint" is a
+    /// diffusion model when its file is a GGUF, a checkpoint only when <paramref name="baseModel"/> (Civitai's spelling, of the
+    /// version whose file is judged) belongs to a family whose checkpoints are whole (its name starts with SD 1, SD 2, SDXL,
+    /// Pony, Illustrious or NoobAI), and nothing for any other base model or none (review round 4); else nothing.
+    /// </summary>
+    public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileName, long? sizeBytes, string? baseModel) => SizeChecked(type switch
     {
         CivitaiModelType.VAE => DownloadKind.Vae,
-        CivitaiModelType.Checkpoint => IsGguf(fileName) ? DownloadKind.DiffusionModel : DownloadKind.Checkpoint,
+        CivitaiModelType.Checkpoint when IsGguf(fileName) => DownloadKind.DiffusionModel,
+        CivitaiModelType.Checkpoint when IsWholeCheckpointFamily(baseModel) => DownloadKind.Checkpoint,
         _ => null,
     }, sizeBytes);
+
+    /// <summary>Whether a Civitai base model's checkpoints are whole (<see cref="WholeCheckpointFamilies"/>), case ignored.</summary>
+    public static bool IsWholeCheckpointFamily(string? baseModel) =>
+        !string.IsNullOrWhiteSpace(baseModel)
+        && WholeCheckpointFamilies.Any(family => baseModel.Trim().StartsWith(family, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// A file by its place: the folder names of <paramref name="pathInRepository"/> first (the path of the file in its
@@ -54,9 +75,10 @@ public static class ModelKindGuess
     /// a diffusion model, unless its name has a language model's word and not <c>image</c>. Null when nothing can be told, for
     /// what is none of the four (<c>clip_vision</c>, <c>vae_approx</c>, <c>visual</c>), and for a file that bundles several
     /// (<c>incl</c>, <c>including</c>, <c>with</c>/<c>baked</c>/<c>no</c> right before <c>vae</c>) unless a folder names its
-    /// kind. In the file name a rule word right after a digit is part of a version (<c>0.9vae</c>), not a part of its own; a
-    /// training run's folder (<c>checkpoint-1000</c>) is no checkpoint folder. A VAE proposal for a file known to be above
-    /// <see cref="LargestVae"/> is dropped (review round 3).
+    /// kind. In the file name a rule word right after a digit is part of a version (<c>0.9vae</c>), not a part of its own.
+    /// Review round 4: only a model file (<see cref="ModelKinds.FileEndings"/>) gets a proposal; a ViT or OpenCLIP file is no
+    /// kind; a folder is the Checkpoint rule only when its whole name is <c>checkpoint</c> or <c>checkpoints</c>. A VAE
+    /// proposal for a file known to be above <see cref="LargestVae"/> is dropped.
     /// </summary>
     public static DownloadKind? FromFile(string? pathInRepository, string fileName, long? sizeBytes) =>
         SizeChecked(FromPlace(pathInRepository, fileName), sizeBytes);
@@ -71,13 +93,19 @@ public static class ModelKindGuess
         var folders = segments.Length > 1 ? segments[..^1] : [];
         var name = fileName ?? string.Empty;
 
-        if (folders.Append(name).Any(part => NotAKind.Any(word => Contains(part, word))))
+        if (!ModelKinds.IsModelFile(name))
+            return null;
+
+        if (folders.Append(name).Any(part => NotAKind.Any(word => Contains(part, word)) || OpenClip.IsMatch(part)))
             return null;
 
         // A folder says what its files are, also a file that bundles several (review round 2 of #46).
         foreach (var (words, kind) in Rules)
         {
-            if (folders.Any(folder => !(kind == DownloadKind.Checkpoint && TrainingStep.IsMatch(folder)) && words.Any(word => Contains(folder, word))))
+            var matches = kind == DownloadKind.Checkpoint
+                ? folders.Any(folder => CheckpointFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
+                : folders.Any(folder => words.Any(word => Contains(folder, word)));
+            if (matches)
                 return kind;
         }
 

@@ -1185,4 +1185,24 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Your library could not be read right now. Try again in a moment."));
         _downloads.Added.Should().BeEmpty();
     }
+
+    // ---------- review round 4 of #46 (BIG 1): a checkpoint of a family whose checkpoints are split ----------
+
+    [Fact]
+    public void OneClickOnAModelWithoutAProposal_OpensTheDialog()
+    {
+        WithModelFolder();
+        var flux = CheckpointModel(8) with
+        {
+            ModelVersions = [.. CheckpointModel(8).ModelVersions.Select(v => v with { BaseModel = "Flux.1 D" })],
+        };
+        _answer = _ => Task.FromResult(Page(flux));
+        var cut = RenderWithCards(1);
+
+        CardOf(cut, "Model 8").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => Prompt.Current.Should().NotBeNull());
+        Prompt.Current!.Offer!.ProposedKind.Should().BeNull();
+        _downloads.Added.Should().BeEmpty("nobody saw a proposal: the one click never guesses the checkpoints folder");
+    }
 }

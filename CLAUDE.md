@@ -526,18 +526,26 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     and adds the free ones with the same click; the layout's notice then says "{n} downloads added." and the left-out
     sentences (`DownloadsAdded`, review round 3). After "Clear finished" it is offered again, and the queue's hash rule
     finishes it at once; a file deleted on disk stays "Installed" until its row is removed from "Finished".
-  - **The proposal is never shown as a fact** (`ModelKindGuess`): Civitai's VAE is a VAE, a checkpoint a checkpoint (a GGUF
-    one a diffusion model); a file by its folder names first, then its name, whole parts only (`clipboard` is not `clip`).
-    Review rounds 1 to 3: `clip_vision`, `vae_approx` and `visual` are no kind; a file that bundles several (`incl`,
+  - **The proposal is never shown as a fact** (`ModelKindGuess`): Civitai's VAE is a VAE; a Civitai "Checkpoint" is a
+    diffusion model when its file is a GGUF, and a checkpoint **only when its version's base model belongs to a family whose
+    checkpoints are whole** (the name starts with SD 1, SD 2, SDXL, Pony, Illustrious or NoobAI; review round 4). Any other
+    base model, or none, proposes nothing: for Flux, Qwen-Image, Wan, HunyuanVideo, Chroma, Z-Image, HiDream, LTX … a
+    "Checkpoint" upload is mostly the diffusion model alone, and an allow-list fails a new family to "you choose", never to
+    a wrong folder (Browse's one click then opens the dialog). A file by its folder names first, then its name, whole parts
+    only (`clipboard` is not `clip`), and **only a model file** (`ModelKinds.FileEndings`: a config or an ONNX file gets no
+    proposal; the user can still choose a kind).
+    Review rounds 1 to 4: `clip_vision`, `vae_approx`, `visual`, `vit` and OpenCLIP (`open` right before `clip`) are no kind; a file that bundles several (`incl`,
     `including`, `with`/`baked`/`no` right before `vae`) proposes nothing unless a folder names its kind; in the file name a
     rule word right after a digit is part of a version (`0.9vae` is no VAE: the SDXL base and refiner are checkpoints); a
-    training run's folder (`checkpoint-1000`) is no checkpoint folder; a GGUF with a language model's word (and no
-    `image`) proposes nothing; and a VAE proposal for a file known to be above 2 GB is dropped (`ModelKindGuess.LargestVae`;
-    the size is the only other input). `ModelKindGuessTests.RealNames` holds 46 real file names with what ComfyUI wants.
+    folder is the Checkpoint rule only when its whole name is `checkpoint` or `checkpoints`; a GGUF with a language model's
+    word (and no `image`) proposes nothing; and a VAE proposal for a file known to be above 4 GB is dropped
+    (`ModelKindGuess.LargestVae`; Wan 2.2's VAE is 2.8 GB; the size is the only other input). `ModelKindGuessTests.RealNames`
+    and `RealNamesRoundFour` hold 46 + 171 real file names with what Studio proposes.
     The dialog shows it in the "Kind" select; without one it says "Studio could not tell what kind of model this is." and
     Download stays off until a kind is chosen. From Civitai only Checkpoint and VAE (`CivitaiOffers.IsModelType`).
   - A version's files (`VersionOffer.Files`, `FileOffer` with a label from Civitai's file details): a model lists every
-    model file (`.safetensors`, `.sft`, `.gguf`, `.ckpt`, `.pt`, `.pth`, `.bin`) with an address, the primary first.
+    model file (`ModelKinds.FileEndings`: `.safetensors`, `.sft`, `.gguf`, `.ckpt`, `.pt`, `.pth`, `.bin`) with an
+    address, the primary first.
     **A model's own file is the first of those** (review round 1): the primary when it is a model file, never a primary ZIP;
     the version's state, size and name, the one click, the proposal and a request without chosen files all use it, and a
     version without a model file is "No file". A file's state is Installed, InQueue, else what the version's access gives

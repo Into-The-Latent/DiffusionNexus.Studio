@@ -39,7 +39,7 @@ public sealed class DownloadDialogLibraryReadTests : BunitContext
 
     private static readonly CivitaiModel Checkpoint = JsonSerializer.Deserialize<CivitaiModel>("""
         {"id":500,"name":"ZImage Turbo","type":"Checkpoint","nsfw":false,"creator":{"username":"maker"},"tags":[],"modelVersions":[
-          {"id":5002,"name":"v2","baseModel":"ZImageTurbo","publishedAt":"2026-11-01T00:00:00Z","files":[
+          {"id":5002,"name":"v2","baseModel":"SDXL 1.0","publishedAt":"2026-11-01T00:00:00Z","files":[
             {"id":50021,"sizeKB":1024,"name":"ZImage fp16.safetensors","type":"Model","primary":true,"downloadUrl":"https://civitai.com/api/download/models/5002"}],"images":[]}]}
         """, Json)!;
 
@@ -131,5 +131,38 @@ public sealed class DownloadDialogLibraryReadTests : BunitContext
 
         cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("Your library could not be read right now. Try again in a moment."));
         cut.FindAll(".dlg-go").Should().BeEmpty();
+    }
+
+    // ---- Review round 4 of #46 (BIG 1): a Civitai checkpoint of a family whose checkpoints are split ----
+
+    private static readonly CivitaiModel FluxCheckpoint = JsonSerializer.Deserialize<CivitaiModel>("""
+        {"id":700,"name":"Flux Unchained","type":"Checkpoint","nsfw":false,"creator":{"username":"maker"},"tags":[],"modelVersions":[
+          {"id":7001,"name":"v1","baseModel":"Flux.1 D","publishedAt":"2026-11-01T00:00:00Z","files":[
+            {"id":70011,"sizeKB":1024,"name":"fluxUnchained_v1.safetensors","type":"Model","primary":true,"downloadUrl":"https://civitai.com/api/download/models/7001"}],"images":[]}]}
+        """, Json)!;
+
+    [Fact]
+    public void ASplitFamilyCheckpoint_StartsAtChooseWhatItIs()
+    {
+        var cut = Open(FluxCheckpoint);
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
+
+        cut.Find(".dl-kind select option").TextContent.Should().Be("Choose what it is…");
+        cut.Find(".dl-kind").TextContent.Should().Contain("Studio could not tell what kind of model this is.");
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void ASplitFamilyCheckpoint_InTheDialogOfSeveral_CannotBeTicked()
+    {
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Offer(Checkpoint), Offer(FluxCheckpoint)]))
+            .Add(d => d.OnClose, () => { }));
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().HaveCount(2));
+
+        var flux = cut.FindAll(".dl-ver")[1];
+        flux.QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+        flux.QuerySelector(".dl-ver-state")!.TextContent.Trim().Should().Be("Open it alone to choose its kind");
+        cut.FindAll(".dl-ver")[0].QuerySelector("input")!.HasAttribute("checked").Should().BeTrue("the SDXL checkpoint has its proposal");
     }
 }
