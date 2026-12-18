@@ -88,6 +88,29 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     public Task<PictureSource?> GetPictureSourceAsync(int imageId, CancellationToken ct = default) => Task.FromResult<PictureSource?>(null);
 
+    // ---------- downloads ----------
+
+    /// <summary>Every LoRA handed to <see cref="AddDownloadedAsync"/>, in order.</summary>
+    public List<LoraToAdd> Added { get; } = [];
+
+    /// <summary>When set, every add throws it and adds nothing (the library is still opening, say).</summary>
+    public Exception? AddError { get; set; }
+
+    /// <summary>What <see cref="GetInstalledAsync"/> answers.</summary>
+    public InstalledLoras Installed { get; set; } = InstalledLoras.None;
+
+    public Task AddDownloadedAsync(LoraToAdd lora, CancellationToken ct = default)
+    {
+        if (AddError is not null)
+            return Task.FromException(AddError);
+
+        Added.Add(lora);
+        RaiseCardsChanged();
+        return Task.CompletedTask;
+    }
+
+    public Task<InstalledLoras> GetInstalledAsync(CancellationToken ct = default) => Task.FromResult(Installed);
+
     // ---------- the missing-files list (both pages) and the missing-files page ----------
 
     /// <summary>What the missing-files list answers; the LoRA Viewer's note counts it too.</summary>
