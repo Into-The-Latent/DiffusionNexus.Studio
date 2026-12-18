@@ -44,6 +44,18 @@ public sealed class NewLoraMarksTests : BunitContext
     }
 
     [Fact]
+    public void ADownloadDoneBeforeTheMarksWereMade_IsNewToo()
+    {
+        // The marks are made when the LoRA Viewer is first opened; a LoRA that arrived before still came in this session.
+        var card = Card(1, "Toy World");
+        _downloads.Current = new([Arrived(card.FilePath, new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero))], false);
+
+        var marks = new NewLoraMarks(_downloads, () => new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+
+        marks.IsNew(card).Should().BeTrue();
+    }
+
+    [Fact]
     public void LeavingTheViewer_ForgetsTheMarks()
     {
         var card = Card(1, "Toy World");

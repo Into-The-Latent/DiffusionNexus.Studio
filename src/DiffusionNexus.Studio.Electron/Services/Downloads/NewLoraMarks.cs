@@ -16,8 +16,9 @@ public sealed class NewLoraMarks
     private readonly HashSet<Guid> _counted = [];
     private readonly HashSet<string> _paths = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The session is the process: the marks are made when the LoRA Viewer is first opened, often after a LoRA arrived.</summary>
     public NewLoraMarks(IDownloads downloads)
-        : this(downloads, () => DateTimeOffset.UtcNow)
+        : this(downloads, () => new DateTimeOffset(System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime(), TimeSpan.Zero))
     {
     }
 
@@ -27,8 +28,9 @@ public sealed class NewLoraMarks
         _downloads = downloads;
         _since = sessionStart();
 
-        // Singletons both: never unsubscribed.
+        // Singletons both: never unsubscribed. What arrived before these marks were made counts as well.
         downloads.Changed += OnDownloadsChanged;
+        OnDownloadsChanged();
     }
 
     /// <summary>A mark came or went. Raised on any thread.</summary>
