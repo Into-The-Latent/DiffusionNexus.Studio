@@ -22,6 +22,12 @@ internal sealed record DownloadsOptions(string File)
 
     /// <summary>Called right before each write of the list; an I/O exception from it fails that write (tests refuse saves).</summary>
     public Action<string>? BeforeSave { get; init; }
+
+    /// <summary>
+    /// The pause between two reads of a file that is there but another program holds (a virus scanner lets go a moment
+    /// later): it is read up to <see cref="DownloadQueue.HeldReads"/> times before it counts as "not right now". Tests shorten it.
+    /// </summary>
+    public TimeSpan HeldFileRetry { get; init; } = TimeSpan.FromMilliseconds(200);
 }
 
 /// <summary>
@@ -537,11 +543,28 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// Whether the file at the path is the one the job left there, with the sentence for "not right now". Three answers, not
     /// two: a file that is there is never called gone because it could not be read a moment. Reads the disk: never under the lock.
     /// </summary>
-    private Task<(FileCheck Check, string? Sentence)> CheckFileAsync(DownloadJob job, string path) =>
-        CheckFileAsync(path, job.FileSize, job.FileSha256);
+    private Task<(FileCheck Check, string? Sentence)> CheckFileAsync(DownloadJob job, string path, CancellationToken ct = default) =>
+        CheckFileAsync(path, job.FileSize, job.FileSha256, ct);
 
-    /// <summary>The same three answers for a file that must have this size and this SHA-256 (each only when known).</summary>
-    private async Task<(FileCheck Check, string? Sentence)> CheckFileAsync(string path, long? expectedSize, string? expectedSha256)
+    /// <summary>
+    /// The same three answers for a file that must have this size and this SHA-256 (each only when known). A file that is
+    /// there but cannot be read (a virus scanner holds it a moment) is read again, <see cref="HeldReads"/> times
+    /// <see cref="DownloadsOptions.HeldFileRetry"/> apart, before it is "not right now"; a drive that is away is answered at once.
+    /// </summary>
+    private async Task<(FileCheck Check, string? Sentence)> CheckFileAsync(string path, long? expectedSize, string? expectedSha256, CancellationToken ct = default)
+    {
+        for (var read = 1; ; read++)
+        {
+            var answer = await CheckFileOnceAsync(path, expectedSize, expectedSha256, ct).ConfigureAwait(false);
+            var held = answer.Check == FileCheck.NotNow && answer.Sentence is not null && answer.Sentence.StartsWith(InUseText, StringComparison.Ordinal);
+            if (!held || read >= HeldReads)
+                return answer;
+
+            await Task.Delay(_options.HeldFileRetry, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<(FileCheck Check, string? Sentence)> CheckFileOnceAsync(string path, long? expectedSize, string? expectedSha256, CancellationToken ct)
     {
         Disk("the job's file");
         if (SizeOf(path) is not { } size)
@@ -559,7 +582,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             return (FileCheck.Own, null);
 
         Disk("a file's hash");
-        if (await CollisionPolicy.HashOfAsync(path, CancellationToken.None).ConfigureAwait(false) is not { } hash)
+        if (await CollisionPolicy.HashOfAsync(path, ct).ConfigureAwait(false) is not { } hash)
             return FileExists(path) ? (FileCheck.NotNow, InUse(path)) : (FileCheck.NotOwn, null);
 
         return string.Equals(hash, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase) ? (FileCheck.Own, null) : (FileCheck.NotOwn, null);
@@ -660,7 +683,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         while (answer is null)
         {
             // Whether the done jobs with these keys still have their files: read before the lock.
-            var files = await DoneFilesAsync(keys).ConfigureAwait(false);
+            var files = await DoneFilesAsync(keys, ct).ConfigureAwait(false);
 
             Task[] removals;
             lock (_gate)
@@ -706,7 +729,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// Whether the done jobs with these keys still have their own files, read from the disk off the lock: the size it left,
     /// and the hash when one was recorded (two versions of a LoRA often have the same size).
     /// </summary>
-    private async Task<Dictionary<Entry, DoneFile>> DoneFilesAsync(HashSet<string> keys)
+    private async Task<Dictionary<Entry, DoneFile>> DoneFilesAsync(HashSet<string> keys, CancellationToken ct)
     {
         List<(Entry Entry, DownloadJob Job)> done;
         lock (_gate)
@@ -719,7 +742,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         var files = new Dictionary<Entry, DoneFile>();
         foreach (var (entry, job) in done)
         {
-            var (check, sentence) = await CheckFileAsync(job, job.FinalPath!).ConfigureAwait(false);
+            var (check, sentence) = await CheckFileAsync(job, job.FinalPath!, ct).ConfigureAwait(false);
             files[entry] = new DoneFile(job.FinalPath!, check, sentence);
         }
 
@@ -1137,6 +1160,9 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     }
 
     private const int DeleteAttempts = 10;
+
+    /// <summary>How often a file that is there but held by another program is read before it counts as "not right now".</summary>
+    internal const int HeldReads = CollisionPolicy.HeldReads;
     private static readonly TimeSpan DeleteRetry = TimeSpan.FromMilliseconds(200);
 
     public Task ClearFinishedAsync(CancellationToken ct = default)
@@ -1384,6 +1410,23 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         if (job.FinalPath is { } chosen && !FileExists(chosen))
             return new CollisionResolution(chosen, false);
 
+        // A file under its stored name with no unfinished part beside it may be its own, complete (a kill in the transport's
+        // rename window, the job failed meanwhile): it is recognised by the start's rule, its hash, else its size. A request
+        // with neither has nothing to recognise it by, and the collision rule decides as before.
+        var sha = string.IsNullOrWhiteSpace(job.Request.Sha256) ? null : job.Request.Sha256.Trim();
+        if (job.FinalPath is { } stored && (sha is not null || job.Request.SizeBytes is not null) && !FileExists(stored + ".part"))
+        {
+            var (check, sentence) = await CheckFileAsync(stored, job.Request.SizeBytes, sha, ct).ConfigureAwait(false);
+            if (check == FileCheck.Own)
+                return new CollisionResolution(stored, true);
+
+            if (check == FileCheck.NotNow)
+            {
+                Fail(entry, DownloadFailureKind.Other, sentence ?? InUse(stored));
+                return null;
+            }
+        }
+
         var folder = job.Request.TargetDirectory;
         if (DownloadNames.Fit(DownloadNames.Safe(job.Request.FileName), folder, job.Request.CollisionSuffix) is not { } safe)
         {
@@ -1411,7 +1454,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
             // The job's own stored name may hold its complete file with the state file a kill left beside it.
             Disk("the names in the folder");
-            resolution = await CollisionPolicy.ResolveAsync(folder, safe, job.Request.CollisionSuffix, job.Request.Sha256, reserved.Contains, ct, job.FinalPath)
+            resolution = await CollisionPolicy.ResolveAsync(
+                    folder, safe, job.Request.CollisionSuffix, job.Request.Sha256, reserved.Contains, ct, job.FinalPath, _options.HeldFileRetry)
                 .ConfigureAwait(false);
 
             if (!resolution.InUse)

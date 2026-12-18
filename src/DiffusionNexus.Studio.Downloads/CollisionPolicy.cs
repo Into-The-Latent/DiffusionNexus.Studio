@@ -26,6 +26,9 @@ public sealed record CollisionResolution(string TargetPath, bool ExistingContent
 /// </summary>
 public static class CollisionPolicy
 {
+    /// <summary>How often a file that is there but held by another program is read before it counts as in use (#53 review).</summary>
+    internal const int HeldReads = 10;
+
     /// <param name="fileName">Already safe (<see cref="DownloadNames.Safe"/>).</param>
     /// <param name="suffix">The version id; null or blank skips that candidate.</param>
     /// <param name="reserved">Whether another download holds the path.</param>
@@ -33,9 +36,13 @@ public static class CollisionPolicy
     /// The job's own stored name, when it has one: a lone <c>&lt;name&gt;.part.json</c> beside it is the leftover of a kill
     /// between the transport's rename and its state delete, and does not make that name taken.
     /// </param>
+    /// <param name="ownRetry">
+    /// When above zero: the pause between reads of the job's own file while another program holds it (read up to
+    /// <see cref="HeldReads"/> times before it counts as in use). Zero reads it once.
+    /// </param>
     public static async Task<CollisionResolution> ResolveAsync(
         string targetDir, string fileName, string? suffix, string? expectedSha256, Func<string, bool> reserved, CancellationToken ct,
-        string? ownPath = null)
+        string? ownPath = null, TimeSpan ownRetry = default)
     {
         ArgumentNullException.ThrowIfNull(reserved);
 
@@ -59,7 +66,7 @@ public static class CollisionPolicy
         // cannot be read right now (another program holds it) is neither passed over for a new name nor fetched into.
         if (sha is not null && ownPath is not null && DownloadNames.LiesDirectlyIn(ownPath, targetDir) && File.Exists(ownPath) && !Taken(ownPath))
         {
-            var hash = await HashOfAsync(ownPath, ct).ConfigureAwait(false);
+            var hash = await HashPatientlyAsync(ownPath, ownRetry, ct).ConfigureAwait(false);
             if (hash is null && File.Exists(ownPath))
                 return new CollisionResolution(ownPath, false) { InUse = true };
 
@@ -145,6 +152,24 @@ public static class CollisionPolicy
         // Unreadable, locked or access-denied: we cannot prove it is ours, so it is not.
         return await HashOfAsync(path, ct).ConfigureAwait(false) is { } actual
             && string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The file's SHA-256, read again while it is there but cannot be read (another program holds it a moment): up to
+    /// <see cref="HeldReads"/> reads, <paramref name="retry"/> apart (zero: one read). Null when it is gone or still held.
+    /// </summary>
+    internal static async Task<string?> HashPatientlyAsync(string path, TimeSpan retry, CancellationToken ct)
+    {
+        for (var read = 1; ; read++)
+        {
+            if (await HashOfAsync(path, ct).ConfigureAwait(false) is { } hash)
+                return hash;
+
+            if (retry <= TimeSpan.Zero || read >= HeldReads || !File.Exists(path))
+                return null;
+
+            await Task.Delay(retry, ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Raised before each file is read for its hash (tests count the reads of their own folder).</summary>

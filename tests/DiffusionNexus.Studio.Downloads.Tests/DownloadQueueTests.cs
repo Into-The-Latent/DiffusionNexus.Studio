@@ -28,6 +28,9 @@ public sealed partial class DownloadQueueTests : IDisposable
     private Action<string>? _saved;
     private Action<string>? _beforeSave;
 
+    // Short in tests: a held file is read again ten times this far apart before it counts as "in use".
+    private TimeSpan _heldRetry = TimeSpan.FromMilliseconds(20);
+
     public DownloadQueueTests()
     {
         Directory.CreateDirectory(DataFolder);
@@ -66,6 +69,7 @@ public sealed partial class DownloadQueueTests : IDisposable
             Reachable = path => _reachable(path),
             Saved = path => _saved?.Invoke(path),
             BeforeSave = path => _beforeSave?.Invoke(path),
+            HeldFileRetry = _heldRetry,
         });
         _queues.Add(queue);
         return queue;

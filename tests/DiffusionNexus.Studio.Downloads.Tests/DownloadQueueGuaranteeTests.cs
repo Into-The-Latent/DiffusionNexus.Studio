@@ -92,6 +92,7 @@ public abstract class DownloadQueueRandomOperationTests
             new(transport, Keys.Settings(limit), new FakeKeys(), [handler], new DownloadsOptions(file)
             {
                 FreeSpace = _ => long.MaxValue / 4,
+                HeldFileRetry = Keys.HeldFileRetry,
                 Reachable = _ => !Volatile.Read(ref away),
                 Saved = _ =>
                 {
@@ -633,6 +634,7 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
         var queue = new DownloadQueue(transport, Keys.Settings(2), new FakeKeys(), [handler], new DownloadsOptions(list)
         {
             FreeSpace = _ => long.MaxValue / 4,
+            HeldFileRetry = Keys.HeldFileRetry,
             Reachable = _ => !Volatile.Read(ref away),
             Saved = _ =>
             {

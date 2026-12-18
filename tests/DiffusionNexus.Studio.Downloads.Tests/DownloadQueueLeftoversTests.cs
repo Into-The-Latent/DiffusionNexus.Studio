@@ -209,4 +209,108 @@ public sealed partial class DownloadQueueTests
         Job(queue, Key).Message.Should().StartWith("The download was stopped, but what had arrived could not be deleted:");
         await first;
     }
+
+    // ---------- the #53 review, A: a file held only a moment is read again before it is "in use" ----------
+
+    [Fact]
+    public async Task AFileHeldOnlyAMomentAtTheStart_IsItsOwn_WithoutAFetch()
+    {
+        _heldRetry = TimeSpan.FromMilliseconds(100); // read again for about a second
+        var path = ListWithARunningJob(Request(size: "the bytes".Length, sha256: Wait.Sha256("the bytes"), suffix: "42"));
+        File.WriteAllText(path, "the bytes");
+        File.WriteAllText(path + ".part.json", "{}");
+
+        var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None); // a virus scanner, a moment
+        var queue = await StartedQueue();
+        await Task.Delay(150);
+        held.Dispose();
+
+        await StateIs(queue, Key, DownloadState.Done);
+        Job(queue, Key).Message.Should().BeNull();
+        Job(queue, Key).FinalPath.Should().Be(path);
+        _transport.Fetches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AFileHeldOnlyAMoment_DuringAnAdd_IsStillItsOwn()
+    {
+        _heldRetry = TimeSpan.FromMilliseconds(100);
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request(sha256: Wait.Sha256("the bytes"))]);
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, Key, DownloadState.Done);
+        var path = Job(queue, Key).FinalPath!;
+
+        var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        var add = queue.AddAsync([Request(sha256: Wait.Sha256("the bytes"))]);
+        await Task.Delay(150);
+        held.Dispose();
+        await add;
+
+        Job(queue, Key).Message.Should().BeNull("the file was held only a moment");
+    }
+
+    // ---------- the #53 review, B: "Try again" recognises its own file by the start's rule (its hash, else its size) ----------
+
+    /// <summary>
+    /// Killed in the rename window, the drive away at the next start (the job failed), the drive back: the complete file and
+    /// the lone state the kill left lie under its name.
+    /// </summary>
+    private async Task<(DownloadQueue Queue, string Path)> FailedWhileItsDriveWasAwayAsync(string? sha, string content)
+    {
+        var request = Request(size: "the bytes".Length, sha256: sha, suffix: "42");
+        var path = Path.Combine(Loras, "toy.safetensors");
+        var stored = new DownloadJob(Guid.NewGuid(), request, DownloadState.Failed, 0, request.SizeBytes, 0, DownloadFailureKind.FolderUnusable,
+            $"The folder {Loras} cannot be written to.", path, _clock.GetUtcNow(), null);
+        new DownloadsFile(ListFile).Write(new DownloadsFile.Stored(DownloadsFile.Format, false, [new DownloadsFile.StoredJob(stored, false)]));
+
+        var queue = await StartedQueue();
+        await StateIs(queue, Key, DownloadState.Failed);
+        File.WriteAllText(path, content);
+        File.WriteAllText(path + ".part.json", "{}");
+        return (queue, path);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TryAgain_AfterTheDriveIsBack_FindsItsOwnFile(bool hashKnown)
+    {
+        var (queue, path) = await FailedWhileItsDriveWasAwayAsync(hashKnown ? Wait.Sha256("the bytes") : null, "the bytes");
+
+        queue.Resume(Job(queue, Key).Id);
+
+        await StateIs(queue, Key, DownloadState.Done);
+        _transport.Fetches.Should().BeEmpty("its own complete file lies under its name");
+        Job(queue, Key).FinalPath.Should().Be(path);
+        Job(queue, Key).FileSha256.Should().Be(hashKnown ? Wait.Sha256("the bytes") : null, "only a hash that was compared is recorded");
+        _transport.Deleted.Should().Contain(path, "the leftover state file goes");
+    }
+
+    [Fact]
+    public async Task TryAgain_AFileOfAnotherSizeUnderItsName_IsNotTaken()
+    {
+        var (queue, path) = await FailedWhileItsDriveWasAwayAsync(null, "someone else's, longer");
+
+        queue.Resume(Job(queue, Key).Id);
+
+        (await _transport.FetchNumberAsync(1)).Request.DestinationPath.Should().Be(Path.Combine(Loras, "toy_42.safetensors"));
+        File.ReadAllText(path).Should().Be("someone else's, longer", "a stranger's file is never touched");
+    }
+
+    [Fact]
+    public async Task TryAgain_ItsOwnFileHeldLongerThanTheRetries_FailsInUse()
+    {
+        var (queue, path) = await FailedWhileItsDriveWasAwayAsync(Wait.Sha256("the bytes"), "the bytes");
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            queue.Resume(Job(queue, Key).Id);
+            await Wait.Until(() => Job(queue, Key) is { State: DownloadState.Failed, Message: { } m } && m.StartsWith("The file is in use", StringComparison.Ordinal),
+                "the job to fail \"in use\"");
+        }
+
+        Job(queue, Key).Message.Should().Be($"The file is in use by another program right now: {path}");
+        _transport.Fetches.Should().BeEmpty();
+    }
 }
