@@ -22,18 +22,40 @@ public static class CollisionPolicy
     /// <param name="fileName">Already safe (<see cref="DownloadNames.Safe"/>).</param>
     /// <param name="suffix">The version id; null or blank skips that candidate.</param>
     /// <param name="reserved">Whether another download holds the path.</param>
+    /// <param name="ownPath">
+    /// The job's own stored name, when it has one: a lone <c>&lt;name&gt;.part.json</c> beside it is the leftover of a kill
+    /// between the transport's rename and its state delete, and does not make that name taken.
+    /// </param>
     public static async Task<CollisionResolution> ResolveAsync(
-        string targetDir, string fileName, string? suffix, string? expectedSha256, Func<string, bool> reserved, CancellationToken ct)
+        string targetDir, string fileName, string? suffix, string? expectedSha256, Func<string, bool> reserved, CancellationToken ct,
+        string? ownPath = null)
     {
         ArgumentNullException.ThrowIfNull(reserved);
+
+        // Taken: a name another job holds, and one whose part is there but not this job's (the transport would cut a foreign
+        // "<name>.part" to nothing). For the job's own name only an unfinished part counts, not a lone state file.
+        bool Taken(string path)
+        {
+            var own = ownPath is not null && string.Equals(Path.GetFullPath(path), Path.GetFullPath(ownPath), StringComparison.OrdinalIgnoreCase);
+            return reserved(path) || File.Exists(path + ".part") || (!own && File.Exists(path + ".part.json")) || Directory.Exists(path);
+        }
+
+        // With a hash, every name that may hold this download already (the plain one, the suffixed one, and the numbered
+        // ones up to the first gap) is looked at before a free one is taken: an earlier copy is reused, never fetched again.
+        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            foreach (var candidate in ExistingCandidateNames(targetDir, fileName, suffix))
+            {
+                var path = Path.Combine(targetDir, candidate);
+                if (File.Exists(path) && !Taken(path) && await MatchesAsync(path, expectedSha256, ct).ConfigureAwait(false))
+                    return new CollisionResolution(path, true);
+            }
+        }
 
         foreach (var candidate in CandidateNames(fileName, suffix))
         {
             var path = Path.Combine(targetDir, candidate);
-
-            // Taken too: a name another job holds, and one whose part is there but not this job's (the transport would cut
-            // a foreign "<name>.part" to nothing). The job's own stored name never comes here: it is continued directly.
-            if (reserved(path) || File.Exists(path + ".part") || File.Exists(path + ".part.json") || Directory.Exists(path))
+            if (Taken(path))
                 continue;
 
             if (!File.Exists(path))
@@ -45,6 +67,20 @@ public static class CollisionPolicy
 
         // CandidateNames never ends, so the loop above always returns.
         throw new InvalidOperationException("The collision-name sequence ended, which cannot happen.");
+    }
+
+    /// <summary>The plain and the suffixed name, then the numbered ones as long as a file is there under them.</summary>
+    private static IEnumerable<string> ExistingCandidateNames(string targetDir, string fileName, string? suffix)
+    {
+        var index = 0;
+        foreach (var candidate in CandidateNames(fileName, suffix))
+        {
+            var numbered = index++ >= (DownloadNames.SafeSuffix(suffix) is null ? 1 : 2);
+            if (numbered && !File.Exists(Path.Combine(targetDir, candidate)))
+                yield break;
+
+            yield return candidate;
+        }
     }
 
     /// <summary>The name, then the suffixed name, then the numbered ones, without end.</summary>
@@ -69,16 +105,22 @@ public static class CollisionPolicy
         if (string.IsNullOrWhiteSpace(expectedSha256))
             return false;
 
+        // Unreadable, locked or access-denied: we cannot prove it is ours, so it is not.
+        return await HashOfAsync(path, ct).ConfigureAwait(false) is { } actual
+            && string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The file's SHA-256, upper-case hex; null when it cannot be read (not there, locked, access denied).</summary>
+    internal static async Task<string?> HashOfAsync(string path, CancellationToken ct)
+    {
         try
         {
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
-            var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false));
-            return string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
+            return Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Unreadable, locked or access-denied: we cannot prove it is ours, so it is not.
-            return false;
+            return null;
         }
     }
 }

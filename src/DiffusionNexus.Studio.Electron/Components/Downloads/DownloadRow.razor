@@ -35,7 +35,8 @@
             else if (job.State == DownloadState.Failed)
             {
                 <button type="button" title="Try again" aria-label="Try again" @onclick="() => Downloads.Resume(job.Id)"><NavIcon Svg="@RetryIcon" /></button>
-                <button type="button" title="Remove" aria-label="Remove" @onclick="() => Downloads.RemoveAsync(job.Id)"><NavIcon Svg="@CrossIcon" /></button>
+                @* Through the panel: a job with bytes on the disk asks before its part is deleted, whatever its state. *@
+                <button type="button" title="Remove" aria-label="Remove" @onclick="() => OnCancel.InvokeAsync(job)"><NavIcon Svg="@CrossIcon" /></button>
             }
             else if (!job.HandingOver)
             {
@@ -69,8 +70,9 @@
         }
         else if (job.HandingOver)
         {
-            @* The file is there; the handler is at work on it: no bar, no Pause, no Cancel. *@
-            <div class="s"><LibraryWaiting Text="Adding it to your library" Class="dl-handing" /></div>
+            @* The file is there; the handler is at work on it (or, at the start, the file is checked to be this job's): no
+               bar, no Pause, no Cancel. *@
+            <div class="s"><LibraryWaiting Text="@(job.Checking ? "Checking the file" : "Adding it to your library")" Class="dl-handing" /></div>
         }
         else
         {

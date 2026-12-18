@@ -158,7 +158,8 @@ public sealed class DownloadsPanelTests : BunitContext
         Buttons(rows[1]).Should().Equal("Pause", "Cancel");
         Buttons(rows[2]).Should().Equal("Continue", "Cancel");
         Buttons(rows[3]).Should().Equal("Try again", "Remove");
-        cut.Find(".dl .sum span").TextContent.Should().Be("1 running · 2 waiting · 614.0 MB left · 2.0 MB/s");
+        // Review round 4: "waiting" is queued jobs only; paused jobs are named as paused.
+        cut.Find(".dl .sum span").TextContent.Should().Be("1 running · 1 waiting · 1 paused · 614.0 MB left · 2.0 MB/s");
         cut.Find(".dl .tabs").TextContent.Should().Contain("Queue").And.Contain("4");
     }
 
@@ -204,6 +205,35 @@ public sealed class DownloadsPanelTests : BunitContext
         _downloads.Calls.Should().BeEmpty();
         cut.Find(".dlg-go").TextContent.Should().Be("Cancel download");
         cut.Find(".dlg-go").Click();
+        _downloads.Calls.Should().Equal(("Remove", job.Id));
+    }
+
+    // Review round 4: every removal of a job with bytes on the disk asks first, a failed one's too.
+    [Fact]
+    public void RemoveOnAFailedRow_WithBytes_Asks()
+    {
+        var job = Job(Request(), DownloadState.Failed, 20 * MB, 228 * MB, failure: DownloadFailureKind.Connection, message: "The connection broke off.");
+        Jobs(job);
+        var cut = OpenPanel();
+
+        cut.FindAll(".act button").Single(b => b.GetAttribute("title") == "Remove").Click();
+
+        cut.Find(".dlg h3").TextContent.Should().Be("Cancel this download?");
+        _downloads.Calls.Should().BeEmpty();
+        cut.Find(".dlg-go").Click();
+        _downloads.Calls.Should().Equal(("Remove", job.Id));
+    }
+
+    [Fact]
+    public void RemoveOnAFailedRow_WithoutBytes_DoesNotAsk()
+    {
+        var job = Job(Request(), DownloadState.Failed, failure: DownloadFailureKind.Gone, message: "This file is no longer there.");
+        Jobs(job);
+        var cut = OpenPanel();
+
+        cut.FindAll(".act button").Single(b => b.GetAttribute("title") == "Remove").Click();
+
+        cut.FindAll(".dlg").Should().BeEmpty();
         _downloads.Calls.Should().Equal(("Remove", job.Id));
     }
 
@@ -428,6 +458,50 @@ public sealed class DownloadsPanelTests : BunitContext
         cut.Find(".dl .sum span").TextContent.Should().Be("1 being added to your library");
         cut.FindAll(".disk .row").Should().BeEmpty();
         cut.FindAll(".dl .sum button").Should().BeEmpty("there is nothing to pause");
+    }
+
+    // Review round 4: a file being checked at the start is neither running nor being added; paused jobs are named.
+    private static DownloadJob Checking(string key = "v") =>
+        Running("Being checked", done: 100 * MB, key: key) with { HandingOver = true, Checking = true, BytesPerSecond = 0 };
+
+    [Theory]
+    [InlineData("rqp", "1 running · 1 waiting · 1 paused · 584.0 MB left · 2.0 MB/s")]
+    [InlineData("rp", "1 running · 1 paused · 356.0 MB left · 2.0 MB/s")]
+    [InlineData("qq", "0 running · 2 waiting · 456.0 MB left")]
+    [InlineData("rhv", "1 running · 178.0 MB left · 2.0 MB/s · 1 being added to your library")]
+    [InlineData("hv", "1 being added to your library")]
+    [InlineData("v", "Nothing is downloading")]
+    [InlineData("rqphv", "1 running · 1 waiting · 1 paused · 584.0 MB left · 2.0 MB/s · 1 being added to your library")]
+    public void TheQueuesLine_ForEveryMix(string mix, string line)
+    {
+        var jobs = new List<DownloadJob>();
+        foreach (var (kind, i) in mix.Select((c, i) => (c, i)))
+        {
+            var key = $"{kind}{i}";
+            jobs.Add(kind switch
+            {
+                'r' => Running(key: key),
+                'q' => Job(Request("Waiting", key), DownloadState.Queued, 0, 228 * MB),
+                'p' => Job(Request("Paused", key), DownloadState.Paused, 50 * MB, 228 * MB),
+                'h' => BeingAdded(key),
+                _ => Checking(key),
+            });
+        }
+
+        Jobs([.. jobs]);
+
+        OpenPanel().Find(".dl .sum span").TextContent.Should().Be(line);
+    }
+
+    [Fact]
+    public void AFileBeingChecked_ReadsCheckingTheFile_WithNoButtons()
+    {
+        Jobs(Checking());
+
+        var row = OpenPanel().Find(".dl .job");
+
+        row.QuerySelector(".lv-waiting")!.TextContent.Should().Be("Checking the file");
+        row.QuerySelectorAll(".act button").Should().BeEmpty();
     }
 
     [Fact]
