@@ -663,6 +663,48 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
 - The two test classes that start local `HttpListener`s run one after the other (`LocalListenersCollection`) and never take
   one port twice: the container-client test failed once in a full run while the 70 MB transfer test ran beside it.
 
+### #54 the kind of each version (2026-12-18)
+
+The fifth and last review of #46 found one big fault and four small ones; all fixed in one PR.
+
+- **A kind per version** (the big one): the kind was worked out once per page, from the newest version, so a page with an
+  SDXL version (newest) and an older Flux version proposed "Checkpoint" for both, and a pasted link (or the LoRA Viewer's
+  "Download…") to the Flux version opened with "Checkpoint" and Download on. `VersionOffer.ProposedKind` is now the
+  version's own file's, judged with its own base model (`CivitaiOffers.ProposalOf`, in `ModelVersionOffer`).
+  `ModelOffer.ProposedKind` stays and is the newest version's: the cards, Browse's one click and the dialog of several use
+  only that version, and still open the dialog when it has no proposal.
+- **A kind per file:** `FileOffer.ProposedKind` is each file's own (a GGUF beside a checkpoint is a diffusion model; on a
+  Flux page the GGUF is proposed while the safetensors is not). `RequestsAsync` without a chosen kind takes each asked
+  file's own proposal (a version's own file proposes the version's kind) and refuses the call when one has none, with the
+  existing "Choose what kind of model this is." and before the library is read. The kind and the target are now per file.
+- **The dialog's "Kind"** starts at the proposal the ticked files share; when they differ or one has none it starts at
+  "Choose what it is…", with Download off and "Studio could not tell what kind of model this is.". It follows the ticks
+  (a version, a file, a refused file unticked) until the user picks a kind; from then on it stays the user's
+  (`DownloadDialog.FollowTicks`, `_kindChosen`). With nothing ticked it stays as it was; at the opening it is the linked
+  version's own proposal. No new sentence.
+- **The files of a version:** on a Checkpoint page, `CivitaiOffers.ModelFiles` leaves out a file whose Civitai type
+  (`CivitaiModelFile.Type`) is `VAE`, `Negative`, `Config`, `Training Data` or `Archive`, case ignored: ticked, a version's
+  VAE went into `checkpoints`. A VAE page keeps its files. `ModelFiles`, `ModelFile`, `IsDownloaded` and `ModelStateOf` take
+  the page's type (`BrowseVisibility.Judge` passes it). In this repository only `Model`, `Training Data` and `Archive`
+  occur as file types; the other three names are the issue's, not checked against Civitai (no call to it was made).
+- **`ModelKindGuess.LargestVae`** is 3,500,000,000 bytes: a whole SD 1.5 checkpoint is 4,265,146,304 bytes ("4.27 GB"),
+  under 4 GiB, so the old limit let it be proposed as a VAE by its name. Wan 2.2's VAE (2.82 GB) stays a VAE.
+- **`ella`** is no kind (`ella-sd1.5-tsc-t5xl.safetensors`, an adapter, was a text encoder).
+- **A clear name in a checkpoints folder:** a file name that clearly names a text encoder or a VAE wins over a folder named
+  `checkpoint` or `checkpoints` (`checkpoints/t5xxl_fp16`, `checkpoints/sdxl_vae`: the review's two "WRONG?" rows, decided
+  in the issue). "Clearly" is the file name's own rule word (after a digit it does not count), not a bundled file, and for
+  a VAE not a size above `LargestVae`; a name that says a diffusion model stays a checkpoint there. Any other folder still
+  wins over the name.
+- **The review's extra names** are `ModelKindGuessTests.RealNamesRoundFive` (78 rows, sizes in bytes). Rows that keep or
+  get another answer than the review's table: `big_vae.safetensors` at 3.9 and 4.1 GB propose nothing (the table was
+  written for the 4 GiB limit); `checkpoint.safetensors` stays Checkpoint (the table wants none; the file name's checkpoint
+  rule of #46 is not part of the issue).
+- **Tests:** `CivitaiOffersModelKindTests` and `DownloadDialogModelKindTests` (the real offers in the dialog) from the
+  reviewer's scratch tests, turned around; `ACheckpointOfAWholeFamily_ProposesCheckpoint_ByTheVersionItsFileComesFrom` has
+  versions of two families (`CivitaiFixtures.Checkpoint(olderBaseModel:)`); `ModelRequests_WithChosenFiles_AskForThoseFiles`
+  sends the GGUF to `diffusion_models`; Browse's one click on a page of two families. `FakeCivitaiOffers` takes each file's
+  proposal as the real offers do.
+
 ### #47 Waitlist (2026-12-18)
 
 - **`CivitaiWaitlist`** (not `Waitlist`: a class of the namespace's name, `…Downloads.Waitlist`, would hide it from its own

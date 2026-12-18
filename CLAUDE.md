@@ -564,18 +564,30 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     a wrong folder (Browse's one click then opens the dialog). A file by its folder names first, then its name, whole parts
     only (`clipboard` is not `clip`), and **only a model file** (`ModelKinds.FileEndings`: a config or an ONNX file gets no
     proposal; the user can still choose a kind).
-    Review rounds 1 to 4: `clip_vision`, `vae_approx`, `visual`, `vit` and OpenCLIP (`open` right before `clip`) are no kind; a file that bundles several (`incl`,
+    Review rounds 1 to 4: `clip_vision`, `vae_approx`, `visual`, `vit` and OpenCLIP (`open` right before `clip`) are no kind
+    (#54: `ella` too, an adapter); a file that bundles several (`incl`,
     `including`, `with`/`baked`/`no` right before `vae`) proposes nothing unless a folder names its kind; in the file name a
     rule word right after a digit is part of a version (`0.9vae` is no VAE: the SDXL base and refiner are checkpoints); a
-    folder is the Checkpoint rule only when its whole name is `checkpoint` or `checkpoints`; a GGUF with a language model's
-    word (and no `image`) proposes nothing; and a VAE proposal for a file known to be above 4 GB is dropped
-    (`ModelKindGuess.LargestVae`; Wan 2.2's VAE is 2.8 GB; the size is the only other input). `ModelKindGuessTests.RealNames`
-    and `RealNamesRoundFour` hold 46 + 171 real file names with what Studio proposes.
-    The dialog shows it in the "Kind" select; without one it says "Studio could not tell what kind of model this is." and
-    Download stays off until a kind is chosen. From Civitai only Checkpoint and VAE (`CivitaiOffers.IsModelType`).
+    folder is the Checkpoint rule only when its whole name is `checkpoint` or `checkpoints`, and there a file name that
+    clearly names a text encoder or a VAE wins (#54: `checkpoints/t5xxl_fp16`; not a bundled file, not a VAE too large to
+    be one); a GGUF with a language model's word (and no `image`) proposes nothing; and a VAE proposal for a file known to
+    be above 3.5 GB is dropped (`ModelKindGuess.LargestVae` = 3,500,000,000 bytes, #54: Wan 2.2's VAE is 2.82 GB, a whole
+    SD 1.5 checkpoint 4,265,146,304 bytes, under 4 GiB; the size is the only other input).
+    `ModelKindGuessTests.RealNames`, `RealNamesRoundFour` and `RealNamesRoundFive` hold 46 + 171 + 78 real file names with
+    what Studio proposes.
+    **Each version and each file has its own proposal** (#54: a page can hold an SDXL and a Flux version):
+    `VersionOffer.ProposedKind` is its own file's, judged with its own base model; `FileOffer.ProposedKind` each file's (a
+    GGUF beside a checkpoint is a diffusion model); `ModelOffer.ProposedKind` is the newest version's (the cards, Browse's
+    one click, the dialog of several). A request without a chosen kind (`OfferPick.Kind`) takes each asked file's own
+    proposal; a file without one refuses the call ("Choose what kind of model this is.").
+    The dialog shows it in the "Kind" select: the proposal the ticked files share; when they differ or one has none it says
+    "Studio could not tell what kind of model this is." and Download stays off until a kind is chosen. It follows the ticks
+    until the user picks a kind; from then on it is the user's. From Civitai only Checkpoint and VAE
+    (`CivitaiOffers.IsModelType`).
   - A version's files (`VersionOffer.Files`, `FileOffer` with a label from Civitai's file details): a model lists every
     model file (`ModelKinds.FileEndings`: `.safetensors`, `.sft`, `.gguf`, `.ckpt`, `.pt`, `.pth`, `.bin`) with an
-    address, the primary first.
+    address, the primary first; on a Checkpoint page not a file whose Civitai type is VAE, Negative, Config, Training Data
+    or Archive (#54: ticked, it went into `checkpoints`).
     **A model's own file is the first of those** (review round 1): the primary when it is a model file, never a primary ZIP;
     the version's state, size and name, the one click, the proposal and a request without chosen files all use it, and a
     version without a model file is "No file". A file's state is Installed, InQueue, else what the version's access gives
