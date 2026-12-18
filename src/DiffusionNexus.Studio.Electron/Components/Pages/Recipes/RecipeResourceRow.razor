@@ -1,0 +1,111 @@
+@using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Electron.Components.Downloads
+
+@* One row of a recipe's "LoRAs and models used" (#48, mockup "7 Recipe"): a tick for a free LoRA, the model's small
+   picture, its name and version, its state, and the weight the picture used. It downloads nothing itself: the page adds
+   the ticked ones, a model's "Download…" opens the one dialog, an early-access LoRA has the one WaitButton. *@
+<div class="res @(Row.CanTick ? null : "off")">
+    @if (Row.IsLora && !Row.IsUnlinked)
+    {
+        <input type="checkbox" aria-label="@($"Download {Row.Name}")" checked="@(Ticked && Row.CanTick)" disabled="@(!Row.CanTick)"
+               @onchange="e => OnTick.InvokeAsync(e.Value is true)" />
+    }
+    else
+    {
+        <span></span>
+    }
+    <div class="th" style="@(Row.PictureUrl is { } url ? $"background-image:url('{CssSafe(url)}')" : null)"></div>
+    <div class="rc-name">
+        <div class="rc-name-line">
+            <span class="nm" title="@Row.Name">@Row.Name</span>
+            @if (Row.TypeChip is { } type)
+            {
+                <span class="chip type">@type</span>
+            }
+        </div>
+        @if (Row.Meta.Length > 0)
+        {
+            <div class="mm">@Row.Meta</div>
+        }
+    </div>
+    <div class="rc-state">
+        @if (Row.Checking)
+        {
+            <span class="rc-checking">@RecipeRows.CheckingText</span>
+        }
+        else
+        {
+            @if (Row.Note is { } note)
+            {
+                <span class="rc-note">@note</span>
+                @if (Row.CanRetry)
+                {
+                    <button type="button" class="text-button rc-retry" disabled="@Retrying" @onclick="() => OnRetry.InvokeAsync()">Try again</button>
+                }
+            }
+            @if (Row.IsUnlinked)
+            {
+                @if (Row.InstalledByHash)
+                {
+                    <span class="chip have">Installed</span>
+                }
+            }
+            else
+            {
+                @switch (Row.State)
+                {
+                    case OfferState.Installed:
+                        <span class="chip have">Installed</span>
+                        break;
+                    case OfferState.InQueue:
+                        <span class="chip">Downloading</span>
+                        break;
+                    case OfferState.Free:
+                        <span class="chip grey">Missing</span>
+                        @if (Row.CanDownloadModel)
+                        {
+                            <button type="button" class="text-button rc-model-dl" @onclick="() => OnDownloadModel.InvokeAsync(Row)">Download…</button>
+                        }
+                        break;
+                    case OfferState.EarlyAccess:
+                        <span class="chip ea">Early access</span>
+                        <WaitButton Offer="Row.Offer!" Version="Row.Version!" Class="text-button rc-wait" />
+                        break;
+                    case OfferState.Paid:
+                        <span class="chip paid">Paid</span>
+                        @if (Row.PageUrl is not null)
+                        {
+                            <button type="button" class="text-button rc-page-open" @onclick="() => OnOpenPage.InvokeAsync(Row)">Open on Civitai</button>
+                        }
+                        break;
+                    case OfferState.NoFile:
+                        <span class="chip">No file</span>
+                        break;
+                }
+            }
+        }
+    </div>
+    <span class="w @(Row.Weight is null ? "no" : null)">@Row.Weight</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public RecipeRow Row { get; set; } = default!;
+
+    /// <summary>The page's tick for it; only a free LoRA shows it.</summary>
+    [Parameter] public bool Ticked { get; set; }
+
+    /// <summary>A "Try again" of this or another row runs: its button is off.</summary>
+    [Parameter] public bool Retrying { get; set; }
+
+    [Parameter] public EventCallback<bool> OnTick { get; set; }
+
+    [Parameter] public EventCallback OnRetry { get; set; }
+
+    [Parameter] public EventCallback<RecipeRow> OnDownloadModel { get; set; }
+
+    [Parameter] public EventCallback<RecipeRow> OnOpenPage { get; set; }
+
+    /// <summary>The list puts the address into <c>url('…')</c>: a quote or a bracket from Civitai must not end it.</summary>
+    private static string CssSafe(string url) =>
+        url.Replace("'", "%27", StringComparison.Ordinal).Replace("(", "%28", StringComparison.Ordinal).Replace(")", "%29", StringComparison.Ordinal);
+}
