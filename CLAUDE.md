@@ -28,6 +28,11 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 | `tests/DiffusionNexus.Studio.Electron.Tests` | xUnit + bunit: updater, shell, pages, mockups |
 
 - .NET SDK pinned in `global.json` (10.0.405). All projects `net10.0`, Nullable + ImplicitUsings.
+- **The Installer SDK comes from GitHub Packages** (`nuget.config`, source `github-littlegod`, #43): a restore needs the
+  environment variable `GITHUB_PACKAGES_TOKEN` (a PAT with read:packages on Little-God1983; set as a user variable on the
+  owner's PC). In the workflows every step that restores, builds, tests or runs the licence gate maps the repository secret
+  `PACKAGES_READ_TOKEN` to it, and build/release check first that the secret is there. Dependabot has no registry entry for
+  the feed (the installer repo has none either), so its runs cannot update the SDK package.
 - Test packages: xUnit 2.9.3, Moq 4.21.0, bunit 2.15.2, FluentAssertions **7.2.2 (never 8.x: commercial licence)**.
 - After every change: build with 0 warnings, then run the tests.
 - `dotnet run` starts Electron and opens a window: move it to the BenQ monitor before looking at it.
@@ -376,8 +381,12 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   file with the same SHA-256 is the download (done without a transfer), another file is never replaced
   (`{stem}_{version id}`, then `_2`, `_3`, …), and a name another job holds is taken. A file has its final name only when
   it is complete and its hash is right (the transport's rule).
-- **The transport** is the seam `IFileTransport`. **Until the Installer SDK 2.8.0 package is published, `NoTransport` stands
-  in: every fetch fails with "Downloads are not available in this build."** The SDK transport replaces it (#43's last step).
+- **The transport** is `SdkFileTransport` on the Installer SDK's `FileDownloader.DownloadResumableAsync` (2.8.0; its contract is
+  the SDK's `docs/version-history.md`, section 2.8.0), behind the seam `IFileTransport`. One `HttpClient` without an overall
+  timeout. The job's stored `FinalPath` is the one spelling it ever hands over. "This file is already being downloaded" (the
+  job's own earlier transfer still unwinding) is asked again for up to 5 s, never a failure. A failure without a refusal is
+  diagnosed by the queue (folder gone, drive full, part kept: 5xx and 429 too, else the SDK's sentence). Removing a job deletes
+  its part first (tried again for 2 s; one that cannot go keeps the job, failed, with a sentence).
 - **Kind handlers** (`IDownloadKindHandler`): what happens when a file has arrived. A sentence from it (or an exception) keeps
   the job done with that message and hands it over again at the next start. `LoraDownloadHandler` adds the LoRA to the library
   (`ILoraLibrary.AddDownloadedAsync`, payload `LoraToAdd`), waiting while the library opens.

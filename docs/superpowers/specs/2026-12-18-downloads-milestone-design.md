@@ -139,13 +139,14 @@ Class layout inside the two new projects, the persistence format of the queue, t
   - New singleton `ModelFolderChanges`; both folder sections read the file again when their list changed elsewhere (also by a
     section that was left), never on their own raise.
 
-### #43 The download system (2026-12-18, without the SDK transport yet)
+### #43 The download system (2026-12-18)
 
 - **No `IDownloadSource`.** The diagram above names one; the plan decided against it: a request is plain data with
   `DownloadAuth`, and the queue reads the key when a transfer starts.
-- **The transport waits for the SDK package.** The queue is built and tested against `IFileTransport`; `NoTransport` stands in
-  ("Downloads are not available in this build.") until 2.8.0 is published. Then: `nuget.config`, the package, the workflows,
-  `SdkFileTransport`, and the check in the running app.
+- **The transport is the SDK's 2.8.0** (`SdkFileTransport`), from GitHub Packages through `nuget.config` and
+  `GITHUB_PACKAGES_TOKEN`; the workflows map `PACKAGES_READ_TOKEN` to it. New packages through it: CommunityToolkit.Mvvm 8.4.2
+  (MIT), Serilog 4.4.0 and Serilog.Sinks.File 7.0.0 (Apache-2.0), System.CodeDom and System.Management 10.0.13 (MIT).
+  Dependabot gets no registry entry for the feed, as in the installer repo.
 - The queue's class is `DownloadQueue` (a class `Downloads` would clash with the namespace `DiffusionNexus.Studio.Downloads`).
 - `DownloadsSnapshot` has a third member, `Notice`: the panel's sentence about a list that was set aside.
 - `OfferAnswer` has a fourth member, `RetryAfter`, for "Civitai asks to wait a moment"; `OfferProblem.LibraryNotReady` is new.
@@ -156,4 +157,18 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - The collision rule never hands out a name that holds other content, also not the `{stem}_{version id}` one the old app reused.
 - "Not enough room on D: …": the drive's colon is the sentence's own.
 - The "New" mark follows the queue (a LoRA job done in this session without a handler sentence), not a call from the handler.
-- The thumbnails of a downloaded LoRA are not fetched: the pictures show through the picture endpoint's redirect (its own issue).
+- **Thumbnails of downloaded LoRAs are left for their own issue:** none is fetched; the pictures show through the picture
+  endpoint's redirect to Civitai.
+- The layout's notice ("N downloads added") sits above a page's own (`Toast Class="shell"`), so both can show at once.
+- Status mapping, checked with real SDK results: 401/403 without a key → NeedsKey, with one → Refused; 404/410 → Gone;
+  5xx and 429 with the part kept → Connection; no status, part kept → Connection (or NoSpace / FolderUnusable when the drive is
+  full or the folder gone); HashMismatch → Damaged; anything else → Other with the SDK's sentence.
+- **The check in the running app** (headless, scratch folders, anonymous): a link on the Datasets page → "Civitai link" →
+  dialog → the file (9.1 MB) under its real name with Civitai's SHA-256, no part left, the card with "New", its pictures and
+  details. A 243 MB file stopped by killing the process at 120 MB went on by itself after the start and ended with the right
+  hash; the second run fetched only the rest. The same link again: "Installed", not tickable. A version Civitai gives only with
+  a key: "Civitai wants a key for this download. Add one in Settings." with "Open Settings". No key in the data folder;
+  `downloads.json` was valid JSON after the kill. At 1,000 px the open panel and the header do not overlap.
+  It found three faults, fixed in four commits: the "New" mark missed a LoRA that arrived before the viewer was first
+  opened; a row kept a failed job's "running" line (Blazor does not render an unchanged child, and the row took what it showed
+  after the render); and a failed job counted as "Downloading" in the dialog.
