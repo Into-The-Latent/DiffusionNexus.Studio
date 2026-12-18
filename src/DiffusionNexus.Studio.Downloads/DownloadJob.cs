@@ -117,6 +117,12 @@ public sealed record DownloadJob(
     public bool HandingOver { get; init; }
 
     /// <summary>
+    /// At the start: a complete file under its name is being checked (size, hash) to be its own. Shown as "Checking the file",
+    /// neither running nor being added; it holds no slot (<see cref="HandingOver"/> is set too) and may go back to downloading.
+    /// </summary>
+    public bool Checking { get; init; }
+
+    /// <summary>
     /// The size of the file the job left at <see cref="FinalPath"/> when it arrived; null when it could not be read (or the
     /// list is older). A file there of another size is not this job's: the path alone never ties a job to a file.
     /// </summary>

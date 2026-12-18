@@ -31,10 +31,13 @@ internal sealed class FakeTransport : IFileTransport
 
     public Task<TransportResult> FetchAsync(TransportRequest request, IProgress<TransportProgress> progress, CancellationToken ct)
     {
-        var fetch = new FakeFetch(request, progress, ct);
+        var fetch = new FakeFetch(request, progress, ct, CancelsWaitFor);
         lock (_gate) _fetches.Add(fetch);
         return fetch.Task;
     }
+
+    /// <summary>When set, a cancelled fetch ends only once this has ended (a transfer that takes a moment to unwind).</summary>
+    public Task? CancelsWaitFor { get; set; }
 
     /// <summary>How many more deletes throw an IOException, as the SDK's does while a transfer still holds the part.</summary>
     public int DeleteFailures { get; set; }
@@ -88,12 +91,18 @@ internal sealed class FakeFetch
 {
     private readonly TaskCompletionSource<TransportResult> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public FakeFetch(TransportRequest request, IProgress<TransportProgress> progress, CancellationToken ct)
+    public FakeFetch(TransportRequest request, IProgress<TransportProgress> progress, CancellationToken ct, Task? cancelsWaitFor = null)
     {
         Request = request;
         Progress = progress;
         Token = ct;
-        ct.Register(() => _result.TrySetCanceled(ct));
+        ct.Register(() =>
+        {
+            if (cancelsWaitFor is null)
+                _result.TrySetCanceled(ct);
+            else
+                cancelsWaitFor.ContinueWith(_ => _result.TrySetCanceled(ct), TaskScheduler.Default);
+        });
     }
 
     public TransportRequest Request { get; }

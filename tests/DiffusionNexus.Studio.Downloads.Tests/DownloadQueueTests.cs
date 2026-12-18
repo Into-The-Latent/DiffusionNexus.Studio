@@ -38,6 +38,9 @@ public sealed partial class DownloadQueueTests : IDisposable
         foreach (var queue in _queues)
             queue.Dispose();
 
+        // Switched on for the whole project (DiskUnderLockGuard): no queue asked the disk while it held its lock.
+        DiskUnderLockGuard.AssertNone();
+
         try { Directory.Delete(_root, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
