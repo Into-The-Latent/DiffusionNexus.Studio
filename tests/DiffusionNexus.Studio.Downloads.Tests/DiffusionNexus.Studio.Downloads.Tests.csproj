@@ -9,6 +9,8 @@
   <ItemGroup>
     <!-- FluentAssertions stays on 7.x: 8.x is under a commercial licence (Scripts/license-data). -->
     <PackageReference Include="FluentAssertions" Version="7.2.2" />
+    <!-- The container AddStudioDownloads is tested in; the app gets it from ASP.NET Core. -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="xunit" Version="2.9.3" />

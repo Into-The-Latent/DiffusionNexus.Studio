@@ -21,9 +21,8 @@ public static class DownloadsServiceCollectionExtensions
         services.AddSingleton<ICivitaiOffers, CivitaiOffers>();
         services.AddSingleton<IFreeSpace, DriveFreeSpace>();
 
-        // Until the Installer SDK 2.8.0 package is published, no transfer is possible: NoTransport fails every fetch with a
-        // sentence. The SDK transport takes its place in #43's last step.
-        services.AddSingleton<IFileTransport, NoTransport>();
+        // The transfer: the Installer SDK's resumable download, with one HttpClient of its own and no overall timeout.
+        services.AddSingleton<IFileTransport, SdkFileTransport>();
 
         // Built by hand: its constructor names the internal transport seam. Resolving it reads nothing; StartAsync does.
         services.AddSingleton<IDownloads>(sp => new DownloadQueue(

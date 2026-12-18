@@ -4,7 +4,7 @@ namespace DiffusionNexus.Studio.Downloads;
 /// The seam between the queue and the bytes. The real one wraps the Installer SDK's
 /// <c>FileDownloader.DownloadResumableAsync</c> (2.8.0); its contract is the SDK's: the bytes go into
 /// <c>&lt;destination&gt;.part</c>, the file takes its final name only when every byte is in and the hash is right, and
-/// never over a file that is there. Until that package is published, <see cref="NoTransport"/> stands in.
+/// never over a file that is there (<see cref="SdkFileTransport"/>).
 /// </summary>
 internal interface IFileTransport
 {
@@ -45,21 +45,3 @@ internal sealed record TransportResult(
 
 /// <param name="BytesDone">Every byte that is in, earlier fetches' included.</param>
 internal readonly record struct TransportProgress(long BytesDone, long? BytesTotal, double BytesPerSecond);
-
-/// <summary>
-/// The stand-in until the SDK's downloader is published as a package: every fetch fails with a sentence, so the app starts,
-/// the container resolves and nothing is written. Replaced by the SDK transport in #43's last step.
-/// </summary>
-internal sealed class NoTransport : IFileTransport
-{
-    public const string Message = "Downloads are not available in this build.";
-
-    public Task<TransportResult> FetchAsync(TransportRequest request, IProgress<TransportProgress> progress, CancellationToken ct) =>
-        Task.FromResult(new TransportResult(TransportOutcome.Failed, null, null, null, PartialKept: false, Message));
-
-    public void DeletePartial(string destinationPath)
-    {
-    }
-
-    public long PartialBytes(string destinationPath) => 0;
-}

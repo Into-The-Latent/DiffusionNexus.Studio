@@ -268,6 +268,35 @@ public sealed class DownloadQueueTests : IDisposable
     }
 
     [Fact]
+    public async Task Remove_WhileThePartIsStillHeld_TriesAgain()
+    {
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        var fetch = await _transport.FetchNumberAsync(1);
+        _transport.DeleteFailures = 2;
+
+        await queue.RemoveAsync(job.Id);
+
+        _transport.Deleted.Should().Equal(fetch.Request.DestinationPath);
+        queue.Current.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Remove_WhenThePartCannotBeDeleted_KeepsTheJob_AndSaysSo()
+    {
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        await _transport.FetchNumberAsync(1);
+        _transport.DeleteFailures = int.MaxValue;
+
+        await queue.RemoveAsync(job.Id);
+
+        var kept = Job(queue, "civitai:file:1");
+        (kept.State, kept.Failure).Should().Be((DownloadState.Failed, DownloadFailureKind.Other));
+        kept.Message.Should().Be("The download was stopped, but what had arrived could not be deleted: This file is still being downloaded. \"Remove\" tries again.");
+    }
+
+    [Fact]
     public async Task ClearFinished_KeepsTheRest()
     {
         _limit = 1;

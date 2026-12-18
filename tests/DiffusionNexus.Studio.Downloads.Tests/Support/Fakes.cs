@@ -36,8 +36,17 @@ internal sealed class FakeTransport : IFileTransport
         return fetch.Task;
     }
 
+    /// <summary>How many more deletes throw an IOException, as the SDK's does while a transfer still holds the part.</summary>
+    public int DeleteFailures { get; set; }
+
     public void DeletePartial(string destinationPath)
     {
+        if (DeleteFailures > 0)
+        {
+            DeleteFailures--;
+            throw new IOException("This file is still being downloaded.");
+        }
+
         Deleted.Enqueue(destinationPath);
         Partials.TryRemove(destinationPath, out _);
     }
@@ -83,6 +92,14 @@ internal sealed class FakeFetch
         _result.TrySetResult(new TransportResult(outcome, null, null, status, partialKept, error));
 
     public void Throw(Exception ex) => _result.TrySetException(ex);
+
+    /// <summary>Ends with a result as the SDK transport makes it (<c>SdkFileTransport.Map</c>).</summary>
+    public void Finish(TransportResult result)
+    {
+        if (result.Outcome == TransportOutcome.Completed)
+            File.WriteAllText(Request.DestinationPath, "the bytes");
+        _result.TrySetResult(result);
+    }
 }
 
 /// <summary>A clock the test moves.</summary>

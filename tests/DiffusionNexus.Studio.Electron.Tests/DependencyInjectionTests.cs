@@ -159,6 +159,14 @@ public class DependencyInjectionTests
     }
 
     [Fact]
+    public void The_downloads_run_on_the_installer_sdks_transfer()
+    {
+        using var provider = BuildAppContainer();
+
+        provider.GetRequiredService<DiffusionNexus.Studio.Downloads.IFileTransport>().Should().BeOfType<DiffusionNexus.Studio.Downloads.SdkFileTransport>();
+    }
+
+    [Fact]
     public void The_download_queue_resolves_as_one_idle_singleton()
     {
         using var provider = BuildAppContainer();

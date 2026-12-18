@@ -354,31 +354,68 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         }
 
-        string? part = null;
+        string? part;
         lock (_gate)
         {
-            if (!_entries.Remove(entry))
+            if (!_entries.Contains(entry))
                 return;
 
-            if (entry.Job.State != DownloadState.Done)
-                part = entry.Job.FinalPath;
-
-            Publish();
+            part = entry.Job.State != DownloadState.Done ? entry.Job.FinalPath : null;
         }
 
-        if (part is not null)
+        // The part goes first; the job only when it did. One that cannot go stays in the list and says so, in its place,
+        // so nothing is left behind unseen.
+        var reason = part is null ? null : await DeletePartialAsync(part).ConfigureAwait(false);
+        lock (_gate)
         {
-            try { _transport.DeletePartial(part); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            if (reason is null)
             {
-                // Still open somewhere: the part stays, and costs only disk space; the job is gone all the same.
+                _entries.Remove(entry);
             }
+            else
+            {
+                entry.Job = entry.Job with
+                {
+                    State = DownloadState.Failed,
+                    Failure = DownloadFailureKind.Other,
+                    BytesPerSecond = 0,
+                    Message = $"The download was stopped, but what had arrived could not be deleted: {reason} \"Remove\" tries again.",
+                };
+            }
+
+            Publish();
         }
 
         Save();
         Changed?.Invoke();
         await PumpAsync().ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Deletes a part. The transport refuses while its own transfer of the file still unwinds (a moment after the cancel),
+    /// and another program may hold it: tried again for about two seconds. Null when it went, else why not.
+    /// </summary>
+    private async Task<string?> DeletePartialAsync(string part)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                _transport.DeletePartial(part);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= DeleteAttempts)
+                    return ex.Message;
+            }
+
+            await Task.Delay(DeleteRetry).ConfigureAwait(false);
+        }
+    }
+
+    private const int DeleteAttempts = 10;
+    private static readonly TimeSpan DeleteRetry = TimeSpan.FromMilliseconds(200);
 
     public Task ClearFinishedAsync(CancellationToken ct = default)
     {
@@ -574,7 +611,9 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         if (_options.FreeSpace(folder) is { } free && free < DownloadFailure.Reserve)
             return (DownloadFailureKind.NoSpace, DownloadFailure.NoSpace(DownloadFailure.DriveOf(folder), toCome + DownloadFailure.Reserve, free));
 
-        if (result.StatusCode is null && result.PartialKept)
+        // The connection broke off, or the server failed (5xx, "too many requests") after the transport's own retries:
+        // what arrived is kept, and "Try again" goes on from it.
+        if (result.PartialKept && result.StatusCode is null or 429 or >= 500)
             return (DownloadFailureKind.Connection, DownloadFailure.Connection(SafePartialBytes(destination)));
 
         var detail = result.ErrorMessage ?? (result.StatusCode is { } status ? $"the server answered {status}." : null);
