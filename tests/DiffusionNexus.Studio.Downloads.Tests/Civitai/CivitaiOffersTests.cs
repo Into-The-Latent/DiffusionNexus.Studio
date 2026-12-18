@@ -139,6 +139,19 @@ public sealed class CivitaiOffersTests
         (await OfferAsync()).Versions.Single(v => v.VersionId == V2).State.Should().Be(OfferState.InQueue);
     }
 
+    [Theory]
+    [InlineData(DownloadState.Failed)]
+    [InlineData(DownloadState.Done)]
+    public async Task States_AFailedOrDoneJob_IsNotInQueue(DownloadState state)
+    {
+        // Found in the running app: a version whose download had failed showed "Downloading" and could not be ticked again.
+        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Single();
+        _downloads.SetupGet(d => d.Current).Returns(new DownloadsSnapshot(
+            [new DownloadJob(Guid.NewGuid(), request, state, 0, null, 0, DownloadFailureKind.NeedsKey, "x", null, DateTimeOffset.UtcNow, null)], false));
+
+        (await OfferAsync()).Versions.Single(v => v.VersionId == V2).State.Should().Be(OfferState.Free);
+    }
+
     [Fact]
     public async Task States_Paid()
     {

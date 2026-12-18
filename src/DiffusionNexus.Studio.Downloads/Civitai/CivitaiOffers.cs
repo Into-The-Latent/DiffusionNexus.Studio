@@ -86,7 +86,8 @@ public sealed class CivitaiOffers(
     private ModelOffer Offer(CivitaiModel model, int? linkedVersionId, InstalledLoras installed)
     {
         var queued = downloads.Current.Jobs
-            .Where(j => j.State != DownloadState.Done)
+            // Queued, running or paused; a failed one can be asked for again (that queues it again).
+            .Where(j => j.State is DownloadState.Queued or DownloadState.Running or DownloadState.Paused)
             .Select(j => j.Request.Key)
             .ToHashSet(StringComparer.Ordinal);
 
