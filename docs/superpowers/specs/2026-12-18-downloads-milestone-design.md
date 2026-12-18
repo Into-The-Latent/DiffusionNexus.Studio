@@ -198,3 +198,33 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - The row of a job being handed over shows "Adding it to your library" with no bar, Pause or Cancel; an open hand-over can be
   removed from the list (nothing deleted), and one whose file is gone closes with a sentence; the panel reads the LoRA folders
   once and follows their changes; the "New" mark by page needs the file in the card's own folder.
+
+### #43 review round 3 (2026-12-18)
+
+- **The removal is saved before it stops anything.** `StoredJob.Removing` is written durably before the run is cancelled or
+  the part deleted; a job loaded with it is never started or shown as a download (the start deletes its part and forgets it,
+  or keeps it failed with the same sentence when the part cannot go). A removal is done only when the list without the job is
+  on the disk; when that save fails, the job stays: "It was removed, but the list of downloads could not be saved: …". When
+  the mark cannot be saved, nothing is removed: "It could not be removed: …" (a transfer stops as a pause would, its part kept).
+- **A removal runs to its end in the background**; the caller's token ends only its wait. Removals are registered in
+  `_removals` until they have ended; "is this key being removed?" and "add the job" are one step under the lock, and the add
+  waits on the running removal's task with its own token (it could spin before, on a removal that had ended).
+- **A job is tied to its file, not its path.** `DownloadJob.FileSize` / `FileSha256` record what arrived. A done job is "still
+  there" only with a file of that size at its path (an add); a hand-over (at the start, retried, or by an add for a job whose
+  hand-over is open) also checks the hash, and closes with "The file is no longer there: …" for another file.
+- **A kill between the transfer's rename and the "arrived" save:** at the start a job not marked arrived, whose stored name
+  holds a file with no `.part` beside it, is checked in the background (shown as being handed over): the request's SHA-256,
+  else its size, makes it the job's own (arrived, handed over, done); with neither known it is a stranger's file, as before.
+- **A drive that is not there is not "gone":** a missing file on a drive or share that cannot be reached (`DriveSpace.IsReachable`,
+  junctions followed) keeps the hand-over open, "The drive is not there right now: {root}"; also for a job loaded as arrived.
+- **"Running" counts transfers:** the queue's line, the footer and the drive lines leave hand-overs out (nothing of them is
+  "left"); the queue's line adds "{n} being added to your library".
+- **No file-system call under the queue's lock;** `Current` reads the published snapshot without the lock. A pause keeps the
+  bytes it counted, and what the part holds is read after the lock.
+- **The guarantees are tested as a whole** (`DownloadQueueGuaranteeTests.cs`): 40 seeds × 200 random calls (half killed and
+  started again from the saved list), and a kill at every save of a scenario, each save started with the disk right after it
+  and right before the next save. Against the queue before this round they fail (the cancelled-token removal, two files
+  renamed but not marked, a removal that downloads again from zero). New queue behaviour must pass both.
+- Two older tests failed when run alone (`Changed_IsRaisedForEveryStateChange`, `Restart_PausedStaysPaused`): they waited for
+  the published state and asserted what the later save or event sets; a cold first save takes ~300 ms. They now wait for the
+  event or the saved list.
