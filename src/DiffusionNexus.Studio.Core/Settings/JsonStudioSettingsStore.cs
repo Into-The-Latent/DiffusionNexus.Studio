@@ -32,6 +32,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string LoraDownloadFolderKey = "loraDownloadFolder";
     private const string LoraSortByBaseModelKey = "loraSortByBaseModel";
     private const string LoraSortByCategoryKey = "loraSortByCategory";
+    private const string DownloadsAtOnceKey = "downloadsAtOnce";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -118,7 +119,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadText(settingsObject, LoraDownloadFolderKey),
             // On unless the file says off: a value this build cannot read keeps the old app's default.
             ReadFlag(settingsObject, LoraSortByBaseModelKey, unusable: true),
-            ReadFlag(settingsObject, LoraSortByCategoryKey, unusable: true));
+            ReadFlag(settingsObject, LoraSortByCategoryKey, unusable: true),
+            ReadDownloadsAtOnce(settingsObject));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -199,6 +201,13 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             document[LoraSortByCategoryKey] = byCategory;
             return true;
         }, replaceUnusableFile: false, ct);
+
+    public Task SaveDownloadsAtOnceAsync(int count, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(count, StudioSettings.MinDownloadsAtOnce);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, StudioSettings.MaxDownloadsAtOnce);
+        return SaveKeyAsync(DownloadsAtOnceKey, count, replaceUnusableFile: false, ct);
+    }
 
     public Task SaveCivitaiApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
         SaveOrRemoveAsync(CivitaiApiKeyProtectedKey, protectedText, ct);
@@ -379,6 +388,15 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     private static bool ReadFlag(JsonObject document, string key, bool unusable = false) =>
         document[key] is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : unusable;
+
+    // A whole number from 1 to 4; anything else, also 2.0 or "3", is the default, never a reset.
+    private static int ReadDownloadsAtOnce(JsonObject document) =>
+        document[DownloadsAtOnceKey] is JsonValue value
+        && value.GetValueKind() == JsonValueKind.Number
+        && value.TryGetValue<int>(out var count)
+        && count is >= StudioSettings.MinDownloadsAtOnce and <= StudioSettings.MaxDownloadsAtOnce
+            ? count
+            : StudioSettings.DefaultDownloadsAtOnce;
 
     private static string? ReadText(JsonObject document, string key) =>
         document[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

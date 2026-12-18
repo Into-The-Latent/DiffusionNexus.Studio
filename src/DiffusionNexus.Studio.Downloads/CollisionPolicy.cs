@@ -1,0 +1,79 @@
+using System.Security.Cryptography;
+
+namespace DiffusionNexus.Studio.Downloads;
+
+/// <summary>Where a download may land, and whether a file already there is byte-identical to it (no transfer needed).</summary>
+public sealed record CollisionResolution(string TargetPath, bool ExistingContentMatches);
+
+/// <summary>
+/// The one collision rule for every download, ported from the old app's <c>DownloadCollisionPolicy</c>. Civitai file names
+/// are often generic ("V1.safetensors"), so two unrelated models routed to one folder collide. A name is used when it is
+/// free; a file there with the expected SHA-256 IS this download and is reused; otherwise the next name is tried:
+/// <c>{stem}_{suffix}{ext}</c> (the Civitai version id: unique per version, stable across retries), then
+/// <c>{stem}_2</c>, <c>_3</c>, … (the old <c>LoraPathBuilder.EnumerateCandidateNames</c> order).
+/// <para>
+/// Stricter than the old policy in one place: the old one handed out the suffixed name even when it held other bytes,
+/// trusting they were this version's earlier attempt, and overwrote them. Here a name that holds a file we cannot prove is
+/// ours is never returned. A name another job of the queue is downloading into counts as taken.
+/// </para>
+/// </summary>
+public static class CollisionPolicy
+{
+    /// <param name="fileName">Already safe (<see cref="DownloadNames.Safe"/>).</param>
+    /// <param name="suffix">The version id; null or blank skips that candidate.</param>
+    /// <param name="reserved">Whether another download holds the path.</param>
+    public static async Task<CollisionResolution> ResolveAsync(
+        string targetDir, string fileName, string? suffix, string? expectedSha256, Func<string, bool> reserved, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(reserved);
+
+        foreach (var candidate in CandidateNames(fileName, suffix))
+        {
+            var path = Path.Combine(targetDir, candidate);
+            if (reserved(path))
+                continue;
+
+            if (!File.Exists(path))
+                return new CollisionResolution(path, false);
+
+            if (await MatchesAsync(path, expectedSha256, ct).ConfigureAwait(false))
+                return new CollisionResolution(path, true);
+        }
+
+        // CandidateNames never ends, so the loop above always returns.
+        throw new InvalidOperationException("The collision-name sequence ended, which cannot happen.");
+    }
+
+    /// <summary>The name, then the suffixed name, then the numbered ones, without end.</summary>
+    public static IEnumerable<string> CandidateNames(string fileName, string? suffix)
+    {
+        yield return fileName;
+
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+
+        if (!string.IsNullOrWhiteSpace(suffix))
+            yield return $"{stem}_{suffix.Trim()}{extension}";
+
+        for (var i = 2; ; i++)
+            yield return $"{stem}_{i}{extension}";
+    }
+
+    private static async Task<bool> MatchesAsync(string path, string? expectedSha256, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha256))
+            return false;
+
+        try
+        {
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
+            var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false));
+            return string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Unreadable, locked or access-denied: we cannot prove it is ours, so it is not.
+            return false;
+        }
+    }
+}

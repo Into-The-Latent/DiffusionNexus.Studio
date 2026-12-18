@@ -6,6 +6,7 @@ using DiffusionNexus.Studio.Data;
 using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -55,6 +56,7 @@ public class DependencyInjectionTests
         typeof(IKeyProtector),
         typeof(DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck),
         typeof(MockGalleryStore),
+        typeof(IDownloads),
     };
 
     private sealed class FixedNavigation : Microsoft.AspNetCore.Components.NavigationManager
@@ -76,6 +78,7 @@ public class DependencyInjectionTests
             Path.Combine(folder, "studio.db"), Path.Combine(folder, "thumbnails"), Path.Combine(folder, "old", "Diffusion_Nexus-core.db")));
 
         services.AddStudioCivitai();
+        services.AddStudioDownloads();
         services.AddStudioHostServices();
         services.AddStudioMockups();
 
@@ -145,6 +148,18 @@ public class DependencyInjectionTests
         // Resolving sends nothing: the gateway calls Civitai only when a page asks it something.
         provider.GetRequiredService<ICivitaiClient>().Should().BeOfType<CivitaiApiGateway>();
         provider.GetRequiredKeyedService<ICivitaiClient>("background").Should().BeOfType<CivitaiApiGateway>();
+    }
+
+    [Fact]
+    public void The_download_queue_resolves_as_one_idle_singleton()
+    {
+        using var provider = BuildAppContainer();
+
+        // Resolving reads no list and starts nothing: Program.cs starts it once the settings are loaded.
+        var downloads = provider.GetRequiredService<IDownloads>();
+
+        downloads.Should().BeSameAs(provider.GetRequiredService<IDownloads>());
+        downloads.Current.Jobs.Should().BeEmpty();
     }
 
     [Fact]

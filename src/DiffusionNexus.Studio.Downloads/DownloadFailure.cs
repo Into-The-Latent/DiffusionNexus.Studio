@@ -1,0 +1,42 @@
+using DiffusionNexus.Studio.Core;
+
+namespace DiffusionNexus.Studio.Downloads;
+
+/// <summary>The sentence the panel shows for a failed job, one per <see cref="DownloadFailureKind"/>. The plan's copy, verbatim.</summary>
+public static class DownloadFailure
+{
+    /// <summary>The space a drive must keep free beside a download: the plan's 200 MB.</summary>
+    public const long Reserve = 200L * 1024 * 1024;
+
+    /// <summary>The sentence for a kind that needs no numbers. <paramref name="detail"/> is <see cref="DownloadFailureKind.Other"/>'s reason.</summary>
+    public static string Text(DownloadFailureKind kind, DownloadAuth auth, string? detail = null) => kind switch
+    {
+        DownloadFailureKind.NeedsKey => $"{Site(auth)} wants a key for this download. Add one in Settings.",
+        DownloadFailureKind.Refused => $"{Site(auth)} refused this download. It may be in early access, paid, or need a membership.",
+        DownloadFailureKind.Gone => "This file is no longer there.",
+        DownloadFailureKind.Damaged => "The file arrived damaged and was removed. \"Try again\" downloads it again.",
+        DownloadFailureKind.Other => $"The download failed: {detail ?? "for a reason nobody named."}",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This kind's sentence needs numbers or a folder."),
+    };
+
+    /// <param name="drive">"D:", as <see cref="DriveOf"/> names it.</param>
+    public static string NoSpace(string drive, long needed, long free) =>
+        $"Not enough room on {drive}: {SizeText.Of(needed)} needed, {SizeText.Of(free)} free.";
+
+    public static string FolderUnusable(string folder) => $"The folder {folder} cannot be written to.";
+
+    public static string Connection(long done) =>
+        $"The connection broke off at {SizeText.Of(done)}. What is there is kept; \"Try again\" goes on from it.";
+
+    /// <summary>The handler threw: the file is there all the same.</summary>
+    public static string NotFinished(string reason) => $"The file is saved, but Studio could not finish with it: {reason}";
+
+    /// <summary>"D:" for <c>D:\Loras</c>; the share for a network path.</summary>
+    public static string DriveOf(string folder)
+    {
+        var root = Path.GetPathRoot(Path.GetFullPath(folder)) ?? folder;
+        return root.TrimEnd('\\', '/');
+    }
+
+    private static string Site(DownloadAuth auth) => auth == DownloadAuth.HuggingFace ? "Hugging Face" : "Civitai";
+}

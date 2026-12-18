@@ -27,5 +27,7 @@ public class StudioPathsTests
     {
         StudioPaths.SettingsFile.Should().Be(Path.Combine(Own, "settings.json"));
         StudioPaths.DatasetPreviewFolder.Should().Be(Path.Combine(Own, "cache", "datasets"));
+        // Beside the settings: the list of downloads (#43).
+        StudioPaths.DownloadsFile.Should().Be(Path.Combine(Own, "downloads.json"));
     }
 }

@@ -1,0 +1,158 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using DiffusionNexus.Studio.Core.Settings;
+using FluentAssertions;
+
+namespace DiffusionNexus.Studio.Downloads.Tests.Support;
+
+/// <summary>
+/// A transport the test holds: every fetch waits until the test completes, fails or the queue cancels it. It writes no
+/// part; <see cref="Partials"/> says what a part would hold.
+/// </summary>
+internal sealed class FakeTransport : IFileTransport
+{
+    private readonly object _gate = new();
+    private readonly List<FakeFetch> _fetches = [];
+
+    /// <summary>The bytes a part holds, by destination path.</summary>
+    public ConcurrentDictionary<string, long> Partials { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Every <see cref="DeletePartial"/> call, in order.</summary>
+    public ConcurrentQueue<string> Deleted { get; } = new();
+
+    public IReadOnlyList<FakeFetch> Fetches
+    {
+        get { lock (_gate) return [.. _fetches]; }
+    }
+
+    /// <summary>The fetches that have neither ended nor been cancelled.</summary>
+    public IReadOnlyList<FakeFetch> Open => [.. Fetches.Where(f => !f.Task.IsCompleted)];
+
+    public Task<TransportResult> FetchAsync(TransportRequest request, IProgress<TransportProgress> progress, CancellationToken ct)
+    {
+        var fetch = new FakeFetch(request, progress, ct);
+        lock (_gate) _fetches.Add(fetch);
+        return fetch.Task;
+    }
+
+    public void DeletePartial(string destinationPath)
+    {
+        Deleted.Enqueue(destinationPath);
+        Partials.TryRemove(destinationPath, out _);
+    }
+
+    public long PartialBytes(string destinationPath) => Partials.GetValueOrDefault(destinationPath);
+
+    /// <summary>Waits until there are <paramref name="count"/> fetches in all, and returns the last of them.</summary>
+    public async Task<FakeFetch> FetchNumberAsync(int count)
+    {
+        await Wait.Until(() => Fetches.Count >= count, $"fetch number {count} to start");
+        return Fetches[count - 1];
+    }
+}
+
+internal sealed class FakeFetch
+{
+    private readonly TaskCompletionSource<TransportResult> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public FakeFetch(TransportRequest request, IProgress<TransportProgress> progress, CancellationToken ct)
+    {
+        Request = request;
+        Progress = progress;
+        Token = ct;
+        ct.Register(() => _result.TrySetCanceled(ct));
+    }
+
+    public TransportRequest Request { get; }
+
+    public IProgress<TransportProgress> Progress { get; }
+
+    public CancellationToken Token { get; }
+
+    public Task<TransportResult> Task => _result.Task;
+
+    /// <summary>Writes the file under its final name, as the real transport does once every byte is in.</summary>
+    public void Complete(string content = "the bytes")
+    {
+        File.WriteAllText(Request.DestinationPath, content);
+        _result.TrySetResult(new TransportResult(TransportOutcome.Completed, Request.DestinationPath, Wait.Sha256(content), null, false, null));
+    }
+
+    public void Fail(TransportOutcome outcome = TransportOutcome.Failed, int? status = null, bool partialKept = true, string? error = "The connection was reset.") =>
+        _result.TrySetResult(new TransportResult(outcome, null, null, status, partialKept, error));
+
+    public void Throw(Exception ex) => _result.TrySetException(ex);
+}
+
+/// <summary>A clock the test moves.</summary>
+internal sealed class FakeClock : TimeProvider
+{
+    private DateTimeOffset _now = new(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => _now;
+
+    public void Advance(TimeSpan by) => _now += by;
+}
+
+/// <summary>The keys, as the test sets them.</summary>
+internal sealed class FakeKeys : IApiKeys
+{
+    public event Action? Changed;
+
+    public string? Civitai { get; set; }
+
+    public string? HuggingFace { get; set; }
+
+    public Task<ApiKeyState> GetStateAsync(ApiKeyKind kind, CancellationToken ct = default) =>
+        System.Threading.Tasks.Task.FromResult(Key(kind) is null ? ApiKeyState.None : ApiKeyState.Saved);
+
+    public Task<string?> GetAsync(ApiKeyKind kind, CancellationToken ct = default) => System.Threading.Tasks.Task.FromResult(Key(kind));
+
+    public Task SaveAsync(ApiKeyKind kind, string plain, CancellationToken ct = default)
+    {
+        if (kind == ApiKeyKind.Civitai) Civitai = plain; else HuggingFace = plain;
+        Changed?.Invoke();
+        return System.Threading.Tasks.Task.CompletedTask;
+    }
+
+    public Task RemoveAsync(ApiKeyKind kind, CancellationToken ct = default) => SaveAsync(kind, null!, ct);
+
+    private string? Key(ApiKeyKind kind) => kind == ApiKeyKind.Civitai ? Civitai : HuggingFace;
+}
+
+/// <summary>A handler that records what arrived; it can throw or answer a sentence.</summary>
+internal sealed class FakeHandler(DownloadKind kind = DownloadKind.Lora) : IDownloadKindHandler
+{
+    public DownloadKind Kind => kind;
+
+    public ConcurrentQueue<(DownloadJob Job, string FinalPath, bool FileWasThere, string? Sha256)> Arrived { get; } = new();
+
+    public Exception? Throws { get; set; }
+
+    public string? Answer { get; set; }
+
+    public Task<string?> ArrivedAsync(DownloadJob job, string finalPath, string? sha256, CancellationToken ct)
+    {
+        Arrived.Enqueue((job, finalPath, File.Exists(finalPath), sha256));
+        if (Throws is not null) throw Throws;
+        return Task.FromResult(Answer);
+    }
+}
+
+internal static class Wait
+{
+    /// <summary>Polls until the condition holds; fails the test after five seconds.</summary>
+    public static async Task Until(Func<bool> condition, string what)
+    {
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > until)
+                condition().Should().BeTrue($"the test waited for {what}");
+            await Task.Delay(10);
+        }
+    }
+
+    public static string Sha256(string content) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+}

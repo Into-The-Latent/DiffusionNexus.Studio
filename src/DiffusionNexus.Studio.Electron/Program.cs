@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -36,6 +37,9 @@ builder.Services.AddStudioData(new StudioDataOptions(StudioPaths.DatabaseFile, S
 
 // The one door to Civitai's API: one pacer, one cooldown and one cache behind both lanes.
 builder.Services.AddStudioCivitai();
+
+// The one way in for downloads: one queue for the whole app (#43).
+builder.Services.AddStudioDownloads();
 
 // The host-owned services. In an extension method rather than loose statements here, because
 // nothing in this file is reachable from a test: it is top-level statements in an executable with

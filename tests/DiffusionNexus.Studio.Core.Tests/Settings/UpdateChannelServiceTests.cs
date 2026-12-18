@@ -233,6 +233,9 @@ public class UpdateChannelServiceTests
         public Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the folder rule.");
 
+        public Task SaveDownloadsAtOnceAsync(int count, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the downloads setting.");
+
         public Task SaveCivitaiApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save a key.");
 

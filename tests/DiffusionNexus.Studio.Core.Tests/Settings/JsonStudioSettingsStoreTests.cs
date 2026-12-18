@@ -1173,4 +1173,55 @@ public class JsonStudioSettingsStoreTests : IDisposable
         saved["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
         saved["galleryFolders"]!.ToJsonString().Should().Be("""[{"path":"X:\\Fixture\\Gallery","enabled":true}]""");
     }
+
+    [Fact]
+    public async Task DownloadsAtOnce_Missing_IsTwo()
+    {
+        WriteFile("""{"channel":"Preview"}""");
+
+        (await Store().LoadAsync()).Settings.DownloadsAtOnce.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("5")]
+    [InlineData("-1")]
+    [InlineData("2.5")]
+    [InlineData("\"3\"")]
+    [InlineData("null")]
+    public async Task DownloadsAtOnce_Unusable_IsTwo(string value)
+    {
+        WriteFile("{\"downloadsAtOnce\":" + value + "}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.DownloadsAtOnce.Should().Be(2);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public async Task SaveDownloadsAtOnce_RoundTrips(int value)
+    {
+        WriteFile("""{"channel":"Preview","futureKey":true}""");
+
+        await Store().SaveDownloadsAtOnceAsync(value);
+
+        (await Store().LoadAsync()).Settings.DownloadsAtOnce.Should().Be(value);
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["downloadsAtOnce"]!.GetValue<int>().Should().Be(value);
+        saved["futureKey"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task SaveDownloadsAtOnce_OutsideOneToFour_IsRefused_BeforeAnythingIsWritten(int value)
+    {
+        var act = () => Store().SaveDownloadsAtOnceAsync(value);
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+        File.Exists(SettingsPath).Should().BeFalse();
+    }
 }

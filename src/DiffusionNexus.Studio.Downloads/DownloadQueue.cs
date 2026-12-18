@@ -1,0 +1,843 @@
+using DiffusionNexus.Studio.Core.Settings;
+
+namespace DiffusionNexus.Studio.Downloads;
+
+/// <summary>The queue's surroundings. Tests pass their own clock and free-space answer.</summary>
+/// <param name="File">The list's file (<see cref="StudioPaths.DownloadsFile"/>).</param>
+internal sealed record DownloadsOptions(string File)
+{
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>The free bytes of the drive a folder lies on; null when that cannot be read (it then does not block).</summary>
+    public Func<string, long?> FreeSpace { get; init; } = DriveSpace.FreeBytes;
+}
+
+/// <summary>
+/// The queue (<see cref="IDownloads"/>): one job per file, the order they were added, the setting's number at a time, kept
+/// across restarts in <see cref="DownloadsFile"/>. It knows jobs, not Civitai and not LoRAs: a request is plain data, the
+/// transport moves the bytes, and a handler per kind says what happens when a file has arrived.
+/// </summary>
+/// <remarks>
+/// Every change of the list happens under one lock and publishes a new <see cref="DownloadsSnapshot"/>; the file is written
+/// and the events are raised after it, outside the lock. A transfer runs on the thread pool with its own cancellation, and
+/// the reason it was cancelled (pause, remove, the app closing) decides what becomes of the job.
+/// </remarks>
+internal sealed class DownloadQueue : IDownloads, IDisposable
+{
+    private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan ProgressSaveInterval = TimeSpan.FromSeconds(5);
+
+    private readonly IFileTransport _transport;
+    private readonly IStudioSettingsStore _settings;
+    private readonly IApiKeys _keys;
+    private readonly IReadOnlyList<IDownloadKindHandler> _handlers;
+    private readonly DownloadsOptions _options;
+    private readonly DownloadsFile _file;
+
+    private readonly object _gate = new();
+    private readonly List<Entry> _entries = [];
+    private bool _allPaused;
+    private string? _notice;
+    private bool _disposed;
+    private Task? _start;
+    private DownloadsSnapshot _current = DownloadsSnapshot.Empty;
+
+    // The file: one write at a time, never an older list after a newer one.
+    private readonly object _fileGate = new();
+    private long _version;
+    private long _written;
+    private bool _writable = true;
+
+    // Progress: when the last event went out and when the list was last saved for it.
+    private DateTimeOffset _lastProgressEvent = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastProgressSave = DateTimeOffset.MinValue;
+
+    // Names are chosen one job at a time, so two jobs never pick the same free name.
+    private readonly SemaphoreSlim _naming = new(1, 1);
+
+    public DownloadQueue(
+        IFileTransport transport,
+        IStudioSettingsStore settings,
+        IApiKeys keys,
+        IEnumerable<IDownloadKindHandler> handlers,
+        DownloadsOptions options)
+    {
+        _transport = transport;
+        _settings = settings;
+        _keys = keys;
+        _handlers = [.. handlers];
+        _options = options;
+        _file = new DownloadsFile(options.File);
+    }
+
+    public event Action? Changed;
+
+    public event Action? Progressed;
+
+    public DownloadsSnapshot Current
+    {
+        get { lock (_gate) return _current; }
+    }
+
+    private enum StopReason
+    {
+        None,
+        Pause,
+        Remove,
+        Closing,
+    }
+
+    /// <summary>One job and what only the queue needs to know about it.</summary>
+    private sealed class Entry(DownloadJob job, bool arrivalPending = false)
+    {
+        public DownloadJob Job { get; set; } = job;
+
+        /// <summary>The handler answered with a sentence or threw: it runs again at the next start.</summary>
+        public bool ArrivalPending { get; set; } = arrivalPending;
+
+        public CancellationTokenSource? Cancel { get; set; }
+
+        public StopReason Stop { get; set; }
+
+        /// <summary>The transfer, made cold under the lock and started after <see cref="Changed"/> went out.</summary>
+        public Task<Task>? Cold { get; set; }
+
+        /// <summary>The running transfer; null when none ran yet.</summary>
+        public Task? Run { get; set; }
+    }
+
+    // ---------- start ----------
+
+    public Task StartAsync(CancellationToken ct = default)
+    {
+        lock (_gate)
+            return _start ??= Task.Run(StartCore, CancellationToken.None);
+    }
+
+    private async Task StartCore()
+    {
+        var read = _file.Read();
+        lock (_gate)
+        {
+            _writable = read.Writable;
+            _notice = read.Notice;
+            _allPaused = read.List.AllPaused;
+            foreach (var stored in read.List.Jobs)
+            {
+                var job = stored.Job;
+
+                // Studio closed while it ran: it goes on from its part.
+                if (job.State == DownloadState.Running)
+                    job = job with { State = DownloadState.Queued, BytesPerSecond = 0 };
+
+                if (job.State != DownloadState.Done && job.FinalPath is { } path)
+                    job = job with { BytesDone = SafePartialBytes(path) };
+
+                _entries.Add(new Entry(job, stored.ArrivalPending && job.State == DownloadState.Done));
+            }
+
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+
+        _ = Task.Run(RetryArrivalsAsync);
+        await PumpAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Done jobs whose handler did not finish are handed over once more, one after the other.</summary>
+    private async Task RetryArrivalsAsync()
+    {
+        List<Entry> pending;
+        lock (_gate)
+            pending = [.. _entries.Where(e => e.ArrivalPending && e.Job.FinalPath is { } path && File.Exists(path))];
+
+        foreach (var entry in pending)
+        {
+            DownloadJob job;
+            lock (_gate)
+                job = entry.Job;
+
+            var (message, stillPending) = await ArriveAsync(job, job.FinalPath!, job.Request.Sha256).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (!_entries.Contains(entry))
+                    continue;
+
+                entry.Job = entry.Job with { Message = message };
+                entry.ArrivalPending = stillPending;
+                Publish();
+            }
+
+            Save();
+            Changed?.Invoke();
+        }
+    }
+
+    // ---------- the page's calls ----------
+
+    public async Task<IReadOnlyList<DownloadJob>> AddAsync(IReadOnlyList<DownloadRequest> requests, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        foreach (var request in requests)
+            Validate(request);
+
+        await StartAsync(CancellationToken.None).WaitAsync(ct).ConfigureAwait(false);
+
+        var answer = new List<DownloadJob>(requests.Count);
+        lock (_gate)
+        {
+            foreach (var request in requests)
+                answer.Add(AddOne(request));
+
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+        await PumpAsync().ConfigureAwait(false);
+        return answer;
+    }
+
+    /// <summary>The same-key rule, under the lock.</summary>
+    private DownloadJob AddOne(DownloadRequest request)
+    {
+        var existing = _entries.FirstOrDefault(e => e.Job.Request.Key == request.Key);
+        if (existing is not null)
+        {
+            switch (existing.Job.State)
+            {
+                case DownloadState.Queued or DownloadState.Running or DownloadState.Paused:
+                    return existing.Job;
+
+                case DownloadState.Failed:
+                    existing.Job = existing.Job with { State = DownloadState.Queued, Failure = DownloadFailureKind.None, Message = null };
+                    return existing.Job;
+
+                case DownloadState.Done when existing.Job.FinalPath is { } path && File.Exists(path):
+                    return existing.Job;
+
+                default:
+                    // Done, but its file is gone: it is downloaded again, as a new job.
+                    _entries.Remove(existing);
+                    break;
+            }
+        }
+
+        var job = new DownloadJob(
+            Guid.NewGuid(), request, DownloadState.Queued, 0, request.SizeBytes, 0, DownloadFailureKind.None, null, null,
+            _options.Clock.GetUtcNow(), null);
+        _entries.Add(new Entry(job));
+        return job;
+    }
+
+    public void Pause(Guid id)
+    {
+        CancellationTokenSource? cancel = null;
+        lock (_gate)
+        {
+            if (Find(id) is not { } entry)
+                return;
+
+            if (entry.Job.State == DownloadState.Running)
+            {
+                entry.Stop = StopReason.Pause;
+                cancel = entry.Cancel;
+            }
+            else if (entry.Job.State == DownloadState.Queued)
+            {
+                entry.Job = Paused(entry.Job);
+                Publish();
+            }
+            else
+            {
+                return;
+            }
+        }
+
+        if (cancel is not null)
+        {
+            Cancel(cancel);
+            return;
+        }
+
+        Save();
+        Changed?.Invoke();
+    }
+
+    public void Resume(Guid id)
+    {
+        lock (_gate)
+        {
+            if (Find(id) is not { } entry || entry.Job.State is not (DownloadState.Paused or DownloadState.Failed))
+                return;
+
+            entry.Job = entry.Job with { State = DownloadState.Queued, Failure = DownloadFailureKind.None, Message = null };
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+        _ = PumpAsync();
+    }
+
+    public void PauseAll()
+    {
+        List<CancellationTokenSource> cancels = [];
+        lock (_gate)
+        {
+            _allPaused = true;
+            foreach (var entry in _entries)
+            {
+                if (entry.Job.State == DownloadState.Running && entry.Cancel is not null)
+                {
+                    entry.Stop = StopReason.Pause;
+                    cancels.Add(entry.Cancel);
+                }
+                else if (entry.Job.State == DownloadState.Queued)
+                {
+                    entry.Job = Paused(entry.Job);
+                }
+            }
+
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+        cancels.ForEach(Cancel);
+    }
+
+    public void ResumeAll()
+    {
+        lock (_gate)
+        {
+            _allPaused = false;
+            foreach (var entry in _entries.Where(e => e.Job.State == DownloadState.Paused))
+                entry.Job = entry.Job with { State = DownloadState.Queued };
+
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+        _ = PumpAsync();
+    }
+
+    public async Task RemoveAsync(Guid id, CancellationToken ct = default)
+    {
+        Entry? entry;
+        Task? run = null;
+        CancellationTokenSource? cancel = null;
+        lock (_gate)
+        {
+            entry = Find(id);
+            if (entry is null)
+                return;
+
+            if (entry.Run is { } running && !running.IsCompleted)
+            {
+                entry.Stop = StopReason.Remove;
+                cancel = entry.Cancel;
+                run = running;
+            }
+        }
+
+        if (cancel is not null)
+            Cancel(cancel);
+
+        if (run is not null)
+        {
+            // The transfer saves what it has before it gives up; only then may its part go.
+            try { await run.WaitAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+
+        string? part = null;
+        lock (_gate)
+        {
+            if (!_entries.Remove(entry))
+                return;
+
+            if (entry.Job.State != DownloadState.Done)
+                part = entry.Job.FinalPath;
+
+            Publish();
+        }
+
+        if (part is not null)
+        {
+            try { _transport.DeletePartial(part); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Still open somewhere: the part stays, and costs only disk space; the job is gone all the same.
+            }
+        }
+
+        Save();
+        Changed?.Invoke();
+        await PumpAsync().ConfigureAwait(false);
+    }
+
+    public Task ClearFinishedAsync(CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            if (_entries.RemoveAll(e => e.Job.State == DownloadState.Done) == 0)
+                return Task.CompletedTask;
+
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    // ---------- the scheduler ----------
+
+    /// <summary>Starts queued jobs, in the order they were added, up to the setting's number at a time.</summary>
+    private async Task PumpAsync()
+    {
+        var limit = await LimitAsync().ConfigureAwait(false);
+
+        List<Entry> started = [];
+        lock (_gate)
+        {
+            if (_allPaused || _disposed)
+                return;
+
+            var running = _entries.Count(e => e.Job.State == DownloadState.Running);
+            foreach (var entry in _entries.Where(e => e.Job.State == DownloadState.Queued).Take(Math.Max(0, limit - running)).ToList())
+            {
+                var cancel = new CancellationTokenSource();
+                entry.Cancel = cancel;
+                entry.Stop = StopReason.None;
+                entry.Job = entry.Job with { State = DownloadState.Running, BytesPerSecond = 0, Failure = DownloadFailureKind.None, Message = null };
+                // Cold, so RemoveAsync can wait for it at once; it starts after Changed went out, so no event of the
+                // transfer comes before the one that says it runs.
+                entry.Cold = new Task<Task>(() => RunAsync(entry, cancel.Token));
+                entry.Run = entry.Cold.Unwrap();
+                started.Add(entry);
+            }
+
+            if (started.Count == 0)
+                return;
+
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+        foreach (var entry in started)
+            entry.Cold!.Start(TaskScheduler.Default);
+    }
+
+    private async Task<int> LimitAsync()
+    {
+        try
+        {
+            var count = (await _settings.LoadAsync().ConfigureAwait(false)).Settings.DownloadsAtOnce;
+            return Math.Clamp(count, StudioSettings.MinDownloadsAtOnce, StudioSettings.MaxDownloadsAtOnce);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return StudioSettings.DefaultDownloadsAtOnce;
+        }
+    }
+
+    // ---------- one transfer ----------
+
+    private async Task RunAsync(Entry entry, CancellationToken ct)
+    {
+        try
+        {
+            await TransferAsync(entry, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            StopReason stop;
+            lock (_gate)
+            {
+                stop = entry.Stop;
+                if (stop == StopReason.Pause)
+                {
+                    entry.Job = Paused(entry.Job);
+                    Publish();
+                }
+            }
+
+            // Removing ends in RemoveAsync; closing leaves the job running in the file, so the next start goes on.
+            if (stop == StopReason.Pause)
+            {
+                Save();
+                Changed?.Invoke();
+            }
+        }
+        catch (Exception ex)
+        {
+            Fail(entry, DownloadFailureKind.Other, DownloadFailure.Text(DownloadFailureKind.Other, entry.Job.Request.Auth, ex.Message));
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                entry.Cancel?.Dispose();
+                entry.Cancel = null;
+            }
+
+            if (!_disposed)
+                _ = PumpAsync();
+        }
+    }
+
+    private async Task TransferAsync(Entry entry, CancellationToken ct)
+    {
+        DownloadJob job;
+        lock (_gate)
+            job = entry.Job;
+        var request = job.Request;
+        var folder = request.TargetDirectory;
+
+        // 1. The folder.
+        try
+        {
+            Directory.CreateDirectory(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Fail(entry, DownloadFailureKind.FolderUnusable, DownloadFailure.FolderUnusable(folder));
+            return;
+        }
+
+        // 2. The name: the one chosen before (its part is there), else a safe one that holds no other file.
+        var target = await ChooseNameAsync(entry, job, ct).ConfigureAwait(false);
+        if (target is null)
+            return;
+
+        if (target.ExistingContentMatches)
+        {
+            await FinishAsync(entry, target.TargetPath, request.Sha256).ConfigureAwait(false);
+            return;
+        }
+
+        var destination = target.TargetPath;
+
+        // 3. The room: what is still to come plus a reserve. A drive whose free space cannot be read does not block.
+        var toCome = Math.Max(0, (job.BytesTotal ?? request.SizeBytes ?? 0) - SafePartialBytes(destination));
+        if (_options.FreeSpace(folder) is { } free && free < toCome + DownloadFailure.Reserve)
+        {
+            Fail(entry, DownloadFailureKind.NoSpace, DownloadFailure.NoSpace(DownloadFailure.DriveOf(folder), toCome + DownloadFailure.Reserve, free));
+            return;
+        }
+
+        // 4. The key, read now: one saved after the job was added is used, and none is ever kept with the job.
+        var key = await KeyAsync(request.Auth, ct).ConfigureAwait(false);
+
+        // 5. The bytes.
+        var result = await _transport.FetchAsync(
+            new TransportRequest(request.Url, destination, request.Title, key, string.IsNullOrWhiteSpace(request.Sha256) ? null : request.Sha256.Trim()),
+            new Reporter(this, entry),
+            ct).ConfigureAwait(false);
+
+        switch (result.Outcome)
+        {
+            case TransportOutcome.Completed:
+                await FinishAsync(entry, result.FilePath ?? destination, result.Sha256 ?? request.Sha256).ConfigureAwait(false);
+                return;
+
+            case TransportOutcome.HashMismatch:
+                Fail(entry, DownloadFailureKind.Damaged, DownloadFailure.Text(DownloadFailureKind.Damaged, request.Auth));
+                return;
+        }
+
+        var (kind, message) = result.StatusCode switch
+        {
+            401 or 403 when key is null => (DownloadFailureKind.NeedsKey, DownloadFailure.Text(DownloadFailureKind.NeedsKey, request.Auth)),
+            401 or 403 => (DownloadFailureKind.Refused, DownloadFailure.Text(DownloadFailureKind.Refused, request.Auth)),
+            404 or 410 => (DownloadFailureKind.Gone, DownloadFailure.Text(DownloadFailureKind.Gone, request.Auth)),
+            _ => Diagnose(folder, destination, toCome, result),
+        };
+        Fail(entry, kind, message);
+    }
+
+    /// <summary>
+    /// A failure without a refusal: the folder went (a drive pulled, a folder removed), the drive filled up, the connection
+    /// broke off with the part kept, or something else the transport names.
+    /// </summary>
+    private (DownloadFailureKind, string) Diagnose(string folder, string destination, long toCome, TransportResult result)
+    {
+        if (!Directory.Exists(folder))
+            return (DownloadFailureKind.FolderUnusable, DownloadFailure.FolderUnusable(folder));
+
+        if (_options.FreeSpace(folder) is { } free && free < DownloadFailure.Reserve)
+            return (DownloadFailureKind.NoSpace, DownloadFailure.NoSpace(DownloadFailure.DriveOf(folder), toCome + DownloadFailure.Reserve, free));
+
+        if (result.StatusCode is null && result.PartialKept)
+            return (DownloadFailureKind.Connection, DownloadFailure.Connection(SafePartialBytes(destination)));
+
+        var detail = result.ErrorMessage ?? (result.StatusCode is { } status ? $"the server answered {status}." : null);
+        return (DownloadFailureKind.Other, DownloadFailure.Text(DownloadFailureKind.Other, DownloadAuth.None, detail));
+    }
+
+    /// <summary>Picks the file's name, once per job; null when the job failed on it.</summary>
+    private async Task<CollisionResolution?> ChooseNameAsync(Entry entry, DownloadJob job, CancellationToken ct)
+    {
+        // Continuing: the part belongs to the name chosen before.
+        if (job.FinalPath is { } chosen && !File.Exists(chosen))
+            return new CollisionResolution(chosen, false);
+
+        var folder = job.Request.TargetDirectory;
+        var safe = DownloadNames.Safe(job.Request.FileName);
+        if (!DownloadNames.LiesDirectlyIn(Path.Combine(folder, safe), folder))
+        {
+            Fail(entry, DownloadFailureKind.Other, DownloadFailure.Text(DownloadFailureKind.Other, DownloadAuth.None, $"the file name \"{safe}\" does not fit the folder."));
+            return null;
+        }
+
+        await _naming.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            HashSet<string> reserved;
+            lock (_gate)
+            {
+                reserved = new HashSet<string>(
+                    _entries.Where(e => e != entry && e.Job.State != DownloadState.Done && e.Job.FinalPath is not null).Select(e => e.Job.FinalPath!),
+                    StringComparer.OrdinalIgnoreCase);
+            }
+
+            var resolution = await CollisionPolicy.ResolveAsync(folder, safe, job.Request.CollisionSuffix, job.Request.Sha256, reserved.Contains, ct)
+                .ConfigureAwait(false);
+
+            lock (_gate)
+            {
+                entry.Job = entry.Job with { FinalPath = resolution.TargetPath };
+                Publish();
+            }
+
+            Save();
+            return resolution;
+        }
+        finally
+        {
+            _naming.Release();
+        }
+    }
+
+    private async Task<string?> KeyAsync(DownloadAuth auth, CancellationToken ct) => auth switch
+    {
+        DownloadAuth.Civitai => await _keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false),
+        DownloadAuth.HuggingFace => await _keys.GetAsync(ApiKeyKind.HuggingFace, ct).ConfigureAwait(false),
+        _ => null,
+    };
+
+    /// <summary>The file is at its final place: the handler runs, then the job is done whatever it answered.</summary>
+    private async Task FinishAsync(Entry entry, string finalPath, string? sha256)
+    {
+        DownloadJob job;
+        lock (_gate)
+        {
+            entry.Job = entry.Job with { FinalPath = finalPath };
+            job = entry.Job;
+        }
+
+        var (message, pending) = await ArriveAsync(job, finalPath, sha256).ConfigureAwait(false);
+        long? size = null;
+        try { size = new FileInfo(finalPath).Length; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+        lock (_gate)
+        {
+            entry.ArrivalPending = pending;
+            entry.Job = entry.Job with
+            {
+                State = DownloadState.Done,
+                BytesDone = size ?? entry.Job.BytesDone,
+                BytesTotal = size ?? entry.Job.BytesTotal,
+                BytesPerSecond = 0,
+                Failure = DownloadFailureKind.None,
+                Message = message,
+                FinishedAt = _options.Clock.GetUtcNow(),
+            };
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Hands the file to its kind's handler. Never throws: a missing or failing handler is a sentence.</summary>
+    private async Task<(string? Message, bool Pending)> ArriveAsync(DownloadJob job, string finalPath, string? sha256)
+    {
+        var handler = _handlers.FirstOrDefault(h => h.Kind == job.Request.Kind);
+        if (handler is null)
+            return (DownloadFailure.NotFinished("nothing in this build takes this kind of file."), false);
+
+        try
+        {
+            var message = await handler.ArrivedAsync(job, finalPath, sha256, CancellationToken.None).ConfigureAwait(false);
+            return (message, message is not null);
+        }
+        catch (Exception ex)
+        {
+            return (DownloadFailure.NotFinished(ex.Message), true);
+        }
+    }
+
+    private void Fail(Entry entry, DownloadFailureKind kind, string message)
+    {
+        lock (_gate)
+        {
+            var path = entry.Job.FinalPath;
+            entry.Job = entry.Job with
+            {
+                State = DownloadState.Failed,
+                Failure = kind,
+                Message = message,
+                BytesPerSecond = 0,
+                BytesDone = path is null ? 0 : SafePartialBytes(path),
+            };
+            Publish();
+        }
+
+        Save();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Progress from the transport: the numbers at once, the event at most twice a second, the file every 5 s.</summary>
+    private sealed class Reporter(DownloadQueue queue, Entry entry) : IProgress<TransportProgress>
+    {
+        public void Report(TransportProgress value) => queue.OnProgress(entry, value);
+    }
+
+    private void OnProgress(Entry entry, TransportProgress value)
+    {
+        bool raise, save;
+        lock (_gate)
+        {
+            if (entry.Job.State != DownloadState.Running || !_entries.Contains(entry))
+                return;
+
+            entry.Job = entry.Job with
+            {
+                BytesDone = value.BytesDone,
+                BytesTotal = value.BytesTotal ?? entry.Job.BytesTotal,
+                BytesPerSecond = value.BytesPerSecond,
+            };
+            Publish();
+
+            var now = _options.Clock.GetUtcNow();
+            raise = now - _lastProgressEvent >= ProgressInterval;
+            if (raise)
+                _lastProgressEvent = now;
+
+            save = now - _lastProgressSave >= ProgressSaveInterval;
+            if (save)
+                _lastProgressSave = now;
+        }
+
+        if (save)
+            Save();
+
+        if (raise)
+            Progressed?.Invoke();
+    }
+
+    // ---------- helpers ----------
+
+    private Entry? Find(Guid id) => _entries.FirstOrDefault(e => e.Job.Id == id);
+
+    private DownloadJob Paused(DownloadJob job) => job with
+    {
+        State = DownloadState.Paused,
+        BytesPerSecond = 0,
+        BytesDone = job.FinalPath is { } path ? SafePartialBytes(path) : job.BytesDone,
+    };
+
+    private long SafePartialBytes(string path)
+    {
+        try
+        {
+            return _transport.PartialBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
+    private static void Cancel(CancellationTokenSource cancel)
+    {
+        try { cancel.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private static void Validate(DownloadRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(request.Key)) throw new ArgumentException("A download needs a key.", nameof(request));
+        if (string.IsNullOrWhiteSpace(request.Url)) throw new ArgumentException("A download needs an address.", nameof(request));
+        if (!Path.IsPathFullyQualified(request.TargetDirectory))
+            throw new ArgumentException("A download needs a full folder path.", nameof(request));
+    }
+
+    /// <summary>A new snapshot for <see cref="Current"/>; under the lock. Counts a version for the file.</summary>
+    private void Publish()
+    {
+        _current = new DownloadsSnapshot([.. _entries.Select(e => e.Job)], _allPaused, _notice);
+        _version++;
+    }
+
+    /// <summary>Writes the list as it is now. A failed write keeps the old file; the next change writes again.</summary>
+    private void Save()
+    {
+        DownloadsFile.Stored list;
+        long version;
+        lock (_gate)
+        {
+            if (!_writable)
+                return;
+
+            list = new DownloadsFile.Stored(DownloadsFile.Format, _allPaused, [.. _entries.Select(e => new DownloadsFile.StoredJob(e.Job, e.ArrivalPending))]);
+            version = _version;
+        }
+
+        lock (_fileGate)
+        {
+            if (version <= _written)
+                return;
+
+            try
+            {
+                _file.Write(list);
+                _written = version;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Another program holds the file: the old list stays whole, and the next change writes it again.
+            }
+        }
+    }
+
+    /// <summary>The app closes: transfers stop and save their parts; the list keeps them running, so the next start goes on.</summary>
+    public void Dispose()
+    {
+        List<CancellationTokenSource> cancels;
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            cancels = [];
+            foreach (var entry in _entries.Where(e => e.Cancel is not null))
+            {
+                entry.Stop = StopReason.Closing;
+                cancels.Add(entry.Cancel!);
+            }
+        }
+
+        cancels.ForEach(Cancel);
+    }
+}

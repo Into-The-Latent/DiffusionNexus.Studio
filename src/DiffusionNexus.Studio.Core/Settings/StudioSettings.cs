@@ -18,6 +18,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="LoraDownloadFolder">The LoRA folder the user chose for downloads (#42). Missing or unusable: null, so the first enabled one.</param>
 /// <param name="LoraSortByBaseModel">Whether a downloaded LoRA goes into a subfolder named after its base model (#42). Missing or unusable: on.</param>
 /// <param name="LoraSortByCategory">Whether a downloaded LoRA goes into a subfolder named after its category (#42). Missing or unusable: on.</param>
+/// <param name="DownloadsAtOnce">How many downloads run at the same time, 1 to 4 (#43). Missing or unusable: 2.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -31,8 +32,15 @@ public sealed record StudioSettings(
     string? AiToolkitFolder = null,
     string? LoraDownloadFolder = null,
     bool LoraSortByBaseModel = true,
-    bool LoraSortByCategory = true)
+    bool LoraSortByCategory = true,
+    int DownloadsAtOnce = StudioSettings.DefaultDownloadsAtOnce)
 {
+    /// <summary>Two downloads at a time unless the user picks another number (owner decision, 2026-12-18).</summary>
+    public const int DefaultDownloadsAtOnce = 2;
+
+    /// <summary>The numbers the setting takes.</summary>
+    public const int MinDownloadsAtOnce = 1, MaxDownloadsAtOnce = 4;
+
     /// <summary>Never null, so readers need no check: a file without these keys gives a record of nulls.</summary>
     public ImportedSettings Imported { get; init; } = Imported ?? ImportedSettings.None;
 }
@@ -161,6 +169,12 @@ public interface IStudioSettingsStore
     /// <summary>Sets both subfolder ticks for downloaded LoRAs in one write.</summary>
     Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default);
 
+    /// <summary>
+    /// Sets how many downloads run at the same time (#43). Throws ArgumentOutOfRangeException, before anything is written,
+    /// for a number outside 1 to 4 (a load would read it as 2).
+    /// </summary>
+    Task SaveDownloadsAtOnceAsync(int count, CancellationToken ct = default);
+
     /// <summary>Sets the Civitai key as protected text; null removes the key.</summary>
     Task SaveCivitaiApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default);
 
@@ -195,6 +209,9 @@ public static class StudioPaths
 
     /// <summary><c>…\cache\datasets</c>: the small previews of dataset pictures. Safe to delete at any time.</summary>
     public static string DatasetPreviewFolder { get; } = Path.Combine(Folder, "cache", "datasets");
+
+    /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\downloads.json</c>: the list of downloads (#43), beside the settings.</summary>
+    public static string DownloadsFile { get; } = Path.Combine(Folder, "downloads.json");
 
     /// <summary><c>…\cache\import</c>: ZIP files that are being added to a dataset, unpacked.</summary>
     public static string DatasetImportFolder { get; } = Path.Combine(Folder, "cache", "import");
