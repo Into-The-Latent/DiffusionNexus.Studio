@@ -20,6 +20,13 @@ public sealed record CivitaiPagedResponse<T>
     /// </summary>
     [JsonIgnore]
     public int Unreadable { get; init; }
+
+    /// <summary>
+    /// The ids of the unreadable items that had one, as written in the answer: the same model in two answers (a text page and
+    /// its tag query) is one unreadable model. Never sent by Civitai.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> UnreadableIds { get; init; } = [];
 }
 
 /// <summary>

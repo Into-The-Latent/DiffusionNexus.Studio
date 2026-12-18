@@ -234,3 +234,21 @@ Class layout inside the two new projects, the persistence format of the queue, t
   several; a model link on Browse showed its card with "Your link" and the note; on Datasets the same link offered the
   dialog row and "Show it in Browse Civitai", which opened Browse with the card. Leaving for the LoRA Viewer and coming
   back sent no request (counted) and showed the same cards.
+
+### #44 review round 1, the logic (2026-12-18)
+
+- **Whole answers:** a body that is JSON but holds `null` where a list belongs (`"modelVersions": null`, `"files": null`,
+  `"images": null`, a `null` item, `"items": null`) threw a `NullReferenceException` out of a batch: the search ended without
+  a word, and a bad model in the list ended the window's circuit on every render (the gateway kept the page two minutes).
+  Now the client makes every model and version whole (`CivitaiWholeAnswers`), a batch never throws (anything but its
+  cancellation is "Civitai's answer could not be read." with "Try again"), a model that cannot be judged is left out and
+  counted (`Judge` answers null), the session observes its loads and the page's rebuild shows a problem instead of throwing.
+- Metadata that does not read keeps its cursor (read on its own); a cursor that cannot be read is a failure, not the end.
+- The tag query is asked once per search, when the first batch has finished, also after a failed try; what has loaded is
+  sorted also when a batch ends with a problem.
+- An unreadable model is counted once per id (the client passes the ids of the items it could not read).
+- **The text note of the plan was wrong.** It said "With a search text Civitai ignores the period and the base models"; the
+  measurement ported with `PageSize` shows Civitai filters each relevance window by base model afterwards, and the base
+  models are still sent. The note now says "With a search text Civitai orders by relevance. The sort order you chose is
+  applied here, to what has loaded.", and with base models ticked also "Base models are filtered page by page, so a page can
+  bring few results." Nothing about the period: it was never measured.

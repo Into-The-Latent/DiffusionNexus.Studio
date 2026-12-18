@@ -432,14 +432,24 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   - 100 per page (Civitai's maximum: `query` with `baseModels` keeps only the survivors of each page, see `PageSize`). A
     batch pages until 50 of **its new** cards are visible, the cursor ends or 10 pages were asked: a filter that hides
     everything never pages on for good, "Load more" asks for the next ten.
-  - With a text, Civitai ignores `sort`, `period` and `baseModels`: one `tag=` query is merged in when the first batch is
-    thin, everything loaded is sorted here, and the page says so (`BrowseVisibility.TextNote`).
+  - With a text, Civitai answers in relevance order (it still filters each page by base model, see `PageSize`): one `tag=`
+    query is merged in once per search, when its first batch has finished (however many tries that took) and is thin;
+    everything loaded is sorted here, also after a failure, and the page says so (`BrowseVisibility.TextNote`, plus
+    `BaseModelsNote` when base models are ticked).
   - Archived, taken-down and versionless models are skipped; a model is shown once. "Too many requests": "Civitai asks to
-    wait a moment." while the one retry waits; anything else "Civitai could not be reached."; what loaded stays and the
-    cursor still names the failed page ("Try again").
+    wait a moment." while the one retry waits; no answer "Civitai could not be reached."; anything else "Civitai's answer
+    could not be read."; what loaded stays and the cursor still names the failed page ("Try again").
+  - **A batch never throws** (review round 1): anything but its own cancellation is a problem with "Try again". A model
+    that cannot be added or judged is left out and counted; `BrowseVisibility.Judge` answers null for it, and `View` counts
+    it, never a crash of the page. The page's rebuild never throws into the dispatcher (that ends the circuit).
+  - **The client hands out whole answers** (`CivitaiWholeAnswers`, every model and version it returns): a null list is an
+    empty one, a null entry is left out (in a page: counted), `"items": null` is an empty page. JSON's `null` reads without
+    an error, and every caller trusts the declared `[]`.
   - **A page with a model the client cannot read costs that model, not the page:** `CivitaiClient.GetModelsAsync` reads
-    item by item when the whole page fails and counts the rest in `CivitaiPagedResponse.Unreadable` ("3 models could not be
-    read"); a body that is not JSON still throws.
+    item by item when the whole page fails and counts the rest in `CivitaiPagedResponse.Unreadable` with their ids
+    (`UnreadableIds`: the search counts one model once, also when the text page and the tag query both send it). Metadata
+    that does not read gives its cursor alone; a cursor that cannot be read, or a body that is not JSON, still throws:
+    ending there would show part of the results as all of them.
   - Installed, early access and paid are the newest version's, by the offers' rule (`CivitaiOffers.StateOf`): a card, a tick
     and the dialog never disagree. Early access and Paid never stack. Each is hidden only by its own tick; "Show them"
     brings back exactly the number it names (what SFW mode hides is counted there only). A link ignores the ticks, never

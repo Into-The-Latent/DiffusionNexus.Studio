@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Civitai.Models;
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 
 namespace DiffusionNexus.Studio.Downloads.Civitai.Browse;
@@ -44,18 +45,19 @@ public sealed class BrowseSearch
 
     public const string TryLaterText = CivitaiOffers.TryLaterText;
     public const string FailedText = CivitaiOffers.FailedText;
-    public const string UnreadableAnswerText = "Civitai sent an answer that could not be read.";
+    public const string UnreadableAnswerText = "Civitai's answer could not be read.";
 
     private readonly ICivitaiClient _civitai;
     private readonly IApiKeys _keys;
     private readonly IReadOnlyCollection<string>? _knownBaseModels;
     private readonly object _gate = new();
     private readonly HashSet<int> _ids = [];
+    private readonly HashSet<string> _unreadableIds = new(StringComparer.Ordinal);
     private readonly Dictionary<int, int?> _linked = [];
     private IReadOnlyList<CivitaiModel> _models = [];
     private string? _cursor;
     private bool _started;
-    private bool _tagAsked;
+    private bool _firstBatchDone;
     private Task? _running;
 
     /// <param name="knownBaseModels">Every base model Civitai has (the catalog); a filter that names all of them is no filter.</param>
@@ -143,6 +145,13 @@ public sealed class BrowseSearch
         {
             // A newer search replaced this one: nothing it found is shown anywhere.
         }
+        catch (Exception ex)
+        {
+            // A batch never throws (review round 1): what loaded stays, HasMore stays as it was, and "Try again" asks again.
+            // The old app caught everything here too; an exception out of a batch left the page showing part of the results
+            // as all of them, with no way to ask on.
+            Fail(ex);
+        }
         finally
         {
             IsLoading = false;
@@ -153,8 +162,8 @@ public sealed class BrowseSearch
 
     private async Task PageAsync(Func<CivitaiModel, bool> isVisible, string? key, CancellationToken ct)
     {
-        var isFirstBatch = _cursor is null;
         var cursor = _cursor;
+        var failed = false;
         var visibleInBatch = 0;
         var retried = false;
         CivitaiModelsQuery? firstQuery = null;
@@ -185,12 +194,13 @@ public sealed class BrowseSearch
             {
                 // What loaded stays, and the cursor still names the page that failed: "Try again" asks for it.
                 Fail(ex);
-                return;
+                failed = true;
+                break;
             }
 
             ct.ThrowIfCancellationRequested();
             visibleInBatch += Add(page.Items, isVisible);
-            Unreadable += page.Unreadable;
+            CountUnreadable(page);
             cursor = page.Metadata?.NextCursor;
             lock (_gate)
             {
@@ -206,20 +216,47 @@ public sealed class BrowseSearch
 
         // Tag-fallback: REST query= is Meilisearch full-text these days (names, tags, and more), but an explicit tag= query
         // can still surface models the text ranking pushed out of the fetched pages. When a fresh search yielded thin
-        // results, fire a tag= query with the same text and merge unique ids in.
-        if (isFirstBatch && !_tagAsked && Text.Length > 0 && visibleInBatch < TargetVisibleCount)
+        // results, fire a tag= query with the same text and merge unique ids in. Once per search, when its first batch has
+        // finished, however many tries that took (review round 1: a first batch that failed half-way lost it for good).
+        if (!failed && !_firstBatchDone)
         {
-            _tagAsked = true;
-            await TagFallbackAsync(firstQuery!, isVisible, key, ct).ConfigureAwait(false);
+            _firstBatchDone = true;
+            if (Text.Length > 0 && Models.Count(m => Visible(m, isVisible)) < TargetVisibleCount)
+                await TagFallbackAsync(firstQuery!, isVisible, key, ct).ConfigureAwait(false);
         }
 
         // The REST API silently ignores sort= whenever query= is present — pages come back in Meilisearch relevance
         // order — and the tag-fallback appends its items at the end. Re-sort what was loaded so the chosen sort still
-        // holds during a text search. Without a search term the API order is already correct, so don't touch it.
+        // holds during a text search, also when the batch ended with a problem. Without a search term the API order is
+        // already correct, so don't touch it.
         if (Text.Length > 0)
         {
             ct.ThrowIfCancellationRequested();
             lock (_gate) Volatile.Write(ref _models, BrowseSorter.Sort(_models, Filter.Sort));
+        }
+    }
+
+    /// <summary>
+    /// Counts a page's unreadable models: once per id over the whole search (a text page and its tag query can send the
+    /// same one), every time for one without an id.
+    /// </summary>
+    private void CountUnreadable(CivitaiPagedResponse<CivitaiModel> page)
+    {
+        var ids = page.UnreadableIds ?? [];
+        lock (_gate)
+            Unreadable += Math.Max(0, page.Unreadable - ids.Count) + ids.Count(_unreadableIds.Add);
+    }
+
+    /// <summary>Whether a model is visible; one that cannot be judged is not.</summary>
+    private static bool Visible(CivitaiModel model, Func<CivitaiModel, bool> isVisible)
+    {
+        try
+        {
+            return isVisible(model);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 
@@ -245,7 +282,7 @@ public sealed class BrowseSearch
             var page = await _civitai.GetModelsAsync(tagQuery, key, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             Add(page.Items, isVisible);
-            Unreadable += page.Unreadable;
+            CountUnreadable(page);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
@@ -297,24 +334,45 @@ public sealed class BrowseSearch
         HasMore = false;
     }
 
-    /// <summary>Adds what is new and can be shown; answers how many of those are visible.</summary>
-    private int Add(IEnumerable<CivitaiModel> models, Func<CivitaiModel, bool> isVisible)
+    /// <summary>
+    /// Adds what is new and can be shown; answers how many of those are visible. A model that cannot be looked at or judged
+    /// (a client that let a null list through) is left out and counted as unreadable: one model never costs the batch.
+    /// </summary>
+    private int Add(IEnumerable<CivitaiModel?>? models, Func<CivitaiModel, bool> isVisible)
     {
         var added = new List<CivitaiModel>();
+        var visible = 0;
         lock (_gate)
         {
-            foreach (var model in models)
+            foreach (var model in models ?? [])
             {
-                if (model.ModelVersions.Count == 0) continue;
-                if (model.Mode is not null) continue; // skip archived/taken-down
-                if (!_ids.Add(model.Id)) continue;
+                bool shown;
+                try
+                {
+                    if (model is null) { Unreadable++; continue; }
+                    if (model.ModelVersions.Count == 0) continue;
+                    if (model.Mode is not null) continue; // skip archived/taken-down
+                    if (_ids.Contains(model.Id)) continue;
+
+                    // A card must be possible: one the page could not judge would be a hole in the list.
+                    if (BrowseVisibility.Judge(model, InstalledLoras.None, isLinked: false) is null) { Unreadable++; continue; }
+                    shown = isVisible(model);
+                }
+                catch (Exception)
+                {
+                    Unreadable++;
+                    continue;
+                }
+
+                _ids.Add(model.Id);
                 added.Add(model);
+                if (shown) visible++;
             }
 
             if (added.Count > 0) Volatile.Write(ref _models, [.. _models, .. added]);
         }
 
-        return added.Count(isVisible);
+        return visible;
     }
 
     /// <summary>
@@ -325,8 +383,10 @@ public sealed class BrowseSearch
         Problem = ex switch
         {
             CivitaiRateLimitedException => TryLaterText,
-            JsonException => UnreadableAnswerText,
-            _ => FailedText,
+            // The way there failed: no answer, a timeout, an error status.
+            HttpRequestException or TaskCanceledException or IOException => FailedText,
+            // Civitai answered, but with something that could not be read or used.
+            _ => UnreadableAnswerText,
         };
 
     /// <summary>The query for a page; NSFW is always included, because hiding is done here.</summary>

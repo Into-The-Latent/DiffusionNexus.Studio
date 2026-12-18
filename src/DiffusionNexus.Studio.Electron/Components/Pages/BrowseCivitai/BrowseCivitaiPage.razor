@@ -108,7 +108,7 @@
             }
             else if (view.Problem is { } problem)
             {
-                <p class="bc-problem" role="alert">@problem <button type="button" class="text-button" @onclick="LoadMore">Try again</button></p>
+                <p class="bc-problem" role="alert">@problem <button type="button" class="text-button" @onclick="TryAgain">Try again</button></p>
             }
             else if (view.HasMore)
             {
@@ -139,6 +139,7 @@
     private BrowseView? _view;
     private BrowseSearch? _viewOf;
     private bool _safeOnly;
+    private bool _rebuildFailed;
     private IReadOnlyList<string> _baseModelOptions = [];
 
     private IDisposable? _narrowing;
@@ -222,6 +223,26 @@
     private BrowseView Rebuild()
     {
         var search = Session.Search!;
+        try
+        {
+            _rebuildFailed = false;
+            return RebuildCards(search);
+        }
+        catch (Exception)
+        {
+            // Never into the dispatcher: an exception there ends the window's circuit, and a page Civitai keeps sending
+            // would end it again on every visit (review round 1). The problem line says so, and "Try again" starts the
+            // search afresh.
+            _rebuildFailed = true;
+            _cards = [];
+            _byId = [];
+            _viewOf = search;
+            return _view = new BrowseView([], new BrowseCounts(0, 0, 0, 0), false, search.IsLinkLookup, BrowseSearch.UnreadableAnswerText);
+        }
+    }
+
+    private BrowseView RebuildCards(BrowseSearch search)
+    {
         var mode = ContentModes.Mode;
         var installed = Session.Installed;
         _safeOnly = mode == ContentMode.Sfw;
@@ -282,6 +303,15 @@
     private void ShowHidden() => ChangeFilter(Session.Filter.ShowingAll);
 
     private void LoadMore() => _ = Session.LoadMoreAsync();
+
+    // A batch's problem asks for that batch again; a view that could not be built starts the search afresh.
+    private void TryAgain()
+    {
+        if (_rebuildFailed && Session.Search is { } search)
+            Session.Begin(Session.Filter, search.Text);
+        else
+            LoadMore();
+    }
 
     // ---------- the search box ----------
 

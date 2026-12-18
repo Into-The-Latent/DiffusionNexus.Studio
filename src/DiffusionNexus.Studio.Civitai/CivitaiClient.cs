@@ -106,8 +106,8 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
         var queryString = query?.ToQueryString() ?? string.Empty;
         var url = string.IsNullOrEmpty(queryString) ? "models" : $"models?{queryString}";
 
-        return await GetAsync(url, apiKey, cancellationToken, ReadPageItemByItem<CivitaiModel>)
-               ?? new CivitaiPagedResponse<CivitaiModel>();
+        // Made whole before anybody sees it (Studio #44): no model with a null list, no null entry in the page.
+        return CivitaiWholeAnswers.Page(await GetAsync(url, apiKey, cancellationToken, ReadPageItemByItem<CivitaiModel>));
     }
 
     public async Task<CivitaiModel?> GetModelAsync(
@@ -115,7 +115,7 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
         string? apiKey = null,
         CancellationToken cancellationToken = default)
     {
-        return await GetAsync<CivitaiModel>($"models/{modelId}", apiKey, cancellationToken);
+        return CivitaiWholeAnswers.Model(await GetAsync<CivitaiModel>($"models/{modelId}", apiKey, cancellationToken));
     }
 
     #endregion
@@ -127,7 +127,7 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
         string? apiKey = null,
         CancellationToken cancellationToken = default)
     {
-        return await GetAsync<CivitaiModelVersion>($"model-versions/{modelVersionId}", apiKey, cancellationToken);
+        return CivitaiWholeAnswers.Version(await GetAsync<CivitaiModelVersion>($"model-versions/{modelVersionId}", apiKey, cancellationToken));
     }
 
     public async Task<CivitaiModelVersion?> GetModelVersionByHashAsync(
@@ -136,7 +136,7 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(hash);
-        return await GetAsync<CivitaiModelVersion>($"model-versions/by-hash/{hash}", apiKey, cancellationToken);
+        return CivitaiWholeAnswers.Version(await GetAsync<CivitaiModelVersion>($"model-versions/by-hash/{hash}", apiKey, cancellationToken));
     }
 
     #endregion
@@ -427,9 +427,11 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
 
     /// <summary>
     /// Reads a page whole, or, when one of its items has a shape this client cannot read, item by item: the items that read
-    /// stay, the others are counted in <see cref="CivitaiPagedResponse{T}.Unreadable"/>, and the page's cursor is kept, so
-    /// the next page can still be asked for (Studio #44). One odd model used to cost the whole page. A body that is not
-    /// JSON at all still throws, with the payload in the message.
+    /// stay, the others are counted in <see cref="CivitaiPagedResponse{T}.Unreadable"/> (with their ids, when they have one),
+    /// and the page's cursor is kept, so the next page can still be asked for (Studio #44). One odd model used to cost the
+    /// whole page. When only the metadata is odd, its cursor is read on its own. A body that is not JSON at all, or a page
+    /// whose cursor cannot be read, still throws, with the payload in the message: ending there would show part of the
+    /// results as all of them.
     /// </summary>
     private static CivitaiPagedResponse<T>? ReadPageItemByItem<T>(string responseBody, string endpoint)
         where T : class
@@ -463,42 +465,95 @@ public sealed class CivitaiClient : ICivitaiClient, IDisposable
         {
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("items", out var items)
-                || items.ValueKind != JsonValueKind.Array)
+                || items.ValueKind is not (JsonValueKind.Array or JsonValueKind.Null))
             {
                 return false;
             }
 
             var read = new List<T>();
             var unreadable = 0;
-            foreach (var item in items.EnumerateArray())
+            var ids = new List<string>();
+            if (items.ValueKind == JsonValueKind.Array)
             {
-                try
+                foreach (var item in items.EnumerateArray())
                 {
-                    if (item.Deserialize<T>(JsonOptions) is { } value) read.Add(value);
-                    else unreadable++;
-                }
-                catch (JsonException)
-                {
+                    try
+                    {
+                        if (item.Deserialize<T>(JsonOptions) is { } value)
+                        {
+                            read.Add(value);
+                            continue;
+                        }
+                    }
+                    catch (JsonException)
+                    {
+                        // Counted below, with its id when it has one.
+                    }
+
                     unreadable++;
+                    if (IdOf(item) is { } id) ids.Add(id);
                 }
             }
 
-            CivitaiPaginationMetadata? metadata = null;
-            if (document.RootElement.TryGetProperty("metadata", out var meta))
-            {
-                try
-                {
-                    metadata = meta.Deserialize<CivitaiPaginationMetadata>(JsonOptions);
-                }
-                catch (JsonException)
-                {
-                    // Without its metadata the page still has its items; there is just no next page to ask for.
-                }
-            }
+            if (!TryReadMetadata(document.RootElement, out var metadata))
+                return false;
 
-            page = new CivitaiPagedResponse<T> { Items = read, Metadata = metadata, Unreadable = unreadable };
+            page = new CivitaiPagedResponse<T> { Items = read, Metadata = metadata, Unreadable = unreadable, UnreadableIds = ids };
             return true;
         }
+    }
+
+    /// <summary>
+    /// The page's metadata, or, when it does not read as a whole (<c>"totalItems": "many"</c>), its cursor alone. No metadata
+    /// and no cursor is the last page; a cursor that is there but neither text nor a number cannot be read, and false says so.
+    /// </summary>
+    private static bool TryReadMetadata(JsonElement root, out CivitaiPaginationMetadata? metadata)
+    {
+        metadata = null;
+        if (!root.TryGetProperty("metadata", out var meta) || meta.ValueKind == JsonValueKind.Null)
+            return true;
+
+        try
+        {
+            metadata = meta.Deserialize<CivitaiPaginationMetadata>(JsonOptions);
+            return true;
+        }
+        catch (JsonException)
+        {
+            // Read the cursor on its own below.
+        }
+
+        if (meta.ValueKind != JsonValueKind.Object)
+            return false;
+
+        if (!meta.TryGetProperty("nextCursor", out var cursor) || cursor.ValueKind == JsonValueKind.Null)
+            return true;
+
+        var text = cursor.ValueKind switch
+        {
+            JsonValueKind.String => cursor.GetString(),
+            JsonValueKind.Number => cursor.GetRawText(),
+            _ => null,
+        };
+        if (text is null)
+            return false;
+
+        metadata = new CivitaiPaginationMetadata { NextCursor = text };
+        return true;
+    }
+
+    /// <summary>An unreadable item's <c>id</c> as the answer writes it (a number or a text); null when it has none.</summary>
+    private static string? IdOf(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("id", out var id))
+            return null;
+
+        return id.ValueKind switch
+        {
+            JsonValueKind.Number => id.GetRawText(),
+            JsonValueKind.String => id.GetString(),
+            _ => null,
+        };
     }
 
     #endregion

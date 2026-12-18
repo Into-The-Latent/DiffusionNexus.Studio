@@ -150,7 +150,7 @@ public sealed class BrowseVisibilityTests
     [Fact]
     public void ATextSearch_CarriesTheNote()
     {
-        View([Model(1)], text: "pixel art").Note.Should().Be("With a search text Civitai ignores the period and the base models; the sort order is applied here.");
+        View([Model(1)], text: "pixel art").Note.Should().Be("With a search text Civitai orders by relevance. The sort order you chose is applied here, to what has loaded.");
         View([Model(1)]).Note.Should().BeNull();
         View([Model(1)], isLink: true, text: "https://civitai.com/models/1").Note.Should().BeNull("a link has no filters to ignore");
     }

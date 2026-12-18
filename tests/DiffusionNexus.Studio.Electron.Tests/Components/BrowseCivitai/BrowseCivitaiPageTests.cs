@@ -417,6 +417,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         cut.InvokeAsync(_library.RaiseCardsChanged);
 
         cut.WaitForAssertion(() => CardOf(cut, "Model 2").QuerySelector(".bc-go")!.TextContent.Trim().Should().Be("Installed"));
+        _queries.Should().ContainSingle("what is installed is read again from the library, Civitai is asked nothing");
         foreach (var card in cut.FindComponents<CivitaiCard>().Where(c => c.Instance.Card.ModelId != 2))
             card.Instance.Renders.Should().Be(renders[card.Instance.Card.ModelId], $"card {card.Instance.Card.ModelId} did not change");
         CardOf(cut, "Model 1").ClassList.Should().Contain("sel", "the selection stays");
@@ -471,15 +472,20 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         cut.WaitForAssertion(() => cut.FindAll(".bc-asking").Should().NotBeEmpty());
 
         // "dog" replaces the search while "cat" still waits for Civitai.
+        var cat = Services.GetRequiredService<BrowseSession>().Search!;
+        cat.Text.Should().Be("cat");
         await cut.InvokeAsync(() => Search.SetText("dog"));
         waits[2].SetResult();
         cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 7"));
 
+        // The late answer: wait until the "cat" search has finished with it, then nothing of it may show.
         catAnswer.SetResult(Page(Model(8), Model(9)));
-        await Task.Delay(50);
+        await Wait.Until(() => !cat.IsLoading, "the cat search to drop its answer");
+        cat.Models.Should().BeEmpty();
+        cut.Render();
         CardNames(cut).Should().Equal("Model 7");
         cut.FindAll(".bc-asking").Should().BeEmpty("busy is the newest search's");
-        cut.Find(".bc-textnote").TextContent.Should().Be("With a search text Civitai ignores the period and the base models; the sort order is applied here.");
+        cut.Find(".bc-textnote").TextContent.Should().Be("With a search text Civitai orders by relevance. The sort order you chose is applied here, to what has loaded.");
     }
 
     [Fact]
@@ -620,6 +626,62 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
         Search.Text.Should().BeEmpty();
         cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1", "Model 2", "Model 3"));
+    }
+
+    // ---------- answers the first build did not survive (review round 1) ----------
+
+    private sealed class JsonHandler(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+            });
+    }
+
+    [Fact]
+    public void AModelWithNullImages_RendersThePage_WithItsCards()
+    {
+        // Through the real client: it makes the model whole before anybody sees it.
+        const string page = """
+            {"items":[
+              {"id":1,"name":"Model 1","type":"LORA","modelVersions":[{"id":10,"modelId":1,"name":"v1","baseModel":"SDXL 1.0","images":[],"files":[{"id":100,"name":"a.safetensors","sizeKB":2048,"primary":true,"downloadUrl":"https://civitai.com/api/download/models/10"}]}]},
+              {"id":2,"name":"Model 2","type":"LORA","modelVersions":[{"id":20,"modelId":2,"name":"v1","baseModel":"SDXL 1.0","images":null,"files":[{"id":200,"name":"b.safetensors","sizeKB":2048,"primary":true,"downloadUrl":"https://civitai.com/api/download/models/20"}]}]}
+            ]}
+            """;
+        var real = new CivitaiClient(new HttpClient(new JsonHandler(page)), disposeHttpClient: true);
+        _answer = q => real.GetModelsAsync(q);
+
+        var cut = RenderWithCards(2);
+
+        CardNames(cut).Should().Equal("Model 1", "Model 2");
+        cut.FindAll(".bc-problem").Should().BeEmpty();
+        real.Dispose();
+    }
+
+    [Fact]
+    public void AModelThatCannotBeJudged_PastTheClient_IsCounted_NotACrash()
+    {
+        var broken = Model(2) with { ModelVersions = [Model(2).ModelVersions[0] with { Images = null! }] };
+        _answer = _ => Task.FromResult(Page(Model(1), broken, Model(3)));
+
+        var cut = RenderWithCards(2);
+
+        CardNames(cut).Should().Equal("Model 1", "Model 3");
+        cut.Find(".bc-unreadable").TextContent.Should().Be("1 model could not be read");
+    }
+
+    [Fact]
+    public void ABrokenModelFromALink_IsCounted_NotACrash()
+    {
+        var broken = Model(5) with { ModelVersions = [Model(5).ModelVersions[0] with { Images = null! }] };
+        _civitai.Setup(c => c.GetModelAsync(5, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(broken);
+        var cut = RenderWithCards();
+
+        cut.InvokeAsync(() => Search.SetText("https://civitai.com/models/5"));
+
+        cut.WaitForAssertion(() => cut.Find(".bc-unreadable").TextContent.Should().Be("1 model could not be read"));
+        cut.FindAll(".bc-card").Should().BeEmpty();
     }
 
     [Fact]

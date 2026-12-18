@@ -129,6 +129,11 @@ public sealed class BrowseSession(
         {
             // A newer search replaced it.
         }
+        catch (Exception)
+        {
+            // A batch says its own problems (BrowseSearch never throws); should one throw all the same, the load is observed
+            // here and the page shows what the search holds. A fault left in a discarded task would vanish unseen.
+        }
     }
 
     /// <summary>Whether a card would be shown now: the batch pages on until enough are.</summary>
