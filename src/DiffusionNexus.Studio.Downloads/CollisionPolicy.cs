@@ -3,7 +3,14 @@ using System.Security.Cryptography;
 namespace DiffusionNexus.Studio.Downloads;
 
 /// <summary>Where a download may land, and whether a file already there is byte-identical to it (no transfer needed).</summary>
-public sealed record CollisionResolution(string TargetPath, bool ExistingContentMatches);
+public sealed record CollisionResolution(string TargetPath, bool ExistingContentMatches)
+{
+    /// <summary>
+    /// The job's own stored name holds a file that cannot be read right now (another program holds it): it is neither passed
+    /// over for a new name nor fetched into. <see cref="TargetPath"/> is that name.
+    /// </summary>
+    public bool InUse { get; init; }
+}
 
 /// <summary>
 /// The one collision rule for every download, ported from the old app's <c>DownloadCollisionPolicy</c>. Civitai file names
@@ -19,6 +26,9 @@ public sealed record CollisionResolution(string TargetPath, bool ExistingContent
 /// </summary>
 public static class CollisionPolicy
 {
+    /// <summary>How often a file that is there but held by another program is read before it counts as in use (#53 review).</summary>
+    internal const int HeldReads = 10;
+
     /// <param name="fileName">Already safe (<see cref="DownloadNames.Safe"/>).</param>
     /// <param name="suffix">The version id; null or blank skips that candidate.</param>
     /// <param name="reserved">Whether another download holds the path.</param>
@@ -26,29 +36,63 @@ public static class CollisionPolicy
     /// The job's own stored name, when it has one: a lone <c>&lt;name&gt;.part.json</c> beside it is the leftover of a kill
     /// between the transport's rename and its state delete, and does not make that name taken.
     /// </param>
+    /// <param name="ownRetry">
+    /// When above zero: the pause between reads of the job's own file while another program holds it (read up to
+    /// <see cref="HeldReads"/> times before it counts as in use). Zero reads it once.
+    /// </param>
     public static async Task<CollisionResolution> ResolveAsync(
         string targetDir, string fileName, string? suffix, string? expectedSha256, Func<string, bool> reserved, CancellationToken ct,
-        string? ownPath = null)
+        string? ownPath = null, TimeSpan ownRetry = default)
     {
         ArgumentNullException.ThrowIfNull(reserved);
 
-        // Taken: a name another job holds, and one whose part is there but not this job's (the transport would cut a foreign
-        // "<name>.part" to nothing). For the job's own name only an unfinished part counts, not a lone state file.
+        // A transfer may write there: a name another job holds, one with an unfinished part (the transport would cut a foreign
+        // "<name>.part" to nothing), a folder.
+        bool Busy(string path) => reserved(path) || File.Exists(path + ".part") || Directory.Exists(path);
+
+        // Taken for a new download: also a lone state file, except beside the job's own name (a kill's leftover there).
         bool Taken(string path)
         {
             var own = ownPath is not null && string.Equals(Path.GetFullPath(path), Path.GetFullPath(ownPath), StringComparison.OrdinalIgnoreCase);
-            return reserved(path) || File.Exists(path + ".part") || (!own && File.Exists(path + ".part.json")) || Directory.Exists(path);
+            return Busy(path) || (!own && File.Exists(path + ".part.json"));
+        }
+
+        // The files whose content was compared and is not this download's: each is read once (a 6 GB checkpoint takes
+        // seconds, and every other download waits for the naming meanwhile).
+        var notThis = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sha = string.IsNullOrWhiteSpace(expectedSha256) ? null : expectedSha256.Trim();
+
+        // The job's own stored name first: its complete file may lie there (a kill in the transport's rename window). One that
+        // cannot be read right now (another program holds it) is neither passed over for a new name nor fetched into.
+        if (sha is not null && ownPath is not null && DownloadNames.LiesDirectlyIn(ownPath, targetDir) && File.Exists(ownPath) && !Taken(ownPath))
+        {
+            var hash = await HashPatientlyAsync(ownPath, ownRetry, ct).ConfigureAwait(false);
+            if (hash is null && File.Exists(ownPath))
+                return new CollisionResolution(ownPath, false) { InUse = true };
+
+            if (string.Equals(hash, sha, StringComparison.OrdinalIgnoreCase))
+                return new CollisionResolution(ownPath, true);
+
+            notThis.Add(Path.GetFullPath(ownPath));
         }
 
         // With a hash, every name that may hold this download already (the plain one, the suffixed one, and the numbered
         // ones up to the first gap) is looked at before a free one is taken: an earlier copy is reused, never fetched again.
-        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        // A complete file with a lone state file beside it is one too: a transfer always has its part and never writes over a
+        // file that is there, so that state is what a kill between the transport's rename and its state delete left (#53:
+        // also when the list never learned the job's name, because its save was refused).
+        if (sha is not null)
         {
             foreach (var candidate in ExistingCandidateNames(targetDir, fileName, suffix))
             {
                 var path = Path.Combine(targetDir, candidate);
-                if (File.Exists(path) && !Taken(path) && await MatchesAsync(path, expectedSha256, ct).ConfigureAwait(false))
+                if (!File.Exists(path) || Busy(path) || notThis.Contains(Path.GetFullPath(path)))
+                    continue;
+
+                if (await MatchesAsync(path, sha, ct).ConfigureAwait(false))
                     return new CollisionResolution(path, true);
+
+                notThis.Add(Path.GetFullPath(path));
             }
         }
 
@@ -61,7 +105,7 @@ public static class CollisionPolicy
             if (!File.Exists(path))
                 return new CollisionResolution(path, false);
 
-            if (await MatchesAsync(path, expectedSha256, ct).ConfigureAwait(false))
+            if (!notThis.Contains(Path.GetFullPath(path)) && await MatchesAsync(path, sha, ct).ConfigureAwait(false))
                 return new CollisionResolution(path, true);
         }
 
@@ -110,9 +154,31 @@ public static class CollisionPolicy
             && string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The file's SHA-256, read again while it is there but cannot be read (another program holds it a moment): up to
+    /// <see cref="HeldReads"/> reads, <paramref name="retry"/> apart (zero: one read). Null when it is gone or still held.
+    /// </summary>
+    internal static async Task<string?> HashPatientlyAsync(string path, TimeSpan retry, CancellationToken ct)
+    {
+        for (var read = 1; ; read++)
+        {
+            if (await HashOfAsync(path, ct).ConfigureAwait(false) is { } hash)
+                return hash;
+
+            if (retry <= TimeSpan.Zero || read >= HeldReads || !File.Exists(path))
+                return null;
+
+            await Task.Delay(retry, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Raised before each file is read for its hash (tests count the reads of their own folder).</summary>
+    internal static event Action<string>? Hashing;
+
     /// <summary>The file's SHA-256, upper-case hex; null when it cannot be read (not there, locked, access denied).</summary>
     internal static async Task<string?> HashOfAsync(string path, CancellationToken ct)
     {
+        Hashing?.Invoke(path);
         try
         {
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
