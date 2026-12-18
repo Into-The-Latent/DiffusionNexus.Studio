@@ -108,7 +108,9 @@
         _ => false,
     };
 
-    private string? ButtonTitle => Card.Action == CardAction.Download ? $"{Card.Newest!.Name} into your LoRA folder" : null;
+    private string? ButtonTitle => Card.Action != CardAction.Download ? null
+        : Card.Offer.IsModel ? $"{Card.Newest!.Name} into your folder for models"
+        : $"{Card.Newest!.Name} into your LoRA folder";
 
     /// <summary>
     /// Only a new card instance, or a mode switch, renders it again: the grid renders every tile for each click and

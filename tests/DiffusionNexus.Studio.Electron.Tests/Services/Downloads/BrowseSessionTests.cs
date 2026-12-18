@@ -35,7 +35,7 @@ public sealed class BrowseSessionTests
         _catalog.Setup(c => c.GetBaseModelsAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(["Pony", "SDXL 1.0"]);
     }
 
-    private BrowseSession Session() => new(_civitai.Object, new Mock<IApiKeys>().Object, _catalog.Object, _settings, _library, _database, _mode);
+    private BrowseSession Session() => new(_civitai.Object, new Mock<IApiKeys>().Object, _catalog.Object, _settings, _library, _database, _mode, new FakeDownloads());
 
     internal static CivitaiModel Model(int id) => new()
     {

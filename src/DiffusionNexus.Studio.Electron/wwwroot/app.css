@@ -4827,6 +4827,11 @@ html, body {
     accent-color: var(--accent);
 }
 
+/* "LoRAs | Models" (#46): the first control of the row, flush with its start. */
+.bc-tools .bc-side {
+    margin-left: 0;
+}
+
 .bc-tools-end {
     display: flex;
     align-items: center;

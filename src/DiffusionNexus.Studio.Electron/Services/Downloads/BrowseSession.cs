@@ -5,6 +5,8 @@ using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads;
+using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Downloads.Civitai.Browse;
 
 namespace DiffusionNexus.Studio.Electron.Services.Downloads;
@@ -52,7 +54,8 @@ public sealed class BrowseSession(
     IStudioSettingsStore settings,
     ILoraLibrary library,
     DiffusionNexus.Studio.Data.Store.IStudioDatabase database,
-    IContentModeService contentModes) : IDisposable
+    IContentModeService contentModes,
+    IDownloads downloads) : IDisposable
 {
     // Cancels the running batch: a new text, filter or link replaces it. Never disposed, so a late read of its token
     // cannot throw (it holds no timer).
@@ -204,9 +207,13 @@ public sealed class BrowseSession(
         }
     }
 
-    /// <summary>Whether a card would be shown now: the batch pages on until enough are.</summary>
+    /// <summary>
+    /// Whether a card would be shown now: the batch pages on until enough are. A model (#46) is installed by the queue's
+    /// finished jobs, read once per batch question.
+    /// </summary>
     private bool IsVisible(CivitaiModel model) =>
-        BrowseVisibility.IsShown(BrowseVisibility.Judge(model, Installed.Loras, isLinked: false), Filter, contentModes.Mode);
+        BrowseVisibility.IsShown(
+            BrowseVisibility.Judge(model, Installed.Loras, isLinked: false, CivitaiOffers.FinishedKeys(downloads.Current)), Filter, contentModes.Mode);
 
     /// <summary>
     /// Reads what is installed again (a download finished, the library changed or opened, "Try again"). One read at a time,

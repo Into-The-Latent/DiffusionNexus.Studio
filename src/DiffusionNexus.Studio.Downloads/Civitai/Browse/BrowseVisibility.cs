@@ -43,9 +43,11 @@ public static class BrowseVisibility
 
     /// <summary>
     /// A model as its card shows it; null for one that cannot be judged (a list the client should have made whole is null):
-    /// such a model is not shown and is counted as unreadable, never a crash of the page.
+    /// such a model is not shown and is counted as unreadable, never a crash of the page. A checkpoint or a VAE (#46) is
+    /// installed when <paramref name="finished"/> (the queue's finished jobs' keys) holds its newest version's primary file;
+    /// the library is not asked for it.
     /// </summary>
-    public static BrowseResult? Judge(CivitaiModel model, InstalledLoras installed, bool isLinked)
+    public static BrowseResult? Judge(CivitaiModel model, InstalledLoras installed, bool isLinked, IReadOnlySet<string>? finished = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(installed);
@@ -53,7 +55,9 @@ public static class BrowseVisibility
         try
         {
             var state = CivitaiOffers.NewestFirst(model).FirstOrDefault() is { } newest
-                ? CivitaiOffers.StateOf(newest, installed, NothingQueued)
+                ? CivitaiOffers.IsModelType(model.Type)
+                    ? CivitaiOffers.ModelStateOf(newest, NothingQueued, finished ?? NothingQueued)
+                    : CivitaiOffers.StateOf(newest, installed, NothingQueued)
                 : OfferState.NoFile;
 
             return new BrowseResult(
@@ -90,7 +94,8 @@ public static class BrowseVisibility
         bool isLink,
         int unreadable,
         string? problem,
-        string? text = null)
+        string? text = null,
+        IReadOnlySet<string>? finished = null)
     {
         ArgumentNullException.ThrowIfNull(models);
         ArgumentNullException.ThrowIfNull(filter);
@@ -99,7 +104,7 @@ public static class BrowseVisibility
         int hiddenByFilter = 0, hiddenBySfw = 0, unjudged = 0;
         foreach (var model in models)
         {
-            if (model is null || Judge(model, installed, isLink) is not { } result)
+            if (model is null || Judge(model, installed, isLink, finished) is not { } result)
             {
                 unjudged++;
                 continue;
