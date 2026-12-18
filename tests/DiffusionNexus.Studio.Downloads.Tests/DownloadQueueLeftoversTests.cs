@@ -1,0 +1,190 @@
+using DiffusionNexus.Studio.Downloads.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Downloads.Tests;
+
+/// <summary>The fifth review's leftovers (#53): a retried hand-over, a file held at the start, a sentence that stays, a second Remove.</summary>
+public sealed partial class DownloadQueueTests
+{
+    // ---------- 1: a retried hand-over is a run a removal waits for ----------
+
+    [Fact]
+    public async Task ARemovalDuringARetriedHandOver_WaitsForIt()
+    {
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request(sha256: Wait.Sha256("the bytes")) with { Payload = "{}" }])).Single();
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await Wait.Until(() => Job(queue, Key).HandOverOpen, "the hand-over to stay open");
+
+        var release = new TaskCompletionSource();
+        _handler.Answer = null;
+        _handler.Gate = release.Task;
+        var retry = queue.RetryArrivalAsync(job.Id);
+        await Wait.Until(() => _handler.Arrived.Count == 2, "the retried hand-over to begin");
+
+        var removal = queue.RemoveAsync(job.Id);
+        var removedBeforeTheHandOverEnded = await Task.WhenAny(removal, Task.Delay(500)) == removal;
+
+        // The same key again while the retried hand-over still runs: it waits for the removal, so its file is not handed over
+        // a second time meanwhile.
+        var addedAgain = queue.AddAsync([Request(sha256: Wait.Sha256("the bytes")) with { Payload = "{}" }]);
+        await Task.Delay(200);
+        var handOversMeanwhile = _handler.Arrived.Count;
+
+        release.SetResult();
+        await retry;
+        await removal;
+        await addedAgain;
+
+        removedBeforeTheHandOverEnded.Should().BeFalse("a removal waits for a hand-over, also a retried one");
+        handOversMeanwhile.Should().Be(2, "the file is never handed to the library twice at once");
+        File.Exists(Path.Combine(Loras, "toy.safetensors")).Should().BeTrue("a complete file is never deleted");
+    }
+
+    [Fact]
+    public async Task ARetriedHandOver_StaysOnTheFinishedList_AndIsNotCountedAsBeingAdded()
+    {
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request() with { Payload = "{}" }])).Single();
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await Wait.Until(() => Job(queue, Key).HandOverOpen, "the hand-over to stay open");
+
+        var release = new TaskCompletionSource();
+        _handler.Answer = null;
+        _handler.Gate = release.Task;
+        var retry = queue.RetryArrivalAsync(job.Id);
+        await Wait.Until(() => _handler.Arrived.Count == 2, "the retried hand-over to begin");
+
+        // The queue's list shows only jobs that are not done: its line must not count one it does not show.
+        Job(queue, Key).State.Should().Be(DownloadState.Done);
+        Job(queue, Key).HandingOver.Should().BeFalse();
+
+        release.SetResult();
+        await retry;
+        Job(queue, Key).HandOverOpen.Should().BeFalse();
+    }
+
+    // ---------- 2: a file another program holds at the start is not a stranger's ----------
+
+    [Fact]
+    public async Task AKillInTheRenameWindow_WithTheFileHeldAtTheStart_IsNotDownloadedAgain()
+    {
+        var path = ListWithARunningJob(Request(size: "the bytes".Length, sha256: Wait.Sha256("the bytes"), suffix: "42"));
+        File.WriteAllText(path, "the bytes");
+        File.WriteAllText(path + ".part.json", "{}");
+
+        DownloadQueue queue;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            queue = await StartedQueue();
+            await StateIs(queue, Key, DownloadState.Failed);
+            Job(queue, Key).Message.Should().Be($"The file is in use by another program right now: {path}");
+
+            // "Try again" while it is still held: the job's own name is not passed over for a new one.
+            queue.Resume(Job(queue, Key).Id);
+            await Task.Delay(300);
+            await StateIs(queue, Key, DownloadState.Failed);
+            Job(queue, Key).Message.Should().Be($"The file is in use by another program right now: {path}");
+        }
+
+        _transport.Fetches.Should().BeEmpty("the file was only held a moment");
+        Directory.GetFiles(Loras).Select(Path.GetFileName).Should().NotContain("toy_42.safetensors");
+
+        // Once free, "Try again" finds its own file: done, without a transfer.
+        queue.Resume(Job(queue, Key).Id);
+        await StateIs(queue, Key, DownloadState.Done);
+        _transport.Fetches.Should().BeEmpty();
+        Job(queue, Key).FinalPath.Should().Be(path);
+    }
+
+    // ---------- 3: "not right now" goes once the file is its own again ----------
+
+    [Fact]
+    public async Task TheDriveAwaySentence_OnADoneJob_GoesWhenTheDriveIsBack()
+    {
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request()]);
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, Key, DownloadState.Done);
+        Job(queue, Key).HandOverOpen.Should().BeFalse();
+        var path = Job(queue, Key).FinalPath!;
+
+        File.Move(path, path + ".away");
+        _reachable = _ => false;
+        await queue.AddAsync([Request()]);
+        Job(queue, Key).Message.Should().StartWith("The drive is not there right now");
+
+        File.Move(path + ".away", path);
+        _reachable = _ => true;
+        await queue.AddAsync([Request()]);
+
+        Job(queue, Key).Message.Should().BeNull("the drive is back and the file is its own");
+        _transport.Fetches.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task TheInUseSentence_OnADoneJob_GoesWhenTheFileIsFree()
+    {
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request(sha256: Wait.Sha256("the bytes"))]);
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, Key, DownloadState.Done);
+        var path = Job(queue, Key).FinalPath!;
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            await queue.AddAsync([Request(sha256: Wait.Sha256("the bytes"))]);
+        Job(queue, Key).Message.Should().Be($"The file is in use by another program right now: {path}");
+
+        await queue.AddAsync([Request(sha256: Wait.Sha256("the bytes"))]);
+
+        Job(queue, Key).Message.Should().BeNull();
+    }
+
+    // ---------- 5: a second Remove waits for the first ----------
+
+    [Fact]
+    public async Task ASecondRemove_WhileTheFirstRuns_WaitsForIt()
+    {
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        var fetch = await _transport.FetchNumberAsync(1);
+        _transport.Partials[fetch.Request.DestinationPath] = 5 * MB;
+        _transport.DeleteFailures = 5; // the part is held a second: the first removal takes that long
+
+        var first = queue.RemoveAsync(job.Id);
+        await Task.Delay(50);
+        var second = queue.RemoveAsync(job.Id);
+        await Task.Delay(50);
+
+        second.IsCompleted.Should().BeFalse("the removal the second caller asked for has not ended");
+        await first;
+        await second;
+        queue.Current.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ASecondRemove_OfARemovalThatFails_IsAnsweredWhenItHasFailed()
+    {
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        var fetch = await _transport.FetchNumberAsync(1);
+        _transport.Partials[fetch.Request.DestinationPath] = 5 * MB;
+        _transport.DeleteFailures = 100; // the part never goes
+
+        var first = queue.RemoveAsync(job.Id);
+        await Task.Delay(50);
+        var second = queue.RemoveAsync(job.Id);
+        await Task.Delay(50);
+        second.IsCompleted.Should().BeFalse();
+
+        await second;
+
+        // The second caller is answered once the first removal has ended, and sees what came of it.
+        Job(queue, Key).State.Should().Be(DownloadState.Failed);
+        Job(queue, Key).Message.Should().StartWith("The download was stopped, but what had arrived could not be deleted:");
+        await first;
+    }
+}

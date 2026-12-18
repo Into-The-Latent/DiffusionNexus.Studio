@@ -3,7 +3,14 @@ using System.Security.Cryptography;
 namespace DiffusionNexus.Studio.Downloads;
 
 /// <summary>Where a download may land, and whether a file already there is byte-identical to it (no transfer needed).</summary>
-public sealed record CollisionResolution(string TargetPath, bool ExistingContentMatches);
+public sealed record CollisionResolution(string TargetPath, bool ExistingContentMatches)
+{
+    /// <summary>
+    /// The job's own stored name holds a file that cannot be read right now (another program holds it): it is neither passed
+    /// over for a new name nor fetched into. <see cref="TargetPath"/> is that name.
+    /// </summary>
+    public bool InUse { get; init; }
+}
 
 /// <summary>
 /// The one collision rule for every download, ported from the old app's <c>DownloadCollisionPolicy</c>. Civitai file names
@@ -40,15 +47,39 @@ public static class CollisionPolicy
             return reserved(path) || File.Exists(path + ".part") || (!own && File.Exists(path + ".part.json")) || Directory.Exists(path);
         }
 
+        // The files whose content was compared and is not this download's: each is read once (a 6 GB checkpoint takes
+        // seconds, and every other download waits for the naming meanwhile).
+        var notThis = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sha = string.IsNullOrWhiteSpace(expectedSha256) ? null : expectedSha256.Trim();
+
+        // The job's own stored name first: its complete file may lie there (a kill in the transport's rename window). One that
+        // cannot be read right now (another program holds it) is neither passed over for a new name nor fetched into.
+        if (sha is not null && ownPath is not null && DownloadNames.LiesDirectlyIn(ownPath, targetDir) && File.Exists(ownPath) && !Taken(ownPath))
+        {
+            var hash = await HashOfAsync(ownPath, ct).ConfigureAwait(false);
+            if (hash is null && File.Exists(ownPath))
+                return new CollisionResolution(ownPath, false) { InUse = true };
+
+            if (string.Equals(hash, sha, StringComparison.OrdinalIgnoreCase))
+                return new CollisionResolution(ownPath, true);
+
+            notThis.Add(Path.GetFullPath(ownPath));
+        }
+
         // With a hash, every name that may hold this download already (the plain one, the suffixed one, and the numbered
         // ones up to the first gap) is looked at before a free one is taken: an earlier copy is reused, never fetched again.
-        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        if (sha is not null)
         {
             foreach (var candidate in ExistingCandidateNames(targetDir, fileName, suffix))
             {
                 var path = Path.Combine(targetDir, candidate);
-                if (File.Exists(path) && !Taken(path) && await MatchesAsync(path, expectedSha256, ct).ConfigureAwait(false))
+                if (!File.Exists(path) || Taken(path) || notThis.Contains(Path.GetFullPath(path)))
+                    continue;
+
+                if (await MatchesAsync(path, sha, ct).ConfigureAwait(false))
                     return new CollisionResolution(path, true);
+
+                notThis.Add(Path.GetFullPath(path));
             }
         }
 
@@ -61,7 +92,7 @@ public static class CollisionPolicy
             if (!File.Exists(path))
                 return new CollisionResolution(path, false);
 
-            if (await MatchesAsync(path, expectedSha256, ct).ConfigureAwait(false))
+            if (!notThis.Contains(Path.GetFullPath(path)) && await MatchesAsync(path, sha, ct).ConfigureAwait(false))
                 return new CollisionResolution(path, true);
         }
 
@@ -110,9 +141,13 @@ public static class CollisionPolicy
             && string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Raised before each file is read for its hash (tests count the reads of their own folder).</summary>
+    internal static event Action<string>? Hashing;
+
     /// <summary>The file's SHA-256, upper-case hex; null when it cannot be read (not there, locked, access denied).</summary>
     internal static async Task<string?> HashOfAsync(string path, CancellationToken ct)
     {
+        Hashing?.Invoke(path);
         try
         {
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
