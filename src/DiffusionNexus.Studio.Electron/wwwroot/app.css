@@ -2078,6 +2078,107 @@ html, body {
     border-color: #4a4a4a;
 }
 
+/* What Civitai has of the LoRA (#45): the banner for a newer version (the mockup's .upd) and one row per version (its
+   .ver, without the tick). Both wrap rather than overflow at the panel's narrowest (a 1,000 px window, sidebar open). */
+.lv-update {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 8px 10px;
+    border: 1px solid #1d6b62;
+    border-radius: 7px;
+    background: rgba(31, 184, 166, .08);
+}
+
+.lv-update span {
+    flex: 1 1 160px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.lv-update-go {
+    flex: none;
+    max-width: 100%;
+    padding: 4px 10px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #262626;
+    color: #ddd;
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+.lv-update-go:hover:not(:disabled) {
+    border-color: #5a5a5a;
+}
+
+.lv-update-go.go {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
+.lv-update-go.go:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+.lv-update-go:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.lv-detail-body p.dl-error {
+    color: #ff9b9b;
+}
+
+.lv-ver {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 6px;
+    padding: 7px 10px;
+    border: 1px solid #363636;
+    border-radius: 7px;
+}
+
+.lv-ver-name {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.lv-ver .vn {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.lv-ver .vm {
+    color: var(--muted);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.lv-ver-state {
+    display: flex;
+    align-items: center;
+    font-size: 11.5px;
+    white-space: nowrap;
+}
+
+.lv-civitai .lv-ver-all {
+    font-size: 12px;
+}
+
 .lv-copy-words {
     margin-top: 6px;
     font: inherit;
@@ -4132,7 +4233,8 @@ html, body {
     font-size: 11.5px;
 }
 
-.dl-ver .chip {
+.dl-ver .chip,
+.lv-ver .chip {
     padding: 1px 7px;
     border-radius: 9px;
     background: #333;
@@ -4141,12 +4243,14 @@ html, body {
     white-space: nowrap;
 }
 
-.dl-ver .chip.have {
+.dl-ver .chip.have,
+.lv-ver .chip.have {
     background: rgba(31, 184, 166, .18);
     color: #9fe3d9;
 }
 
-.dl-ver .chip.paid {
+.dl-ver .chip.paid,
+.lv-ver .chip.paid {
     background: rgba(240, 179, 94, .16);
     color: #ffd68a;
 }

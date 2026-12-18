@@ -1,0 +1,338 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Data.Library
+@using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@inject ICivitaiOffers Offers
+@inject IDownloads Downloads
+@inject ILoraLibrary Library
+@inject DownloadPrompt Prompt
+@inject DownloadsPanelState Panel
+
+@* The detail panel's part for Civitai (#45): a banner when Civitai has a newer version of what is installed, and every
+   version of the card's page with what it is to the user. It asks Civitai when the card's panel opens (never at app
+   start, never for the whole library), only through ICivitaiOffers, and may fail without touching the local part above
+   and below it. Nothing here downloads, queues or opens a dialog of its own: one click goes through RequestsAsync +
+   IDownloads.AddAsync, every other version through DownloadPrompt. *@
+@if (_offer is { IsLora: true } offer && NewerVersion.Of(offer) is { } newer)
+{
+    <div class="lv-update">
+        <span>A newer version is on Civitai: @newer.Name</span>
+        @if (newer.State == OfferState.InQueue)
+        {
+            <button type="button" class="lv-update-go" @onclick="() => Panel.Open()">Downloading…</button>
+        }
+        else
+        {
+            <button type="button" class="lv-update-go go" disabled="@_busy" @onclick="() => DownloadNewerAsync(offer, newer)">@DownloadLabel(newer)</button>
+        }
+    </div>
+}
+@if (_clickError is not null)
+{
+    <p class="dl-error" role="alert">@_clickError</p>
+}
+
+<section class="lv-detail-section lv-civitai">
+    <h6>On Civitai</h6>
+    @if (Card.CivitaiPageId is null)
+    {
+        <p class="lv-detail-none">This LoRA is not on Civitai.</p>
+    }
+    else if (_asking)
+    {
+        <LibraryWaiting Text="Asking Civitai" Class="lv-civitai-status" />
+    }
+    else if (_problem is { } problem)
+    {
+        <p class="lv-detail-none">
+            @ProblemText(problem)
+            @if (problem.Problem != OfferProblem.NotFound)
+            {
+                <text> </text><button type="button" class="text-button" @onclick="AskAgainAsync">Try again</button>
+            }
+        </p>
+    }
+    else if (_offer is { } shown)
+    {
+        var rows = _showAll ? shown.Versions : shown.Versions.Take(FirstRows).ToList();
+        @foreach (var version in rows)
+        {
+            var meta = Meta(version);
+            <div class="lv-ver" @key="version.VersionId">
+                <span class="lv-ver-name">
+                    <span class="vn">@version.Name</span>
+                    @if (meta.Length > 0)
+                    {
+                        <span class="vm">@meta</span>
+                    }
+                </span>
+                <span class="lv-ver-state">
+                    @switch (version.State)
+                    {
+                        case OfferState.Installed:
+                            <span class="chip have">Installed</span>
+                            break;
+                        case OfferState.InQueue:
+                            <span class="chip">Downloading</span>
+                            break;
+                        case OfferState.Free when shown.IsLora:
+                            <button type="button" class="text-button" @onclick="() => AskFor(shown, version)">Download…</button>
+                            break;
+                        case OfferState.EarlyAccess:
+                            <span class="chip paid" title="@FreeOn(version)">Early access</span>
+                            break;
+                        case OfferState.Paid:
+                            <span class="chip paid">Paid</span>
+                            break;
+                        case OfferState.NoFile:
+                            <span class="chip">No file</span>
+                            break;
+                    }
+                </span>
+            </div>
+        }
+        @if (!_showAll && shown.Versions.Count > FirstRows)
+        {
+            <button type="button" class="text-button lv-ver-all" @onclick="() => _showAll = true">Show all @shown.Versions.Count</button>
+        }
+        @if (!shown.IsLora)
+        {
+            <p class="lv-detail-none">@CivitaiOffers.NotALoraText(shown.Type)</p>
+        }
+    }
+</section>
+
+@code {
+    /// <summary>The card whose Civitai page is shown. A new instance with the same key (a reload) asks nothing.</summary>
+    [Parameter, EditorRequired] public LoraCard Card { get; set; } = default!;
+
+    /// <summary>Who asked, for the panel's "from …".</summary>
+    public const string AskedBy = "LoRA Viewer";
+
+    /// <summary>A long list shows this many rows, then "Show all {n}".</summary>
+    private const int FirstRows = 5;
+
+    // The card asked for, and the question's cancellation. A new card cancels the old question; its answer, should it
+    // still arrive, is dropped because it is not the current question any more (the detail panel's pattern). Never
+    // disposed: a late read of the token cannot throw then.
+    private string? _askedKey;
+    private CancellationTokenSource? _ask;
+    private bool _disposed;
+
+    private bool _asking;
+    private ModelOffer? _offer;
+    private OfferAnswer? _problem;
+    private string? _clickError;
+    private bool _busy;
+    private bool _showAll;
+
+    // Only the newest refresh's answer is taken.
+    private int _refreshes;
+
+    /// <summary>The folder of the card's shown file: a version from here goes beside it. Null when it cannot be named.</summary>
+    private string? Beside => Path.GetDirectoryName(Card.FilePath) is { } folder && !string.IsNullOrWhiteSpace(folder) ? folder : null;
+
+    protected override void OnInitialized()
+    {
+        Downloads.Changed += OnQueueOrLibraryChanged;
+        Library.CardsChanged += OnQueueOrLibraryChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.Equals(Card.Key, _askedKey, StringComparison.Ordinal))
+            return;
+
+        _askedKey = Card.Key;
+        _ask?.Cancel();
+        var ask = _ask = new CancellationTokenSource();
+
+        // Nothing of the previous card stays while the next one is asked for.
+        _offer = null;
+        _problem = null;
+        _clickError = null;
+        _busy = false;
+        _showAll = false;
+        _asking = Card.CivitaiPageId is not null;
+
+        if (Card.CivitaiPageId is { } pageId)
+            await AskAsync(pageId, ask);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _ask?.Cancel();
+        Downloads.Changed -= OnQueueOrLibraryChanged;
+        Library.CardsChanged -= OnQueueOrLibraryChanged;
+    }
+
+    // A question is current while the block lives and no later card replaced it.
+    private bool IsCurrent(CancellationTokenSource ask) => !_disposed && ReferenceEquals(ask, _ask);
+
+    private async Task AskAsync(int pageId, CancellationTokenSource ask)
+    {
+        OfferAnswer answer;
+        try
+        {
+            answer = await Offers.FindAsync(pageId, ask.Token);
+        }
+        catch (OperationCanceledException) when (ask.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            // Said in the block; the local part and the circuit live on.
+            answer = new OfferAnswer(null, OfferProblem.Failed, CivitaiOffers.FailedText);
+        }
+
+        if (!IsCurrent(ask))
+            return;
+
+        _asking = false;
+        _offer = answer.Offer;
+        _problem = answer.Offer is null ? answer : null;
+    }
+
+    /// <summary>"Try again": asks once more, once per click.</summary>
+    private Task AskAgainAsync()
+    {
+        if (_ask is not { } ask || Card.CivitaiPageId is not { } pageId)
+            return Task.CompletedTask;
+
+        _problem = null;
+        _asking = true;
+        return AskAsync(pageId, ask);
+    }
+
+    private static string ProblemText(OfferAnswer answer) => answer.Problem switch
+    {
+        OfferProblem.NotFound => "This LoRA is no longer on Civitai.",
+        OfferProblem.TryLater => CivitaiOffers.TryLaterText,
+        OfferProblem.Failed => CivitaiOffers.FailedText,
+        _ => answer.Text ?? CivitaiOffers.FailedText,
+    };
+
+    /// <summary>"{base model} · {size}", either part left out when it is unknown.</summary>
+    private static string Meta(VersionOffer version) =>
+        string.Join(" · ", new[] { version.BaseModel, version.SizeBytes is null ? null : SizeText.Of(version.SizeBytes) }.Where(p => !string.IsNullOrWhiteSpace(p)));
+
+    private static string DownloadLabel(VersionOffer version) =>
+        version.SizeBytes is null ? "Download" : $"Download · {SizeText.Of(version.SizeBytes)}";
+
+    private static string? FreeOn(VersionOffer version) =>
+        version.FreeAt is { } at ? $"Free on {at.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}" : null;
+
+    /// <summary>"Download…" on a row: the one dialog, with that version ticked, starting beside the shown file.</summary>
+    private void AskFor(ModelOffer offer, VersionOffer version) =>
+        Prompt.Ask(offer with { LinkedVersionId = version.VersionId }, AskedBy, Beside);
+
+    /// <summary>
+    /// The banner's one click: the newer version beside the shown file, not sorted, so it joins the same card. Without a
+    /// folder to name, or when no request came back, the dialog opens instead.
+    /// </summary>
+    private async Task DownloadNewerAsync(ModelOffer offer, VersionOffer newer)
+    {
+        if (_busy || _ask is not { } ask)
+            return;
+
+        var linked = offer with { LinkedVersionId = newer.VersionId };
+        if (Beside is not { } folder)
+        {
+            Prompt.Ask(linked, AskedBy);
+            return;
+        }
+
+        _busy = true;
+        _clickError = null;
+        try
+        {
+            var requests = (await Offers.RequestsAsync(offer, [newer.VersionId], folder, sort: false, AskedBy)).Requests;
+            if (requests.Count == 0)
+            {
+                Prompt.Ask(linked, AskedBy, folder);
+                return;
+            }
+
+            await Downloads.AddAsync(requests);
+        }
+        catch (OfferRefusedException refused)
+        {
+            // The library has it by now (another download a moment ago), or cannot say what it has: never a download on a
+            // guess. The rows are judged again, so they say what the refusal said.
+            if (IsCurrent(ask))
+            {
+                _clickError = refused.Message;
+                await RefreshAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            if (IsCurrent(ask))
+            {
+                _clickError = $"The download could not be added: {ex.Message}";
+                await RefreshAsync();
+            }
+        }
+        finally
+        {
+            if (IsCurrent(ask))
+                _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// The offer judged again by what is installed and queued now, without a call to Civitai. Only the newest refresh's
+    /// answer is taken; one that answers a problem or fails keeps the rows that are shown.
+    /// </summary>
+    private async Task RefreshAsync()
+    {
+        if (_offer is not { } offer || _ask is not { } ask)
+            return;
+
+        var refresh = ++_refreshes;
+        OfferAnswer answer;
+        try
+        {
+            answer = await Offers.RefreshAsync(offer, ask.Token);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        if (!IsCurrent(ask) || refresh != _refreshes || answer.Offer is not { } judged)
+            return;
+
+        _offer = judged;
+    }
+
+    // ---------- events: raised on any thread, worked on the component's dispatcher ----------
+
+    private void OnQueueOrLibraryChanged()
+    {
+        if (_disposed)
+            return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed || _offer is null)
+                    return;
+
+                await RefreshAsync();
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+        }
+    }
+}

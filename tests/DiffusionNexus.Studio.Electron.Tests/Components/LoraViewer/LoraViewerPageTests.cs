@@ -73,6 +73,12 @@ public class LoraViewerPageTests : BunitContext
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
 
+        // The detail panel's block "On Civitai" (#45): the fixture cards have no Civitai page, so it asks nothing.
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(new FakeCivitaiOffers());
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
+
         // The page as the circuit renders it; the static prerender reads nothing (its own test). After the services:
         // this resolves the renderer.
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));

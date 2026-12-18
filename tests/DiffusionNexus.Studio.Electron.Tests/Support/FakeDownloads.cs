@@ -136,11 +136,19 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     /// <summary>The model ids asked for, in order.</summary>
     public List<int> IdLookups { get; } = [];
 
+    /// <summary>The token of each lookup by id, in order.</summary>
+    public List<CancellationToken> IdTokens { get; } = [];
+
+    /// <summary>
+    /// A lookup by id held by <see cref="Gate"/> ignores its token on purpose: a test can let a lookup the page gave up on
+    /// answer late, and check that the answer is dropped.
+    /// </summary>
     public async Task<OfferAnswer> FindAsync(int modelId, CancellationToken ct = default)
     {
         IdLookups.Add(modelId);
+        IdTokens.Add(ct);
         if (Gate is { } gate)
-            await gate.Task.WaitAsync(ct);
+            await gate.Task;
 
         return ById.TryGetValue(modelId, out var answer)
             ? answer

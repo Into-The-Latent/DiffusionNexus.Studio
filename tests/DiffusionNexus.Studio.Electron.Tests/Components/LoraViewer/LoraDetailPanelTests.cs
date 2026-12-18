@@ -33,6 +33,7 @@ public class LoraDetailPanelTests : BunitContext
     private readonly FakeLegacyImportService _import = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeClipboard _clipboard = new();
+    private readonly FakeCivitaiOffers _offers = new();
 
     private readonly LoraCard _neon = Card(1, "Neon", triggerWords: ["neon"]);
     private readonly LoraCard _forest = Card(2, "Forest");
@@ -55,6 +56,12 @@ public class LoraDetailPanelTests : BunitContext
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
+
+        // The block "On Civitai" (#45): the fixture cards have no Civitai page, so it asks nothing.
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(_offers);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
 
         // The page as the circuit renders it (after the services: this resolves the renderer).
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
@@ -755,6 +762,89 @@ public class LoraDetailPanelTests : BunitContext
         cut.FindAll(".lv-detail").Should().BeEmpty();
         cut.Markup.Should().NotContain("Neon Alley");
         cut.Find(".lv-main").ClassList.Should().NotContain("with-detail");
+    }
+
+    // ---------- #45: the block "On Civitai", and the library changing under an open panel ----------
+
+    [Fact]
+    public void TheLibraryChanged_ReadsAgain_KeepsTheSelectedVersion_AndTheFocus()
+    {
+        var cut = OpenNeon();
+        cut.Find("select.lv-version").Change("11");
+        cut.WaitForAssertion(() => cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors"));
+        var strip = cut.FindComponent<LoraPictureStrip>().Instance;
+        var focusCalls = JSInterop.Invocations[FocusIdentifier].Count;
+
+        // A download put v1.0 into the library: the detail now says so.
+        _library.Details[_neon.Key] = NeonDetail() with
+        {
+            Versions = [.. NeonDetail().Versions.Select(v => v.Id == 10 ? v with { IsInstalled = true } : v)],
+        };
+        _library.RaiseCardsChanged();
+
+        cut.WaitForAssertion(() => cut.FindAll("select.lv-version option").Select(o => o.TextContent)
+            .Should().Equal("v2.0 · installed", "v1.5 · installed", "v1.0 · installed"));
+        _library.DetailReads.Should().Equal(_neon.Key, _neon.Key);
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("11", "the version the user was looking at stays");
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors");
+        cut.FindComponent<LoraPictureStrip>().Instance.Should().BeSameAs(strip, "the strip is not rebuilt");
+        JSInterop.Invocations[FocusIdentifier].Should().HaveCount(focusCalls, "the focus does not jump");
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AQuietReadThatFails_KeepsWhatIsShown()
+    {
+        var cut = OpenNeon();
+        cut.Find("select.lv-version").Change("11");
+
+        _library.DetailErrors[_neon.Key] = new InvalidOperationException("database is locked");
+        _library.RaiseCardsChanged();
+
+        cut.WaitForAssertion(() => _library.DetailReads.Should().HaveCount(2));
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley");
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("11");
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+        cut.Markup.Should().NotContain("database is locked");
+
+        // Nor does one that finds no detail: the card list decides whether the card is gone.
+        _library.DetailErrors.Remove(_neon.Key);
+        _library.Details.Remove(_neon.Key);
+        _library.RaiseCardsChanged();
+        cut.WaitForAssertion(() => _library.DetailReads.Should().HaveCount(3));
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors");
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheBlock_IsNotShown_WhenTheLoraIsGone()
+    {
+        // Shown with the detail, under the base-model chips and above the version select.
+        var cut = OpenNeon();
+        var children = cut.Find(".lv-detail-body").Children.ToList();
+        int IndexOf(string selector) => children.FindIndex(c => c.Matches(selector) || c.QuerySelector(selector) is not null);
+        IndexOf(".lv-civitai").Should().Be(IndexOf(".lv-detail-base") + 1);
+        IndexOf("select.lv-version").Should().Be(IndexOf(".lv-civitai") + 1);
+        cut.Find(".lv-civitai").TextContent.Should().Contain("This LoRA is not on Civitai.");
+
+        // Not while the local detail loads, not for a failed load, not for a LoRA no longer in the library.
+        var gate = Hold(_forest);
+        CardTile(cut, "Forest").DoubleClick();
+        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading");
+        cut.FindAll(".lv-civitai").Should().BeEmpty();
+        cut.InvokeAsync(gate.SetResult);
+
+        _library.DetailGates.Clear();
+        _library.Details.Remove(_neon.Key);
+        CardTile(cut, "Neon").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-status").TextContent.Should().Be("This LoRA is no longer in the library."));
+        cut.FindAll(".lv-civitai").Should().BeEmpty();
+
+        _library.DetailErrors[_forest.Key] = new InvalidOperationException("database is locked");
+        CardTile(cut, "Forest").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-status").TextContent.Should().StartWith("The details could not be loaded"));
+        cut.FindAll(".lv-civitai").Should().BeEmpty();
+        _offers.IdLookups.Should().BeEmpty("no fixture card has a Civitai page");
     }
 
     // ---------- LoraPicture ----------
