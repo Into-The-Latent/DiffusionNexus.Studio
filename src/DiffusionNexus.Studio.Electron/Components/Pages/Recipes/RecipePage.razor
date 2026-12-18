@@ -161,8 +161,11 @@
                     {
                         var data = recipe.Data;
                         var missing = data.Source == RecipeDataSource.SettingsText ? NoneGiven : Unknown;
-                        @TextField("rc-prompt", "Prompt", data.Prompt ?? missing, data.Prompt)
-                        @TextField("rc-negative", "Negative prompt", data.NegativeZeroedOut ? ZeroedNegativeText : data.NegativePrompt ?? missing, data.NegativeZeroedOut ? null : data.NegativePrompt)
+                        // "Negative prompt: " with nothing after it is a text without one, as is a missing line.
+                        var prompt = string.IsNullOrWhiteSpace(data.Prompt) ? null : data.Prompt;
+                        var negative = data.NegativeZeroedOut || string.IsNullOrWhiteSpace(data.NegativePrompt) ? null : data.NegativePrompt;
+                        @TextField("rc-prompt", "Prompt", prompt ?? missing, prompt)
+                        @TextField("rc-negative", "Negative prompt", data.NegativeZeroedOut ? ZeroedNegativeText : negative ?? missing, negative)
                         <div class="facts">
                             <div><small>Steps</small>@(data.Steps?.ToString(CultureInfo.InvariantCulture) ?? Unknown)</div>
                             <div><small>CFG</small>@(Number(data.Cfg) ?? Unknown)</div>

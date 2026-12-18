@@ -5232,6 +5232,8 @@ html, body {
 
 .rc-page {
     font-size: 12.5px;
+    /* The page's own width decides the layout: the sidebar and the downloads panel take their share of the window. */
+    container-type: inline-size;
 }
 
 .rc-page .b {
@@ -5519,6 +5521,10 @@ html, body {
     background: #1b1b1c;
     line-height: 1.5;
     overflow-wrap: anywhere;
+}
+
+/* The text's own line breaks stay; the markup's do not. */
+.prompt .rc-text {
     white-space: pre-wrap;
 }
 
@@ -5559,6 +5565,26 @@ html, body {
     display: block;
     color: var(--muted);
     font-size: 10.5px;
+}
+
+/* Narrow (1,000 px with the sidebar and the panel open): one column, the picture above, no wider than it needs. */
+@container (max-width: 760px) {
+    .recipe {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rc-left {
+        max-width: 320px;
+    }
+
+    .res {
+        grid-template-columns: 18px 36px minmax(0, 1fr) auto;
+    }
+
+    .res .w {
+        grid-column: 3 / -1;
+        text-align: left;
+    }
 }
 
 /* ---------------------------------------------------------------------------

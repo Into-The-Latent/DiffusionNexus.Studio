@@ -250,6 +250,16 @@ public sealed class RecipePageTests : BunitContext
     }
 
     [Fact]
+    public void AnEmptyNegative_ReadsNoneGiven_AndCopiesNothing()
+    {
+        // "Negative prompt: " with nothing after it (Civitai image 65653762): the parser keeps the empty text.
+        var cut = Open(Recipe(data: Data with { NegativePrompt = "" }));
+
+        cut.Find(".rc-field.rc-negative .rc-text").TextContent.Should().Be("none given");
+        cut.Find(".rc-field.rc-negative .rc-copy").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
     public void NoData_SaysSo_AndStillListsTheLoras()
     {
         var data = ImageRecipeData.Empty(RecipeFileFormat.Png) with { SavedBy = "Topaz Gigapixel 1.3.0" };
