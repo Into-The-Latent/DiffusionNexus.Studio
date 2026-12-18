@@ -138,3 +138,121 @@ Class layout inside the two new projects, the persistence format of the queue, t
     `ApiKeys.SaveAsync` refuses it. `ApiKeyCheck` answers `NotChecked` for any other failure of building or sending the request.
   - New singleton `ModelFolderChanges`; both folder sections read the file again when their list changed elsewhere (also by a
     section that was left), never on their own raise.
+
+### #43 The download system (2026-12-18)
+
+- **No `IDownloadSource`.** The diagram above names one; the plan decided against it: a request is plain data with
+  `DownloadAuth`, and the queue reads the key when a transfer starts.
+- **The transport is the SDK's 2.8.0** (`SdkFileTransport`), from GitHub Packages through `nuget.config` and
+  `GITHUB_PACKAGES_TOKEN`; the workflows map `PACKAGES_READ_TOKEN` to it. New packages through it: CommunityToolkit.Mvvm 8.4.2
+  (MIT), Serilog 4.4.0 and Serilog.Sinks.File 7.0.0 (Apache-2.0), System.CodeDom and System.Management 10.0.13 (MIT).
+  Dependabot gets no registry entry for the feed, as in the installer repo.
+- The queue's class is `DownloadQueue` (a class `Downloads` would clash with the namespace `DiffusionNexus.Studio.Downloads`).
+- `DownloadsSnapshot` has a third member, `Notice`: the panel's sentence about a list that was set aside.
+- `OfferAnswer` has a fourth member, `RetryAfter`, for "Civitai asks to wait a moment"; `OfferProblem.LibraryNotReady` is new.
+- The Downloads project references Data as well (the LoRA handler and the offers use `ILoraLibrary`).
+- A handler's sentence, or its exception, makes the queue hand the job over again at the next start (generic, not LoRA-only).
+- 403 without a key is `NeedsKey` (the plan named 401 only); a failure without a status is diagnosed: the folder is gone →
+  `FolderUnusable`, the drive under 200 MB → `NoSpace`, the part kept → `Connection`, else `Other` with the transport's sentence.
+- The collision rule never hands out a name that holds other content, also not the `{stem}_{version id}` one the old app reused.
+- "Not enough room on D: …": the drive's colon is the sentence's own.
+- The "New" mark follows the queue (a LoRA job done in this session without a handler sentence), not a call from the handler.
+- **Thumbnails of downloaded LoRAs are left for their own issue:** none is fetched; the pictures show through the picture
+  endpoint's redirect to Civitai.
+- The layout's notice ("N downloads added") sits above a page's own (`Toast Class="shell"`), so both can show at once.
+- Status mapping, checked with real SDK results: 401/403 without a key → NeedsKey, with one → Refused; 404/410 → Gone;
+  5xx and 429 with the part kept → Connection; no status, part kept → Connection (or NoSpace / FolderUnusable when the drive is
+  full or the folder gone); HashMismatch → Damaged; anything else → Other with the SDK's sentence.
+- **The check in the running app** (headless, scratch folders, anonymous): a link on the Datasets page → "Civitai link" →
+  dialog → the file (9.1 MB) under its real name with Civitai's SHA-256, no part left, the card with "New", its pictures and
+  details. A 243 MB file stopped by killing the process at 120 MB went on by itself after the start and ended with the right
+  hash; the second run fetched only the rest. The same link again: "Installed", not tickable. A version Civitai gives only with
+  a key: "Civitai wants a key for this download. Add one in Settings." with "Open Settings". No key in the data folder;
+  `downloads.json` was valid JSON after the kill. At 1,000 px the open panel and the header do not overlap.
+  It found three faults, fixed in four commits: the "New" mark missed a LoRA that arrived before the viewer was first
+  opened; a row kept a failed job's "running" line (Blazor does not render an unchanged child, and the row took what it showed
+  after the render); and a failed job counted as "Downloading" in the dialog.
+
+### #43 review round 1 (2026-12-18)
+
+- A job being removed is marked in the step that cancels its run, so it is never started, resumed or counted again; its part
+  goes only once its run has ended.
+- A file that arrived is marked (saved) before its handler runs: closing Studio meanwhile never downloads it a second time.
+- A name counts as free only when neither it nor its `.part` / `.part.json` exists (a foreign part file is never cut to
+  nothing); the collision suffix is made safe; every path is checked to lie in its folder right before the transfer.
+- Free space and the drive's name follow junctions (Windows asked for the folder itself).
+- Long names are shortened so the part's state stays within 240 characters; the list is written durably.
+- A file saved outside the LoRA folders is not called "In your library" (row and dialog say so); a hand-over that failed is
+  tried again when the library opens and on "Add it to the library", and "Clear list" keeps it; a handed-over job drops its
+  payload; the "New" mark also follows the Civitai page (`DownloadRequest.CivitaiModelId`); the panel's counts follow a mode
+  switch; "Civitai asks to wait a moment." stays while the one retry waits, for every link typed meanwhile.
+
+### #43 review round 2 (2026-12-18)
+
+- A hand-over holds no transfer slot, cannot be paused, and a removal waits for it; the pump runs after every state change
+  (`Raise()`), not only after a transfer.
+- An add with the key of a job being removed waits for the removal, then applies the same-key rule to what came of it.
+- Names are cut between whole characters; a lone surrogate never comes out of `DownloadNames.Safe`.
+- The search box answers from its cache first, also while Civitai asks to wait, and never looks up a cached link after it.
+- Free space is asked for the real folder (junction followed) through the `DriveSpace.Ask` seam.
+- The row of a job being handed over shows "Adding it to your library" with no bar, Pause or Cancel; an open hand-over can be
+  removed from the list (nothing deleted), and one whose file is gone closes with a sentence; the panel reads the LoRA folders
+  once and follows their changes; the "New" mark by page needs the file in the card's own folder.
+
+### #43 review round 3 (2026-12-18)
+
+- **The removal is saved before it stops anything.** `StoredJob.Removing` is written durably before the run is cancelled or
+  the part deleted; a job loaded with it is never started or shown as a download (the start deletes its part and forgets it,
+  or keeps it failed with the same sentence when the part cannot go). A removal is done only when the list without the job is
+  on the disk; when that save fails, the job stays: "It was removed, but the list of downloads could not be saved: …". When
+  the mark cannot be saved, nothing is removed: "It could not be removed: …" (a transfer stops as a pause would, its part kept).
+- **A removal runs to its end in the background**; the caller's token ends only its wait. Removals are registered in
+  `_removals` until they have ended; "is this key being removed?" and "add the job" are one step under the lock, and the add
+  waits on the running removal's task with its own token (it could spin before, on a removal that had ended).
+- **A job is tied to its file, not its path.** `DownloadJob.FileSize` / `FileSha256` record what arrived. A done job is "still
+  there" only with a file of that size at its path (an add); a hand-over (at the start, retried, or by an add for a job whose
+  hand-over is open) also checks the hash, and closes with "The file is no longer there: …" for another file.
+- **A kill between the transfer's rename and the "arrived" save:** at the start a job not marked arrived, whose stored name
+  holds a file with no `.part` beside it, is checked in the background (shown as being handed over): the request's SHA-256,
+  else its size, makes it the job's own (arrived, handed over, done); with neither known it is a stranger's file, as before.
+- **A drive that is not there is not "gone":** a missing file on a drive or share that cannot be reached (`DriveSpace.IsReachable`,
+  junctions followed) keeps the hand-over open, "The drive is not there right now: {root}"; also for a job loaded as arrived.
+- **"Running" counts transfers:** the queue's line, the footer and the drive lines leave hand-overs out (nothing of them is
+  "left"); the queue's line adds "{n} being added to your library".
+- **No file-system call under the queue's lock;** `Current` reads the published snapshot without the lock. A pause keeps the
+  bytes it counted, and what the part holds is read after the lock.
+- **The guarantees are tested as a whole** (`DownloadQueueGuaranteeTests.cs`): 40 seeds × 200 random calls (half killed and
+  started again from the saved list), and a kill at every save of a scenario, each save started with the disk right after it
+  and right before the next save. Against the queue before this round they fail (the cancelled-token removal, two files
+  renamed but not marked, a removal that downloads again from zero). New queue behaviour must pass both.
+- Two older tests failed when run alone (`Changed_IsRaisedForEveryStateChange`, `Restart_PausedStaysPaused`): they waited for
+  the published state and asserted what the later save or event sets; a cold first save takes ~300 ms. They now wait for the
+  event or the saved list.
+
+### #43 review round 4 (2026-12-18)
+
+- **The transport's rename window:** the SDK renames `X.part` to `X`, then deletes `X.part.json`. A kill between leaves the
+  complete file with a lone state file: only an unfinished `X.part` now rules out "my finished file"; the job's own name is
+  verified as usual and the leftover deleted. For any other job a name with any of the three files stays taken.
+- **No disk under the lock, enforced:** every disk, network, key or settings question goes through `Disk(what)`; the test
+  project's guard (`DiskUnderLockGuard`) throws when one comes while the lock is held. The offline-share sentence of a retried
+  hand-over was built under the lock (`DriveSpace.RootOf` asks the disk): it is built before now. Under the lock there is only
+  memory work: the list operations, `Shown`, `Stored`, `Publish`, `Paused`, `WithPart`, `Knows`, `AddOne` on facts read
+  before, string building, `Clock.GetUtcNow`, and creating (never starting) tasks and token sources.
+- **A pause is saved when pressed** (the list stores the transfer as paused before it has stopped); closing keeps a pause.
+- **Three answers for a job's file:** its own, not its own, not right now (drive away, file in use). "Not right now" keeps a
+  hand-over open with a sentence and keeps a done job on an add; it is never "gone".
+- **The add compares the recorded hash** when the size matches.
+- **Earlier copies are reused:** with a hash, every existing candidate name (plain, suffixed, numbered up to the first gap) is
+  looked at for the same content before a free name is taken.
+- **Only checked hashes are recorded.**
+- **The panel:** a failed row's "Remove" asks when bytes would be deleted; "waiting" is queued jobs, paused ones are named; a
+  file checked at the start reads "Checking the file" (`DownloadJob.Checking`) and is counted neither as running nor as added.
+- **Found by the stronger tests:** a removal asked again while a first one, which had given up (its mark could not be saved,
+  or its part could not go), was still ending: the second replaced the first's completion, and the first caller never got an
+  answer. Each removal now owns its completion (`Removal` records in `_removals`).
+- **The guarantee tests were rebuilt** on a disk-backed fake transport (parts and state files as the SDK keeps them), keys of
+  their own content with shared names and one without a hash, real kills (the old queue's transport is cut), a comparison
+  before and after each kill, refused saves, and a replay of every kill point (after each disk change and save) for a scenario
+  and three random seeds. Against the queue of round 3 they fail (files downloaded again in the rename window, second copies).
+  What still depends on timing: the thread pool's interleaving between the random steps (a yield, or about 15 ms now and then).

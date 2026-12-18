@@ -1,8 +1,10 @@
+using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -32,6 +34,12 @@ builder.Services.AddElectron();
 
 builder.Services.AddStudioCore();
 builder.Services.AddStudioData(new StudioDataOptions(StudioPaths.DatabaseFile, StudioPaths.ThumbnailFolder));
+
+// The one door to Civitai's API: one pacer, one cooldown and one cache behind both lanes.
+builder.Services.AddStudioCivitai();
+
+// The one way in for downloads: one queue for the whole app (#43).
+builder.Services.AddStudioDownloads();
 
 // The host-owned services. In an extension method rather than loose statements here, because
 // nothing in this file is reachable from a test: it is top-level statements in an executable with
@@ -106,6 +114,9 @@ await app.Services.GetRequiredService<IContentModeService>().LoadAsync();
 // Create or migrate the library in the background (backup first, restored on failure): the window never waits for it.
 // The library pages say "Opening your library…" until it is ready, and why when it cannot be opened.
 _ = LibraryStartup.StartOpening(app.Services.GetRequiredService<IStudioDatabase>());
+
+// The list of downloads: read in the background, and what was running goes on by itself (#43). Nothing waits for it.
+_ = app.Services.GetRequiredService<IDownloads>().StartAsync();
 
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
 _ = app.Services.GetRequiredService<DatasetPreviews>().SweepAsync();

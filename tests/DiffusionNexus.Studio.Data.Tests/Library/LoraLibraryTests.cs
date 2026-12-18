@@ -53,10 +53,13 @@ public class LoraLibraryTests : IAsyncLifetime
         settings.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new SettingsLoad(
                 new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = _folders }), WasReset: false));
+        var database = new Mock<IStudioDatabase>();
+        database.SetupGet(d => d.Status).Returns(DatabaseStatus.Ready);
         return new LoraLibrary(
             factory ?? _studio,
             new StudioDataOptions(_studio.File, ThumbnailFolder),
             settings.Object,
+            database.Object,
             disk ?? new LibraryDisk
             {
                 RootReachable = rootReachable ?? (root => !root.StartsWith("X:", StringComparison.OrdinalIgnoreCase) && Directory.Exists(root)),

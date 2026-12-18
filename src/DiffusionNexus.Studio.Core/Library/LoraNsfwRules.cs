@@ -17,7 +17,7 @@ public static class LoraNsfwRules
     public const string UserThumbnailScheme = "user-thumbnail://";
 
     /// <summary>The levels SFW mode shows: PG and PG-13 (owner decision, 2026-10-23).</summary>
-    private const NsfwLevel SafeLevels = NsfwLevel.PG | NsfwLevel.PG13;
+    public const NsfwLevel SafeLevels = NsfwLevel.PG | NsfwLevel.PG13;
 
     /// <summary>
     /// True when the rating carries only safe levels. Unrated (<see cref="NsfwLevel.None"/>) is not safe: a

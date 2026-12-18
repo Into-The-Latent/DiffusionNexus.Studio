@@ -42,6 +42,7 @@ public class LoraDetailPanelTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
 
         Services.AddSingleton<ILoraLibrary>(_library);
+        Services.AddSingleton(new DiffusionNexus.Studio.Electron.Services.Downloads.NewLoraMarks(new FakeDownloads()));
         var database = new FakeStudioDatabase();
         Services.AddSingleton<ILoraCardList>(new LoraCardList(_library, _import, database, new DiffusionNexus.Studio.Core.Settings.LoraFolderChanges(), read => read()));
         Services.AddSingleton<ILegacyImportService>(_import);

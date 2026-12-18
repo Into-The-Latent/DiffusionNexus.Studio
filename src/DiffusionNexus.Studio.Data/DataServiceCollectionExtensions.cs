@@ -33,7 +33,8 @@ public static class DataServiceCollectionExtensions
         services.AddSingleton<ILoraLibrary>(sp => new LoraLibrary(
             sp.GetRequiredService<IDbContextFactory<StudioDbContext>>(),
             options,
-            sp.GetRequiredService<IStudioSettingsStore>()));
+            sp.GetRequiredService<IStudioSettingsStore>(),
+            sp.GetRequiredService<IStudioDatabase>()));
 
         return services;
     }

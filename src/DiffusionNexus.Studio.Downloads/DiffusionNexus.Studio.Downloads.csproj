@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The one way in for downloads: the queue (one job per file, kept across restarts), the transport seam, and a handler per
+    kind for what happens when a file has arrived. Nothing outside this project opens a connection for a file, writes a
+    downloaded file or keeps a list of downloads. The queue itself knows neither Civitai nor LoRAs; Civitai/ holds the
+    Civitai offers and the LoRA handler.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- DriveSpace asks Windows for a folder's free space through [LibraryImport], whose generated code needs it. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The transfer: FileDownloader.DownloadResumableAsync (pause, continue after a restart, the key, the hash before the
+         final name). From GitHub Packages (nuget.config, GITHUB_PACKAGES_TOKEN). -->
+    <PackageReference Include="DiffusionNexus.Installer.SDK.Services" Version="2.8.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DiffusionNexus.Studio.Civitai/DiffusionNexus.Studio.Civitai.csproj" />
+    <ProjectReference Include="../DiffusionNexus.Studio.Core/DiffusionNexus.Studio.Core.csproj" />
+    <!-- The LoRA handler stores what arrived through ILoraLibrary; the offers ask it what is installed. -->
+    <ProjectReference Include="../DiffusionNexus.Studio.Data/DiffusionNexus.Studio.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Downloads.Tests" />
+    <!-- DependencyInjectionTests checks that the app's container has the real transport. -->
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Electron.Tests" />
+  </ItemGroup>
+</Project>

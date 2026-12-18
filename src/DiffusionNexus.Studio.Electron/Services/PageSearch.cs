@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Downloads.Civitai;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 
@@ -55,13 +56,13 @@ public sealed class PageSearch : IDisposable
         return page;
     }
 
-    /// <summary>The box's text, once it counts.</summary>
+    /// <summary>The box's text, once it counts. A Civitai model link is no search (#43): the page keeps its list as it is.</summary>
     public void SetText(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
 
         var trimmed = text.Trim();
-        if (trimmed == Text)
+        if (trimmed == Text || CivitaiOffers.IsModelLinkText(trimmed))
             return;
 
         // Another search: a pick still waiting for its page's cards is over.

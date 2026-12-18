@@ -1,0 +1,324 @@
+using System.Text.Json;
+using DiffusionNexus.Studio.Civitai;
+using DiffusionNexus.Studio.Civitai.Models;
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Downloads.Civitai;
+using DiffusionNexus.Studio.Downloads.Tests.Support;
+using FluentAssertions;
+using Moq;
+using Xunit;
+using static DiffusionNexus.Studio.Downloads.Tests.Civitai.CivitaiFixtures;
+
+namespace DiffusionNexus.Studio.Downloads.Tests.Civitai;
+
+/// <summary>What Civitai offers for a link, against a fake client fed with model JSON. Nothing here calls Civitai.</summary>
+public sealed class CivitaiOffersTests
+{
+    private const string Root = @"X:\Fixture\Loras";
+    private const string Link = "https://civitai.com/models/2833924/mihaila-krea";
+
+    private readonly Mock<ICivitaiClient> _civitai = new();
+    private readonly Mock<ILoraLibrary> _library = new();
+    private readonly Mock<IDownloads> _downloads = new();
+    private readonly FakeKeys _keys = new();
+    private StudioSettings _settings = new(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(Root, true)] });
+
+    public CivitaiOffersTests()
+    {
+        _civitai.Setup(c => c.GetModelAsync(ModelId, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Model());
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ReturnsAsync(InstalledLoras.None);
+        _downloads.SetupGet(d => d.Current).Returns(DownloadsSnapshot.Empty);
+    }
+
+    private CivitaiOffers Offers()
+    {
+        var settings = new Mock<IStudioSettingsStore>();
+        settings.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => new SettingsLoad(_settings, false));
+        return new CivitaiOffers(_civitai.Object, _library.Object, _downloads.Object, settings.Object, _keys);
+    }
+
+    private async Task<ModelOffer> OfferAsync(string link = Link)
+    {
+        var answer = await Offers().FindAsync(link);
+        answer.Problem.Should().Be(OfferProblem.None, answer.Text);
+        return answer.Offer!;
+    }
+
+    // ---- Links ----
+
+    [Theory]
+    [InlineData("https://civitai.com/models/2833924", true)]
+    [InlineData("https://civitai.com/models/2833924/mihaila-krea?modelVersionId=3198110", true)]
+    [InlineData("https://civitai.red/models/2833924", true)]
+    [InlineData("civitai.com/models/2833924", true)]
+    [InlineData("https://civitai.com/api/download/models/3198110", true)]
+    [InlineData("https://civitai.com/images/139221483", false)]
+    [InlineData("2833924", false)]
+    [InlineData("mihaila krea", false)]
+    [InlineData("https://civitai.com/user/kestinek", false)]
+    [InlineData("https://example.com/models/2833924", false)]
+    public void IsModelLink(string text, bool expected) => Offers().IsModelLink(text).Should().Be(expected);
+
+    [Fact]
+    public async Task Find_AModel_GivesItsVersions_NewestFirst()
+    {
+        var offer = await OfferAsync();
+
+        offer.ModelId.Should().Be(ModelId);
+        offer.Name.Should().Be("Mihaila Krea");
+        offer.Creator.Should().Be("kestinek");
+        offer.Type.Should().Be("LORA");
+        offer.IsLora.Should().BeTrue();
+        offer.Category.Should().Be("Character");
+        offer.Versions.Select(v => v.VersionId).Should().Equal(NoFile, Paid, EarlyAccess, V2, V1);
+        offer.LinkedVersionId.Should().Be(NoFile, "without a version in the link it is the newest");
+
+        var v1 = offer.Versions.Single(v => v.VersionId == V1);
+        (v1.Name, v1.BaseModel, v1.FileName, v1.State).Should().Be(("V1", "Krea 2", "Mihaila Krea V1.safetensors", OfferState.Free));
+        v1.SizeBytes.Should().Be((long)Math.Round(223231.3515625 * 1024));
+    }
+
+    [Fact]
+    public async Task Find_AVersionLink_TicksThatVersion()
+    {
+        var offer = await OfferAsync(Link + "?modelVersionId=3198110");
+
+        offer.LinkedVersionId.Should().Be(V1);
+    }
+
+    [Fact]
+    public async Task Find_VersionOnlyLink_FindsItsModel()
+    {
+        _civitai.Setup(c => c.GetModelVersionAsync(V2, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(Version(V2));
+
+        var offer = await OfferAsync("https://civitai.com/api/download/models/3300000");
+
+        offer.ModelId.Should().Be(ModelId);
+        offer.LinkedVersionId.Should().Be(V2);
+    }
+
+    [Fact]
+    public async Task Find_SendsTheKey_ToTheClient()
+    {
+        _keys.Civitai = "fixture-key";
+
+        await OfferAsync();
+
+        _civitai.Verify(c => c.GetModelAsync(ModelId, "fixture-key", It.IsAny<CancellationToken>()));
+    }
+
+    // ---- States ----
+
+    [Fact]
+    public async Task States_Installed_ByVersionId()
+    {
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new InstalledLoras(new HashSet<int> { V1 }, new HashSet<string>()));
+
+        (await OfferAsync()).Versions.Single(v => v.VersionId == V1).State.Should().Be(OfferState.Installed);
+    }
+
+    [Fact]
+    public async Task States_Installed_ByHash()
+    {
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new InstalledLoras(new HashSet<int>(), new HashSet<string> { V2Sha.ToLowerInvariant() }));
+
+        (await OfferAsync()).Versions.Single(v => v.VersionId == V2).State.Should().Be(OfferState.Installed);
+    }
+
+    [Fact]
+    public async Task States_InQueue()
+    {
+        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Single();
+        _downloads.SetupGet(d => d.Current).Returns(new DownloadsSnapshot(
+            [new DownloadJob(Guid.NewGuid(), request, DownloadState.Running, 0, null, 0, DownloadFailureKind.None, null, null, DateTimeOffset.UtcNow, null)], false));
+
+        (await OfferAsync()).Versions.Single(v => v.VersionId == V2).State.Should().Be(OfferState.InQueue);
+    }
+
+    [Theory]
+    [InlineData(DownloadState.Failed)]
+    [InlineData(DownloadState.Done)]
+    public async Task States_AFailedOrDoneJob_IsNotInQueue(DownloadState state)
+    {
+        // Found in the running app: a version whose download had failed showed "Downloading" and could not be ticked again.
+        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Single();
+        _downloads.SetupGet(d => d.Current).Returns(new DownloadsSnapshot(
+            [new DownloadJob(Guid.NewGuid(), request, state, 0, null, 0, DownloadFailureKind.NeedsKey, "x", null, DateTimeOffset.UtcNow, null)], false));
+
+        (await OfferAsync()).Versions.Single(v => v.VersionId == V2).State.Should().Be(OfferState.Free);
+    }
+
+    [Fact]
+    public async Task States_Paid()
+    {
+        (await OfferAsync()).Versions.Single(v => v.VersionId == Paid).State.Should().Be(OfferState.Paid);
+    }
+
+    [Fact]
+    public async Task States_EarlyAccess_WithItsDate()
+    {
+        var version = (await OfferAsync()).Versions.Single(v => v.VersionId == EarlyAccess);
+
+        version.State.Should().Be(OfferState.EarlyAccess);
+        version.FreeAt.Should().Be(new DateTimeOffset(2126, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task States_NoFile()
+    {
+        (await OfferAsync()).Versions.Single(v => v.VersionId == NoFile).State.Should().Be(OfferState.NoFile);
+    }
+
+    // ---- Problems ----
+
+    [Fact]
+    public async Task Find_NotALora_SaysSo()
+    {
+        _civitai.Setup(c => c.GetModelAsync(ModelId, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Model(type: "Checkpoint"));
+
+        var offer = await OfferAsync();
+
+        offer.IsLora.Should().BeFalse();
+        offer.Type.Should().Be("Checkpoint");
+    }
+
+    [Fact]
+    public async Task Find_TooManyRequests_IsTryLater()
+    {
+        _civitai.Setup(c => c.GetModelAsync(ModelId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new CivitaiRateLimitedException("Too many requests.", TimeSpan.FromSeconds(30)));
+
+        var answer = await Offers().FindAsync(Link);
+
+        answer.Should().Be(new OfferAnswer(null, OfferProblem.TryLater, "Civitai asks to wait a moment.", TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public async Task Find_404_IsNotFound()
+    {
+        _civitai.Setup(c => c.GetModelAsync(ModelId, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync((CivitaiModel?)null);
+
+        var answer = await Offers().FindAsync(Link);
+
+        answer.Should().Be(new OfferAnswer(null, OfferProblem.NotFound, "Civitai has no model under this link."));
+    }
+
+    [Fact]
+    public async Task Find_Unreachable_IsFailed()
+    {
+        _civitai.Setup(c => c.GetModelAsync(ModelId, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("No such host."));
+
+        (await Offers().FindAsync(Link)).Should().Be(new OfferAnswer(null, OfferProblem.Failed, "Civitai could not be reached."));
+    }
+
+    [Fact]
+    public async Task Find_NotAModelLink_IsNotAModel()
+    {
+        (await Offers().FindAsync("https://civitai.com/images/1")).Problem.Should().Be(OfferProblem.NotAModel);
+        _civitai.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Find_WhileTheLibraryOpens_IsAProblem_NeverNothingInstalled()
+    {
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+
+        var answer = await Offers().FindAsync(Link);
+
+        answer.Should().Be(new OfferAnswer(null, OfferProblem.LibraryNotReady, "Studio's library is still opening."));
+    }
+
+    // ---- Requests ----
+
+    [Fact]
+    public async Task Requests_CarryKeyUrlHashSuffixAndPayload()
+    {
+        var offer = await OfferAsync();
+
+        var request = (await Offers().RequestsAsync(offer, [V1], null, true, "a link")).Single();
+
+        request.Key.Should().Be($"civitai:file:{V1File}");
+        request.Title.Should().Be("Mihaila Krea");
+        request.Detail.Should().Be("V1 · Krea 2");
+        request.Kind.Should().Be(DownloadKind.Lora);
+        request.Url.Should().Be("https://civitai.com/api/download/models/3198110");
+        request.Auth.Should().Be(DownloadAuth.Civitai);
+        request.FileName.Should().Be("Mihaila Krea V1.safetensors");
+        request.TargetDirectory.Should().Be(Path.Combine(Root, "Krea 2", "Character"));
+        request.SizeBytes.Should().Be((long)Math.Round(223231.3515625 * 1024));
+        request.Sha256.Should().Be(V1Sha);
+        request.CollisionSuffix.Should().Be(V1.ToString());
+        request.AskedBy.Should().Be("a link");
+        request.IsNsfw.Should().BeFalse();
+        request.PictureUrl.Should().Be(offer.SafePictureUrl);
+
+        var lora = JsonSerializer.Deserialize<LoraToAdd>(request.Payload!)!;
+        lora.Model.CivitaiModelId.Should().Be(ModelId);
+        lora.Version.CivitaiVersionId.Should().Be(V1);
+        lora.Version.TriggerWords.Should().Equal("mihaila");
+        lora.File.CivitaiFileId.Should().Be(V1File);
+        lora.File.Sha256.Should().Be(V1Sha);
+        lora.File.LocalPath.Should().BeNull("the path is known only when the file has arrived");
+    }
+
+    [Fact]
+    public async Task Requests_OfSeveralVersions_InTheOffersOrder_WithoutTheOnesWithoutAFile()
+    {
+        var offer = await OfferAsync();
+
+        var requests = await Offers().RequestsAsync(offer, [V1, NoFile, V2], null, true, "a link");
+
+        requests.Select(r => r.CollisionSuffix).Should().Equal(V2.ToString(), V1.ToString());
+    }
+
+    [Fact]
+    public async Task Requests_NeverHoldAKey()
+    {
+        const string key = "fixture-civitai-key-never-in-a-request";
+        _keys.Civitai = key;
+        var offer = await OfferAsync();
+
+        var requests = await Offers().RequestsAsync(offer, [V1, V2], null, true, "a link");
+
+        JsonSerializer.Serialize(requests).Should().NotContain(key);
+        requests.Select(r => r.ToString()).Should().NotContain(t => t.Contains(key));
+    }
+
+    [Fact]
+    public async Task Target_FollowsTheSettings()
+    {
+        var offer = await OfferAsync();
+        var v1 = offer.Versions.Single(v => v.VersionId == V1);
+        var offers = Offers();
+
+        (await offers.TargetDirectoryAsync(offer, v1, null, true)).Should().Be(Path.Combine(Root, "Krea 2", "Character"));
+        (await offers.TargetDirectoryAsync(offer, v1, null, false)).Should().Be(Root, "\"Do not sort\" puts it in the folder itself");
+        (await offers.TargetDirectoryAsync(offer, v1, @"Y:\Other", true)).Should().Be(Path.Combine(@"Y:\Other", "Krea 2", "Character"));
+
+        _settings = _settings with { LoraSortByCategory = false };
+        (await offers.TargetDirectoryAsync(offer, v1, null, true)).Should().Be(Path.Combine(Root, "Krea 2"));
+
+        _settings = _settings with { LoraSortByBaseModel = false };
+        (await offers.TargetDirectoryAsync(offer, v1, null, true)).Should().Be(Root);
+
+        _settings = _settings with { Imported = ImportedSettings.None };
+        (await offers.TargetDirectoryAsync(offer, v1, null, true)).Should().BeNull("no LoRA folder is set");
+    }
+
+    [Fact]
+    public async Task Target_ATakenDownloadFolder_IsTheChosenOne()
+    {
+        _settings = _settings with
+        {
+            Imported = ImportedSettings.None with { LoraFolders = [new(Root, true), new(@"Y:\Second", true)] },
+            LoraDownloadFolder = @"Y:\Second",
+        };
+        var offer = await OfferAsync();
+
+        (await Offers().TargetDirectoryAsync(offer, offer.Versions.Single(v => v.VersionId == V1), null, false)).Should().Be(@"Y:\Second");
+    }
+}

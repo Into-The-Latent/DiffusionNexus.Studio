@@ -1,0 +1,174 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@using DiffusionNexus.Studio.Core.Library
+@inject IDownloads Downloads
+@inject IDesktopShell Shell
+@inject NavigationManager Navigation
+
+@* One job of the Downloads panel. It follows its job by itself, on progress and on every change: a progress event renders
+   the rows and not the panel, and a row whose job failed or finished renders even when the panel passes it nothing new. *@
+@{
+    // What this render shows, taken here and not after it: a change that comes between the render and OnAfterRender
+    // would otherwise be taken for shown, and the row would keep the older state for good.
+    _shown = Job;
+}
+@if (_shown is { } job)
+{
+    <div class="job @job.State.ToString().ToLowerInvariant()">
+        <div class="th" style="@(job.Request.PictureUrl is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
+            @if (job.Request.PictureUrl is null)
+            {
+                <NavIcon Svg="@BoxIcon" />
+            }
+        </div>
+        <div class="t" title="@job.Request.Title">@job.Request.Title</div>
+        <div class="act">
+            @if (job.State == DownloadState.Done)
+            {
+                <button type="button" title="Open folder" aria-label="Open folder" @onclick="OpenFolderAsync"><NavIcon Svg="@FolderIcon" /></button>
+            }
+            else if (job.State == DownloadState.Failed)
+            {
+                <button type="button" title="Try again" aria-label="Try again" @onclick="() => Downloads.Resume(job.Id)"><NavIcon Svg="@RetryIcon" /></button>
+                @* Through the panel: a job with bytes on the disk asks before its part is deleted, whatever its state. *@
+                <button type="button" title="Remove" aria-label="Remove" @onclick="() => OnCancel.InvokeAsync(job)"><NavIcon Svg="@CrossIcon" /></button>
+            }
+            else if (!job.HandingOver)
+            {
+                @if (job.State == DownloadState.Paused)
+                {
+                    <button type="button" title="Continue" aria-label="Continue" @onclick="() => Downloads.Resume(job.Id)"><NavIcon Svg="@PlayIcon" /></button>
+                }
+                else
+                {
+                    <button type="button" title="Pause" aria-label="Pause" @onclick="() => Downloads.Pause(job.Id)"><NavIcon Svg="@PauseIcon" /></button>
+                }
+                <button type="button" title="Cancel" aria-label="Cancel" @onclick="() => OnCancel.InvokeAsync(job)"><NavIcon Svg="@CrossIcon" /></button>
+            }
+        </div>
+        <div class="m">@job.Request.Detail · from @job.Request.AskedBy</div>
+        @if (job.State == DownloadState.Done)
+        {
+            <div class="s @(job.Message is null ? "ok" : "warn")">
+                @(job.Message ?? Arrived(job))
+                @if (job.HandOverOpen)
+                {
+                    <button type="button" class="text-button" @onclick="() => RetryAsync(job)">Add it to the library</button>
+                    <button type="button" class="text-button" @onclick="() => OnForget.InvokeAsync(job)">Remove</button>
+                }
+            </div>
+            @if (job.HandOverOpen && _triedAgain)
+            {
+                <div class="s warn dl-tried">Tried again: it is still not in the library.</div>
+            }
+            <div class="path" title="@Folder(job)">@Folder(job)</div>
+        }
+        else if (job.HandingOver)
+        {
+            @* The file is there; the handler is at work on it (or, at the start, the file is checked to be this job's): no
+               bar, no Pause, no Cancel. *@
+            <div class="s"><LibraryWaiting Text="@(job.Checking ? "Checking the file" : "Adding it to your library")" Class="dl-handing" /></div>
+        }
+        else
+        {
+            <div class="pbar"><i style="width:@(DownloadText.Percent(job.BytesDone, job.BytesTotal).ToString("0.#", CultureInfo.InvariantCulture))%"></i></div>
+            @if (job.State == DownloadState.Failed)
+            {
+                <div class="s bad">
+                    @job.Message
+                    @if (job.Failure == DownloadFailureKind.NeedsKey)
+                    {
+                        <text> </text><button type="button" class="text-button" @onclick="@(() => Navigation.NavigateTo("settings"))">Open Settings</button>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="s">@DownloadText.Line(job)</div>
+            }
+        }
+    </div>
+}
+
+@code {
+    private const string BoxIcon = """<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>""";
+    private const string PauseIcon = """<path d="M8 5v14M16 5v14"/>""";
+    private const string PlayIcon = """<path d="M7 5l12 7-12 7z"/>""";
+    private const string CrossIcon = """<path d="M6 6l12 12M18 6 6 18"/>""";
+    private const string RetryIcon = """<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>""";
+    private const string FolderIcon = """<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>""";
+
+    [Parameter, EditorRequired] public Guid JobId { get; set; }
+
+    /// <summary>Cancel was pressed: the panel asks first when bytes would be lost.</summary>
+    [Parameter] public EventCallback<DownloadJob> OnCancel { get; set; }
+
+    /// <summary>"Remove" on a finished job whose hand-over is open: the panel asks first.</summary>
+    [Parameter] public EventCallback<DownloadJob> OnForget { get; set; }
+
+    /// <summary>The enabled LoRA folders, read once by the panel: only a LoRA inside one is in the library.</summary>
+    [Parameter] public IReadOnlyList<string> LoraFolders { get; set; } = [];
+
+    // "Add it to the library" was pressed and the hand-over is still open: say so, or it looks as if nothing happened.
+    private bool _triedAgain;
+
+    private async Task RetryAsync(DownloadJob job)
+    {
+        await Downloads.RetryArrivalAsync(job.Id);
+        _triedAgain = true;
+    }
+
+    private DownloadJob? _shown;
+    private bool _disposed;
+
+    private DownloadJob? Job => Downloads.Current.Jobs.FirstOrDefault(j => j.Id == JobId);
+
+    protected override void OnInitialized()
+    {
+        Downloads.Progressed += OnProgressed;
+        Downloads.Changed += OnProgressed;
+    }
+
+    // Only a row whose job moved or changed renders again.
+    private void OnProgressed()
+    {
+        if (_disposed || ReferenceEquals(Job, _shown))
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private string Arrived(DownloadJob job)
+    {
+        var checkedPart = string.IsNullOrWhiteSpace(job.Request.Sha256) ? "" : " · checked";
+        var when = job.FinishedAt is { } at ? $" · {LibraryText.Moment(at)}" : "";
+        var inLibrary = job.Request.Kind == DownloadKind.Lora && job.FinalPath is { } path && LoraFolders.Any(f => FolderPaths.IsInside(path, f));
+        if (inLibrary)
+            return "In your library" + checkedPart + when;
+
+        // Honest: a LoRA saved outside the LoRA folders shows no card.
+        return "Saved" + checkedPart + when + (job.Request.Kind == DownloadKind.Lora ? " · not in a LoRA folder" : "");
+    }
+
+    private static string Folder(DownloadJob job) =>
+        job.FinalPath is { } path ? Path.GetDirectoryName(path) ?? path : job.Request.TargetDirectory;
+
+    private Task OpenFolderAsync() => Job?.FinalPath is { } path ? Shell.ShowItemInFolderAsync(path) : Task.CompletedTask;
+
+    // The address goes into url('…'): a quote or a bracket must not end it.
+    private static string CssSafe(string url) =>
+        url.Replace("'", "%27", StringComparison.Ordinal).Replace("(", "%28", StringComparison.Ordinal).Replace(")", "%29", StringComparison.Ordinal);
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Downloads.Progressed -= OnProgressed;
+        Downloads.Changed -= OnProgressed;
+    }
+}

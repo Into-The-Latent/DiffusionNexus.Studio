@@ -1,0 +1,483 @@
+using System.Collections.Concurrent;
+using DiffusionNexus.Studio.Downloads.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Downloads.Tests;
+
+/// <summary>Review round 3 of #43: a removal that survives a kill, the job's own file, and no disk under the lock.</summary>
+public sealed partial class DownloadQueueTests
+{
+    private const string Key = "civitai:file:1";
+
+    private const string NotDeleted =
+        "The download was stopped, but what had arrived could not be deleted: This file is still being downloaded. \"Remove\" tries again.";
+
+    /// <summary>A copy of the list as it is on the disk now: what the next start would read if Studio was killed now.</summary>
+    private string CopyOfTheList()
+    {
+        var copy = Path.Combine(_root, "kills", $"downloads-{Guid.NewGuid():N}.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Copy(ListFile, copy);
+                return copy;
+            }
+            catch (IOException) when (attempt < 100)
+            {
+                // A save is moving the new list into place this moment.
+                Thread.Sleep(5);
+            }
+        }
+    }
+
+    /// <summary>A list file that holds the text (one save's copy).</summary>
+    private string ListAt(string text)
+    {
+        var path = Path.Combine(_root, "kills", $"downloads-{Guid.NewGuid():N}.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    /// <summary>Waits until the list on the disk says something (a state is published before it is saved).</summary>
+    private Task ListSays(string text) => Wait.Until(() => ListText().Contains(text), $"the list on the disk to say {text}");
+
+    // ---------- Fix 1: the removal is saved before its run is cancelled ----------
+
+    /// <summary>A running job with a part, and a removal that is still deleting it (the part is held a moment).</summary>
+    private async Task<(DownloadQueue Queue, Task Removal, string Path)> RemovalUnderWayAsync()
+    {
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        var fetch = await _transport.FetchNumberAsync(1);
+        var path = fetch.Request.DestinationPath;
+        _transport.Partials[path] = 5 * MB;
+        _transport.DeleteFailures = 5; // about a second of retries
+
+        var removal = queue.RemoveAsync(job.Id);
+        await Wait.Until(() => fetch.Token.IsCancellationRequested, "the run to be cancelled");
+        await Task.Delay(100);
+        removal.IsCompleted.Should().BeFalse("the part is still being deleted");
+        return (queue, removal, path);
+    }
+
+    [Fact]
+    public async Task AKillDuringARemoval_DoesNotBringTheDownloadBack()
+    {
+        var (_, removal, path) = await RemovalUnderWayAsync();
+
+        // Studio is killed now; the next start reads what is on the disk, and the part is still there.
+        var transport = new FakeTransport();
+        transport.Partials[path] = 5 * MB;
+        var after = await StartedQueue(transport, CopyOfTheList());
+        await Task.Delay(200);
+
+        transport.Fetches.Should().BeEmpty("a removed download never comes back");
+        after.Current.Jobs.Should().BeEmpty();
+        transport.Deleted.Should().Equal(path);
+        await ListSays("\"jobs\": []");
+        await removal;
+    }
+
+    [Fact]
+    public async Task AKillDuringARemoval_AndThePartStillCannotGoAtTheNextStart_StaysFailed_WithNothingRunning()
+    {
+        var (_, removal, path) = await RemovalUnderWayAsync();
+        var copy = CopyOfTheList();
+        await removal;
+
+        var transport = new FakeTransport { DeleteFailures = int.MaxValue };
+        transport.Partials[path] = 5 * MB;
+        var after = await StartedQueue(transport, copy);
+        await Task.Delay(100);
+
+        var kept = Job(after, Key);
+        (kept.State, kept.Message).Should().Be((DownloadState.Failed, NotDeleted));
+        transport.Fetches.Should().BeEmpty();
+
+        // The mark is off: the start after that shows it failed and tries nothing.
+        await Wait.Until(() => File.ReadAllText(copy).Contains("\"removing\": false"), "the list without the mark");
+        var third = new FakeTransport();
+        var later = await StartedQueue(third, copy);
+        Job(later, Key).State.Should().Be(DownloadState.Failed);
+        third.Deleted.Should().BeEmpty();
+        third.Fetches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AKillDuringARemoval_AfterThePartWasDeleted_DoesNotDownloadItFromZero()
+    {
+        var saves = new ConcurrentQueue<string>();
+        _saved = path => saves.Enqueue(File.ReadAllText(path));
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        var path = (await _transport.FetchNumberAsync(1)).Request.DestinationPath;
+        _transport.Partials[path] = 5 * MB;
+
+        await queue.RemoveAsync(job.Id);
+
+        _transport.Deleted.Should().Equal(path);
+        saves.Last().Should().NotContain(Key, "the list's last save is without the job");
+
+        // Killed after the part went and before that save: the disk held the last list with the job.
+        var atTheKill = saves.Last(s => s.Contains(Key));
+        var transport = new FakeTransport(); // the part is gone
+        var after = await StartedQueue(transport, ListAt(atTheKill));
+        await Task.Delay(200);
+
+        transport.Fetches.Should().BeEmpty("it would download from zero");
+        after.Current.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARemovalWhoseSaveFails_DoesNotForgetSilently()
+    {
+        FileStream? holder = null;
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        var path = (await _transport.FetchNumberAsync(1)).Request.DestinationPath;
+        _transport.Partials[path] = 5 * MB;
+
+        // Once the removal's mark is on the disk, another program holds the list: the save without the job fails.
+        _saved = list =>
+        {
+            if (holder is null && File.ReadAllText(list).Contains("\"removing\": true"))
+                holder = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.Read);
+        };
+        try
+        {
+            await queue.RemoveAsync(job.Id);
+
+            holder.Should().NotBeNull("the mark is saved before the run is cancelled");
+            var kept = Job(queue, Key);
+            kept.State.Should().Be(DownloadState.Failed);
+            kept.Message.Should().StartWith("It was removed, but the list of downloads could not be saved: ").And.EndWith(" \"Remove\" tries again.");
+            _transport.Deleted.Should().Equal(path);
+        }
+        finally
+        {
+            holder?.Dispose();
+        }
+
+        // The disk still holds the job with its mark: the next start finishes the removal.
+        var transport = new FakeTransport();
+        var after = await StartedQueue(transport);
+        await Task.Delay(100);
+        after.Current.Jobs.Should().BeEmpty();
+        transport.Fetches.Should().BeEmpty();
+    }
+
+    // ---------- Fix 2: a removal always runs to its end ----------
+
+    [Fact]
+    public async Task ARemoveWithACancelledToken_StillRemovesTheJob_AndFreesItsSlot()
+    {
+        _limit = 1;
+        var queue = await StartedQueue();
+        var jobs = await queue.AddAsync([Request("a", "a.safetensors"), Request("b", "b.safetensors")]);
+        await _transport.FetchNumberAsync(1);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        try { await queue.RemoveAsync(jobs[0].Id, cancelled.Token); }
+        catch (OperationCanceledException) { }
+
+        await Wait.Until(() => queue.Current.Jobs.All(j => j.Request.Key != "a"), "a to be removed all the same");
+        (await _transport.FetchNumberAsync(2)).Request.DestinationPath.Should().EndWith("b.safetensors");
+
+        var again = queue.AddAsync([Request("a", "a.safetensors")]);
+        (await again.WaitAsync(TimeSpan.FromSeconds(5))).Single().Id.Should().NotBe(jobs[0].Id);
+        await NothingRunsUnseenAsync(queue, _transport);
+    }
+
+    [Fact]
+    public async Task AnAddWhoseTokenIsCancelled_WhileItWaitsForARemoval_Returns()
+    {
+        var (queue, job, release) = await HandingOverAsync();
+        var removal = queue.RemoveAsync(job.Id); // waits for the hand-over
+        using var soon = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        var add = queue.AddAsync([Request()], soon.Token);
+
+        (await Task.WhenAny(add, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(add, "the add's own token ends its wait");
+        await FluentActions.Awaiting(() => add).Should().ThrowAsync<OperationCanceledException>();
+        release.SetResult();
+        await removal;
+        queue.Current.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARemoveBetweenTheCheckAndTheAdd_StillGivesOneJob()
+    {
+        var queue = await StartedQueue();
+        var twice = 0;
+        queue.Changed += () =>
+        {
+            if (queue.Current.Jobs.GroupBy(j => j.Request.Key).Any(g => g.Count() > 1))
+                Interlocked.Increment(ref twice);
+        };
+
+        for (var round = 1; round <= 100; round++)
+        {
+            var job = (await queue.AddAsync([Request()])).Single();
+            queue.Pause(job.Id);
+            await StateIs(queue, Key, DownloadState.Paused);
+
+            using var go = new Barrier(2);
+            var remove = Task.Run(() => { go.SignalAndWait(); return queue.RemoveAsync(job.Id); });
+            var add = Task.Run(() => { go.SignalAndWait(); return queue.AddAsync([Request()]); });
+            await Task.WhenAll(remove, add);
+
+            queue.Current.Jobs.Count(j => j.Request.Key == Key).Should().BeLessThanOrEqualTo(1, $"round {round}");
+            foreach (var left in queue.Current.Jobs)
+                await queue.RemoveAsync(left.Id);
+        }
+
+        twice.Should().Be(0, "no moment shows two jobs with one key");
+        await NothingRunsUnseenAsync(queue, _transport);
+    }
+
+    // ---------- Fix 3: a kill between the rename and the "arrived" save ----------
+
+    /// <summary>The transport moved the part to its final name; Studio dies before the queue saved that the file arrived.</summary>
+    private async Task<(string Path, string ListAtTheKill)> KilledBetweenTheRenameAndTheArrivedSaveAsync(long? size, string? sha)
+    {
+        var before = await StartedQueue();
+        await before.AddAsync([Request(size: size, sha256: sha)]);
+        var fetch = await _transport.FetchNumberAsync(1);
+        File.WriteAllText(fetch.Request.DestinationPath, "the bytes");
+        return (fetch.Request.DestinationPath, CopyOfTheList());
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AKillBetweenTheRenameAndTheArrivedSave_KnowsItsOwnFile(bool sizeKnown, bool hashKnown)
+    {
+        var (path, list) = await KilledBetweenTheRenameAndTheArrivedSaveAsync(
+            sizeKnown ? "the bytes".Length : null, hashKnown ? Wait.Sha256("the bytes") : null);
+
+        var transport = new FakeTransport();
+        var after = await StartedQueue(transport, list);
+
+        await StateIs(after, Key, DownloadState.Done);
+        transport.Fetches.Should().BeEmpty("the file is there, complete");
+        Job(after, Key).FinalPath.Should().Be(path);
+        _handler.Arrived.Should().ContainSingle().Which.FinalPath.Should().Be(path);
+        Directory.GetFiles(Loras).Select(Path.GetFileName).Should().Equal("toy.safetensors");
+    }
+
+    [Fact]
+    public async Task AKillBetweenTheRenameAndTheArrivedSave_WithNeitherSizeNorHash_DownloadsAgainBesideIt()
+    {
+        var (path, list) = await KilledBetweenTheRenameAndTheArrivedSaveAsync(size: null, sha: null);
+
+        var transport = new FakeTransport();
+        await StartedQueue(transport, list);
+
+        // Nothing tells it apart from a stranger's file: as before, it is kept and the download gets another name.
+        (await transport.FetchNumberAsync(1)).Request.DestinationPath.Should().Be(Path.Combine(Loras, "toy_2.safetensors"));
+        File.ReadAllText(path).Should().Be("the bytes");
+    }
+
+    [Fact]
+    public async Task AFileOfAnotherSize_AtTheJobsName_IsNotTakenForItsOwn()
+    {
+        var (path, list) = await KilledBetweenTheRenameAndTheArrivedSaveAsync(size: 10 * MB, sha: null);
+
+        var transport = new FakeTransport();
+        var after = await StartedQueue(transport, list);
+
+        (await transport.FetchNumberAsync(1)).Request.DestinationPath.Should().Be(Path.Combine(Loras, "toy_2.safetensors"));
+        File.ReadAllText(path).Should().Be("the bytes");
+        _handler.Arrived.Should().BeEmpty();
+        Job(after, Key).State.Should().Be(DownloadState.Running);
+    }
+
+    // ---------- Fix 4: a finished job is tied to its file, not to its path ----------
+
+    [Fact]
+    public async Task ADoneJobsFile_ReplacedByAnotherDownload_IsDownloadedAgain()
+    {
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request("modelA", "V1.safetensors")]);
+        (await _transport.FetchNumberAsync(1)).Complete("A's bytes");
+        await StateIs(queue, "modelA", DownloadState.Done);
+        var aPath = Job(queue, "modelA").FinalPath!;
+        File.Delete(aPath); // the user deletes A's file
+
+        await queue.AddAsync([Request("modelB", "V1.safetensors")]);
+        var b = await _transport.FetchNumberAsync(2);
+        b.Request.DestinationPath.Should().Be(aPath, "the name is free again");
+        b.Complete("B's other bytes");
+        await StateIs(queue, "modelB", DownloadState.Done);
+
+        var again = (await queue.AddAsync([Request("modelA", "V1.safetensors")])).Single();
+
+        again.State.Should().NotBe(DownloadState.Done, "B's file is not A's");
+        (await _transport.FetchNumberAsync(3)).Request.DestinationPath.Should().NotBe(aPath);
+        File.ReadAllText(aPath).Should().Be("B's other bytes");
+        queue.Current.Jobs.Count(j => j.Request.Key == "modelA").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AnOpenHandOver_NeverAddsAnotherFileUnderThisJobsDetails()
+    {
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        (await _transport.FetchNumberAsync(1)).Complete("the bytes");
+        await StateIs(queue, Key, DownloadState.Done);
+        var path = Job(queue, Key).FinalPath!;
+
+        // Another file of the very same size lands under its name.
+        File.WriteAllText(path, "the bytez");
+        _handler.Answer = null;
+        await queue.RetryArrivalAsync(job.Id);
+
+        _handler.Arrived.Should().ContainSingle("another file is never handed over under this job's details");
+        Job(queue, Key).HandOverOpen.Should().BeFalse();
+        Job(queue, Key).Message.Should().Be($"The file is no longer there: {path}");
+    }
+
+    [Fact]
+    public async Task AnArrivedJob_WhoseFileWasReplaced_IsNotHandedOverAtTheStart()
+    {
+        var path = await ClosedWhileTheHandlerRunsAsync(sha: Wait.Sha256("the bytes"));
+        File.WriteAllText(path, "the bytez");
+
+        var transport = new FakeTransport();
+        var after = await StartedQueue(transport);
+
+        await StateIs(after, Key, DownloadState.Failed);
+        Job(after, Key).Message.Should().Be($"The file was there and is gone: {path}");
+        _handler.Arrived.Should().ContainSingle("only the closed session's call");
+        transport.Fetches.Should().BeEmpty();
+    }
+
+    // ---------- Fix 5: asking again for a job whose hand-over is open ----------
+
+    [Fact]
+    public async Task AskingAgainForADoneJobWhoseHandOverIsOpen_TriesTheHandOverAgain()
+    {
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, Key, DownloadState.Done);
+        Job(queue, Key).HandOverOpen.Should().BeTrue();
+        _handler.Answer = null;
+
+        var again = (await queue.AddAsync([Request()])).Single();
+
+        again.Id.Should().Be(job.Id);
+        await Wait.Until(() => !Job(queue, Key).HandOverOpen, "the hand-over to be tried again");
+        _handler.Arrived.Should().HaveCount(2);
+        _transport.Fetches.Should().ContainSingle();
+    }
+
+    // ---------- Fix 6: a drive that is not there is not "gone" ----------
+
+    [Fact]
+    public async Task AnOpenHandOver_WhoseDriveIsNotThereAtTheStart_StaysOpen_AndIsTriedAgainLater()
+    {
+        _handler.Answer = "not yet";
+        var before = await StartedQueue();
+        await before.AddAsync([Request()]);
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(before, Key, DownloadState.Done);
+        await ListSays("\"arrivalPending\": true");
+        var path = Job(before, Key).FinalPath!;
+        before.Dispose();
+
+        // The drive is not mounted yet when Studio starts.
+        File.Move(path, path + ".away");
+        _reachable = _ => false;
+        _handler.Answer = null;
+        var after = await StartedQueue(new FakeTransport());
+
+        var drive = $"The drive is not there right now: {Path.GetPathRoot(path)}";
+        await Wait.Until(() => Job(after, Key).Message == drive, "the hand-over to say the drive is missing");
+        Job(after, Key).HandOverOpen.Should().BeTrue();
+        _handler.Arrived.Should().ContainSingle();
+
+        // It mounts: the next try hands it over.
+        File.Move(path + ".away", path);
+        _reachable = _ => true;
+        await after.RetryOpenArrivalsAsync();
+
+        Job(after, Key).HandOverOpen.Should().BeFalse();
+        _handler.Arrived.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task AnArrivedJob_WhoseDriveIsNotThereAtTheStart_KeepsItsHandOverOpen()
+    {
+        var path = await ClosedWhileTheHandlerRunsAsync(sha: null);
+        File.Move(path, path + ".away");
+        _reachable = _ => false;
+
+        var transport = new FakeTransport();
+        var after = await StartedQueue(transport);
+
+        await StateIs(after, Key, DownloadState.Done);
+        Job(after, Key).HandOverOpen.Should().BeTrue();
+        Job(after, Key).Message.Should().Be($"The drive is not there right now: {Path.GetPathRoot(path)}");
+        transport.Fetches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AFileOnADriveThatIsNotThere_IsNotReachable()
+    {
+        DriveSpace.IsReachable(Path.Combine(Loras, "x.safetensors")).Should().BeTrue();
+        DriveSpace.IsReachable(Path.Combine(Loras, "not there", "deeper", "x.safetensors")).Should().BeTrue("the drive is there, only the folder is not");
+
+        var used = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
+        var free = Enumerable.Range('G', 'Z' - 'G' + 1).Select(c => (char)c).FirstOrDefault(c => !used.Contains(c));
+        if (free != default)
+        {
+            DriveSpace.IsReachable($@"{free}:\Loras\x.safetensors").Should().BeFalse();
+            DriveSpace.RootOf($@"{free}:\Loras\x.safetensors").Should().Be($@"{free}:\");
+        }
+    }
+
+    // ---------- Fix 8: no disk access under the lock ----------
+
+    [Fact]
+    public async Task ADiskThatDoesNotAnswer_NeverHoldsUpTheListOrTheButtons()
+    {
+        var queue = await StartedQueue();
+        var jobs = await queue.AddAsync([Request("a", "a.safetensors"), Request("b", "b.safetensors")]);
+        await _transport.FetchNumberAsync(2);
+        await StateIs(queue, "b", DownloadState.Running);
+        using var gate = new ManualResetEventSlim(false);
+        _transport.DiskGate = gate;
+        try
+        {
+            // a's run ends and asks the disk what its part holds: the disk does not answer.
+            queue.Pause(jobs[0].Id);
+            await Wait.Until(() => _transport.DiskCallsWaiting > 0, "a disk call to hang");
+
+            var page = Task.Run(() =>
+            {
+                _ = queue.Current;
+                queue.Pause(jobs[1].Id);
+                return queue.Current;
+            });
+
+            (await Task.WhenAny(page, Task.Delay(TimeSpan.FromSeconds(2)))).Should().BeSameAs(page, "the list and the buttons never wait for a disk");
+        }
+        finally
+        {
+            _transport.DiskGate = null;
+            gate.Set();
+        }
+
+        await StateIs(queue, "a", DownloadState.Paused);
+        await StateIs(queue, "b", DownloadState.Paused);
+    }
+}

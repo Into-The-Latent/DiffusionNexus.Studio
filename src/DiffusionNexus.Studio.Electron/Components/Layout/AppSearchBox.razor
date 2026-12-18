@@ -1,7 +1,9 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Downloads
 @inject SearchIndex Index
+@inject DownloadPrompt Prompt
 @inject PageSearch Search
 @inject IContentModeService ContentModes
 
@@ -185,7 +187,8 @@
         }
     }
 
-    private int First => Search.Narrows is null && _rows.Count > 0 ? 0 : -1;
+    // A Civitai link's row is marked on every page: the text is for it, and it narrows nothing (#43).
+    private int First => _rows.Count > 0 && (Search.Narrows is null || _rows[0].Entry?.Model is not null) ? 0 : -1;
 
     private void OnKeyDown(KeyboardEventArgs e)
     {
@@ -221,6 +224,14 @@
     private void Open(SearchRow row)
     {
         _closed = true;
+
+        // A Civitai model: the download dialog opens over the page in front, which stays as it is.
+        if (row.Entry?.Model is { } model)
+        {
+            StopWaiting();
+            Prompt.Ask(model.Link);
+            return;
+        }
 
         // The text counts now: a LoRA is picked on the narrowed page, and "Show all" of the page in front is that page.
         Apply();
