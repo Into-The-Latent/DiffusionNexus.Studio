@@ -11,7 +11,12 @@
 
 @* One job of the Downloads panel. It follows its job by itself, on progress and on every change: a progress event renders
    the rows and not the panel, and a row whose job failed or finished renders even when the panel passes it nothing new. *@
-@if (Job is { } job)
+@{
+    // What this render shows, taken here and not after it: a change that comes between the render and OnAfterRender
+    // would otherwise be taken for shown, and the row would keep the older state for good.
+    _shown = Job;
+}
+@if (_shown is { } job)
 {
     <div class="job @job.State.ToString().ToLowerInvariant()">
         <div class="th" style="@(job.Request.PictureUrl is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
@@ -94,8 +99,6 @@
         Downloads.Progressed += OnProgressed;
         Downloads.Changed += OnProgressed;
     }
-
-    protected override void OnAfterRender(bool firstRender) => _shown = Job;
 
     // Only a row whose job moved or changed renders again.
     private void OnProgressed()
