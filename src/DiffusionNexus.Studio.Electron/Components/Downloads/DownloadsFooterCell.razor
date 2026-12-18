@@ -1,0 +1,65 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@inject IDownloads Downloads
+@inject IContentModeService ContentModes
+@inject DownloadsPanelState Panel
+
+@* The footer's live cell (#43): what downloads, how much is left and how fast. A click opens or closes the Downloads
+   panel. It follows the queue's progress and renders only itself. It counts what the content mode shows. *@
+@{
+    var visible = ContentRules.Filter(Downloads.Current.Jobs, j => j.Request.IsNsfw, ContentModes.Mode).Items;
+    var active = visible.Where(DownloadText.IsActive).ToList();
+    var failed = visible.Count(j => j.State == DownloadState.Failed);
+}
+<button type="button" class="dlcell @(Panel.IsOpen ? "on" : null)" title="Downloads" aria-expanded="@(Panel.IsOpen ? "true" : "false")" @onclick="Panel.Toggle">
+    @if (active.Count == 0)
+    {
+        <span>No downloads running</span>
+    }
+    else
+    {
+        var total = active.Sum(j => j.BytesTotal ?? 0);
+        var done = active.Sum(j => j.BytesDone);
+        var speed = active.Where(j => j.State == DownloadState.Running).Sum(j => j.BytesPerSecond);
+        <span class="mini"><i style="width:@(DownloadText.Percent(done, total).ToString("0.#", CultureInfo.InvariantCulture))%"></i></span>
+        <span>@(active.Count == 1 ? active[0].Request.Title : $"{active.Count} downloads") · @SizeText.Of(active.Sum(DownloadText.Left)) left@(Downloads.Current.AllPaused ? " · Paused" : speed > 0 ? $" · {DownloadText.Speed(speed)}" : "")</span>
+    }
+    @if (failed > 0)
+    {
+        <span class="dl-failed">@failed failed</span>
+    }
+</button>
+
+@code {
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Downloads.Changed += OnChanged;
+        Downloads.Progressed += OnChanged;
+        ContentModes.Changed += OnChanged;
+        Panel.Changed += OnChanged;
+    }
+
+    private void OnChanged()
+    {
+        if (_disposed)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Downloads.Changed -= OnChanged;
+        Downloads.Progressed -= OnChanged;
+        ContentModes.Changed -= OnChanged;
+        Panel.Changed -= OnChanged;
+    }
+}

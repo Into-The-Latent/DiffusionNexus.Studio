@@ -4214,6 +4214,332 @@ html, body {
     margin: 10px 0 6px;
 }
 
+/* ---------- Downloads (#43): the footer's cell, the panel, the "New" mark, the setting ---------- */
+
+.footer .dlcell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 100%;
+    margin-left: -8px;
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.footer .dlcell:hover {
+    background: #262626;
+    color: #fff;
+}
+
+.footer .dlcell.on {
+    color: #9fe3d9;
+}
+
+.footer .mini {
+    width: 90px;
+    height: 4px;
+    border-radius: 2px;
+    background: #333;
+    overflow: hidden;
+}
+
+.footer .mini i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+}
+
+.footer .dl-failed {
+    color: #ff9b9b;
+}
+
+/* The panel: a column right of the page, which narrows. */
+.dl {
+    width: 390px;
+    flex: none;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 12.5px;
+}
+
+@media (max-width: 1100px) {
+    .dl {
+        width: 340px;
+    }
+}
+
+.dl header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px 8px;
+}
+
+.dl header h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.dl .dl-close {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    cursor: pointer;
+}
+
+.dl .dl-close:hover {
+    color: #fff;
+}
+
+.dl .tabs {
+    display: flex;
+    gap: 16px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border);
+}
+
+.dl .tabs button {
+    padding: 5px 0 8px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    cursor: pointer;
+}
+
+.dl .tabs button.on {
+    border-color: var(--accent);
+    color: #fff;
+}
+
+.dl .tabs .n {
+    margin-left: 5px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: #333;
+    color: #ddd;
+    font-size: 10.5px;
+}
+
+.dl .sum {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    color: #cfcfcf;
+    font-variant-numeric: tabular-nums;
+}
+
+.dl .sum span:first-child {
+    flex: 1;
+}
+
+.dl .b {
+    padding: 3px 10px;
+    border: 1px solid #4a4a4a;
+    border-radius: 6px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    cursor: pointer;
+}
+
+.dl .b:hover {
+    border-color: #777;
+}
+
+.dl .list {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.dl .dl-notice,
+.dl .dl-hidden {
+    margin: 0;
+    padding: 9px 12px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.dl .dl-notice {
+    color: #ffd68a;
+}
+
+.dl .disk {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.dl .disk .row {
+    display: flex;
+    justify-content: space-between;
+}
+
+.dl .disk .track {
+    height: 5px;
+    border-radius: 3px;
+    background: #333;
+    overflow: hidden;
+}
+
+.dl .disk .track i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+}
+
+.dl .job {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #262626;
+}
+
+.dl .job .th {
+    grid-row: 1 / 5;
+    width: 46px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    background: #2a2a2a center 20% / cover;
+    color: #777;
+}
+
+.dl .job .t {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dl .job .act {
+    display: flex;
+    grid-row: 1 / 3;
+    grid-column: 3;
+    align-self: start;
+    margin: -3px -4px 0 0;
+}
+
+.dl .job .act button {
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: #bbb;
+    cursor: pointer;
+}
+
+.dl .job .act button:hover {
+    background: #2e2e2e;
+    color: #fff;
+}
+
+.dl .job .m,
+.dl .job .path {
+    grid-column: 2;
+    color: var(--muted);
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dl .job .pbar {
+    grid-column: 2 / 4;
+    height: 4px;
+    margin: 5px 0 3px;
+    border-radius: 2px;
+    background: #333;
+    overflow: hidden;
+}
+
+.dl .job .pbar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+}
+
+.dl .job.paused .pbar i {
+    background: #777;
+}
+
+.dl .job .s {
+    grid-column: 2 / 4;
+    color: #bdbdbd;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.dl .job .s.bad {
+    color: #ff9b9b;
+}
+
+.dl .job .s.ok {
+    color: #9fe3b0;
+}
+
+.dl .job .s.warn {
+    color: #ffd68a;
+}
+
+.dl .empty2 {
+    padding: 46px 26px;
+    color: var(--muted);
+    text-align: center;
+    line-height: 1.5;
+}
+
+.lv-tile-chip.new {
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 700;
+}
+
+.dls-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+}
+
+.dls-field select {
+    background: #1a1a1b;
+    border: 1px solid #444;
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    padding: 4px 8px;
+}
+
+.toast .text-button {
+    margin-left: 12px;
+}
+
 /* ---------------------------------------------------------------------------
    MOCKUP pages (slice 2): the marker, the note, the placeholders and the
    Gallery. Goes with Components/Mockups when the real modules arrive.

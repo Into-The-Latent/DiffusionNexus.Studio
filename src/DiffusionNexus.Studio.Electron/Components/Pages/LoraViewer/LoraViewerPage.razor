@@ -16,6 +16,7 @@
 @inject IContentModeService ContentModes
 @inject IStudioSettingsStore SettingsStore
 @inject PageSearch Search
+@inject DiffusionNexus.Studio.Electron.Services.Downloads.NewLoraMarks Marks
 
 @* The LoRA Viewer (slice 6, design "The LoRA Viewer page"): the import offer painted on the empty grid while Studio
    has no cards, then the cards in the shared grid. View-only. *@
@@ -87,7 +88,7 @@
                             SelectionChanged="() => { }" OnOpen="OpenDetail"
                             Title="c => c.Name" AspectRatio="view.SafeOnly ? SafeRatio : PrimaryRatio">
                 <Tile Context="card">
-                    <LoraTile Card="card" SafeOnly="view.SafeOnly" />
+                    <LoraTile Card="card" SafeOnly="view.SafeOnly" IsNew="Marks.IsNew(card)" />
                 </Tile>
             </SelectableGrid>
 
@@ -251,6 +252,7 @@
         CardList.OutOfDate += OnCardsOutOfDate;
         CardList.Changed += OnCardListChanged;
         Database.Changed += OnDatabaseChanged;
+        Marks.Changed += OnMarksChanged;
 
         // Before the first render: registering also settles whether the search's text is meant for this page, so the
         // text of the page before never narrows this one, and one handed over ("Show all") narrows its first grid.
@@ -295,7 +297,12 @@
         CardList.OutOfDate -= OnCardsOutOfDate;
         CardList.Changed -= OnCardListChanged;
         Database.Changed -= OnDatabaseChanged;
+        Marks.Changed -= OnMarksChanged;
         Search.Changed -= OnSearchChanged;
+
+        // Leaving the viewer ends the "New" marks it showed: the next opening starts without them.
+        if (RendererInfo.IsInteractive)
+            Marks.ForgetAll();
         _narrowing?.Dispose();
         _lifetime.Cancel();
     }
@@ -703,7 +710,20 @@
     {
         RefreshVisibleIfModeChanged();
         if (_visible.Contains(card))
+        {
             _openCard = card;
+            Marks.Seen(card);
+        }
+    }
+
+    // A file arrived or a mark went: the tiles whose mark changed render again (LoraTile.ShouldRender).
+    private void OnMarksChanged()
+    {
+        if (_disposed)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
     }
 
     // ✕ or Esc: the panel and the focus in it go, so the keyboard goes back to the cards (Ctrl+A, Esc, Ctrl+C). A panel

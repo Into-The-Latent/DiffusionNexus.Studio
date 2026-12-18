@@ -1,0 +1,127 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@inject IDownloads Downloads
+@inject IContentModeService ContentModes
+@inject DownloadsPanelState Panel
+
+@* The Downloads panel (#43): the one list of downloads, beside whatever page is open. The queue in the order the jobs
+   were added; the finished ones newest first. It renders on a change of the list; the rows, the queue's line and the
+   drive lines follow the progress themselves. *@
+@{
+    var set = ContentRules.Filter(Downloads.Current.Jobs, j => j.Request.IsNsfw, ContentModes.Mode);
+    var queue = set.Items.Where(j => j.State != DownloadState.Done).ToList();
+    var finished = set.Items.Where(j => j.State == DownloadState.Done).OrderByDescending(j => j.FinishedAt).ToList();
+    var onQueue = Panel.Tab == DownloadsPanelState.Queue;
+    // What SFW mode hides on this tab: nothing disappears silently.
+    var hidden = ContentModes.Mode == ContentMode.Sfw
+        ? Downloads.Current.Jobs.Count(j => j.Request.IsNsfw && (j.State == DownloadState.Done) != onQueue)
+        : 0;
+}
+<aside class="dl" aria-label="Downloads">
+    <header>
+        <h2>Downloads</h2>
+        <button type="button" class="dl-close" title="Close" aria-label="Close the downloads" @onclick="Panel.Close">✕</button>
+    </header>
+    <div class="tabs" role="tablist">
+        <button type="button" role="tab" class="@(onQueue ? "on" : null)" aria-selected="@(onQueue ? "true" : "false")"
+                @onclick="() => Panel.Open(DownloadsPanelState.Queue)"><span>Queue</span>@if (queue.Count > 0) { <span class="n">@queue.Count</span> }</button>
+        <button type="button" role="tab" class="@(onQueue ? null : "on")" aria-selected="@(onQueue ? "false" : "true")"
+                @onclick="() => Panel.Open(DownloadsPanelState.Finished)"><span>Finished</span>@if (finished.Count > 0) { <span class="n">@finished.Count</span> }</button>
+    </div>
+    @if (onQueue)
+    {
+        <DownloadsSummary />
+    }
+    else
+    {
+        <div class="sum">
+            <span>@LibraryText.Count(finished.Count, "download", "downloads")</span>
+            @if (finished.Count > 0)
+            {
+                <button type="button" class="b" @onclick="() => Downloads.ClearFinishedAsync()">Clear list</button>
+            }
+        </div>
+    }
+    <div class="list">
+        @if (Downloads.Current.Notice is { } notice)
+        {
+            <p class="dl-notice" role="status">@notice</p>
+        }
+        @foreach (var job in onQueue ? queue : finished)
+        {
+            <DownloadRow @key="job.Id" JobId="job.Id" OnCancel="AskCancelAsync" />
+        }
+        @if ((onQueue ? queue : finished).Count == 0)
+        {
+            <div class="empty2">@(onQueue ? "Nothing is downloading. Whatever any page downloads shows up here." : "Nothing finished yet.")</div>
+        }
+        @if (hidden > 0)
+        {
+            <p class="dl-hidden">@hidden hidden by SFW mode</p>
+        }
+    </div>
+    <DownloadsDisk />
+</aside>
+
+@if (_cancel is { } asking)
+{
+    <Dialog Title="Cancel this download?" ConfirmLabel="Cancel download" CancelLabel="Keep" Danger="true"
+            OnConfirm="() => CancelAsync(asking)" OnCancel="() => _cancel = null">
+        <p>What has arrived so far is deleted.</p>
+    </Dialog>
+}
+
+@code {
+    private DownloadJob? _cancel;
+    private bool _disposed;
+
+    /// <summary>How often the panel itself rendered (not its rows): for the test that progress renders the rows only.</summary>
+    internal int Renders { get; private set; }
+
+    protected override void OnAfterRender(bool firstRender) => Renders++;
+
+    protected override void OnInitialized()
+    {
+        Downloads.Changed += OnChanged;
+        ContentModes.Changed += OnChanged;
+        Panel.Changed += OnChanged;
+    }
+
+    // A queued job with nothing on disk goes without a question; one with bytes asks first.
+    private Task AskCancelAsync(DownloadJob job)
+    {
+        if (job.BytesDone > 0)
+        {
+            _cancel = job;
+            return Task.CompletedTask;
+        }
+
+        return Downloads.RemoveAsync(job.Id);
+    }
+
+    private async Task CancelAsync(DownloadJob job)
+    {
+        _cancel = null;
+        await Downloads.RemoveAsync(job.Id);
+    }
+
+    private void OnChanged()
+    {
+        if (_disposed)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Downloads.Changed -= OnChanged;
+        ContentModes.Changed -= OnChanged;
+        Panel.Changed -= OnChanged;
+    }
+}

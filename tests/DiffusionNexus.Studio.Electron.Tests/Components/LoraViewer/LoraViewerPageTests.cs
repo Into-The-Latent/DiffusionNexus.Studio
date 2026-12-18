@@ -56,6 +56,7 @@ public class LoraViewerPageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
 
         Services.AddSingleton<ILoraLibrary>(_library);
+        Services.AddSingleton(new DiffusionNexus.Studio.Electron.Services.Downloads.NewLoraMarks(new FakeDownloads()));
         Services.AddSingleton<ILoraCardList>(_cardList);
         Services.AddSingleton<ILegacyImportService>(_import);
         Services.AddSingleton<IStudioDatabase>(_database);

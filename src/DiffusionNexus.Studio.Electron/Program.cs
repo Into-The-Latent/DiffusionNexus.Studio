@@ -115,6 +115,9 @@ await app.Services.GetRequiredService<IContentModeService>().LoadAsync();
 // The library pages say "Opening your library…" until it is ready, and why when it cannot be opened.
 _ = LibraryStartup.StartOpening(app.Services.GetRequiredService<IStudioDatabase>());
 
+// The list of downloads: read in the background, and what was running goes on by itself (#43). Nothing waits for it.
+_ = app.Services.GetRequiredService<IDownloads>().StartAsync();
+
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
 _ = app.Services.GetRequiredService<DatasetPreviews>().SweepAsync();
 

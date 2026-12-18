@@ -9,6 +9,7 @@
 @inject IShellSettings ShellSettings
 @inject DownloadPrompt Prompt
 @inject PageSearch Search
+@inject DownloadsPanelState PanelState
 @inject IContentModeService ContentModes
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
@@ -45,6 +46,11 @@
         <main class="content">
             @Body
         </main>
+        @* The one list of downloads (#43), beside whatever page is open; the page narrows. *@
+        @if (PanelState.IsOpen)
+        {
+            <DownloadsPanel />
+        }
     </div>
 
     @if (DockedViewer.Session is { } viewer)
@@ -88,6 +94,7 @@
         ShellSettings.Changed += OnShellSettingsChanged;
         DockedViewer.Changed += OnShellSettingsChanged;
         Prompt.Changed += OnShellSettingsChanged;
+        PanelState.Changed += OnShellSettingsChanged;
 
         // Program.cs loads both before the first request, so these complete at once. Kept for safety: if
         // a load ever finishes later, its Changed event re-renders every part that shows the mode.
@@ -103,7 +110,7 @@
     {
         Prompt.Close();
         Search.Clear();
-        _toast?.Show(count == 1 ? "1 download added" : $"{count} downloads added");
+        _toast?.Show(count == 1 ? "1 download added" : $"{count} downloads added", "Show", () => PanelState.Open());
     }
 
     private Task ToggleSidebarAsync() => ShellSettings.SetSidebarCollapsedAsync(!ShellSettings.SidebarCollapsed);
@@ -134,6 +141,7 @@
         ShellSettings.Changed -= OnShellSettingsChanged;
         DockedViewer.Changed -= OnShellSettingsChanged;
         Prompt.Changed -= OnShellSettingsChanged;
+        PanelState.Changed -= OnShellSettingsChanged;
 
         // The prerendered instance never got a circuit (no first OnAfterRender), and calling JS there
         // throws InvalidOperationException, not JSDisconnectedException.

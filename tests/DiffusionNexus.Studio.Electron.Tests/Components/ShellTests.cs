@@ -37,6 +37,7 @@ public class ShellTests : BunitContext
         Services.AddSingleton(new SearchIndex([new PageSearchSource()]));
         Services.AddScoped<PageSearch>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.WindowFocus>();
 
         // The download dialog's (#43).
@@ -399,9 +400,15 @@ public class ShellTests : BunitContext
         await cut.InvokeAsync(() => cut.Find(".dlg-go").Click());
 
         cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty());
-        cut.Find(".toast").TextContent.Should().Be("1 download added");
+        cut.Find(".toast").TextContent.Should().Contain("1 download added");
         prompt.Current.Should().BeNull();
         search.Text.Should().BeEmpty("the link is done: the search box empties");
+
+        // "Show" opens the Downloads panel beside the page.
+        cut.Find(".toast .text-button").TextContent.Should().Be("Show");
+        cut.Find(".toast .text-button").Click();
+        cut.WaitForAssertion(() => cut.Find(".body aside.dl").Should().NotBeNull());
+        cut.FindAll(".toast").Should().BeEmpty();
     }
 
     private sealed class NoFreeSpaceAnswer : DiffusionNexus.Studio.Downloads.IFreeSpace
