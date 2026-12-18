@@ -395,7 +395,11 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   off. A removal is done only when the list without the job is on the disk; when that save fails the job stays, failed, "It was
   removed, but the list of downloads could not be saved: …". When the mark itself cannot be saved, nothing is removed ("It could
   not be removed: …"; a transfer stops as a pause would). **Once begun, a removal runs to its end in the background**; the
-  caller's token only ends its own wait, and the mark never stays without a removal that runs (`_removals`).
+  caller's token only ends its own wait, and the mark never stays without a removal that runs (`_removals`). Each removal owns
+  its completion (round 4): a job one removal gave up on can be removed again before the first has ended, and both callers
+  get their answer.
+- **A pause is saved when it is pressed** (round 4): the list stores a transfer whose pause was asked for as paused before it
+  has stopped (`Stored`), and closing never turns a pause into "go on". Pause all the same.
 - **What makes a file a job's own** (round 3): a job records what it left (`DownloadJob.FileSize`, and `FileSha256` when a hash
   was checked) when its file arrives. A done job counts as "still there" only when a file of that size is at its path; else an
   add forgets it and is a new job. A hand-over (first, at the start, or retried) also checks the recorded hash and never hands
@@ -403,12 +407,29 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   file sits at its stored name with no `.part` beside it is taken as arrived when the request's SHA-256 (else its size) matches;
   with neither known, a stranger's file is assumed, as before. An add whose key is a done job with an open hand-over tries
   the hand-over again.
+  - Round 4: what rules out "my finished file" is an unfinished part (`X.part`), not a state file: the SDK renames the part,
+    then deletes `X.part.json`, so a lone state file beside `X` is a kill's leftover. The job's own stored name is verified as
+    usual and the leftover is deleted (`DeleteLeftoverState`); in `CollisionPolicy` a lone `.part.json` does not make the job's
+    OWN name taken (`ownPath`), for every other job any of the three files does.
+  - Round 4: a job's file is checked with three answers (`CheckFileAsync`): its own; not its own; or not right now (its drive
+    is away: "The drive is not there right now: {root}"; another program holds it: "The file is in use by another program
+    right now: {path}"). "Not right now" never closes a hand-over or forgets a done job, at the start, on a retry or on an add.
+    The add compares the recorded hash too when the size matches (two versions of a LoRA often have one size).
+  - Round 4: with a hash, the collision rule looks at every existing candidate name (plain, `{stem}_{suffix}`, the numbered
+    ones up to the first gap) for the same content before it takes a free name: an earlier copy is reused.
+  - Round 4: only a hash the transfer checked, or one computed from the file, is recorded (`FileSha256`); never the request's
+    text unchecked.
+  - Round 4: a file being checked at the start is `DownloadJob.Checking`: "Checking the file", counted neither as running nor
+    as being added.
 - **A drive that is not there is not "gone"** (round 3): a file not found on a drive or share that cannot be reached
   (`DriveSpace.IsReachable`: some folder on the way exists, junctions followed; the `Reachable` option in tests) keeps its
   hand-over open, "The drive is not there right now: {root}", and is tried again like every open hand-over.
 - **No file-system call under the queue's lock** (round 3): what the disk says is read before the lock or after it and applied
   under it after checking the job is still as assumed. `Current` never takes the lock (it reads the published snapshot), so a
   sleeping network share never holds a window. A `Paused` job keeps the bytes it counted; the part is asked after the lock.
+  **Every question to the disk, the network, the keys or the settings goes through `Disk(what)` first** (round 4); the test
+  project switches on `DownloadQueue.WhenDiskUnderLock` (`DiskUnderLockGuard`, a module initializer), which throws when one
+  comes while the lock is held. A new disk call in the queue gets its `Disk(…)` line.
 - **A hand-over is not a transfer** (round 2): a job whose file arrived and whose handler works on it is `HandingOver` (on
   `DownloadJob`). It holds no slot (the limit counts transfers), cannot be paused, and a removal waits for it and deletes nothing.
   **Every state change ends in `Raise()`: the event and the pump**, so no path can leave a free slot unused.
@@ -419,11 +440,18 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   the name, and half an emoji would come back as U+FFFD.
 - **"Running" counts transfers** (round 3): the queue's line, the footer cell and the drive lines leave a job being handed over
   out (`DownloadText.IsActive`): it is not running and nothing of it is "left". The queue's line ends with "{n} being added to
-  your library" while there are some.
-- **The queue's guarantees are tested as a whole** (round 3, `DownloadQueueGuaranteeTests.cs`): a seeded random-operation test
-  (40 seeds × 200 calls of every public method and fake event, half of them killed and restarted from the saved list) and a
-  kill at every save (each save of a scenario started again twice: with the disk right after that save and right before the
-  next). **New queue behaviour must pass both**; a fault they find gets its own test as well.
+  your library" while there are some. "Waiting" counts queued jobs only; paused ones are named ("· {n} paused", round 4).
+- **Every removal of a job with bytes on the disk asks first** (round 4), a failed row's "Remove" too (the panel's question).
+- **The queue's guarantees are tested as a whole** (`DownloadQueueGuaranteeTests.cs`, rebuilt in round 4) on `DiskTransport`, a
+  fake that keeps parts and state files on the disk as the SDK does (rename, then state delete), with keys of their own
+  content, shared file names and one key without a hash (`Keys`):
+  - random operations: 30 seeds × 150 calls of every public method and fake event; the even seeds are killed twice (the old
+    queue is ended for good: its transport cut under the disk's lock) and compared before and after; some seeds refuse saves
+    for a few steps; at the end every call returns, all settles, no content lies twice, and the list on the disk is the queue's;
+  - `KillReplay`: a kill point after every disk change and every save, each replayed with a fresh queue (nothing removed back,
+    nothing forgotten, nothing fetched twice or from zero, no second copy, it settles), for a scenario (every point) and three
+    random seeds (60 points each).
+  **New queue behaviour must pass them**; a fault they find gets its own test as well.
 - **What the row shows:** a job being handed over reads "Adding it to your library" (no bar, no Pause, no Cancel). A finished row
   whose hand-over is open has "Add it to the library" and "Remove" (asks; forgets the job, deletes nothing); a retry that finds
   the file gone closes the hand-over: "The file is no longer there: …". The panel reads the enabled LoRA folders once (and on

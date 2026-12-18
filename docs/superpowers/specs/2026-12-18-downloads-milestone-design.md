@@ -228,3 +228,31 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - Two older tests failed when run alone (`Changed_IsRaisedForEveryStateChange`, `Restart_PausedStaysPaused`): they waited for
   the published state and asserted what the later save or event sets; a cold first save takes ~300 ms. They now wait for the
   event or the saved list.
+
+### #43 review round 4 (2026-12-18)
+
+- **The transport's rename window:** the SDK renames `X.part` to `X`, then deletes `X.part.json`. A kill between leaves the
+  complete file with a lone state file: only an unfinished `X.part` now rules out "my finished file"; the job's own name is
+  verified as usual and the leftover deleted. For any other job a name with any of the three files stays taken.
+- **No disk under the lock, enforced:** every disk, network, key or settings question goes through `Disk(what)`; the test
+  project's guard (`DiskUnderLockGuard`) throws when one comes while the lock is held. The offline-share sentence of a retried
+  hand-over was built under the lock (`DriveSpace.RootOf` asks the disk): it is built before now. Under the lock there is only
+  memory work: the list operations, `Shown`, `Stored`, `Publish`, `Paused`, `WithPart`, `Knows`, `AddOne` on facts read
+  before, string building, `Clock.GetUtcNow`, and creating (never starting) tasks and token sources.
+- **A pause is saved when pressed** (the list stores the transfer as paused before it has stopped); closing keeps a pause.
+- **Three answers for a job's file:** its own, not its own, not right now (drive away, file in use). "Not right now" keeps a
+  hand-over open with a sentence and keeps a done job on an add; it is never "gone".
+- **The add compares the recorded hash** when the size matches.
+- **Earlier copies are reused:** with a hash, every existing candidate name (plain, suffixed, numbered up to the first gap) is
+  looked at for the same content before a free name is taken.
+- **Only checked hashes are recorded.**
+- **The panel:** a failed row's "Remove" asks when bytes would be deleted; "waiting" is queued jobs, paused ones are named; a
+  file checked at the start reads "Checking the file" (`DownloadJob.Checking`) and is counted neither as running nor as added.
+- **Found by the stronger tests:** a removal asked again while a first one, which had given up (its mark could not be saved,
+  or its part could not go), was still ending: the second replaced the first's completion, and the first caller never got an
+  answer. Each removal now owns its completion (`Removal` records in `_removals`).
+- **The guarantee tests were rebuilt** on a disk-backed fake transport (parts and state files as the SDK keeps them), keys of
+  their own content with shared names and one without a hash, real kills (the old queue's transport is cut), a comparison
+  before and after each kill, refused saves, and a replay of every kill point (after each disk change and save) for a scenario
+  and three random seeds. Against the queue of round 3 they fail (files downloaded again in the rename window, second copies).
+  What still depends on timing: the thread pool's interleaving between the random steps (a yield, or about 15 ms now and then).
