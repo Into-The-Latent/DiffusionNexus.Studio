@@ -146,7 +146,8 @@
 
     private string Arrived(DownloadJob job)
     {
-        var checkedPart = string.IsNullOrWhiteSpace(job.Request.Sha256) ? "" : " · checked";
+        // Only a hash Studio compared with the file (the transfer's check, or one computed from it), never the source's text.
+        var checkedPart = string.IsNullOrWhiteSpace(job.FileSha256) ? "" : " · checked";
         var when = job.FinishedAt is { } at ? $" · {LibraryText.Moment(at)}" : "";
         var inLibrary = job.Request.Kind == DownloadKind.Lora && job.FinalPath is { } path && LoraFolders.Any(f => FolderPaths.IsInside(path, f));
         if (inLibrary)
