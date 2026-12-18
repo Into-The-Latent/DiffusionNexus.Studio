@@ -57,6 +57,7 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck),
         typeof(MockGalleryStore),
         typeof(IDownloads),
+        typeof(DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers),
     };
 
     private sealed class FixedNavigation : Microsoft.AspNetCore.Components.NavigationManager

@@ -1,0 +1,211 @@
+using System.Text.Json;
+using DiffusionNexus.Studio.Civitai;
+using DiffusionNexus.Studio.Civitai.Models;
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
+
+namespace DiffusionNexus.Studio.Downloads.Civitai;
+
+/// <summary>
+/// A Civitai link turned into what the download dialog shows, and the dialog's choice turned into download requests. Every
+/// call to Civitai goes through the gateway (<see cref="ICivitaiClient"/>), with the user's key when there is one.
+/// </summary>
+public sealed class CivitaiOffers(
+    ICivitaiClient civitai,
+    ILoraLibrary library,
+    IDownloads downloads,
+    IStudioSettingsStore settings,
+    IApiKeys keys) : ICivitaiOffers
+{
+    public const string NotAModelText = "This is not a link to a Civitai model.";
+    public const string NotFoundText = "Civitai has no model under this link.";
+    public const string TryLaterText = "Civitai asks to wait a moment.";
+    public const string FailedText = "Civitai could not be reached.";
+
+    private static readonly CivitaiModelType[] LoraTypes = [CivitaiModelType.LORA, CivitaiModelType.LoCon, CivitaiModelType.DoRA];
+
+    public bool IsModelLink(string text) => Parse(text) is not null;
+
+    /// <summary>A link that names a model or a version; null for anything else (an image, a bare number, a name).</summary>
+    private static CivitaiLinkQuery? Parse(string? text) =>
+        CivitaiLinkQuery.TryParse(text, out var query)
+        && query is { IsBareId: false, IsImageLink: false }
+        && (query.ModelId is not null || query.VersionId is not null)
+            ? query
+            : null;
+
+    public async Task<OfferAnswer> FindAsync(string link, CancellationToken ct = default)
+    {
+        if (Parse(link) is not { } query)
+            return new OfferAnswer(null, OfferProblem.NotAModel, NotAModelText);
+
+        CivitaiModel? model;
+        try
+        {
+            var key = await keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false);
+            var modelId = query.ModelId;
+            if (modelId is null)
+            {
+                // A link with only a version (a download link): the version names its model.
+                var version = await civitai.GetModelVersionAsync(query.VersionId!.Value, key, ct).ConfigureAwait(false);
+                modelId = version is { ModelId: > 0 } ? version.ModelId : null;
+            }
+
+            model = modelId is { } id ? await civitai.GetModelAsync(id, key, ct).ConfigureAwait(false) : null;
+        }
+        catch (CivitaiRateLimitedException ex)
+        {
+            return new OfferAnswer(null, OfferProblem.TryLater, TryLaterText, ex.RetryAfter);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or IOException)
+        {
+            return new OfferAnswer(null, OfferProblem.Failed, FailedText);
+        }
+
+        if (model is null)
+            return new OfferAnswer(null, OfferProblem.NotFound, NotFoundText);
+
+        InstalledLoras installed;
+        try
+        {
+            installed = await library.GetInstalledAsync(ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Never "nothing installed": that would offer a LoRA the user has as Free.
+            return new OfferAnswer(null, OfferProblem.LibraryNotReady, ex.Message);
+        }
+
+        return new OfferAnswer(Offer(model, query.VersionId, installed), OfferProblem.None, null);
+    }
+
+    private ModelOffer Offer(CivitaiModel model, int? linkedVersionId, InstalledLoras installed)
+    {
+        var queued = downloads.Current.Jobs
+            .Where(j => j.State != DownloadState.Done)
+            .Select(j => j.Request.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var versions = model.ModelVersions
+            .OrderByDescending(v => v.PublishedAt ?? v.CreatedAt)
+            .ThenByDescending(v => v.Id)
+            .Select(v => VersionOffer(v, installed, queued))
+            .ToList();
+
+        var linked = linkedVersionId is { } id && versions.Any(v => v.VersionId == id) ? id : versions.FirstOrDefault()?.VersionId;
+
+        return new ModelOffer(
+            model.Id,
+            model.Name,
+            model.Creator?.Username ?? string.Empty,
+            model.Type.ToString(),
+            CivitaiCategories.InferFolderName(model.Tags),
+            CivitaiNsfw.IsCardNsfw(model),
+            Small(CivitaiNsfw.SelectPreview(model, showNsfw: true)),
+            Small(CivitaiNsfw.SelectPreview(model, showNsfw: false)),
+            versions,
+            linked,
+            LoraTypes.Contains(model.Type))
+        {
+            Source = model,
+        };
+    }
+
+    /// <summary>
+    /// Its state, in this order: installed (by version id or by the file's bytes), in the queue, paid for good, early
+    /// access, no file to download, free.
+    /// </summary>
+    private static VersionOffer VersionOffer(CivitaiModelVersion version, InstalledLoras installed, HashSet<string> queued)
+    {
+        var file = DownloadableFile(version);
+        var sha256 = file?.Hashes?.SHA256?.ToLowerInvariant();
+
+        var state =
+            installed.CivitaiVersionIds.Contains(version.Id) || (sha256 is not null && installed.Sha256.Contains(sha256)) ? OfferState.Installed
+            : queued.Contains(RequestKey(version, file)) ? OfferState.InQueue
+            : version.IsPermanentlyPaid() ? OfferState.Paid
+            : version.IsEarlyAccessActive() ? OfferState.EarlyAccess
+            : file is null ? OfferState.NoFile
+            : OfferState.Free;
+
+        return new VersionOffer(
+            version.Id,
+            version.Name,
+            string.IsNullOrWhiteSpace(version.BaseModel) ? null : version.BaseModel,
+            CivitaiLoraMapper.SizeBytes(file),
+            state,
+            state == OfferState.EarlyAccess ? version.EarlyAccessDeadline ?? version.PaidAccess?.EndsAt : null,
+            file?.Name ?? string.Empty);
+    }
+
+    public async Task<IReadOnlyList<DownloadRequest>> RequestsAsync(
+        ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(offer);
+        ArgumentNullException.ThrowIfNull(versionIds);
+
+        var current = (await settings.LoadAsync(ct).ConfigureAwait(false)).Settings;
+        var root = folder ?? DownloadFolders.ForLoras(current) ?? throw new InvalidOperationException("No LoRA folder is set.");
+        var model = offer.Source ?? await civitai.GetModelAsync(offer.ModelId, await keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException(NotFoundText);
+
+        var requests = new List<DownloadRequest>();
+        foreach (var versionOffer in offer.Versions.Where(v => versionIds.Contains(v.VersionId)))
+        {
+            var version = model.ModelVersions.FirstOrDefault(v => v.Id == versionOffer.VersionId);
+            if (version is null || DownloadableFile(version) is not { } file)
+                continue;
+
+            var lora = CivitaiLoraMapper.ToLora(model, version);
+            requests.Add(new DownloadRequest
+            {
+                Key = RequestKey(version, file),
+                Title = offer.Name,
+                Detail = string.IsNullOrWhiteSpace(version.BaseModel) ? version.Name : $"{version.Name} · {version.BaseModel}",
+                Kind = DownloadKind.Lora,
+                Url = file.DownloadUrl ?? version.DownloadUrl!,
+                Auth = DownloadAuth.Civitai,
+                FileName = file.Name,
+                TargetDirectory = Target(root, version.BaseModel, offer.Category, sort, current),
+                SizeBytes = CivitaiLoraMapper.SizeBytes(file),
+                Sha256 = string.IsNullOrWhiteSpace(file.Hashes?.SHA256) ? null : file.Hashes!.SHA256,
+                CollisionSuffix = version.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                AskedBy = askedBy,
+                // The panel shows the job's picture only where the mode allows: an NSFW job's in NSFW mode, else a safe one.
+                PictureUrl = offer.IsNsfw ? offer.PictureUrl : offer.SafePictureUrl,
+                IsNsfw = offer.IsNsfw,
+                Payload = JsonSerializer.Serialize(lora),
+            });
+        }
+
+        return requests;
+    }
+
+    public async Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(offer);
+        ArgumentNullException.ThrowIfNull(version);
+
+        var current = (await settings.LoadAsync(ct).ConfigureAwait(false)).Settings;
+        var root = folder ?? DownloadFolders.ForLoras(current);
+        return root is null ? null : Target(root, version.BaseModel, offer.Category, sort, current);
+    }
+
+    private static string Target(string root, string? baseModel, string? category, bool sort, StudioSettings current) =>
+        sort ? LoraFolderRule.TargetDirectory(root, baseModel, category, current.LoraSortByBaseModel, current.LoraSortByCategory) : root;
+
+    /// <summary>The same file is the same download, whoever asks: by Civitai's file id, else by the version.</summary>
+    private static string RequestKey(CivitaiModelVersion version, CivitaiModelFile? file) =>
+        file is { Id: > 0 } ? $"civitai:file:{file.Id}" : $"civitai:version:{version.Id}";
+
+    /// <summary>The version's primary file, when it has an address to download it from.</summary>
+    private static CivitaiModelFile? DownloadableFile(CivitaiModelVersion version) =>
+        CivitaiVersionFiles.PickPrimary(version) is { } file && !string.IsNullOrWhiteSpace(file.DownloadUrl ?? version.DownloadUrl) ? file : null;
+
+    /// <summary>The small picture Civitai's CDN makes; a video's still frame.</summary>
+    private static string? Small(CivitaiModelImage? image) =>
+        image is null
+            ? null
+            : CivitaiImageUrls.WithTransform(image.Url, CivitaiNsfw.IsVideoAsset(image) ? CivitaiImageUrls.VideoPosterTransform : CivitaiImageUrls.ThumbnailTransform);
+}

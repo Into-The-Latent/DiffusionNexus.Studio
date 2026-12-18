@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Downloads.Civitai;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DiffusionNexus.Studio.Downloads;
@@ -13,6 +14,11 @@ public static class DownloadsServiceCollectionExtensions
     public static IServiceCollection AddStudioDownloads(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        // What arrives as a LoRA goes into the library; the offers turn a Civitai link into requests. Both need
+        // ILoraLibrary and IStudioDatabase (AddStudioData) and ICivitaiClient (AddStudioCivitai).
+        services.AddSingleton<IDownloadKindHandler, LoraDownloadHandler>();
+        services.AddSingleton<ICivitaiOffers, CivitaiOffers>();
 
         // Until the Installer SDK 2.8.0 package is published, no transfer is possible: NoTransport fails every fetch with a
         // sentence. The SDK transport takes its place in #43's last step.

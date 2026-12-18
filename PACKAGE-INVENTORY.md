@@ -37,35 +37,35 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.CodeAnalysis.Workspaces.Common | 5.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Microsoft.CodeAnalysis.Workspaces.MSBuild | 5.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | Microsoft.CodeCoverage | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Data.Sqlite.Core | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| Microsoft.EntityFrameworkCore | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| Microsoft.EntityFrameworkCore.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| Microsoft.EntityFrameworkCore.Analyzers | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.Data.Sqlite.Core | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.EntityFrameworkCore | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.EntityFrameworkCore.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.EntityFrameworkCore.Analyzers | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Microsoft.EntityFrameworkCore.Design | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
-| Microsoft.EntityFrameworkCore.Relational | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| Microsoft.EntityFrameworkCore.Sqlite | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| Microsoft.EntityFrameworkCore.Sqlite.Core | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| Microsoft.Extensions.Caching.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Caching.Memory | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.EntityFrameworkCore.Relational | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.EntityFrameworkCore.Sqlite | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.EntityFrameworkCore.Sqlite.Core | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.Extensions.Caching.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Caching.Memory | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Configuration | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Configuration.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Configuration.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Configuration.Binder | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Configuration.FileExtensions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Configuration.Json | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.DependencyInjection | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.DependencyInjection | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Civitai, DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.DependencyModel | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.Extensions.DependencyModel | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Microsoft.Extensions.Diagnostics | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Diagnostics.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.FileProviders.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.FileProviders.Physical | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.FileSystemGlobbing | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Localization.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Logging | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Logging.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Options | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Logging | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Logging.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Options | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Primitives | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.Extensions.Primitives | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Validation | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop.WebAssembly | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
@@ -85,10 +85,10 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | SocketIO.Serializer.Core | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | SocketIO.Serializer.SystemTextJson | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | SocketIOClient | 3.1.2 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| SQLitePCLRaw.bundle_e_sqlite3 | 2.1.14 | Apache-2.0 | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| SQLitePCLRaw.core | 2.1.14 | Apache-2.0 | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| SQLitePCLRaw.lib.e_sqlite3 | 2.1.14 | Apache-2.0 | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| SQLitePCLRaw.provider.e_sqlite3 | 2.1.14 | Apache-2.0 | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SQLitePCLRaw.bundle_e_sqlite3 | 2.1.14 | Apache-2.0 | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SQLitePCLRaw.core | 2.1.14 | Apache-2.0 | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SQLitePCLRaw.lib.e_sqlite3 | 2.1.14 | Apache-2.0 | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| SQLitePCLRaw.provider.e_sqlite3 | 2.1.14 | Apache-2.0 | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | System.CodeDom | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | System.Composition | 9.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
 | System.Composition.AttributedModel | 9.0.0 | MIT | nuget | DiffusionNexus.Studio.Data | no | allowed |
