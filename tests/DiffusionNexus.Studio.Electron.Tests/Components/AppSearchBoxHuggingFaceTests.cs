@@ -107,4 +107,15 @@ public sealed class AppSearchBoxHuggingFaceTests : BunitContext
         _hf.Lookups.Should().BeEmpty();
         _hf.RequestCalls.Should().BeEmpty();
     }
+
+    [Fact]
+    public void AHuggingFaceLink_IsNoCivitaiSearch()
+    {
+        // Found in the running app: the last group offered "Search Civitai for" the Hugging Face link.
+        var index = new SearchIndex([new HuggingFaceLinkSearchSource(_hf), new CivitaiSearchSource()]);
+
+        index.Find(FileLink, ContentMode.Sfw).Groups.Select(g => g.Kind).Should().Equal(SearchKind.HuggingFaceLink);
+        index.Find(RepositoryLink, ContentMode.Sfw).Groups.Select(g => g.Kind).Should().Equal(SearchKind.HuggingFaceLink);
+        index.Find("flux vae", ContentMode.Sfw).Groups.Select(g => g.Kind).Should().Equal(SearchKind.Civitai);
+    }
 }
