@@ -53,6 +53,10 @@
         </div>
 
         <div class="lv-notes rp-notes">
+            @if (_filter.Length > 0)
+            {
+                <SearchNote Text="@_filter" Matches="view.Items.Count" Total="view.ViewTotal" Kind="SearchKind.Recipes" />
+            }
             @if (installed.Is == InstalledKnowledge.Unavailable)
             {
                 <p class="rp-library" role="alert">@installed.Problem</p>
@@ -71,10 +75,6 @@
             }
         </div>
 
-        @if (_filter.Length > 0)
-        {
-            <SearchNote Text="@_filter" Matches="view.Items.Count" Total="view.ViewTotal" Kind="SearchKind.Recipes" />
-        }
 
         <SelectionBar Selection="Session.Selection">
             @{

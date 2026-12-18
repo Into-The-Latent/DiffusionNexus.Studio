@@ -5696,8 +5696,6 @@ html, body {
     border-radius: 8px;
     overflow: hidden;
     background: #1d1d1e;
-    content-visibility: auto;
-    contain-intrinsic-size: 196px 320px;
 }
 
 .rp-pic {
