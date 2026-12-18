@@ -278,8 +278,10 @@ public sealed class BrowseSession(
             {
                 return InstalledAnswer.NotYet;
             }
-            catch (InvalidOperationException ex) when (database.Status == DatabaseStatus.Unavailable)
+            catch (LibraryNotOpenException ex) when (database.Status == DatabaseStatus.Unavailable)
             {
+                // Only "not open" is the library's own sentence (review round 3 of #46); any other failure is tried again
+                // and then "What is installed could not be read: …".
                 return new InstalledAnswer(InstalledKnowledge.Unavailable, InstalledLoras.None, ex.Message);
             }
             catch (Exception ex)

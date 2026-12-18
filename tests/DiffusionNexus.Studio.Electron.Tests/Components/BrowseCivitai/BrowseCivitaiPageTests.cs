@@ -423,7 +423,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         CardOf(cut, "Model 2").Click(new MouseEventArgs { CtrlKey = true });
         cut.Find(".bc-download-n").Click();
 
-        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, 2));
+        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, new DownloadsAdded(2, [])));
 
         cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile.sel").Should().BeEmpty());
     }
@@ -777,7 +777,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     public void WhileTheLibraryOpens_TheCardsSayCheckingYourLibrary_AndOfferNoDownload()
     {
         _database.Status = DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
 
         var cut = RenderWithCards();
 
@@ -792,7 +792,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     public void WhileTheLibraryOpens_TheInstalledTick_HidesNothing_AndSaysWhy()
     {
         _database.Status = DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
         var cut = RenderWithCards();
 
         cut.Find(".bc-show-btn").Click();
@@ -807,7 +807,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     public void WhenTheLibraryBecomesReady_TheCardsShowWhatIsInstalled_WithoutAskingCivitai()
     {
         _database.Status = DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
         var cut = RenderWithCards();
 
         _library.InstalledError = null;
@@ -824,7 +824,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     {
         _database.Status = DatabaseStatus.Unavailable;
         _database.Error = "the disk is gone";
-        _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library could not be opened: the disk is gone");
 
         var cut = RenderWithCards();
 
@@ -843,7 +843,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
         // The "▾" of a third card, not "Download 2": its dialog adds one version.
         CardOf(cut, "Model 3").QuerySelector(".bc-more")!.Click();
-        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, 1));
+        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, new DownloadsAdded(1, [])));
 
         cut.Find(".sbar-count").TextContent.Should().Be("2 selected");
     }
@@ -955,7 +955,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     {
         _database.Status = DatabaseStatus.Unavailable;
         _database.Error = "the disk is gone";
-        _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library could not be opened: the disk is gone");
         var cut = RenderWithCards();
 
         cut.Find(".bc-show-btn").Click();
@@ -1172,7 +1172,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         // Review Focus 2: a model never waits for the library; a LoRA still does.
         WithModelFolder();
         _database.Status = DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
         _answer = _ => Task.FromResult(Page(Model(1), CheckpointModel(5)));
         var cut = RenderWithCards(2);
 
@@ -1197,7 +1197,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
             BrowseCivitaiFilter = new BrowseFilterSetting("AllModels", [], "Newest", "AllTime", false, true, true),
         };
         _database.Status = DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
         _answer = _ => Task.FromResult(Page(CheckpointModel(5), CheckpointModel(6)));
 
         var cut = RenderWithCards(2);
@@ -1207,5 +1207,33 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
         Side(cut, "LoRAs").Click();
         cut.WaitForAssertion(() => cut.Find(".bc-installed-unknown").TextContent.Should().Be("Your library is still opening: installed LoRAs are not hidden yet."));
+    }
+
+    // ---------- review round 2 of #46 (BIG 1): a library read that fails while the library is open ----------
+
+    [Fact]
+    public void OneClickOnAModel_WhileTheLibraryCannotBeRead_Downloads()
+    {
+        WithModelFolder();
+        _answer = _ => Task.FromResult(Page(Model(1), CheckpointModel(5)));
+        var cut = RenderWithCards(2);
+        _library.InstalledError = new Microsoft.Data.Sqlite.SqliteException("database is locked", 5);
+
+        CardOf(cut, "Model 5").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Single().TargetDirectory.Should().Be(Models + @"\checkpoints");
+    }
+
+    [Fact]
+    public void OneClickOnALora_WhileTheLibraryCannotBeRead_SaysSo_AndAddsNothing()
+    {
+        var cut = RenderWithCards();
+        _library.InstalledError = new Microsoft.Data.Sqlite.SqliteException("database is locked", 5);
+
+        CardOf(cut, "Model 2").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Your library could not be read right now. Try again in a moment."));
+        _downloads.Added.Should().BeEmpty();
     }
 }

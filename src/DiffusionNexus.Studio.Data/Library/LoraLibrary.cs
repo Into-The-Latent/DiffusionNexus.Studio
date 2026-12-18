@@ -120,10 +120,10 @@ internal sealed class LoraLibrary(
     {
         var status = database.Status;
         if (status.IsOpening())
-            throw new InvalidOperationException("Studio's library is still opening.");
+            throw new LibraryNotOpenException("Studio's library is still opening.");
 
         if (status != DatabaseStatus.Ready)
-            throw new InvalidOperationException($"Studio's library could not be opened: {database.Error}");
+            throw new LibraryNotOpenException($"Studio's library could not be opened: {database.Error}");
     }
 
     public async Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default)

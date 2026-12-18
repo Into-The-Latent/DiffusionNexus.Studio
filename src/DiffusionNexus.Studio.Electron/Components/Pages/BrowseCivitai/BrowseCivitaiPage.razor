@@ -469,8 +469,9 @@
             // The folder went between the two reads: the dialog explains.
             Prompt.Ask(card.Offer, AskedBy);
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException)
+        catch (Exception ex)
         {
+            // Anything else (review round 2 of #46): said, never thrown out of the click, which would end the window's circuit.
             _toast?.Show($"The download could not be added: {ex.Message}");
         }
     }
@@ -515,8 +516,9 @@
             // The folder went between the two reads: the dialog explains.
             Prompt.Ask(card.Offer, AskedBy);
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException)
+        catch (Exception ex)
         {
+            // Anything else (review round 2 of #46): said, never thrown out of the click, which would end the window's circuit.
             _toast?.Show($"The download could not be added: {ex.Message}");
         }
     }
@@ -568,7 +570,7 @@
 
     // The dialog of the selection ("Download {n}") added its downloads: the selection has done its job. A card's own dialog
     // ("▾", a double-click) leaves the selection alone (review round 1). Told apart by what was asked, not by a text.
-    private void OnDownloadsAdded(DownloadAsk ask, int count)
+    private void OnDownloadsAdded(DownloadAsk ask, DownloadsAdded added)
     {
         if (ask.Several is not null && ask.AskedBy == AskedBy)
             Post(() =>

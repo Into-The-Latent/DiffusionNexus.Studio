@@ -528,6 +528,60 @@ Class layout inside the two new projects, the persistence format of the queue, t
   **Known limit:** a model whose file was deleted on disk stays "Installed" until its row is removed from "Finished" (what
   is installed of a model is the queue's list, not the disk).
 
+### #46 review round 2 (2026-12-18)
+
+- **BIG 1, a library read that fails while the library is open.** `CivitaiOffers.ReadLibraryAsync` is the one read: "not
+  open" (`InvalidOperationException`) keeps the library's sentence, any other failure (a `SqliteException` of a locked
+  file, an `IOException`) is "Your library could not be read right now. Try again in a moment." (`LibraryUnreadableText`),
+  and only the caller's cancel goes on as an exception. A model takes a failed read as "nothing known" (`HeldNowAsync`,
+  `RefreshAsync`, `RequestsAsync` without a LoRA pick); a LoRA is refused (`OfferRefusedException`, `LibraryNotReady`) or
+  answered `LibraryNotReady` with the sentence, also in a call that mixes a LoRA and a model.
+- **The handlers:** `DownloadDialog`'s three click handlers (`DownloadAsync` for one model or LoRA, `DownloadSeveralAsync`,
+  `DownloadFileAsync` for a Hugging Face file) catch every exception and show "The downloads could not be added: {message}"
+  (before: three listed types). Browse's one click for a LoRA (`DownloadAsync`) and for a model (`DownloadModelAsync`) keep
+  their refusal (toast with its sentence) and "folder gone" (the dialog) paths, and every other exception is the toast "The
+  download could not be added: {message}" (before: two listed types). `LoraCivitaiVersions`' banner already caught every
+  exception ("The download could not be added: …" under the banner, the rows judged again). The dialog's opening and
+  refresh already turned any exception into "Civitai could not be reached.".
+- **SMALL 1:** the library's version id marks only the version's own file (`ModelFile`); another file is installed by its
+  own SHA-256 or its own finished job.
+- **SMALL 2:** a model's file is Installed, InQueue, else Paid or EarlyAccess by its version's access, else Free; an
+  early-access or paid version's other files never read Free and cannot be ticked.
+- **SMALL 3:** `InstalledVersion.FileId` (null for a LoRA). A refused model file's sentence names the file when its version
+  has more than one model file ("{name} {version} · {file} is already downloaded."). The dialog shows each sentence once,
+  unticks only the refused files (a LoRA: its version), and adds the free ones with the same click when at least one request
+  came back; then it reports them as added like any click (the layout closes it and says how many were added).
+- **SMALL 4:** a folder rule wins over "bundled" (`checkpoints/…_incl_clips…` is a checkpoint); a GGUF's language-model
+  words take the proposal away only without a whole part `image` (Qwen-Image GGUFs are diffusion models); `mmproj` is a
+  language-model word.
+- **SMALL 5:** `HuggingFaceOffers.KeyOf` writes the repository in lower case; the path keeps its case.
+- Left as it is: `SdkFileTransportRedirectTests` and its 70 MB (the SDK's part threshold is internal).
+
+### #46 review round 3 (2026-12-18)
+
+- **F1, proposals for real file names** (`ModelKindGuess`): in the file name a rule word right after a digit does not
+  match (`sd_xl_base_1.0_0.9vae` is no VAE; folder names keep the old rule); `with`, `baked` or `no` right before `vae` is a
+  bundled file; `visual` is no kind; a `checkpoint-<digits>` folder is not the Checkpoint rule. `FromFile` and
+  `FromCivitai` take the file's size (`long? sizeBytes`; the Hugging Face offer passes its HEAD's size, the Civitai offer its
+  own file's): a VAE proposal is dropped when the size is known and above 2 GB (`LargestVae`); nothing else uses it. The
+  reviewer's 46 real names are `ModelKindGuessTests.RealNames`; before the fix five of them failed (`sd_xl_base_1.0_0.9vae`,
+  `sd_xl_refiner_1.0_0.9vae`, `…_visual_fp16`, `Realistic_Vision_V5.1-inpainting_with_vae`,
+  `checkpoint-1000/pytorch_lora_weights`).
+- **F2:** the library's version id marks the version's own file only when none of the version's model files is held by its
+  hash; when one is, only the files whose own hash is held count.
+- **F3:** the dialog's `OnAdded` carries `DownloadsAdded(Count, LeftOut)`, and so do `DownloadPrompt.ReportAdded` and its
+  `Added` event (Browse uses the count). After a partly refused click the layout's notice reads "{n} downloads added." (1:
+  "1 download added.") and the left-out sentences, each once; without any it is as before. A click that adds nothing leaves
+  the dialog open with its error lines.
+- **F4:** `LibraryNotOpenException : InvalidOperationException` (Data, `Library/`) is what `LoraLibrary`'s "unless ready"
+  guard throws, with the same sentences. `CivitaiOffers.ReadLibraryAsync` keeps the text of that type only; any other
+  failure (a disposed context's `ObjectDisposedException`, another `InvalidOperationException`) is
+  `LibraryUnreadableText`. `BrowseSession.ReadInstalledAsync` shows the library's sentence as "Unavailable" only for that
+  type; any other failure is tried again and then "What is installed could not be read: {reason}" as before (round 2 of
+  #44 decided that line names the reason). `LoraDownloadHandler` is unchanged: its row line "The file is saved, but Studio
+  could not add it to the library: {reason}" names any failure's reason by design (#43), it does not present it as "not
+  open". The LoRA Viewer's block shows the offers' answer, so it follows `ReadLibraryAsync`.
+
 ### #47 Waitlist (2026-12-18)
 
 - **`CivitaiWaitlist`** (not `Waitlist`: a class of the namespace's name, `…Downloads.Waitlist`, would hide it from its own

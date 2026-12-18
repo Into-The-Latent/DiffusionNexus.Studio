@@ -30,7 +30,9 @@ public sealed class HuggingFaceOffers(HttpClient http, IApiKeys keys, IStudioSet
     public string KeyOf(HuggingFaceFile file)
     {
         ArgumentNullException.ThrowIfNull(file);
-        return $"hf:{file.Repository}@{file.Revision}:{file.Path}";
+        // Hugging Face reads a repository's name in any case; one file has one key whatever the link's spelling (review round
+        // 2 of #46). A path's case is its own.
+        return $"hf:{file.Repository.ToLowerInvariant()}@{file.Revision}:{file.Path}";
     }
 
     public async Task<HuggingFaceAnswer> FindAsync(string link, CancellationToken ct = default)
@@ -89,7 +91,7 @@ public sealed class HuggingFaceOffers(HttpClient http, IApiKeys keys, IStudioSet
         etag = etag?.Trim('"');
         var sha256 = etag is { Length: 64 } && etag.All(char.IsAsciiHexDigit) ? etag : null;
 
-        return new HuggingFaceOffer(file, size, sha256, ModelKindGuess.FromFile(file.Path, file.FileName));
+        return new HuggingFaceOffer(file, size, sha256, ModelKindGuess.FromFile(file.Path, file.FileName, size));
     }
 
     private static string? Header(HttpResponseMessage response, string name) =>
