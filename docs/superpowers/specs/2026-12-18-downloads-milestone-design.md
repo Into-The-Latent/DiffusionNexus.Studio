@@ -1,0 +1,140 @@
+# Downloads: LoRAs and models (milestone 1) — design
+
+Date: 2026-12-18 · Issues: #42 to #49 · Status: approved by the owner on 2026-12-17/18 through a clickable mockup and the
+decisions below. He authorised building the whole milestone without further sign-off.
+
+## Why
+
+Studio cannot get a LoRA or a model by itself; that still needs the old app's Browse Civitai tab. The owner wants all of it in
+Studio, "but structured smarter: we will download models and LoRAs in many places, so this needs to be solid."
+
+In the old app five places downloaded, each with a partial copy of the same steps, and each copy missed a different one (the queue
+never told the library, the dialog never applied the collision rule, the detail panel never checked the hash). It took several
+rounds to bring them together. Studio starts with one system.
+
+Success: a link pasted on any page ends as a card in the LoRA Viewer; later pages (Workflows, Captioning, Training) get their
+models by asking the same system, without a queue, a dialog or a transfer of their own.
+
+## Goals, non-goals, anti-goals
+
+- **Goals:** everything the old Browse Civitai tab does (search, link paste, version pick, queue, waitlist, recipes, more versions
+  from the LoRA Viewer), plus checkpoints, VAEs and text encoders from Civitai and Hugging Face.
+- **Non-goals:** Caption, Crop and scale, Upscale, the LoRA Sorter, the Installer Manager (their places are decided below, their
+  issues come later). Building a ComfyUI workflow from a recipe. The same result order as civitai.com.
+- **Anti-goals:** a second queue, dialog, panel or transfer anywhere. A file under a model's name that is incomplete or failed its
+  hash. A guessed value shown as if it were known. An API key in a page, a log line, a URL or an error message.
+
+## What the owner decided
+
+| Topic | Decision |
+|---|---|
+| Scope | Everything, as one milestone of eight issues, each one PR that can be tried on screen. |
+| Transport | Extend the Installer SDK's `FileDownloader` (pause, continue after a restart, a key header) and publish it as SDK 2.8.0. Studio references the SDK. |
+| Start | A download begins as soon as Download is pressed, also for a ticked selection. There is no Start button. Two at a time by default. |
+| Where the list lives | One Downloads panel, opened from the footer on every page, beside the page. Not a page of its own. |
+| Sidebar | Train (Datasets, Training) · Models (LoRA Viewer, Browse Civitai) · Images (Gallery, Image Comparer) · Create (Recipes, Image Editor, Workflows) · foot (Installer Manager, Updates, Settings). The group "Library" goes. |
+| Later tools | Caption, Crop and scale, Upscale: one screen each under Workflows, opened also from a dataset's side panel and the Gallery's "Send to". LoRA Sorter: a button in the LoRA Viewer, with the folder rule of #42. Installer Manager stays at the foot. |
+| Merging | Up to five review rounds per PR, fewer when a round has no big findings; what is left after five becomes a bugfix issue. |
+
+## Approaches for the transport
+
+1. **Extend the SDK's downloader (chosen).** It already fetches one file over up to eight far-apart connections and handles
+   stalled ones (measured on Hugging Face: one connection 0.1 to 18.5 MB/s, eight 26 to 27 MB/s on a 31 MB/s line). Missing:
+   pause, continuing after a restart, a key. Fixes are made once for the installer, the old app and Studio. Cost: an SDK release
+   first, and Studio's CI needs the package feed token.
+2. **Copy it into Studio.** Studio could start at once, as it did with the updater code. Every later fix is made twice.
+3. **The old app's own transfer.** One connection, no pause, the unfinished file is deleted, and the file gets its final name
+   before its hash is checked. Not good enough for a 12 GB checkpoint.
+
+## The mockup
+
+`.superpowers/brainstorm/downloads-mockup/index.html` on the owner's PC (git-ignored: it holds pictures of his library). One
+button per issue. It is the reference for layout and wording wherever an issue is silent.
+
+## How it is built
+
+```
+pages (Browse, search box, LoRA Viewer, Recipes, later Workflows …)
+        │  DownloadRequest (source, files, kind, who asks)        one way in
+        ▼
+IDownloads ── queue, persistence, space check, dedupe ──► IDownloadSource (Civitai · Hugging Face · link)
+        │                                                  └─► SDK FileDownloader (parts, pause, resume, key)
+        ▼
+IDownloadKind (LoRA · checkpoint · VAE · text encoder …): the folder, and what happens when the file is there
+```
+
+- **One way in.** A page hands over a request and may follow it. No page opens a connection, writes a file or keeps a list.
+- **Sources are exchangeable**, and so are kinds. The queue knows neither Civitai nor LoRAs.
+- **One gateway for all Civitai calls**: paced, cached for a while, aware of "too many requests". Ported from the old app's
+  `DiffusionNexus.Civitai` (client, gateway, tolerant models) with its tests; that project has no package references.
+- **A file gets its real name only when it is complete and its SHA-256 is right.**
+- **Settings come first (#42):** every download reads the folders, the folder rule and the keys from one place.
+- **Projects:** `DiffusionNexus.Studio.Civitai` (the port) and `DiffusionNexus.Studio.Downloads` (queue, sources, kinds; references
+  the SDK). Core stays free of both. The library's write side stays in `DiffusionNexus.Studio.Data`.
+
+## The issues
+
+| Issue | Delivers | Plan |
+|---|---|---|
+| #42 | Settings: LoRA folders, model folders, folder rule, the two keys | `plans/2026-12-18-settings-folders-and-keys.md` |
+| SDK | `FileDownloader`: pause, resume, key header, hash before the final name (2.8.0) | in the SDK repo |
+| #43 | The download system, a pasted Civitai link, the panel and the footer | written when #42 and the SDK are in |
+| #44 | Browse Civitai, and the new sidebar groups | |
+| #45 | LoRA Viewer: newer and other versions | |
+| #46 | Models from Civitai and Hugging Face | |
+| #47 | Waitlist | |
+| #48 | Recipe from a picture link | |
+| #49 | Recipes page | |
+
+Each issue's text holds its scope, its rules and its "done when". This document holds what is common to them.
+
+## Left to the builder
+
+Class layout inside the two new projects, the persistence format of the queue, test seams, CSS. Each issue's plan decides them.
+
+## As built
+
+(Filled in as the issues land: deviations and rulings.)
+
+### #42 Settings: folders and keys (2026-12-18)
+
+- **The Civitai key is tried against `/api/v1/me`, not the public model list.** Measured: `models?limit=1` answers 200 for a
+  made-up key (it cannot tell a wrong key from none); `/me` answers 401 for a made-up key and for none, under `Bearer` and the
+  old app's `ApiKey` alike. Not measured: that `/me` answers 200 for a real key. So a rejected key can still be saved with
+  "Save it anyway"; the state line then says "It was not accepted when it was tried". Hugging Face's `whoami-v2` answers 401 for
+  a made-up token, as planned.
+- **The key is sent as `Authorization: Bearer`.** The old app's client sends `ApiKey <key>`; both gave the same answers.
+- **The key box is not bound:** it has no `value` attribute, only `@oninput`, so neither a saved nor a typed key is in any
+  rendered HTML. After a save a new box (`@key`) empties it. Typing again after a rejection takes "Save it anyway" away: it goes
+  with the text that was tried.
+- **Remove** is offered for a saved key and also for one that cannot be read on this PC.
+- `FolderListEdit.CanAdd` has an overload with `out string other`: the listed folder a refusal names. The same folder wins over a
+  folder it is inside, and that over one it contains.
+- `DownloadFolders.ForLoras` answers the chosen folder as the list spells it.
+- `DpapiKeyProtector` is registered through a factory with an `OperatingSystem.IsWindows()` check, for the platform analyzer.
+  `System.Security.Cryptography.ProtectedData` 10.0.16.
+- The model folders' empty state is the one line "No folder for downloads yet."; the plan named none.
+- The remove dialogs carry the plan's sentence only, not the folder's path.
+- **Review round 1:**
+  - The folder lists change only through the store's `EditLoraFoldersAsync` / `EditBaseModelFoldersAsync` (one
+    read-change-write on what the file holds), not through a save of the whole list: a section that opened before an import
+    wrote the import's folders away. The sections read the settings again on a new phase of the import and on
+    `WindowFocus.Returned`; Accounts reads its keys again on a new phase.
+  - A change that was queued is saved also after the page was left, and the look at the folders (`IFolderReachability`, a
+    new seam) is never awaited by a save. A key being tried when the page is left is still stored when it works: Save was
+    pressed.
+  - Rows are matched by their place, and only if that place still holds the clicked path.
+  - An entry with an empty path stays and shows as "(empty entry)"; only a null path is refused by the store.
+  - A key DPAPI cannot protect shows "The key could not be stored: Windows could not protect it."
+  - The import section no longer counts LoRA folders, base model folders and keys under "Settings in Studio that came from
+    DiffusionNexus".
+  - **Not fixed, on purpose:** unknown fields inside a list entry are dropped when the list is rewritten; no build writes
+    any.
+- **Review round 2:**
+  - An entry with a blank path is never a download folder (`DownloadFolders`, also by choice or `isDefault`); the sections
+    mark by `ForLorasAt` / `ForModelsAt`.
+  - A key holds only printable ASCII without blanks (`ApiKeys.IsPlausible`). Anything else is `KeyVerdict.NotAKey` without a
+    request ("This does not look like a key: it holds a character a key cannot have."), with no "Save it anyway", and
+    `ApiKeys.SaveAsync` refuses it. `ApiKeyCheck` answers `NotChecked` for any other failure of building or sending the request.
+  - New singleton `ModelFolderChanges`; both folder sections read the file again when their list changed elsewhere (also by a
+    section that was left), never on their own raise.

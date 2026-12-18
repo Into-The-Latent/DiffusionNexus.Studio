@@ -229,7 +229,7 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   - Read on demand (the viewer opens, the search box gets the focus), never at startup, on the thread pool, one read at
     a time with at most one more after it.
   - Out of date after an import batch, a run's end and `ILoraLibrary.CardsChanged` (a missing-files check or cleanup).
-    **Whoever adds another way to change cards raises `CardsChanged`.** `GetAsync` never answers with cards from before
+    **Whoever adds another way to change cards raises `CardsChanged`** (a change of the LoRA folders raises `LoraFolderChanges`, #42). `GetAsync` never answers with cards from before
     the last change; an open page keeps its cards until the new ones are there.
 - **Cards** (`ILoraLibrary.GetCardsAsync`) follow the old viewer's rules; the design lists them. One
   card per Civitai page and enabled LoRA folder; LoRA family only; files verified missing are left out.
@@ -300,6 +300,54 @@ same format**: both apps work on them side by side. There is no database and no 
   copied or offered.
 - `VersionView` owns the open version's pictures for all steps, so a selection, the undo steps and an unsaved text survive a
   change of the step. Its reads are thrown away when they overlap with a write.
+
+## Settings: folders and keys
+
+#42 (plan `docs/superpowers/plans/2026-12-18-settings-folders-and-keys.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).
+The Settings page shows and changes the LoRA folders, the model folders, the folder rule for downloads and the two keys.
+
+- **The values stay in `settings.json` under the keys the import writes** (`loraFolders`, `baseModelFolders`,
+  `civitaiApiKeyProtected`, `huggingfaceApiKeyProtected`), so imported values show up unchanged; new are `loraDownloadFolder`,
+  `loraSortByBaseModel`, `loraSortByCategory` (missing: on). One save per field, as for the other keys.
+  - **A folder list changes only through `EditLoraFoldersAsync` / `EditBaseModelFoldersAsync`:** one read-change-write under the
+    store's lock, on the list the file holds at that moment. Never write a list a page kept: an import may have added folders
+    since the page opened (review round 1 of #42). The refusals of an add are checked inside the edit.
+  - **An empty folder list is written as `[]`, never removed:** an absent key lets "Import again" bring the old app's folders
+    back. Only a null path is refused (a load would drop the list); an empty path an older file holds stays, shows as
+    "(empty entry)" and can be removed.
+  - Rows are changed by their place in the list, and only if that place still holds the path that was clicked: a list may hold
+    one folder twice.
+  - Removing a folder removes a list entry, never a file.
+- **Which folder downloads go to is `DownloadFolders` (Core) alone:** the chosen LoRA folder when it is listed and enabled, else
+  the first enabled; the model folder marked `isDefault`, else the first enabled. **An entry with a blank path is never a
+  download folder**, neither chosen nor as the fallback. A choice that no longer fits is never repaired in the file; the mark
+  moves by itself. The sections mark the row by place with `ForLorasAt` / `ForModelsAt`, never with a rule of their own. The subfolder is `LoraFolderRule`, a port of the old `LoraPathBuilder`.
+- Adding a folder goes through `FolderListEdit.CanAdd`: the same folder in another spelling, one inside a listed folder and one
+  that holds a listed folder are refused (`FolderPaths`: case ignored, / and \ alike, whole segments).
+- **One `FolderList` component draws both lists' rows**; the sections own the list and the saves.
+  - A section's reads and saves run one after the other. **A change that was asked for is saved also after the page was left**;
+    only the display is then not updated.
+  - The sections show what the file holds: they take the list each edit returns, and read again on `WindowFocus.Returned`
+    and on a new phase of the import (`ILegacyImportService.Changed`). Accounts reads its keys again on a new phase too.
+  - Whether a folder is there is asked of `IFolderReachability` and never awaited by a save: a dead network drive takes
+    seconds.
+- **Whoever changes the LoRA folder list raises `LoraFolderChanges`, and the model folder list `ModelFolderChanges`**
+  (singletons, raised also after the page was left): the card list treats the first like `CardsChanged`, because the folders
+  decide which cards there are, and an instance of a section opened again meanwhile reads the file again. A section ignores
+  its own raise.
+- **Keys** (`IApiKeys`, the only way to the plain key): DPAPI for the current user in the old app's exact format
+  (`DpapiKeyProtector`), so a key either app saved reads in the other. One that cannot be read here is `Unreadable`, never an
+  exception.
+  - **A plain key never reaches HTML, a log line, a URL, an exception message or a `ToString()`.** The key box is not bound (no
+    `value`), and a check sends the key as `Authorization: Bearer`.
+  - A key DPAPI cannot protect (`CryptographicException`) shows "The key could not be stored: Windows could not protect it."
+  - **A key holds only printable ASCII without blanks** (`ApiKeys.IsPlausible`, 0x21 to 0x7E). Anything else cannot be sent in
+    a header: the check answers `NotAKey` without a request, the page offers no "Save it anyway", and `ApiKeys.SaveAsync`
+    refuses it. The check never throws anything but the caller's cancel.
+  - The import section's "Settings in Studio that came from DiffusionNexus" counts only what the import alone sets (gallery
+    folders, dataset categories): the folders and keys may have been set in Studio.
+  - `IApiKeyCheck` tries a key before it is saved: Civitai `/api/v1/me`, Hugging Face `whoami-v2`. Its "works" for Civitai is
+    not proven with a real key, so a rejected key can still be saved ("Save it anyway"). The check never blocks storing a key.
 
 ## Releasing: the release button
 

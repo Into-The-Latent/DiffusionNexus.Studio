@@ -123,6 +123,8 @@
     <PackageReference Include="ElectronNET.Core.AspNet" Version="0.7.0" />
     <!-- The small previews of dataset pictures (Services/Datasets/DatasetPreviews.cs). -->
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <!-- The Civitai and Hugging Face keys, protected with DPAPI as the old app does (Services/Accounts/DpapiKeyProtector.cs). -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

@@ -37,6 +37,15 @@ public class MockPagesTests : BunitContext
         // #36: and the real "Datasets" section.
         Services.AddSingleton<DiffusionNexus.Studio.Core.Datasets.DatasetReader>();
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList, DiffusionNexus.Studio.Electron.Services.Datasets.DatasetList>();
+
+        // #42: the folders and the keys.
+        Services.AddSingleton(new DiffusionNexus.Studio.Core.Settings.LoraFolderChanges());
+        Services.AddSingleton<DiffusionNexus.Studio.Core.Settings.IApiKeys>(
+            new DiffusionNexus.Studio.Core.Settings.ApiKeys(new FakeStudioSettingsStore(), new Settings.SettingsSectionContext.ReversingProtector()));
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>(new Settings.SettingsSectionContext.FakeApiKeyCheck());
+        Services.AddScoped<WindowFocus>();
+        Services.AddSingleton<IFolderReachability>(new FolderReachability());
+        Services.AddSingleton(new DiffusionNexus.Studio.Core.Settings.ModelFolderChanges());
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -128,6 +137,18 @@ public class MockPagesTests : BunitContext
     public void Settings_links_to_the_licences()
     {
         Render<SettingsPage>().Find("a[href='licenses']").TextContent.Should().Be("Third-party licences");
+    }
+
+    // #42: the folders and the keys sit between the datasets and the import, and the placeholder no longer promises them.
+    [Fact]
+    public void Settings_shows_the_folders_and_the_keys()
+    {
+        var cut = Render<SettingsPage>();
+
+        cut.WaitForAssertion(() => cut.FindAll(".li-heading").Select(h => h.TextContent).Should().Equal(
+            "Datasets", "LoRA folders", "Model folders", "Accounts", "Data from DiffusionNexus"));
+        cut.Markup.Should().Contain("The engine and the look of the app.").And.NotContain("the Civitai key");
+        cut.Find("a[href='licenses']").TextContent.Should().Be("Third-party licences");
     }
 
     [Fact]

@@ -981,4 +981,303 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         File.ReadAllText(SettingsPath).Should().Be("{ broken");
     }
+
+    // ---------- folders, the folder rule and the keys (#42) ----------
+
+    // The edits are THE way to change a folder list: each works on what the file holds at that moment (review round 1).
+    [Fact]
+    public async Task EditLoraFolders_ThenLoad_GivesTheSameList_InOrder()
+    {
+        FolderSetting[] folders =
+        [
+            new(@"X:\Fixture\Loras", Enabled: true),
+            new(@"X:\Fixture\Old", Enabled: false),
+            new(@"Y:\More", Enabled: true),
+        ];
+        IReadOnlyList<FolderSetting>? seen = null;
+
+        var after = await Store().EditLoraFoldersAsync(current =>
+        {
+            seen = current;
+            return folders;
+        });
+
+        seen.Should().BeEmpty("there was no key");
+        after.Should().Equal(folders);
+        (await Store().LoadAsync()).Settings.Imported.LoraFolders.Should().Equal(folders);
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["loraFolders"]!.ToJsonString().Should().Be(
+            """[{"path":"X:\\Fixture\\Loras","enabled":true},{"path":"X:\\Fixture\\Old","enabled":false},{"path":"Y:\\More","enabled":true}]""");
+    }
+
+    // An absent key would let "Import again" bring the old app's folders back.
+    [Fact]
+    public async Task EditLoraFolders_ToEmpty_WritesAnEmptyList_AndImportDoesNotFillIt()
+    {
+        WriteFile("""{"channel":"Preview","loraFolders":[{"path":"X:\\Fixture\\Loras","enabled":true}]}""");
+
+        await Store().EditLoraFoldersAsync(_ => []);
+        var written = await Store().SaveImportedIfAbsentAsync(AllImported());
+
+        written.Should().NotContain("loraFolders");
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["loraFolders"]!.ToJsonString().Should().Be("[]");
+        (await Store().LoadAsync()).Settings.Imported.LoraFolders.Should().BeEmpty();
+    }
+
+    // Review round 1: a page that opened before an import added its folders must not write over them.
+    [Fact]
+    public async Task EditLoraFolders_WorksOnWhatTheFileHolds()
+    {
+        var store = Store();
+        // Two pages opened on a file without folders; then the import writes two.
+        await store.SaveImportedIfAbsentAsync(AllImported() with
+        {
+            LoraFolders = [new FolderSetting(@"X:\A", true), new FolderSetting(@"X:\B", true)],
+        });
+
+        await store.EditLoraFoldersAsync(current => [.. current, new FolderSetting(@"X:\C", true)]);
+        var after = await store.EditLoraFoldersAsync(current => [.. current, new FolderSetting(@"X:\D", true)]);
+
+        after.Select(f => f.Path).Should().Equal(@"X:\A", @"X:\B", @"X:\C", @"X:\D");
+        (await store.LoadAsync()).Settings.Imported.LoraFolders.Should().Equal(after);
+    }
+
+    [Fact]
+    public async Task EditBaseModelFolders_WorksOnWhatTheFileHolds_AndKeepsIsDefault()
+    {
+        WriteFile("""{"baseModelFolders":[{"path":"X:\\Fixture\\Checkpoints","enabled":true,"isDefault":false}]}""");
+
+        var after = await Store().EditBaseModelFoldersAsync(current => [.. current, new BaseModelFolderSetting(@"Y:\Models", true, true)]);
+
+        BaseModelFolderSetting[] expected =
+        [
+            new(@"X:\Fixture\Checkpoints", Enabled: true, IsDefault: false),
+            new(@"Y:\Models", Enabled: true, IsDefault: true),
+        ];
+        after.Should().Equal(expected);
+        (await Store().LoadAsync()).Settings.Imported.BaseModelFolders.Should().Equal(expected);
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["baseModelFolders"]!.ToJsonString().Should().Be(
+            """[{"path":"X:\\Fixture\\Checkpoints","enabled":true,"isDefault":false},{"path":"Y:\\Models","enabled":true,"isDefault":true}]""");
+    }
+
+    [Fact]
+    public async Task Edit_ReturningNull_LeavesTheFileAlone()
+    {
+        const string content = """{"channel":"Preview","loraFolders":[{"path":"X:\\Fixture\\Loras","enabled":true}],"baseModelFolders":[]}""";
+        WriteFile(content);
+
+        var lora = await Store().EditLoraFoldersAsync(_ => null);
+        var models = await Store().EditBaseModelFoldersAsync(_ => null);
+
+        lora.Should().Equal(new FolderSetting(@"X:\Fixture\Loras", true));
+        models.Should().BeEmpty();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
+    [Fact]
+    public async Task Edit_ReturningNull_WithoutAFile_CreatesNone()
+    {
+        (await Store().EditLoraFoldersAsync(_ => null)).Should().BeEmpty();
+
+        Directory.Exists(_dir).Should().BeFalse();
+    }
+
+    // A list the load cannot use is no list: the edit starts from an empty one and replaces it.
+    [Theory]
+    [InlineData("7")]
+    [InlineData("[{\"enabled\":true}]")]
+    public async Task Edit_OfAnUnusableValue_StartsFromAnEmptyList(string value)
+    {
+        WriteFile("{\"loraFolders\":" + value + "}");
+        IReadOnlyList<FolderSetting>? seen = null;
+
+        await Store().EditLoraFoldersAsync(current =>
+        {
+            seen = current;
+            return [new FolderSetting(@"X:\A", true)];
+        });
+
+        seen.Should().BeEmpty();
+        (await Store().LoadAsync()).Settings.Imported.LoraFolders.Should().Equal(new FolderSetting(@"X:\A", true));
+    }
+
+    // Only what a load could not read back is refused: a null path. An entry with an empty path that is already in the list
+    // (the old app wrote one) stays, so it never blocks the other changes (review round 1).
+    [Fact]
+    public async Task Edit_ANullPath_Throws_AndWritesNothing()
+    {
+        const string content = """{"channel":"Preview","loraFolders":[{"path":"X:\\Fixture\\Loras","enabled":true}]}""";
+        WriteFile(content);
+
+        var lora = () => Store().EditLoraFoldersAsync(current => [.. current, new FolderSetting(null!, true)]);
+        var models = () => Store().EditBaseModelFoldersAsync(_ => [new BaseModelFolderSetting(null!, true, true)]);
+
+        await lora.Should().ThrowAsync<ArgumentException>();
+        await models.Should().ThrowAsync<ArgumentException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
+    [Fact]
+    public async Task Edit_KeepsAnEmptyEntry_ThatIsAlreadyThere()
+    {
+        WriteFile("""{"loraFolders":[{"path":"","enabled":true},{"path":"X:\\A","enabled":true}]}""");
+
+        var after = await Store().EditLoraFoldersAsync(current => [.. current.Select(f => f.Path == @"X:\A" ? f with { Enabled = false } : f)]);
+
+        after.Should().Equal(new FolderSetting("", true), new FolderSetting(@"X:\A", false));
+        (await Store().LoadAsync()).Settings.Imported.LoraFolders.Should().Equal(after);
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    public async Task Edit_OnAnUnusableFile_ThrowsInvalidData(string content)
+    {
+        WriteFile(content);
+        var called = false;
+
+        var lora = () => Store().EditLoraFoldersAsync(_ => { called = true; return []; });
+        var models = () => Store().EditBaseModelFoldersAsync(_ => { called = true; return []; });
+
+        await lora.Should().ThrowAsync<InvalidDataException>();
+        await models.Should().ThrowAsync<InvalidDataException>();
+        called.Should().BeFalse("the edit never sees a list the file does not hold");
+        File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
+    [Fact]
+    public async Task Edit_RunsUnderTheLock_SoTwoAtOnceBothLand()
+    {
+        var store = Store();
+
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(i =>
+            Task.Run(() => store.EditLoraFoldersAsync(current => [.. current, new FolderSetting($@"X:\F{i}", true)]))));
+
+        (await store.LoadAsync()).Settings.Imported.LoraFolders.Should().HaveCount(20);
+    }
+
+    [Fact]
+    public async Task SaveLoraDownloadFolder_Null_RemovesTheKey()
+    {
+        await Store().SaveLoraDownloadFolderAsync(@"X:\Fixture\Loras");
+        (await Store().LoadAsync()).Settings.LoraDownloadFolder.Should().Be(@"X:\Fixture\Loras");
+
+        await Store().SaveLoraDownloadFolderAsync(null);
+
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject().ContainsKey("loraDownloadFolder").Should().BeFalse();
+        (await Store().LoadAsync()).Settings.LoraDownloadFolder.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task LoraSort_MissingKeys_AreTrue()
+    {
+        WriteFile("""{"channel":"Preview"}""");
+
+        var settings = (await Store().LoadAsync()).Settings;
+
+        (settings.LoraSortByBaseModel, settings.LoraSortByCategory).Should().Be((true, true));
+    }
+
+    [Theory]
+    [InlineData("\"no\"")]
+    [InlineData("0")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task LoraSort_UnusableValue_IsTrue(string value)
+    {
+        WriteFile("{\"loraSortByBaseModel\":" + value + ",\"loraSortByCategory\":" + value + ",\"loraDownloadFolder\":[" + value + "]}");
+
+        var load = await Store().LoadAsync();
+
+        (load.Settings.LoraSortByBaseModel, load.Settings.LoraSortByCategory, load.Settings.LoraDownloadFolder).Should().Be((true, true, null));
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveLoraSort_WritesBoth()
+    {
+        await Store().SaveLoraSortAsync(byBaseModel: false, byCategory: true);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["loraSortByBaseModel"]!.GetValue<bool>().Should().BeFalse();
+        saved["loraSortByCategory"]!.GetValue<bool>().Should().BeTrue();
+
+        await Store().SaveLoraSortAsync(byBaseModel: true, byCategory: false);
+
+        var settings = (await Store().LoadAsync()).Settings;
+        (settings.LoraSortByBaseModel, settings.LoraSortByCategory).Should().Be((true, false));
+    }
+
+    [Fact]
+    public async Task SaveCivitaiKey_Null_RemovesTheKey()
+    {
+        await Store().SaveCivitaiApiKeyProtectedAsync("fixture-protected-civitai");
+        (await Store().LoadAsync()).Settings.Imported.CivitaiApiKeyProtected.Should().Be("fixture-protected-civitai");
+
+        await Store().SaveCivitaiApiKeyProtectedAsync(null);
+
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject().ContainsKey("civitaiApiKeyProtected").Should().BeFalse();
+        (await Store().LoadAsync()).Settings.Imported.CivitaiApiKeyProtected.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SaveHuggingfaceKey_KeepsTheCivitaiKey()
+    {
+        await Store().SaveCivitaiApiKeyProtectedAsync("fixture-protected-civitai");
+
+        await Store().SaveHuggingfaceApiKeyProtectedAsync("fixture-protected-huggingface");
+
+        var imported = (await Store().LoadAsync()).Settings.Imported;
+        imported.CivitaiApiKeyProtected.Should().Be("fixture-protected-civitai");
+        imported.HuggingfaceApiKeyProtected.Should().Be("fixture-protected-huggingface");
+
+        await Store().SaveHuggingfaceApiKeyProtectedAsync(null);
+        imported = (await Store().LoadAsync()).Settings.Imported;
+        imported.CivitaiApiKeyProtected.Should().Be("fixture-protected-civitai");
+        imported.HuggingfaceApiKeyProtected.Should().BeNull();
+    }
+
+    public static TheoryData<string> NewSaves => new()
+    {
+        "loraFolders", "baseModelFolders", "loraDownloadFolder", "loraSort", "civitaiKey", "huggingfaceKey",
+    };
+
+    private static Task NewSave(JsonStudioSettingsStore store, string which) => which switch
+    {
+        "loraFolders" => store.EditLoraFoldersAsync(_ => [new FolderSetting(@"X:\Fixture\Loras", true)]),
+        "baseModelFolders" => store.EditBaseModelFoldersAsync(_ => [new BaseModelFolderSetting(@"X:\Fixture\Models", true, true)]),
+        "loraDownloadFolder" => store.SaveLoraDownloadFolderAsync(@"X:\Fixture\Loras"),
+        "loraSort" => store.SaveLoraSortAsync(false, false),
+        "civitaiKey" => store.SaveCivitaiApiKeyProtectedAsync("fixture-protected-civitai"),
+        "huggingfaceKey" => store.SaveHuggingfaceApiKeyProtectedAsync("fixture-protected-huggingface"),
+        _ => throw new ArgumentOutOfRangeException(nameof(which)),
+    };
+
+    [Theory]
+    [MemberData(nameof(NewSaves))]
+    public async Task EveryNewSave_OnAnUnusableFile_ThrowsInvalidData_AndLeavesTheFile(string which)
+    {
+        foreach (var content in new[] { "{\"channel\":", "[]", "{\"channel\":\"Preview\",\"channel\":\"Preview\"}" })
+        {
+            WriteFile(content);
+
+            var save = () => NewSave(Store(), which);
+
+            await save.Should().ThrowAsync<InvalidDataException>();
+            File.ReadAllText(SettingsPath).Should().Be(content);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(NewSaves))]
+    public async Task NewSaves_KeepUnknownKeys(string which)
+    {
+        WriteFile("""{"channel":"Nope","futureKey":{"a":[1,2]},"galleryFolders":[{"path":"X:\\Fixture\\Gallery","enabled":true}]}""");
+
+        await NewSave(Store(), which);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+        saved["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
+        saved["galleryFolders"]!.ToJsonString().Should().Be("""[{"path":"X:\\Fixture\\Gallery","enabled":true}]""");
+    }
 }

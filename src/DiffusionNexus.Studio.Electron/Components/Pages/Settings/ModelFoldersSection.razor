@@ -1,0 +1,260 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Data.Legacy
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@inject IStudioSettingsStore Settings
+@inject IDesktopShell Desktop
+@inject WindowFocus Focus
+@inject ILegacyImportService Import
+@inject IFolderReachability Reach
+@inject ModelFolderChanges FolderChanges
+
+@* Settings, "Model folders" (#42): where checkpoints, VAEs and text encoders go. The same rows as the LoRA folders; the
+   folder marked as default takes the downloads. The list lives in settings.json under the key the import writes, and every
+   change of it is an edit of what the file holds at that moment (IStudioSettingsStore.EditBaseModelFoldersAsync).
+   Removing a folder removes a list entry, never a file. *@
+<section class="li-section" aria-labelledby="bm-heading">
+    <h2 class="li-heading" id="bm-heading">Model folders</h2>
+    <p class="li-quiet">Checkpoints, VAEs and text encoders. Each kind goes into its own subfolder.</p>
+    @if (_settings is { } settings)
+    {
+        var folders = settings.Imported.BaseModelFolders ?? [];
+        var target = DownloadFolders.ForModels(settings);
+        <div class="li-part">
+            <FolderList Rows="@Rows(settings)" Generation="_generation" OnEnabled="SetEnabledAsync"
+                        OnUseForDownloads="UseForDownloadsAsync" OnRemove="at => _removing = at" />
+            @if (target is null)
+            {
+                <p class="bm-none li-quiet">No folder for downloads yet.</p>
+            }
+            @if (_error is not null)
+            {
+                <p class="li-error" role="alert">@_error</p>
+            }
+            <div class="li-actions">
+                <button type="button" class="bm-add" @onclick="AddAsync">Add folder…</button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+</section>
+
+@if (_removing is FolderList.At removing)
+{
+    <Dialog Title="Remove this folder from the list?" ConfirmLabel="Remove" Danger="true"
+            OnConfirm="() => RemoveAsync(removing)" OnCancel="() => _removing = null">
+        <p>No file is deleted.</p>
+    </Dialog>
+}
+
+@code {
+    // As LoraFoldersSection, without the subfolder ticks and without telling the LoRA cards: the model folders do not
+    // decide which LoRAs there are. Its comments say why each step is as it is.
+    private StudioSettings? _settings;
+    private IReadOnlySet<string> _unreachable = new HashSet<string>();
+    private string? _error;
+    private FolderList.At? _removing;
+    private int _generation;
+    private int _looks;
+    private ImportPhase _phase;
+    private bool _disposed;
+    private bool _raising;
+    private Task _steps = Task.CompletedTask;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        _phase = Import.Current.Phase;
+        Focus.Returned += OnReturned;
+        Import.Changed += OnImportChanged;
+        FolderChanges.Changed += OnFoldersChanged;
+        await Queue(ReadAsync);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Focus.Returned -= OnReturned;
+        Import.Changed -= OnImportChanged;
+        FolderChanges.Changed -= OnFoldersChanged;
+    }
+
+    // As LoraFoldersSection: another instance changed the list.
+    private void OnFoldersChanged()
+    {
+        if (_raising) return;
+
+        Post(() => Queue(ReadAsync));
+    }
+
+    private void OnReturned() => Post(() => Queue(ReadAsync));
+
+    private void OnImportChanged() => Post(() =>
+    {
+        var phase = Import.Current.Phase;
+        if (phase == _phase) return Task.CompletedTask;
+
+        _phase = phase;
+        return Queue(ReadAsync);
+    });
+
+    private async Task ReadAsync()
+    {
+        var settings = (await Settings.LoadAsync()).Settings;
+        if (_disposed) return;
+
+        _settings = settings;
+        StartLook();
+        StateHasChanged();
+    }
+
+    private void StartLook()
+    {
+        if (_disposed) return;
+
+        var look = ++_looks;
+        _ = LookAsync(look, [.. (_settings?.Imported.BaseModelFolders ?? []).Select(f => f.Path)]);
+    }
+
+    private async Task LookAsync(int look, IReadOnlyList<string> paths)
+    {
+        var gone = paths.Count == 0 ? new HashSet<string>() : await Reach.FindUnreachableAsync(paths);
+        if (_disposed || look != _looks) return;
+
+        _unreachable = gone;
+        StateHasChanged();
+    }
+
+    private IReadOnlyList<FolderList.Row> Rows(StudioSettings settings)
+    {
+        // By place, with DownloadFolders' own rule: a list may hold one folder twice, and an empty entry is never marked.
+        var folders = settings.Imported.BaseModelFolders ?? [];
+        var marked = DownloadFolders.ForModelsAt(settings);
+        return [.. folders.Select((f, i) => new FolderList.Row(f.Path, f.Enabled, i == marked, !_unreachable.Contains(f.Path)))];
+    }
+
+    private async Task AddAsync()
+    {
+        if (await Desktop.PickFolderAsync("Add a model folder") is not { } picked) return;
+
+        var refusal = FolderRefusal.None;
+        var other = "";
+        await EditAsync(current =>
+        {
+            refusal = FolderListEdit.CanAdd(current.Select(f => f.Path), picked, out other);
+            return refusal == FolderRefusal.None ? [.. current, new BaseModelFolderSetting(picked, Enabled: true, IsDefault: false)] : null;
+        });
+
+        if (refusal != FolderRefusal.None)
+            _error = FolderListEdit.Text(refusal, other);
+    }
+
+    private Task SetEnabledAsync((FolderList.At Row, bool Enabled) change) => EditAsync(current =>
+        change.Row.IsIn(current, f => f.Path) && current[change.Row.Index].Enabled != change.Enabled
+            ? [.. current.Select((f, i) => i == change.Row.Index ? f with { Enabled = change.Enabled } : f)]
+            : null);
+
+    private Task RemoveAsync(FolderList.At row)
+    {
+        _removing = null;
+        return EditAsync(current => row.IsIn(current, f => f.Path) ? [.. current.Where((_, i) => i != row.Index)] : null);
+    }
+
+    // The default moves to this row and off every other, in one edit of the list.
+    private Task UseForDownloadsAsync(FolderList.At row) => EditAsync(current =>
+        row.IsIn(current, f => f.Path) ? [.. current.Select((f, i) => f with { IsDefault = i == row.Index })] : null);
+
+    private Task EditAsync(Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit) => Queue(async () =>
+    {
+        var changed = false;
+        IReadOnlyList<BaseModelFolderSetting> after;
+        try
+        {
+            after = await Settings.EditBaseModelFoldersAsync(current =>
+            {
+                var next = edit(current);
+                changed = next is not null;
+                return next;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            _error = $"The settings could not be saved: {ex.Message}";
+            _generation++;
+            return;
+        }
+
+        // Other instances of this section read the file again: told also when the page is gone.
+        if (changed)
+        {
+            _raising = true;
+            try
+            {
+                FolderChanges.Raise();
+            }
+            finally
+            {
+                _raising = false;
+            }
+        }
+
+        if (_settings is { } settings)
+            _settings = settings with { Imported = settings.Imported with { BaseModelFolders = after } };
+        if (changed)
+            _error = null;
+
+        StartLook();
+    });
+
+    private Task Queue(Func<Task> step)
+    {
+        var before = _steps;
+        return _steps = RunAsync();
+
+        async Task RunAsync()
+        {
+            try
+            {
+                await before;
+            }
+            catch (Exception)
+            {
+                // That step reported its own failure; this one still runs.
+            }
+
+            await step();
+        }
+    }
+
+    private void Post(Func<Task> work)
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed) return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the section.
+        }
+    }
+}

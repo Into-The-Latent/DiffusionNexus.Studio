@@ -43,7 +43,7 @@ public class LoraDetailPanelTests : BunitContext
 
         Services.AddSingleton<ILoraLibrary>(_library);
         var database = new FakeStudioDatabase();
-        Services.AddSingleton<ILoraCardList>(new LoraCardList(_library, _import, database, read => read()));
+        Services.AddSingleton<ILoraCardList>(new LoraCardList(_library, _import, database, new DiffusionNexus.Studio.Core.Settings.LoraFolderChanges(), read => read()));
         Services.AddSingleton<ILegacyImportService>(_import);
         Services.AddSingleton<IStudioDatabase>(database);
         Services.AddSingleton<IContentModeService>(_mode);

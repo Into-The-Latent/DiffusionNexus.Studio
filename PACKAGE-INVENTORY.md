@@ -100,7 +100,8 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | System.Diagnostics.EventLog | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | System.Drawing.Common | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests | no | allowed |
 | System.Drawing.Common | 8.0.22 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
-| System.Security.Cryptography.ProtectedData | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| System.Security.Cryptography.ProtectedData | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| System.Security.Cryptography.ProtectedData | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests | no | allowed |
 | System.Security.Permissions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | System.Windows.Extensions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | xunit | 2.9.3 | Apache-2.0 | nuget | DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |

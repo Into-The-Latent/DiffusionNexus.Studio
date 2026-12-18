@@ -1,0 +1,341 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Data.Legacy
+@using DiffusionNexus.Studio.Electron.Services
+@inject IStudioSettingsStore Settings
+@inject IDesktopShell Desktop
+@inject LoraFolderChanges FolderChanges
+@inject WindowFocus Focus
+@inject ILegacyImportService Import
+@inject IFolderReachability Reach
+
+@* Settings, "LoRA folders" (#42): the folders the LoRA Viewer shows, the one downloads go to, and how downloads are sorted
+   into subfolders. The list lives in settings.json under the key the import writes, and every change of it is an edit of
+   what the file holds at that moment (IStudioSettingsStore.EditLoraFoldersAsync): the page may have opened before an
+   import added folders. Removing a folder removes a list entry, never a file. *@
+<section class="li-section" aria-labelledby="lf-heading">
+    <h2 class="li-heading" id="lf-heading">LoRA folders</h2>
+    @if (_settings is { } settings)
+    {
+        var folders = settings.Imported.LoraFolders ?? [];
+        var target = DownloadFolders.ForLoras(settings);
+        <div class="li-part">
+            <FolderList Rows="@Rows(settings)" Generation="_generation" OnEnabled="SetEnabledAsync"
+                        OnUseForDownloads="UseForDownloadsAsync" OnRemove="at => _removing = at" />
+            @if (target is null)
+            {
+                <p class="lf-none li-quiet">No folder for downloads yet.</p>
+            }
+            @if (folders.Count == 0)
+            {
+                <p class="lf-none li-quiet">No folder listed: the LoRA Viewer shows every LoRA of the library.</p>
+            }
+            @if (_error is not null)
+            {
+                <p class="li-error" role="alert">@_error</p>
+            }
+            <div class="li-actions">
+                <button type="button" class="lf-add" @onclick="AddAsync">Add folder…</button>
+            </div>
+        </div>
+        <div class="li-part">
+            <h3 class="li-sub">Sort downloads into subfolders</h3>
+            <div class="lf-ticks">
+                <label><input type="checkbox" class="lf-by-base" @key="_generation" checked="@settings.LoraSortByBaseModel"
+                              @onchange="e => SetSortAsync(e.Value is true, null)" /> By base model</label>
+                <label><input type="checkbox" class="lf-by-category" @key="_generation" checked="@settings.LoraSortByCategory"
+                              @onchange="e => SetSortAsync(null, e.Value is true)" /> By category</label>
+            </div>
+            @if (target is not null)
+            {
+                <p class="lf-example li-quiet">Example: @Example(target, settings)</p>
+            }
+        </div>
+    }
+    else
+    {
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+</section>
+
+@if (_removing is FolderList.At removing)
+{
+    <Dialog Title="Remove this folder from the list?" ConfirmLabel="Remove" Danger="true"
+            OnConfirm="() => RemoveAsync(removing)" OnCancel="() => _removing = null">
+        <p>The LoRAs in it no longer show in the LoRA Viewer. No file is deleted.</p>
+    </Dialog>
+}
+
+@code {
+    // The settings as the file held them at the last read or change; null until read (never in the static prerender).
+    private StudioSettings? _settings;
+    private IReadOnlySet<string> _unreachable = new HashSet<string>();
+    private string? _error;
+    private FolderList.At? _removing;
+    private int _generation;
+    private int _looks;
+    private ImportPhase _phase;
+    private bool _disposed;
+
+    // True while this section raises LoraFolderChanges itself (the handlers run inside Raise, on this thread).
+    private bool _raising;
+
+    // One step after the other: the reads and the changes. A change queued here is saved also after the page was left;
+    // only the page's own display is then not updated.
+    private Task _steps = Task.CompletedTask;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        _phase = Import.Current.Phase;
+        Focus.Returned += OnReturned;
+        Import.Changed += OnImportChanged;
+        FolderChanges.Changed += OnFoldersChanged;
+        await Queue(ReadAsync);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Focus.Returned -= OnReturned;
+        Import.Changed -= OnImportChanged;
+        FolderChanges.Changed -= OnFoldersChanged;
+    }
+
+    // Another instance of this section changed the list, perhaps one that was left before its change landed (review
+    // round 2): read the file again. Not for this section's own raise: its change already shows the list the edit returned.
+    private void OnFoldersChanged()
+    {
+        if (_raising) return;
+
+        Post(() => Queue(ReadAsync));
+    }
+
+    // Another window or the old app may have changed the file, and the folders may have come back.
+    private void OnReturned() => Post(() => Queue(ReadAsync));
+
+    // The import writes its settings in a phase of their own, before the LoRAs: a new phase may bring folders, a progress
+    // step inside a phase does not. Raised on the import's thread; the phase is compared on the section's.
+    private void OnImportChanged() => Post(() =>
+    {
+        var phase = Import.Current.Phase;
+        if (phase == _phase) return Task.CompletedTask;
+
+        _phase = phase;
+        return Queue(ReadAsync);
+    });
+
+    private async Task ReadAsync()
+    {
+        var settings = (await Settings.LoadAsync()).Settings;
+        if (_disposed) return;
+
+        _settings = settings;
+        StartLook();
+        StateHasChanged();
+    }
+
+    // Which folders are there. Started and never awaited by a step: on a network drive that dropped out it takes many
+    // seconds, and the changes behind it must not wait for it. Only the newest look is shown.
+    private void StartLook()
+    {
+        if (_disposed) return;
+
+        var look = ++_looks;
+        _ = LookAsync(look, [.. (_settings?.Imported.LoraFolders ?? []).Select(f => f.Path)]);
+    }
+
+    private async Task LookAsync(int look, IReadOnlyList<string> paths)
+    {
+        var gone = paths.Count == 0 ? new HashSet<string>() : await Reach.FindUnreachableAsync(paths);
+        if (_disposed || look != _looks) return;
+
+        _unreachable = gone;
+        StateHasChanged();
+    }
+
+    private IReadOnlyList<FolderList.Row> Rows(StudioSettings settings)
+    {
+        // By place, with DownloadFolders' own rule: a list may hold one folder twice, and an empty entry is never marked.
+        var folders = settings.Imported.LoraFolders ?? [];
+        var marked = DownloadFolders.ForLorasAt(settings);
+        return [.. folders.Select((f, i) => new FolderList.Row(f.Path, f.Enabled, i == marked, !_unreachable.Contains(f.Path)))];
+    }
+
+    private static string Example(string target, StudioSettings settings) => Path.Combine(
+        LoraFolderRule.TargetDirectory(target, "Krea 2", "Style", settings.LoraSortByBaseModel, settings.LoraSortByCategory),
+        "example.safetensors");
+
+    // The refusal is decided inside the edit, against the list the file holds.
+    private async Task AddAsync()
+    {
+        if (await Desktop.PickFolderAsync("Add a LoRA folder") is not { } picked) return;
+
+        var refusal = FolderRefusal.None;
+        var other = "";
+        await EditAsync(current =>
+        {
+            refusal = FolderListEdit.CanAdd(current.Select(f => f.Path), picked, out other);
+            return refusal == FolderRefusal.None ? [.. current, new FolderSetting(picked, Enabled: true)] : null;
+        });
+
+        if (refusal != FolderRefusal.None)
+            _error = FolderListEdit.Text(refusal, other);
+    }
+
+    // By the row's place: a list may hold one folder twice. A place that no longer holds that path is left alone.
+    private Task SetEnabledAsync((FolderList.At Row, bool Enabled) change) => EditAsync(current =>
+        change.Row.IsIn(current, f => f.Path) && current[change.Row.Index].Enabled != change.Enabled
+            ? Replaced(current, change.Row.Index, current[change.Row.Index] with { Enabled = change.Enabled })
+            : null);
+
+    private Task RemoveAsync(FolderList.At row)
+    {
+        _removing = null;
+        return EditAsync(current => row.IsIn(current, f => f.Path) ? [.. current.Where((_, i) => i != row.Index)] : null);
+    }
+
+    // The choice stays when that folder is switched off or removed later: DownloadFolders then falls to the first enabled
+    // folder by itself, and back when the folder returns.
+    private Task UseForDownloadsAsync(FolderList.At row) => SaveAsync(
+        () => Settings.SaveLoraDownloadFolderAsync(row.Path),
+        settings => settings with { LoraDownloadFolder = row.Path });
+
+    // Null: that tick did not change; the other keeps what the step before left.
+    private Task SetSortAsync(bool? byBaseModel, bool? byCategory)
+    {
+        bool byBase = false, byCat = false;
+        return SaveAsync(() =>
+        {
+            byBase = byBaseModel ?? _settings!.LoraSortByBaseModel;
+            byCat = byCategory ?? _settings!.LoraSortByCategory;
+            return Settings.SaveLoraSortAsync(byBase, byCat);
+        }, settings => settings with { LoraSortByBaseModel = byBase, LoraSortByCategory = byCat });
+    }
+
+    private static List<T> Replaced<T>(IReadOnlyList<T> list, int index, T entry) =>
+        [.. list.Select((e, i) => i == index ? entry : e)];
+
+    /// <summary>
+    /// A change of the list as the file holds it now; the page then shows the list the file holds afterwards, also when the
+    /// edit changed nothing (another window may have changed it).
+    /// </summary>
+    private Task EditAsync(Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit) => Queue(async () =>
+    {
+        var changed = false;
+        IReadOnlyList<FolderSetting> after;
+        try
+        {
+            after = await Settings.EditLoraFoldersAsync(current =>
+            {
+                var next = edit(current);
+                changed = next is not null;
+                return next;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            Failed(ex);
+            return;
+        }
+
+        // The LoRA Viewer's cards and the other instances of this section follow the folders: told also when the page is
+        // gone.
+        if (changed)
+        {
+            _raising = true;
+            try
+            {
+                FolderChanges.Raise();
+            }
+            finally
+            {
+                _raising = false;
+            }
+        }
+
+        if (_settings is { } settings)
+            _settings = settings with { Imported = settings.Imported with { LoraFolders = after } };
+        if (changed)
+            _error = null;
+
+        StartLook();
+    });
+
+    /// <summary>A save of one other key (the download folder, the ticks); <paramref name="shown"/> is what the page then shows.</summary>
+    private Task SaveAsync(Func<Task> save, Func<StudioSettings, StudioSettings> shown) => Queue(async () =>
+    {
+        try
+        {
+            await save();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            Failed(ex);
+            return;
+        }
+
+        if (_settings is { } settings)
+            _settings = shown(settings);
+        _error = null;
+    });
+
+    private void Failed(Exception ex)
+    {
+        _error = $"The settings could not be saved: {ex.Message}";
+        _generation++;
+    }
+
+    private Task Queue(Func<Task> step)
+    {
+        var before = _steps;
+        return _steps = RunAsync();
+
+        async Task RunAsync()
+        {
+            try
+            {
+                await before;
+            }
+            catch (Exception)
+            {
+                // That step reported its own failure; this one still runs.
+            }
+
+            await step();
+        }
+    }
+
+    /// <summary>
+    /// Runs the work on the section's dispatcher, as LegacyImportSection does: an event already on its way when the section
+    /// went does nothing, and never throws into the thread that raised it.
+    /// </summary>
+    private void Post(Func<Task> work)
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed) return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the section.
+        }
+    }
+}

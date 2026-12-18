@@ -2610,6 +2610,167 @@ html, body {
     font-size: 12px;
 }
 
+/* ---------- Settings, the folders and the keys (#42): the rows of a folder list (FolderList, shared by the LoRA and the
+   model folders), the subfolder ticks and the two key blocks. Built on the .li-* panel above. ---------- */
+
+.fl-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.fl-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 0;
+}
+
+.fl-row + .fl-row {
+    border-top: 1px solid #2a2a2a;
+}
+
+.fl-row.off .li-path {
+    color: var(--muted);
+}
+
+.fl-on {
+    accent-color: var(--accent);
+    margin: 0;
+}
+
+.fl-where {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.fl-gone {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.fl-mark {
+    font-size: 12px;
+    color: var(--accent);
+    white-space: nowrap;
+}
+
+/* Quiet text buttons, as the .li-actions buttons. */
+.fl-use,
+.fl-remove,
+.ak-anyway,
+.ak-get {
+    font: inherit;
+    font-size: 12px;
+    color: #ddd;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.fl-remove {
+    border-color: transparent;
+    color: var(--muted);
+}
+
+.fl-use:hover,
+.fl-remove:hover,
+.ak-anyway:hover,
+.ak-get:hover {
+    border-color: #5a5a5a;
+    color: var(--text);
+}
+
+.lf-ticks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+}
+
+.lf-ticks label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+
+.lf-ticks input {
+    accent-color: var(--accent);
+    margin: 0;
+}
+
+.lf-example {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12px;
+}
+
+.ak-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: .5rem;
+}
+
+.ak-box {
+    flex: 1;
+    min-width: 220px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+
+.ak-box:disabled {
+    opacity: .5;
+}
+
+.ak-entry button {
+    font: inherit;
+    font-size: 12px;
+    color: #ddd;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 3px 10px;
+    cursor: pointer;
+}
+
+.ak-entry button.ak-save:not(:disabled) {
+    font-weight: 600;
+    color: #05221f;
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.ak-entry button:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.ak-refused {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+}
+
+.ak-get {
+    margin-top: .5rem;
+    border-color: transparent;
+    padding-left: 0;
+    color: var(--accent);
+}
+
 /* ---------------------------------------------------------------------------
    Shared parts (Components/Shared, #36): the dialog, the "⋯" menu, the short notice and the drop area.
    --------------------------------------------------------------------------- */

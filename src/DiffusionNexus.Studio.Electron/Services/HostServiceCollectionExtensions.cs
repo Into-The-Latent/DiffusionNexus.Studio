@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Services.Accounts;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
@@ -31,7 +32,11 @@ public static class HostServiceCollectionExtensions
             sp.GetRequiredService<UpdaterLog>(),
             sp.GetRequiredService<IAppReleaseFeed>()));
 
-        // The one list of LoRA cards: the LoRA Viewer and the search read it.
+        // The one list of LoRA cards: the LoRA Viewer and the search read it. It goes out of date when the Settings page
+        // changes the LoRA folders (#42).
+        services.AddSingleton<LoraFolderChanges>();
+        // The Settings page's model folder section raises it, so another instance of it reads the file again (#42).
+        services.AddSingleton<ModelFolderChanges>();
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
         // The datasets: the folders themselves are the data (#36). One editor, because the changes of one dataset wait for
@@ -43,6 +48,16 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<IDatasetList, DatasetList>();
         services.AddSingleton<DatasetMediaKeys>();
         services.AddSingleton(_ => new DatasetPreviews(StudioPaths.DatasetPreviewFolder));
+
+        // The Civitai and Hugging Face keys (#42): DPAPI in the old app's format. The check has its own HttpClient with a
+        // 15 s timeout until the downloads (#43) bring the shared gateway. Studio runs on Windows only; the check is for the
+        // platform analyzer, which DPAPI needs.
+        services.AddSingleton<IKeyProtector>(_ => OperatingSystem.IsWindows()
+            ? new DpapiKeyProtector()
+            : throw new PlatformNotSupportedException("The keys are protected with Windows DPAPI."));
+        services.AddSingleton<IApiKeys, ApiKeys>();
+        services.AddSingleton<IFolderReachability, FolderReachability>();
+        services.AddSingleton<IApiKeyCheck>(_ => new ApiKeyCheck(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }));
 
         // The search. Every ISearchSource registered anywhere feeds it.
         services.AddSingleton<ISearchSource, PageSearchSource>();

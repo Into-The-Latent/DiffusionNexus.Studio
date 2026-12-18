@@ -21,7 +21,7 @@ public class LoraSearchSourceTests
 
     public LoraSearchSourceTests()
     {
-        _cards = new LoraCardList(_library, new FakeLegacyImportService(), _database, read => read());
+        _cards = new LoraCardList(_library, new FakeLegacyImportService(), _database, new DiffusionNexus.Studio.Core.Settings.LoraFolderChanges(), read => read());
         _source = new LoraSearchSource(_cards, _database);
     }
 
