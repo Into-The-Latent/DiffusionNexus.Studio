@@ -18,9 +18,13 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 |---|---|
 | `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`) |
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
+| `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`; a port of the old app's |
+| `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler) |
 | `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, the shell, pages |
 | `tests/DiffusionNexus.Studio.Core.Tests` | xUnit |
 | `tests/DiffusionNexus.Studio.Data.Tests` | xUnit, on temp-file SQLite databases |
+| `tests/DiffusionNexus.Studio.Civitai.Tests` | xUnit: the old app's Civitai tests, ported |
+| `tests/DiffusionNexus.Studio.Downloads.Tests` | xUnit: the queue on a fake transport and temp folders; the offers on a fake client |
 | `tests/DiffusionNexus.Studio.Electron.Tests` | xUnit + bunit: updater, shell, pages, mockups |
 
 - .NET SDK pinned in `global.json` (10.0.405). All projects `net10.0`, Nullable + ImplicitUsings.
@@ -143,6 +147,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     link lives in the component that owns the grid.
   - `ViewerSession` is shared by two Blazor sessions; events are marshalled with `InvokeAsync` (the link's
     dispatcher). `ElectronDetection.IsActive` is the safe Electron check (the library's throws in tests).
+- **Downloads in the shell** (#43): the footer's `DownloadsFooterCell` (what downloads, left, speed, "N failed"; it renders
+  itself on the queue's events) opens `DownloadsPanel`, a column right of `<main>` in `.body` (390 px, 340 px under
+  1,100 px), per window through `DownloadsPanelState`. `MainLayout` renders the one `DownloadDialog` while `DownloadPrompt`
+  has one, and the toast "N downloads added" with "Show". The docked viewer covers the panel as it covers the page.
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
   `DropArea` (files from Explorer), `CaptionBox`, `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
@@ -328,6 +336,40 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     `value`), and a check sends the key as `Authorization: Bearer`.
   - `IApiKeyCheck` tries a key before it is saved: Civitai `/api/v1/me`, Hugging Face `whoami-v2`. Its "works" for Civitai is
     not proven with a real key, so a rejected key can still be saved ("Save it anyway"). The check never blocks storing a key.
+
+## Downloads
+
+#43 (plan `docs/superpowers/plans/2026-12-18-download-system.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).
+
+- **One way in.** Nothing outside `DiffusionNexus.Studio.Downloads` opens a connection for a file, writes a downloaded file or
+  keeps a list of downloads. Nothing outside `DiffusionNexus.Studio.Civitai` calls Civitai's API (the key check of #42 is the one
+  exception). Every Civitai call goes through `ICivitaiClient` (the gateway, `AddStudioCivitai`); a page never makes one.
+- **How a page asks:** `DownloadPrompt.Ask(link)` or `Ask(offer, askedBy)` opens the one dialog; or it hands requests to
+  `IDownloads.AddAsync` itself. A `DownloadRequest` is plain data (`DownloadAuth` says which key it may use; there is no
+  source object). A download begins at once, `downloadsAtOnce` (Settings, 1 to 4, default 2) at a time; there is no Start.
+- **The queue** (`DownloadQueue`, `IDownloads`): one job per file; the same `Key` is the same job (under one lock). Its file is
+  `downloads.json` beside the settings (`StudioPaths.DownloadsFile`): written whole through `AtomicFile` after every change and
+  every 5 s of progress, **never with a key** (the key is read from `IApiKeys` when a transfer starts). An unreadable file or
+  one of a newer format is set aside as `.unreadable` (`.2`, … never overwritten) and the panel says so. After a restart a
+  running job is queued again and goes on from its part.
+- **Names:** `DownloadNames.Safe` (no path parts, no device names, nothing outside the folder), then `CollisionPolicy`: a
+  file with the same SHA-256 is the download (done without a transfer), another file is never replaced
+  (`{stem}_{version id}`, then `_2`, `_3`, …), and a name another job holds is taken. A file has its final name only when
+  it is complete and its hash is right (the transport's rule).
+- **The transport** is the seam `IFileTransport`. **Until the Installer SDK 2.8.0 package is published, `NoTransport` stands
+  in: every fetch fails with "Downloads are not available in this build."** The SDK transport replaces it (#43's last step).
+- **Kind handlers** (`IDownloadKindHandler`): what happens when a file has arrived. A sentence from it (or an exception) keeps
+  the job done with that message and hands it over again at the next start. `LoraDownloadHandler` adds the LoRA to the library
+  (`ILoraLibrary.AddDownloadedAsync`, payload `LoraToAdd`), waiting while the library opens.
+- **Offers** (`ICivitaiOffers`): a link to what the dialog shows. States: Installed (version id or hash, via
+  `GetInstalledAsync`), InQueue, Paid, EarlyAccess, NoFile, Free. While the library opens the answer is the problem
+  `LibraryNotReady`, never "nothing installed".
+- **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the footer, the panel
+  and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere, and "N hidden by SFW mode".
+- **The search box:** a Civitai model link is the first group ("Civitai link", `CivitaiLinkSearchSource`, looked up 400 ms
+  after the last different link, one lookup at a time, kept five minutes); it never narrows the page; Enter or a click opens
+  the dialog. The LoRA Viewer marks a card whose file arrived in this session "New" (`NewLoraMarks`) until it is opened or
+  the viewer is left.
 
 ## Releasing: the release button
 

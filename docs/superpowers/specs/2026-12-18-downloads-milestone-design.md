@@ -115,3 +115,22 @@ Class layout inside the two new projects, the persistence format of the queue, t
   `System.Security.Cryptography.ProtectedData` 10.0.16.
 - The model folders' empty state is the one line "No folder for downloads yet."; the plan named none.
 - The remove dialogs carry the plan's sentence only, not the folder's path.
+
+### #43 The download system (2026-12-18, without the SDK transport yet)
+
+- **No `IDownloadSource`.** The diagram above names one; the plan decided against it: a request is plain data with
+  `DownloadAuth`, and the queue reads the key when a transfer starts.
+- **The transport waits for the SDK package.** The queue is built and tested against `IFileTransport`; `NoTransport` stands in
+  ("Downloads are not available in this build.") until 2.8.0 is published. Then: `nuget.config`, the package, the workflows,
+  `SdkFileTransport`, and the check in the running app.
+- The queue's class is `DownloadQueue` (a class `Downloads` would clash with the namespace `DiffusionNexus.Studio.Downloads`).
+- `DownloadsSnapshot` has a third member, `Notice`: the panel's sentence about a list that was set aside.
+- `OfferAnswer` has a fourth member, `RetryAfter`, for "Civitai asks to wait a moment"; `OfferProblem.LibraryNotReady` is new.
+- The Downloads project references Data as well (the LoRA handler and the offers use `ILoraLibrary`).
+- A handler's sentence, or its exception, makes the queue hand the job over again at the next start (generic, not LoRA-only).
+- 403 without a key is `NeedsKey` (the plan named 401 only); a failure without a status is diagnosed: the folder is gone →
+  `FolderUnusable`, the drive under 200 MB → `NoSpace`, the part kept → `Connection`, else `Other` with the transport's sentence.
+- The collision rule never hands out a name that holds other content, also not the `{stem}_{version id}` one the old app reused.
+- "Not enough room on D: …": the drive's colon is the sentence's own.
+- The "New" mark follows the queue (a LoRA job done in this session without a handler sentence), not a call from the handler.
+- The thumbnails of a downloaded LoRA are not fetched: the pictures show through the picture endpoint's redirect (its own issue).
