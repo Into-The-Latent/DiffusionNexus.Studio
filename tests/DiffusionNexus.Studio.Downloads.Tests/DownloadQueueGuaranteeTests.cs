@@ -350,6 +350,10 @@ public abstract class DownloadQueueRandomOperationTests
                             handler.Away = true;
                             try
                             {
+                                // The drive is away before its files go: an add or a hand-over still under way from an earlier
+                                // step may look at a file this moment, and a file not found on a drive that is there is gone
+                                // (rightly a new job). On a drive that is away nothing is ever "not found but there".
+                                Volatile.Write(ref away, true);
                                 lock (disk)
                                 {
                                     foreach (var done in queue.Current.Jobs
@@ -373,7 +377,6 @@ public abstract class DownloadQueueRandomOperationTests
                                 if (gone.Count == 0)
                                     return "the drive is away, with no finished file on it";
 
-                                Volatile.Write(ref away, true);
                                 var keys = gone.Select(g => g.Job.Request.Key).ToList();
                                 keys.ForEach(k => replay.Added(k, queue.Current.Jobs));
                                 var add = queue.AddAsync([.. keys.Select(k => Keys.Request(k, loras))]);
@@ -712,9 +715,9 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
             try
             {
                 // Under the disk's lock: a kill point being taken this moment is taken before the file goes.
+                Volatile.Write(ref away, true); // away before the file goes, as a real drive
                 lock (disk)
                     File.Move(k2, aside);
-                Volatile.Write(ref away, true);
                 whileAway = (await queue.AddAsync([Keys.Request("k2", Loras)])).Single();
             }
             finally
