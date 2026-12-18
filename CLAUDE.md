@@ -396,6 +396,11 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   removal failed: that job, queued again). Never two jobs with one key.
 - **Names are cut between whole characters** (`StringInfo` text elements), and a lone surrogate becomes `_`: the list stores
   the name, and half an emoji would come back as U+FFFD.
+- **What the row shows:** a job being handed over reads "Adding it to your library" (no bar, no Pause, no Cancel). A finished row
+  whose hand-over is open has "Add it to the library" and "Remove" (asks; forgets the job, deletes nothing); a retry that finds
+  the file gone closes the hand-over: "The file is no longer there: …". The panel reads the enabled LoRA folders once (and on
+  `LoraFolderChanges`) and hands them to the rows; no finished row renders before they are known.
+- **"New" by page** only when the downloaded file lies in the card's own LoRA folder.
 - **The hand-over:** a done job whose handler answered a sentence or threw has `HandOverOpen`. It is tried again when Studio's
   library opens (same session), with "Add it to the library" on its finished row, and at the next start; "Clear list" leaves it
   ("{n} could not be cleared: their files are not in the library yet."). Once handed over, a job's payload is dropped.

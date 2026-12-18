@@ -195,3 +195,6 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - Names are cut between whole characters; a lone surrogate never comes out of `DownloadNames.Safe`.
 - The search box answers from its cache first, also while Civitai asks to wait, and never looks up a cached link after it.
 - Free space is asked for the real folder (junction followed) through the `DriveSpace.Ask` seam.
+- The row of a job being handed over shows "Adding it to your library" with no bar, Pause or Cancel; an open hand-over can be
+  removed from the list (nothing deleted), and one whose file is gone closes with a sentence; the panel reads the LoRA folders
+  once and follows their changes; the "New" mark by page needs the file in the card's own folder.

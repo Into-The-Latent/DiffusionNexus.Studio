@@ -603,6 +603,25 @@ public sealed partial class DownloadQueueTests
     }
 
     [Fact]
+    public async Task ARetry_WhenTheFileIsGone_ClosesTheHandOver_AndSaysSo()
+    {
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await StateIs(queue, "civitai:file:1", DownloadState.Done);
+        var path = Job(queue, "civitai:file:1").FinalPath!;
+        File.Delete(path);
+
+        await queue.RetryArrivalAsync(job.Id);
+
+        Job(queue, "civitai:file:1").HandOverOpen.Should().BeFalse();
+        Job(queue, "civitai:file:1").Message.Should().Be($"The file is no longer there: {path}");
+        await queue.ClearFinishedAsync();
+        queue.Current.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ClearFinished_LeavesTheJobsWhoseHandOverIsOpen()
     {
         _handler.Answer = "not yet";

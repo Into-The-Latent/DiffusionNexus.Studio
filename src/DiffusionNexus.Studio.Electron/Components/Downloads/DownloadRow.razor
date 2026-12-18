@@ -6,9 +6,7 @@
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Downloads
 @using DiffusionNexus.Studio.Core.Library
-@using DiffusionNexus.Studio.Core.Settings
 @inject IDownloads Downloads
-@inject IStudioSettingsStore SettingsStore
 @inject IDesktopShell Shell
 @inject NavigationManager Navigation
 
@@ -39,7 +37,7 @@
                 <button type="button" title="Try again" aria-label="Try again" @onclick="() => Downloads.Resume(job.Id)"><NavIcon Svg="@RetryIcon" /></button>
                 <button type="button" title="Remove" aria-label="Remove" @onclick="() => Downloads.RemoveAsync(job.Id)"><NavIcon Svg="@CrossIcon" /></button>
             }
-            else
+            else if (!job.HandingOver)
             {
                 @if (job.State == DownloadState.Paused)
                 {
@@ -59,10 +57,20 @@
                 @(job.Message ?? Arrived(job))
                 @if (job.HandOverOpen)
                 {
-                    <button type="button" class="text-button" @onclick="() => Downloads.RetryArrivalAsync(job.Id)">Add it to the library</button>
+                    <button type="button" class="text-button" @onclick="() => RetryAsync(job)">Add it to the library</button>
+                    <button type="button" class="text-button" @onclick="() => OnForget.InvokeAsync(job)">Remove</button>
                 }
             </div>
+            @if (job.HandOverOpen && _triedAgain)
+            {
+                <div class="s warn dl-tried">Tried again: it is still not in the library.</div>
+            }
             <div class="path" title="@Folder(job)">@Folder(job)</div>
+        }
+        else if (job.HandingOver)
+        {
+            @* The file is there; the handler is at work on it: no bar, no Pause, no Cancel. *@
+            <div class="s"><LibraryWaiting Text="Adding it to your library" Class="dl-handing" /></div>
         }
         else
         {
@@ -98,6 +106,21 @@
     /// <summary>Cancel was pressed: the panel asks first when bytes would be lost.</summary>
     [Parameter] public EventCallback<DownloadJob> OnCancel { get; set; }
 
+    /// <summary>"Remove" on a finished job whose hand-over is open: the panel asks first.</summary>
+    [Parameter] public EventCallback<DownloadJob> OnForget { get; set; }
+
+    /// <summary>The enabled LoRA folders, read once by the panel: only a LoRA inside one is in the library.</summary>
+    [Parameter] public IReadOnlyList<string> LoraFolders { get; set; } = [];
+
+    // "Add it to the library" was pressed and the hand-over is still open: say so, or it looks as if nothing happened.
+    private bool _triedAgain;
+
+    private async Task RetryAsync(DownloadJob job)
+    {
+        await Downloads.RetryArrivalAsync(job.Id);
+        _triedAgain = true;
+    }
+
     private DownloadJob? _shown;
     private bool _disposed;
 
@@ -119,27 +142,11 @@
         catch (ObjectDisposedException) { }
     }
 
-    // The enabled LoRA folders: only a LoRA inside one is in the library (the LoRA Viewer counts no other).
-    private IReadOnlyList<string> _loraFolders = [];
-
-    protected override async Task OnInitializedAsync()
-    {
-        try
-        {
-            _loraFolders = [.. ((await SettingsStore.LoadAsync()).Settings.Imported.LoraFolders ?? [])
-                .Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path)];
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            _loraFolders = [];
-        }
-    }
-
     private string Arrived(DownloadJob job)
     {
         var checkedPart = string.IsNullOrWhiteSpace(job.Request.Sha256) ? "" : " · checked";
         var when = job.FinishedAt is { } at ? $" · {LibraryText.Moment(at)}" : "";
-        var inLibrary = job.Request.Kind == DownloadKind.Lora && job.FinalPath is { } path && _loraFolders.Any(f => FolderPaths.IsInside(path, f));
+        var inLibrary = job.Request.Kind == DownloadKind.Lora && job.FinalPath is { } path && LoraFolders.Any(f => FolderPaths.IsInside(path, f));
         if (inLibrary)
             return "In your library" + checkedPart + when;
 

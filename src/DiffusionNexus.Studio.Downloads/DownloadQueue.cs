@@ -237,7 +237,19 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
 
             if (job.FinalPath is not { } path || !File.Exists(path))
+            {
+                // It can never succeed: the hand-over closes, says why, and the job can be cleared.
+                lock (_gate)
+                {
+                    entry.ArrivalPending = false;
+                    entry.Job = entry.Job with { Message = $"The file is no longer there: {job.FinalPath}", Request = entry.Job.Request with { Payload = null } };
+                    Publish();
+                }
+
+                Save();
+                Raise();
                 return;
+            }
 
             var (message, stillPending) = await ArriveAsync(job, path, job.Request.Sha256).ConfigureAwait(false);
             lock (_gate)

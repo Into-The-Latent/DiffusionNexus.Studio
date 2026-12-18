@@ -6,6 +6,8 @@
 @inject IDownloads Downloads
 @inject IContentModeService ContentModes
 @inject DownloadsPanelState Panel
+@inject DiffusionNexus.Studio.Core.Settings.IStudioSettingsStore SettingsStore
+@inject DiffusionNexus.Studio.Core.Settings.LoraFolderChanges FolderChanges
 
 @* The Downloads panel (#43): the one list of downloads, beside whatever page is open. The queue in the order the jobs
    were added; the finished ones newest first. It renders on a change of the list; the rows, the queue's line and the
@@ -50,9 +52,17 @@
         {
             <p class="dl-notice" role="status">@notice</p>
         }
-        @foreach (var job in onQueue ? queue : finished)
+        @if (!onQueue && _loraFolders is null)
         {
-            <DownloadRow @key="job.Id" JobId="job.Id" OnCancel="AskCancelAsync" />
+            @* The rows' words depend on the LoRA folders: none renders before they are known. *@
+            <LibraryWaiting Text="@LibraryWaiting.LoadingText" Class="dl-loading" />
+        }
+        else
+        {
+            @foreach (var job in onQueue ? queue : finished)
+            {
+                <DownloadRow @key="job.Id" JobId="job.Id" OnCancel="AskCancelAsync" OnForget="job => _forget = job" LoraFolders="_loraFolders ?? []" />
+            }
         }
         @if ((onQueue ? queue : finished).Count == 0)
         {
@@ -70,6 +80,13 @@
     <DownloadsDisk />
 </aside>
 
+@if (_forget is { } forgetting)
+{
+    <Dialog Title="Remove it from the list?" ConfirmLabel="Remove" OnConfirm="() => ForgetAsync(forgetting)" OnCancel="() => _forget = null">
+        <p>The file stays where it is and is not in the library: @forgetting.FinalPath</p>
+    </Dialog>
+}
+
 @if (_cancel is { } asking)
 {
     <Dialog Title="Cancel this download?" ConfirmLabel="Cancel download" CancelLabel="Keep" Danger="true"
@@ -80,6 +97,45 @@
 
 @code {
     private DownloadJob? _cancel;
+    private DownloadJob? _forget;
+
+    // The enabled LoRA folders, read once and again when they change; null until known.
+    private IReadOnlyList<string>? _loraFolders;
+
+    protected override async Task OnInitializedAsync()
+    {
+        FolderChanges.Changed += OnFoldersChanged;
+        await LoadFoldersAsync();
+    }
+
+    private async Task LoadFoldersAsync()
+    {
+        try
+        {
+            _loraFolders = [.. ((await SettingsStore.LoadAsync()).Settings.Imported.LoraFolders ?? [])
+                .Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path)];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _loraFolders = [];
+        }
+    }
+
+    private void OnFoldersChanged()
+    {
+        if (_disposed)
+            return;
+
+        try { _ = InvokeAsync(async () => { await LoadFoldersAsync(); StateHasChanged(); }); }
+        catch (ObjectDisposedException) { }
+    }
+
+    // The job leaves the list; its file stays where it is (a done job's removal deletes nothing).
+    private async Task ForgetAsync(DownloadJob job)
+    {
+        _forget = null;
+        await Downloads.RemoveAsync(job.Id);
+    }
 
     // "Clear list" was pressed: the finished jobs it had to leave (their hand-over is open) are named.
     private bool _triedToClear;
@@ -136,5 +192,6 @@
         Downloads.Changed -= OnChanged;
         ContentModes.Changed -= OnChanged;
         Panel.Changed -= OnChanged;
+        FolderChanges.Changed -= OnFoldersChanged;
     }
 }

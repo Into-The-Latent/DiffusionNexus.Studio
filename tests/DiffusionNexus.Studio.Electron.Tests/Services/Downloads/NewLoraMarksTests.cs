@@ -71,6 +71,41 @@ public sealed class NewLoraMarksTests : BunitContext
         marks.IsNew(card).Should().BeFalse();
     }
 
+    private static DiffusionNexus.Studio.Core.Library.LoraCard InFolder(DiffusionNexus.Studio.Core.Library.LoraCard c, string folder) => new()
+    {
+        Key = c.Key + folder, ModelIds = c.ModelIds, Name = c.Name, BaseModels = c.BaseModels, TriggerWords = c.TriggerWords,
+        FileName = c.FileName, FilePath = Path.Combine(folder, c.FileName + ".safetensors"), FolderPath = folder,
+        CivitaiPageId = c.CivitaiPageId, Verdict = c.Verdict,
+    };
+
+    private DownloadJob PageDownload(string path) =>
+        FakeDownloads.Job(FakeDownloads.Request() with { CivitaiModelId = 2833924 }, DownloadState.Done,
+            finalPath: path, finishedAt: new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero));
+
+    [Fact]
+    public void ADownloadOutsideTheLoraFolders_MarksNoCard()
+    {
+        var card = Card(1, "Toy World", pageId: 2833924);
+        _downloads.Current = new([PageDownload(@"Y:\Elsewhere\toy_v2.safetensors")], false);
+
+        var marks = new NewLoraMarks(_downloads, () => new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+
+        marks.IsNew(card).Should().BeFalse("the file is not where the card is");
+    }
+
+    [Fact]
+    public void ADownloadIntoAnotherLoraFolder_MarksOnlyThatFoldersCard()
+    {
+        var inA = InFolder(Card(1, "Toy World", pageId: 2833924), @"X:\Fixture\A");
+        var inB = InFolder(Card(1, "Toy World", pageId: 2833924), @"X:\Fixture\B");
+        _downloads.Current = new([PageDownload(@"X:\Fixture\B\Krea 2\toy_v2.safetensors")], false);
+
+        var marks = new NewLoraMarks(_downloads, () => new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+
+        marks.IsNew(inB).Should().BeTrue();
+        marks.IsNew(inA).Should().BeFalse();
+    }
+
     [Fact]
     public void LeavingTheViewer_ForgetsTheMarks()
     {

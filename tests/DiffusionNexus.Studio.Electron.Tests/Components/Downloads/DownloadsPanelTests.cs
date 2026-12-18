@@ -25,6 +25,7 @@ public sealed class DownloadsPanelTests : BunitContext
     private readonly FakeDesktopShell _shell = new();
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly FreeSpace _space = new();
+    private readonly LoraFolderChanges _folderChanges = new();
 
     public DownloadsPanelTests()
     {
@@ -35,6 +36,7 @@ public sealed class DownloadsPanelTests : BunitContext
         Services.AddSingleton<IStudioSettingsStore>(_settings);
         Services.AddSingleton<IFreeSpace>(_space);
         Services.AddScoped<DownloadsPanelState>();
+        Services.AddSingleton(_folderChanges);
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -387,6 +389,73 @@ public sealed class DownloadsPanelTests : BunitContext
             lines[1].Should().StartWith("Saved · checked · ").And.EndWith(" · not in a LoRA folder");
             lines[2].Should().StartWith("In your library · checked · ");
         });
+    }
+
+    [Fact]
+    public void AJobBeingHandedOver_ShowsThat_AndHasNoPauseOrCancel()
+    {
+        Jobs(Running() with { HandingOver = true });
+
+        var row = OpenPanel().Find(".dl .job");
+
+        row.QuerySelector(".lv-waiting")!.TextContent.Should().Be("Adding it to your library");
+        row.QuerySelector(".pbar").Should().BeNull();
+        row.QuerySelectorAll(".act button").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnOpenHandOver_CanBeRemovedFromTheList_AndNothingIsDeleted()
+    {
+        var job = OpenHandOver();
+        Jobs(job);
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.FindAll(".job .text-button").Single(b => b.TextContent == "Remove").Click();
+
+        cut.Find(".dlg h3").TextContent.Should().Be("Remove it from the list?");
+        cut.Find(".dlg-body").TextContent.Should().Contain($"The file stays where it is and is not in the library: {job.FinalPath}");
+        cut.Find(".dlg-go").TextContent.Should().Be("Remove");
+        cut.Find(".dlg-go").Click();
+        _downloads.Calls.Should().Equal(("Remove", job.Id));
+    }
+
+    [Fact]
+    public void AddItToTheLibrary_ThatFailsAgain_SaysSo()
+    {
+        Jobs(OpenHandOver());
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.FindAll(".job .text-button").Single(b => b.TextContent == "Add it to the library").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job .dl-tried").TextContent.Should().Be("Tried again: it is still not in the library."));
+    }
+
+    [Fact]
+    public void AFinishedRow_NeverFlashesTheWrongWords()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", true)] });
+        _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Jobs(Job(Request("In") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow));
+
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.Markup.Should().NotContain("not in a LoRA folder").And.NotContain("Saved ·");
+        _settings.LoadGate.SetResult();
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Should().StartWith("In your library · checked"));
+    }
+
+    [Fact]
+    public void EnablingAFolder_ChangesTheRowsWords()
+    {
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", false)] });
+        Jobs(Job(Request("In") with { Sha256 = "AB" }, DownloadState.Done, finalPath: @"X:\Loras\in.safetensors", finishedAt: DateTimeOffset.UtcNow));
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Should().EndWith("not in a LoRA folder"));
+
+        _settings.Settings = _settings.Settings with { Imported = ImportedSettings.None with { LoraFolders = [new(@"X:\Loras", true)] } };
+        cut.InvokeAsync(_folderChanges.Raise);
+
+        cut.WaitForAssertion(() => cut.Find(".job .s").TextContent.Should().StartWith("In your library"));
     }
 
     [Fact]
