@@ -46,9 +46,11 @@
 
             <section class="lv-detail-section">
                 <select class="lv-version" aria-label="Version" value="@Id(version)" @onchange="SelectVersion">
+                    @* Keyed (#45): a quiet read that puts a new version before the selected one must move the options, not
+                       rewrite them in place, or the browser shows the new one selected while the panel shows the old. *@
                     @foreach (var v in detail.Versions)
                     {
-                        <option value="@Id(v)">@(v.IsInstalled ? $"{v.Name} · installed" : v.Name)</option>
+                        <option @key="v.Id" value="@Id(v)">@(v.IsInstalled ? $"{v.Name} · installed" : v.Name)</option>
                     }
                 </select>
             </section>
