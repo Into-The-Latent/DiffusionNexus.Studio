@@ -524,6 +524,86 @@ public sealed class DownloadDialogTests : BunitContext
         Go(cut).HasAttribute("disabled").Should().BeTrue("nothing is ticked any more");
     }
 
+    // ---------- #45: the LoRA Viewer asks for a version beside the one the user has ----------
+
+    private const string Beside = @"Y:\Second\Pony";
+
+    private static DownloadAsk BesideAsk() => new(null, FakeCivitaiOffers.Sample(), "LoRA Viewer") { Folder = Beside };
+
+    private static string Why(IRenderedComponent<DownloadDialog> cut) => cut.Find(".dest .why").TextContent;
+
+    [Fact]
+    public void AnAskWithAFolder_StartsThere_Unsorted_AndSaysBeside()
+    {
+        var cut = Open(BesideAsk());
+
+        cut.Find(".dest .path").TextContent.Should().Be(Beside);
+        cut.FindAll(".dest .path em").Single().TextContent.Should().BeEmpty("nothing is sorted in");
+        Why(cut).Should().Contain("Beside the version you have.");
+        cut.FindAll(".dest .text-button").Select(b => b.TextContent).Should().Contain("Sort into subfolders");
+        cut.FindAll(".dl-outside").Should().BeEmpty("the folder lies in a LoRA folder");
+    }
+
+    [Fact]
+    public void AnAskWithAFolder_RequestsGoThere_Unsorted()
+    {
+        var cut = Open(BesideAsk());
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        var call = _offers.RequestCalls.Single();
+        (call.Folder, call.Sort, call.AskedBy).Should().Be((Beside, false, "LoRA Viewer"));
+        call.Versions.Should().Equal(101);
+    }
+
+    [Fact]
+    public void AnAskWithAFolder_SortingOn_UsesTheOldSentence()
+    {
+        var cut = Open(BesideAsk());
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Sort into subfolders").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(Beside + @"\Flux.1 D\Character"));
+        Why(cut).Should().Contain("The folder you chose, sorted as set in Settings.").And.NotContain("Beside");
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Do not sort").Click();
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+        cut.FindAll(".dl-folders button").Single(b => b.TextContent.Trim() == Root).Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(Root));
+        Why(cut).Should().Contain("The folder you chose, sorted as set in Settings.").And.NotContain("Beside");
+    }
+
+    [Fact]
+    public void AnAskWithoutAFolder_IsAsBefore()
+    {
+        var cut = Open(new DownloadAsk(null, FakeCivitaiOffers.Sample(), "Browse"));
+
+        cut.Find(".dest .path").TextContent.Should().Be(Root + @"\Flux.1 D\Character");
+        Why(cut).Should().Contain("Your LoRA folder for downloads, sorted as set in Settings.").And.NotContain("Beside");
+        Go(cut).Click();
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        var call = _offers.RequestCalls.Single();
+        (call.Folder, call.Sort).Should().Be((null, true));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData(@"Y:\Second\Pony", @"Y:\Second\Pony")]
+    public void Prompt_ABlankFolder_IsNone(string? folder, string? expected)
+    {
+        var prompt = new DownloadPrompt();
+
+        prompt.Ask(FakeCivitaiOffers.Sample(), "LoRA Viewer", folder);
+
+        prompt.Current!.Folder.Should().Be(expected);
+        prompt.Current.Offer.Should().NotBeNull();
+        prompt.Current.AskedBy.Should().Be("LoRA Viewer");
+    }
+
     private sealed class FakeFreeSpace : IFreeSpace
     {
         public long? Free { get; set; } = 1000L * 1024 * MB;
