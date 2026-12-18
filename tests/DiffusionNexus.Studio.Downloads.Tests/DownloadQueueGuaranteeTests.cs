@@ -11,6 +11,11 @@ namespace DiffusionNexus.Studio.Downloads.Tests;
 /// once, and what the list says survives Studio ending at any moment. All of it on a transport that keeps its parts on the
 /// disk as the SDK does (<see cref="DiskTransport"/>), with keys of their own content, shared file names and one without a
 /// hash. New queue behaviour must pass these.
+/// <para>
+/// #53: every kill point carries what the user had asked by then (<see cref="Asked"/>: the pauses, and the removals of jobs
+/// with bytes), and a fresh queue is compared with it as well as with the list; a kill point is also taken right after each
+/// Pause. The random runs meet a drive that is away, a file another program holds, and a file another program replaced.
+/// </para>
 /// </summary>
 public abstract class DownloadQueueRandomOperationTests
 {
@@ -33,9 +38,49 @@ public abstract class DownloadQueueRandomOperationTests
         var listFile = Path.Combine(data, "downloads.json");
         var replay = new KillReplay(root, loras, listFile);
         var refusing = false;
+        var away = false;
         var log = new List<string>();
         var broken = new List<string>();
         var handlers = new List<CheckingHandler>();
+
+        // The adds of the running queue still under way, per key (a killed queue's calls never count again), and every job
+        // whose Remove was pressed (its removal may run on long after the call returned).
+        var adding = new Dictionary<string, int>();
+        var removePressed = new HashSet<Guid>();
+
+        Task Counted(Dictionary<string, int> counts, IReadOnlyList<string> keys, Func<Task> call)
+        {
+            lock (counts)
+                keys.ToList().ForEach(k => counts[k] = counts.GetValueOrDefault(k) + 1);
+
+            return Task.Run(async () =>
+            {
+                try { await call(); }
+                finally
+                {
+                    lock (counts)
+                        keys.ToList().ForEach(k => counts[k]--);
+                }
+            });
+        }
+
+        bool Busy(Dictionary<string, int> counts, string key)
+        {
+            lock (counts)
+                return counts.GetValueOrDefault(key) > 0;
+        }
+
+        // A pause the user pressed on a job that ran or waited, whose save went through: it must hold from now on. Then a kill
+        // point right after the press (the transfer may still be unwinding). A job whose Remove was pressed is left out: while
+        // its removal runs, a pause does nothing (and its row looks the same).
+        void Paused(DownloadJob? before, bool saving)
+        {
+            if (saving && before is not null && !Busy(adding, before.Request.Key) && !removePressed.Contains(before.Id)
+                && (before.State == DownloadState.Queued || (before.State == DownloadState.Running && !before.HandingOver)))
+            {
+                replay.Paused(before.Id, before.Request.Key);
+            }
+        }
 
         void Moment()
         {
@@ -47,6 +92,7 @@ public abstract class DownloadQueueRandomOperationTests
             new(transport, Keys.Settings(limit), new FakeKeys(), [handler], new DownloadsOptions(file)
             {
                 FreeSpace = _ => long.MaxValue / 4,
+                Reachable = _ => !Volatile.Read(ref away),
                 Saved = _ =>
                 {
                     lock (disk)
@@ -78,7 +124,7 @@ public abstract class DownloadQueueRandomOperationTests
 
                 var jobs = queue.Current.Jobs;
                 var pick = jobs.Count == 0 ? null : jobs[random.Next(jobs.Count)];
-                var what = await StepAsync(random.Next(18), step);
+                var what = await StepAsync(random.Next(21), step);
                 log.Add($"{step}: {what}");
 
                 // Mostly a yield, sometimes a real pause (about 15 ms on Windows), so background work lands between steps.
@@ -102,7 +148,8 @@ public abstract class DownloadQueueRandomOperationTests
                         {
                             var requests = Keys.All.OrderBy(_ => random.Next()).Take(1 + random.Next(3)).Select(k => Keys.Request(k, loras)).ToList();
                             var (into, givesUp) = (queue, random.Next(4) == 0 ? random.Next(3) : -1);
-                            calls.Add(($"step {at}: add", Task.Run(async () =>
+                            requests.ForEach(r => replay.Added(r.Key));
+                            calls.Add(($"step {at}: add", Counted(adding, [.. requests.Select(r => r.Key)], async () =>
                             {
                                 using var cancel = givesUp < 0 ? new CancellationTokenSource() : new CancellationTokenSource(givesUp);
                                 try { await into.AddAsync(requests, cancel.Token); }
@@ -112,18 +159,42 @@ public abstract class DownloadQueueRandomOperationTests
                         }
 
                         case 2:
-                            if (pick is not null) queue.Pause(pick.Id);
-                            return $"pause {pick?.Request.Key}";
+                        {
+                            if (pick is null)
+                                return "pause nothing";
+
+                            var before = queue.Current.Jobs.FirstOrDefault(j => j.Id == pick.Id);
+                            var saving = !Volatile.Read(ref refusing);
+                            queue.Pause(pick.Id);
+                            Paused(before, saving);
+                            lock (disk)
+                                Moment();
+                            return $"pause {pick.Request.Key}";
+                        }
 
                         case 3:
-                            if (pick is not null) queue.Resume(pick.Id);
+                            if (pick is not null)
+                            {
+                                replay.Resumed(pick.Id);
+                                queue.Resume(pick.Id);
+                            }
+
                             return $"continue {pick?.Request.Key}";
 
                         case 4:
+                        {
+                            var before = queue.Current.Jobs;
+                            var saving = !Volatile.Read(ref refusing);
                             queue.PauseAll();
+                            foreach (var job in before)
+                                Paused(job, saving);
+                            lock (disk)
+                                Moment();
                             return "pause all";
+                        }
 
                         case 5:
+                            replay.ResumedAll();
                             queue.ResumeAll();
                             return "continue all";
 
@@ -134,6 +205,18 @@ public abstract class DownloadQueueRandomOperationTests
 
                             mustNotFetch.Remove(pick.Request.Key);
                             var (into, id, cancelled) = (queue, pick.Id, random.Next(3) == 0);
+
+                            // Remembered when its part holds bytes and no add of its key is under way (one could bring a failed
+                            // job back, queued again from what is left).
+                            if (!Busy(adding, pick.Request.Key))
+                            {
+                                long bytes;
+                                lock (disk)
+                                    bytes = KillReplay.PartBytes(pick);
+                                replay.RemovePressed(pick.Id, pick.Request.Key, bytes);
+                            }
+
+                            removePressed.Add(pick.Id);
                             calls.Add(($"step {at}: remove {pick.Request.Key}", Task.Run(async () =>
                             {
                                 using var cancel = new CancellationTokenSource();
@@ -214,6 +297,7 @@ public abstract class DownloadQueueRandomOperationTests
 
                             queue.Dispose();
                             calls = []; // a killed process's calls never return
+                            adding = new Dictionary<string, int>();
                             Volatile.Write(ref refusing, false);
                             refuseUntil = -1;
                             transport = new DiskTransport(disk, Moment);
@@ -221,12 +305,176 @@ public abstract class DownloadQueueRandomOperationTests
                             handlers.Add(handler);
                             listFile = copy;
                             queue = Make(transport, handler, copy);
-                            await queue.StartAsync();
 
-                            var (afterStart, mustNot) = KillReplay.AfterTheStart(KillReplay.Parse(list), files, queue);
-                            broken.AddRange(afterStart.Select(b => $"step {at} (kill): {b}"));
+                            // Now and then another program holds the files the kill left complete under their names while
+                            // Studio starts (a virus scanner, ComfyUI).
+                            var held = random.Next(2) == 0 ? KillReplay.HoldUnmarkedCompleteFiles(loras, list, files) : [];
+                            List<string> afterStart;
+                            HashSet<string> mustNot;
+                            replay.Suspended = held.Count > 0;
+                            try
+                            {
+                                await queue.StartAsync();
+                                if (held.Count > 0)
+                                    await Wait.Until(() => !queue.Current.Jobs.Any(j => j.Checking), "the start's check of the held files");
+                                (afterStart, mustNot) = KillReplay.AfterTheStart(KillReplay.Parse(list), files, queue, replay.Now());
+                            }
+                            finally
+                            {
+                                held.ForEach(h => h.Dispose());
+                                replay.Suspended = false;
+                            }
+
+                            broken.AddRange(afterStart.Select(b => $"step {at} (kill{(held.Count > 0 ? ", files held at the start" : "")}): {b}"));
                             mustNotFetch = mustNot;
-                            return "kill and start again";
+                            return $"kill and start again{(held.Count > 0 ? $", {held.Count} files held at the start" : "")}";
+                        }
+
+                        case 18:
+                        {
+                            // The drive is away a moment (the finished files are not found, the drive cannot be reached): an
+                            // add of their keys and the hand-overs meet it. A file only away is never gone: the done job stays.
+                            if (handler.Gate is not null)
+                                return "the drive stays: the handler is held";
+
+                            var aside = Path.Combine(root, "away");
+                            Directory.CreateDirectory(aside);
+                            var gone = new List<(DownloadJob Job, string Aside)>();
+                            replay.Suspended = true;
+                            handler.Away = true;
+                            try
+                            {
+                                lock (disk)
+                                {
+                                    foreach (var done in queue.Current.Jobs
+                                                 .Where(j => j.State == DownloadState.Done && j.FinalPath is not null && !removePressed.Contains(j.Id))
+                                                 .OrderBy(_ => random.Next()).Take(2).ToList())
+                                    {
+                                        // In its place an empty folder of its name: not a file, so the job's file is not found, and
+                                        // still taken, so no other download picks the name meanwhile (on a drive that is away
+                                        // nothing could be written either).
+                                        var to = Path.Combine(aside, Path.GetFileName(done.FinalPath!));
+                                        try
+                                        {
+                                            File.Move(done.FinalPath!, to);
+                                            Directory.CreateDirectory(done.FinalPath!);
+                                            gone.Add((done, to));
+                                        }
+                                        catch (IOException) { } // the queue reads it this moment: it stays
+                                    }
+                                }
+
+                                if (gone.Count == 0)
+                                    return "the drive is away, with no finished file on it";
+
+                                Volatile.Write(ref away, true);
+                                var keys = gone.Select(g => g.Job.Request.Key).ToList();
+                                keys.ForEach(replay.Added);
+                                var add = queue.AddAsync([.. keys.Select(k => Keys.Request(k, loras))]);
+                                var retry = queue.RetryOpenArrivalsAsync();
+                                var both = Task.WhenAll(add, retry);
+                                calls.Add(($"step {at}: add while the drive is away", both));
+                                if (await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(5))) == both && add.IsCompletedSuccessfully)
+                                {
+                                    foreach (var (job, answer) in gone.Select(g => g.Job).Zip(await add))
+                                    {
+                                        if (answer.Id != job.Id)
+                                            broken.Add($"step {at}: {job.Request.Key}'s file was only away (its drive), and the add made a new job ({answer.State}) instead of keeping the done one");
+                                    }
+                                }
+
+                                return $"the drive is away a moment: {string.Join(",", keys)}";
+                            }
+                            finally
+                            {
+                                lock (disk)
+                                {
+                                    foreach (var (job, to) in gone)
+                                    {
+                                        try
+                                        {
+                                            Directory.Delete(job.FinalPath!);
+                                            File.Move(to, job.FinalPath!);
+                                        }
+                                        catch (IOException ex) { broken.Add($"step {at}: {Path.GetFileName(job.FinalPath)} could not come back: {ex.Message}"); }
+                                    }
+                                }
+
+                                Volatile.Write(ref away, false);
+                                handler.Away = false;
+                                replay.Suspended = false;
+                            }
+                        }
+
+                        case 19:
+                        {
+                            // Another program holds a finished file a moment: an add of its key and its hand-over meet it. A
+                            // held file is not gone: the done job stays (a file another program replaced is not its own, and
+                            // is left out).
+                            var done = queue.Current.Jobs
+                                .Where(j => j.State == DownloadState.Done && j.FinalPath is not null && !removePressed.Contains(j.Id) && Holds(j.FinalPath, j.Request.Key))
+                                .ToList();
+                            if (done.Count == 0)
+                                return "no finished file to hold";
+
+                            var job = done[random.Next(done.Count)];
+                            FileStream held;
+                            replay.Suspended = true;
+                            try
+                            {
+                                // Under the disk's lock: a kill point being taken this moment is taken before the file is held.
+                                lock (disk)
+                                {
+                                    try { held = new FileStream(job.FinalPath!, FileMode.Open, FileAccess.Read, FileShare.None); }
+                                    catch (IOException) { return $"{job.Request.Key}'s file is busy this moment"; }
+                                }
+
+                                using (held)
+                                {
+                                    replay.Added(job.Request.Key);
+                                    var add = queue.AddAsync([Keys.Request(job.Request.Key, loras)]);
+                                    var retry = queue.RetryArrivalAsync(job.Id);
+                                    var both = Task.WhenAll(add, retry);
+                                    calls.Add(($"step {at}: add while {job.Request.Key}'s file is held", both));
+                                    if (await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(5))) == both && add.IsCompletedSuccessfully
+                                        && (await add).Single().Id != job.Id)
+                                    {
+                                        broken.Add($"step {at}: {job.Request.Key}'s file was only held by another program, and the add made a new job");
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                replay.Suspended = false;
+                            }
+
+                            return $"another program holds {job.Request.Key}'s file a moment";
+                        }
+
+                        case 20:
+                        {
+                            // Another program writes over a finished file that was handed over: the done job no longer has its
+                            // file, and asking for the key again must fetch it again (checked at the end).
+                            var done = queue.Current.Jobs.Where(j => j.State == DownloadState.Done && !j.HandOverOpen && j.FinalPath is not null).ToList();
+                            if (done.Count == 0)
+                                return "no finished file to replace";
+
+                            var job = done[random.Next(done.Count)];
+                            lock (disk)
+                            {
+                                try
+                                {
+                                    if (!File.Exists(job.FinalPath))
+                                        return $"{job.Request.Key}'s file is not there to replace";
+
+                                    File.WriteAllText(job.FinalPath!, Keys.Stranger(job.Request.Key, at));
+                                    Moment();
+                                }
+                                catch (IOException) { return $"{job.Request.Key}'s file is busy this moment"; }
+                            }
+
+                            mustNotFetch.Remove(job.Request.Key);
+                            return $"another program replaced {job.Request.Key}'s file";
                         }
 
                         default:
@@ -256,6 +504,10 @@ public abstract class DownloadQueueRandomOperationTests
                 else if (all.IsFaulted)
                     broken.Add($"the end: a call threw {all.Exception!.Flatten().InnerExceptions[0]}");
 
+                // What comes now is the test's doing, not the user's: the user asks again for every file another program
+                // replaced, then everything settles.
+                replay.Forget();
+                await KillReplay.AskAgainForReplacedFilesAsync(queue, loras);
                 await KillReplay.SettleAsync(queue, transport, limit, broken, "the end");
                 broken.AddRange(KillReplay.FilesBroken(loras, queue, null).Select(b => $"the end: {b}"));
 
@@ -285,6 +537,13 @@ public abstract class DownloadQueueRandomOperationTests
         Assert.True(broken.Count == 0,
             $"Seed {seed} (limit {limit}{(kills ? ", kills" : "")}{(refusedSaves ? ", refused saves" : "")}) broke a guarantee:\n"
             + KillReplay.Lines(broken) + $"\nIts last steps:\n{string.Join("\n", log.TakeLast(30))}");
+    }
+
+    /// <summary>Whether the file holds the key's content (false when it cannot be read).</summary>
+    private static bool Holds(string path, string key)
+    {
+        try { return File.ReadAllText(path) == Keys.Content(key); }
+        catch (IOException) { return false; }
     }
 
     private static string ReadList(string file)
@@ -370,9 +629,11 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
         var replay = new KillReplay(_root, Loras, list);
         var transport = new DiskTransport(disk, replay.Capture);
         var handler = new CheckingHandler(1) { Chaos = false };
+        var away = false;
         var queue = new DownloadQueue(transport, Keys.Settings(2), new FakeKeys(), [handler], new DownloadsOptions(list)
         {
             FreeSpace = _ => long.MaxValue / 4,
+            Reachable = _ => !Volatile.Read(ref away),
             Saved = _ =>
             {
                 lock (disk)
@@ -391,15 +652,24 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
             var jobs = await queue.AddAsync([Keys.Request("k1", Loras), Keys.Request("k2", Loras), Keys.Request("k6", Loras)]);
             await Wait.Until(() => transport.Open.Count == 2, "two transfers");
 
-            // k1 moves bytes, then is paused: k6 gets its slot.
+            // k1 moves bytes, then is paused: k6 gets its slot. Studio is killed right after the press, while the transfer
+            // still unwinds: the pause must hold.
             Of("k1").Some(Keys.Content("k1"), 5);
+            var unwinding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            transport.CancelsWaitFor = unwinding.Task;
             queue.Pause(jobs[0].Id);
+            replay.Paused(jobs[0].Id, "k1");
+            lock (disk)
+                replay.Capture();
+            transport.CancelsWaitFor = null;
+            unwinding.SetResult();
             await StateIs("k1", DownloadState.Paused);
             await Wait.Until(() => transport.Open.Count == 2, "k6 to start");
 
             // k2 fails; k1 continues from its part.
             Of("k2").Fail();
             await StateIs("k2", DownloadState.Failed);
+            replay.Resumed(jobs[0].Id);
             queue.Resume(jobs[0].Id);
             await Wait.Until(() => transport.Open.Count == 2, "k1 to continue");
 
@@ -414,17 +684,64 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
             await queue.RetryArrivalAsync(jobs[2].Id);
 
             // k2 is tried again and arrives.
+            replay.Resumed(jobs[1].Id);
             queue.Resume(jobs[1].Id);
             await Wait.Until(() => transport.Open.Any(f => KillReplay.Owner(queue, f) == "k2"), "k2 to run again");
             Of("k2").Complete(Keys.Content("k2"));
             await StateIs("k2", DownloadState.Done);
 
-            // k1 is removed while it runs; its part is held a moment.
+            // k2's drive is away a moment, and k2 is asked for again: a file only away is not gone, the done job stays.
+            var k2 = queue.Current.Jobs.Single(j => j.Request.Key == "k2").FinalPath!;
+            var aside = Path.Combine(_root, "k2-away");
+            replay.Suspended = true;
+            handler.Away = true;
+            DownloadJob whileAway;
+            try
+            {
+                // Under the disk's lock: a kill point being taken this moment is taken before the file goes.
+                lock (disk)
+                    File.Move(k2, aside);
+                Volatile.Write(ref away, true);
+                whileAway = (await queue.AddAsync([Keys.Request("k2", Loras)])).Single();
+            }
+            finally
+            {
+                lock (disk)
+                    File.Move(aside, k2);
+                Volatile.Write(ref away, false);
+                handler.Away = false;
+                replay.Suspended = false;
+            }
+
+            whileAway.Id.Should().Be(jobs[1].Id, "k2's file was only away: its done job stays");
+            transport.Open.Should().NotContain(f => KillReplay.Owner(queue, f) == "k2", "nothing of k2 is fetched again");
+
+            // Another program writes over k6's file: k6 asked for again is fetched again, never answered with the done job.
+            lock (disk)
+            {
+                File.WriteAllText(queue.Current.Jobs.Single(j => j.Request.Key == "k6").FinalPath!, Keys.Stranger("k6", 1));
+                replay.Capture();
+            }
+
+            (await queue.AddAsync([Keys.Request("k6", Loras)])).Single().Id.Should().NotBe(jobs[2].Id, "k6's file is not its own any more");
+            await Wait.Until(() => transport.Open.Any(f => KillReplay.Owner(queue, f) == "k6"), "k6 to be fetched again");
+            Of("k6").Complete(Keys.Content("k6"));
+            await StateIs("k6", DownloadState.Done);
+
+            // k1 is removed while it runs; its part is held a moment. A kill from the press on never brings it back without
+            // its bytes.
             Of("k1").Some(Keys.Content("k1"), 4);
             Interlocked.Exchange(ref transport.DeleteFailures, 2);
+            long k1Bytes;
+            lock (disk)
+                k1Bytes = KillReplay.PartBytes(queue.Current.Jobs.Single(j => j.Id == jobs[0].Id));
+            k1Bytes.Should().BeGreaterThan(0);
+            replay.RemovePressed(jobs[0].Id, "k1", k1Bytes);
             await queue.RemoveAsync(jobs[0].Id);
 
             // k1 is asked for again and runs; k2's own file is asked for again (done, nothing to fetch).
+            replay.Added("k1");
+            replay.Added("k2");
             await queue.AddAsync([Keys.Request("k1", Loras), Keys.Request("k2", Loras)]);
             await Wait.Until(() => transport.Open.Any(f => KillReplay.Owner(queue, f) == "k1"), "k1 to run again");
             Of("k1").Some(Keys.Content("k1"), 3);
