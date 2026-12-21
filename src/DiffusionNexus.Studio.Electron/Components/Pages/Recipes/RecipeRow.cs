@@ -25,6 +25,25 @@ public sealed record RecipeRow
     /// <summary>"{version} · {base model} · {size}", each part left out when unknown.</summary>
     public required string Meta { get; init; }
 
+    /// <summary>
+    /// The meta line of a masked row (#69): "{base model} · {size}", each part left out when unknown; empty for an unlinked
+    /// row (its meta line is its file name). Made with <see cref="Meta"/>, never parsed from it: the version's name is not in it.
+    /// </summary>
+    public string MaskedMeta { get; init; } = "";
+
+    /// <summary>
+    /// <see cref="Note"/> is one of Studio's fixed sentences (not linked, not listed, a type Studio does not download), never a
+    /// load error's text from Civitai's answer or the client (#69): a masked row shows a fixed note, never free text.
+    /// </summary>
+    public bool HasFixedNote { get; init; }
+
+    /// <summary>
+    /// The model was loaded, so the row has a rating of its own (<see cref="IsNsfw"/>) (#69). Without one (an unlinked LoRA, a
+    /// resource that failed to load) the row of a guarded recipe is masked in SFW mode: its name comes from the NSFW picture's
+    /// own data, and nobody rated it.
+    /// </summary>
+    public bool HasOwnRating { get; init; }
+
     /// <summary>The type of a resource that is not a LoRA ("Checkpoint"); null for a LoRA or when it is unknown.</summary>
     public string? TypeChip { get; init; }
 
@@ -84,6 +103,9 @@ public static class RecipeRows
     internal const string NotListedNote = "version not listed on the model page";
     public const string CheckingText = "Checking your library";
 
+    /// <summary>A masked row's note in place of a load error's text (#69): that text is free, it may name the model.</summary>
+    internal const string CouldNotBeLoaded = "Could not be loaded";
+
     /// <summary>
     /// The rows in the recipe's order: the resources Civitai lists, then the LoRAs it does not. <paramref name="installed"/> is
     /// what the page read of the library: while it opens a LoRA's row says "Checking your library"; when it cannot be read, a
@@ -112,10 +134,12 @@ public static class RecipeRows
                 Key = $"unlinked:{place++}:{use.Name}",
                 Name = use.Name,
                 Meta = use.FileName ?? "",
+                MaskedMeta = "",
                 Weight = WeightText(use, isLora: true),
                 IsLora = true,
                 IsUnlinked = true,
                 Note = UnlinkedNote,
+                HasFixedNote = true,
                 InstalledByHash = known && RecipeStatus.HasFileHashPrefix(installed.Loras, use.Hash),
             });
         }
@@ -133,10 +157,12 @@ public static class RecipeRows
             Key = $"version:{resource.VersionId.ToString(CultureInfo.InvariantCulture)}",
             Name = model?.Name ?? version?.Model?.Name ?? $"Version {resource.VersionId.ToString(CultureInfo.InvariantCulture)}",
             Meta = Join(version?.Name, BaseModelOf(version)),
+            MaskedMeta = Join(BaseModelOf(version)),
             TypeChip = model is null || isLora ? null : TypeLabel(model.Type),
             Weight = WeightText(resource.Use, isLora),
             IsLora = isLora,
             IsNsfw = model is not null && CivitaiNsfw.IsCardNsfw(model),
+            HasOwnRating = model is not null,
             Checking = checking && isLora,
             PageUrl = (model?.Id ?? version?.ModelId) is > 0 and var modelId
                 ? $"https://{(model is not null && CivitaiNsfw.IsCardNsfw(model) ? "civitai.red" : "civitai.com")}/models/{modelId}?modelVersionId={resource.VersionId}"
@@ -156,16 +182,19 @@ public static class RecipeRows
         var offer = offers.OfferFor(model, known ? installed : InstalledLoras.None, resource.VersionId);
         var picture = mode == ContentMode.Sfw ? offer.SafePictureUrl : offer.PictureUrl ?? offer.SafePictureUrl;
         var listed = offer.Versions.FirstOrDefault(v => v.VersionId == resource.VersionId);
+        var baseModel = listed?.BaseModel ?? BaseModelOf(version);
+        var sizeText = listed?.SizeBytes is { } size ? SizeText.Of(size) : null;
         row = row with
         {
             Offer = offer,
             Version = listed,
             PictureUrl = picture,
-            Meta = Join(listed?.Name ?? version?.Name, listed?.BaseModel ?? BaseModelOf(version), listed?.SizeBytes is { } size ? SizeText.Of(size) : null),
+            Meta = Join(listed?.Name ?? version?.Name, baseModel, sizeText),
+            MaskedMeta = Join(baseModel, sizeText),
         };
 
         if (listed is null)
-            return row with { Checking = false, Note = NotListedNote };
+            return row with { Checking = false, Note = NotListedNote, HasFixedNote = true };
 
         // Only a LoRA waits for the library; a model is judged with what is known (nothing of the library yet).
         if (!known && isLora)
@@ -173,7 +202,7 @@ public static class RecipeRows
 
         // A page that is neither a LoRA nor a model Studio downloads is listed, never offered (unless the library has it).
         if (!offer.IsLora && !offer.IsModel && listed.State != OfferState.Installed)
-            return row with { Note = CivitaiOffers.NotDownloadedYetText(offer.Type) };
+            return row with { Note = CivitaiOffers.NotDownloadedYetText(offer.Type), HasFixedNote = true };
 
         return row with { State = listed.State };
     }

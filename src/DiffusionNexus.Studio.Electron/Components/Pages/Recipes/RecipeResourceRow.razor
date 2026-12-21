@@ -1,13 +1,21 @@
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Downloads.Civitai
 @using DiffusionNexus.Studio.Electron.Components.Downloads
 
 @* One row of a recipe's "LoRAs and models used" (#48, mockup "7 Recipe"): a tick for a free LoRA, the model's small
    picture, its name and version, its state, and the weight the picture used. It downloads nothing itself: the page adds
-   the ticked ones, a model's "Download…" opens the one dialog, an early-access LoRA has the one WaitButton. *@
+   the ticked ones, a model's "Download…" opens the one dialog, an early-access LoRA has the one WaitButton.
+   Masked (#69, the page decides): the name is NsfwMask's ("Mi…") with the "NSFW" badge, and nothing else names the model:
+   no version's name or file name on the meta line (MaskedMeta), no name in the tick's label, and no free text (a load
+   error says "Could not be loaded"). The tick, the chips, the weight and every button act as on any other row. *@
+@{
+    var name = Masked ? NsfwMask.Name(Row.Name) : Row.Name;
+    var meta = Masked ? Row.MaskedMeta : Row.Meta;
+}
 <div class="res @(Row.CanTick ? null : "off")">
     @if (Row.IsLora && !Row.IsUnlinked)
     {
-        <input type="checkbox" aria-label="@($"Download {Row.Name}")" checked="@(Ticked && Row.CanTick)" disabled="@(!Row.CanTick)"
+        <input type="checkbox" aria-label="@(Masked ? MaskedTickLabel : $"Download {Row.Name}")" checked="@(Ticked && Row.CanTick)" disabled="@(!Row.CanTick)"
                @onchange="e => OnTick.InvokeAsync(e.Value is true)" />
     }
     else
@@ -17,20 +25,21 @@
     <div class="th" style="@(Row.PictureUrl is { } url ? $"background-image:url('{CssSafe(url)}')" : null)"></div>
     <div class="rc-name">
         <div class="rc-name-line">
-            <span class="nm" title="@Row.Name">@Row.Name</span>
+            <span class="nm" title="@name">@name</span>
             @if (Row.TypeChip is { } type)
             {
                 <span class="chip type">@type</span>
             }
-            @if (SafeOnly && Row.IsNsfw)
+            @if (Masked || (SafeOnly && Row.IsNsfw))
             {
-                @* #66: SFW mode lists an NSFW model's row too, with its safe picture or none, and says what it is. *@
-                <span class="chip nsfw">NSFW</span>
+                @* #66: SFW mode lists an NSFW model's row too, with its safe picture or none, and says what it is. A masked row
+                   (#69) has it too, also an unrated one of a guarded recipe: it is masked because of NSFW content. *@
+                <span class="chip nsfw">@NsfwMask.Badge</span>
             }
         </div>
-        @if (Row.Meta.Length > 0)
+        @if (meta.Length > 0)
         {
-            <div class="mm">@Row.Meta</div>
+            <div class="mm">@meta</div>
         }
     </div>
     <div class="rc-state">
@@ -42,7 +51,7 @@
         {
             @if (Row.Note is { } note)
             {
-                <span class="rc-note">@note</span>
+                <span class="rc-note">@(Masked && !Row.HasFixedNote ? RecipeRows.CouldNotBeLoaded : note)</span>
                 @if (Row.CanRetry)
                 {
                     <button type="button" class="text-button rc-retry" disabled="@Retrying" @onclick="() => OnRetry.InvokeAsync()">Try again</button>
@@ -101,6 +110,15 @@
 
     /// <summary>The page is in SFW mode: an NSFW model's row says "NSFW" (#66). It is listed, ticked and downloaded as any other.</summary>
     [Parameter] public bool SafeOnly { get; set; }
+
+    /// <summary>
+    /// Shown masked (#69): SFW mode with the names closed, and an NSFW model's row, or in a guarded recipe a row without a
+    /// rating of its own. The page decides (<c>RecipePage.IsMasked</c>).
+    /// </summary>
+    [Parameter] public bool Masked { get; set; }
+
+    /// <summary>The tick's label of a masked row: it names nothing.</summary>
+    internal const string MaskedTickLabel = "Download this LoRA";
 
     /// <summary>A "Try again" of this or another row runs: its button is off.</summary>
     [Parameter] public bool Retrying { get; set; }
