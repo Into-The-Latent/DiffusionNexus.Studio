@@ -494,15 +494,17 @@ public sealed class CivitaiOffers(
 
                 if (offer.IsLora)
                 {
-                    if (IsInstalled(version, installed))
+                    // The file a pick names by its hash (#47: a waitlisted file followed to a new version), else the primary.
+                    var file = LoraFile(version, pick.Sha256);
+                    if (IsInstalled(version, installed) || IsInstalledFile(file, installed))
                     {
                         if (Refuse(offer, version, AlreadyInstalledText(offer.Name, version.Name), asked, alreadyInstalled))
                             continue;
                     }
 
-                    if (DownloadableFile(version) is { } file)
+                    if (file is not null)
                         requests.Add(Request(offer, version, file, Target(loraRoot!, version.BaseModel, offer.Category, sort, current), askedBy)
-                            with { Payload = JsonSerializer.Serialize(CivitaiLoraMapper.ToLora(model, version)) });
+                            with { Payload = JsonSerializer.Serialize(CivitaiLoraMapper.ToLora(model, version, file)) });
                     continue;
                 }
 
@@ -589,12 +591,35 @@ public sealed class CivitaiOffers(
     private static string RequestKey(CivitaiModelVersion version, CivitaiModelFile? file) =>
         file is { Id: > 0 } ? $"civitai:file:{file.Id}" : $"civitai:version:{version.Id}";
 
+    /// <summary>
+    /// A LoRA's file to download: <see cref="CivitaiVersionFiles.PickBySha256OrPrimary"/>, the one whose SHA-256 is
+    /// <paramref name="sha256"/> when the version has it with an address of its own (#617 of the old app: a republished file
+    /// need not be the primary one), else the primary (<see cref="DownloadableFile"/>). A file without its own address is
+    /// never taken by its hash: the version's address downloads the primary's bytes.
+    /// </summary>
+    private static CivitaiModelFile? LoraFile(CivitaiModelVersion version, string? sha256) =>
+        CivitaiVersionFiles.FindBySha256(version, sha256) is { } byHash && !string.IsNullOrWhiteSpace(byHash.DownloadUrl)
+            ? byHash
+            : DownloadableFile(version);
+
+    /// <summary>The library has this file, by its SHA-256 (a file picked by its hash need not be the primary).</summary>
+    private static bool IsInstalledFile(CivitaiModelFile? file, InstalledLoras installed) =>
+        file?.Hashes?.SHA256 is { Length: > 0 } sha256 && installed.Sha256.Contains(sha256.ToLowerInvariant());
+
     /// <summary>The version's primary file, when it has an address to download it from.</summary>
     private static CivitaiModelFile? DownloadableFile(CivitaiModelVersion version) =>
         CivitaiVersionFiles.PickPrimary(version) is { } file && !string.IsNullOrWhiteSpace(file.DownloadUrl ?? version.DownloadUrl) ? file : null;
 
     private static double Ratio(CivitaiModelImage? image) =>
         image is { Width: > 0, Height: > 0 } ? (double)image.Width.Value / image.Height.Value : 1;
+
+    /// <summary>
+    /// A version's picture by the rule of a download's picture (<see cref="DownloadRequest.PictureUrl"/>): for an NSFW entry
+    /// its first picture, else its first safe one, small as the offers make it; null when it has none that may show. The
+    /// waitlist fills an entry's missing picture with it after a check (review round 1 of #47).
+    /// </summary>
+    internal static string? PictureOf(CivitaiModelVersion version, bool isNsfw) =>
+        Small(CivitaiNsfw.SelectPreview(new CivitaiModel { ModelVersions = [version] }, showNsfw: isNsfw));
 
     /// <summary>The small picture Civitai's CDN makes; a video's still frame.</summary>
     private static string? Small(CivitaiModelImage? image) =>

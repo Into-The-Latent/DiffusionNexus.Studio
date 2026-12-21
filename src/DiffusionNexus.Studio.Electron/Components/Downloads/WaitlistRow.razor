@@ -1,0 +1,91 @@
+@using DiffusionNexus.Studio.Downloads.Waitlist
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@inject IWaitlist Waitlist
+@inject IDesktopShell Shell
+@inject TimeProvider Clock
+
+@* One entry of the Downloads panel's Waitlist tab (#47): its picture, name and version, what the clock and the last check
+   say, and "Download" when it is free. The panel hands it the entry as the clock sees it now, whether its download call
+   runs, and the sentence of the last one that did not queue; it renders again only when one of them, or the time left it
+   would show, changed. The panel leaves out an NSFW entry in SFW mode, so its picture never shows there. *@
+@{
+    // What this render shows, taken here: a change between the render and its end must not be taken for shown.
+    var now = Clock.GetUtcNow();
+    _shown = (Entry, Busy, Said, Words(Entry, now));
+    var entry = Entry;
+}
+<div class="job wait @entry.State.ToString().ToLowerInvariant()">
+    <div class="th" style="@(entry.PictureUrl is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
+        @if (entry.PictureUrl is null)
+        {
+            <NavIcon Svg="@BoxIcon" />
+        }
+    </div>
+    <div class="t" title="@entry.ModelName">@entry.ModelName</div>
+    <div class="act">
+        <button type="button" title="Open on Civitai" aria-label="Open on Civitai" @onclick="OpenAsync"><NavIcon Svg="@ExternalIcon" /></button>
+        <button type="button" title="Remove from the waitlist" aria-label="Remove from the waitlist" @onclick="RemoveAsync"><NavIcon Svg="@CrossIcon" /></button>
+    </div>
+    <div class="m">@(entry.BaseModel is { } baseModel ? $"{entry.VersionName} · {baseModel}" : entry.VersionName)</div>
+    <div class="s @(entry.State switch { WaitState.Free => "ok", WaitState.Paid or WaitState.Gone => "bad", WaitState.CheckFailed => "warn", _ => null })">
+        @WaitText.Row(entry, now)
+        @if (entry.IsFree)
+        {
+            <button type="button" class="b go" disabled="@Busy" @onclick="() => OnDownload.InvokeAsync(entry.VersionId)">@(Busy ? "Checking with Civitai…" : "Download")</button>
+        }
+    </div>
+    @if (entry.State == WaitState.CheckFailed && WaitText.FreeIn(entry.FreeAt, now) is { } freeIn)
+    {
+        <div class="s">@freeIn</div>
+    }
+    @if (entry.State is WaitState.Waiting or WaitState.Free && entry.Note is { } note)
+    {
+        @* A followed file: the row keeps the names it was added under, so the note says where "Open on Civitai" goes. *@
+        <div class="s note">@note</div>
+    }
+    @if (Said is { } said)
+    {
+        <div class="s warn said" role="status">@said</div>
+    }
+</div>
+
+@code {
+    private const string BoxIcon = """<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>""";
+    private const string CrossIcon = """<path d="M6 6l12 12M18 6 6 18"/>""";
+    private const string ExternalIcon = """<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>""";
+
+    /// <summary>The entry as the clock sees it now (<see cref="WaitlistSnapshot.Entries"/>).</summary>
+    [Parameter, EditorRequired] public WaitlistEntry Entry { get; set; } = default!;
+
+    /// <summary>Its download call runs: the button is off and reads "Checking with Civitai…".</summary>
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>The sentence of the last "Download" that did not queue (the panel clears it when the entry changes).</summary>
+    [Parameter] public string? Said { get; set; }
+
+    /// <summary>"Download" was pressed: the panel asks the waitlist, which checks with Civitai first.</summary>
+    [Parameter] public EventCallback<int> OnDownload { get; set; }
+
+    private (WaitlistEntry? Entry, bool Busy, string? Said, string Words) _shown;
+
+    // The words that move with the clock (review round 1): "Free in 3 days" becomes "Free in 2 days" while the panel is open.
+    private static string Words(WaitlistEntry entry, DateTimeOffset now) =>
+        WaitText.Row(entry, now) + "|" + WaitText.FreeIn(entry.FreeAt, now);
+
+    // Only a row whose entry, button, sentence or time left changed renders again: the panel renders on every change.
+    protected override bool ShouldRender() => _shown != (Entry, Busy, Said, Words(Entry, Clock.GetUtcNow()));
+
+    private Task RemoveAsync() => Waitlist.RemoveAsync(Entry.VersionId);
+
+    /// <summary>The version's page: civitai.red for an NSFW entry, civitai.com otherwise, as the download dialog opens it.</summary>
+    private Task OpenAsync()
+    {
+        var host = Entry.IsNsfw ? "civitai.red" : "civitai.com";
+        return Shell.OpenExternalAsync($"https://{host}/models/{Entry.ModelId}?modelVersionId={Entry.VersionId}");
+    }
+
+    // The address goes into url('…'): a quote or a bracket must not end it.
+    private static string CssSafe(string url) =>
+        url.Replace("'", "%27", StringComparison.Ordinal).Replace("(", "%28", StringComparison.Ordinal).Replace(")", "%29", StringComparison.Ordinal);
+}

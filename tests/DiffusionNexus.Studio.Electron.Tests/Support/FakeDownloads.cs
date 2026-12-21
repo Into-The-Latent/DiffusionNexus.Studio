@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Downloads.Civitai;
+using DiffusionNexus.Studio.Downloads.Waitlist;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Support;
 
@@ -416,4 +417,140 @@ internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.Hu
             AskedBy = askedBy,
         });
     }
+}
+
+/// <summary>
+/// An in-memory waitlist (#47): the test sets <see cref="Current"/> and raises <see cref="Changed"/>; the calls are recorded.
+/// An add that is answered <see cref="WaitlistAdd.Added"/> puts the entry on the list, a removal takes it off, as the real one.
+/// </summary>
+internal sealed class FakeWaitlist : IWaitlist
+{
+    public static readonly DateTimeOffset Now = new(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
+
+    public WaitlistSnapshot Current { get; set; } = WaitlistSnapshot.Empty;
+
+    public event Action? Changed;
+
+    public void RaiseChanged() => Changed?.Invoke();
+
+    public event Action? Ticked;
+
+    /// <summary>The one-minute clock's tick, as the real waitlist raises it.</summary>
+    public void RaiseTicked() => Ticked?.Invoke();
+
+    /// <summary>How many handlers listen: a component that was disposed must have let go.</summary>
+    public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
+    /// <summary>How many handlers listen to the tick.</summary>
+    public int TickListeners => Ticked?.GetInvocationList().Length ?? 0;
+
+    public int Starts { get; private set; }
+
+    public List<(ModelOffer Offer, int VersionId)> Adds { get; } = [];
+
+    /// <summary>What an add answers.</summary>
+    public WaitlistAdd AddAnswer { get; set; } = WaitlistAdd.Added;
+
+    public List<int> Removed { get; } = [];
+
+    public int Checks { get; private set; }
+
+    /// <summary>When set, "Check dates" waits for it.</summary>
+    public TaskCompletionSource? CheckGate { get; set; }
+
+    public List<int> Downloads { get; } = [];
+
+    public int DownloadAlls { get; private set; }
+
+    /// <summary>When set, a download waits for it.</summary>
+    public TaskCompletionSource? DownloadGate { get; set; }
+
+    /// <summary>What a download answers; by default it is queued and leaves the list.</summary>
+    public Func<int, WaitlistDownload>? DownloadAnswer { get; set; }
+
+    public Task StartAsync(CancellationToken ct = default)
+    {
+        Starts++;
+        return Task.CompletedTask;
+    }
+
+    public Task<WaitlistAdd> AddAsync(ModelOffer offer, int versionId, CancellationToken ct = default)
+    {
+        Adds.Add((offer, versionId));
+        if (AddAnswer == WaitlistAdd.Added)
+        {
+            var version = offer.Versions.Single(v => v.VersionId == versionId);
+            Current = Current with
+            {
+                Entries =
+                [
+                    .. Current.Entries,
+                    Entry(versionId, offer.Name, version.Name, version.FreeAt, modelId: offer.ModelId, nsfw: offer.IsNsfw,
+                        picture: offer.IsNsfw ? offer.PictureUrl : offer.SafePictureUrl),
+                ],
+            };
+            Changed?.Invoke();
+        }
+
+        return Task.FromResult(AddAnswer);
+    }
+
+    public Task RemoveAsync(int versionId, CancellationToken ct = default)
+    {
+        Removed.Add(versionId);
+        Current = Current with { Entries = [.. Current.Entries.Where(e => e.VersionId != versionId)] };
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    public async Task CheckDatesAsync(CancellationToken ct = default)
+    {
+        Checks++;
+        Current = Current with { Checking = true };
+        Changed?.Invoke();
+        if (CheckGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        Current = Current with { Checking = false };
+        Changed?.Invoke();
+    }
+
+    public async Task<WaitlistDownload> DownloadAsync(int versionId, CancellationToken ct = default)
+    {
+        Downloads.Add(versionId);
+        if (DownloadGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        var answer = DownloadAnswer?.Invoke(versionId) ?? new WaitlistDownload(WaitlistDownloadResult.Queued, "It is downloading.", versionId);
+        if (answer.Result is WaitlistDownloadResult.Queued or WaitlistDownloadResult.AlreadyInLibrary)
+            Current = Current with { Entries = [.. Current.Entries.Where(e => e.VersionId != versionId)] };
+
+        Changed?.Invoke();
+        return answer;
+    }
+
+    public async Task<IReadOnlyList<WaitlistDownload>> DownloadAllFreeAsync(CancellationToken ct = default)
+    {
+        DownloadAlls++;
+        var results = new List<WaitlistDownload>();
+        foreach (var entry in Current.Entries.Where(e => e.IsFree).ToList())
+            results.Add(await DownloadAsync(entry.VersionId, ct));
+
+        return results;
+    }
+
+    /// <summary>An entry, waiting until <paramref name="freeAt"/> unless another state is given.</summary>
+    public static WaitlistEntry Entry(
+        int versionId = 104,
+        string name = "Mihaila Krea",
+        string version = "V4",
+        DateTimeOffset? freeAt = null,
+        WaitState state = WaitState.Waiting,
+        string? note = null,
+        long? size = 100 * 1024 * 1024,
+        int modelId = 2833924,
+        bool nsfw = false,
+        string? picture = "https://image.civitai.com/x/width=450/safe.jpeg") =>
+        new(modelId, versionId, name, version, "Krea 2", "Character", "v4.safetensors", size, null, picture, nsfw,
+            Now.AddDays(-1), freeAt, null, state, note);
 }

@@ -45,6 +45,8 @@ public class ShellTests : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(_offers);
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers>(new FakeHuggingFaceOffers());
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>(new FakeWaitlist());
+        Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton<IStudioSettingsStore>(new FakeStudioSettingsStore
         {
             Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture\Loras", true)] }),

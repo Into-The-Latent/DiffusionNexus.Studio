@@ -1,3 +1,5 @@
+@using DiffusionNexus.Studio.Downloads.Waitlist
+@using DiffusionNexus.Studio.Electron.Components.Downloads
 @using DiffusionNexus.Studio.Electron.Components.Grid
 
 @* One Civitai model inside the shared grid's tile (#44, mockup "3 Browse"). The grid draws the checkbox and the outline;
@@ -60,11 +62,19 @@
         <div class="bc-by">@Card.Byline</div>
         <TileTool>
             <div class="bc-split @(Card.CanDownload ? "go" : null)">
-                <button type="button" class="bc-go" disabled="@(!IsActionable)" title="@ButtonTitle" @onclick="OnLeftAsync">@Card.ButtonText@if (Card.Action == CardAction.Checking)
-                    {
-                        @* The waiting dots of the library's lines (LibraryWaiting): the same look wherever Studio waits for it. *@
-                        <span class="lv-waiting-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-                    }</button>
+                @if (Card.Action == CardAction.EarlyAccess && Card.Offer.IsLora && Card.Newest is { } early)
+                {
+                    @* An early-access LoRA (#47): "Wait 3 days" puts it on the waitlist; the badge stays. It renders itself. *@
+                    <WaitButton Offer="Card.Offer" Version="early" Class="bc-go" OnAdded="e => OnWaitlisted.InvokeAsync(e)" />
+                }
+                else
+                {
+                    <button type="button" class="bc-go" disabled="@(!IsActionable)" title="@ButtonTitle" @onclick="OnLeftAsync">@Card.ButtonText@if (Card.Action == CardAction.Checking)
+                        {
+                            @* The waiting dots of the library's lines (LibraryWaiting): the same look wherever Studio waits for it. *@
+                            <span class="lv-waiting-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                        }</button>
+                }
                 <button type="button" class="bc-more" title="Versions and folder" aria-label="Versions and folder" @onclick="() => OnMore.InvokeAsync(Card)">@Card.MoreText</button>
             </div>
             <button type="button" class="bc-open" title="Open on Civitai" aria-label="Open on Civitai" @onclick="() => OnOpenPage.InvokeAsync(Card)"><NavIcon Svg="@ExternalIcon" /></button>
@@ -91,6 +101,9 @@
 
     /// <summary>"Downloading…" and "In the queue": the Downloads panel.</summary>
     [Parameter] public EventCallback OnShowQueue { get; set; }
+
+    /// <summary>"Wait …" put the newest version on the waitlist (#47): the page says so.</summary>
+    [Parameter] public EventCallback<WaitlistEntry> OnWaitlisted { get; set; }
 
     private BrowseCard? _rendered;
     private bool _renderedSafeOnly;

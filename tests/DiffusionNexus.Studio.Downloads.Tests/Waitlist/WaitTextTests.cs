@@ -1,0 +1,77 @@
+using DiffusionNexus.Studio.Downloads.Waitlist;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Downloads.Tests.Waitlist;
+
+/// <summary>The time left in words: always rounded up, in the largest unit that fits; singular for 1.</summary>
+public sealed class WaitTextTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
+
+    public static TheoryData<TimeSpan, string> Lefts => new()
+    {
+        { TimeSpan.FromDays(2) + TimeSpan.FromHours(5), "3 days" },
+        { TimeSpan.FromDays(1), "1 day" },
+        { TimeSpan.FromHours(23) + TimeSpan.FromMinutes(10), "1 day" },
+        { TimeSpan.FromHours(23), "23 hours" },
+        { TimeSpan.FromMinutes(61), "2 hours" },
+        { TimeSpan.FromMinutes(60), "1 hour" },
+        { TimeSpan.FromMinutes(59) + TimeSpan.FromSeconds(10), "1 hour" },
+        { TimeSpan.FromMinutes(59), "59 minutes" },
+        { TimeSpan.FromSeconds(20), "1 minute" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Lefts))]
+    public void Left_RoundsUp_InTheLargestUnitThatFits(TimeSpan left, string expected)
+    {
+        WaitText.Left(Now + left, Now).Should().Be(expected);
+        WaitText.Button(Now + left, Now).Should().Be("Wait " + expected);
+    }
+
+    [Fact]
+    public void ADateThatHasPassed_HasNoTimeLeft()
+    {
+        WaitText.Left(Now.AddSeconds(-1), Now).Should().BeNull();
+        WaitText.Left(Now, Now).Should().BeNull();
+    }
+
+    [Fact]
+    public void NoDate_HasNoTimeLeft_AndTheButtonReadsWait()
+    {
+        WaitText.Left(null, Now).Should().BeNull();
+        WaitText.Button(null, Now).Should().Be("Wait");
+    }
+
+    [Theory]
+    [InlineData(WaitState.Waiting, 5, "Free in 5 hours")]
+    [InlineData(WaitState.Waiting, null, "Early access, no end date named")]
+    [InlineData(WaitState.Waiting, -1, "Free now · 1.0 MB")]
+    [InlineData(WaitState.Free, null, "Free now · 1.0 MB")]
+    [InlineData(WaitState.Paid, 5, "For sale for good. It will not become free.")]
+    [InlineData(WaitState.Gone, null, "This version is no longer on Civitai.")]
+    [InlineData(WaitState.CheckFailed, 5, "Civitai could not be reached at the last check. The date may be old.")]
+    public void Row_ReadsTheStateLine(WaitState state, int? hours, string expected)
+    {
+        var entry = WaitlistEntryTests.Entry(hours is { } h ? Now.AddHours(h) : null, state) with { SizeBytes = 1024 * 1024 };
+
+        WaitText.Row(entry, Now).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Row_ForAGoneEntry_IsItsNote()
+    {
+        var entry = WaitlistEntryTests.Entry(null, WaitState.Gone) with { Note = "This version is gone. The same file is on Civitai as \"A — B\", which is already on your waitlist." };
+
+        WaitText.Row(entry, Now).Should().Be(entry.Note);
+    }
+
+    [Fact]
+    public void Row_ForAFreeEntryWithoutASize_IsFreeNow()
+    {
+        var entry = WaitlistEntryTests.Entry(null, WaitState.Free) with { SizeBytes = null };
+
+        WaitText.Row(entry, Now).Should().Be("Free now");
+    }
+}

@@ -5,6 +5,7 @@
 @using DiffusionNexus.Studio.Data.Library
 @using DiffusionNexus.Studio.Downloads
 @using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Electron.Components.Downloads
 @using DiffusionNexus.Studio.Electron.Services.Downloads
 @inject ICivitaiOffers Offers
 @inject IDownloads Downloads
@@ -84,6 +85,8 @@
                             break;
                         case OfferState.EarlyAccess:
                             <span class="chip paid" title="@FreeOn(version)">Early access</span>
+                            @* "Wait …" beside the chip (#47): a LoRA's version goes on the waitlist. *@
+                            <WaitButton Offer="shown" Version="version" Class="text-button" />
                             break;
                         case OfferState.Paid:
                             <span class="chip paid">Paid</span>

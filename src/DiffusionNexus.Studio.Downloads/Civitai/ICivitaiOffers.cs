@@ -127,6 +127,13 @@ public sealed record OfferPick(ModelOffer Offer, IReadOnlyCollection<int> Versio
 
     /// <summary>The kind the user chose for a model's files (#46); null = the proposed one. Ignored for a LoRA.</summary>
     public DownloadKind? Kind { get; init; }
+
+    /// <summary>
+    /// For a LoRA: the file of the version that has this SHA-256, when it has one; else the primary file (#617 of the old
+    /// app: a republished file need not be the primary one). The waitlist names the file it followed (#47). Ignored for a
+    /// model.
+    /// </summary>
+    public string? Sha256 { get; init; }
 }
 
 /// <summary>A version that was asked for and is already in the library, so no request was made for it.</summary>

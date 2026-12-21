@@ -60,6 +60,8 @@ public class DependencyInjectionTests
         typeof(ModelFolderChanges),
         typeof(MockGalleryStore),
         typeof(IDownloads),
+        typeof(DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist),
+        typeof(TimeProvider),
         typeof(DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers),
         typeof(DiffusionNexus.Studio.Downloads.IFreeSpace),
         typeof(DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt),
@@ -179,6 +181,19 @@ public class DependencyInjectionTests
 
         downloads.Should().BeSameAs(provider.GetRequiredService<IDownloads>());
         downloads.Current.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void The_waitlist_resolves_as_one_idle_singleton()
+    {
+        using var provider = BuildAppContainer(out var folder);
+
+        // Resolving reads no list, neither its own nor the old app's, and asks Civitai nothing: Program.cs starts it.
+        var waitlist = provider.GetRequiredService<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>();
+
+        waitlist.Should().BeSameAs(provider.GetRequiredService<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>());
+        waitlist.Current.Entries.Should().BeEmpty();
+        Directory.Exists(folder).Should().BeFalse();
     }
 
     [Fact]

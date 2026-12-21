@@ -550,4 +550,75 @@ public sealed class CivitaiOffersTests
         var act = () => offers.RequestsAsync([new OfferPick(offers.OfferFor(Model(), InstalledLoras.None), [V1])], null, true, "Browse");
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Problem.Should().Be(OfferProblem.LibraryNotReady);
     }
+
+    // ---- A pick that names the file's hash (#47: a waitlisted file followed to a new version) ----
+
+    private const string OursSha = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+
+    /// <summary>The page with V2 carrying a second file beside its primary: the one a waitlist entry followed by its hash.</summary>
+    private static CivitaiModel WithSecondFile(string? secondUrl)
+    {
+        var model = Model();
+        return model with
+        {
+            ModelVersions =
+            [
+                .. model.ModelVersions.Select(v => v.Id != V2 ? v : v with
+                {
+                    Files =
+                    [
+                        .. v.Files,
+                        new CivitaiModelFile
+                        {
+                            Id = 3200009, Name = "Ours.safetensors", Primary = false, SizeKB = 2048, DownloadUrl = secondUrl,
+                            Hashes = new CivitaiFileHashes { SHA256 = OursSha },
+                        },
+                    ],
+                }),
+            ],
+        };
+    }
+
+    [Fact]
+    public async Task APickWithAHash_TakesThatFile_ElseThePrimary()
+    {
+        var offers = Offers();
+        var offer = offers.OfferFor(WithSecondFile("https://civitai.com/api/download/models/3300000?fileId=3200009"), InstalledLoras.None);
+
+        // The hash names the second file (any case): its key, name, address, size and hash, and the payload's file.
+        var ours = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha.ToLowerInvariant() }], null, true, "Waitlist")).Requests.Single();
+        (ours.Key, ours.FileName, ours.Url, ours.SizeBytes, ours.Sha256).Should().Be(
+            ("civitai:file:3200009", "Ours.safetensors", "https://civitai.com/api/download/models/3300000?fileId=3200009", 2048L * 1024, OursSha));
+        JsonSerializer.Deserialize<LoraToAdd>(ours.Payload!)!.File.Name.Should().Be("Ours.safetensors");
+
+        // A hash the version does not have, or none: the primary.
+        var other = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = "DDDD" }], null, true, "Waitlist")).Requests.Single();
+        other.FileName.Should().Be("Mihaila Krea V2.safetensors");
+        (await offers.RequestsAsync([new OfferPick(offer, [V2])], null, true, "Waitlist")).Requests.Single().FileName.Should().Be("Mihaila Krea V2.safetensors");
+    }
+
+    [Fact]
+    public async Task APickWithAHash_OfAFileWithoutAnAddress_TakesThePrimary()
+    {
+        var offers = Offers();
+        var offer = offers.OfferFor(WithSecondFile(secondUrl: null), InstalledLoras.None);
+
+        var request = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha }], null, true, "Waitlist")).Requests.Single();
+
+        // The version's own address downloads its primary file: never the second file's name over the primary's bytes.
+        request.FileName.Should().Be("Mihaila Krea V2.safetensors");
+    }
+
+    [Fact]
+    public async Task APickWithAHash_OfAFileTheLibraryHas_IsRefused()
+    {
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new InstalledLoras(new HashSet<int>(), new HashSet<string>(StringComparer.Ordinal) { OursSha.ToLowerInvariant() }));
+        var offers = Offers();
+        var offer = offers.OfferFor(WithSecondFile("https://civitai.com/x"), InstalledLoras.None);
+
+        var act = () => offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha }], null, true, "Waitlist");
+
+        (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Problem.Should().Be(OfferProblem.AlreadyInstalled);
+    }
 }

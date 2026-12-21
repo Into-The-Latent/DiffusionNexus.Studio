@@ -31,6 +31,8 @@ public sealed class DownloadsPanelTests : BunitContext
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IDownloads>(_downloads);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>(new FakeWaitlist());
+        Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IDesktopShell>(_shell);
         Services.AddSingleton<IStudioSettingsStore>(_settings);

@@ -36,6 +36,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     private readonly FakeLoraLibrary _library = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly FakeDownloads _downloads = new();
+    private readonly FakeWaitlist _waitlist = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly FakeDesktopShell _shell = new();
@@ -68,6 +69,8 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         Services.AddSingleton<ILoraLibrary>(_library);
         Services.AddSingleton<IStudioDatabase>(_database);
         Services.AddSingleton<IDownloads>(_downloads);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>(_waitlist);
+        Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IStudioSettingsStore>(_settings);
         Services.AddSingleton<IDesktopShell>(_shell);
@@ -230,7 +233,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         { "free", "Download v1 · 2.0 MB", null, true },
         { "installed", "Installed", "Installed", false },
         { "queued", "Downloading…", null, true },
-        { "early", "Early access", "Early access", false },
+        { "early", "Wait 7 days", "Early access", true },
         { "paid", "Buy on Civitai", "Paid", true },
     };
 
@@ -271,6 +274,54 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         cut.FindAll(".bc-badges .chip").Select(c => c.TextContent.Trim()).Should().Equal("Older version installed");
         cut.Find(".bc-go").TextContent.Trim().Should().StartWith("Download v2");
         cut.Find(".bc-more").TextContent.Trim().Should().Be("2 ▾");
+    }
+
+    [Fact]
+    public void AnEarlyAccessCard_OffersToWait_AndToasts()
+    {
+        _answer = _ => Task.FromResult(Page(Model(1, earlyAccess: true)));
+        var cut = RenderWithCards(1);
+
+        var wait = cut.Find(".bc-go");
+        wait.TextContent.Trim().Should().Be("Wait 7 days");
+        wait.GetAttribute("title").Should().Be("Put it on the waitlist. Studio says when it is free.");
+        wait.Click();
+
+        _waitlist.Adds.Should().ContainSingle().Which.VersionId.Should().Be(10);
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Model 1 v1 is on the waitlist: free in 7 days"));
+        cut.WaitForAssertion(() => cut.Find(".bc-go").TextContent.Trim().Should().Be("On the waitlist"));
+        cut.Find(".bc-badges .chip").TextContent.Trim().Should().Be("Early access", "the badge stays");
+        cut.FindAll(".sgrid-tile.sel").Should().BeEmpty("a button never selects its card");
+        _downloads.Added.Should().BeEmpty();
+
+        cut.Find(".toast .text-button").Click();
+        Services.GetRequiredService<DownloadsPanelState>().Tab.Should().Be(DownloadsPanelState.Waitlist);
+        Services.GetRequiredService<DownloadsPanelState>().IsOpen.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AnEarlyAccessCard_WithoutADate_ToastsWithoutOne()
+    {
+        var model = Model(1, earlyAccess: true);
+        var version = model.ModelVersions[0] with { EarlyAccessDeadline = null, PaidAccess = new CivitaiPaidAccess { Permanent = false } };
+        _answer = _ => Task.FromResult(Page(model with { ModelVersions = [version] }));
+        var cut = RenderWithCards(1);
+
+        cut.Find(".bc-go").TextContent.Trim().Should().Be("Wait");
+        cut.Find(".bc-go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Model 1 v1 is on the waitlist").And.NotContain("free in"));
+    }
+
+    [Fact]
+    public void APaidCard_DoesNot()
+    {
+        _answer = _ => Task.FromResult(Page(Model(1, paid: true)));
+        var cut = RenderWithCards(1);
+
+        cut.Find(".bc-go").TextContent.Trim().Should().Be("Buy on Civitai");
+        cut.Markup.Should().NotContain("Wait").And.NotContain("waitlist");
+        _waitlist.Adds.Should().BeEmpty();
     }
 
     [Fact]

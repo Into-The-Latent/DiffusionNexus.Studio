@@ -669,3 +669,104 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   proposes Vae (only the size can tell it from a VAE).
 - The two test classes that start local `HttpListener`s run one after the other (`LocalListenersCollection`) and never take
   one port twice: the container-client test failed once in a full run while the 70 MB transfer test ran beside it.
+
+### #47 Waitlist (2026-12-18)
+
+- **`CivitaiWaitlist`** (not `Waitlist`: a class of the namespace's name, `…Downloads.Waitlist`, would hide it from its own
+  callers) implements `IWaitlist` as planned. Its options (`WaitlistOptions`: file, clock, the old list's place, a hook that
+  refuses saves for tests) are internal; `AddStudioDownloads` builds it by hand, as the queue. Every change, check and
+  download waits for the start (and begins it when nothing did), so no change can write over a file that was not read yet.
+- **The old app's list is found by the library import's rule:** `OldAppFileBeside(ILegacyImportService.ResolveSourcePathAsync())`,
+  the folder above the database's (`…\DiffusionNexus\Data\Diffusion_Nexus-core.db` → `…\DiffusionNexus\civitai-waitlist.json`).
+  A scratch `DIFFUSIONNEXUS_STUDIO_DATA` alone does not move the old database's default (it never did for the import), so a
+  test run names a scratch `legacyDatabasePath`. An old status Studio does not know reads as Waiting. An own file that cannot
+  be read counts as "old list read" (Studio writes its file only after reading the old one), so the old list never brings
+  back what was removed since.
+- **The notes:** the old app's follow note ("This version is gone; the same file is now on Civitai as …") is recognized as
+  a follow note too. A followed file that was gone again and is checked once more keeps one " That one is gone too.". A file
+  followed to a version the list got during the same check is Gone with "… which is already on your waitlist." instead of a
+  second entry. Where Civitai names no model name for the followed version, the note says "model {id}".
+- `OfferPick.Sha256`: the file by that hash is taken only when it has its own address (the version's address downloads the
+  primary's bytes); its hash also counts for "installed", and the payload's file is that file
+  (`CivitaiLoraMapper.ToLora(model, version, file)`).
+- "Download" asks for the model with the gateway's cached model dropped (`InvalidateModel`): a followed version may be new
+  to an older cached answer. "No LoRA folder" is found with `TargetDirectoryAsync` before the requests are made, not from an
+  exception's text.
+- **Texts not in the plan:** "The waitlist could not be read. Its file is kept." (start) and "The waitlist could not be read
+  and was set aside." (after the first change); "It is no longer on the waitlist." (a Download whose entry went meanwhile);
+  "The download could not be added: Civitai no longer lists this version." / "… Civitai lists no file for it."; "It is
+  still in early access: no end date named." (the plan's "… no end date named." read with its first half); the footer
+  part's tooltip "Show the waitlist". After "Download all free ones" the sentences of those that stayed show once each above
+  the rows (the rows' own sentence belongs to their own button).
+- SFW mode hides an NSFW entry in the tab as it hides an NSFW job ("N hidden by SFW mode"), and the tab's count and the
+  footer's "now free" count only what shows: the panel's rule for every list.
+- `TimeProvider` is registered once (`TryAddSingleton(TimeProvider.System)` in `AddStudioDownloads`); the rows, the button
+  and the Browse page's toast read "now" from it. A row's "Free in 5 hours" is worked out when it renders: it does not count
+  down by itself while the panel stays open (the clock renders it when a date passes).
+- **The check in the running app** (headless, a scratch data folder with a scratch LoRA folder, a scratch
+  `legacyDatabasePath` and a scratch `waitlist.json` with `"oldAppRead": true`; no key; SFW mode). The LoRA Viewer showed
+  "No DiffusionNexus library found at E:\Temp\…\oldapp\Data\Diffusion_Nexus-core.db": the import's rule named the scratch
+  path, and that folder was never created. Browse (Newest, every "Show" tick on) had two early-access cards; "Maystorm -
+  Marvel Comics (Anima)" read "Wait 7 days" with the tooltip; the click toasted "… v1.0 is on the waitlist: free in 7 days"
+  with "Show", the button turned "On the waitlist", the badge stayed; "Show" opened the tab with "Waitlist 1", "1 LoRA",
+  "Check dates" and the row "v1.0 · Anima", "Free in 7 days". At 1,440 and 1,000 px with the sidebar and the panel open
+  nothing overflowed. "Check dates" read "Checking…" and was off, then on again; the row kept its date and `lastCheckedAt`
+  was set. With the scratch date set to yesterday, after a restart the footer said "1 now free"; its click opened the tab
+  ("1 free" in green) with "Free now · 87.6 MB" and "Download"; the click read "Checking with Civitai…", nothing was queued,
+  the row said "Free in 7 days" and "It is still in early access: free in 7 days.", and the file had Civitai's date again.
+  An entry for epi_noiseoffset v2-pynoise (model 13941, 19.5 MB, free) dated yesterday: "Download" queued it ("from
+  Waitlist"), it left the list, and it ended "In your library · checked" in `…\loras\SD 1.5\Tool`. "Remove from the
+  waitlist" emptied the list; after a restart it stayed empty.
+
+### #47 review round 1 (2026-12-18)
+
+- **A removed old entry could come back** (big): the unreadable `waitlist.json` was moved aside before the new list was
+  written; a write that then failed left no file, `oldAppRead` was lost, and the next start read the old app's list again.
+  The file is now **copied** aside (`CopyAside`, once per start) and the atomic write replaces it; a failed write leaves the
+  original in place, so the next start still finds it unreadable and reads nothing of the old list.
+- **An old entry could show an NSFW picture in SFW mode** (big): the old app stored the version's first picture whatever
+  its rating and marked an entry NSFW only for a page without a safe picture. `WaitlistFile` keeps the picture only for an
+  entry marked NSFW; any other shows its icon. A check that Civitai answers fills a missing picture with
+  `CivitaiOffers.PictureOf(version, isNsfw)` (`CivitaiNsfw.SelectPreview` on the answer, small as the offers make it): never
+  an NSFW one for an entry that is not NSFW; a gone version leaves it empty.
+- **"Download all free ones" downloaded what SFW mode hid:** the panel calls `DownloadAsync` for each free entry it shows,
+  in its order. `DownloadAllFreeAsync` stays on the interface for callers without a mode.
+- **Where the old list is:** `CivitaiWaitlist.OldAppFile(databasePath, ownDataFolder, localAppData)` (was
+  `OldAppFileBeside`). The old app's folder is the one above a database in a `Data` folder, else
+  `%LocalAppData%\DiffusionNexus` (the old app writes its list there whatever its database's place). **A run with a data
+  folder of Studio's own** (`StudioPaths.HasOwnDataFolder`, the same rule `StudioPaths` uses for the folder,
+  `IsOwnDataFolder`) **never reads the list from that usual place**, whatever its settings say (compared as full paths,
+  case and trailing separators ignored): the first order of the rules let the `Data` rule find the owner's list through
+  the default database. A scratch `…\Data\…` database still gives the scratch folder above it. A test run needs no scratch
+  `legacyDatabasePath` for this; the scratch `waitlist.json` with `"oldAppRead": true` stays as a second guard for checks.
+- **The time left counts down:** the tick compares `(VersionId, State, WaitText.Left)` and raises `Changed` when the words
+  changed (at most once a minute, in the last hour); `WaitlistRow` renders again when the words it would show differ
+  (`ShouldRender` compares entry, busy, sentence and words), `WaitButton` when its text differs.
+- **The one-call guard follows a followed file:** a download call runs on a `TaskCompletionSource` registered under its id;
+  the step that applies a follow registers it under the new id too, so a click on the new row joins it. Every id is freed
+  before the callers hear the answer.
+- **The sentences:** `WaitlistDownload` has `VersionId` (the entry's after the call). The panel owns the calls (`Busy`,
+  `Said`, `OnDownload` on `WaitlistRow`) and shows a sentence under the row of that id, for one "Download" and for "Download
+  all free ones" alike, until that entry changes; none for Gone and Paid. The combined notice above the rows is gone.
+- Added: Review Focus 6 whole (twenty entries, some refused with "too many requests", some held: never more than three in
+  flight, each ends with a state, dates kept, the button free again). Accepted as they were: the green "{n} free"; a
+  followed file refused as already installed leaves the list; an old list that cannot be read counts as read.
+
+### #47 review round 2 (2026-12-18)
+
+- **"Download all free ones" showed no busy state after the first row:** the panel renders the moment a row's call is
+  registered (after an await nothing else did), and the button is off and reads "Downloading…" while its run lasts, also
+  once fewer than two are free.
+- **A card's "Wait 5 hours" did not count down:** the time shows only for a version that is not on the list, and the tick
+  raised `Changed` only for entries that are. `IWaitlist.Ticked` is raised on every tick of the one-minute clock (not on
+  the UI thread; it asks nobody, saves nothing); `WaitButton` renders again on it when its text differs. `Changed` keeps its
+  rule.
+- **Where the old list is, once more:** a normal run always reads `%LocalAppData%\DiffusionNexus\civitai-waitlist.json`
+  (looking beside a backup database in another `Data` folder found nothing there and then counted the list as read for
+  good). The `Data` rule applies only in a run with its own data folder, which still never reads the usual place.
+- **Odd spellings:** in a run with its own data folder a database path that is not plain and local gives no old list: two
+  separators at its start (`\\server\…`, `\\?\…`, `\\.\…`, `//…`), relative (`old\…`, `C:old\…`, `\old\…`) or
+  blank. A junction to the usual place is accepted as it is (only someone writing a test run's settings can make one).
+- **The test of "copied aside once" could not fail for what it named:** it now makes the write fail after the copy for three
+  saves (a folder where the temp file goes) and asserts one `.unreadable` file and the original in place, then a working
+  write with still one copy. With `_setAsidePending = false;` removed (in a scratch copy) it fails: three copies.

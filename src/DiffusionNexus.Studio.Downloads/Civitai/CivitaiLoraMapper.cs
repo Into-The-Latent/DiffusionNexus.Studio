@@ -7,12 +7,15 @@ namespace DiffusionNexus.Studio.Downloads.Civitai;
 /// <summary>Civitai's answer for one version, as the library's plain data (<see cref="LoraToAdd"/>), without the path.</summary>
 public static class CivitaiLoraMapper
 {
-    /// <summary>The version's primary file (<see cref="CivitaiVersionFiles.PickPrimary(CivitaiModelVersion?)"/>) is the file.</summary>
-    public static LoraToAdd ToLora(CivitaiModel model, CivitaiModelVersion version)
+    /// <summary>
+    /// The version's primary file (<see cref="CivitaiVersionFiles.PickPrimary(CivitaiModelVersion?)"/>) is the file, unless
+    /// <paramref name="file"/> names another of the version's files (one a waitlist entry followed by its hash, #47).
+    /// </summary>
+    public static LoraToAdd ToLora(CivitaiModel model, CivitaiModelVersion version, CivitaiModelFile? file = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(version);
-        var file = CivitaiVersionFiles.PickPrimary(version);
+        file ??= CivitaiVersionFiles.PickPrimary(version);
 
         return new LoraToAdd(
             new LoraModelInfo

@@ -262,6 +262,8 @@ else if (_offer is { } model)
                         break;
                     case OfferState.EarlyAccess:
                         <span class="chip paid">@(version.FreeAt is { } at ? $"Early access until {at.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "Early access")</span>
+                        @* A LoRA's version can be waited for (#47); a model's gets no button in this issue. *@
+                        <WaitButton Offer="_offer!" Version="version" Class="text-button" />
                         <button type="button" class="text-button" @onclick="() => OpenOnCivitaiAsync(version)" @onclick:preventDefault="true">Open on Civitai</button>
                         break;
                     case OfferState.NoFile:
