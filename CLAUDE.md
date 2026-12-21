@@ -125,10 +125,12 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     Browse Civitai a model whose link the user pasted is shown in SFW mode though it is NSFW
     (`BrowseVisibility.IsShownThoughNsfw`), with its safe picture, else its picture blurred (`.bc-blur`, no hover or click
     takes it away), an "NSFW" badge and a line above the cards. An NSFW picture is never sharp in SFW mode. Nothing else
-    blurs: a text search still hides and counts NSFW models.
+    blurs: a text search still hides and counts NSFW models. The search box's row of that link is shown too
+    (`SearchEntry.AskedByLink`): it says "NSFW" after the name and has the safe picture or the grey icon, never a blur.
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
-  - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts.
+  - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts. An entry with
+    `AskedByLink` (a pasted link's own row, #63) is never hidden and never counted as hidden.
 - **Selection** (slice 4, design `docs/superpowers/specs/2026-12-07-shared-selection-design.md`):
   every selectable list uses `SelectableGrid<TItem>` + `SelectionModel<T>` (Core) + `SelectionBar`
   (`Components/Grid/`). **No module handles selection clicks or keys itself.**

@@ -15,6 +15,9 @@ public sealed class CivitaiLinkSearchSource : ISearchSource
 {
     public const string LookingUp = "Looking it up on Civitai";
 
+    /// <summary>What the row of an NSFW model says after its name in SFW mode (#63): it is shown, and says what it is.</summary>
+    public const string NsfwNote = "NSFW";
+
     /// <summary>The row of a picture link (#48).</summary>
     public const string OpenRecipeText = "Open its recipe";
 
@@ -119,12 +122,15 @@ public sealed class CivitaiLinkSearchSource : ISearchSource
         if (answer.Offer is not { } offer)
             return new SearchAnswer([], answer.Text);
 
-        // In SFW mode the safe picture or none, never an NSFW one (the content mode then hides an NSFW model anyway).
+        // In SFW mode the safe picture or none, never an NSFW one. The row itself always shows (#63): the user pasted this
+        // model's link, so SFW mode does not hide it (AskedByLink) and the row says "NSFW" instead.
         var url = mode == ContentMode.Sfw ? offer.SafePictureUrl : offer.PictureUrl ?? offer.SafePictureUrl;
         var title = string.IsNullOrEmpty(offer.Creator) ? $"{offer.Name} · {offer.Type}" : $"{offer.Name} · {offer.Type} by {offer.Creator}";
         return new SearchAnswer(
         [
-            new SearchEntry(title, "", offer.IsNsfw, url is null ? null : new ViewerPicture(CssSafe(url), null), ItemKey: link, Model: new CivitaiModelRef(link)),
+            new SearchEntry(
+                title, "", offer.IsNsfw, url is null ? null : new ViewerPicture(CssSafe(url), null), ItemKey: link, Model: new CivitaiModelRef(link),
+                Detail: offer.IsNsfw && mode == ContentMode.Sfw ? NsfwNote : null, AskedByLink: true),
         ]);
     }
 

@@ -202,8 +202,10 @@ public sealed class CivitaiLinkSearchSourceTests
     }
 
     [Fact]
-    public async Task NsfwModel_IsHiddenInSfw_AndCounted()
+    public async Task NsfwModel_IsShownInSfw_SaysNsfw_AndNothingIsCountedHidden()
     {
+        // #63 (owner, 2026-12-21): the user pasted this model's link, so "1 match hidden by SFW mode" is no answer. The row
+        // shows, says "NSFW", and has the safe picture or the grey icon: never the NSFW picture.
         _offers.Answers[Link] = new OfferAnswer(FakeCivitaiOffers.Sample(nsfw: true), OfferProblem.None, null);
         var source = Source();
         await AnswerAsync(source, Link);
@@ -211,9 +213,47 @@ public sealed class CivitaiLinkSearchSourceTests
 
         var results = index.Find(Link, ContentMode.Sfw);
 
+        var row = results.Groups.Should().ContainSingle(g => g.Kind == SearchKind.CivitaiLink).Which.Shown.Should().ContainSingle().Subject;
+        row.Model.Should().Be(new CivitaiModelRef(Link));
+        row.Detail.Should().Be("NSFW");
+        row.Picture.Should().BeNull();
+        results.HiddenCount.Should().Be(0);
+
+        var inNsfw = index.Find(Link, ContentMode.Nsfw).Groups.Should().ContainSingle(g => g.Kind == SearchKind.CivitaiLink).Which.Shown.Should().ContainSingle().Subject;
+        inNsfw.Detail.Should().BeNull();
+        inNsfw.Picture!.Url.Should().Be("https://image.civitai.com/x/width=450/nsfw.jpeg");
+    }
+
+    [Fact]
+    public void AnNsfwMatchNobodyPastedTheLinkOf_StaysHiddenInSfw()
+    {
+        // The exception is the pasted link's alone (#63): any other source's NSFW match is hidden and counted as before.
+        var index = new SearchIndex([new OneEntrySource(new SearchEntry("Night set", "datasets", IsNsfw: true))]);
+
+        var results = index.Find("night", ContentMode.Sfw);
+
         results.Groups.Should().BeEmpty();
         results.HiddenCount.Should().Be(1);
-        index.Find(Link, ContentMode.Nsfw).Groups.Should().ContainSingle(g => g.Kind == SearchKind.CivitaiLink);
+    }
+
+    private sealed class OneEntrySource(SearchEntry entry) : ISearchSource
+    {
+        public SearchKind Kind => SearchKind.Datasets;
+
+        public string? HomeHref => null;
+
+        public bool HasPictures => false;
+
+        public SearchAnswer Find(string text, ContentMode mode) => new([entry]);
+    }
+
+    [Fact]
+    public async Task ASafeModel_InSfwMode_HasNoNsfwNote()
+    {
+        var entry = (await AnswerAsync(Source(), Link, ContentMode.Sfw)).Entries.Single();
+
+        entry.Detail.Should().BeNull();
+        entry.AskedByLink.Should().BeTrue();
     }
 
     [Fact]

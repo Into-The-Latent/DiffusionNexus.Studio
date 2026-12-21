@@ -1235,8 +1235,12 @@ The owner tried the downloads for the first time and asked for four changes (pla
   `DownloadAsk.ShowNsfw`, so the dialog of several lists and keeps the row; the one click and the one-model dialog need
   nothing new (its head shows the safe picture or "No preview").
 - **D5, the rest of SFW mode is unchanged:** a text search hides and counts NSFW models; the dialog's head, the Downloads
-  panel and the LoRA Viewer keep their rules. The search box's own "Civitai link" row (`CivitaiLinkSearchSource`) is
-  still filtered by the content mode: not part of this issue.
+  panel and the LoRA Viewer keep their rules.
+- **The search box's own "Civitai link" row follows D4:** the owner's words were "we hide it, but show one match hidden",
+  which is the drop-down's "1 match hidden by SFW mode". The row of a pasted link is never hidden
+  (`SearchEntry.AskedByLink`, set by `CivitaiLinkSearchSource`; `SearchIndex.Find` leaves such an entry in and does not
+  count it). In SFW mode the row of an NSFW model says "NSFW" after its name and has the safe picture or the grey icon,
+  never the NSFW picture and no blur. Every other source's NSFW match is hidden and counted as before.
 - **Tests:** `BrowseCardTests` (the badge table, the blur table), `BrowseTargetTests` (the row: options by place, the
   fallback, each save, failures that draw the control anew, the Models side's mark by place and path, its raise, no
   folder, no example path, nothing in the prerender, reads on return and on folder changes), `ModelHeadTests`, the
