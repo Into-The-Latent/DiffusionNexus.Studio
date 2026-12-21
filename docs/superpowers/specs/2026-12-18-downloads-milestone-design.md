@@ -849,15 +849,17 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
 ### #49 Recipes page (2026-12-18)
 
 - **The groups:** the shared grid draws them (`SelectableGrid.HeadingBefore`, owner's choice after the first stop): a heading
-  across the row before a group's first card, never an item, so one grid and one selection model span the day groups. A
+  across the row before a group's first card, never an item (since review round 1 the heading and its cards are a
+  `role="group"` labelled by it), so one grid and one selection model span the day groups. A
   grid without the parameter renders byte for byte as before (`WithoutHeadings_TheGridIsAsBefore`). The selection model
   could not be shared by several grids (each grid's `SetItems` replaces the visible list), which is why.
 - **The list is plain code** (`RecipeList`, `RecipeDateGrouper`); `RecipeList.Missing` takes "now" (early access is judged
   by `TimeProvider`). `OldAppRecipesResult` carries `CopiedIds` (the page is told of each) and `OwedIds`.
 - **The old app's folder rule is one method**, `OldAppFolder.Find`, used by the waitlist (`CivitaiWaitlist.OldAppFile`,
   name and tests unchanged) and the recipes (`OldAppRecipes.OldRoot`).
-- **Owed recipes** (owner, after Task 1): the marker `old-app-recipes-read` lists, one per line, the ids whose copy failed
-  for a passing reason; the next start tries only those and drops one the old folder no longer has. An empty marker: done.
+- **Owed recipes** (owner, after Task 1): the marker `old-app-recipes-read` lists, one per line, the ids still to bring over
+  (since review round 1: written before the first copy, each id taken off as it is settled; a copy that failed for a passing
+  reason stays on it); the next start tries only those and drops one the old folder no longer has. An empty marker: done.
 - **A newer Studio's recipe** has the broken card's title "Recipe could not be read" and the byline "Made by a newer
   version of DiffusionNexus Studio". A broken recipe whose folder is gone is dated "now".
 - **Small pictures:** `RecipePreviews` makes them `DatasetPreviews`' way (SkiaSharp, 480 px WebP) in `cache\recipes`,
@@ -886,3 +888,56 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   are not touched."; after Yes "History 0", "★ Kept 2", "2 recipes · 19.9 MB on disk". A made-up old app folder with two
   of the cleared recipes (one marked kept) came over at the next start (History 1, Kept 3, the kept one kept), the marker
   empty, and the made-up folder's names, sizes and write times were unchanged.
+
+### #49 review round 1 (2026-12-21)
+
+- **Deleted recipes came back (F1, F2).** The marker was written only at the end of the copy: an import that did not finish
+  (closed, crashed, cancelled) left none, and the next start copied everything again, a recipe deleted meanwhile too; an
+  owed id pasted and deleted in Studio came back as well. **The marker is now the one truth of what is still to bring
+  over:** at the first start the ids of the old folder that Studio does not have are written to it **before** anything is
+  copied (a first marker that cannot be written copies nothing: "no marker" means "nothing copied yet"); each id leaves it
+  the moment it is settled (copied, already there, no `recipe.json`, old folder gone); a copy that failed for a passing
+  reason stays on it. An interrupted run leaves a marker that names exactly the rest. **A delete takes its ids off the marker
+  first** (`RecipeStore.Delete`, the store owns the folder the marker lies in); one the marker names that cannot be taken off
+  is not deleted and the delete says why ("The list of old recipes still to bring over could not be changed (…)."). One
+  static lock (`OldAppRecipes.MarkerGate`) guards every read-change-write of the marker; the importer's "still on the
+  marker? target there? move the staged folder in, take the id off" is one step under it, so a delete in between wins.
+  Files are never copied under it.
+- **A half-failed delete left a broken card (F3).** `Directory.Delete` removed `recipe.json` and stopped at a picture another
+  program held. **A delete now moves the folder aside first** (`.staging\{id}-{guid}`, one rename on the same volume: all or
+  nothing), then deletes it there. A move that fails leaves the recipe whole and says why. A moved-aside folder that cannot
+  be deleted is gone for the user (deleted, its bytes freed, never listed or counted: `.staging` is no picture id) and the
+  store's day-old cleanup removes it at a later start.
+- **A failed first read said "No recipes yet" (F4).** `RecipesSession.ListProblem` holds why the last read failed; `HasList`
+  means a read succeeded. A first read that failed shows only "The recipes could not be read: {reason}" with "Try again"
+  (no cards, no counter, no History/Kept numbers); a later one keeps the last good list and shows the line above it.
+- **The numbers did not add up in SFW mode (F5).** The counter still names every recipe and their size (the disk's truth;
+  "Clear history…" deletes hidden ones too) and, when the mode hides any in either view, ends "· {n} hidden by SFW mode":
+  History + Kept + hidden is its number, with or without a search. The per-view hidden line is unchanged.
+- **A star click during another action was lost (F6).** While the page is busy every star is disabled (`RecipeCard.Busy`,
+  part of its `ShouldRender`).
+- **One scroll place for both views (F7).** `keepScroll`'s second argument is the place's key, its third the list's identity
+  (a new identity starts at the top; Browse Civitai's search number). The key is now `recipes-{view}`. That alone was not
+  enough in the running app: History at 376 px, then the short Kept list on the **same** element, clamped `scrollTop` to 0
+  and the browser's scroll event wrote 0 into History's place before the page's call for Kept arrived (measured headless:
+  back to History at 0). So each view has a scroll element of its own (`@key` on `.rp-scroll`); measured: back at 376 px.
+  `shell.js` is unchanged.
+- **"Download missing LoRAs (2)" could add 1 (F8).** The picks took a model's first snapshot, which may not list a version
+  another recipe's newer snapshot asks for. `RecipeList.Picks` builds one pick per model from the snapshot with the most
+  versions (the first on a tie) plus the versions the others list that it lacks: the picks ask exactly the button's number.
+- **The star test could not catch a star that selects (F9, mutation M16).** The kept card left History and the selection with
+  it. The test now holds the store's read, so the card is still there when it checks that nothing is selected; the
+  mutation "the star click also selects the tile" fails it.
+- **Nothing showed the import, and the page did not grow during it (F10).** `OldAppRecipes.CopyAsync` takes `copied`
+  (per id, after it left the marker) and `starting` (once, only when the marker names something to bring over);
+  `IRecipes.IsBringingOldRecipesOver` and `BringingOldRecipesOverChanged` say it, true from the start of the copy until it
+  ends, whatever way. The page shows "Bringing over the recipes of the old DiffusionNexus…" in its notes line meanwhile, and
+  History never says "No recipes yet" then. The session's reads stay coalesced. Headless (200 made-up recipes, the last with
+  a 2 GB picture): the line stood while the page went 156, 172, 178, 187, 196 cards, never "No recipes yet", then 197 in
+  History and 3 kept, the marker empty, the made-up folder unchanged.
+- **`role="heading"` inside `role="listbox"` (F11).** With `HeadingBefore`, a heading and the tiles up to the next one are a
+  `div.sgrid-group` with `role="group"` and `aria-labelledby` its heading (`id` unique per grid); the heading has no role;
+  `.sgrid-group { display: contents; }`, so the layout is the grid's (headless: the heading spans the row, the group's
+  display is `contents`). Tiles before the first heading stay directly in the grid. Keyboard, range and Ctrl+A work on the
+  model, not the DOM; `shell.js`'s `scrollToTile` counts tiles inside groups too. A grid without headings renders byte for
+  byte as before (`WithoutHeadings_TheGridIsAsBefore`).
