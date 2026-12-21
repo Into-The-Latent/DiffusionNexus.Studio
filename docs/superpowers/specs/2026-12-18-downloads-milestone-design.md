@@ -1553,6 +1553,16 @@ place of #65's mask (#65's D6 named the recipes among the pages that keep their 
   user's click): not changed.
 - **D10, unchanged:** NSFW mode; the Recipes page (`/recipes`); the download dialog, the Downloads panel, Browse Civitai.
   Not masked: the creator's name, the picture's size.
+- **D11, LoRA tags in a shown prompt** (added after the first build): a settings-text prompt names its LoRAs in tags
+  (`<lora:NsfwName:0.8>`), so a safe picture's open prompt named exactly what a masked row hides. While a row is masked,
+  the shown prompt and negative prompt show every tag `<kind:name>` or `<kind:name:rest>` with kind `lora`, `lyco` or
+  `hypernet` (case ignored) with "…" for its name: `<lora:…:0.8>` (`RecipeRows.WithoutTagNames`, the pattern
+  `<(lora|lyco|hypernet):[^:<>]*(:[^<>]*)?>` with a 250 ms timeout; on a timeout every `<…>` run is shown as `<…>`).
+  It goes by the tag's syntax alone, for every such tag, never by a row's name; nothing else in the text is replaced.
+  "Copy" copies the real text, "Show all" works on the shown one, and after "Show the names" (or "Show the prompt" in a
+  guarded recipe, whose prompt is closed until then) the real prompt is shown. Tests: `RecipeTagNamesTests` (a table of
+  tags and non-tags, the fallback) and three page tests (the masked tags, Copy, opened; no masked row and NSFW mode
+  unchanged; a guarded prompt after "Show the prompt").
 - **Tests:** `RecipeResourceRowTests` (the row alone, made by the real `RecipeRows.Of`: a masked linked LoRA, a masked
   checkpoint, an unlinked row, a load error, a type Studio does not download, a version not listed, none naming the
   model, the version or the file in its whole markup; the row's own values; the unmasked row's whole markup in SFW and

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Civitai.Models;
 using DiffusionNexus.Studio.Core;
@@ -205,6 +207,53 @@ public static class RecipeRows
             return row with { Note = CivitaiOffers.NotDownloadedYetText(offer.Type), HasFixedNote = true };
 
         return row with { State = listed.State };
+    }
+
+    // <lora:name>, <lora:name:0.8>, <lyco:…>, <hypernet:…>: a name and a rest that never cross another bracket, so an
+    // unclosed tag stays as it is and never takes a later one with it.
+    private static readonly Regex LoraTag = new(
+        @"<(lora|lyco|hypernet):[^:<>]*(:[^<>]*)?>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+
+    /// <summary>
+    /// A prompt as it is shown while a row is masked (#69, D11): every LoRA, LyCORIS or hypernetwork tag loses its name
+    /// (<c>&lt;lora:mihaila:0.8&gt;</c> → <c>&lt;lora:…:0.8&gt;</c>), by the tag's syntax alone, never by comparing with a
+    /// row's name; nothing else in the text is touched. A text without such a tag is returned as it is. Should the pattern
+    /// time out, every <c>&lt;…&gt;</c> run is hidden (<see cref="WithoutAnyTag"/>). "Copy" copies the real text.
+    /// </summary>
+    public static string WithoutTagNames(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        try
+        {
+            return LoraTag.Replace(text, m => $"<{m.Groups[1].Value}:…{m.Groups[2].Value}>");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return WithoutAnyTag(text);
+        }
+    }
+
+    /// <summary>The fallback of <see cref="WithoutTagNames"/>: every run from a "&lt;" to the next "&gt;" is "&lt;…&gt;"; an unclosed "&lt;" stays.</summary>
+    internal static string WithoutAnyTag(string text)
+    {
+        var shown = new StringBuilder(text.Length);
+        var at = 0;
+        while (at < text.Length)
+        {
+            var open = text.IndexOf('<', at);
+            var close = open < 0 ? -1 : text.IndexOf('>', open + 1);
+            if (close < 0)
+            {
+                shown.Append(text, at, text.Length - at);
+                break;
+            }
+
+            shown.Append(text, at, open - at).Append("<…>");
+            at = close + 1;
+        }
+
+        return shown.ToString();
     }
 
     /// <summary>"Checkpoint", "VAE", "Embedding" (the old row's names).</summary>

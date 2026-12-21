@@ -951,7 +951,9 @@ with their weights and whether they are installed.
     text**, as the panel (#65): nothing is cleaned of names by replacing.
   - While a row is masked the settings' "Checkpoint" and "VAE" show `NsfwMask.Name(value)` (no badge, the `title` too;
     "unknown" stays), and the refusal line under the rows is "Some of them could not be added. Show the names to read
-    why.". "Show the names" (`.rc-show-names`, in the list's head, only while a row is masked) never opens the prompt;
+    why.". A shown prompt and negative prompt name no LoRA through a tag then: every `<lora:…>`, `<lyco:…>` and
+    `<hypernet:…>` tag shows "…" for its name (`RecipeRows.WithoutTagNames`, by the tag's syntax alone, never by a row's
+    name; "Copy" copies the real text). "Show the names" (`.rc-show-names`, in the list's head, only while a row is masked) never opens the prompt;
     "Show the prompt" opens both; both close again for another picture and on every switch of the mode.
 - **The page judges its rows through the offers** (`ICivitaiOffers.OfferFor` with what is installed, read once and again,
   coalesced, on `CardsChanged`, the queue's `Changed` and the library opening). A LoRA's row says "Checking your library"

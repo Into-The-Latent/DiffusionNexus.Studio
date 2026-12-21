@@ -1430,6 +1430,60 @@ public sealed class RecipePageTests : BunitContext
         cut.Find(".rc-refusal").TextContent.Should().Be($"{NsfwName} {NsfwVersion} is already in your library.");
     }
 
+    // D11: a shown prompt names no LoRA through its tag while a row is masked.
+    private const string TaggedPrompt = "a cat <lora:mihaila_krea_v2:0.8> on a roof";
+    private const string TaggedNegative = "<LoRA:mihaila_neg> blurry";
+
+    [Fact]
+    public async Task ASafePicturesPrompt_WithAMaskedRow_NamesNoLoraByItsTag_UntilTheNamesAreOpen()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe([Uses(Named(2, NsfwName, NsfwVersion))], Data with { Prompt = TaggedPrompt, NegativePrompt = TaggedNegative }, rating: 1));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-show-names").Should().ContainSingle(), Patience);
+
+        NamesNothing(cut, "mihaila_krea_v2", "mihaila_neg");
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be("a cat <lora:…:0.8> on a roof");
+        cut.Find(".rc-negative .rc-text").TextContent.Should().Be("<LoRA:…> blurry");
+
+        cut.Find(".rc-prompt .rc-copy").Click();
+        cut.Find(".rc-negative .rc-copy").Click();
+        await Task.Yield();
+        _clipboard.Copied.Should().Equal(TaggedPrompt, TaggedNegative);
+
+        cut.Find(".rc-show-names").Click();
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(TaggedPrompt);
+        cut.Find(".rc-negative .rc-text").TextContent.Should().Be(TaggedNegative);
+    }
+
+    [Theory]
+    [InlineData(ContentMode.Sfw)]
+    [InlineData(ContentMode.Nsfw)]
+    public void APromptsTags_WithoutAMaskedRow_AreShownAsTheyAre(ContentMode mode)
+    {
+        _mode.Mode = mode;
+        var model = mode == ContentMode.Sfw ? Named(2, "Safe Name", "Safe Version", nsfw: false) : Named(2, NsfwName, NsfwVersion);
+
+        var cut = Open(Recipe([Uses(model)], Data with { Prompt = TaggedPrompt, NegativePrompt = TaggedNegative }, rating: 1));
+
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the missing one"), Patience);
+        cut.FindAll(".rc-show-names").Should().BeEmpty();
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(TaggedPrompt);
+        cut.Find(".rc-negative .rc-text").TextContent.Should().Be(TaggedNegative);
+    }
+
+    [Fact]
+    public void AGuardedPrompt_AfterShowThePrompt_ShowsItsRealTags()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe([Uses(Named(2, NsfwName, NsfwVersion))], Data with { Prompt = TaggedPrompt, NegativePrompt = TaggedNegative }, rating: 8));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-show-prompt").Should().ContainSingle(), Patience);
+        NamesNothing(cut, "mihaila_krea_v2", "mihaila_neg");
+
+        cut.Find(".rc-show-prompt").Click();
+
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(TaggedPrompt);
+    }
+
     // ---------- the picture ----------
 
     [Fact]

@@ -213,9 +213,12 @@
                         {
                             <button type="button" class="b rc-show-prompt" @onclick="OpenPrompt">Show the prompt</button>
                         }
-                        @TextField("rc-prompt", "Prompt", data.Prompt is null ? missing : prompt ?? NoneGiven, prompt, closed && prompt is not null)
+                        // While a row is masked (#69, D11) a shown prompt names no LoRA through its tag; "Copy" copies the real text.
+                        var shownPrompt = anyMasked && prompt is not null ? RecipeRows.WithoutTagNames(prompt) : prompt;
+                        var shownNegative = anyMasked && negative is not null ? RecipeRows.WithoutTagNames(negative) : negative;
+                        @TextField("rc-prompt", "Prompt", data.Prompt is null ? missing : shownPrompt ?? NoneGiven, prompt, closed && prompt is not null)
                         @TextField("rc-negative", "Negative prompt",
-                            data.NegativeZeroedOut ? ZeroedNegativeText : data.NegativePrompt is null ? missing : negative ?? NoneGiven, negative,
+                            data.NegativeZeroedOut ? ZeroedNegativeText : data.NegativePrompt is null ? missing : shownNegative ?? NoneGiven, negative,
                             closed && negative is not null)
                         <div class="facts">
                             <div><small>Steps</small>@(data.Steps?.ToString(CultureInfo.InvariantCulture) ?? Unknown)</div>
