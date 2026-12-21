@@ -67,6 +67,11 @@ public sealed class RecipesSession(
     private Task? _installedStart;
     private bool _readingList;
     private bool _readListAgain;
+
+    // The reads of the store begun so far, and while the old recipes' import has just ended, the number of the last read
+    // begun before its end: the session says "bringing over" until a later read has landed (review round 2).
+    private int _readsBegun;
+    private int? _importEndedAfterRead;
     private string? _listProblem;
     private bool _readingInstalled;
     private bool _readInstalledAgain;
@@ -98,8 +103,22 @@ public sealed class RecipesSession(
         get { lock (_gate) return _listProblem; }
     }
 
-    /// <summary>The old app's recipes are coming over right now (<see cref="IRecipes.IsBringingOldRecipesOver"/>).</summary>
-    public bool IsBringingOldRecipesOver => recipes.IsBringingOldRecipesOver;
+    /// <summary>
+    /// The old app's recipes are coming over right now (<see cref="IRecipes.IsBringingOldRecipesOver"/>), and still after the
+    /// import ended, until a read of the store that began after its end has landed (review round 2): the last recipe's read may
+    /// be on its way, and the cards before it would say "No recipes yet". Then <see cref="Changed"/> is raised once.
+    /// </summary>
+    public bool IsBringingOldRecipesOver
+    {
+        get
+        {
+            if (recipes.IsBringingOldRecipesOver)
+                return true;
+
+            lock (_gate)
+                return _importEndedAfterRead is not null;
+        }
+    }
 
     /// <summary>Every card, in no particular order; the page sorts and filters.</summary>
     public IReadOnlyList<RecipeItem> Items => Volatile.Read(ref _list);
@@ -151,7 +170,7 @@ public sealed class RecipesSession(
 
         // Outside the lock: the read raises Changed, and a listener must never run under it.
         recipes.Changed += OnRecipesChanged;
-        recipes.BringingOldRecipesOverChanged += Raise;
+        recipes.BringingOldRecipesOverChanged += OnBringingOverChanged;
         _ = Complete(RefreshListAsync(), started);
         return started.Task;
     }
@@ -214,6 +233,10 @@ public sealed class RecipesSession(
 
         while (true)
         {
+            int read;
+            lock (_gate)
+                read = ++_readsBegun;
+
             try
             {
                 ListReads++;
@@ -221,6 +244,7 @@ public sealed class RecipesSession(
                 if (!_disposed)
                 {
                     ApplyList(stored);
+                    Landed(read);
                     Raise();
                 }
             }
@@ -236,6 +260,7 @@ public sealed class RecipesSession(
                 {
                     lock (_gate)
                         _listProblem = ex.Message;
+                    Landed(read);
                     Raise();
                 }
             }
@@ -250,6 +275,16 @@ public sealed class RecipesSession(
 
                 _readListAgain = false;
             }
+        }
+    }
+
+    /// <summary>A read landed: one that began after the import ended ends "bringing over".</summary>
+    private void Landed(int read)
+    {
+        lock (_gate)
+        {
+            if (_importEndedAfterRead is { } last && read > last)
+                _importEndedAfterRead = null;
         }
     }
 
@@ -447,6 +482,29 @@ public sealed class RecipesSession(
 
     private void OnLibraryChanged() => _ = RefreshInstalledAsync();
 
+    /// <summary>
+    /// The import starts: the page says so. It ends: the session goes on saying so until a read that begins now has landed
+    /// (that read raises <see cref="Changed"/>).
+    /// </summary>
+    private void OnBringingOverChanged()
+    {
+        if (recipes.IsBringingOldRecipesOver)
+        {
+            Raise();
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+
+            _importEndedAfterRead = _readsBegun;
+        }
+
+        _ = RefreshListAsync();
+    }
+
     // The library opened (or failed): what is installed is read.
     private void OnDatabaseChanged()
     {
@@ -470,7 +528,7 @@ public sealed class RecipesSession(
 
         _life.Cancel();
         recipes.Changed -= OnRecipesChanged;
-        recipes.BringingOldRecipesOverChanged -= Raise;
+        recipes.BringingOldRecipesOverChanged -= OnBringingOverChanged;
         library.CardsChanged -= OnLibraryChanged;
         downloads.Changed -= OnLibraryChanged;
         database.Changed -= OnDatabaseChanged;

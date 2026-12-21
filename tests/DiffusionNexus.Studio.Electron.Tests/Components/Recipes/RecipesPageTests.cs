@@ -1012,6 +1012,33 @@ public sealed class RecipesPageTests : BunitContext
         cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().BeEmpty());
     }
 
+    // Review round 2: the last recipe's read is on its way when the import ends; until a read that started after the end has
+    // landed, the page still says it brings them over, never "No recipes yet".
+    [Fact]
+    public void TheEndOfTheImport_KeepsTheLine_UntilItsLastReadLands()
+    {
+        _recipes.SetBringingOver(true);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().ContainSingle());
+        var read = new TaskCompletionSource();
+        _recipes.ListGate = read;
+
+        Add(Recipe(1), Today);
+        _recipes.RaiseChanged(1);
+        _recipes.SetBringingOver(false);
+
+        Session.IsBringingOldRecipesOver.Should().BeTrue("the read of the last recipe has not landed");
+        cut.Render();
+        cut.FindAll(".rp-bringing").Should().ContainSingle();
+        cut.FindAll(".rp-empty").Should().BeEmpty();
+
+        _recipes.ListGate = null;
+        read.SetResult();
+        cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().BeEmpty());
+        Ids(cut).Should().Equal(1);
+        cut.FindAll(".rp-empty").Should().BeEmpty();
+    }
+
     [Fact]
     public void WhenNothingCameOver_TheEmptyHistorySaysSo()
     {
