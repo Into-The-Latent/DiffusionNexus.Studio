@@ -1312,3 +1312,52 @@ The second review found one big and four small faults; all are fixed here.
   chosen folder's path (asserted).
 - **G5, one default wait left** in `DownloadDialogTests` (`SfwMode_ShowsNoNsfwPicture`): it has the patience now; no other
   wait this branch added lacks it.
+
+### #66: the recipe of an NSFW picture in SFW mode (2026-12-21)
+
+A follow-up of #63 (plan `plans/2026-12-21-recipe-in-sfw-mode.md`). The recipe page withheld the recipe of a picture rated
+NSFW or not rated in SFW mode behind one sentence ("This picture is rated X. In SFW mode Studio does not show its
+recipe."), so a pasted picture link gave nothing. The owner on #63: "The user should be in control of the app, not the
+other way around… show a warning or something, or blur the image, but definitely show it"; asked about the recipe he
+chose "Blur, prompt on a click". It replaces the rules of #48 and of #48's review round 1 for SFW mode.
+
+- **D1, shown guarded:** in SFW mode a recipe whose picture is not safe (`!recipe.IsSafe`: NSFW or unrated) is shown with
+  its picture blurred, its prompts closed and a line saying why (`.rc-guarded`, `role="status"`, first on the page, above
+  the notices): "This picture is rated {label}." or "This picture is not rated.", then "In SFW mode its picture is blurred
+  and its prompt is closed until you open it." The line names only what the page really guards: a video post or a recipe
+  without its picture file leaves the picture part out, a recipe without a prompt text the prompt part, and with neither
+  only the rating is said. The markup asks one question, `RecipePage.Guarded`. The withheld sentence is gone.
+- **D2, the picture is never sharp in SFW mode:** `.rc-pic.rc-blur img` (`blur(48px) saturate(.7)`, `scale(1.2)`; the box
+  already clips; stronger than a card's 28 px because this picture is several hundred pixels wide). No hover, focus or
+  click takes the blur away, and there is no "Show the picture". The `img` carries `draggable="false"` in every mode and
+  `.rc-pic img` has `-webkit-user-drag: none; user-select: none` (#63's G1: a drag picture is the sharp bitmap). The box is
+  keyed by the picture's address and the blur, so a mode switch makes a new element (#63's G3). Nothing else on the page
+  paints the picture: the rows' small pictures are the models' (the safe one or none in SFW mode), and the page has no
+  viewer, no background image of it and no link to the file. "Open on Civitai" (D5) opens the picture's page on Civitai
+  in the browser, on the user's click, as in NSFW mode.
+- **D3, the prompts behind one button:** each of the two fields shows "Closed in SFW mode" (`.rc-closed`) in place of its
+  text and has no "Show all"; above them one button "Show the prompt" (`.rc-show-prompt`) opens both. Before the click the
+  page's markup holds neither text: no attribute, no hidden element, no collapsed remainder. They close again when the
+  page shows another picture and on every switch of the content mode, so a switch to NSFW and back leaves no explicit text
+  open in SFW mode. A field whose value is a word ("unknown", "none given", the zeroed-negative note) has nothing to close
+  and shows that word; with nothing to close in either field there is no button.
+- **D4, "Copy" works while a prompt is closed:** it copies the real text, which shows nothing on screen.
+- **D5, everything else as in NSFW mode:** the settings (Checkpoint and VAE too), creator, rating, size, the source note,
+  "Open on Civitai", the star, the notices, the rows.
+- **D6, the rows are complete in every recipe:** an NSFW model's row is listed in SFW mode with an "NSFW" badge after its
+  type chip (`RecipeResourceRow.SafeOnly`, `.res .chip.nsfw` in the look of `.bc-card .chip.nsfw`), its safe picture or
+  none (`RecipeRows.Of` with the mode, as before), and is ticked, counted and downloaded as any other; a model's
+  "Download…" opens the one-model dialog, whose head shows the safe picture or "No preview". "N hidden by SFW mode" under
+  the rows is gone (`Rebuild` no longer filters by the mode). The recipe is what the user asked for by its link, and
+  "Download the missing" must download all that is missing; one rule for a safe picture's recipe and a guarded one.
+- **D7, the Recipes page is unchanged:** `/recipes` (History and Kept) still hides an NSFW recipe in SFW mode and counts
+  it: a list, not an item asked for by name.
+- **D8, NSFW mode:** nothing changes, apart from the `img`'s `draggable="false"` (D2).
+- **Tests** (`RecipePageTests`, every wait with a patience of 10 s): a guarded page (the line, the blur on the one `img`,
+  not draggable, neither prompt text in the whole markup, also of a long prompt, everything else shown); "Show the prompt"
+  opens both; Copy while closed; the mode switched to NSFW and back (closed again, a new picture element each time, read
+  through `RenderedKeys`); another picture closes it again; unrated; a safe picture unguarded; NSFW mode as before; the
+  guard line's four forms; nothing to close; a zeroed negative; the style sheet's blur and drag rules and no state rule on
+  the picture. The rows: an NSFW model listed with its badge, ticked, counted and handed to the queue, in a safe picture's
+  and in a guarded recipe; only NSFW models; an NSFW model's safe picture; NSFW mode without a badge; a mode switch keeps
+  every row.
