@@ -181,6 +181,35 @@ public static class RecipeList
         return new RecipeMissing(toAsk, notOnCivitai.Count, failed.Count, gated.Count);
     }
 
+    /// <summary>
+    /// What <see cref="Missing"/> asks for, one pick per model (review round 1 of #49): the versions asked of it, in the order
+    /// first met, and one model that lists every one of them. Two recipes can hold different snapshots of one model, and an
+    /// older one does not list a newer version, so the snapshot with the most versions is the base (the first of them on a
+    /// tie), and the versions the others list that it lacks are added after its own. The picks ask exactly
+    /// <c>ToAsk.Count</c> versions: the number on the button.
+    /// </summary>
+    public static IReadOnlyList<(CivitaiModel Model, IReadOnlyList<int> VersionIds)> Picks(RecipeMissing missing)
+    {
+        ArgumentNullException.ThrowIfNull(missing);
+        var picks = new List<(CivitaiModel Model, IReadOnlyList<int> VersionIds)>();
+        foreach (var group in missing.ToAsk.GroupBy(a => a.Model.Id))
+        {
+            var snapshots = group.Select(a => a.Model).Distinct().ToList();
+            var model = snapshots.MaxBy(m => m.ModelVersions.Count)!;
+            var listed = model.ModelVersions.Where(v => v is not null).Select(v => v.Id).ToHashSet();
+            var added = snapshots
+                .SelectMany(m => m.ModelVersions)
+                .Where(v => v is not null && listed.Add(v.Id))
+                .ToList();
+            if (added.Count > 0)
+                model = model with { ModelVersions = [.. model.ModelVersions, .. added] };
+
+            picks.Add((model, [.. group.Select(a => a.VersionId).Distinct()]));
+        }
+
+        return picks;
+    }
+
     /// <summary>Whether the card matches the search: case ignored, anywhere in <see cref="RecipeCardInfo.SearchText"/>; a blank search matches all.</summary>
     public static bool Matches(RecipeCardInfo card, string? search)
     {

@@ -273,6 +273,623 @@ public sealed class OldAppRecipesTests : IDisposable
         new RecipeStore(_new).LoadAll().Select(r => r.ImageId).Should().Equal(2L);
     }
 
+    // ---------- review round 1: the marker is the one truth of what is still to bring over ----------
+
+    private string[] StudioRecipeFolders() =>
+        Directory.Exists(_new) ? [.. Directory.GetDirectories(_new).Select(Path.GetFileName).OfType<string>().Where(n => n.All(char.IsAsciiDigit)).Order()] : [];
+
+    [Fact]
+    public async Task TheMarker_NamesEveryId_BeforeTheFirstFolderArrives()
+    {
+        OldRecipe(2);
+        OldRecipe(1);
+        new RecipeStore(_new).Save(Recipe(3), PastedAt);
+        OldRecipe(3);
+        string? marker = null;
+        string[]? folders = null;
+
+        await OldAppRecipes.CopyAsync(_old, _new, starting: () =>
+        {
+            marker = File.ReadAllText(Marker);
+            folders = StudioRecipeFolders();
+        });
+
+        marker.Should().Be("1\n2\n", "everything still to bring over, and only that");
+        folders.Should().Equal("3");
+        File.ReadAllText(Marker).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AFirstMarkerThatCannotBeWritten_CopiesNothing()
+    {
+        OldRecipe(1);
+        // A folder in the marker's place: the file cannot be written.
+        Directory.CreateDirectory(Marker);
+        var started = false;
+
+        var run = async () => await OldAppRecipes.CopyAsync(_old, _new, starting: () => started = true);
+
+        (await run.Should().ThrowAsync<Exception>()).Which.Should().Match(e => e is IOException || e is UnauthorizedAccessException);
+        StudioRecipeFolders().Should().BeEmpty("no marker, nothing copied: the next start tries again");
+        started.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AnInterruptedRun_LeavesAMarkerThatNamesExactlyTheRest()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        OldRecipe(3);
+        using var stop = new CancellationTokenSource();
+
+        // The app closes right after the first recipe came over.
+        var run = async () => await OldAppRecipes.CopyAsync(_old, _new, stop.Token, copied: id =>
+        {
+            if (id == 1) stop.Cancel();
+        });
+
+        await run.Should().ThrowAsync<OperationCanceledException>();
+        StudioRecipeFolders().Should().Equal("1");
+        File.ReadAllText(Marker).Should().Be("2\n3\n");
+    }
+
+    [Fact]
+    public async Task InterruptedImport_ADeletedRecipe_DoesNotComeBack()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        using var stop = new CancellationTokenSource();
+        var first = async () => await OldAppRecipes.CopyAsync(_old, _new, stop.Token, copied: id =>
+        {
+            if (id == 1) stop.Cancel();
+        });
+        await first.Should().ThrowAsync<OperationCanceledException>();
+
+        // The user deletes recipe 1 in Studio (Delete…, Yes); then the next start.
+        new RecipeStore(_new).Delete([1]);
+        var second = await OldAppRecipes.CopyAsync(_old, _new);
+
+        second.CopiedIds.Should().Equal(2L);
+        StudioRecipeFolders().Should().Equal("2");
+        File.ReadAllText(Marker).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnOwedRecipe_PastedAndDeletedInStudio_DoesNotComeBack()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).OwedIds.Should().Equal(2L);
+        }
+
+        var studio = new RecipeStore(_new);
+        studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+        studio.Delete([2]);
+        File.ReadAllText(Marker).Should().BeEmpty("Studio's copy took it off, and the delete would have");
+
+        await OldAppRecipes.CopyAsync(_old, _new);
+
+        StudioRecipeFolders().Should().BeEmpty("a recipe deleted in Studio must not come back");
+    }
+
+    [Fact]
+    public async Task ADeleteWhileTheImportRuns_DoesNotComeBack()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        var studio = new RecipeStore(_new);
+
+        // While recipe 1 lands, recipe 2 is pasted in Studio and deleted again: the import, on its way to 2, leaves it away.
+        var result = await OldAppRecipes.CopyAsync(_old, _new, copied: id =>
+        {
+            if (id != 1) return;
+            studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+            studio.Delete([2]);
+        });
+
+        result.CopiedIds.Should().Equal(1L);
+        StudioRecipeFolders().Should().Equal("1");
+        File.ReadAllText(Marker).Should().BeEmpty();
+        Directory.EnumerateFileSystemEntries(Path.Combine(_new, ".staging")).Should().BeEmpty("its staged copy went");
+    }
+
+    [Fact]
+    public async Task ADeleteWhoseMarkerCannotBeRewritten_KeepsTheRecipe_AndSaysWhy()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        // Studio has the owed id without a save (a save would take it off the marker itself, review round 2).
+        StudioHasWithoutASave(2);
+        var studio = new RecipeStore(_new);
+        studio.Save(Recipe(3), PastedAt);
+
+        long freed;
+        IReadOnlyList<string> failures;
+        // Another program holds the marker: it can be read, not replaced.
+        using (new FileStream(Marker, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            freed = studio.Delete([2, 3], out failures);
+        }
+
+        StudioRecipeFolders().Should().Equal("2");
+        freed.Should().BeGreaterThan(0, "recipe 3 is not on the marker and went");
+        failures.Should().ContainSingle().Which.Should().Be(OldAppRecipes.ListProblemText);
+        File.ReadAllText(Marker).Should().Be("2\n");
+    }
+
+    // ---------- review round 2 ----------
+
+    private string NotWanted => Path.Combine(_new, OldAppRecipes.NotWantedName);
+
+    private string LockFile => Path.Combine(_new, OldAppRecipes.LockName);
+
+    /// <summary>The first start fails before it writes a marker (as the round-1 test does it: a folder in the marker's place).</summary>
+    private async Task FirstStartFailsBeforeTheMarker()
+    {
+        Directory.CreateDirectory(Marker);
+        var first = async () => await OldAppRecipes.CopyAsync(_old, _new);
+        await first.Should().ThrowAsync<Exception>();
+        Directory.Delete(Marker);
+    }
+
+    [Fact]
+    public async Task ADeleteBeforeTheFirstMarker_DoesNotComeBackAtTheNextStart()
+    {
+        OldRecipe(7);
+        await FirstStartFailsBeforeTheMarker();
+
+        // Meanwhile in this session: the user pastes the same Civitai picture in Studio, then deletes it (Delete…, Yes).
+        var studio = new RecipeStore(_new);
+        studio.Save(Recipe(7, "pasted in Studio"), PastedAt.AddDays(1));
+        studio.Delete([7], out var failures);
+        failures.Should().BeEmpty();
+        StudioRecipeFolders().Should().BeEmpty("the user deleted it");
+
+        var second = await OldAppRecipes.CopyAsync(_old, _new);
+
+        second.CopiedIds.Should().BeEmpty();
+        StudioRecipeFolders().Should().BeEmpty("a recipe the user deleted in Studio does not come back");
+        File.ReadAllText(Marker).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheFirstMarker_LeavesOutWhatWasNotWanted_AndTheListGoes()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        OldRecipe(3);
+        Directory.CreateDirectory(_new);
+        File.WriteAllText(NotWanted, "2\n");
+        string? marker = null;
+
+        var result = await OldAppRecipes.CopyAsync(_old, _new, starting: () => marker = File.ReadAllText(Marker));
+
+        marker.Should().Be("1\n3\n");
+        result.CopiedIds.Should().Equal(1L, 3L);
+        StudioRecipeFolders().Should().Equal("1", "3");
+        File.Exists(NotWanted).Should().BeFalse("with a marker the list is read no more");
+    }
+
+    [Fact]
+    public async Task ANotWantedListThatCannotGo_IsDeletedAtALaterStart()
+    {
+        OldRecipe(1);
+        Directory.CreateDirectory(_new);
+        File.WriteAllText(NotWanted, "1\n");
+
+        // Another program holds the list without sharing delete: the marker is written all the same.
+        using (new FileStream(NotWanted, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).CopiedIds.Should().BeEmpty();
+        }
+        File.ReadAllText(Marker).Should().BeEmpty();
+        File.Exists(NotWanted).Should().BeTrue();
+
+        await OldAppRecipes.CopyAsync(_old, _new);
+
+        File.Exists(NotWanted).Should().BeFalse();
+        StudioRecipeFolders().Should().BeEmpty();
+    }
+
+    /// <summary>A recipe folder in Studio's store written without a save (a save keeps its id away by itself).</summary>
+    private void StudioHasWithoutASave(long id)
+    {
+        Directory.CreateDirectory(Path.Combine(_new, id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        File.WriteAllText(Path.Combine(_new, id.ToString(System.Globalization.CultureInfo.InvariantCulture), "recipe.json"), "{}");
+    }
+
+    [Fact]
+    public async Task AnOwedRecipeStudioHas_Deleted_LeavesTheMarker_AndDoesNotComeBack()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).OwedIds.Should().Equal(2L);
+        }
+        StudioHasWithoutASave(2);
+
+        new RecipeStore(_new).Delete([2], out var failures);
+
+        failures.Should().BeEmpty();
+        File.ReadAllText(Marker).Should().BeEmpty("the delete took it off first");
+        await OldAppRecipes.CopyAsync(_old, _new);
+        StudioRecipeFolders().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DeletesBeforeTheFirstMarker_AddUp_WithoutDuplicates()
+    {
+        await FirstStartFailsBeforeTheMarker();
+        foreach (var id in new long[] { 4, 9, 2 })
+            StudioHasWithoutASave(id);
+        var studio = new RecipeStore(_new);
+
+        studio.Delete([4, 9], out var first);
+        StudioHasWithoutASave(4);
+        studio.Delete([4, 2], out var second);
+
+        first.Should().BeEmpty();
+        second.Should().BeEmpty();
+        File.ReadAllText(NotWanted).Should().Be("4\n9\n2\n");
+        StudioRecipeFolders().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ADeleteBeforeTheFirstMarker_WhoseListCannotBeWritten_KeepsTheRecipe_AndSaysWhy()
+    {
+        OldRecipe(7);
+        await FirstStartFailsBeforeTheMarker();
+        StudioHasWithoutASave(7);
+        var studio = new RecipeStore(_new);
+        // A folder in the list's place: it cannot be written.
+        Directory.CreateDirectory(NotWanted);
+
+        studio.Delete([7], out var failures);
+
+        failures.Should().ContainSingle().Which.Should().Be(OldAppRecipes.ListProblemText);
+        StudioRecipeFolders().Should().Equal("7");
+    }
+
+    [Fact]
+    public async Task Delete_WhenTheMarkerCannotBeRead_KeepsAll_AndSaysWhy()
+    {
+        OldRecipe(2);
+        await OldAppRecipes.CopyAsync(_old, _new);
+        var studio = new RecipeStore(_new);
+        studio.Save(Recipe(3), PastedAt);
+
+        IReadOnlyList<string> failures;
+        long freed;
+        using (new FileStream(Marker, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            freed = studio.Delete([2, 3], out failures);
+        }
+
+        StudioRecipeFolders().Should().Equal(["2", "3"], "a marker that cannot be read might name any of them");
+        freed.Should().Be(0);
+        failures.Should().HaveCount(2).And.OnlyContain(f => f == OldAppRecipes.ListProblemText);
+    }
+
+    [Fact]
+    public async Task WhileAnotherStudioHoldsTheLock_ADeleteKeepsTheRecipe_AndSaysWhy()
+    {
+        OldRecipe(2);
+        OldRecipe(3);
+        using (new FileStream(Path.Combine(_old, "3", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).OwedIds.Should().Equal(3L);
+        }
+        // Since round 3 only an id a list names needs the lock: recipe 3 is owed, and Studio has it without a save.
+        StudioHasWithoutASave(3);
+        var studio = new RecipeStore(_new) { LockAttempts = 2 };
+
+        IReadOnlyList<string> failures;
+        using (new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            studio.Delete([3], out failures);
+        }
+
+        failures.Should().ContainSingle().Which.Should().Be(OldAppRecipes.ListProblemText);
+        StudioRecipeFolders().Should().Equal("2", "3");
+
+        studio.Delete([3], out failures);
+
+        failures.Should().BeEmpty("the lock is free again");
+        StudioRecipeFolders().Should().Equal("2");
+        File.ReadAllText(Marker).Should().BeEmpty();
+        File.Exists(LockFile).Should().BeTrue("the lock file stays where it is");
+        studio.LoadAll().Select(r => r.ImageId).Should().Equal(2L);
+    }
+
+    // Review round 3 of #49: an empty marker names nothing, so a delete and a paste need no lock file (another program
+    // that holds it, a reader that shares nothing, a second Studio, never stops them).
+    [Fact]
+    public async Task WhileTheLockIsHeld_ADeleteAndAPaste_ThatNoListNames_DoNotAskForIt()
+    {
+        await OldAppRecipes.CopyAsync(null, _new);
+        File.ReadAllText(Marker).Should().BeEmpty();
+        var asks = 0;
+        var studio = new RecipeStore(_new) { AskingLock = () => asks++ };
+
+        IReadOnlyList<string> failures;
+        using (new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            studio.Save(Recipe(5), PastedAt);
+            studio.Delete([5], out failures);
+        }
+
+        failures.Should().BeEmpty();
+        StudioRecipeFolders().Should().BeEmpty();
+        asks.Should().Be(0, "nothing on the marker: the lock file is not asked");
+    }
+
+    [Fact]
+    public async Task ALockHeldForAMoment_IsWaitedFor()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        StudioHasWithoutASave(2);
+        var held = new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var asks = 0;
+        // The other Studio lets go after the first ask: what "a moment later" is, without a clock.
+        var studio = new RecipeStore(_new)
+        {
+            AskingLock = () =>
+            {
+                if (++asks == 2) held.Dispose();
+            },
+        };
+
+        try
+        {
+            studio.Delete([2], out var failures);
+
+            failures.Should().BeEmpty();
+            asks.Should().Be(2, "the first ask met the other Studio's lock");
+        }
+        finally
+        {
+            held.Dispose();
+        }
+        StudioRecipeFolders().Should().BeEmpty();
+        File.ReadAllText(Marker).Should().BeEmpty();
+    }
+
+    // Review round 3 of #49: while another Studio imports (it takes the lock once per recipe), a delete waits about a second.
+    [Fact]
+    public async Task TheLockIsAskedForAboutASecond_ThenTheDeleteSaysWhy()
+    {
+        ((OldAppRecipes.KeepAwayLockAttempts - 1) * 60).Should().BeInRange(900, 1100, "60 ms apart, about a second in all");
+        new RecipeStore(_new).LockAttempts.Should().Be(OldAppRecipes.KeepAwayLockAttempts);
+
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        StudioHasWithoutASave(2);
+        var asks = 0;
+        var studio = new RecipeStore(_new) { LockAttempts = 3, AskingLock = () => asks++ };
+
+        IReadOnlyList<string> failures;
+        using (new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            studio.Delete([2], out failures);
+        }
+
+        asks.Should().Be(3);
+        failures.Should().Equal(OldAppRecipes.ListProblemText);
+        StudioRecipeFolders().Should().Equal("2");
+    }
+
+    // Mutation O9 of round 3: the importer's "take a settled id off" holds the lock file too.
+    [Fact]
+    public async Task WhileAnotherStudioHoldsTheLock_ASettledIdStaysOnTheMarker_AndTheNextStartTakesItOff()
+    {
+        OldRecipe(1);
+        // A folder without a recipe.json: on the first marker, settled (nothing to copy) when its turn comes.
+        Directory.CreateDirectory(Path.Combine(_old, "2"));
+        FileStream? held = null;
+
+        // The other Studio takes the lock once recipe 1 came over.
+        await OldAppRecipes.CopyAsync(_old, _new, copied: _ =>
+            held = new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+
+        held!.Dispose();
+        File.ReadAllText(Marker).Should().Be("2\n", "it could not be taken off without the lock");
+
+        await OldAppRecipes.CopyAsync(_old, _new);
+
+        File.ReadAllText(Marker).Should().BeEmpty();
+        StudioRecipeFolders().Should().Equal("1");
+    }
+
+    // Mutation S2 of round 3: a save keeps its id away before it looks at the folder, so an old copy the importer moved in
+    // before the save had the lock is found and merged, never written over as new.
+    [Fact]
+    public async Task ASave_KeepsItsIdAway_BeforeItLooksAtTheFolder()
+    {
+        OldRecipe(2, kept: true);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        var moved = false;
+        // The other Studio's importer, just before this save has the lock: it moves the old copy in and settles the id.
+        var studio = new RecipeStore(_new)
+        {
+            AskingLock = () =>
+            {
+                if (moved) return;
+                moved = true;
+                Directory.CreateDirectory(Path.Combine(_new, "2"));
+                File.Copy(Path.Combine(_old, "2", "recipe.json"), Path.Combine(_new, "2", "recipe.json"));
+                File.WriteAllText(Marker, "");
+            },
+        };
+
+        studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+
+        moved.Should().BeTrue();
+        var saved = studio.TryLoad(2)!.Saved!;
+        saved.Recipe.Data.Prompt.Should().Be("pasted in Studio");
+        saved.Kept.Should().BeTrue("the old copy was found and merged, its flag kept");
+    }
+
+    [Fact]
+    public async Task WhileAnotherStudioHoldsTheLock_AnImportStepLeavesItsIdOwed()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        FileStream? held = null;
+
+        // The other Studio takes the lock once the marker is written, while this one copies.
+        var first = await OldAppRecipes.CopyAsync(_old, _new, starting: () =>
+            held = new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+
+        first.OwedIds.Should().Equal(1L, 2L);
+        StudioRecipeFolders().Should().BeEmpty();
+        held!.Dispose();
+        File.ReadAllText(Marker).Should().Be("1\n2\n");
+        Directory.EnumerateFileSystemEntries(Path.Combine(_new, ".staging")).Should().BeEmpty("their staged copies went");
+
+        var second = await OldAppRecipes.CopyAsync(_old, _new);
+
+        second.CopiedIds.Should().Equal(1L, 2L);
+        File.ReadAllText(Marker).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AFirstStartWhileAnotherStudioHoldsTheLock_CopiesNothing()
+    {
+        OldRecipe(1);
+        Directory.CreateDirectory(_new);
+
+        using (new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            var run = async () => await OldAppRecipes.CopyAsync(_old, _new);
+            await run.Should().ThrowAsync<IOException>();
+        }
+
+        File.Exists(Marker).Should().BeFalse("no marker, nothing copied: the next start tries again");
+        StudioRecipeFolders().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnOwedRecipe_SavedInStudio_LeavesTheMarker_AndTheImportLeavesItAlone()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).OwedIds.Should().Equal(2L);
+        }
+
+        var studio = new RecipeStore(_new);
+        studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+
+        File.ReadAllText(Marker).Should().BeEmpty("Studio's own copy wins");
+        Counts(await OldAppRecipes.CopyAsync(_old, _new)).Should().Be((0, 0, 0));
+        StudioRecipeFolders().Should().Equal("2");
+        studio.TryLoad(2)!.Saved!.Recipe.Data.Prompt.Should().Be("pasted in Studio");
+        File.Exists(Path.Combine(_new, "2", "original.png")).Should().BeFalse("nothing of the old copy came over or beside it");
+    }
+
+    [Fact]
+    public async Task ARecipeSavedInStudioWhileTheImportRuns_StaysStudios()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        var studio = new RecipeStore(_new);
+
+        var result = await OldAppRecipes.CopyAsync(_old, _new, copied: id =>
+        {
+            if (id == 1) studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+        });
+
+        result.CopiedIds.Should().Equal(1L);
+        studio.TryLoad(2)!.Saved!.Recipe.Data.Prompt.Should().Be("pasted in Studio");
+        File.Exists(Path.Combine(_new, "2", "original.png")).Should().BeFalse();
+        File.ReadAllText(Marker).Should().BeEmpty();
+        Directory.EnumerateFileSystemEntries(Path.Combine(_new, ".staging")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ASaveWhoseListCannotBeChanged_IsStillSaved()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+
+        var studio = new RecipeStore(_new);
+        using (new FileStream(Marker, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            studio.Save(Recipe(2, "pasted in Studio"), PastedAt);
+        }
+
+        studio.TryLoad(2)!.Saved!.Recipe.Data.Prompt.Should().Be("pasted in Studio");
+        File.ReadAllText(Marker).Should().Be("2\n");
+    }
+
+    // ---------- review round 3 ----------
+
+    [Fact]
+    public async Task ASaveThatFails_PutsTheOwedIdBack_AndTheNextStartBringsItOver()
+    {
+        OldRecipe(2, kept: true);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).OwedIds.Should().Equal(2L);
+        }
+
+        // The save fails: a file where its folder goes (stands for any failing write: a held temp file, a full disk).
+        var blocker = Path.Combine(_new, "2");
+        File.WriteAllText(blocker, "x");
+        var studio = new RecipeStore(_new);
+        var save = () => studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+        save.Should().Throw<IOException>();
+        File.ReadAllText(Marker).Should().Be("2\n", "the failed save gave the id back");
+        File.Delete(blocker);
+
+        var next = await OldAppRecipes.CopyAsync(_old, _new);
+
+        next.CopiedIds.Should().Equal(2L);
+        StudioRecipeFolders().Should().Equal("2");
+        studio.TryLoad(2)!.Saved!.Kept.Should().BeTrue("the old app's copy came over, with its flag");
+    }
+
+    [Fact]
+    public async Task ASaveThatFailsBeforeTheFirstMarker_TakesItsIdOffTheNotWantedList_AndTheNextStartBringsItOver()
+    {
+        OldRecipe(2);
+        OldRecipe(5);
+        await FirstStartFailsBeforeTheMarker();
+        StudioHasWithoutASave(5);
+        var studio = new RecipeStore(_new);
+        studio.Delete([5], out _);
+        File.ReadAllText(NotWanted).Should().Be("5\n");
+
+        var blocker = Path.Combine(_new, "2");
+        File.WriteAllText(blocker, "x");
+        var save = () => studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+        save.Should().Throw<IOException>();
+        File.ReadAllText(NotWanted).Should().Be("5\n", "only what the failed save added went again");
+        File.Delete(blocker);
+
+        var next = await OldAppRecipes.CopyAsync(_old, _new);
+
+        next.CopiedIds.Should().Equal(2L);
+        StudioRecipeFolders().Should().Equal("2");
+    }
+
     [Theory]
     [InlineData(false, @"D:\Backup\Data\Diffusion_Nexus-core.db", @"C:\Users\x\AppData\Local\DiffusionNexus\Recipes")]
     [InlineData(true, @"E:\Temp\studio49\oldapp\Data\Diffusion_Nexus-core.db", @"E:\Temp\studio49\oldapp\Recipes")]

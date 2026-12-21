@@ -101,20 +101,48 @@ public sealed class Recipes : IRecipes
             return _start ??= Task.Run(() => BringOldRecipesOverAsync(ct), CancellationToken.None);
     }
 
-    /// <summary>The old app's recipes, once (<see cref="OldAppRecipes"/>); the page is told of each that came over.</summary>
+    public bool IsBringingOldRecipesOver => Volatile.Read(ref _bringingOver);
+
+    public event Action? BringingOldRecipesOverChanged;
+
+    private bool _bringingOver;
+
+    /// <summary>
+    /// The old app's recipes, once (<see cref="OldAppRecipes"/>); the page is told of each as it lands, and that the copy runs
+    /// while it runs (only when the marker names something to bring over).
+    /// </summary>
     private async Task BringOldRecipesOverAsync(CancellationToken ct)
     {
         try
         {
             var oldRoot = _oldAppRoot is { } find ? await find(ct).ConfigureAwait(false) : null;
-            var result = await OldAppRecipes.CopyAsync(oldRoot, _store.Root, ct).ConfigureAwait(false);
-            foreach (var id in result.CopiedIds) Changed?.Invoke(id);
+            await OldAppRecipes.CopyAsync(oldRoot, _store.Root, ct,
+                copied: id => Changed?.Invoke(id),
+                starting: () => SetBringingOver(true)).ConfigureAwait(false);
         }
         catch (Exception)
         {
-            // Not done to the end (the settings could not be read, the disk refused the marker, the start was cancelled): no
-            // marker, so the next start looks again; what came over stays and is not copied twice.
+            // Not done to the end (the settings could not be read, the disk refused the marker, the start was cancelled): the
+            // marker names what is left (no marker: nothing was copied), so the next start goes on from there.
         }
+        finally
+        {
+            SetBringingOver(false);
+        }
+    }
+
+    private void SetBringingOver(bool running)
+    {
+        lock (_gate)
+        {
+            if (_bringingOver == running)
+                return;
+
+            Volatile.Write(ref _bringingOver, running);
+        }
+
+        // Outside the lock: a listener never runs under it.
+        BringingOldRecipesOverChanged?.Invoke();
     }
 
     public Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default) =>
@@ -169,25 +197,43 @@ public sealed class Recipes : IRecipes
         {
             var there = ids.Where(id => Directory.Exists(_store.FolderFor(id))).ToList();
             long freed;
+            int deleted;
             IReadOnlyList<string> failures;
             try
             {
                 // The store goes on after a folder that cannot go, and says why for each.
-                freed = _store.Delete(there, out failures);
+                freed = _store.Delete(there, out failures, out deleted);
             }
             catch (Exception ex) when (IsStoreFailure(ex))
             {
-                return new RecipeDelete(0, 0, DeleteProblem(there.Count, ex.Message));
+                // Never the error's own text: it may name a path (review round 3).
+                return new RecipeDelete(0, 0, DeleteProblem(there.Count, RecipeStore.NotRemovedReason(there.Count)));
             }
             foreach (var id in there) Changed?.Invoke(id);
-            return new RecipeDelete(there.Count - failures.Count, freed,
-                failures.Count == 0 ? null : DeleteProblem(failures.Count, failures[0]));
+            return new RecipeDelete(deleted, freed, failures.Count == 0 ? null : DeleteProblems(failures));
         }, ct);
     }
 
     internal static string ChangeProblem(string reason) => $"Could not change the recipe: {reason}";
 
     internal static string DeleteProblem(int count, string reason) => $"Could not delete {RecipeList.Count(count)}: {reason}";
+
+    /// <summary>
+    /// One sentence per reason, each with the number of recipes that have it, the open files first, joined by a blank (review
+    /// round 3 of #49): "Could not delete 1 recipe: a file of it is open in another program. Try again in a moment. Could not
+    /// delete 2 recipes: they could not be removed from disk. Try again in a moment."
+    /// </summary>
+    private static string DeleteProblems(IReadOnlyList<string> failures) =>
+        string.Join(" ", failures
+            .GroupBy(f => f)
+            .OrderBy(g => g.Key == RecipeStore.HeldReason(1) ? 0 : 1)
+            .Select(g => DeleteProblem(g.Count(), ReasonFor(g.Key, g.Count()))));
+
+    /// <summary>The store's reason for one recipe, said for <paramref name="count"/>.</summary>
+    private static string ReasonFor(string reason, int count) =>
+        reason == RecipeStore.HeldReason(1) ? RecipeStore.HeldReason(count)
+        : reason == RecipeStore.NotRemovedReason(1) ? RecipeStore.NotRemovedReason(count)
+        : reason;
 
     /// <summary>What a write to the store can meet: a locked file (antivirus, backup), no access, a newer version's file.</summary>
     private static bool IsStoreFailure(Exception ex) => ex is IOException or UnauthorizedAccessException or InvalidOperationException;

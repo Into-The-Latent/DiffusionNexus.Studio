@@ -251,6 +251,33 @@ public sealed class RecipeListTests
         missing.EarlyAccessOrPaid.Should().Be(0);
     }
 
+    // Review round 1: two recipes hold different snapshots of one model; the older one does not list the newer version.
+    [Fact]
+    public void Picks_OneModelFromTwoSnapshots_CarriesEveryVersionAsked()
+    {
+        var v1 = new CivitaiModelVersion { Id = 100, ModelId = 10, Name = "v1", BaseModel = "Krea 2" };
+        var v2 = new CivitaiModelVersion { Id = 101, ModelId = 10, Name = "v2", BaseModel = "Krea 2" };
+        var v3 = new CivitaiModelVersion { Id = 102, ModelId = 10, Name = "v3", BaseModel = "Krea 2" };
+        var old = new CivitaiModel { Id = 10, Name = "Foo", Type = CivitaiModelType.LORA, ModelVersions = [v1, v3] };
+        var newer = new CivitaiModel { Id = 10, Name = "Foo", Type = CivitaiModelType.LORA, ModelVersions = [v2, v1] };
+        var other = new CivitaiModel { Id = 20, Name = "Bar", Type = CivitaiModelType.LORA, ModelVersions = [new CivitaiModelVersion { Id = 200, ModelId = 20 }] };
+        var cards = new[]
+        {
+            Card(Recipe(1, resources: [new CivitaiRecipeResource(100, v1, old, null, null), new CivitaiRecipeResource(102, v3, old, null, null)])),
+            Card(Recipe(2, resources: [new CivitaiRecipeResource(101, v2, newer, null, null), new CivitaiRecipeResource(200, other.ModelVersions[0], other, null, null)])),
+        };
+        var missing = RecipeList.Missing(cards, InstalledLoras.None, Now);
+
+        var picks = RecipeList.Picks(missing);
+
+        picks.Select(p => p.Model.Id).Should().Equal(10, 20);
+        var foo = picks[0];
+        foo.VersionIds.Should().Equal(100, 102, 101);
+        foo.Model.ModelVersions.Select(v => v.Id).Should().BeEquivalentTo([100, 101, 102], "one model that lists every version asked");
+        picks[1].VersionIds.Should().Equal(200);
+        picks.Sum(p => p.VersionIds.Count).Should().Be(missing.ToAsk.Count, "the button's number is what is asked");
+    }
+
     [Fact]
     public void Missing_LeavesOutBrokenCards_AndModelsThatAreNotLoras()
     {

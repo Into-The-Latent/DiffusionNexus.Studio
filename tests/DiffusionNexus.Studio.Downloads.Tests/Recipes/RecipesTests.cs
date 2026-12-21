@@ -29,9 +29,10 @@ public sealed class RecipesTests : IDisposable
         try { Directory.Delete(Path.GetDirectoryName(_root)!, recursive: true); } catch { /* best-effort */ }
     }
 
-    private RecipesService NewRecipes(HttpMessageHandler? handler = null, Func<CancellationToken, Task<string?>>? oldAppRoot = null) => new(
+    private RecipesService NewRecipes(HttpMessageHandler? handler = null, Func<CancellationToken, Task<string?>>? oldAppRoot = null,
+        RecipeStore? store = null) => new(
         new CivitaiImageRecipeService(_client.Object, new CivitaiSiteClient(new HttpClient(handler ?? _http)), _keys, _root),
-        new RecipeStore(_root),
+        store ?? new RecipeStore(_root),
         _clock,
         oldAppRoot);
 
@@ -472,8 +473,93 @@ public sealed class RecipesTests : IDisposable
         }
 
         deleted.Deleted.Should().Be(1);
-        deleted.Problem.Should().StartWith("Could not delete 1 recipe: ");
+        deleted.Problem.Should().Be("Could not delete 1 recipe: a file of it is open in another program. Try again in a moment.");
         Directory.Exists(Path.Combine(_root, "1")).Should().BeFalse();
+    }
+
+    // Review round 2 of #49: no path in the sentence, and the plural for several.
+    [Fact]
+    public async Task Delete_SeveralLocked_SaysSoPlainly()
+    {
+        SaveDirectly(1, 2, 3);
+        var recipes = NewRecipes();
+
+        RecipeDelete deleted;
+        using (new FileStream(Path.Combine(_root, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (new FileStream(Path.Combine(_root, "3", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            deleted = await recipes.DeleteAsync([1, 2, 3]);
+        }
+
+        deleted.Deleted.Should().Be(1);
+        deleted.Problem.Should().Be("Could not delete 2 recipes: a file of them is open in another program. Try again in a moment.");
+    }
+
+    /// <summary>Nothing of the old app's is to bring over (an empty marker): a save or a delete writes no list.</summary>
+    private void NothingToBringOver()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, OldAppRecipes.MarkerName), "");
+    }
+
+    // Review round 3 of #49: one sentence per reason, each with its number, the open files first; never a path.
+    [Fact]
+    public async Task Delete_MixedReasons_OneSentenceEach_TheOpenFilesFirst()
+    {
+        NothingToBringOver();
+        SaveDirectly(1, 2, 3);
+        var store = new RecipeStore(_root);
+        // Recipe 1's first try meets another error of the disk (its text holds a path).
+        var attempts = 0;
+        store.MovingAside = id =>
+        {
+            if (id == 1 && ++attempts == 1) throw new IOException($"Could not find a part of the path '{store.FolderFor(1)}'.");
+        };
+        var recipes = NewRecipes(store: store);
+
+        RecipeDelete deleted;
+        using (new FileStream(Path.Combine(_root, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            deleted = await recipes.DeleteAsync([1, 2, 3]);
+        }
+
+        deleted.Deleted.Should().Be(1);
+        deleted.Problem.Should().Be("Could not delete 1 recipe: a file of it is open in another program. Try again in a moment. "
+            + "Could not delete 1 recipe: it could not be removed from disk. Try again in a moment.");
+        deleted.Problem.Should().NotContain(_root);
+    }
+
+    [Fact]
+    public async Task Delete_NoneHeld_SaysTheOtherReasonForAll()
+    {
+        NothingToBringOver();
+        SaveDirectly(1, 2);
+        var store = new RecipeStore(_root) { MovingAside = _ => throw new IOException("The disk is full.") };
+        var recipes = NewRecipes(store: store);
+
+        var deleted = await recipes.DeleteAsync([1, 2]);
+
+        deleted.Should().Be(new RecipeDelete(0, 0, "Could not delete 2 recipes: they could not be removed from disk. Try again in a moment."));
+    }
+
+    // Review round 3 of #49: another Studio deleted it meanwhile. Gone, as asked: no problem, and not counted by this delete.
+    [Fact]
+    public async Task Delete_ARecipeAnotherStudioDeletedMeanwhile_IsNoProblem_AndNotCounted()
+    {
+        NothingToBringOver();
+        SaveDirectly(1, 2);
+        var store = new RecipeStore(_root);
+        store.MovingAside = id =>
+        {
+            if (id == 1 && Directory.Exists(store.FolderFor(1))) Directory.Delete(store.FolderFor(1), recursive: true);
+        };
+        var recipes = NewRecipes(store: store);
+
+        var deleted = await recipes.DeleteAsync([1, 2]);
+
+        deleted.Deleted.Should().Be(1);
+        deleted.Problem.Should().BeNull();
+        Directory.Exists(Path.Combine(_root, "2")).Should().BeFalse();
     }
 
     [Fact]
@@ -507,6 +593,60 @@ public sealed class RecipesTests : IDisposable
         await recipes.DeleteAsync([1]);
         await NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(old)).StartAsync();
         (await recipes.ListAsync()).Select(r => r.ImageId).Should().Equal(2L);
+    }
+
+    // Review round 1 of #49: each recipe is announced as it lands, and the service says while it brings them over.
+    [Fact]
+    public async Task Start_AnnouncesEachRecipeAsItLands_AndSaysWhileItRuns()
+    {
+        var old = Path.Combine(Path.GetDirectoryName(_root)!, "old", "Recipes");
+        var oldStore = new RecipeStore(old);
+        oldStore.Save(Plain(1), _clock.GetLocalNow());
+        oldStore.Save(Plain(2), _clock.GetLocalNow());
+        var recipes = NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(old));
+        var seen = new List<(long Id, bool SecondThere, bool Running)>();
+        var flags = new List<bool>();
+        recipes.Changed += id => seen.Add((id, Directory.Exists(Path.Combine(_root, "2")), recipes.IsBringingOldRecipesOver));
+        recipes.BringingOldRecipesOverChanged += () => flags.Add(recipes.IsBringingOldRecipesOver);
+        recipes.IsBringingOldRecipesOver.Should().BeFalse();
+
+        await recipes.StartAsync();
+
+        seen.Should().Equal((1L, false, true), (2L, true, true));
+        flags.Should().Equal(true, false);
+        recipes.IsBringingOldRecipesOver.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Start_WithNothingToBringOver_NeverSaysItRuns()
+    {
+        var recipes = NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(Path.Combine(Path.GetDirectoryName(_root)!, "none")));
+        var flags = new List<bool>();
+        recipes.BringingOldRecipesOverChanged += () => flags.Add(recipes.IsBringingOldRecipesOver);
+
+        await recipes.StartAsync();
+
+        flags.Should().BeEmpty("the line must not flash for a start that has nothing to copy");
+        File.Exists(Path.Combine(_root, OldAppRecipes.MarkerName)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Start_ThatStopsHalfWay_SaysItEnded()
+    {
+        var old = Path.Combine(Path.GetDirectoryName(_root)!, "old", "Recipes");
+        var oldStore = new RecipeStore(old);
+        oldStore.Save(Plain(1), _clock.GetLocalNow());
+        oldStore.Save(Plain(2), _clock.GetLocalNow());
+        var recipes = NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(old));
+        using var stop = new CancellationTokenSource();
+        var flags = new List<bool>();
+        recipes.Changed += _ => stop.Cancel();
+        recipes.BringingOldRecipesOverChanged += () => flags.Add(recipes.IsBringingOldRecipesOver);
+
+        await recipes.StartAsync(stop.Token);
+
+        flags.Should().Equal(true, false);
+        File.ReadAllText(Path.Combine(_root, OldAppRecipes.MarkerName)).Should().Be("2\n", "the next start brings the rest");
     }
 
     [Fact]

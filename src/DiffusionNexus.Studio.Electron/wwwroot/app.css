@@ -1010,6 +1010,11 @@ html, body {
     height: 180px;
 }
 
+/* A heading and its tiles are a group labelled by it (review round 1 of #49); the group takes no part in the layout. */
+.sgrid-group {
+    display: contents;
+}
+
 /* A heading between the items (HeadingBefore, #49): across the whole row in every layout, never a tile. */
 .sgrid-heading {
     color: var(--muted);
@@ -5660,8 +5665,13 @@ html, body {
 
 .rp-problem,
 .rp-library,
-.rp-installed-unreadable {
+.rp-installed-unreadable,
+.rp-unreadable {
     color: #ffd68a;
+}
+
+.rp-bringing {
+    color: var(--muted);
 }
 
 /* The day groups and their cards scroll together; each view keeps its place in the window. */
@@ -5829,6 +5839,12 @@ button.rp-title:hover {
 .rp-star.on,
 .rc-star.on {
     color: #ffd25e;
+}
+
+/* Off while another action of the page runs (review round 1 of #49). */
+.rp-star:disabled {
+    opacity: .4;
+    cursor: default;
 }
 
 /* The recipe page's way back and its star (#49). */

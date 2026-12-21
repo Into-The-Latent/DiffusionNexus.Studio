@@ -195,7 +195,7 @@ public sealed class RecipesPageTests : BunitContext
         cut.WaitForAssertion(() => Headings(cut).Should().Equal(
             "Today · 2 recipes", "This week · 1 recipe", "October · 1 recipe", "December 2025 · 1 recipe"));
         Ids(cut).Should().Equal(2, 1, 3, 4, 5);
-        cut.FindAll(".sgrid-heading").Should().OnlyContain(h => h.GetAttribute("role") == "heading");
+        cut.FindAll(".sgrid-group").Should().HaveCount(4).And.OnlyContain(g => g.GetAttribute("role") == "group");
     }
 
     [Fact]
@@ -234,10 +234,59 @@ public sealed class RecipesPageTests : BunitContext
 
         var cut = RenderPage();
 
-        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 2.0 MB on disk"));
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 2.0 MB on disk · 1 hidden by SFW mode"));
         _recipes.Put(new StoredRecipe(3, @"X:\Recipes\3", null, 0, "gone"));
         _recipes.SetKeptNow(2, false);
-        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 1.5 MB on disk"), TimeSpan.FromSeconds(3));
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 1.5 MB on disk · 1 hidden by SFW mode"), TimeSpan.FromSeconds(3));
+    }
+
+    // Review round 1: History + Kept + hidden is the counter's number, in both views, with or without a search.
+    [Theory]
+    [InlineData("History", "")]
+    [InlineData("Kept", "")]
+    [InlineData("History", "cat")]
+    [InlineData("Kept", "dog")]
+    public async Task SfwMode_TheNumbersAddUp(string view, string search)
+    {
+        Add(Recipe(1, prompt: "a cat"), Today);
+        Add(Recipe(2, rating: 8, prompt: "a dog"), Today, kept: true);
+        Add(Recipe(3, rating: 8, prompt: "a bird"), Today);
+        Add(Recipe(4, prompt: "a fish"), Today, kept: true);
+        Broken(5, size: 1024 * 1024);
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+        if (view == "Kept")
+            Button(cut, ".rp-kept").Click();
+        if (search.Length > 0)
+            await cut.InvokeAsync(() => Search.SetText(search));
+
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("5 recipes · 5.0 MB on disk · 2 hidden by SFW mode"));
+        Button(cut, ".rp-history").TextContent.Should().Be("History 2");
+        Button(cut, ".rp-kept").TextContent.Should().Be("★ Kept 1");
+
+        await _mode.SetModeAsync(ContentMode.Nsfw);
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("5 recipes · 5.0 MB on disk"));
+        Button(cut, ".rp-history").TextContent.Should().Be("History 3");
+        Button(cut, ".rp-kept").TextContent.Should().Be("★ Kept 2");
+    }
+
+    // Review round 2: the counter names what the mode hides in both views, the note under it names its view.
+    [Theory]
+    [InlineData("History", "1 NSFW recipe in History hidden by SFW mode")]
+    [InlineData("Kept", "2 NSFW recipes in Kept hidden by SFW mode")]
+    public void SfwMode_TheNoteNamesItsView(string view, string note)
+    {
+        Add(Recipe(1, prompt: "a cat"), Today);
+        Add(Recipe(2, rating: 8, prompt: "a dog"), Today, kept: true);
+        Add(Recipe(3, rating: 8, prompt: "a bird"), Today);
+        Add(Recipe(4, rating: 8, prompt: "a fish"), Today, kept: true);
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+        if (view == "Kept")
+            Button(cut, ".rp-kept").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".rp-hidden").TextContent.Should().Be(note));
+        cut.Find(".rp-counter").TextContent.Should().Be("4 recipes · 4.0 MB on disk · 3 hidden by SFW mode");
     }
 
     [Fact]
@@ -358,6 +407,47 @@ public sealed class RecipesPageTests : BunitContext
         CardOf(2).RenderCount.Should().Be(two, "neither a selection click nor another card's status renders it");
     }
 
+    // Review round 2: a day group keeps its element when only its count changes, so the cards in it keep their components
+    // (and their pictures): a star or a search renders the cards it touches, not every card of the group.
+    private Dictionary<long, RecipeCard> CardComponents(IRenderedComponent<RecipesPage> cut) =>
+        cut.FindComponents<RecipeCard>().ToDictionary(c => c.Instance.Item.ImageId, c => c.Instance);
+
+    [Fact]
+    public void AStarOnOneCard_DoesNotRebuildTheOtherCardsOfItsGroup()
+    {
+        Add(Recipe(1), Today);
+        Add(Recipe(2), Today.AddMinutes(1));
+        Add(Recipe(3), Today.AddMinutes(2));
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(3));
+        var before = CardComponents(cut);
+
+        Card(cut, 1).QuerySelector(".rp-star")!.Click();
+        cut.WaitForAssertion(() => Headings(cut).Should().Equal("Today · 2 recipes"));
+
+        var after = CardComponents(cut);
+        after.Keys.Should().BeEquivalentTo([2L, 3L]);
+        after.Where(a => !ReferenceEquals(before[a.Key], a.Value)).Should().BeEmpty("cards 2 and 3 did not change");
+    }
+
+    [Fact]
+    public async Task ASearch_DoesNotRebuildTheCardsItKeeps()
+    {
+        Add(Recipe(1, prompt: "a cat"), Today);
+        Add(Recipe(2, prompt: "a cat too"), Today.AddMinutes(1));
+        Add(Recipe(3, prompt: "a dog"), Today.AddMinutes(2));
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(3));
+        var before = CardComponents(cut);
+
+        await cut.InvokeAsync(() => Search.SetText("cat"));
+        cut.WaitForAssertion(() => Headings(cut).Should().Equal("Today · 2 recipes"));
+
+        var after = CardComponents(cut);
+        after.Keys.Should().BeEquivalentTo([1L, 2L]);
+        after.Where(a => !ReferenceEquals(before[a.Key], a.Value)).Should().BeEmpty();
+    }
+
     // ---------- keeping ----------
 
     [Fact]
@@ -368,20 +458,61 @@ public sealed class RecipesPageTests : BunitContext
         Navigation.NavigateTo("recipes");
         var cut = RenderPage();
         cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(2));
+        // The store's read waits, so the card is still in this view when the selection is looked at: a kept card leaves
+        // History, and the selection with it, which would hide a star that selects (review round 1, mutation M16).
+        var read = new TaskCompletionSource();
+        _recipes.ListGate = read;
 
         Card(cut, 1).QuerySelector(".rp-star")!.Click();
 
-        cut.WaitForAssertion(() => Ids(cut).Should().Equal(2));
-        _recipes.KeptCalls.Should().ContainSingle().Which.Should().BeEquivalentTo((new long[] { 1 }, true));
+        // A click waits only when the renderer is free: one of the first reads' renders may still be on its way (review
+        // round 2), so every look after a click waits for what the click did.
+        cut.WaitForAssertion(() => _recipes.KeptCalls.Should().ContainSingle().Which.Should().BeEquivalentTo((new long[] { 1 }, true)));
+        Ids(cut).Should().Equal([1, 2], "the store has not been read again yet");
         Session.Selection.Count.Should().Be(0, "the star never selects");
+        Tile(cut, 1).ClassList.Should().NotContain("sel");
         Navigation.Uri.Should().EndWith("/recipes", "the star never opens");
+
+        _recipes.ListGate = null;
+        read.SetResult();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(2));
+        Session.Selection.Count.Should().Be(0);
         Button(cut, ".rp-kept").TextContent.Should().Be("★ Kept 1");
 
         Button(cut, ".rp-kept").Click();
-        Card(cut, 1).QuerySelector(".rp-star")!.TextContent.Should().Be("★");
+        cut.WaitForAssertion(() => Card(cut, 1).QuerySelector(".rp-star")!.TextContent.Should().Be("★"));
         Card(cut, 1).QuerySelector(".rp-star")!.Click();
         cut.WaitForAssertion(() => Ids(cut).Should().BeEmpty());
         _recipes.KeptCalls[^1].Kept.Should().BeFalse();
+    }
+
+    // Review round 1: a star click while another action runs is never lost without a word: the star is off meanwhile.
+    [Fact]
+    public void WhileADeleteRuns_TheStarIsOff_AndAfterwardsItWorks()
+    {
+        Add(Recipe(1), Today);
+        Add(Recipe(2), Today, kept: true);
+        Add(Recipe(3), Today);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(2));
+        Button(cut, ".rp-clear").Click();
+        // "Clear history…" reads the store again after Yes; that read waits.
+        var read = new TaskCompletionSource();
+        _recipes.ListGate = read;
+
+        cut.WaitForAssertion(() => cut.FindAll(".dlg-go").Should().ContainSingle());
+        cut.Find(".dlg-go").Click();
+
+        cut.WaitForAssertion(() => Card(cut, 1).QuerySelector(".rp-star")!.HasAttribute("disabled").Should().BeTrue());
+        Card(cut, 3).QuerySelector(".rp-star")!.HasAttribute("disabled").Should().BeTrue();
+
+        _recipes.ListGate = null;
+        read.SetResult();
+        cut.WaitForAssertion(() => Ids(cut).Should().BeEmpty());
+        Button(cut, ".rp-kept").Click();
+        cut.WaitForAssertion(() => Card(cut, 2).QuerySelector(".rp-star")!.HasAttribute("disabled").Should().BeFalse());
+        Card(cut, 2).QuerySelector(".rp-star")!.Click();
+        cut.WaitForAssertion(() => _recipes.KeptCalls.Should().ContainSingle().Which.Should().BeEquivalentTo((new long[] { 2 }, false)));
     }
 
     [Fact]
@@ -466,6 +597,33 @@ public sealed class RecipesPageTests : BunitContext
         Session.Selection.Count.Should().Be(2, "the selection stays");
     }
 
+    // Review round 1: two recipes need two versions of one LoRA; the older recipe's saved model lists only the older version.
+    [Fact]
+    public void DownloadMissing_TwoSnapshotsOfOneModel_AddsWhatTheButtonSays()
+    {
+        var old = Model(10);
+        var v2 = old.ModelVersions[0] with
+        {
+            Id = 101,
+            Name = "v2",
+            Files = [old.ModelVersions[0].Files[0] with { Id = 1001, Name = "model-10-v2.safetensors", DownloadUrl = "https://civitai.com/api/download/models/101" }],
+        };
+        var newer = old with { ModelVersions = [v2, old.ModelVersions[0]] };
+        Add(Recipe(1, resources: [Uses(old)]), Today);
+        Add(Recipe(2, resources: [new CivitaiRecipeResource(101, v2, newer, new RecipeLoraUse("Model 10", null, 1, null), null)]), Today.AddHours(-2));
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Status(cut, 2).Should().Be("1 of 1 LoRAs missing"));
+        Select(cut, 1, 2);
+        cut.WaitForAssertion(() => Button(cut, ".rp-download").TextContent.Should().Be("Download missing LoRAs (2)"));
+
+        Button(cut, ".rp-download").Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Select(r => r.Url).Should().BeEquivalentTo(
+            ["https://civitai.com/api/download/models/100", "https://civitai.com/api/download/models/101"]);
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("2 downloads added"));
+    }
+
     [Fact]
     public void DownloadMissing_NamesWhatIsLeftOut()
     {
@@ -526,6 +684,24 @@ public sealed class RecipesPageTests : BunitContext
         cut.WaitForAssertion(() => Ids(cut).Should().BeEquivalentTo([2L, 3L]));
         _recipes.DeleteCalls.Single().Should().BeEquivalentTo([1L, 2L]);
         cut.Find(".rp-problem").TextContent.Should().Be("Could not delete 1 recipe: The file is in use.");
+    }
+
+    // Review round 3 of #49: no sentence of a delete names a path, also when the service fails as nobody foresaw.
+    [Fact]
+    public void Delete_ThatThrows_SaysSoPlainly_WithoutTheErrorsText()
+    {
+        Add(Recipe(1), Today);
+        Add(Recipe(2), Today);
+        _recipes.DeleteThrows = new IOException(@"Could not find a part of the path 'C:\Users\x\Recipes\1'.");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(2));
+        Select(cut, 1, 2);
+
+        Button(cut, ".rp-delete").Click();
+        cut.Find(".dlg-go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".rp-problem").TextContent.Should()
+            .Be("Could not delete 2 recipes: they could not be removed from disk. Try again in a moment."));
     }
 
     [Fact]
@@ -662,7 +838,7 @@ public sealed class RecipesPageTests : BunitContext
         var cut = RenderPage();
 
         cut.WaitForAssertion(() => Ids(cut).Should().BeEquivalentTo([1L, 4L]));
-        cut.Find(".rp-hidden").TextContent.Should().Be("2 NSFW recipes hidden by SFW mode");
+        cut.Find(".rp-hidden").TextContent.Should().Be("2 NSFW recipes in History hidden by SFW mode");
         Button(cut, ".rp-history").TextContent.Should().Be("History 2");
 
         _mode.SetModeAsync(ContentMode.Nsfw);
@@ -672,7 +848,7 @@ public sealed class RecipesPageTests : BunitContext
         _recipes.Put(new StoredRecipe(3, @"X:\Recipes\3", new SavedRecipe(1, Today, false, Recipe(3, rating: 1)), 10, null));
         _mode.SetModeAsync(ContentMode.Sfw);
         _recipes.RaiseChanged(3);
-        cut.WaitForAssertion(() => cut.Find(".rp-hidden").TextContent.Should().Be("1 NSFW recipe hidden by SFW mode"));
+        cut.WaitForAssertion(() => cut.Find(".rp-hidden").TextContent.Should().Be("1 NSFW recipe in History hidden by SFW mode"));
     }
 
     // ---------- the search ----------
@@ -716,7 +892,7 @@ public sealed class RecipesPageTests : BunitContext
     [InlineData("history", "No recipes yet. Paste the link of a Civitai picture into the search box and it lands here.", null)]
     [InlineData("kept", "Nothing kept yet. Use ★ on a recipe to keep it.", null)]
     [InlineData("no match", "No recipe matches.", null)]
-    [InlineData("no match, hidden", "No recipe matches.", "1 NSFW recipe hidden by SFW mode")]
+    [InlineData("no match, hidden", "No recipe matches.", "1 NSFW recipe in History hidden by SFW mode")]
     public async Task EmptyStates_SayWhy(string state, string empty, string? hidden)
     {
         switch (state)
@@ -791,6 +967,109 @@ public sealed class RecipesPageTests : BunitContext
         (_recipes.ListCalls - before).Should().BeInRange(1, 2);
     }
 
+    // Review round 1: a failed read is never "No recipes yet".
+    [Fact]
+    public void AFailedFirstRead_SaysWhy_AndTryAgainReads()
+    {
+        Add(Recipe(1), Today);
+        var gate = new TaskCompletionSource();
+        gate.SetException(new UnauthorizedAccessException("Access to the path 'Recipes' is denied."));
+        _recipes.ListGate = gate;
+
+        var cut = Render<RecipesPage>();
+
+        cut.WaitForAssertion(() => cut.Find(".rp-unreadable").TextContent.Should()
+            .Be("The recipes could not be read: Access to the path 'Recipes' is denied. Try again"));
+        cut.FindAll(".rp-empty").Should().BeEmpty();
+        cut.FindAll(".rp-card").Should().BeEmpty();
+        cut.FindAll(".rp-counter").Should().BeEmpty("no counter of zeros");
+        cut.FindAll(".rp-history").Should().BeEmpty();
+        cut.FindAll(".rp-loading").Should().BeEmpty();
+
+        _recipes.ListGate = null;
+        cut.Find(".rp-unreadable .text-button").Click();
+
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+        cut.FindAll(".rp-unreadable").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ALaterFailedRead_KeepsTheLastGoodList_AndSaysWhy()
+    {
+        Add(Recipe(1), Today);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+        var gate = new TaskCompletionSource();
+        gate.SetException(new IOException("The network path was not found."));
+        _recipes.ListGate = gate;
+
+        _recipes.RaiseChanged(2);
+
+        cut.WaitForAssertion(() => cut.Find(".rp-unreadable").TextContent.Should().StartWith("The recipes could not be read: The network path was not found."));
+        Ids(cut).Should().Equal(1);
+        cut.Find(".rp-counter").TextContent.Should().Be("1 recipe · 1.0 MB on disk");
+    }
+
+    // Review round 1: while the old app's recipes come over, the page says so and does not say "No recipes yet".
+    [Fact]
+    public void WhileTheOldRecipesComeOver_TheLineSaysSo_AndThePageGrows()
+    {
+        _recipes.SetBringingOver(true);
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find(".rp-bringing").TextContent.Should().Be("Bringing over the recipes of the old DiffusionNexus…"));
+        cut.FindAll(".rp-empty").Should().BeEmpty("not \"No recipes yet\" while they come over");
+
+        Add(Recipe(1), Today);
+        _recipes.RaiseChanged(1);
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+        cut.FindAll(".rp-bringing").Should().ContainSingle();
+
+        _recipes.SetBringingOver(false);
+        cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().BeEmpty());
+    }
+
+    // Review round 2: the last recipe's read is on its way when the import ends; until a read that started after the end has
+    // landed, the page still says it brings them over, never "No recipes yet".
+    [Fact]
+    public void TheEndOfTheImport_KeepsTheLine_UntilItsLastReadLands()
+    {
+        _recipes.SetBringingOver(true);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().ContainSingle());
+        var read = new TaskCompletionSource();
+        _recipes.ListGate = read;
+
+        Add(Recipe(1), Today);
+        _recipes.RaiseChanged(1);
+        _recipes.SetBringingOver(false);
+
+        Session.IsBringingOldRecipesOver.Should().BeTrue("the read of the last recipe has not landed");
+        cut.Render();
+        cut.FindAll(".rp-bringing").Should().ContainSingle();
+        cut.FindAll(".rp-empty").Should().BeEmpty();
+
+        _recipes.ListGate = null;
+        read.SetResult();
+        cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().BeEmpty());
+        Ids(cut).Should().Equal(1);
+        cut.FindAll(".rp-empty").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WhenNothingCameOver_TheEmptyHistorySaysSo()
+    {
+        _recipes.SetBringingOver(true);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().ContainSingle());
+
+        _recipes.SetBringingOver(false);
+
+        cut.WaitForAssertion(() => cut.Find(".rp-empty").TextContent.Should().StartWith("No recipes yet."));
+        cut.FindAll(".rp-bringing").Should().BeEmpty();
+    }
+
     [Fact]
     public void AtMidnight_TodayBecomesThisWeek_WithoutReadingTheStore()
     {
@@ -838,8 +1117,31 @@ public sealed class RecipesPageTests : BunitContext
         Button(back, ".rp-kept").GetAttribute("aria-pressed").Should().Be("true");
         Session.Selection.Selected.Select(i => i.ImageId).Should().Equal(2);
         Tile(back, 2).ClassList.Should().Contain("sel");
-        JSInterop.Invocations.Where(i => i.Identifier == "dnShell.keepScroll").Select(i => (string)i.Arguments[2]!)
-            .Should().EndWith("Kept", "the Kept view's place is put back");
+        JSInterop.Invocations.Where(i => i.Identifier == "dnShell.keepScroll").Select(i => (string)i.Arguments[1]!)
+            .Should().EndWith("recipes-Kept", "the Kept view's place is put back");
+    }
+
+    // Review round 1: each view keeps its own place (keepScroll's key is the place), on an element of its own, so the
+    // other view's content never scrolls or clamps the place being kept.
+    [Fact]
+    public void EachView_KeepsItsOwnScrollPlace()
+    {
+        Add(Recipe(1), Today);
+        Add(Recipe(2), Today, kept: true);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+
+        Button(cut, ".rp-kept").Click();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(2));
+        Button(cut, ".rp-history").Click();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+
+        var calls = JSInterop.Invocations.Where(i => i.Identifier == "dnShell.keepScroll").ToList();
+        calls.Select(i => ((string)i.Arguments[1]!, (string)i.Arguments[2]!)).Should().Equal(
+            ("recipes-History", "History"), ("recipes-Kept", "Kept"), ("recipes-History", "History"));
+        var elements = calls.Select(i => ((ElementReference)i.Arguments[0]!).Id).ToList();
+        elements[1].Should().NotBe(elements[0], "Kept scrolls an element of its own");
+        elements[2].Should().NotBe(elements[1]);
     }
 
     [Fact]

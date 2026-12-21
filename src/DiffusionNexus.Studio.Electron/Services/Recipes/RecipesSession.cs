@@ -67,6 +67,16 @@ public sealed class RecipesSession(
     private Task? _installedStart;
     private bool _readingList;
     private bool _readListAgain;
+
+    // The reads of the store begun so far, and while the old recipes' import has just ended, the number of the last read
+    // begun before its end: the session says "bringing over" until a later read has landed (review round 2). The page reads
+    // _bringingOver alone, never the store's flag (review round 3): true once the session learns the store brings over,
+    // false only when that read has landed. _importEnded: the end was seen, so a late look at the store's flag sets nothing.
+    private int _readsBegun;
+    private int? _importEndedAfterRead;
+    private bool _bringingOver;
+    private bool _importEnded;
+    private string? _listProblem;
     private bool _readingInstalled;
     private bool _readInstalledAgain;
     private InstalledAnswer _installed = InstalledAnswer.NotYet;
@@ -88,8 +98,31 @@ public sealed class RecipesSession(
     /// <summary>The recipe the page opened last; its page then offers the way back to the view.</summary>
     public long? OpenedFromList { get; set; }
 
-    /// <summary>The first read of the store has answered.</summary>
+    /// <summary>A read of the store has succeeded: <see cref="Items"/> is a list the store gave (review round 1: never after a failed read alone).</summary>
     public bool HasList { get; private set; }
+
+    /// <summary>Why the last read of the store failed; null once a read succeeded again. The cards stay the last good list.</summary>
+    public string? ListProblem
+    {
+        get { lock (_gate) return _listProblem; }
+    }
+
+    /// <summary>
+    /// The old app's recipes are coming over right now, and still after the import ended, until a read of the store that began
+    /// after its end has landed (review round 2), or failed: the last recipe's read may be on its way, and the cards before it
+    /// would say "No recipes yet". Then <see cref="Changed"/> is raised once. The session's own state (review round 3): true
+    /// from the moment it learns that the store brings over (<see cref="IRecipes.BringingOldRecipesOverChanged"/>, or
+    /// <see cref="IRecipes.IsBringingOldRecipesOver"/> at its start), so there is no moment between the store's flag and the
+    /// session's tail in which the page sees neither. An import with nothing to do never says it.
+    /// </summary>
+    public bool IsBringingOldRecipesOver
+    {
+        get
+        {
+            lock (_gate)
+                return _bringingOver;
+        }
+    }
 
     /// <summary>Every card, in no particular order; the page sorts and filters.</summary>
     public IReadOnlyList<RecipeItem> Items => Volatile.Read(ref _list);
@@ -141,6 +174,18 @@ public sealed class RecipesSession(
 
         // Outside the lock: the read raises Changed, and a listener must never run under it.
         recipes.Changed += OnRecipesChanged;
+        recipes.BringingOldRecipesOverChanged += OnBringingOverChanged;
+
+        // Asked after the listener is in place: an end that comes now is heard, and then this look sets nothing.
+        if (recipes.IsBringingOldRecipesOver)
+        {
+            lock (_gate)
+            {
+                if (!_importEnded)
+                    _bringingOver = true;
+            }
+        }
+
         _ = Complete(RefreshListAsync(), started);
         return started.Task;
     }
@@ -203,6 +248,10 @@ public sealed class RecipesSession(
 
         while (true)
         {
+            int read;
+            lock (_gate)
+                read = ++_readsBegun;
+
             try
             {
                 ListReads++;
@@ -210,16 +259,23 @@ public sealed class RecipesSession(
                 if (!_disposed)
                 {
                     ApplyList(stored);
+                    Landed(read);
                     Raise();
                 }
             }
-            catch (Exception)
+            catch (OperationCanceledException) when (_life.IsCancellationRequested)
             {
-                // The window went, or the store's folder could not be read: the cards stay as they were, and the next change
-                // reads again.
-                if (!HasList && !_disposed)
+                // The window went.
+            }
+            catch (Exception ex)
+            {
+                // The store's folder could not be read: the cards stay the last good list (none before the first), the page
+                // says why, and "Try again" or the next change reads again. Never "no recipes" (review round 1).
+                if (!_disposed)
                 {
-                    HasList = true;
+                    lock (_gate)
+                        _listProblem = ex.Message;
+                    Landed(read);
                     Raise();
                 }
             }
@@ -233,6 +289,19 @@ public sealed class RecipesSession(
                 }
 
                 _readListAgain = false;
+            }
+        }
+    }
+
+    /// <summary>A read landed: one that began after the import ended ends "bringing over".</summary>
+    private void Landed(int read)
+    {
+        lock (_gate)
+        {
+            if (_importEndedAfterRead is { } last && read > last)
+            {
+                _importEndedAfterRead = null;
+                _bringingOver = false;
             }
         }
     }
@@ -271,6 +340,7 @@ public sealed class RecipesSession(
             _stored = byId;
             Volatile.Write(ref _list, [.. items.Values]);
             HasList = true;
+            _listProblem = null;
         }
     }
 
@@ -430,6 +500,39 @@ public sealed class RecipesSession(
 
     private void OnLibraryChanged() => _ = RefreshInstalledAsync();
 
+    /// <summary>
+    /// The import starts: the page says so. It ends: the session goes on saying so until a read that begins now has landed
+    /// (that read raises <see cref="Changed"/>).
+    /// </summary>
+    private void OnBringingOverChanged()
+    {
+        if (recipes.IsBringingOldRecipesOver)
+        {
+            lock (_gate)
+            {
+                if (_disposed || _importEnded)
+                    return;
+
+                _bringingOver = true;
+            }
+
+            Raise();
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+
+            _importEnded = true;
+            _bringingOver = true;
+            _importEndedAfterRead = _readsBegun;
+        }
+
+        _ = RefreshListAsync();
+    }
+
     // The library opened (or failed): what is installed is read.
     private void OnDatabaseChanged()
     {
@@ -453,6 +556,7 @@ public sealed class RecipesSession(
 
         _life.Cancel();
         recipes.Changed -= OnRecipesChanged;
+        recipes.BringingOldRecipesOverChanged -= OnBringingOverChanged;
         library.CardsChanged -= OnLibraryChanged;
         downloads.Changed -= OnLibraryChanged;
         database.Changed -= OnDatabaseChanged;

@@ -29,9 +29,12 @@ public sealed record RecipeOpened(CivitaiImageRecipe? Recipe, RecipeOpenProblem 
 public sealed record RecipeChange(int Done, int NewerFormatLeft, string? Problem);
 
 /// <summary>What deleting did (#49).</summary>
-/// <param name="Deleted">Recipe folders deleted.</param>
+/// <param name="Deleted">Recipe folders this call deleted (one another Studio deleted meanwhile is not counted).</param>
 /// <param name="BytesFreed">What they held.</param>
-/// <param name="Problem">"Could not delete {N recipes}: {first reason}"; null when every one went.</param>
+/// <param name="Problem">"Could not delete {N recipes}: {reason}", one such sentence per reason with the number of recipes that
+/// have it, the open files first, joined by a blank (review round 3); null when every one went. No sentence names a path or
+/// holds an error's own text ("a file of them is open in another program. Try again in a moment.", "they could not be
+/// removed from disk. Try again in a moment.").</param>
 public sealed record RecipeDelete(int Deleted, long BytesFreed, string? Problem);
 
 /// <summary>
@@ -62,6 +65,15 @@ public interface IRecipes
     /// </summary>
     Task StartAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// The old app's recipes are being brought over right now (review round 1 of #49): from the start of the copy until it
+    /// ended, whatever way it ended. Never set for a start that has nothing to bring over.
+    /// </summary>
+    bool IsBringingOldRecipesOver { get; }
+
+    /// <summary><see cref="IsBringingOldRecipesOver"/> changed; not on the UI thread.</summary>
+    event Action? BringingOldRecipesOverChanged;
+
     /// <summary>Every saved recipe, unreadable ones included; read off the caller's thread. Unchanged recipes are not parsed again.</summary>
     Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default);
 
@@ -74,6 +86,6 @@ public interface IRecipes
     /// <summary>Deletes the recipes' folders, unreadable ones too. A failure on one does not stop the others. Only after the user said yes.</summary>
     Task<RecipeDelete> DeleteAsync(IReadOnlyCollection<long> imageIds, CancellationToken ct = default);
 
-    /// <summary>A recipe was saved, changed, deleted or brought over; not on the UI thread.</summary>
+    /// <summary>A recipe was saved, changed, deleted or brought over (each as it lands); not on the UI thread.</summary>
     event Action<long>? Changed;
 }

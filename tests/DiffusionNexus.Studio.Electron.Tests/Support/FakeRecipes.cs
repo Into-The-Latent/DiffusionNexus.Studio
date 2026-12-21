@@ -116,11 +116,35 @@ internal sealed class FakeRecipes : IRecipes
         return Task.CompletedTask;
     }
 
+    public bool IsBringingOldRecipesOver { get; private set; }
+
+    public event Action? BringingOldRecipesOverChanged;
+
+    /// <summary>How many handlers listen to <see cref="BringingOldRecipesOverChanged"/>.</summary>
+    public int BringingOverListeners => BringingOldRecipesOverChanged?.GetInvocationList().Length ?? 0;
+
+    /// <summary>
+    /// The old app's recipes start or stop coming over, as the real start says it: the flag first, then the event.
+    /// <paramref name="say"/> false stops in between (the moment the flag is down and its event not raised yet).
+    /// </summary>
+    public void SetBringingOver(bool running, bool say = true)
+    {
+        IsBringingOldRecipesOver = running;
+        if (say)
+            BringingOldRecipesOverChanged?.Invoke();
+    }
+
+    /// <summary>When set, a read of the store fails with it (after its gate).</summary>
+    public Exception? ListFails { get; set; }
+
     public async Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default)
     {
         Interlocked.Increment(ref _listCalls);
         if (ListGate is { } gate)
             await gate.Task;
+
+        if (ListFails is { } failure)
+            throw failure;
 
         return Stored;
     }
@@ -153,8 +177,14 @@ internal sealed class FakeRecipes : IRecipes
         return Task.FromResult(new RecipeChange(done, newer, problem));
     }
 
+    /// <summary>When set, a delete throws it (a failure the service did not foresee).</summary>
+    public Exception? DeleteThrows { get; set; }
+
     public Task<RecipeDelete> DeleteAsync(IReadOnlyCollection<long> imageIds, CancellationToken ct = default)
     {
+        if (DeleteThrows is { } thrown)
+            return Task.FromException<RecipeDelete>(thrown);
+
         int deleted = 0, failed = 0;
         long freed = 0;
         var gone = new List<long>();
