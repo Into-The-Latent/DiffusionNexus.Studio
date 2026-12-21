@@ -860,6 +860,8 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
 - **Owed recipes** (owner, after Task 1): the marker `old-app-recipes-read` lists, one per line, the ids still to bring over
   (since review round 1: written before the first copy, each id taken off as it is settled; a copy that failed for a passing
   reason stays on it); the next start tries only those and drops one the old folder no longer has. An empty marker: done.
+  Since review round 2 the first marker also leaves out `old-app-recipes-not-wanted`, the ids deleted or saved in Studio
+  while there was no marker yet.
 - **A newer Studio's recipe** has the broken card's title "Recipe could not be read" and the byline "Made by a newer
   version of DiffusionNexus Studio". A broken recipe whose folder is gone is dated "now".
 - **Small pictures:** `RecipePreviews` makes them `DatasetPreviews`' way (SkiaSharp, 480 px WebP) in `cache\recipes`,
@@ -899,13 +901,15 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   the moment it is settled (copied, already there, no `recipe.json`, old folder gone); a copy that failed for a passing
   reason stays on it. An interrupted run leaves a marker that names exactly the rest. **A delete takes its ids off the marker
   first** (`RecipeStore.Delete`, the store owns the folder the marker lies in); one the marker names that cannot be taken off
-  is not deleted and the delete says why ("The list of old recipes still to bring over could not be changed (…)."). One
-  static lock (`OldAppRecipes.MarkerGate`) guards every read-change-write of the marker; the importer's "still on the
-  marker? target there? move the staged folder in, take the id off" is one step under it, so a delete in between wins.
-  Files are never copied under it.
+  is not deleted and the delete says why (since round 2 without a path: "Studio could not update its list of old recipes
+  right now. Try again in a moment."; and while there is no marker yet the delete puts its ids on a not-wanted list, see
+  round 2). One static lock (`OldAppRecipes.MarkerGate`) guards every read-change-write of the marker (since round 2 a lock
+  file across processes too); the importer's "still on the marker? target there? move the staged folder in, take the id
+  off" is one step under it, so a delete in between wins. Files are never copied under it.
 - **A half-failed delete left a broken card (F3).** `Directory.Delete` removed `recipe.json` and stopped at a picture another
   program held. **A delete now moves the folder aside first** (`.staging\{id}-{guid}`, one rename on the same volume: all or
-  nothing), then deletes it there. A move that fails leaves the recipe whole and says why. A moved-aside folder that cannot
+  nothing), then deletes it there. A move that fails leaves the recipe whole and says why (since round 2 the move is tried
+  patiently, and an open file is said without a path). A moved-aside folder that cannot
   be deleted is gone for the user (deleted, its bytes freed, never listed or counted: `.staging` is no picture id) and the
   store's day-old cleanup removes it at a later start.
 - **A failed first read said "No recipes yet" (F4).** `RecipesSession.ListProblem` holds why the last read failed; `HasList`
@@ -913,7 +917,8 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   (no cards, no counter, no History/Kept numbers); a later one keeps the last good list and shows the line above it.
 - **The numbers did not add up in SFW mode (F5).** The counter still names every recipe and their size (the disk's truth;
   "Clear history…" deletes hidden ones too) and, when the mode hides any in either view, ends "· {n} hidden by SFW mode":
-  History + Kept + hidden is its number, with or without a search. The per-view hidden line is unchanged.
+  History + Kept + hidden is its number, with or without a search. The per-view hidden line stayed as it was (since round 2
+  it names its view: "1 NSFW recipe in History hidden by SFW mode").
 - **A star click during another action was lost (F6).** While the page is busy every star is disabled (`RecipeCard.Busy`,
   part of its `ShouldRender`).
 - **One scroll place for both views (F7).** `keepScroll`'s second argument is the place's key, its third the list's identity
@@ -932,7 +937,8 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   (per id, after it left the marker) and `starting` (once, only when the marker names something to bring over);
   `IRecipes.IsBringingOldRecipesOver` and `BringingOldRecipesOverChanged` say it, true from the start of the copy until it
   ends, whatever way. The page shows "Bringing over the recipes of the old DiffusionNexus…" in its notes line meanwhile, and
-  History never says "No recipes yet" then. The session's reads stay coalesced. Headless (200 made-up recipes, the last with
+  History never says "No recipes yet" then (since round 2 the session says it until a read that began after the end has
+  landed). The session's reads stay coalesced. Headless (200 made-up recipes, the last with
   a 2 GB picture): the line stood while the page went 156, 172, 178, 187, 196 cards, never "No recipes yet", then 197 in
   History and 3 kept, the marker empty, the made-up folder unchanged.
 - **`role="heading"` inside `role="listbox"` (F11).** With `HeadingBefore`, a heading and the tiles up to the next one are a
@@ -940,4 +946,56 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   `.sgrid-group { display: contents; }`, so the layout is the grid's (headless: the heading spans the row, the group's
   display is `contents`). Tiles before the first heading stay directly in the grid. Keyboard, range and Ctrl+A work on the
   model, not the DOM; `shell.js`'s `scrollToTile` counts tiles inside groups too. A grid without headings renders byte for
-  byte as before (`WithoutHeadings_TheGridIsAsBefore`).
+  byte as before (`WithoutHeadings_TheGridIsAsBefore`). (Round 2: the group's `@key` is `GroupKeyBefore`'s name when the
+  page gives one, so a heading's count can change without rebuilding its tiles.)
+
+### #49 review round 2 (2026-12-21)
+
+- **A recipe deleted before the first marker came back (G1).** A first start that failed before its marker (the old app's
+  place could not be asked, the disk refused the marker) left no list to take an id off: a recipe pasted and deleted in
+  Studio (an id the old app also has) was recorded nowhere, and the next start copied it back. **While there is no marker, a
+  delete puts its ids on `old-app-recipes-not-wanted`** in Studio's recipes folder (one id per line, the marker's reading
+  rules, added, never twice), under the same locks as the marker; one that cannot be written keeps the recipes and the
+  delete says why. The first marker leaves those ids out; once it is written the list is deleted (one that cannot go harms
+  nothing: with a marker it is neither read nor written, and a later start deletes it). With a marker nothing changed.
+  The delete's and the save's call is `OldAppRecipes.KeepAway` (it replaced `TakeOffBeforeDelete`).
+- **A delete failed while the picture was being read (G2).** The rename of round 1 meets Windows' rule that no folder with
+  an open file in it is renamed, also one opened sharing delete (the picture endpoint, a preview, a virus scanner). The move
+  is tried with `AtomicFile.Patiently` (five tries, 60 ms apart). One that still fails on a sharing violation or no access
+  keeps the recipe whole and says "Could not delete 1 recipe: a file of it is open in another program. Try again in a
+  moment." (`RecipeStore.HeldReason`; "2 recipes: a file of them is open …" when every one that stayed was held; mixed
+  reasons keep the first one, as before). A list that cannot be changed says "Studio could not update its list of old
+  recipes right now. Try again in a moment." (`OldAppRecipes.ListProblemText`). No delete sentence names a path any more.
+  The test makes "a moment later" without a clock: the store's seam `MovingAside` closes the reader before the second try.
+- **A star or a search rebuilt every card of its day group (G3).** The group's `@key` was the heading's text, which holds
+  the count. The grid has `GroupKeyBefore` beside `HeadingBefore`: the page passes the group's name ("Today", "This week",
+  "October 2026"), so a new count renders the heading and only the cards that changed. Without it the heading's text is the
+  key, as before; a grid without headings renders byte for byte as before.
+- **Two "hidden by SFW mode" numbers on one screen (G4).** The counter (both views) stays; the note under it names its
+  view: "1 NSFW recipe in History hidden by SFW mode", "2 NSFW recipes in Kept hidden by SFW mode".
+- **The star test was flaky (G5).** bunit's `Click()` does not wait when the renderer is still busy with a render a read
+  started on the pool, so a look right after it can see the page before the click. The star test, and the round-1 tests
+  that looked right after a click (`WhileADeleteRuns_…`'s dialog, `DownloadMissing_TwoSnapshots…`'s button), wait for what
+  the click did (`WaitForAssertion`). The star test still fails for a star that selects (checked: three of three).
+- **"No recipes yet" flashed at the end of the import (G6).** The last recipe's read was on its way when the store's flag
+  dropped, and the page rendered the list from before it. `RecipesSession.IsBringingOldRecipesOver` stays true after the
+  store's flag dropped until a read that began after the drop has landed (a failed read too); that read raises `Changed`
+  once. The page has no rule of its own for it.
+- **Two Studios could undo each other's marker change (G7).** `MarkerGate` is one process's lock; the stable and a dev build
+  share the folder. Every read-change-write of the marker and of the not-wanted list (the importer's "still on the marker?
+  target there? move in, take off" included) also holds the lock file `old-app-recipes.lock`, opened sharing nothing for the
+  step and asked with `AtomicFile.Patiently` (a quarter of a second at most). Order: the store's lock, `MarkerGate`, the
+  file; the importer never takes the store's lock. A delete that cannot have the file keeps its recipes and says the
+  sentence of G2; an import step leaves its id owed; a first start copies nothing. The lock file stays in place and is no
+  recipe (it is a file, the store lists folders). Tested with a second handle in this process.
+- **A paste raced the importer (G8).** `RecipeStore.Save` of a recipe Studio does not have yet calls `KeepAway` first, before
+  it looks at the folder: an owed id leaves the marker (or, without one, goes on the not-wanted list), so Studio's own copy
+  wins and the importer's check under the locks skips the id. A list that cannot be changed does not stop the save (then the
+  narrow race of before remains). Several round-1 tests now pass by the save alone; the delete's own take-off has its own
+  test with a folder written without a save.
+- **The marker was written without a flush (G9).** The marker and the not-wanted list are written with
+  `AtomicFile.WriteAllText(…, durable: true)` (`OldAppRecipes.WriteIds`), as the downloads' list.
+- **Test gap (M4).** A marker that cannot be read keeps every recipe the delete was asked for and says why
+  (`Delete_WhenTheMarkerCannotBeRead_KeepsAll_AndSaysWhy`). Mutations checked against the new tests: the unreadable marker
+  read as "names none" (M4), a delete without a marker that records nothing, a first marker that ignores the list, no lock
+  file in the delete or in the import step, a save that keeps nothing away, a delete without patience: each fails them.

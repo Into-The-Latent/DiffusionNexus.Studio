@@ -31,7 +31,9 @@ public sealed record RecipeChange(int Done, int NewerFormatLeft, string? Problem
 /// <summary>What deleting did (#49).</summary>
 /// <param name="Deleted">Recipe folders deleted.</param>
 /// <param name="BytesFreed">What they held.</param>
-/// <param name="Problem">"Could not delete {N recipes}: {first reason}"; null when every one went.</param>
+/// <param name="Problem">"Could not delete {N recipes}: {first reason}"; null when every one went. When every one stayed
+/// because a file of it is open, the reason is the same plain sentence for all, without a path ("a file of them is open in
+/// another program. Try again in a moment.", review round 2).</param>
 public sealed record RecipeDelete(int Deleted, long BytesFreed, string? Problem);
 
 /// <summary>

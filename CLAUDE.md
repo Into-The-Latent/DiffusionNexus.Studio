@@ -145,6 +145,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     A heading and the tiles under it sit in a `div.sgrid-group` (`role="group"`, labelled by the heading, `display:
     contents`, so it takes no part in the layout); the heading itself has no ARIA role, because a heading is not allowed
     inside a listbox. One grid and one model for all groups; a grid without the parameter renders exactly as before.
+    **A group's `@key` is its heading's text unless `GroupKeyBefore` gives a stable one** (review round 2): a heading that
+    holds a count ("Today · 3 recipes") passes the group's name ("Today"), or every change of the count rebuilds the group
+    and every tile in it.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`), `RatingBar`, `FavoriteToggle`.
 - **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every
@@ -828,10 +831,26 @@ with their weights and whether they are installed.
     marker `old-app-recipes-read` in Studio's recipes folder names what is still to bring over, one id per line (empty:
     nothing). It is written with every id **before** anything is copied (a first marker that cannot be written copies
     nothing), each id leaves it as soon as it is settled, and a copy that failed for a passing reason stays on it for the
-    next start. `RecipeStore.Delete` takes its ids off the marker first (one lock with the importer,
-    `OldAppRecipes.MarkerGate`), so a recipe the user deletes never comes back, also after an import that did not finish.
-    While it runs the page says so (`IRecipes.IsBringingOldRecipesOver`) and grows with each recipe that lands. A test
-    run writes the marker into its scratch `Recipes` before the first start as a second guard.
+    next start. **`RecipeStore.Delete`, and `Save` of a recipe Studio does not have yet, keep their ids away first**
+    (`OldAppRecipes.KeepAway`, review round 2): off the marker, or, while there is no marker yet (a first start that failed
+    before it), onto `old-app-recipes-not-wanted` (one id per line), which the first marker leaves out and which goes once
+    the marker is written. So a recipe the user deletes never comes back, also after an import that did not finish or one
+    that never wrote its marker, and Studio's own copy wins over an owed one. A delete whose ids cannot be kept away keeps
+    those recipes ("Studio could not update its list of old recipes right now. Try again in a moment."); a save goes on.
+  - **Every read-change-write of the two lists holds `OldAppRecipes.MarkerGate` (this process), then the lock file
+    `old-app-recipes.lock` (opened sharing nothing, asked patiently: the stable and a dev build share the folder)**; the
+    store's own lock comes before both, and the importer never takes it. The importer's "still on the marker? target there?
+    move in, take off" is one step under them; when the lock file cannot be had the id stays owed. Both lists are written
+    durably. Files are never copied under a lock.
+  - **A delete moves the folder aside patiently** (`AtomicFile.Patiently`): Windows renames no folder with an open file in
+    it, also one opened sharing delete (the picture served to the page). One that stays open keeps the recipe whole: "Could
+    not delete {N recipes}: a file of it (them) is open in another program. Try again in a moment." No sentence of a delete
+    names a path.
+  - While the import runs the page says so (`IRecipes.IsBringingOldRecipesOver`) and grows with each recipe that lands;
+    `RecipesSession` goes on saying so until a read that began after the import ended has landed, so "No recipes yet" never
+    flashes before the last recipe. In SFW mode the note under the counter names its view ("1 NSFW recipe in History hidden
+    by SFW mode"); the counter names the hidden ones of both views. A test run writes the marker into its scratch `Recipes`
+    before the first start as a second guard.
 
 ## Releasing: the release button
 
