@@ -559,9 +559,28 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     never parsed): "from {AskedBy}", a model's "{kind} · from {AskedBy}"; the state words, the bar and the folder
     (`DownloadText.Folder(job, masked: true)`, never the path with the file name) as always, and every button acting on
     its job ("Open folder" opens Explorer at the file, outside Studio). Its message (a failure, a finished job's warning) is
-    `DownloadText.MaskedMessage`: the job's path becomes `{folder}\Mi…`, then `NsfwMask.Scrub` masks every name in it (the
-    file's names on the disk and from the source, their stems, the title, `Detail`, the address), case ignored, the longest
-    first, names under three characters skipped. A row renders on the mode's change itself, so a switch never leaves a
+    `DownloadText.MaskedMessage` (review round 1 of #65):
+    - `DownloadFailure`'s own sentences (a key, a refusal, gone, damaged, no room, a broken connection, a folder that cannot
+      be written to) are shown as they are: made of the site, sizes, drive and folder only, and a title such as "Download"
+      would garble them. Every other message goes through `NsfwMask.Sentence`.
+    - The job's path becomes `{folder}\Mi…` and is kept as it is from then on, with the target folder (the row shows both).
+    - Studio's fixed head (up to the first ": ", "The download failed") is left alone; the reason is scrubbed
+      (`NsfwMask.Scrub`, case ignored, the longest first, names under three characters skipped). **A model's names** (the
+      title, `Detail` and each of its " · " parts, the first being the version's name) only as **whole words** (no letter or
+      digit before or after; a title "Load" never makes "The downLo… failed"), their words joined by blanks (also several),
+      `_`, `-`, `+`, `.`, `%20` or nothing, and escaped. A name in a script written without blanks (Chinese, Japanese, Thai,
+      …) has no word edge and is matched as a piece. **File names, stems, paths and the address** as **pieces**, wherever
+      they stand (inside an address, `name.part`): the name on the disk, the source's name, `DownloadNames.Safe`'s name,
+      their stems, the address escaped and unescaped, each also escaped and with its blanks as `_`, `-`, `+`, `%20` or one blank.
+    - **The last guard:** the telling words of the title and the version's name (`NsfwMask.TellingWords`: every run of four
+      or more letters or digits, without `NsfwMask.NotTelling`: lora, locon, dora, model, style, version, checkpoint,
+      safetensors). When the scrubbed reason still holds one as a whole word (in a script without blanks anywhere), outside
+      the kept folders, it is not shown: "{head}. The reason names the model: switch to NSFW mode to read it.", without a
+      head "This message names the model: switch to NSFW mode to read it.". A regular expression that times out gives the
+      same sentence. The head is not looked at, so a title "Download Helper" never refuses "The download failed: …".
+    - `DownloadsPanelTests.SfwMode_EachLayerOfTheMessagesMask` has one row per layer (the full path, the name on the disk,
+      the source's name, the safe name, the address escaped and unescaped); taking one layer away fails exactly its row.
+    A row renders on the mode's change itself, so a switch never leaves a
     name on screen. "Remove it from the list?" names a masked job's folder only; "Cancel this download?" names nothing.
     The footer names one masked job "Mi… NSFW · … left". The queue's line, the drive lines (`DownloadsLive.Jobs`), the tabs'
     numbers and the footer count every job; there is no "N hidden by SFW mode" in the panel. NSFW mode is unchanged.
@@ -731,8 +750,9 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     its notes through `WaitText.MaskedNote` (`WaitText.Row(entry, now, masked)` for a gone one): a followed file's and an
     "already on your waitlist" note quote the new model's names, so they say the same "under another name"; a note Studio
     did not write (the old app's list) is left out, on a gone row `GoneText` instead. The notes' copy lives in `WaitText`
-    beside their masked forms. A sentence of a "Download" that did not queue goes through `NsfwMask.Scrub` with the entry's
-    names and file name. The tab's numbers, "{n} free", the footer's "{n} now free" and "Download all free ones" include
+    beside their masked forms (a masked note is one of Studio's fixed sentences, so it needs no guard). A sentence of a
+    "Download" that did not queue goes through `NsfwMask.Sentence` by the rule of a job's message (#65 review round 1): the
+    model's and the version's name as whole words, the file's name and stem as pieces, then the last guard. The tab's numbers, "{n} free", the footer's "{n} now free" and "Download all free ones" include
     the masked entries. **"Download" and "Download all free ones" run in the panel** (review round 1): the latter is each
     free entry the tab shows, one after the other (not the service's `DownloadAllFreeAsync`, so each row shows its own
     "Checking with Civitai…" and its own sentence); a sentence of a "Download" that did not queue shows under the row

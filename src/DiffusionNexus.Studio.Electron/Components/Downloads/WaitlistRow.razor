@@ -18,7 +18,7 @@
     var entry = Entry;
     var picture = Masked ? null : entry.PictureUrl;
     var note = Masked ? WaitText.MaskedNote(entry.Note) : entry.Note;
-    var said = Masked && Said is { } text ? NsfwMask.Scrub(text, entry.ModelName, Names(entry)) : Said;
+    var said = Masked && Said is { } text ? MaskedSaid(text, entry) : Said;
 }
 <div class="@("job wait " + entry.State.ToString().ToLowerInvariant() + (Masked ? " masked" : ""))">
     <div class="th" style="@(picture is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
@@ -85,10 +85,14 @@
 
     private (WaitlistEntry? Entry, bool Busy, string? Said, bool Masked, string Words) _shown;
 
-    // What a sentence about the entry may quote: its names and its file's. A followed file's new names are not known here;
-    // none of the waitlist's own sentences quotes them (#65).
-    private static string?[] Names(WaitlistEntry entry) =>
-        [entry.ModelName, entry.VersionName, entry.FileName, Path.GetFileNameWithoutExtension(entry.FileName)];
+    // A sentence about a masked entry (#65, review round 1): the model's and the version's name as whole words, the file's
+    // name and stem as pieces, then the last guard (a reason that still holds a telling word of them is not shown). A
+    // followed file's new names are not known here; none of the waitlist's own sentences quotes them.
+    private static string MaskedSaid(string text, WaitlistEntry entry) =>
+        NsfwMask.Sentence(text, entry.ModelName,
+            words: [entry.ModelName, entry.VersionName],
+            pieces: [entry.FileName, Path.GetFileNameWithoutExtension(entry.FileName)],
+            tellers: [entry.ModelName, entry.VersionName]);
 
     // The words that move with the clock (review round 1): "Free in 3 days" becomes "Free in 2 days" while the panel is open.
     private static string Words(WaitlistEntry entry, DateTimeOffset now) =>

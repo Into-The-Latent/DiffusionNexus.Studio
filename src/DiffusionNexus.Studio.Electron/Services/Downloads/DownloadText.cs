@@ -59,10 +59,20 @@ public static class DownloadText
             : job.Request.TargetDirectory;
 
     /// <summary>
-    /// A masked row's message (#65): the job's own sentence, with its file's path, the file's names, the model's name, its
-    /// line ("v2.0 · Krea 2") and its address masked. A path keeps its folder ("X:\Loras\Mi…"): the row shows the folder
-    /// anyway. The sentences of a failure or a hand-over can quote any of these (a path in "in use by another program", a
-    /// reason from the file system or the library), so every message goes through here, not only the ones known to.
+    /// A masked row's message (#65): the job's own sentence through <see cref="NsfwMask.Sentence"/>. The sentences of a
+    /// failure or a hand-over can quote a name (a path in "in use by another program", a reason from the transport, the file
+    /// system or the library), so every message goes through here but those <see cref="DownloadFailure"/> makes from the
+    /// site, the sizes, the drive and the folder alone (a key, a refusal, gone, damaged, no room, a broken connection, a
+    /// folder that cannot be written to), which are shown as they are: a title such as "Download" would garble them.
+    /// <list type="bullet">
+    /// <item>The job's path becomes <c>{folder}\Mi…</c>, kept as it is from then on: the row shows the folder anyway. The
+    /// folder it goes to is kept too.</item>
+    /// <item>The model's names, as whole words: the title, the line ("v2.0 · Krea 2") and each of its parts (the first is
+    /// the version's name).</item>
+    /// <item>The pieces, wherever they stand: the file's name on the disk, the source's file name, the name
+    /// <see cref="DownloadNames.Safe"/> makes of it, their stems, the address escaped and unescaped.</item>
+    /// <item>The last guard: a reason that still holds a telling word of the title or the version's name is not shown.</item>
+    /// </list>
     /// </summary>
     public static string? MaskedMessage(DownloadJob job)
     {
@@ -70,17 +80,36 @@ public static class DownloadText
         if (job.Message is not { } message)
             return null;
 
+        if (job.State == DownloadState.Failed && job.Failure is DownloadFailureKind.NeedsKey or DownloadFailureKind.Refused
+                or DownloadFailureKind.Gone or DownloadFailureKind.Damaged or DownloadFailureKind.NoSpace
+                or DownloadFailureKind.Connection or DownloadFailureKind.FolderUnusable)
+        {
+            return message;
+        }
+
         var request = job.Request;
         var masked = NsfwMask.Name(request.Title);
+        List<string?> keep = [request.TargetDirectory];
         if (!string.IsNullOrEmpty(job.FinalPath))
-            message = message.Replace(job.FinalPath, Path.Combine(Folder(job, masked: true), masked), StringComparison.OrdinalIgnoreCase);
+        {
+            var shown = Path.Combine(Folder(job, masked: true), masked);
+            message = message.Replace(job.FinalPath, shown, StringComparison.OrdinalIgnoreCase);
+            keep.Add(shown);
+        }
 
+        var parts = request.Detail.Split(" · ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var onDisk = Path.GetFileName(job.FinalPath);
         var safe = string.IsNullOrWhiteSpace(request.FileName) ? null : DownloadNames.Safe(request.FileName);
-        return NsfwMask.Scrub(message, request.Title,
-            onDisk, Path.GetFileNameWithoutExtension(onDisk),
-            request.FileName, Path.GetFileNameWithoutExtension(request.FileName),
-            safe, Path.GetFileNameWithoutExtension(safe),
-            request.Title, request.Detail, request.Url, Uri.UnescapeDataString(request.Url));
+        return NsfwMask.Sentence(message, request.Title,
+            words: [request.Title, request.Detail, .. parts],
+            pieces:
+            [
+                onDisk, Path.GetFileNameWithoutExtension(onDisk),
+                request.FileName, Path.GetFileNameWithoutExtension(request.FileName),
+                safe, Path.GetFileNameWithoutExtension(safe),
+                request.Url, Uri.UnescapeDataString(request.Url),
+            ],
+            tellers: [request.Title, parts.FirstOrDefault()],
+            keep);
     }
 }

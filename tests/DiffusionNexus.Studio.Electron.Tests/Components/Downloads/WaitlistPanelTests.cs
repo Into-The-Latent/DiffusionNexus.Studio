@@ -392,6 +392,29 @@ public sealed class WaitlistPanelTests : BunitContext
         ShowsNoName(cut.Find(".job.masked"));
     }
 
+    // Review round 1, S3: a reason that quotes the entry's names in another spelling is masked, or not shown.
+    [Theory]
+    [InlineData("The download could not be added: Velvet_Mihaila was refused.", "The download could not be added: Ve… was refused.")]
+    [InlineData("The download could not be added: Velvet  Mihaila was refused.", "The download could not be added: Ve… was refused.")]
+    [InlineData("The download could not be added: https://x.example/?n=Velvet%20Mihaila failed.",
+        "The download could not be added: https://x.example/?n=Ve… failed.")]
+    [InlineData("The download could not be added: V4 Secret is gone.", "The download could not be added: Ve… is gone.")]
+    [InlineData("The download could not be added: secret-cut.zip is gone.",
+        "The download could not be added. The reason names the model: switch to NSFW mode to read it.")]
+    [InlineData("Civitai could not be reached. Nothing was downloaded.", "Civitai could not be reached. Nothing was downloaded.")]
+    public void AMaskedEntrysSentence_InAnotherSpelling_IsMaskedOrNotShown(string said, string shown)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Entries(Secret(104));
+        _waitlist.DownloadAnswer = _ => new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, said, 104);
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent.Should().Be(shown), Patience);
+        ShowsNoName(cut.Find(".job.masked"));
+    }
+
     [Fact]
     public void AModeSwitch_UnmasksTheEntry_AndMasksItAgain()
     {

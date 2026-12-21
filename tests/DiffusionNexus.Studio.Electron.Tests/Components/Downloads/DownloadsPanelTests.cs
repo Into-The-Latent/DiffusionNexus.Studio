@@ -552,6 +552,113 @@ public sealed class DownloadsPanelTests : BunitContext
         ShowsNoName(masked);
     }
 
+    // Review round 1, S2: one row per layer of the message's mask; taking exactly that layer away fails exactly that row.
+    // Escaped beyond its blanks: the unescaped address with "%20" for its blanks is not this one.
+    private const string HfAddress = "https://huggingface.co/u/r/resolve/main/Mihaila%20Krea%20%28v3%29.safetensors";
+
+    public static TheoryData<string, string, string?, string, string, string> Layers => new()
+    {
+        {
+            // The full path, its folder another than the target folder ("Krea 2" is also a part of the line: unkept, it is masked).
+            "full path", "The file is in use by another program right now: " + @"Y:\Models\Krea 2\mihaila_krea_v3.safetensors",
+            @"Y:\Models\Krea 2\mihaila_krea_v3.safetensors", "mihaila_krea_v3.safetensors", "https://civitai.com/api/download/models/1",
+            @"The file is in use by another program right now: Y:\Models\Krea 2\Mi…"
+        },
+        {
+            // The name on the disk, shortened by the queue: neither the source's name nor the title holds it.
+            "name on disk", "The download failed: mihaila_kr.safetensors is locked.",
+            SecretFolder + @"\mihaila_kr.safetensors", "mihaila_krea_v3.safetensors", "https://civitai.com/api/download/models/1",
+            "The download failed: Mi… is locked."
+        },
+        {
+            // The source's name with a character the queue makes safe: quoted as the queue writes it.
+            "safe name", "The download failed: the file name \"mihaila_krea_v3.safetensors\" does not fit the folder.",
+            null, "mihaila:krea_v3.safetensors", "https://civitai.com/api/download/models/1",
+            "The download failed: the file name \"Mi…\" does not fit the folder."
+        },
+        {
+            // The source's name as the source sent it, before the queue made it safe.
+            "source name", "The download failed: the source names its file \"mihaila:krea_v3.safetensors\".",
+            null, "mihaila:krea_v3.safetensors", "https://civitai.com/api/download/models/1",
+            "The download failed: the source names its file \"Mi…\"."
+        },
+        {
+            "escaped address", $"The download failed: GET {HfAddress} answered 403.",
+            null, "mihaila_krea_v3.safetensors", HfAddress, "The download failed: GET Mi… answered 403."
+        },
+        {
+            "unescaped address", "The download failed: GET https://huggingface.co/u/r/resolve/main/Mihaila Krea (v3).safetensors answered 403.",
+            null, "mihaila_krea_v3.safetensors", HfAddress, "The download failed: GET Mi… answered 403."
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(Layers))]
+    public void SfwMode_EachLayerOfTheMessagesMask(string layer, string message, string? finalPath, string fileName, string url, string shown)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Secret() with { FileName = fileName, Url = url }, DownloadState.Failed, 20 * MB, 228 * MB,
+            failure: DownloadFailureKind.Other, message: message, finalPath: finalPath));
+
+        var masked = Masked(OpenPanel());
+
+        masked.QuerySelector(".s.bad")!.TextContent.Trim().Should().Be(shown, layer);
+        ShowsNoName(masked);
+    }
+
+    // Review round 1, S3: the transport's free text quotes the name in another spelling.
+    private const string ReasonNamesIt = "The download failed. The reason names the model: switch to NSFW mode to read it.";
+
+    [Theory]
+    [InlineData("The download failed: Mihaila_Krea refused the connection.", "The download failed: Mi… refused the connection.")]
+    [InlineData("The download failed: Mihaila  Krea refused the connection.", "The download failed: Mi… refused the connection.")]
+    [InlineData("The download failed: https://files.example/get?name=Mihaila%20Krea&t=1 answered 403.",
+        "The download failed: https://files.example/get?name=Mi…&t=1 answered 403.")]
+    [InlineData("The download failed: v3 Velvet is missing.", "The download failed: Mi… is missing.")]
+    [InlineData("The download failed: velvet-edition.zip is gone.", ReasonNamesIt)]
+    [InlineData("The download failed: https://files.example/mihaila-v9.zip answered 404.", ReasonNamesIt)]
+    [InlineData("Mihaila's file broke.", "This message names the model: switch to NSFW mode to read it.")]
+    [InlineData("The download failed: the server answered 500.", "The download failed: the server answered 500.")]
+    public void SfwMode_AReasonInAnotherSpelling_IsMaskedOrNotShown(string message, string shown)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Secret(), DownloadState.Failed, 20 * MB, 228 * MB, failure: DownloadFailureKind.Other, message: message));
+
+        var masked = Masked(OpenPanel());
+
+        masked.QuerySelector(".s.bad")!.TextContent.Trim().Should().Be(shown);
+        ShowsNoName(masked);
+        masked.QuerySelector(".s.bad")!.TextContent.Should().NotContainEquivalentOf("Krea");
+    }
+
+    // Review round 1, S1 and S3: a title of common words never garbles Studio's own words, nor turns them into the refusal.
+    [Theory]
+    [InlineData("The download failed: the server answered 500.", "The download failed: the server answered 500.")]
+    [InlineData("The download failed: download helper.safetensors is locked", "The download failed: Do… is locked")]
+    [InlineData("The download failed: Download Helper could not be read.", "The download failed: Do… could not be read.")]
+    public void SfwMode_ATitleOfCommonWords_ReadsCorrectly(string message, string shown)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Request("Download Helper", "h", nsfw: true) with { Detail = "v1 · SDXL", FileName = "download helper.safetensors" },
+            DownloadState.Failed, 20 * MB, 228 * MB, failure: DownloadFailureKind.Other, message: message));
+
+        var row = Masked(OpenPanel());
+
+        row.QuerySelector(".s.bad")!.TextContent.Trim().Should().Be(shown);
+        row.QuerySelector(".s.bad")!.TextContent.Should().NotContainEquivalentOf("helper");
+    }
+
+    // DownloadFailure's own sentences (a key, a refusal, …) hold no name: shown as they are, whatever the title.
+    [Fact]
+    public void SfwMode_AFixedFailureSentence_IsShownAsItIs()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Request("Download Settings", "k", nsfw: true), DownloadState.Failed, failure: DownloadFailureKind.NeedsKey,
+            message: "Civitai wants a key for this download. Add one in Settings."));
+
+        Masked(OpenPanel()).QuerySelector(".s.bad")!.TextContent.Should().Contain("Civitai wants a key for this download. Add one in Settings.");
+    }
+
     [Fact]
     public void SfwMode_AFinishedMaskedJobsWarning_HoldsNoName()
     {

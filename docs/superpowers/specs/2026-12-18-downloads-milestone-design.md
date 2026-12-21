@@ -1346,3 +1346,30 @@ something" (plan `plans/2026-12-21-masked-nsfw-downloads.md`).
 - **D7, NSFW mode:** nothing changes (tests pin a row's whole markup).
 - A row renders on the mode's change itself (`DownloadRow` subscribes; `WaitlistRow.Masked` is part of its change check),
   so a switch to SFW never leaves a name on screen, and a switch back unmasks it.
+
+### #65 review round 1 (2026-12-21)
+
+0 big and 3 small findings, all in the masking of a message.
+
+- **S1, a short title that is a common word garbled Studio's words** ("Load" made "The downLo… failed"). A model's names
+  (the title, `Detail` and its " · " parts, a waitlist entry's model and version name) are replaced only as whole words
+  (no letter or digit before or after, `Regex.Escape`, IgnoreCase, CultureInvariant, a match timeout); file names, stems,
+  paths and addresses stay pieces. `NsfwMask.Scrub(text, name, words, pieces, keep)`. Two more rules settle what the
+  whole-word rule alone left: a message's fixed head (up to the first ": ") is left alone, as "File" is a whole word of
+  "The file is saved, …"; and `DownloadFailure`'s own sentences are shown as they are (they hold the site, sizes, drive
+  and folder only; a title "Download" would garble "Civitai wants a key for this download."). A name in a script written
+  without blanks (Chinese, Japanese, Thai, …) has no word edge: it is matched as a piece (`東京の夜` inside
+  `ダウンロード東京の夜が…` is masked).
+- **S2, four layers no test told apart.** `SfwMode_EachLayerOfTheMessagesMask` has a row per layer: the full path (its
+  folder another than the target folder: the path's replacement is kept as it is, so its "Krea 2" is not masked as a part
+  of the line), the name on the disk (shortened), the source's name (with a ":"), the safe name, the address escaped
+  beyond its blanks (`%28`) and unescaped. Each layer taken away failed exactly its row.
+- **S3, the name in another spelling inside a free-form reason.** A model's name matches with its words joined by blanks
+  (also several), `_`, `-`, `+`, `.`, `%20` or nothing, and escaped; a piece also escaped and with its blanks as `_`, `-`,
+  `+`, `%20` or one blank. Then the last guard (`NsfwMask.Sentence`): a reason that still holds a telling word of the title
+  or the version's name (`TellingWords`: runs of four or more letters or digits, without lora, locon, dora, model, style,
+  version, checkpoint, safetensors) as a whole word, outside the kept folders, is not shown: "{head}. The reason names the
+  model: switch to NSFW mode to read it." (without a head: "This message names the model: switch to NSFW mode to read
+  it."). The head is not looked at, so "Download Helper" keeps "The download failed: the server answered 500.". The
+  waitlist's "Download" sentence goes through the same `Sentence`. A masked waitlist note gets no guard: `MaskedNote`
+  returns only Studio's fixed sentences, which a guard could only refuse wrongly.
