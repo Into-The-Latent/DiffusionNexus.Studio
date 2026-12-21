@@ -78,6 +78,21 @@ public sealed class CivitaiOffersModelKindTests
     }
 
     [Fact]
+    public async Task AModelFileWithoutAKind_IsRefused_BeforeTheLibraryIsRead()
+    {
+        // A model is never downloaded on a guess, and the refusal comes before the library is read (review round 1 of #54:
+        // no test held that).
+        Page(Mixed("SDXL 1.0", "newXL.safetensors", "Flux.1 D", "fluxDev_fp8.safetensors"));
+        var offer = (await Offers().FindAsync(PageId)).Offer!;
+        _library.Invocations.Clear();
+
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [Newest, Older])], null, false, "a link");
+
+        (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
+        _library.Verify(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Fact]
     public async Task ALinkToAnOlderSdxlVersion_OnAFluxGgufPage_ProposesCheckpoint()
     {
         Page(Mixed("Flux.1 D", "flux-Q8_0.gguf", "SDXL 1.0", "oldXL.safetensors"));
