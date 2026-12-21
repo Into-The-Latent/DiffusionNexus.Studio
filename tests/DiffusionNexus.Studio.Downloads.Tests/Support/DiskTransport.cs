@@ -23,6 +23,9 @@ internal sealed class DiskTransport(object disk, Action moment) : IFileTransport
     /// <summary>How many more deletes are refused (another program holds the part).</summary>
     public int DeleteFailures;
 
+    /// <summary>When set, a cancelled fetch ends only once this has ended (a transfer that takes a moment to unwind).</summary>
+    public volatile Task? CancelsWaitFor;
+
     /// <summary>The process ended (a kill): this transport writes and deletes nothing from now on, and its fetches never end.</summary>
     public bool IsCut => _cut;
 
@@ -114,6 +117,17 @@ internal sealed class DiskFetch(DiskTransport transport, TransportRequest reques
     public void Cancelled()
     {
         // A killed process ends no fetch.
+        if (transport.CancelsWaitFor is { } unwinding)
+        {
+            unwinding.ContinueWith(_ => Unwound(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            return;
+        }
+
+        Unwound();
+    }
+
+    private void Unwound()
+    {
         if (!transport.IsCut)
             _result.TrySetCanceled(Token);
     }

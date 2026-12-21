@@ -456,7 +456,7 @@ public sealed partial class DownloadQueueTests
         before.Pause(job.Id);
         await StateIs(before, "civitai:file:1", DownloadState.Paused);
         before.Dispose();
-        var list = JsonNode.Parse(File.ReadAllText(ListFile))!;
+        var list = JsonNode.Parse(await SettledListAsync())!;
         list["jobs"]![0]!["job"]!["finalPath"] = Path.Combine(_root, "elsewhere.safetensors");
         File.WriteAllText(ListFile, list.ToJsonString());
 

@@ -16,6 +16,9 @@ internal static class Keys
 
     public static string Content(string key) => $"content of {key} " + new string('#', int.Parse(key[1..]) * 3);
 
+    /// <summary>What another program wrote over a key's finished file: never a key's content, never its size, never twice the same.</summary>
+    public static string Stranger(string key, int step) => $"another program's file {step} where {key} lay, of another size";
+
     public static DownloadRequest Request(string key, string folder) => new()
     {
         Key = key,
@@ -30,6 +33,9 @@ internal static class Keys
         Sha256 = key == "k6" ? null : Wait.Sha256(Content(key)),
         AskedBy = "a test",
     };
+
+    /// <summary>A held file is read again ten times this far apart: short, so a held file costs the runs little time.</summary>
+    public static readonly TimeSpan HeldFileRetry = TimeSpan.FromMilliseconds(5);
 
     public static IStudioSettingsStore Settings(int limit)
     {
@@ -54,12 +60,27 @@ internal sealed class CheckingHandler(int seed) : IDownloadKindHandler
     /// <summary>Without chaos: what it answers (null: added).</summary>
     public volatile string? Answer;
 
+    /// <summary>The drive is away a moment (the test moved the finished files aside): a file not found is not handed over wrongly.</summary>
+    public volatile bool Away;
+
+    /// <summary>Its process was killed: from now on it hands nothing over and reads nothing (a killed process does nothing).</summary>
+    public volatile bool Dead;
+
     public ConcurrentQueue<string> Wrong { get; } = new();
 
     public async Task<string?> ArrivedAsync(DownloadJob job, string finalPath, string? sha256, CancellationToken ct)
     {
+        if (Dead)
+            return "The file is saved, but Studio could not add it to the library: Studio was killed.";
+
         string? text = null;
         try { text = File.ReadAllText(finalPath); }
+        catch (IOException ex) when (ex is not (FileNotFoundException or DirectoryNotFoundException) || Away)
+        {
+            // Another program holds it, or its drive went away after the queue looked: the library could not read it now,
+            // as the real handler would say. Not a wrong file.
+            return "The file is saved, but Studio could not add it to the library: it could not be read right now.";
+        }
         catch (IOException) { }
 
         if (text != Keys.Content(job.Request.Key))
@@ -85,25 +106,140 @@ internal sealed class CheckingHandler(int seed) : IDownloadKindHandler
 }
 
 /// <summary>
+/// What the user had asked of jobs at a kill point, which a fresh queue must keep: the jobs paused (and not continued since),
+/// and the jobs whose Remove was pressed while their part held bytes (with that number).
+/// </summary>
+internal sealed record Asked(IReadOnlyDictionary<Guid, string> Paused, IReadOnlyDictionary<Guid, (string Key, long Bytes)> Removed)
+{
+    public static Asked None { get; } = new(new Dictionary<Guid, string>(), new Dictionary<Guid, (string, long)>());
+
+    public string Signature =>
+        string.Join(",", Paused.Keys.Order()) + ";" + string.Join(",", Removed.Keys.Order());
+}
+
+/// <summary>
 /// Kill points: the list and the LoRA folder, taken after every disk change of the transport and every save of the list
-/// (identical ones once). Each is replayed: a fresh queue on that disk must keep every guarantee against what the list said.
+/// (identical ones once), with what the user had asked by then (<see cref="Asked"/>). Each is replayed: a fresh queue on that
+/// disk must keep every guarantee against what the list said and what the user asked.
 /// </summary>
 internal sealed class KillReplay(string root, string loras, string list)
 {
-    public sealed record Moment(string List, Dictionary<string, string> Files);
+    public sealed record Moment(string List, Dictionary<string, string> Files, Asked Asked);
 
     private readonly object _gate = new();
     private readonly List<Moment> _moments = [];
     private readonly HashSet<string> _seen = [];
+    private readonly Dictionary<Guid, string> _paused = [];
+    private readonly Dictionary<Guid, (string Key, long Bytes)> _removed = [];
+    private volatile bool _suspended;
 
     public List<Moment> Moments
     {
         get { lock (_gate) return [.. _moments]; }
     }
 
+    /// <summary>No kill point is taken meanwhile (the test moved or holds a file: no disk Studio could be killed on).</summary>
+    public bool Suspended
+    {
+        get => _suspended;
+        set => _suspended = value;
+    }
+
+    // ---------- what the user asked ----------
+
+    /// <summary>Pause was pressed on a job that ran or waited, and its save went through: from now on it must stay paused.</summary>
+    public void Paused(Guid id, string key)
+    {
+        lock (_gate) _paused[id] = key;
+    }
+
+    /// <summary>Continue (or Try again) was pressed on a job: its pause and its removal no longer bind.</summary>
+    public void Resumed(Guid id)
+    {
+        lock (_gate)
+        {
+            _paused.Remove(id);
+            _removed.Remove(id);
+        }
+    }
+
+    public void ResumedAll()
+    {
+        lock (_gate) _paused.Clear();
+    }
+
+    /// <summary>
+    /// A key was asked for: a failed job of it is queued again, and a new job of it may come. A job of it that is paused now
+    /// stays paused (an add never continues a paused job), so its pause still binds; any other pause of the key no longer does.
+    /// </summary>
+    public void Added(string key, IReadOnlyList<DownloadJob> now)
+    {
+        lock (_gate)
+        {
+            foreach (var id in _paused.Where(p => p.Value == key).Select(p => p.Key).ToList())
+            {
+                if (now.FirstOrDefault(j => j.Id == id) is not { State: DownloadState.Paused })
+                    _paused.Remove(id);
+            }
+
+            foreach (var id in _removed.Where(r => r.Value.Key == key).Select(r => r.Key).ToList())
+                _removed.Remove(id);
+        }
+    }
+
+    /// <summary>Remove was pressed on a job whose part held bytes: a kill from now on never brings it back without them.</summary>
+    public void RemovePressed(Guid id, string key, long bytes)
+    {
+        lock (_gate)
+        {
+            // A removal that fails leaves the job failed, and an add then queues it again: its pause no longer binds.
+            _paused.Remove(id);
+            if (bytes > 0)
+                _removed[id] = (key, bytes);
+        }
+    }
+
+    /// <summary>The end of a run: what comes now (settling) is the test's doing, not the user's.</summary>
+    public void Forget()
+    {
+        lock (_gate)
+        {
+            _paused.Clear();
+            _removed.Clear();
+        }
+    }
+
+    public Asked Now()
+    {
+        lock (_gate)
+            return new Asked(new Dictionary<Guid, string>(_paused), new Dictionary<Guid, (string, long)>(_removed));
+    }
+
+    /// <summary>The bytes of a job's part on the disk (the part and its state are there), read under the disk's lock.</summary>
+    public static long PartBytes(DownloadJob job)
+    {
+        if (job.State == DownloadState.Done || job.FinalPath is not { } path)
+            return 0;
+
+        try
+        {
+            var part = new FileInfo(path + ".part");
+            return part.Exists && File.Exists(path + ".part.json") ? part.Length : 0;
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+    }
+
     /// <summary>Takes a kill point; the caller holds the disk's lock (or nothing else writes the folder).</summary>
     public void Capture()
     {
+        if (_suspended)
+            return;
+
+        // What was asked is read first: a pause noted once its save went through is then on the disk read below.
+        var asked = Now();
         string? text = null;
         for (var attempt = 0; attempt < 50 && text is null; attempt++)
         {
@@ -123,11 +259,11 @@ internal sealed class KillReplay(string root, string loras, string list)
             return;
 
         var files = Snapshot(loras);
-        var signature = text + "\n" + string.Join("|", files.OrderBy(f => f.Key).Select(f => f.Key + "=" + f.Value));
+        var signature = text + "\n" + string.Join("|", files.OrderBy(f => f.Key).Select(f => f.Key + "=" + f.Value)) + "\n" + asked.Signature;
         lock (_gate)
         {
             if (_seen.Add(signature))
-                _moments.Add(new Moment(text, files));
+                _moments.Add(new Moment(text, files, asked));
         }
     }
 
@@ -137,7 +273,8 @@ internal sealed class KillReplay(string root, string loras, string list)
         foreach (var file in Directory.GetFiles(folder))
         {
             try { files[Path.GetFileName(file)] = File.ReadAllText(file); }
-            catch (IOException) { }
+            catch (IOException) { } // gone since it was listed, or held a moment
+            catch (UnauthorizedAccessException) { } // its delete is pending (another handle still open): it is going
         }
 
         return files;
@@ -202,7 +339,10 @@ internal sealed class KillReplay(string root, string loras, string list)
             broken.Add($"{where}: it did not settle: " + string.Join(", ", end.Select(j => $"{j.Request.Key}={j.State} '{j.Message}'")));
     }
 
-    /// <summary>Every done job's path holds its key's content, no two done jobs share a path, no content lies there twice.</summary>
+    /// <summary>
+    /// Every done job's path holds its key's content, no two done jobs share a path unless their content is the same (two keys
+    /// of one content share one file, as decided), no content lies there twice.
+    /// </summary>
     public static IEnumerable<string> FilesBroken(string loras, DownloadQueue queue, Dictionary<string, string>? before)
     {
         var files = Snapshot(loras).Where(f => !f.Key.EndsWith(".part", StringComparison.Ordinal) && !f.Key.EndsWith(".part.json", StringComparison.Ordinal)).ToList();
@@ -221,28 +361,53 @@ internal sealed class KillReplay(string root, string loras, string list)
         }
 
         foreach (var shared in queue.Current.Jobs.Where(j => j.State == DownloadState.Done && j.FinalPath is not null)
-                     .GroupBy(j => j.FinalPath!, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+                     .GroupBy(j => j.FinalPath!, StringComparer.OrdinalIgnoreCase)
+                     .Where(g => g.Select(j => Keys.Content(j.Request.Key)).Distinct().Count() > 1))
         {
-            yield return $"two done jobs on one path {Path.GetFileName(shared.Key)}";
+            yield return $"two done jobs of different content on one path {Path.GetFileName(shared.Key)}";
         }
     }
 
+    /// <summary>
+    /// The user asks again for every done job whose file is not its own any more (another program replaced it): the queue
+    /// must fetch it again, not answer with the done job.
+    /// </summary>
+    public static async Task AskAgainForReplacedFilesAsync(DownloadQueue queue, string loras)
+    {
+        List<DownloadRequest> again = [];
+        foreach (var job in queue.Current.Jobs.Where(j => j.State == DownloadState.Done))
+        {
+            string? text = null;
+            try { text = job.FinalPath is null ? null : File.ReadAllText(job.FinalPath); }
+            catch (IOException) { }
+
+            if (text != Keys.Content(job.Request.Key))
+                again.Add(Keys.Request(job.Request.Key, loras));
+        }
+
+        if (again.Count > 0)
+            await queue.AddAsync(again);
+    }
+
     /// <summary>What a list says of its jobs.</summary>
-    public sealed record StoredJob(string Key, string State, string? FinalPath, bool Removing, bool Arrived);
+    public sealed record StoredJob(Guid Id, string Key, string State, string? FinalPath, bool Removing, bool Arrived);
 
     public static List<StoredJob> Parse(string list) =>
         [.. JsonNode.Parse(list)!["jobs"]!.AsArray().Select(j => new StoredJob(
-            (string)j!["job"]!["request"]!["key"]!,
+            Guid.Parse((string)j!["job"]!["id"]!),
+            (string)j["job"]!["request"]!["key"]!,
             (string)j["job"]!["state"]!,
             (string?)j["job"]!["finalPath"],
             (bool?)j["removing"] ?? false,
             (bool?)j["arrived"] ?? false))];
 
     /// <summary>
-    /// Right after a start on a list: nothing being removed is back, nothing else is forgotten, nothing new is there. Returns
-    /// the keys whose file is there (done, arrived, or complete under its name): they must never be fetched again.
+    /// Right after a start on a list: nothing being removed is back, nothing else is forgotten, nothing new is there, and
+    /// nothing the user paused runs or waits to run. Returns the keys whose file is there (done, arrived, or complete under
+    /// its name, and not replaced by another program): they must never be fetched again.
     /// </summary>
-    public static (List<string> Broken, HashSet<string> MustNotFetch) AfterTheStart(List<StoredJob> stored, Dictionary<string, string> files, DownloadQueue queue)
+    public static (List<string> Broken, HashSet<string> MustNotFetch) AfterTheStart(
+        List<StoredJob> stored, Dictionary<string, string> files, DownloadQueue queue, Asked asked)
     {
         var broken = new List<string>();
         var mustNot = new HashSet<string>();
@@ -264,19 +429,59 @@ internal sealed class KillReplay(string root, string loras, string list)
             }
 
             var name = s.FinalPath is null ? null : Path.GetFileName(s.FinalPath);
-            var ownThere = name is not null && files.TryGetValue(name, out var content) && content == Keys.Content(s.Key);
-            if (s.State == "Done" || s.Arrived || ownThere)
+            string? content = null;
+            var there = name is not null && files.TryGetValue(name, out content);
+            var ownThere = there && content == Keys.Content(s.Key);
+            if (((s.State == "Done" || s.Arrived) && !(there && !ownThere)) || ownThere)
                 mustNot.Add(s.Key);
         }
 
         foreach (var job in jobs.Where(j => !stored.Any(s => s.Key == j.Request.Key)))
             broken.Add($"{job.Request.Key} is in the list, but was not in it at the kill");
 
+        // A pause is kept: the job the user paused neither runs nor waits to run after the kill (its file may have arrived
+        // meanwhile, or it failed: both are fine).
+        foreach (var (id, key) in asked.Paused)
+        {
+            if (jobs.FirstOrDefault(j => j.Id == id) is { } now && (now.State == DownloadState.Queued || (now.State == DownloadState.Running && !now.HandingOver)))
+            {
+                var s = stored.FirstOrDefault(s => s.Id == id);
+                broken.Add($"{key} was paused, and after the kill it {(now.State == DownloadState.Queued ? "waits to run" : "runs")} again"
+                    + $" (the list said {s?.State}{(s?.Removing == true ? ", being removed" : "")})");
+            }
+        }
+
         return (broken, mustNot);
     }
 
-    /// <summary>A fresh queue on the moment's disk and list: it keeps every guarantee and settles.</summary>
-    public async Task<List<string>> ReplayAsync(Moment moment, int limit)
+    /// <summary>
+    /// Stored jobs whose complete file a kill may have left under their name (not done, not marked arrived or removing, the
+    /// file there, no unfinished part beside it): the start checks them. Another program may hold such a file just then.
+    /// </summary>
+    private static List<string> UnmarkedCompleteFiles(string list, Dictionary<string, string> files) =>
+        [.. Parse(list)
+            .Where(s => s.State != "Done" && !s.Arrived && !s.Removing && s.FinalPath is not null
+                && files.ContainsKey(Path.GetFileName(s.FinalPath)) && !files.ContainsKey(Path.GetFileName(s.FinalPath) + ".part"))
+            .Select(s => Path.GetFileName(s.FinalPath!))];
+
+    /// <summary>Another program opens those files without sharing (the caller disposes them); one it cannot open is skipped.</summary>
+    public static List<FileStream> HoldUnmarkedCompleteFiles(string loras, string list, Dictionary<string, string> files)
+    {
+        var held = new List<FileStream>();
+        foreach (var name in UnmarkedCompleteFiles(list, files))
+        {
+            try { held.Add(new FileStream(Path.Combine(loras, name), FileMode.Open, FileAccess.Read, FileShare.None)); }
+            catch (IOException) { }
+        }
+
+        return held;
+    }
+
+    /// <summary>
+    /// A fresh queue on the moment's disk and list: it keeps every guarantee and settles. With <paramref name="held"/>,
+    /// another program holds the files a kill left complete under their names while the queue starts.
+    /// </summary>
+    public async Task<List<string>> ReplayAsync(Moment moment, int limit, bool held = false)
     {
         var broken = new List<string>();
         foreach (var file in Directory.GetFiles(loras))
@@ -288,14 +493,29 @@ internal sealed class KillReplay(string root, string loras, string list)
         File.WriteAllText(listFile, moment.List);
         var transport = new DiskTransport(new object(), () => { });
         var handler = new CheckingHandler(1) { Chaos = false };
-        var queue = new DownloadQueue(transport, Keys.Settings(limit), new FakeKeys(), [handler], new DownloadsOptions(listFile) { FreeSpace = _ => long.MaxValue / 4 });
+        var queue = new DownloadQueue(transport, Keys.Settings(limit), new FakeKeys(), [handler], new DownloadsOptions(listFile) { FreeSpace = _ => long.MaxValue / 4, HeldFileRetry = Keys.HeldFileRetry });
+        var holds = held ? HoldUnmarkedCompleteFiles(loras, moment.List, moment.Files) : [];
         try
         {
-            await queue.StartAsync();
             var stored = Parse(moment.List);
-            var (afterStart, mustNot) = AfterTheStart(stored, moment.Files, queue);
-            broken.AddRange(afterStart);
+            List<string> afterStart;
+            HashSet<string> mustNot;
+            try
+            {
+                await queue.StartAsync();
+                if (holds.Count > 0)
+                    await Wait.Until(() => !queue.Current.Jobs.Any(j => j.Checking), "the start's check of the held files");
+                (afterStart, mustNot) = AfterTheStart(stored, moment.Files, queue, moment.Asked);
+            }
+            finally
+            {
+                holds.ForEach(h => h.Dispose());
+            }
 
+            broken.AddRange(afterStart.Select(b => held ? $"(its files held at the start) {b}" : b));
+
+            // The user asks again for what another program replaced; then everything settles.
+            await AskAgainForReplacedFilesAsync(queue, loras);
             await SettleAsync(queue, transport, limit, broken, "settling");
             var jobs = queue.Current.Jobs;
             foreach (var fetch in transport.Fetches)
@@ -318,6 +538,18 @@ internal sealed class KillReplay(string root, string loras, string list)
                 }
             }
 
+            // A Remove pressed on a job with bytes in its part: the kill comes before the removal began (the job and its part
+            // are both still there), or after its mark was saved (it is gone). The job never comes back without its bytes.
+            // A failed one may: "It was removed, but the list could not be saved" says so, and "Try again" starts over.
+            foreach (var (id, (key, bytes)) in moment.Asked.Removed)
+            {
+                if (stored.FirstOrDefault(s => s.Id == id) is not { Removing: false } s || s.State == nameof(DownloadState.Failed))
+                    continue;
+
+                if (transport.Fetches.Any(f => f.FromZero && jobs.FirstOrDefault(j => string.Equals(j.FinalPath, f.Destination, StringComparison.OrdinalIgnoreCase))?.Id == id))
+                    broken.Add($"{key}'s Remove was pressed with {bytes} bytes in its part; after the kill it came back ({s.State}) and was fetched again from zero");
+            }
+
             broken.AddRange(FilesBroken(loras, queue, moment.Files));
             broken.AddRange(handler.Wrong);
         }
@@ -329,7 +561,10 @@ internal sealed class KillReplay(string root, string loras, string list)
         return broken;
     }
 
-    /// <summary>Every kill point (or an even spread of <paramref name="cap"/> of them) replayed; the problems, each with its point.</summary>
+    /// <summary>
+    /// Every kill point (or an even spread of <paramref name="cap"/> of them) replayed; the problems, each with its point. A
+    /// point that left a complete file under a job's name unmarked is replayed once more with that file held at the start.
+    /// </summary>
     public async Task<(int Moments, int Replayed, List<string> Broken)> ReplayAllAsync(int limit, int cap)
     {
         var taken = Moments;
@@ -338,6 +573,8 @@ internal sealed class KillReplay(string root, string loras, string list)
         foreach (var (moment, index) in chosen.Select((m, i) => (m, i)))
         {
             broken.AddRange((await ReplayAsync(moment, limit)).Select(b => $"a kill at point {index}: {b}"));
+            if (UnmarkedCompleteFiles(moment.List, moment.Files).Count > 0)
+                broken.AddRange((await ReplayAsync(moment, limit, held: true)).Select(b => $"a kill at point {index}: {b}"));
             if (broken.Count > 40)
                 break;
         }

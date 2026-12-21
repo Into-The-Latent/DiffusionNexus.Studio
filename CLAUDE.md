@@ -381,7 +381,8 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   stays within 240 characters (a folder that leaves no room fails "The folder's path is too long for this file: …"), then
   `CollisionPolicy`: a file with the same SHA-256 is the download (done without a transfer), another file is never replaced
   (`{stem}_{version id}` with the id made safe too, then `_2`, `_3`, …). **A name is free only when neither it, nor
-  `<name>.part`, nor `<name>.part.json` exists and no other job holds it**; the job's own stored name is continued. Every path
+  `<name>.part`, nor `<name>.part.json` exists and no other job holds it**; the job's own stored name is continued. Each
+  existing candidate's hash is read once per naming (#53: a 6 GB file read twice held every other download). Every path
   is checked with `LiesDirectlyIn` right before it goes to the transport. A job whose name changes deletes its old part. A file
   has its final name only when it is complete and its hash is right (the transport's rule).
 - **Marks on a job** (round 1 of the review): `Removing` is set in the step that registers the removal; from then on nothing
@@ -397,7 +398,7 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   not be removed: …"; a transfer stops as a pause would). **Once begun, a removal runs to its end in the background**; the
   caller's token only ends its own wait, and the mark never stays without a removal that runs (`_removals`). Each removal owns
   its completion (round 4): a job one removal gave up on can be removed again before the first has ended, and both callers
-  get their answer.
+  get their answer. A second Remove of a job that is being removed waits for that removal's end (#53), never answers early.
 - **A pause is saved when it is pressed** (round 4): the list stores a transfer whose pause was asked for as paused before it
   has stopped (`Stored`), and closing never turns a pause into "go on". Pause all the same.
 - **What makes a file a job's own** (round 3): a job records what it left (`DownloadJob.FileSize`, and `FileSha256` when a hash
@@ -413,10 +414,20 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     OWN name taken (`ownPath`), for every other job any of the three files does.
   - Round 4: a job's file is checked with three answers (`CheckFileAsync`): its own; not its own; or not right now (its drive
     is away: "The drive is not there right now: {root}"; another program holds it: "The file is in use by another program
-    right now: {path}"). "Not right now" never closes a hand-over or forgets a done job, at the start, on a retry or on an add.
+    right now: {path}"). A held file is read again first (#53 review: ten times `DownloadsOptions.HeldFileRetry`, 200 ms,
+    apart; the caller's token ends the wait; never under the lock); a drive that is away is answered at once. "Try again"
+    checks a file under the job's stored name with no part beside it by the same rule (its hash, else its size) before the
+    collision rule. "Not right now" never closes a hand-over or forgets a done job, at the start, on a retry or on an add.
     The add compares the recorded hash too when the size matches (two versions of a LoRA often have one size).
+  - #53: the start's check of a file a kill left under the job's name has the same three answers: "not right now" fails the
+    job with that sentence and keeps its name ("Try again" and the next start look again); it is never taken for a stranger's
+    file. The collision rule looks at the job's own stored name first and never passes it over for a new one when its file
+    cannot be read (`CollisionResolution.InUse`: the job fails "The file is in use by another program right now: {path}").
+    An add that finds a handed-over done job's own file again clears its "not right now" sentence.
   - Round 4: with a hash, the collision rule looks at every existing candidate name (plain, `{stem}_{suffix}`, the numbered
-    ones up to the first gap) for the same content before it takes a free name: an earlier copy is reused.
+    ones up to the first gap) for the same content before it takes a free name: an earlier copy is reused. #53: a lone
+    `.part.json` beside such a copy does not rule it out (a transfer always has its part and never writes over a file): a
+    kill in the rename window whose name never reached the list (its save was refused) is reused, not fetched again.
   - Round 4: only a hash the transfer checked, or one computed from the file, is recorded (`FileSha256`); never the request's
     text unchecked.
   - Round 4: a file being checked at the start is `DownloadJob.Checking`: "Checking the file", counted neither as running nor
@@ -429,9 +440,14 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   sleeping network share never holds a window. A `Paused` job keeps the bytes it counted; the part is asked after the lock.
   **Every question to the disk, the network, the keys or the settings goes through `Disk(what)` first** (round 4); the test
   project switches on `DownloadQueue.WhenDiskUnderLock` (`DiskUnderLockGuard`, a module initializer), which throws when one
-  comes while the lock is held. A new disk call in the queue gets its `Disk(…)` line.
+  comes while the lock is held. A new disk call in the queue gets its `Disk(…)` line (#53: also a file's hash, the handler
+  call and `DownloadFailure.DriveOf`, through the queue's `DriveOf`).
 - **A hand-over is not a transfer** (round 2): a job whose file arrived and whose handler works on it is `HandingOver` (on
   `DownloadJob`). It holds no slot (the limit counts transfers), cannot be paused, and a removal waits for it and deletes nothing.
+  **A retried hand-over is one too** (#53: "Add it to the library", the library opening, an add of its key): `RetryAsync` sets
+  `HandingOver` and the run (a `TaskCompletionSource`) under the lock before it looks at the file and clears both at its end,
+  so a removal waits for it and the file is never handed over twice. A done job stays a finished row meanwhile (`Shown` does
+  not show it as being handed over: the queue's line counts only what its list shows).
   **Every state change ends in `Raise()`: the event and the pump**, so no path can leave a free slot unused.
 - **Same key during a removal:** the add waits for the removal to end, then the same-key rule applies (gone: a new job; the
   removal failed: that job, queued again). Never two jobs with one key: "is this key being removed?" and "add the job" are one
@@ -442,6 +458,8 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   out (`DownloadText.IsActive`): it is not running and nothing of it is "left". The queue's line ends with "{n} being added to
   your library" while there are some. "Waiting" counts queued jobs only; paused ones are named ("· {n} paused", round 4).
 - **Every removal of a job with bytes on the disk asks first** (round 4), a failed row's "Remove" too (the panel's question).
+  The answer reads the job again (#53): one that finished meanwhile, or whose file is being added, is not removed.
+- **"· checked"** on a finished row is `FileSha256` (a hash Studio compared with the file), never the request's text (#53).
 - **The queue's guarantees are tested as a whole** (`DownloadQueueGuaranteeTests.cs`, rebuilt in round 4) on `DiskTransport`, a
   fake that keeps parts and state files on the disk as the SDK does (rename, then state delete), with keys of their own
   content, shared file names and one key without a hash (`Keys`):
@@ -451,6 +469,14 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   - `KillReplay`: a kill point after every disk change and every save, each replayed with a fresh queue (nothing removed back,
     nothing forgotten, nothing fetched twice or from zero, no second copy, it settles), for a scenario (every point) and three
     random seeds (60 points each).
+  - #53: each kill point carries what the user had asked by then (`Asked`): a job paused (and not continued since) neither
+    runs nor waits to run after the start; a job whose Remove was pressed with bytes in its part never comes back to be
+    fetched from zero. A kill point is also taken right after each Pause. The random runs meet a drive that is away (its name
+    stays taken), a file another program holds and one it replaced (asked for again before settling), and files held while
+    Studio starts after a kill; a kill point with a complete file left unmarked is replayed once more with it held. A killed
+    queue does nothing more (its transport is cut, its handler dead, its saves refused), and an add keeps a paused job's
+    pause. Tests that read the list directly wait out a save and read patiently (`SettledListAsync`, `ReadPatiently`). Each of
+    the review's four mutations (no mark save, "away" read as gone, an add that ignores the file, a pause not saved) fails them.
   **New queue behaviour must pass them**; a fault they find gets its own test as well.
 - **What the row shows:** a job being handed over reads "Adding it to your library" (no bar, no Pause, no Cancel). A finished row
   whose hand-over is open has "Add it to the library" and "Remove" (asks; forgets the job, deletes nothing); a retry that finds

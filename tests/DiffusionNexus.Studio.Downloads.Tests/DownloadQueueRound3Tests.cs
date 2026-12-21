@@ -33,6 +33,38 @@ public sealed partial class DownloadQueueTests
         }
     }
 
+    /// <summary>
+    /// A file a queue may be saving this moment, read whole: a save writes beside it and moves the new file into place, and
+    /// Windows refuses a read during the move. Read again for a moment; null when the file went (a save's temp file).
+    /// </summary>
+    private static string? ReadPatiently(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return File.ReadAllText(path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or UnauthorizedAccessException)
+            {
+                // Gone, or its delete is pending (another handle still open): it is going.
+                return null;
+            }
+            catch (IOException) when (attempt < 100)
+            {
+                Thread.Sleep(5);
+            }
+        }
+    }
+
+    /// <summary>The list as it is on the disk, once no save is under way (no temp file beside it).</summary>
+    private async Task<string> SettledListAsync(string? path = null)
+    {
+        path ??= ListFile;
+        await Wait.Until(() => !File.Exists(path + ".tmp"), "the last save to end");
+        return ReadPatiently(path) ?? "";
+    }
+
     /// <summary>A list file that holds the text (one save's copy).</summary>
     private string ListAt(string text)
     {
@@ -99,7 +131,7 @@ public sealed partial class DownloadQueueTests
         transport.Fetches.Should().BeEmpty();
 
         // The mark is off: the start after that shows it failed and tries nothing.
-        await Wait.Until(() => File.ReadAllText(copy).Contains("\"removing\": false"), "the list without the mark");
+        await Wait.Until(() => (ReadPatiently(copy) ?? "").Contains("\"removing\": false"), "the list without the mark");
         var third = new FakeTransport();
         var later = await StartedQueue(third, copy);
         Job(later, Key).State.Should().Be(DownloadState.Failed);
