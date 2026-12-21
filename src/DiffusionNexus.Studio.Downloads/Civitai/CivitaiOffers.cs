@@ -226,16 +226,17 @@ public sealed class CivitaiOffers(
         var isModel = IsModelType(model.Type);
         var newestFirst = NewestFirst(model).ToList();
         var versions = newestFirst
-            .Select(v => isModel ? ModelVersionOffer(v, installed, queued, finished) : VersionOffer(v, installed, queued))
+            .Select(v => isModel ? ModelVersionOffer(model, v, installed, queued, finished) : VersionOffer(v, installed, queued))
             .ToList();
 
         var linked = linkedVersionId is { } id && versions.Any(v => v.VersionId == id) ? id : versions.FirstOrDefault()?.VersionId;
         var picture = CivitaiNsfw.SelectPreview(model, showNsfw: true);
         var safePicture = CivitaiNsfw.SelectPreview(model, showNsfw: false);
 
-        // The proposal comes from the type and the newest version's own file (a GGUF checkpoint is a diffusion model).
-        var proposedVersion = newestFirst.FirstOrDefault(v => ModelFile(v) is not null);
-        var proposedFile = proposedVersion is null ? null : ModelFile(proposedVersion);
+        // The page's proposal is the newest version's own file's (a GGUF checkpoint is a diffusion model): the cards, the one
+        // click and the dialog of several use the newest version. Every version and file has its own (#54).
+        var proposedVersion = newestFirst.FirstOrDefault(v => ModelFile(model.Type, v) is not null);
+        var proposedFile = proposedVersion is null ? null : ModelFile(model.Type, proposedVersion);
 
         return new ModelOffer(
             model.Id,
@@ -258,9 +259,17 @@ public sealed class CivitaiOffers(
             // SelectPreview prefers a still: a video is chosen only when the page has nothing else.
             IsVideoOnly = CivitaiNsfw.IsVideoAsset(picture),
             IsModel = isModel,
-            ProposedKind = isModel ? ModelKindGuess.FromCivitai(model.Type, proposedFile?.Name, CivitaiLoraMapper.SizeBytes(proposedFile), proposedVersion?.BaseModel) : null,
+            ProposedKind = isModel ? ProposalOf(model, proposedVersion, proposedFile) : null,
         };
     }
+
+    /// <summary>
+    /// The kind proposed for a model's file (#54): by the page's type, the file's own Civitai type, the file itself and the
+    /// base model of the version it belongs to (<see cref="ModelKindGuess.FromCivitai"/>). A page can hold versions of two families, and a version files
+    /// of two kinds (a GGUF beside a checkpoint), so each version and each file is judged on its own.
+    /// </summary>
+    private static DownloadKind? ProposalOf(CivitaiModel model, CivitaiModelVersion? version, CivitaiModelFile? file) =>
+        ModelKindGuess.FromCivitai(model.Type, file?.Type, file?.Name, CivitaiLoraMapper.SizeBytes(file), version?.BaseModel);
 
     /// <summary>A page's versions, newest first: the order the dialog lists them and the one "newest" means everywhere.</summary>
     internal static IEnumerable<CivitaiModelVersion> NewestFirst(CivitaiModel model) =>
@@ -281,20 +290,22 @@ public sealed class CivitaiOffers(
     /// <summary>
     /// A model's version (#46), judged by its own file (<see cref="ModelFile"/>): installed when the queue holds a finished
     /// download of it or the library holds it (<paramref name="installed"/>: what could be read, review round 1), then as
-    /// <see cref="StateOf"/>. Without a model file it is <see cref="OfferState.NoFile"/>.
+    /// <see cref="StateOf"/>. Without a model file it is <see cref="OfferState.NoFile"/>. <paramref name="type"/> is the
+    /// page's: which files are the model's own depends on it (#54).
     /// </summary>
     internal static OfferState ModelStateOf(
-        CivitaiModelVersion version, InstalledLoras installed, IReadOnlySet<string> queued, IReadOnlySet<string> finished)
+        CivitaiModelType type, CivitaiModelVersion version, InstalledLoras installed, IReadOnlySet<string> queued, IReadOnlySet<string> finished)
     {
-        var file = ModelFile(version);
-        return file is not null && IsDownloaded(version, file, installed, finished) ? OfferState.Installed : StateOfFile(version, file, queued);
+        var file = ModelFile(type, version);
+        return file is not null && IsDownloaded(type, version, file, installed, finished) ? OfferState.Installed : StateOfFile(version, file, queued);
     }
 
     /// <summary>
     /// A model's file is there: its download is finished in the queue, or the library holds its version or its bytes (a
     /// checkpoint in a LoRA folder, matched to its page; review round 1 of #46).
     /// </summary>
-    private static bool IsDownloaded(CivitaiModelVersion version, CivitaiModelFile file, InstalledLoras installed, IReadOnlySet<string> finished)
+    private static bool IsDownloaded(
+        CivitaiModelType type, CivitaiModelVersion version, CivitaiModelFile file, InstalledLoras installed, IReadOnlySet<string> finished)
     {
         // The library's version id names the version's own file only (review round 2), and only when none of the version's
         // model files is held by its hash (review round 3): then the id is all that is known. When one is, the hashes say
@@ -302,8 +313,8 @@ public sealed class CivitaiOffers(
         return finished.Contains(RequestKey(version, file))
             || IsHeldByHash(file, installed)
             || (installed.CivitaiVersionIds.Contains(version.Id)
-                && ReferenceEquals(file, ModelFile(version))
-                && !ModelFiles(version).Any(f => IsHeldByHash(f, installed)));
+                && ReferenceEquals(file, ModelFile(type, version))
+                && !ModelFiles(type, version).Any(f => IsHeldByHash(f, installed)));
     }
 
     private static bool IsHeldByHash(CivitaiModelFile file, InstalledLoras installed)
@@ -346,10 +357,11 @@ public sealed class CivitaiOffers(
         };
     }
 
-    private static VersionOffer ModelVersionOffer(CivitaiModelVersion version, InstalledLoras installed, HashSet<string> queued, HashSet<string> finished)
+    private static VersionOffer ModelVersionOffer(
+        CivitaiModel model, CivitaiModelVersion version, InstalledLoras installed, HashSet<string> queued, HashSet<string> finished)
     {
-        var primary = ModelFile(version);
-        var state = ModelStateOf(version, installed, queued, finished);
+        var primary = ModelFile(model.Type, version);
+        var state = ModelStateOf(model.Type, version, installed, queued, finished);
 
         return new VersionOffer(
             version.Id,
@@ -360,39 +372,47 @@ public sealed class CivitaiOffers(
             state == OfferState.EarlyAccess ? version.EarlyAccessDeadline ?? version.PaidAccess?.EndsAt : null,
             primary?.Name ?? string.Empty)
         {
-            Files = [.. ModelFiles(version).Select(file => new FileOffer(
+            Files = [.. ModelFiles(model.Type, version).Select(file => new FileOffer(
                 file.Id,
                 file.Name,
                 CivitaiLoraMapper.SizeBytes(file),
                 Label(file),
-                FileState(version, file, installed, queued, finished),
-                ReferenceEquals(file, primary)))],
+                FileState(model.Type, version, file, installed, queued, finished),
+                ReferenceEquals(file, primary))
+            {
+                ProposedKind = ProposalOf(model, version, file),
+            })],
+            // #54: the version's own file, judged with the version's own base model, never the newest version's.
+            ProposedKind = ProposalOf(model, version, primary),
         };
     }
 
     /// <summary>A model's file: installed when it is downloaded (<see cref="IsDownloaded"/>), downloading while it is queued, else what the version's access gives it.</summary>
     private static OfferState FileState(
-        CivitaiModelVersion version, CivitaiModelFile file, InstalledLoras installed, HashSet<string> queued, HashSet<string> finished)
+        CivitaiModelType type, CivitaiModelVersion version, CivitaiModelFile file, InstalledLoras installed, HashSet<string> queued, HashSet<string> finished)
     {
         // The version's access holds for every file (review round 2): an early-access or paid version's other files are never
         // free because its own file is installed or queued.
-        return IsDownloaded(version, file, installed, finished) ? OfferState.Installed
+        return IsDownloaded(type, version, file, installed, finished) ? OfferState.Installed
             : queued.Contains(RequestKey(version, file)) ? OfferState.InQueue
             : version.IsPermanentlyPaid() ? OfferState.Paid
             : version.IsEarlyAccessActive() ? OfferState.EarlyAccess
             : OfferState.Free;
     }
 
-
     /// <summary>
     /// A model version's files to choose from (#46): every file with an address whose name is a model file, the primary
-    /// first, then in Civitai's order. The first is the model's own file (<see cref="ModelFile"/>).
+    /// first, then in Civitai's order. The first is the model's own file (<see cref="ModelFile"/>). A file whose Civitai type
+    /// is no model of the four kinds (<see cref="ModelKindGuess.NotAModelFileTypes"/>) is left out on every page, and on a
+    /// Checkpoint page a VAE too (#54, review round 1 of #54); case and surrounding blanks ignored.
     /// </summary>
-    private static IEnumerable<CivitaiModelFile> ModelFiles(CivitaiModelVersion version)
+    private static IEnumerable<CivitaiModelFile> ModelFiles(CivitaiModelType type, CivitaiModelVersion version)
     {
         var primary = DownloadableFile(version);
         var files = version.Files
             .Where(f => f is not null && ModelKinds.IsModelFile(f.Name))
+            .Where(f => !ModelKindGuess.IsFileType(f.Type, ModelKindGuess.NotAModelFileTypes))
+            .Where(f => type != CivitaiModelType.Checkpoint || !ModelKindGuess.IsFileType(f.Type, [ModelKindGuess.VaeFileType]))
             .Where(f => ReferenceEquals(f, primary) || !string.IsNullOrWhiteSpace(f.DownloadUrl))
             .ToList();
         return primary is not null && files.Remove(primary) ? [primary, .. files] : files;
@@ -402,7 +422,7 @@ public sealed class CivitaiOffers(
     /// A model version's own file (review round 1 of #46): the first of <see cref="ModelFiles"/>, the primary when it is a
     /// model file. A primary that is a ZIP is never downloaded as the model; a version without a model file has none.
     /// </summary>
-    private static CivitaiModelFile? ModelFile(CivitaiModelVersion version) => ModelFiles(version).FirstOrDefault();
+    private static CivitaiModelFile? ModelFile(CivitaiModelType type, CivitaiModelVersion version) => ModelFiles(type, version).FirstOrDefault();
 
     /// <summary>
     /// "fp16 · pruned · SafeTensor" from Civitai's file details; missing parts are left out, may be empty. A word Studio does
@@ -445,13 +465,18 @@ public sealed class CivitaiOffers(
         if (picks.FirstOrDefault(p => !p.Offer.IsLora && !p.Offer.IsModel) is { } neither)
             throw new OfferRefusedException(OfferProblem.NotALora, NotDownloadedYetText(neither.Offer.Type));
 
+        // A model's file goes as the kind the user chose, else as its own proposal (#54): each version is judged by its own
+        // file and base model, and a GGUF beside a checkpoint is a diffusion model. One file asked for without either
+        // refuses the call, before anything is read: a model is never downloaded on a guess.
         var anyLora = picks.Any(p => p.Offer.IsLora);
-        var kinds = new Dictionary<OfferPick, DownloadKind>(ReferenceEqualityComparer.Instance);
         foreach (var pick in picks.Where(p => !p.Offer.IsLora))
         {
-            if ((pick.Kind ?? pick.Offer.ProposedKind) is not { } kind || !ModelKinds.IsModel(kind))
+            if (pick.Kind is { } picked
+                    ? !ModelKinds.IsModel(picked)
+                    : AskedFiles(pick).Any(f => f.ProposedKind is not { } proposed || !ModelKinds.IsModel(proposed)))
+            {
                 throw new OfferRefusedException(OfferProblem.NotALora, NoKindText);
-            kinds[pick] = kind;
+            }
         }
 
         // What is installed is judged with this read, never with the snapshot the caller's offer was made from (review round
@@ -482,10 +507,6 @@ public sealed class CivitaiOffers(
             var model = offer.Source ?? await civitai.GetModelAsync(offer.ModelId, await keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException(NotFoundText);
 
-            var modelTarget = offer.IsLora
-                ? null
-                : ModelKinds.TargetDirectory(current, kinds[pick], folder) ?? throw new InvalidOperationException("No model folder is set.");
-
             foreach (var versionOffer in versionOffers)
             {
                 var version = model.ModelVersions.FirstOrDefault(v => v.Id == versionOffer.VersionId);
@@ -511,24 +532,29 @@ public sealed class CivitaiOffers(
                 // A model's files: the ones chosen, else its own file (never a primary ZIP, review round 1). A file that is
                 // downloaded (finished in the queue, or held by the library) is refused as "already downloaded".
                 var files = pick.FileIds is { } fileIds
-                    ? ModelFiles(version).Where(f => fileIds.Contains(f.Id)).ToList()
-                    : ModelFile(version) is { } own ? [own] : [];
+                    ? ModelFiles(model.Type, version).Where(f => fileIds.Contains(f.Id)).ToList()
+                    : ModelFile(model.Type, version) is { } own ? [own] : [];
                 foreach (var file in files)
                 {
-                    if (IsDownloaded(version, file, installed, finished))
+                    var kind = pick.Kind
+                        ?? versionOffer.Files.FirstOrDefault(f => f.FileId == file.Id)?.ProposedKind
+                        ?? throw new OfferRefusedException(OfferProblem.NotALora, NoKindText);
+                    var target = ModelKinds.TargetDirectory(current, kind, folder) ?? throw new InvalidOperationException("No model folder is set.");
+
+                    if (IsDownloaded(model.Type, version, file, installed, finished))
                     {
                         // Several refused files of one version read apart (review round 2): the file is named when its
                         // version has more than one model file.
-                        var named = ModelFiles(version).Skip(1).Any() ? file.Name : null;
+                        var named = ModelFiles(model.Type, version).Skip(1).Any() ? file.Name : null;
                         Refuse(offer, version, AlreadyDownloadedText(offer.Name, version.Name, named), asked, alreadyInstalled, file.Id);
                         continue;
                     }
 
                     var label = Label(file);
-                    var request = Request(offer, version, file, modelTarget!, askedBy);
+                    var request = Request(offer, version, file, target, askedBy);
                     requests.Add(request with
                     {
-                        Kind = kinds[pick],
+                        Kind = kind,
                         Detail = label.Length == 0 ? request.Detail : $"{request.Detail} · {label}",
                     });
                 }
@@ -537,6 +563,15 @@ public sealed class CivitaiOffers(
 
         return new OfferRequests(requests, alreadyInstalled);
     }
+
+    /// <summary>
+    /// The files a model's pick asks for, as its offer lists them (#54): the chosen ones, else each version's own file (the
+    /// first of its files, <see cref="ModelFile"/>).
+    /// </summary>
+    private static IEnumerable<FileOffer> AskedFiles(OfferPick pick) =>
+        pick.Offer.Versions
+            .Where(v => pick.VersionIds.Contains(v.VersionId))
+            .SelectMany(v => pick.FileIds is { } ids ? v.Files.Where(f => ids.Contains(f.FileId)) : v.Files.Take(1));
 
     /// <summary>
     /// A version (or a model's file) that is installed: the only one asked for throws with its sentence; of several it is

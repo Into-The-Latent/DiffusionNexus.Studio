@@ -25,6 +25,13 @@ public sealed record VersionOffer(int VersionId, string Name, string? BaseModel,
     /// <see cref="OfferState.NoFile"/>. The version's own state, size and file name are its primary file's.
     /// </summary>
     public IReadOnlyList<FileOffer> Files { get; init; } = [];
+
+    /// <summary>
+    /// For a model (#54): the kind proposed for this version's own file, judged with this version's own base model; null for a
+    /// LoRA or when none can be told. A page can hold versions of two families (SDXL and Flux), so it can differ from
+    /// <see cref="ModelOffer.ProposedKind"/>, which is the newest version's.
+    /// </summary>
+    public DownloadKind? ProposedKind { get; init; }
 }
 
 /// <summary>One downloadable file of a version (models may have several: fp8, fp16, GGUF; #46).</summary>
@@ -35,7 +42,14 @@ public sealed record VersionOffer(int VersionId, string Name, string? BaseModel,
 /// </param>
 /// <param name="State">For a model's file: Installed when the queue holds a finished download of it, InQueue while it
 /// downloads, else its version's state.</param>
-public sealed record FileOffer(int FileId, string Name, long? SizeBytes, string Label, OfferState State, bool IsPrimary);
+public sealed record FileOffer(int FileId, string Name, long? SizeBytes, string Label, OfferState State, bool IsPrimary)
+{
+    /// <summary>
+    /// For a model's file (#54): the kind proposed for this file; its version's own file proposes the version's kind, another
+    /// file may differ (a GGUF beside a checkpoint is a diffusion model). Null for a LoRA or when none can be told.
+    /// </summary>
+    public DownloadKind? ProposedKind { get; init; }
+}
 
 /// <summary>A Civitai page, as the download dialog shows it.</summary>
 /// <param name="Type">Civitai's word for the type ("LORA", "Checkpoint", …).</param>
@@ -79,7 +93,11 @@ public sealed record ModelOffer(
     /// <summary>What the page is to Studio (#46): a LoRA, a model it downloads (Checkpoint, VAE), or neither.</summary>
     public bool IsModel { get; init; }
 
-    /// <summary>The kind proposed for the model's files; null for a LoRA or when none can be told.</summary>
+    /// <summary>
+    /// The kind proposed for the newest version's own file (of the newest version that has one); null for a LoRA or when none
+    /// can be told. The cards, Browse's one click and the dialog of several use it; each version and file has its own
+    /// (<see cref="VersionOffer.ProposedKind"/>, <see cref="FileOffer.ProposedKind"/>, #54).
+    /// </summary>
     public DownloadKind? ProposedKind { get; init; }
 }
 
@@ -125,7 +143,10 @@ public sealed record OfferPick(ModelOffer Offer, IReadOnlyCollection<int> Versio
     /// <summary>The files chosen, of the picked versions (#46); null = each version's primary file. Ignored for a LoRA.</summary>
     public IReadOnlyCollection<int>? FileIds { get; init; }
 
-    /// <summary>The kind the user chose for a model's files (#46); null = the proposed one. Ignored for a LoRA.</summary>
+    /// <summary>
+    /// The kind the user chose for a model's files (#46); null = each file's own proposal (<see cref="FileOffer.ProposedKind"/>,
+    /// #54), and a file without one refuses the call. Ignored for a LoRA.
+    /// </summary>
     public DownloadKind? Kind { get; init; }
 
     /// <summary>
@@ -171,9 +192,10 @@ public interface ICivitaiOffers
     /// The requests for the chosen versions, in the offer's order, to the folder the settings name (or
     /// <paramref name="folder"/>, another the user picked), sorted into subfolders unless <paramref name="sort"/> is false.
     /// A version without a file is left out. Throws <see cref="InvalidOperationException"/> when no LoRA folder is set.
-    /// A model's pick (#46) goes to its kind's subfolder of the model folder (<see cref="Models.ModelKinds.TargetDirectory"/>),
-    /// or exactly to <paramref name="folder"/>; <paramref name="sort"/> is ignored, the library is never read, and a file whose
-    /// download the queue holds finished counts as installed. Without a model folder it throws "No model folder is set.".
+    /// A model's pick (#46) goes, file by file, to its kind's subfolder of the model folder
+    /// (<see cref="Models.ModelKinds.TargetDirectory"/>), or exactly to <paramref name="folder"/>; the kind is the pick's, else
+    /// the file's own proposal (#54). <paramref name="sort"/> is ignored, and a file whose download the queue holds finished
+    /// counts as installed. Without a model folder it throws "No model folder is set.".
     /// What is installed is read here, fresh (review round 2 of #44): a version the library has is never asked for. For
     /// the one version asked for that is <see cref="OfferRefusedException"/> with <see cref="OfferProblem.AlreadyInstalled"/>;
     /// of several, the installed ones are left out and listed in <see cref="OfferRequests.AlreadyInstalled"/>.

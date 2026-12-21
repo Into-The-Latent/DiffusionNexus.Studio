@@ -854,7 +854,8 @@ public sealed class DownloadDialogTests : BunitContext
             [
                 new VersionOffer(id * 10, "v1", "Flux.1 D", size, OfferState.Free, null, $"{name}.safetensors")
                 {
-                    Files = [new FileOffer(id * 100, $"{name}.safetensors", size, "", OfferState.Free, true)],
+                    Files = [new FileOffer(id * 100, $"{name}.safetensors", size, "", OfferState.Free, true) { ProposedKind = proposed }],
+                    ProposedKind = proposed,
                 },
             ],
             null, false)
@@ -1069,9 +1070,10 @@ public sealed class DownloadDialogTests : BunitContext
                 {
                     Files =
                     [
-                        new FileOffer(50021, "ZImage fp16.safetensors", 12L * 1024 * MB, "fp16", primary, true),
-                        new FileOffer(50022, "ZImage fp8.safetensors", 6L * 1024 * MB, "fp8", other, false),
+                        new FileOffer(50021, "ZImage fp16.safetensors", 12L * 1024 * MB, "fp16", primary, true) { ProposedKind = DownloadKind.Checkpoint },
+                        new FileOffer(50022, "ZImage fp8.safetensors", 6L * 1024 * MB, "fp8", other, false) { ProposedKind = DownloadKind.Checkpoint },
                     ],
+                    ProposedKind = DownloadKind.Checkpoint,
                 },
             ],
             5002, false)

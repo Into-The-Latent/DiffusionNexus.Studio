@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DiffusionNexus.Studio.Civitai.Models;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Library;
@@ -68,6 +69,23 @@ public sealed class BrowseVisibilityTests
         var installed = new InstalledLoras(new HashSet<int>(), new HashSet<string>([$"{1:D64}"], StringComparer.Ordinal));
 
         View([model], installed: installed).Visible[0].IsInstalled.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AModelCard_IsJudgedByTheFilesItsPageTypeLists()
+    {
+        // Review round 1 of #54: a Checkpoint page lists no VAE file, so its version's own file is the checkpoint even when
+        // Civitai marks the VAE primary. Its finished download makes the card Installed; judged as a VAE page the VAE would
+        // be the own file, and the card would offer the checkpoint again.
+        var page = JsonSerializer.Deserialize<CivitaiModel>("""
+            {"id":61,"name":"Primary VAE","type":"Checkpoint","nsfw":false,"creator":{"username":"u"},"tags":[],"modelVersions":[
+              {"id":610,"name":"v1","baseModel":"SDXL 1.0","publishedAt":"2026-09-21T14:45:31Z","files":[
+                {"id":6101,"sizeKB":330000,"name":"x_vae.safetensors","type":"VAE","primary":true,"downloadUrl":"https://civitai.com/api/download/models/610"},
+                {"id":6102,"sizeKB":6000000,"name":"x.safetensors","type":"Model","downloadUrl":"https://civitai.com/api/download/models/610?type=Model"}],"images":[]}]}
+            """)!;
+        var finished = new HashSet<string>(["civitai:file:6102"], StringComparer.Ordinal);
+
+        BrowseVisibility.Judge(page, InstalledLoras.None, isLinked: false, finished)!.IsInstalled.Should().BeTrue();
     }
 
     [Fact]

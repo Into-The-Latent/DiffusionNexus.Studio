@@ -44,13 +44,15 @@ internal static class CivitaiFixtures
             """)!;
 
     // A checkpoint page (#46), made up: its newest version has several model files (Civitai lists the fp8 one first, the
-    // primary second), a training ZIP and a file without an address; the older version has one file.
+    // primary second), a training ZIP and a file without an address; the older version has one file. Both versions are of
+    // <baseModel> unless the older one is given its own (#54: a page with versions of two families).
     public const int CheckpointId = 500;
     public const int CkV2 = 5002, CkV1 = 5001;
     public const int CkPrimary = 50021, CkFp8 = 50022, CkGguf = 50023, CkZip = 50024, CkNoAddress = 50025, CkV1File = 50011;
     public const string CkPrimarySha = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
-    public static CivitaiModel Checkpoint(string type = "Checkpoint", string primaryName = "ZImage fp16.safetensors", string baseModel = "SDXL 1.0") =>
+    public static CivitaiModel Checkpoint(
+        string type = "Checkpoint", string primaryName = "ZImage fp16.safetensors", string baseModel = "SDXL 1.0", string? olderBaseModel = null) =>
         JsonSerializer.Deserialize<CivitaiModel>($$"""
             {"id":{{CheckpointId}},"name":"ZImage Turbo","type":"{{type}}","nsfw":false,"creator":{"username":"maker"},"tags":["base model"],
              "modelVersions":[
@@ -63,7 +65,7 @@ internal static class CivitaiFixtures
                   {"id":{{CkNoAddress}},"sizeKB":10,"name":"hidden.safetensors","type":"Model"}
                 ],
                 "images":[{"id":7,"url":"https://image.civitai.com/x/ck.jpeg","nsfwLevel":1,"width":512,"height":512,"type":"image"}]},
-               {"id":{{CkV1}},"name":"v1","baseModel":"{{baseModel}}","publishedAt":"2026-10-01T00:00:00Z",
+               {"id":{{CkV1}},"name":"v1","baseModel":"{{olderBaseModel ?? baseModel}}","publishedAt":"2026-10-01T00:00:00Z",
                 "files":[{"id":{{CkV1File}},"sizeKB":12288,"name":"ZImage v1.safetensors","type":"Model","downloadUrl":"https://civitai.com/api/download/models/{{CkV1}}","primary":true}],
                 "images":[]}
              ]}
