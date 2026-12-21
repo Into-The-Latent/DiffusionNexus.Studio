@@ -198,30 +198,58 @@ public sealed class RecipeStore
     /// <summary>Deletes the folders; returns the bytes freed (0 for a folder that is not there).</summary>
     public long Delete(IEnumerable<long> imageIds) => Delete(imageIds, out _);
 
-    /// <summary>As <see cref="Delete(IEnumerable{long})"/>; <paramref name="failures"/> says why each folder that stayed could not be deleted.</summary>
+    /// <summary>
+    /// As <see cref="Delete(IEnumerable{long})"/>; <paramref name="failures"/> says why each folder that stayed could not be
+    /// deleted (review round 1 of #49):
+    /// <list type="bullet">
+    /// <item>The ids first leave the old app's list of what is still to bring over (<see cref="OldAppRecipes"/>'s marker in this
+    /// root): deleted while it names them, they would come back at the next start. One the marker names that cannot be taken
+    /// off is not deleted.</item>
+    /// <item>Each folder is moved aside first, into the staging folder (one rename on the same volume: all of it or nothing),
+    /// then deleted there. A move that fails leaves the recipe whole. A moved-aside folder that cannot be deleted (a file another
+    /// program holds) is gone for the user, deleted and freed all the same; the next start removes it once it is a day old.</item>
+    /// </list>
+    /// </summary>
     public long Delete(IEnumerable<long> imageIds, out IReadOnlyList<string> failures)
     {
         long freed = 0;
-        var count = 0;
         var failed = new List<string>();
         failures = failed;
         lock (_gate)
         {
-            foreach (var id in imageIds)
+            var there = imageIds.Distinct().Where(id => Directory.Exists(FolderFor(id))).ToList();
+            var (owed, reason) = there.Count == 0 ? (new HashSet<long>(), null) : OldAppRecipes.TakeOffBeforeDelete(Root, there);
+            foreach (var id in there)
             {
+                if (owed.Contains(id))
+                {
+                    failed.Add(reason!);
+                    continue;
+                }
+
                 var folder = FolderFor(id);
-                if (!Directory.Exists(folder)) continue;
                 var size = SizeOf(folder);
+                var aside = NewStagingFolder(Root, id);
                 try
                 {
-                    Directory.Delete(folder, recursive: true);
-                    _parsed.TryRemove(folder, out _);
-                    freed += size;
-                    count++;
+                    Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
+                    Directory.Move(folder, aside);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     failed.Add(ex.Message);
+                    continue;
+                }
+
+                _parsed.TryRemove(folder, out _);
+                freed += size;
+                try
+                {
+                    Directory.Delete(aside, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Gone for the user: no card, not counted. RemoveStaleStaging takes it at a later start.
                 }
             }
         }

@@ -273,6 +273,153 @@ public sealed class OldAppRecipesTests : IDisposable
         new RecipeStore(_new).LoadAll().Select(r => r.ImageId).Should().Equal(2L);
     }
 
+    // ---------- review round 1: the marker is the one truth of what is still to bring over ----------
+
+    private string[] StudioRecipeFolders() =>
+        Directory.Exists(_new) ? [.. Directory.GetDirectories(_new).Select(Path.GetFileName).OfType<string>().Where(n => n.All(char.IsAsciiDigit)).Order()] : [];
+
+    [Fact]
+    public async Task TheMarker_NamesEveryId_BeforeTheFirstFolderArrives()
+    {
+        OldRecipe(2);
+        OldRecipe(1);
+        new RecipeStore(_new).Save(Recipe(3), PastedAt);
+        OldRecipe(3);
+        string? marker = null;
+        string[]? folders = null;
+
+        await OldAppRecipes.CopyAsync(_old, _new, starting: () =>
+        {
+            marker = File.ReadAllText(Marker);
+            folders = StudioRecipeFolders();
+        });
+
+        marker.Should().Be("1\n2\n", "everything still to bring over, and only that");
+        folders.Should().Equal("3");
+        File.ReadAllText(Marker).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AFirstMarkerThatCannotBeWritten_CopiesNothing()
+    {
+        OldRecipe(1);
+        // A folder in the marker's place: the file cannot be written.
+        Directory.CreateDirectory(Marker);
+        var started = false;
+
+        var run = async () => await OldAppRecipes.CopyAsync(_old, _new, starting: () => started = true);
+
+        (await run.Should().ThrowAsync<Exception>()).Which.Should().Match(e => e is IOException || e is UnauthorizedAccessException);
+        StudioRecipeFolders().Should().BeEmpty("no marker, nothing copied: the next start tries again");
+        started.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AnInterruptedRun_LeavesAMarkerThatNamesExactlyTheRest()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        OldRecipe(3);
+        using var stop = new CancellationTokenSource();
+
+        // The app closes right after the first recipe came over.
+        var run = async () => await OldAppRecipes.CopyAsync(_old, _new, stop.Token, copied: id =>
+        {
+            if (id == 1) stop.Cancel();
+        });
+
+        await run.Should().ThrowAsync<OperationCanceledException>();
+        StudioRecipeFolders().Should().Equal("1");
+        File.ReadAllText(Marker).Should().Be("2\n3\n");
+    }
+
+    [Fact]
+    public async Task InterruptedImport_ADeletedRecipe_DoesNotComeBack()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        using var stop = new CancellationTokenSource();
+        var first = async () => await OldAppRecipes.CopyAsync(_old, _new, stop.Token, copied: id =>
+        {
+            if (id == 1) stop.Cancel();
+        });
+        await first.Should().ThrowAsync<OperationCanceledException>();
+
+        // The user deletes recipe 1 in Studio (Delete…, Yes); then the next start.
+        new RecipeStore(_new).Delete([1]);
+        var second = await OldAppRecipes.CopyAsync(_old, _new);
+
+        second.CopiedIds.Should().Equal(2L);
+        StudioRecipeFolders().Should().Equal("2");
+        File.ReadAllText(Marker).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnOwedRecipe_PastedAndDeletedInStudio_DoesNotComeBack()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).OwedIds.Should().Equal(2L);
+        }
+
+        var studio = new RecipeStore(_new);
+        studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+        studio.Delete([2]);
+        File.ReadAllText(Marker).Should().BeEmpty("the delete took it off first");
+
+        await OldAppRecipes.CopyAsync(_old, _new);
+
+        StudioRecipeFolders().Should().BeEmpty("a recipe deleted in Studio must not come back");
+    }
+
+    [Fact]
+    public async Task ADeleteWhileTheImportRuns_DoesNotComeBack()
+    {
+        OldRecipe(1);
+        OldRecipe(2);
+        var studio = new RecipeStore(_new);
+
+        // While recipe 1 lands, recipe 2 is pasted in Studio and deleted again: the import, on its way to 2, leaves it away.
+        var result = await OldAppRecipes.CopyAsync(_old, _new, copied: id =>
+        {
+            if (id != 1) return;
+            studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+            studio.Delete([2]);
+        });
+
+        result.CopiedIds.Should().Equal(1L);
+        StudioRecipeFolders().Should().Equal("1");
+        File.ReadAllText(Marker).Should().BeEmpty();
+        Directory.EnumerateFileSystemEntries(Path.Combine(_new, ".staging")).Should().BeEmpty("its staged copy went");
+    }
+
+    [Fact]
+    public async Task ADeleteWhoseMarkerCannotBeRewritten_KeepsTheRecipe_AndSaysWhy()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        var studio = new RecipeStore(_new);
+        studio.Save(Recipe(2, "pasted in Studio"), PastedAt);
+        studio.Save(Recipe(3), PastedAt);
+
+        long freed;
+        IReadOnlyList<string> failures;
+        // Another program holds the marker: it can be read, not replaced.
+        using (new FileStream(Marker, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            freed = studio.Delete([2, 3], out failures);
+        }
+
+        StudioRecipeFolders().Should().Equal("2");
+        freed.Should().BeGreaterThan(0, "recipe 3 is not on the marker and went");
+        failures.Should().ContainSingle().Which.Should().StartWith("The list of old recipes still to bring over could not be changed (");
+        File.ReadAllText(Marker).Should().Be("2\n");
+    }
+
     [Theory]
     [InlineData(false, @"D:\Backup\Data\Diffusion_Nexus-core.db", @"C:\Users\x\AppData\Local\DiffusionNexus\Recipes")]
     [InlineData(true, @"E:\Temp\studio49\oldapp\Data\Diffusion_Nexus-core.db", @"E:\Temp\studio49\oldapp\Recipes")]

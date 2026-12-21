@@ -223,6 +223,53 @@ public sealed class RecipeStoreTests : IDisposable
     [Fact]
     public void Delete_MissingFolder_ReturnsZero() => _store.Delete([999]).Should().Be(0);
 
+    // Review round 1 of #49: a delete that half failed left the folder without its recipe.json, an unreadable card.
+    [Fact]
+    public void Delete_AFileAnotherProgramHolds_LeavesTheRecipeWhole_AndSaysWhy()
+    {
+        _store.Save(Recipe(5), PastedAt);
+        var picture = WriteFile(5, "original.png", length: 4096);
+
+        long freed;
+        IReadOnlyList<string> failures;
+        // Held without FileShare.Delete (a viewer, a virus scanner).
+        using (new FileStream(picture, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            freed = _store.Delete([5], out failures);
+        }
+
+        freed.Should().Be(0);
+        failures.Should().ContainSingle().Which.Should().NotBeNullOrWhiteSpace();
+        File.Exists(Path.Combine(_store.FolderFor(5), "recipe.json")).Should().BeTrue("a delete that fails leaves the recipe whole");
+        File.Exists(picture).Should().BeTrue();
+        _store.TryLoad(5)!.IsBroken.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Delete_ALeftoverAfterTheMove_IsGoneForTheUser_AndCleanedAtALaterStart()
+    {
+        var stored = _store.Save(Recipe(5), PastedAt);
+        var picture = WriteFile(5, "original.png", length: 4096);
+        stored = _store.TryLoad(5)!;
+        // .NET cannot delete a read-only file: the moved-aside folder stays behind.
+        File.SetAttributes(picture, FileAttributes.ReadOnly);
+
+        var freed = _store.Delete([5], out var failures);
+
+        failures.Should().BeEmpty("the recipe is gone for the user");
+        freed.Should().Be(stored.SizeBytes);
+        Directory.Exists(_store.FolderFor(5)).Should().BeFalse();
+        _store.LoadAll().Should().BeEmpty("a moved-aside folder is never a recipe");
+        var leftover = Directory.GetDirectories(Path.Combine(_root, ".staging")).Should().ContainSingle().Subject;
+
+        // Later the file can go, and the leftover is a day old: the next start removes it.
+        File.SetAttributes(Directory.GetFiles(leftover).Single(), FileAttributes.Normal);
+        Directory.SetLastWriteTimeUtc(leftover, DateTime.UtcNow.AddDays(-2));
+        _ = new RecipeStore(_root);
+
+        Directory.Exists(leftover).Should().BeFalse();
+    }
+
     [Fact]
     public void Save_SameImageTwice_OneFolder()
     {
