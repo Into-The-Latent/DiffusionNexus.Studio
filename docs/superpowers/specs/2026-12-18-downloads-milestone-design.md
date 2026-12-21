@@ -1312,3 +1312,37 @@ The second review found one big and four small faults; all are fixed here.
   chosen folder's path (asserted).
 - **G5, one default wait left** in `DownloadDialogTests` (`SfwMode_ShowsNoNsfwPicture`): it has the patience now; no other
   wait this branch added lacks it.
+
+### #65: masked NSFW entries in the Downloads panel (2026-12-21)
+
+Since #63 an NSFW model can be downloaded in SFW mode (the card of a pasted address). The card said "Downloading…", the
+notice's "Show" opened the panel, and the panel listed nothing but "1 hidden by SFW mode": the download could not be
+watched, paused or cancelled. The owner on 2026-12-21: "how about we show the first 2 letters and then a NSFW label or
+something" (plan `plans/2026-12-21-masked-nsfw-downloads.md`).
+
+- **D1, nothing hidden, an NSFW one masked:** in SFW mode the panel (Queue, Waitlist, Finished) hides no job and no
+  waitlist entry; an NSFW one is shown masked. Everything in the panel is something the user put there himself.
+- **D2, the mask:** the first two letters of the name, then "…" (`Mihaila Krea` → `Mi…`), then an "NSFW" badge.
+  `NsfwMask` in Core is the one place: `Name` counts text elements (`StringInfo`), so a surrogate pair or a combined
+  character is never cut, and a name of one or two is still followed by "…", so the row never says whether more follows;
+  `Applies(isNsfw, mode)`; `Badge`.
+- **D3, nothing else that names the model:** no picture (the box icon), no version name (`Detail` and `VersionName` are
+  left out), no file name, no tooltip with the full name (the `title` is the masked name), no message that quotes a name.
+  A job's message goes through `DownloadText.MaskedMessage` (its path becomes `{folder}\Mi…`, then `NsfwMask.Scrub`
+  masks the file's names and stems, the title, `Detail` and the address, case ignored, the longest first); a waitlist
+  note through `WaitText.MaskedNote` (a followed file's and an "already on your waitlist" note quote the new model's
+  names and say the same "under another name"; a note Studio did not write is left out); a "Download" sentence through
+  `NsfwMask.Scrub` with the entry's names. The question "Remove it from the list?" names the folder only.
+- **D4, what stays:** the base model (the waitlist's `BaseModel`; a job's request has no field of its own for it, and
+  `Detail` is never parsed, so a job's meta line is "from {who asked}", a model's "{kind} · from {who asked}"), the size,
+  the progress, the state words, the folder without the file name, and every button. "Open folder" opens Explorer at the
+  file, outside Studio.
+- **D5, counts:** all counts include the masked entries: the tabs' numbers, the queue's line and the drive lines
+  (`DownloadsLive.Jobs`), the footer ("2 downloads", "{n} failed", "{n} now free"), "{n} free" and "Download all free
+  ones". "N hidden by SFW mode" leaves the panel. One masked job alone reads "Mi… NSFW · … left" in the footer.
+- **D6, only here:** the rule is the panel's, the footer cell's and the panel's questions' only. Browse Civitai, the LoRA
+  Viewer (also its waitlist block), the Gallery, Datasets, the search box, the recipes and the notices keep their rules;
+  #63's card stays as built.
+- **D7, NSFW mode:** nothing changes (tests pin a row's whole markup).
+- A row renders on the mode's change itself (`DownloadRow` subscribes; `WaitlistRow.Masked` is part of its change check),
+  so a switch to SFW never leaves a name on screen, and a switch back unmasks it.
