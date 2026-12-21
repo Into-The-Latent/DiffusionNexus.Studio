@@ -99,9 +99,9 @@ public sealed class ModelKindGuessTests
     [InlineData("sdxl_vae.safetensors", DownloadKind.Vae)]
     [InlineData("wan2.1_vae.safetensors", DownloadKind.Vae)]
     [InlineData("flux1-dev-unet.safetensors", DownloadKind.DiffusionModel)]
-    [InlineData("my-checkpoint-v2.safetensors", DownloadKind.Checkpoint)]
-    // The rules' order: a text encoder before a VAE.
-    [InlineData("clip_vae.safetensors", DownloadKind.TextEncoder)]
+    // The rules' order: a text encoder before a VAE (review round 1 of #54: "clip" alone names no text encoder in a file
+    // name any more, so the row names CLIP-L; "clip_vae" is a VAE now).
+    [InlineData("clip_l_vae.safetensors", DownloadKind.TextEncoder)]
     // A GGUF that matched nothing.
     [InlineData("flux-2-klein-9b-Q4_K_M.gguf", DownloadKind.DiffusionModel)]
     [InlineData("models/flux-2-klein-9b-Q4_K_M.GGUF", DownloadKind.DiffusionModel)]
@@ -142,6 +142,8 @@ public sealed class ModelKindGuessTests
     // #54: an ELLA adapter (an SD 1.5 adapter for a T5 encoder) is no text encoder.
     [InlineData("ella-sd1.5-tsc-t5xl.safetensors")]
     [InlineData("text_encoders/ella-sd1.5-tsc-t5xl.safetensors")]
+    // Review round 1 of #54: the word "checkpoint" in a file name is only "saved weights" (this row was a Checkpoint).
+    [InlineData("my-checkpoint-v2.safetensors")]
     public void FromFile_NothingToTell_ProposesNothing(string path) =>
         ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().BeNull();
 
@@ -255,12 +257,126 @@ public sealed class ModelKindGuessTests
     public void AVaeProposal_ForA335MegabyteFile_OrAnUnknownSize_Stays(string path)
     {
         ModelKindGuess.FromFile(path, FileNameOf(path), 335 * MB).Should().Be(DownloadKind.Vae);
-        ModelKindGuess.FromFile(path, FileNameOf(path), 2820 * MB).Should().Be(DownloadKind.Vae, "Wan 2.2's VAE is 2.8 GB");
-        ModelKindGuess.FromFile(path, FileNameOf(path), ModelKindGuess.LargestVae).Should().Be(DownloadKind.Vae, "the limit itself is not above");
         ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().Be(DownloadKind.Vae);
         ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "Model", "ae.safetensors", 335 * MB, null).Should().Be(DownloadKind.Vae);
         ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "Model", "ae.safetensors", null, null).Should().Be(DownloadKind.Vae);
     }
+
+    [Fact]
+    public void AVaeFolder_KeepsAVaeUpToTheHardLimit()
+    {
+        // A folder that says VAE: only LargestVae applies (review round 1 of #54 moved the 2.8 GB row of the test above here:
+        // by its name alone a file that large is no VAE any more).
+        const string path = "vae/diffusion_pytorch_model.safetensors";
+        ModelKindGuess.FromFile(path, FileNameOf(path), 2_818_839_170).Should().Be(DownloadKind.Vae, "Wan 2.2's VAE is 2.82 GB");
+        ModelKindGuess.FromFile(path, FileNameOf(path), ModelKindGuess.LargestVae).Should().Be(DownloadKind.Vae, "the limit itself is not above");
+        ModelKindGuess.FromFile(path, FileNameOf(path), ModelKindGuess.LargestVae + 1).Should().BeNull();
+    }
+
+    // ---- Review round 1 of #54 (F3): whole checkpoints with "VAE" or "clip" in their name ----
+
+    [Theory]
+    // A VAE proposal that rests on the file name alone ends at LargestVaeByName; a checkpoints folder decides again above it.
+    [InlineData("sdxl_vae.safetensors", 335_000_000L, DownloadKind.Vae)]
+    [InlineData("sdxl_vae.safetensors", ModelKindGuess.LargestVaeByName, DownloadKind.Vae)]
+    [InlineData("sdxl_vae.safetensors", ModelKindGuess.LargestVaeByName + 1, null)]
+    [InlineData("sdxl_vae.safetensors", null, DownloadKind.Vae)]
+    [InlineData("checkpoints/sdxl_vae.safetensors", ModelKindGuess.LargestVaeByName, DownloadKind.Vae)]
+    [InlineData("checkpoints/sdxl_vae.safetensors", ModelKindGuess.LargestVaeByName + 1, DownloadKind.Checkpoint)]
+    [InlineData("Wan2_2_VAE_bf16.safetensors", 1_410_000_000L, DownloadKind.Vae)] // Wan 2.2's VAE as safetensors, about 1.41 GB
+    [InlineData("Wan2.2_VAE.pth", 2_818_839_170L, null)] // the same as .pth, 2.82 GB: accepted, the user chooses
+    [InlineData("vae/Wan2.2_VAE.pth", 2_818_839_170L, DownloadKind.Vae)]
+    public void AVaeByItsNameAlone_EndsAtOnePointFiveGigabytes(string path, long? size, DownloadKind? expected) =>
+        ModelKindGuess.FromFile(path, FileNameOf(path), size).Should().Be(expected);
+
+    // Real file names of whole SD 1.5 checkpoints on Civitai (type Model or Pruned Model, sizes in bytes) and three the
+    // reviewer named: none is a VAE or a text encoder, at the root or in a checkpoints folder.
+    public static TheoryData<string, long> WholeCheckpointNames => new()
+    {
+        { "A-Zovya_Photoreal-V3-VAE-pruned.safetensors", 2_299_959_484 },
+        { "A-Zovya_RPG_Artist_Tools_V3_VAE_Prune.safetensors", 2_299_933_516 },
+        { "Unyielding Grimoire + VAE pruned.safetensors", 2_132_626_066 },
+        { "Cuteyukimix-NeoChapter-VAE.ckpt", 2_546_385_027 },
+        { "Cuteyukimix-MidChapter-VAE.ckpt", 2_300_166_188 },
+        { "CuteYuki-NeoChapter2-VAE.ckpt", 2_300_166_188 },
+        { "Babes_1.1_clip_fixed.safetensors", 3_851_762_161 },
+        { "Babes_1.1_clip_fixed.ckpt", 3_852_159_159 },
+        { "anything-v4.5-vae-swapped-fp16.safetensors", 2_132_626_071 },
+        { "dreamshaper_8_clip-fix_pruned.safetensors", 2_132_626_071 },
+        { "realisticVision_v51-vae.safetensors", 2_132_626_071 },
+    };
+
+    [Theory]
+    [MemberData(nameof(WholeCheckpointNames))]
+    public void AWholeCheckpointNamedVaeOrClip_IsNoVaeOrTextEncoder(string name, long size)
+    {
+        ModelKindGuess.FromFile(name, name, size).Should().BeNull();
+        ModelKindGuess.FromFile("checkpoints/" + name, name, size).Should().Be(DownloadKind.Checkpoint, "the folder decides again");
+        ModelKindGuess.FromFile("models/checkpoints/" + name, name, size).Should().Be(DownloadKind.Checkpoint);
+    }
+
+    [Theory]
+    // In a file name "clip" names a text encoder only as a clear stem: clip, then -, _, . or nothing, then l, g or h as a
+    // whole part.
+    [InlineData("clip_l.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip_g.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip_h.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip-g.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip.l.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clipl.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("CLIP_G.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip_l_fp16.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("long_clip_l.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip_l14.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("checkpoints/clip_l.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip.safetensors", null)]
+    [InlineData("clip_fixed.safetensors", null)]
+    [InlineData("clip-fix.safetensors", null)]
+    [InlineData("clipfix.safetensors", null)]
+    [InlineData("clip_large.safetensors", null)]
+    [InlineData("clip_lg.safetensors", null)]
+    [InlineData("my_clip_model.safetensors", null)]
+    [InlineData("longclip-L.pt", null)]
+    [InlineData("v2clip_l.safetensors", null)]
+    [InlineData("checkpoints/clip_model.safetensors", DownloadKind.Checkpoint)]
+    // A folder named with "clip" still decides; t5, umt5 and text_encoder in a file name stay as they are.
+    [InlineData("clip/model.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("models/clip/clip_fixed.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("t5xxl_fp16.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("umt5-xxl-enc-bf16.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("my_text_encoder.safetensors", DownloadKind.TextEncoder)]
+    public void AClipStem_NamesATextEncoder_TheWordAloneDoesNot(string path, DownloadKind? expected) =>
+        ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().Be(expected);
+
+    [Theory]
+    // Review round 1 of #54: "checkpoint" in a file name is only "saved weights" in machine learning; only a folder whose
+    // whole name is checkpoint or checkpoints proposes Checkpoint.
+    [InlineData("checkpoint.safetensors", null)]
+    [InlineData("checkpoint.pth", null)]
+    [InlineData("checkpoint.pt", null)]
+    [InlineData("checkpoints.ckpt", null)]
+    [InlineData("last-checkpoint.ckpt", null)]
+    [InlineData("model_checkpoint.safetensors", null)]
+    [InlineData("checkpoint-1000.safetensors", null)]
+    [InlineData("ckpt/checkpoint.pt", null)]
+    [InlineData("upscaler/checkpoint.pth", null)]
+    [InlineData("sam2/checkpoint.pt", null)]
+    [InlineData("checkpoint_vae.safetensors", DownloadKind.Vae)]
+    [InlineData("checkpoint/model.safetensors", DownloadKind.Checkpoint)]
+    [InlineData("checkpoints/checkpoint.safetensors", DownloadKind.Checkpoint)]
+    [InlineData("checkpoint-1000/model.safetensors", null)]
+    public void TheWordCheckpoint_InAFileName_ProposesNothing(string path, DownloadKind? expected) =>
+        ModelKindGuess.FromFile(path, FileNameOf(path), 500_000_000).Should().Be(expected);
+
+    [Theory]
+    // Review round 1 of #54: an OpenVINO export is none of the four kinds (its vae_decoder was a VAE).
+    [InlineData("vae_decoder/openvino_model.bin")]
+    [InlineData("vae_encoder/openvino_model.bin")]
+    [InlineData("text_encoder/openvino_model.bin")]
+    [InlineData("unet/openvino_model.bin")]
+    [InlineData("openvino/vae/diffusion_pytorch_model.safetensors")]
+    public void AnOpenVinoExport_ProposesNothing(string path) =>
+        ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().BeNull();
 
     [Fact]
     public void TheSize_TakesNothingElseAway()
@@ -326,10 +442,10 @@ public sealed class ModelKindGuessTests
         { "wan_2.1_vae.safetensors", 254, VAE },
         { "wan2.2_vae.safetensors", 1410, VAE },
         { "Wan2.1_VAE.pth", 508, VAE },
-        { "Wan2.2_VAE.pth", 2820, VAE },
+        { "Wan2.2_VAE.pth", 2820, null }, // ComfyUI wants VAE; #54 review round 1: by its name alone above 1.5 GB (was VAE)
         { "Wan2_2_VAE_bf16.safetensors", 1410, VAE },
         { "hunyuan-video-t2v-720p/vae/pytorch_model.pt", 986, VAE },
-        { "hunyuanvideo15_vae_fp16.safetensors", 2400, VAE },
+        { "hunyuanvideo15_vae_fp16.safetensors", 2400, null }, // ComfyUI wants VAE; #54 review round 1: by its name alone above 1.5 GB (was VAE)
         { "vae-ft-mse-840000-ema-pruned.safetensors", 335, VAE },
         { "vae-ft-ema-560000-ema-pruned.ckpt", 335, VAE },
         { "Anything-V3.0.vae.pt", 823, VAE },
@@ -343,7 +459,7 @@ public sealed class ModelKindGuessTests
         { "vae_1_0/diffusion_pytorch_model.safetensors", 335, VAE },
         { "split_files/vae/mochi_vae.safetensors", 920, VAE },
         { "split_files/vae/hunyuan_image_2.1_vae_fp16.safetensors", 400, VAE },
-        { "LTX2_video_vae_bf16.safetensors", 2400, VAE },
+        { "LTX2_video_vae_bf16.safetensors", 2400, null }, // ComfyUI wants VAE; #54 review round 1: by its name alone above 1.5 GB (was VAE)
         { "cosmos_cv8x8x8_1.0.safetensors", 400, null }, // ComfyUI wants VAE
         { "taesd_decoder.pth", 5, null },
         { "vae_approx/taesdxl_decoder.pth", 5, null },
@@ -485,9 +601,12 @@ public sealed class ModelKindGuessTests
         ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().Be(expected);
 
     [Fact]
-    public void TheFourGigabyteGuard_OnRealFiles()
+    public void TheVaeGuards_OnRealFiles()
     {
-        ModelKindGuess.FromFile("Wan2.2_VAE.pth", "Wan2.2_VAE.pth", 2820 * MB).Should().Be(DownloadKind.Vae);
+        // Review round 1 of #54: Wan 2.2's .pth VAE (2.82 GB) was a VAE by its name; above LargestVaeByName a name alone
+        // proposes nothing (a whole SD 1.5 checkpoint named "…-VAE" starts at about 2 GB). In a vae folder it is one.
+        ModelKindGuess.FromFile("Wan2.2_VAE.pth", "Wan2.2_VAE.pth", 2_818_839_170).Should().BeNull();
+        ModelKindGuess.FromFile("vae/Wan2.2_VAE.pth", "Wan2.2_VAE.pth", 2_818_839_170).Should().Be(DownloadKind.Vae);
         ModelKindGuess.FromFile("anything-v4.5-vae-swapped.safetensors", "anything-v4.5-vae-swapped.safetensors", 4270 * MB).Should().BeNull();
     }
 
@@ -515,12 +634,13 @@ public sealed class ModelKindGuessTests
 
     [Theory]
     // Point 3: the limit sits below a whole SD 1.5 checkpoint, 4,265,146,304 bytes ("4.27 GB"), which is under 4 GiB.
-    [InlineData(2_818_839_552L, DownloadKind.Vae)] // Wan 2.2's VAE, 2.82 GB
+    // Review round 1 of #54: a folder or Civitai's type says VAE here; the file name alone ends at LargestVaeByName (the
+    // name's line went to AVaeByItsNameAlone_EndsAtOnePointFiveGigabytes).
+    [InlineData(2_818_839_170L, DownloadKind.Vae)] // Wan 2.2's VAE, 2.82 GB
     [InlineData(3_400_000_000L, DownloadKind.Vae)]
     [InlineData(4_265_146_304L, null)]
     public void TheVaeGuard_SitsBelowAWholeSd15Checkpoint(long size, DownloadKind? expected)
     {
-        ModelKindGuess.FromFile("sdxl_vae.safetensors", "sdxl_vae.safetensors", size).Should().Be(expected);
         ModelKindGuess.FromFile("vae/diffusion_pytorch_model.safetensors", "diffusion_pytorch_model.safetensors", size).Should().Be(expected);
         ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "Model", "ae.safetensors", size, null).Should().Be(expected);
     }
@@ -530,8 +650,11 @@ public sealed class ModelKindGuessTests
     [InlineData("checkpoints/t5xxl_fp16.safetensors", null, DownloadKind.TextEncoder)]
     [InlineData("checkpoints/sdxl_vae.safetensors", null, DownloadKind.Vae)]
     [InlineData("models/checkpoints/clip_l.safetensors", null, DownloadKind.TextEncoder)]
-    [InlineData("Checkpoints/Wan2.2_VAE.pth", 2_818_839_552L, DownloadKind.Vae)]
+    [InlineData("checkpoints/Wan2_2_VAE_bf16.safetensors", 1_410_000_000L, DownloadKind.Vae)]
     // A name that only looks like one stays in the folder's kind: a version's "0.9vae", a bundled file, a size no VAE has.
+    // Review round 1 of #54: and a VAE by its name alone above LargestVaeByName (this row was a VAE).
+    [InlineData("Checkpoints/Wan2.2_VAE.pth", 2_818_839_170L, DownloadKind.Checkpoint)]
+    [InlineData("checkpoints/Babes_1.1_clip_fixed.safetensors", null, DownloadKind.Checkpoint)]
     [InlineData("checkpoints/sd_xl_base_1.0_0.9vae.safetensors", null, DownloadKind.Checkpoint)]
     [InlineData("checkpoints/model_with_vae.safetensors", null, DownloadKind.Checkpoint)]
     [InlineData("checkpoints/sd3_medium_incl_clips_t5xxlfp8.safetensors", null, DownloadKind.Checkpoint)]
@@ -559,7 +682,7 @@ public sealed class ModelKindGuessTests
         { "text_encoder/pytorch_model.bin", null, TE },
         { "unet/diffusion_pytorch_model.fp16.safetensors", null, DM },
         { "CLIP_L.SAFETENSORS", null, TE },
-        { "checkpoint.safetensors", null, CK }, // the review wants none; the file name's checkpoint rule of #46 stays
+        { "checkpoint.safetensors", null, null }, // #54 review round 1: "checkpoint" in a file name proposes nothing (was CK)
         { "my_checkpoints/model.safetensors", null, null },
         { "models/checkpoints/sd_xl_base_1.0.safetensors", 6_938_078_334, CK },
         { "big_vae.safetensors", 3_900_000_000, null }, // point 3: above 3.5 GB (the review's table had the 4 GiB limit)
@@ -579,10 +702,10 @@ public sealed class ModelKindGuessTests
         { "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", null, null }, // ComfyUI wants TE
         { "Qwen_Image_Distill-Q4_K_S.gguf", null, DM },
         { "HiDream-I1-Full-Q4_K_M.gguf", null, DM },
-        { "Wan2_1_VAE_bf16.safetensors", 253_815_318, VAE },
+        { "Wan2_1_VAE_bf16.safetensors", 253_806_278, VAE },
         { "umt5-xxl-enc-bf16.safetensors", null, TE },
         { "models_t5_umt5-xxl-enc-bf16.pth", null, TE },
-        { "Wan2.2_VAE.pth", 2_818_839_552, VAE },
+        { "Wan2.2_VAE.pth", 2_818_839_170, null }, // ComfyUI wants VAE; #54 review round 1: by its name alone above 1.5 GB (was VAE)
         { "mochi_preview_vae_bf16.safetensors", 362_000_000, VAE },
         { "text_encoders/oldt5_xxl_fp8_e4m3fn_scaled.safetensors", null, TE },
         { "oldt5_xxl_fp8_e4m3fn_scaled.safetensors", null, null }, // ComfyUI wants TE
