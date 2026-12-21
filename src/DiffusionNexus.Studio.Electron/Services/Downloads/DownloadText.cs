@@ -64,9 +64,11 @@ public static class DownloadText
     public const string MaskedGone = "This file is no longer there.";
     public const string MaskedDamaged = "The file arrived damaged and was removed. \"Try again\" downloads it again.";
     public const string MaskedNoSpace = "Not enough room on the drive. Switch to NSFW mode to read how much is needed.";
-    public const string MaskedFolderUnusable = "The folder cannot be written to.";
+    public const string MaskedFolderUnusable = "The folder cannot be written to. Switch to NSFW mode to read which.";
     public const string MaskedConnection = "The connection broke off. What is there is kept; \"Try again\" goes on from it.";
-    public const string MaskedFailed = "The download failed. Switch to NSFW mode to read why.";
+    // Not "the download failed" (review round 3): a removal or a stop that did not finish has this kind too, and its
+    // one way on is "Remove", not "Try again".
+    public const string MaskedFailed = "Something went wrong with this download. Switch to NSFW mode to read what.";
     public const string MaskedHandOver = "The file is saved, but something is left to do. Switch to NSFW mode to read what.";
     public const string MaskedOther = "Switch to NSFW mode to read this message.";
 

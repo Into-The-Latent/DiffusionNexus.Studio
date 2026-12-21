@@ -1481,9 +1481,9 @@ Studio fixes for it, chosen from the structured state:
 | Failed, Gone | "This file is no longer there." |
 | Failed, Damaged | "The file arrived damaged and was removed. "Try again" downloads it again." |
 | Failed, NoSpace | "Not enough room on the drive. Switch to NSFW mode to read how much is needed." |
-| Failed, FolderUnusable | "The folder cannot be written to." |
+| Failed, FolderUnusable | "The folder cannot be written to. Switch to NSFW mode to read which." |
 | Failed, Connection | "The connection broke off. What is there is kept; "Try again" goes on from it." |
-| Failed, any other kind | "The download failed. Switch to NSFW mode to read why." |
+| Failed, any other kind | "Something went wrong with this download. Switch to NSFW mode to read what." |
 | Done, hand-over open | "The file is saved, but something is left to do. Switch to NSFW mode to read what." |
 | Done otherwise, any other state | "Switch to NSFW mode to read this message." |
 
@@ -1496,3 +1496,18 @@ are the constants (`WaitText.NoLoraFolderText`, `NotListedText`, `UnreachableTex
 apart by being exactly the constant), anything else "It could not be downloaded. Switch to NSFW mode to read why.".
 The tests run over every `DownloadFailureKind` and every `WaitlistDownloadResult` (`Enum.GetValues`) with a hostile
 text, and write the table out themselves.
+
+### #65 review round 3 (2026-12-21)
+
+0 big, 4 small (44 of 49 mutations caught); every expression a masked entry can put on screen was traced to a
+constant, a number, the folder, the base model, the kind or "from {who asked}". Settled:
+
+- **S1, a masked waitlist entry became an unmasked job:** the request took the fresh model's rating
+  (`CivitaiOffers`), the entry keeps its own (only ever raised). `CivitaiWaitlist.DownloadOneAsync` now marks the
+  requests of an NSFW entry NSFW; a safe entry keeps the offers' rating.
+- **S2, the two `is` checks of `WaitText.MaskedSaid` had no test:** rows for a text that only holds a constant (a name
+  before or after it, another case, a zero-width character) and for an equal text that is another object.
+- **S3, "The folder cannot be written to." named no folder and gave no hint:** it now ends "Switch to NSFW mode to
+  read which." The sentence stays without a variable, as every masked sentence.
+- **S4, a removal or a stop that did not finish read "The download failed":** those jobs have the kind `Other` too.
+  The sentence of any other kind is now "Something went wrong with this download. Switch to NSFW mode to read what."

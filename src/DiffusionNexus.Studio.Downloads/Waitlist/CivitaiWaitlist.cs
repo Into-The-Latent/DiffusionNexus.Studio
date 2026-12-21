@@ -763,7 +763,12 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
                 }
                 else
                 {
-                    await _downloads.AddAsync(made.Requests, ct).ConfigureAwait(false);
+                    // An NSFW entry's job is NSFW (review round 3 of #65): the entry's flag is only ever raised, the
+                    // request's is the fresh model's, and the panel must not name in the queue what it masked on the
+                    // waitlist.
+                    IReadOnlyList<DownloadRequest> requests =
+                        after.IsNsfw ? [.. made.Requests.Select(r => r with { IsNsfw = true })] : made.Requests;
+                    await _downloads.AddAsync(requests, ct).ConfigureAwait(false);
                     answer = new(WaitlistDownloadResult.Queued, $"{entry.ModelName} {entry.VersionName} is downloading.", after.VersionId);
                     leaves = true;
                 }

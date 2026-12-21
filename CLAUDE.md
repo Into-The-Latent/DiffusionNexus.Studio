@@ -572,8 +572,9 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
       round found another spelling. Its message is `DownloadText.MaskedMessage`, chosen by the job's state and
       `DownloadFailureKind` alone, never taken from `job.Message`: a fixed sentence per kind ("A key is needed for this
       download. Add one in Settings.", "This file is no longer there.", …); where the real sentence holds numbers or a reason,
-      "… Switch to NSFW mode to read why." (any kind it does not name: "The download failed. Switch to NSFW mode to read
-      why."); a finished job with an open hand-over "The file is saved, but something is left to do. Switch to NSFW mode to
+      "… Switch to NSFW mode to read why." (any kind it does not name: "Something went wrong with this download. Switch
+      to NSFW mode to read what.", never "the download failed": a removal that did not finish has that kind too, review
+      round 3); a finished job with an open hand-over "The file is saved, but something is left to do. Switch to NSFW mode to
       read what."; any other message "Switch to NSFW mode to read this message.". The buttons are decided as always.
     - A waitlist entry's "Download" answer goes to the row with its kind (`WaitlistRow.SaidKind`); the masked row shows
       `WaitText.MaskedSaid`: still in early access made again from the entry's date (`WaitText.StillEarlyAccess`), the

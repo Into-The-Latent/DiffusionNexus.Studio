@@ -160,6 +160,32 @@ public sealed class WaitTextTests
         WaitText.MaskedSaid(result, text, entry, Now).Should().Be(masked);
     }
 
+    // Review round 3 of #65: only a text that IS the constant is shown; one that merely holds it (with a name before
+    // or after it, in another case, with a character nobody sees) gets the neutral sentence.
+    [Theory]
+    [InlineData("It is no longer on the waitlist. Mihaila Krea")]
+    [InlineData("Mihaila Krea: It is no longer on the waitlist.")]
+    [InlineData("it is no longer on the waitlist.")]
+    [InlineData("Civitai could not be reached. Nothing was downloaded. Mihaila")]
+    [InlineData("Mihaila: Civitai could not be reached. Nothing was downloaded.")]
+    [InlineData("Civitai could not be reached. Nothing was downloaded.\u200B")]
+    public void MaskedSaid_OfATextThatOnlyHoldsAConstant_IsTheNeutralSentence(string text)
+    {
+        var entry = WaitlistEntryTests.Entry(Now.AddDays(3), WaitState.Waiting);
+
+        WaitText.MaskedSaid(WaitlistDownloadResult.CouldNotCheck, text, entry, Now).Should().Be(WaitText.MaskedCouldNotDownload);
+    }
+
+    [Fact]
+    public void MaskedSaid_OfAnEqualTextThatIsAnotherObject_IsTheConstant()
+    {
+        var entry = WaitlistEntryTests.Entry(Now.AddDays(3), WaitState.Waiting);
+        var built = new string(WaitText.NotListedText.ToCharArray());
+
+        ReferenceEquals(built, WaitText.NotListedText).Should().BeFalse();
+        WaitText.MaskedSaid(WaitlistDownloadResult.CouldNotCheck, built, entry, Now).Should().Be(WaitText.NotListedText);
+    }
+
     [Fact]
     public void TheWaitlistsSentences_AreTheConstants()
     {

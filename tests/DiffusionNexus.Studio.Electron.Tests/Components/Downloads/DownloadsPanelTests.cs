@@ -558,9 +558,10 @@ public sealed class DownloadsPanelTests : BunitContext
         DownloadFailureKind.Gone => "This file is no longer there.",
         DownloadFailureKind.Damaged => "The file arrived damaged and was removed. \"Try again\" downloads it again.",
         DownloadFailureKind.NoSpace => "Not enough room on the drive. Switch to NSFW mode to read how much is needed.",
-        DownloadFailureKind.FolderUnusable => "The folder cannot be written to.",
+        DownloadFailureKind.FolderUnusable => "The folder cannot be written to. Switch to NSFW mode to read which.",
         DownloadFailureKind.Connection => "The connection broke off. What is there is kept; \"Try again\" goes on from it.",
-        _ => "The download failed. Switch to NSFW mode to read why.",
+        // Not "the download failed" (review round 3): a removal that did not finish has this kind too.
+        _ => "Something went wrong with this download. Switch to NSFW mode to read what.",
     };
 
     public static TheoryData<DownloadFailureKind> EveryFailureKind => [.. Enum.GetValues<DownloadFailureKind>()];

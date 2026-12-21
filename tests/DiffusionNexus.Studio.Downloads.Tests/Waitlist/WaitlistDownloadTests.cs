@@ -309,6 +309,41 @@ public sealed class WaitlistDownloadTests : IDisposable
     }
 
     [Fact]
+    public async Task AnNsfwEntrysDownload_IsAnNsfwJob_AlsoWhenCivitaiRatesTheModelSafeNow()
+    {
+        // Review round 3 of #65: the entry is NSFW for good (its flag is only ever raised), so the Waitlist tab masks
+        // it in SFW mode. Its job must be masked too: the request took the fresh model's rating, and the queue showed
+        // the full name the row had just hidden.
+        var list = await _f.StartedAsync();
+        await _f.AddAsync(list, Model(77, "Mihaila Krea", Version(600, Now.AddDays(2))), 600, nsfw: true);
+        list.Current.Entries.Single().IsNsfw.Should().BeTrue();
+        _f.Clock.Advance(TimeSpan.FromDays(3));
+        _f.VersionIs(600, Free(600));
+        _f.ModelIs(Model(77, "Mihaila Krea", Free(600)) with { Nsfw = false });
+
+        var result = await list.DownloadAsync(600);
+
+        result.Result.Should().Be(WaitlistDownloadResult.Queued);
+        _f.Added.Single().Single().IsNsfw.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ASafeEntrysDownload_KeepsTheRatingCivitaiGivesTheModelNow()
+    {
+        // The other way stays the offers' rule: a model Civitai rates NSFW by now is an NSFW job.
+        var list = await _f.StartedAsync();
+        await _f.AddAsync(list, Model(77, "Mihaila Krea", Version(600, Now.AddDays(2))), 600, nsfw: false);
+        _f.Clock.Advance(TimeSpan.FromDays(3));
+        _f.VersionIs(600, Free(600));
+        _f.ModelIs(Model(77, "Mihaila Krea", Free(600)) with { Nsfw = true });
+
+        var result = await list.DownloadAsync(600);
+
+        result.Result.Should().Be(WaitlistDownloadResult.Queued);
+        _f.Added.Single().Single().IsNsfw.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task ADownload_IsNeverStartedWithoutACall()
     {
         var list = await FreeByTheClockAsync();
