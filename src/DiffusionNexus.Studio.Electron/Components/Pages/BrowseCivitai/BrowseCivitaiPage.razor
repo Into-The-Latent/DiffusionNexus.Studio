@@ -48,6 +48,9 @@
                        IsSaved="Session.IsSaved" JustSaved="Session.JustSaved" SaveFailed="Session.SaveFailed"
                        OnSave="Session.SaveAsync" OnReset="() => ChangeFilter(BrowseFilter.Default)" />
 
+        @* Where this side's downloads go (#63): the settings' folder and ticks, picked here; the one click reads them when it runs. *@
+        <BrowseTarget Models="Session.Filter.IsModels" />
+
         // What is installed as the cards were built with it: the notes and the cards never tell two stories.
         var installed = _installed;
         <div class="lv-notes bc-notes">

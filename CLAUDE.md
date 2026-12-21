@@ -328,6 +328,8 @@ same format**: both apps work on them side by side. There is no database and no 
 
 #42 (plan `docs/superpowers/plans/2026-12-18-settings-folders-and-keys.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).
 The Settings page shows and changes the LoRA folders, the model folders, the folder rule for downloads and the two keys.
+Browse Civitai's row "Downloads go to" (#63, `BrowseTarget`) edits the same settings (the LoRA download folder, the two
+subfolder ticks, the model folders' `isDefault` mark) through the same store calls: one value, two places to set it.
 
 - **The values stay in `settings.json` under the keys the import writes** (`loraFolders`, `baseModelFolders`,
   `civitaiApiKeyProtected`, `huggingfaceApiKeyProtected`), so imported values show up unchanged; new are `loraDownloadFolder`,
@@ -762,6 +764,17 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   400 ms after the last key. Elsewhere the last group is Civitai: "Search Civitai for …", or "Show it in Browse Civitai"
   under a link's dialog row; such a row hands its text over (`SearchEntry.HandOver`) and is left out on the page it would
   hand it to (`SearchIndex.Find(…, page)`).
+- **"Downloads go to"** (#63, `BrowseTarget`, its own row `.bc-target` between the toolbar and the notes): a select of this
+  side's enabled folders with a path (the option's value is the entry's place, the selected one `DownloadFolders.ForLorasAt`
+  / `ForModelsAt`) and, on the LoRA side, the ticks "Base model folder" and "Category folder" (the old app's "Create Base
+  Model Folder" / "Create Category Folder", on by default). It saves into the very settings the Settings page shows
+  (`SaveLoraDownloadFolderAsync`, `SaveLoraSortAsync`; on the Models side the `isDefault` mark through
+  `EditBaseModelFoldersAsync`, by place and only when that place still holds that path, raising `ModelFolderChanges`), as
+  the Settings sections do: one step after the other, a failed save says "The settings could not be saved: …" and draws
+  the control anew, read again on `WindowFocus.Returned`, `LoraFolderChanges` and `ModelFolderChanges`, nothing read in
+  the static prerender. Without a usable folder it says "No LoRA folder is set." / "No model folder is set." with "Open
+  Settings". **No example path and no preview, on purpose** (owner). The one click and the dialog read the settings
+  when they run, so the row needs no link to them.
 - **Downloading:** the one click takes the newest version, free, to the settings' folder, sorted as set ("… is downloading
   to Krea 2\Character", with "Show"); without a LoRA folder the dialog opens instead. "Download {n}" opens the dialog of
   several (`DownloadPrompt.Ask(offers, askedBy)`, each model's newest version, also for one); only its additions clear the

@@ -1205,3 +1205,19 @@ The owner tried the downloads for the first time and asked for four changes (pla
   the only installed one, else "1 version installed" / "N versions installed" (`LibraryText.Count`). "Older version
   installed" is gone: the other version is often for another base model, not an older one. A LoRA and a model card follow
   the same rule; the button and `CardAction` are unchanged.
+- **D3, "Downloads go to" on Browse Civitai:** a row of its own under the toolbar (`BrowseTarget`, `.bc-target`): a
+  select of the side's enabled folders with a path, by their place in the list, and on the LoRA side the ticks "Base
+  model folder" and "Category folder" ("bring back" the old app's `DownloadDestinationView` ticks, both on by default).
+  It edits the existing settings, never a new one: `LoraDownloadFolder` (`SaveLoraDownloadFolderAsync`), the two sort
+  flags (`SaveLoraSortAsync`, the tick that did not change keeps what the step before left), and on the Models side the
+  `IsDefault` mark (`EditBaseModelFoldersAsync`, by place and path, as `ModelFoldersSection` does; it raises
+  `ModelFolderChanges`). Its steps follow the Settings sections (one after the other, read again on the window's return
+  and on a folder change, nothing in the prerender); a failed save says so and draws the control anew (`Redraws`, as
+  bunit cannot see what the browser keeps). No usable folder: "No LoRA folder is set." / "No model folder is set." and
+  "Open Settings". No example path, no preview (owner's order). The one click and the dialog read the settings when they
+  run, so a page test proves a folder chosen in the row and an unticked "Base model folder" decide the request's target.
+  The select cuts a long path (`max-width` 420 px, ellipsis; its title holds the whole path).
+- **The dialog's doubled backslash:** "Goes to" wrote `{root}\{subfolder}`, so a folder that ends in a backslash (the
+  owner's `F:\SoftwareTest\LAB\`) read `LAB\\Krea 2`. `DownloadDialog.ShownRoot` drops the root's trailing separators when
+  a subfolder follows, and no separator is written when nothing follows (a bare `F:\` reads `F:\`; a model without a kind
+  is the folder alone). Display only: the real target is made with `Path.Combine`.

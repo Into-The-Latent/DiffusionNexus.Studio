@@ -4976,6 +4976,67 @@ html, body {
     color: #ff9b9b;
 }
 
+/* "Downloads go to" (#63): a row of its own under the filter, so it never widens the header or the toolbar. The select
+   shrinks and cuts a long path (its title holds the whole one); a tick never wraps inside its label. */
+.bc-target {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.bc-target-label {
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.bc-target select {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 420px;
+    height: 26px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: #1f1f1f;
+    border: 1px solid #3a3a3a;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bc-target select:hover {
+    border-color: #4a4a4a;
+}
+
+.bc-target-tick {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bc-target-tick input {
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.bc-target-none {
+    color: var(--muted);
+}
+
+.bc-target-error {
+    color: #ff9b9b;
+}
+
 .bc-notes .bc-count {
     color: var(--text);
     font-weight: 600;

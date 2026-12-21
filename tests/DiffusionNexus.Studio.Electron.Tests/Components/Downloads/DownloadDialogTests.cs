@@ -219,6 +219,44 @@ public sealed class DownloadDialogTests : BunitContext
         cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().StartWith(@"W:\Picked"));
     }
 
+    // #63: a folder that ends in a backslash (the owner's "F:\SoftwareTest\LAB\") read "LAB\\Krea 2". Display only: the
+    // real target is made with Path.Combine.
+    [Theory]
+    [InlineData(@"F:\SoftwareTest\LAB\", @"F:\SoftwareTest\LAB\Flux.1 D\Character", @"F:\SoftwareTest\LAB\")]
+    [InlineData(@"F:\", @"F:\Flux.1 D\Character", @"F:\")]
+    [InlineData(@"F:\SoftwareTest\LAB", @"F:\SoftwareTest\LAB\Flux.1 D\Character", @"F:\SoftwareTest\LAB")]
+    public void GoesTo_NeverDoublesTheSeparator(string root, string sorted, string unsorted)
+    {
+        _offers.Root = root;
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(root, true)] });
+        var cut = Open();
+
+        cut.Find(".dest .path").TextContent.Should().Be(sorted);
+        cut.Find(".dest .path em").TextContent.Should().Be(@"Flux.1 D\Character");
+
+        // Nothing follows the folder: it is shown as it is, a bare drive with its backslash.
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Do not sort").Click();
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(unsorted));
+    }
+
+    [Theory]
+    [InlineData(@"F:\Models\", @"F:\Models\checkpoints", @"F:\Models\")]
+    [InlineData(@"F:\", @"F:\checkpoints", @"F:\")]
+    public void AModelsGoesTo_NeverDoublesTheSeparator(string root, string withKind, string withoutKind)
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(root, true, true)] } };
+        _offers.ModelRoot = root;
+        _offers.Answers[ModelLink] = new OfferAnswer(FakeCivitaiOffers.ModelSample(), OfferProblem.None, null);
+        var cut = Open(new DownloadAsk(ModelLink, null, "a link"));
+
+        cut.Find(".dest .path").TextContent.Should().Be(withKind);
+
+        // Without a kind nothing follows the folder: no separator after it.
+        _offers.Answers[ModelLink] = new OfferAnswer(FakeCivitaiOffers.ModelSample(proposed: null), OfferProblem.None, null);
+        var none = Open(new DownloadAsk(ModelLink, null, "a link"));
+        none.Find(".dest .path").TextContent.Should().Be(withoutKind);
+    }
+
     [Fact]
     public void NoLoraFolder_OffersSettings_AndDownloadIsOff()
     {

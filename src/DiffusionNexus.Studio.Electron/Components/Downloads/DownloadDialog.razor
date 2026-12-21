@@ -315,7 +315,7 @@ else if (_offer is { } model)
             else
             {
                 @* The subfolder the sorting adds is in the accent colour. *@
-                <div class="path">@Root@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
+                <div class="path">@ShownRoot(Root, subfolder)@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
                 <div class="why">
                     @(IsBeside ? "Beside the version you have."
                         : _folder is null ? "Your LoRA folder for downloads, sorted as set in Settings."
@@ -357,7 +357,8 @@ else if (_offer is { } model)
             }
             else if (DownloadFolders.ForModels(_settings) is { } root)
             {
-                <div class="path">@root@Separator<em>@(Ask.Several is not null ? "kind" : kind is { } k ? ModelKinds.Subfolder(k) : null)</em></div>
+                var subfolder = Ask.Several is not null ? "kind" : kind is { } k ? ModelKinds.Subfolder(k) : null;
+                <div class="path">@ShownRoot(root, subfolder)@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
                 <div class="why">
                     @(Ask.Several is null && kind is { } named
                         ? $"Your folder for models. {ModelKinds.Plural(named)} have their own subfolder."
@@ -388,6 +389,14 @@ else if (_offer is { } model)
     [Parameter] public EventCallback<DownloadsAdded> OnAdded { get; set; }
 
     private const string Separator = "\\";
+
+    /// <summary>
+    /// The folder as "Goes to" shows it before a subfolder: without its trailing separators, so a folder that ends in one
+    /// ("F:\SoftwareTest\LAB\", #63) never reads "LAB\\Krea 2". With nothing after it, it is shown as it is (a bare "F:\").
+    /// Display only: the real target is made with Path.Combine.
+    /// </summary>
+    private static string? ShownRoot(string? root, string? subfolder) =>
+        root is not null && subfolder is { Length: > 0 } ? root.TrimEnd('\\', '/') : root;
 
     private bool _loading = true;
     private ModelOffer? _offer;

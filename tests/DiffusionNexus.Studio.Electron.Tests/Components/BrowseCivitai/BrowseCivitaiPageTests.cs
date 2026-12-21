@@ -79,6 +79,9 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         Services.AddScoped<PageSearch>();
         Services.AddScoped<DownloadPrompt>();
         Services.AddScoped<DownloadsPanelState>();
+        Services.AddSingleton<LoraFolderChanges>();
+        Services.AddSingleton<ModelFolderChanges>();
+        Services.AddScoped<WindowFocus>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -357,6 +360,48 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     }
 
     // ---------- downloading ----------
+
+    [Fact]
+    public async Task TheRowDownloadsGoTo_DecidesWhereTheOneClickGoes()
+    {
+        // #63: the folder and the ticks are picked on the page; the one click reads the settings when it runs.
+        const string second = @"Y:\Second";
+        _settings.Settings = _settings.Settings with { Imported = ImportedSettings.None with { LoraFolders = [new(Root, true), new(second, true)] } };
+        var cut = RenderWithCards();
+        cut.WaitForAssertion(() => cut.Find(".bc-target select").GetAttribute("value").Should().Be("0"));
+        cut.Find(".bc-tools").NextElementSibling!.ClassList.Should().Contain("bc-target", "the row sits between the toolbar and the notes");
+
+        await cut.InvokeAsync(() => cut.Find(".bc-target select").Change("1"));
+        cut.WaitForAssertion(() => _settings.Settings.LoraDownloadFolder.Should().Be(second));
+        CardOf(cut, "Model 2").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Single().TargetDirectory.Should().Be(@"Y:\Second\SDXL 1.0");
+
+        await cut.InvokeAsync(() => cut.Find(".bc-by-base").Change(false));
+        cut.WaitForAssertion(() => _settings.Settings.LoraSortByBaseModel.Should().BeFalse());
+        CardOf(cut, "Model 3").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().HaveCount(2));
+        _downloads.Added[1].Single().TargetDirectory.Should().Be(second, "no base-model part");
+    }
+
+    [Fact]
+    public void TheRowDownloadsGoTo_FollowsTheSide()
+    {
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = _settings.Settings.Imported with { BaseModelFolders = [new(@"X:\Fixture\Models", true, true)] },
+        };
+        var cut = RenderWithCards();
+        cut.WaitForAssertion(() => cut.FindAll(".bc-target option").Select(o => o.TextContent).Should().Equal(Root));
+        cut.FindAll(".bc-by-base").Should().ContainSingle();
+
+        cut.FindAll(".bc-side button").Single(b => b.TextContent == "Models").Click();
+
+        cut.WaitForAssertion(() => cut.FindAll(".bc-target option").Select(o => o.TextContent).Should().Equal(@"X:\Fixture\Models"));
+        cut.FindAll(".bc-by-base").Should().BeEmpty();
+    }
 
     [Fact]
     public void OneClick_AddsTheNewestFreeVersion_AndToasts()
