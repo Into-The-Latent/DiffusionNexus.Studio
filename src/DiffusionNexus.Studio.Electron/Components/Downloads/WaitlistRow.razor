@@ -14,11 +14,12 @@
 @{
     // What this render shows, taken here: a change between the render and its end must not be taken for shown.
     var now = Clock.GetUtcNow();
-    _shown = (Entry, Busy, Said, Masked, Words(Entry, now));
+    _shown = (Entry, Busy, Said, SaidKind, Masked, Words(Entry, now));
     var entry = Entry;
     var picture = Masked ? null : entry.PictureUrl;
     var note = Masked ? WaitText.MaskedNote(entry.Note) : entry.Note;
-    var said = Masked && Said is { } text ? MaskedSaid(text, entry) : Said;
+    // A masked entry's answer is the fixed sentence of its kind, never its text (#65 review round 2).
+    var said = Masked && Said is { } text ? WaitText.MaskedSaid(SaidKind ?? WaitlistDownloadResult.CouldNotCheck, text, entry, now) : Said;
 }
 <div class="@("job wait " + entry.State.ToString().ToLowerInvariant() + (Masked ? " masked" : ""))">
     <div class="th" style="@(picture is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
@@ -77,29 +78,23 @@
     /// <summary>The sentence of the last "Download" that did not queue (the panel clears it when the entry changes).</summary>
     [Parameter] public string? Said { get; set; }
 
+    /// <summary>The kind of that answer: a masked row shows the fixed sentence of the kind, never <see cref="Said"/> (#65).</summary>
+    [Parameter] public WaitlistDownloadResult? SaidKind { get; set; }
+
     /// <summary>"Download" was pressed: the panel asks the waitlist, which checks with Civitai first.</summary>
     [Parameter] public EventCallback<int> OnDownload { get; set; }
 
     /// <summary>An NSFW entry in SFW mode (#65): shown masked. The panel knows the mode.</summary>
     [Parameter] public bool Masked { get; set; }
 
-    private (WaitlistEntry? Entry, bool Busy, string? Said, bool Masked, string Words) _shown;
-
-    // A sentence about a masked entry (#65, review round 1): the model's and the version's name as whole words, the file's
-    // name and stem as pieces, then the last guard (a reason that still holds a telling word of them is not shown). A
-    // followed file's new names are not known here; none of the waitlist's own sentences quotes them.
-    private static string MaskedSaid(string text, WaitlistEntry entry) =>
-        NsfwMask.Sentence(text, entry.ModelName,
-            words: [entry.ModelName, entry.VersionName],
-            pieces: [entry.FileName, Path.GetFileNameWithoutExtension(entry.FileName)],
-            tellers: [entry.ModelName, entry.VersionName]);
+    private (WaitlistEntry? Entry, bool Busy, string? Said, WaitlistDownloadResult? SaidKind, bool Masked, string Words) _shown;
 
     // The words that move with the clock (review round 1): "Free in 3 days" becomes "Free in 2 days" while the panel is open.
     private static string Words(WaitlistEntry entry, DateTimeOffset now) =>
         WaitText.Row(entry, now) + "|" + WaitText.FreeIn(entry.FreeAt, now);
 
     // Only a row whose entry, button, sentence or time left changed renders again: the panel renders on every change.
-    protected override bool ShouldRender() => _shown != (Entry, Busy, Said, Masked, Words(Entry, Clock.GetUtcNow()));
+    protected override bool ShouldRender() => _shown != (Entry, Busy, Said, SaidKind, Masked, Words(Entry, Clock.GetUtcNow()));
 
     private Task RemoveAsync() => Waitlist.RemoveAsync(Entry.VersionId);
 

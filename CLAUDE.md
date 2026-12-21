@@ -567,28 +567,18 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     without `Detail` (it holds the version's name; the request has no field of its own for the base model, and the text is
     never parsed): "from {AskedBy}", a model's "{kind} · from {AskedBy}"; the state words, the bar and the folder
     (`DownloadText.Folder(job, masked: true)`, never the path with the file name) as always, and every button acting on
-    its job ("Open folder" opens Explorer at the file, outside Studio). Its message (a failure, a finished job's warning) is
-    `DownloadText.MaskedMessage` (review round 1 of #65):
-    - `DownloadFailure`'s own sentences (a key, a refusal, gone, damaged, no room, a broken connection, a folder that cannot
-      be written to) are shown as they are: made of the site, sizes, drive and folder only, and a title such as "Download"
-      would garble them. Every other message goes through `NsfwMask.Sentence`.
-    - The job's path becomes `{folder}\Mi…` and is kept as it is from then on, with the target folder (the row shows both).
-    - Studio's fixed head (up to the first ": ", "The download failed") is left alone; the reason is scrubbed
-      (`NsfwMask.Scrub`, case ignored, the longest first, names under three characters skipped). **A model's names** (the
-      title, `Detail` and each of its " · " parts, the first being the version's name) only as **whole words** (no letter or
-      digit before or after; a title "Load" never makes "The downLo… failed"), their words joined by blanks (also several),
-      `_`, `-`, `+`, `.`, `%20` or nothing, and escaped. A name in a script written without blanks (Chinese, Japanese, Thai,
-      …) has no word edge and is matched as a piece. **File names, stems, paths and the address** as **pieces**, wherever
-      they stand (inside an address, `name.part`): the name on the disk, the source's name, `DownloadNames.Safe`'s name,
-      their stems, the address escaped and unescaped, each also escaped and with its blanks as `_`, `-`, `+`, `%20` or one blank.
-    - **The last guard:** the telling words of the title and the version's name (`NsfwMask.TellingWords`: every run of four
-      or more letters or digits, without `NsfwMask.NotTelling`: lora, locon, dora, model, style, version, checkpoint,
-      safetensors). When the scrubbed reason still holds one as a whole word (in a script without blanks anywhere), outside
-      the kept folders, it is not shown: "{head}. The reason names the model: switch to NSFW mode to read it.", without a
-      head "This message names the model: switch to NSFW mode to read it.". A regular expression that times out gives the
-      same sentence. The head is not looked at, so a title "Download Helper" never refuses "The download failed: …".
-    - `DownloadsPanelTests.SfwMode_EachLayerOfTheMessagesMask` has one row per layer (the full path, the name on the disk,
-      the source's name, the safe name, the address escaped and unescaped); taking one layer away fails exactly its row.
+    its job ("Open folder" opens Explorer at the file, outside Studio).
+    - **A masked entry shows no free text** (review round 2 of #65): scrubbing unknown text cannot be made safe, every
+      round found another spelling. Its message is `DownloadText.MaskedMessage`, chosen by the job's state and
+      `DownloadFailureKind` alone, never taken from `job.Message`: a fixed sentence per kind ("A key is needed for this
+      download. Add one in Settings.", "This file is no longer there.", …); where the real sentence holds numbers or a reason,
+      "… Switch to NSFW mode to read why." (any kind it does not name: "The download failed. Switch to NSFW mode to read
+      why."); a finished job with an open hand-over "The file is saved, but something is left to do. Switch to NSFW mode to
+      read what."; any other message "Switch to NSFW mode to read this message.". The buttons are decided as always.
+    - A waitlist entry's "Download" answer goes to the row with its kind (`WaitlistRow.SaidKind`); the masked row shows
+      `WaitText.MaskedSaid`: still in early access made again from the entry's date (`WaitText.StillEarlyAccess`), the
+      fixed sentences of no LoRA folder, not on the list and Civitai not reached, anything else "It could not be downloaded.
+      Switch to NSFW mode to read why.".
     A row renders on the mode's change itself, so a switch never leaves a
     name on screen. "Remove it from the list?" names a masked job's folder only; "Cancel this download?" names nothing.
     The footer names one masked job "Mi… NSFW · … left". The queue's line, the drive lines (`DownloadsLive.Jobs`), the tabs'
@@ -759,9 +749,9 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     its notes through `WaitText.MaskedNote` (`WaitText.Row(entry, now, masked)` for a gone one): a followed file's and an
     "already on your waitlist" note quote the new model's names, so they say the same "under another name"; a note Studio
     did not write (the old app's list) is left out, on a gone row `GoneText` instead. The notes' copy lives in `WaitText`
-    beside their masked forms (a masked note is one of Studio's fixed sentences, so it needs no guard). A sentence of a
-    "Download" that did not queue goes through `NsfwMask.Sentence` by the rule of a job's message (#65 review round 1): the
-    model's and the version's name as whole words, the file's name and stem as pieces, then the last guard. The tab's numbers, "{n} free", the footer's "{n} now free" and "Download all free ones" include
+    beside their masked forms (a masked note is one of Studio's fixed sentences or nothing). A masked row's sentence of a
+    "Download" that did not queue is chosen by the answer's kind, never its text (`WaitText.MaskedSaid`, #65 review round 2;
+    the panel keeps the kind beside the text and passes `SaidKind`). The tab's numbers, "{n} free", the footer's "{n} now free" and "Download all free ones" include
     the masked entries. **"Download" and "Download all free ones" run in the panel** (review round 1): the latter is each
     free entry the tab shows, one after the other (not the service's `DownloadAllFreeAsync`, so each row shows its own
     "Checking with Civitai…" and its own sentence); a sentence of a "Download" that did not queue shows under the row

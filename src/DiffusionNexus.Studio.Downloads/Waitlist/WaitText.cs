@@ -64,6 +64,46 @@ public static class WaitText
         };
     }
 
+    // The fixed sentences of a "Download" that did not queue (copy): a masked row (#65 review round 2) shows them, and
+    // nothing else of an answer.
+
+    /// <summary>The entry left the list meanwhile (another window).</summary>
+    public const string NotListedText = "It is no longer on the waitlist.";
+
+    /// <summary>Civitai did not answer the check before the download.</summary>
+    public const string UnreachableText = "Civitai could not be reached. Nothing was downloaded.";
+
+    /// <summary>No LoRA folder to download into.</summary>
+    public const string NoLoraFolderText = "No LoRA folder is set. Add one in Settings.";
+
+    /// <summary>Any other answer on a masked row: its text may quote a name (a reason from Civitai or the offers).</summary>
+    public const string MaskedCouldNotDownload = "It could not be downloaded. Switch to NSFW mode to read why.";
+
+    /// <summary>"It is still in early access: free in 3 days." (or "…: no end date named."), made from the date alone.</summary>
+    public static string StillEarlyAccess(DateTimeOffset? freeAt, DateTimeOffset now) =>
+        Left(freeAt, now) is { } left
+            ? $"It is still in early access: free in {left}."
+            : "It is still in early access: no end date named.";
+
+    /// <summary>
+    /// The sentence of a "Download" that did not queue as a masked row shows it (#65 review round 2): chosen by the
+    /// answer's kind, never its text. Still in early access is made again from the entry's own date; the two fixed
+    /// sentences of a failed check are recognised as the constants they are; anything else is
+    /// <see cref="MaskedCouldNotDownload"/>.
+    /// </summary>
+    public static string MaskedSaid(WaitlistDownloadResult result, string text, WaitlistEntry entry, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return result switch
+        {
+            WaitlistDownloadResult.StillEarlyAccess => StillEarlyAccess(entry.FreeAt, now),
+            WaitlistDownloadResult.NoLoraFolder => NoLoraFolderText,
+            WaitlistDownloadResult.CouldNotCheck when text is NotListedText => NotListedText,
+            WaitlistDownloadResult.CouldNotCheck when text is UnreachableText => UnreachableText,
+            _ => MaskedCouldNotDownload,
+        };
+    }
+
     // The notes a check writes (copy). Here, beside their masked forms, so the two never drift apart (#65).
     internal const string FollowedPrefix = "The creator published this file again as ";
     internal const string OldAppFollowedPrefix = "This version is gone; the same file is now on Civitai as ";

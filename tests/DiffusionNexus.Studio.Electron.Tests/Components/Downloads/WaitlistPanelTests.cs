@@ -377,32 +377,59 @@ public sealed class WaitlistPanelTests : BunitContext
         ShowsNoName(row);
     }
 
-    [Fact]
-    public void AMaskedEntrysSentence_NamesNoModel()
+    // ---------- review round 2 of #65: a masked entry's answer is the fixed sentence of its kind, never its text ----------
+
+    private const string HostileSaid = "The download could not be added: Velvet Mihaila V4 Secret velvet_secret.safetensors was refused.";
+
+    public static TheoryData<WaitlistDownloadResult> EveryResult => [.. Enum.GetValues<WaitlistDownloadResult>()];
+
+    [Theory]
+    [MemberData(nameof(EveryResult))]
+    public void AMaskedEntrysAnswer_IsTheFixedSentenceOfItsKind_NeverItsText(WaitlistDownloadResult result)
     {
         _mode.Mode = ContentMode.Sfw;
         Entries(Secret(104));
-        _waitlist.DownloadAnswer = _ => new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck,
-            "The download could not be added: velvet_secret.safetensors of Velvet Mihaila V4 Secret was refused.", 104);
+        _waitlist.DownloadAnswer = _ =>
+        {
+            // Still in early access: the check moved the date; the stored text is hostile, the shown one comes from the date.
+            if (result == WaitlistDownloadResult.StillEarlyAccess)
+                Entries(Secret(104, WaitState.Waiting, days: 3));
+
+            return new WaitlistDownload(result, HostileSaid, 104);
+        };
         var cut = OpenOnWaitlist();
 
         cut.Find("button.go").Click();
+        cut.WaitForAssertion(() => _waitlist.Downloads.Should().Equal(104), Patience);
 
-        cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent.Should().Be("The download could not be added: Ve… of Ve… Ve… was refused."), Patience);
-        ShowsNoName(cut.Find(".job.masked"));
+        // The table, written out here: a new kind gets the sentence of any other kind.
+        string? expected = result switch
+        {
+            // Queued and in the library: the entry leaves; Gone and Paid: the state line says it, no sentence.
+            WaitlistDownloadResult.Queued or WaitlistDownloadResult.AlreadyInLibrary
+                or WaitlistDownloadResult.Gone or WaitlistDownloadResult.Paid => null,
+            WaitlistDownloadResult.StillEarlyAccess => "It is still in early access: free in 3 days.",
+            WaitlistDownloadResult.NoLoraFolder => "No LoRA folder is set. Add one in Settings.",
+            _ => "It could not be downloaded. Switch to NSFW mode to read why.",
+        };
+        if (expected is null)
+        {
+            cut.WaitForAssertion(() => cut.FindAll(".job.masked .said").Should().BeEmpty(), Patience);
+        }
+        else
+        {
+            cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent.Should().Be(expected), Patience);
+        }
+
+        cut.Markup.Should().NotContain("refused");
+        foreach (var row in cut.FindAll(".job.masked"))
+            ShowsNoName(row);
     }
 
-    // Review round 1, S3: a reason that quotes the entry's names in another spelling is masked, or not shown.
     [Theory]
-    [InlineData("The download could not be added: Velvet_Mihaila was refused.", "The download could not be added: Ve… was refused.")]
-    [InlineData("The download could not be added: Velvet  Mihaila was refused.", "The download could not be added: Ve… was refused.")]
-    [InlineData("The download could not be added: https://x.example/?n=Velvet%20Mihaila failed.",
-        "The download could not be added: https://x.example/?n=Ve… failed.")]
-    [InlineData("The download could not be added: V4 Secret is gone.", "The download could not be added: Ve… is gone.")]
-    [InlineData("The download could not be added: secret-cut.zip is gone.",
-        "The download could not be added. The reason names the model: switch to NSFW mode to read it.")]
-    [InlineData("Civitai could not be reached. Nothing was downloaded.", "Civitai could not be reached. Nothing was downloaded.")]
-    public void AMaskedEntrysSentence_InAnotherSpelling_IsMaskedOrNotShown(string said, string shown)
+    [InlineData("It is no longer on the waitlist.")]
+    [InlineData("Civitai could not be reached. Nothing was downloaded.")]
+    public void AMaskedEntrysFailedCheck_ShowsItsFixedSentence(string said)
     {
         _mode.Mode = ContentMode.Sfw;
         Entries(Secret(104));
@@ -411,7 +438,34 @@ public sealed class WaitlistPanelTests : BunitContext
 
         cut.Find("button.go").Click();
 
-        cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent.Should().Be(shown), Patience);
+        cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent.Should().Be(said), Patience);
+    }
+
+    [Fact]
+    public void AnNsfwEntrysAnswer_InNsfwMode_IsItsTextUnchanged()
+    {
+        Entries(Secret(104));
+        _waitlist.DownloadAnswer = _ => new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, HostileSaid, 104);
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job .said").TextContent.Should().Be(HostileSaid), Patience);
+    }
+
+    [Fact]
+    public void AMaskedEntrysAnswer_FollowsAModeSwitch()
+    {
+        Entries(Secret(104));
+        _waitlist.DownloadAnswer = _ => new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, HostileSaid, 104);
+        var cut = OpenOnWaitlist();
+        cut.Find("button.go").Click();
+        cut.WaitForAssertion(() => cut.Find(".job .said").TextContent.Should().Be(HostileSaid), Patience);
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent
+            .Should().Be("It could not be downloaded. Switch to NSFW mode to read why."), Patience);
         ShowsNoName(cut.Find(".job.masked"));
     }
 

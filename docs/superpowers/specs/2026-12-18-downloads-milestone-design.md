@@ -1406,12 +1406,11 @@ something" (plan `plans/2026-12-21-masked-nsfw-downloads.md`).
   character is never cut, and a name of one or two is still followed by "…", so the row never says whether more follows;
   `Applies(isNsfw, mode)`; `Badge`.
 - **D3, nothing else that names the model:** no picture (the box icon), no version name (`Detail` and `VersionName` are
-  left out), no file name, no tooltip with the full name (the `title` is the masked name), no message that quotes a name.
-  A job's message goes through `DownloadText.MaskedMessage` (its path becomes `{folder}\Mi…`, then `NsfwMask.Scrub`
-  masks the file's names and stems, the title, `Detail` and the address, case ignored, the longest first); a waitlist
-  note through `WaitText.MaskedNote` (a followed file's and an "already on your waitlist" note quote the new model's
-  names and say the same "under another name"; a note Studio did not write is left out); a "Download" sentence through
-  `NsfwMask.Scrub` with the entry's names. The question "Remove it from the list?" names the folder only.
+  left out), no file name, no tooltip with the full name (the `title` is the masked name), **no free text** (review
+  round 2): a job's message is `DownloadText.MaskedMessage`, Studio's fixed sentence for the job's state and kind of
+  failure, never `job.Message`; a waitlist note is `WaitText.MaskedNote` (a followed file's and an "already on your
+  waitlist" note say the same "under another name"; a note Studio did not write is left out); a "Download" answer is
+  `WaitText.MaskedSaid`, chosen by the answer's kind. The question "Remove it from the list?" names the folder only.
 - **D4, what stays:** the base model (the waitlist's `BaseModel`; a job's request has no field of its own for it, and
   `Detail` is never parsed, so a job's meta line is "from {who asked}", a model's "{kind} · from {who asked}"), the size,
   the progress, the state words, the folder without the file name, and every button. "Open folder" opens Explorer at the
@@ -1428,7 +1427,8 @@ something" (plan `plans/2026-12-21-masked-nsfw-downloads.md`).
 
 ### #65 review round 1 (2026-12-21)
 
-0 big and 3 small findings, all in the masking of a message.
+0 big and 3 small findings, all in the masking of a message. **Replaced in review round 2:** the scrub, the fixed head,
+the whole words and pieces, the spellings and the last guard below are gone; a masked entry shows no free text at all.
 
 - **S1, a short title that is a common word garbled Studio's words** ("Load" made "The downLo… failed"). A model's names
   (the title, `Detail` and its " · " parts, a waitlist entry's model and version name) are replaced only as whole words
@@ -1452,3 +1452,47 @@ something" (plan `plans/2026-12-21-masked-nsfw-downloads.md`).
   it."). The head is not looked at, so "Download Helper" keeps "The download failed: the server answered 500.". The
   waitlist's "Download" sentence goes through the same `Sentence`. A masked waitlist note gets no guard: `MaskedNote`
   returns only Studio's fixed sentences, which a guard could only refuse wrongly.
+
+### #65 review round 2 (2026-12-21)
+
+0 big and 7 small findings, all in the masking of a message:
+
+- **S1:** the head before the first ": " and the seven failure kinds were trusted without looking at the text
+  (`Mihaila Krea failed to download: connection reset` was shown whole). No code wrote such a message, but nothing
+  checked it.
+- **S2:** a name glued to digits, letters or a `%XX` escape passed both the scrub and the guard (`%22Mihaila%20Krea%22`,
+  `mihailaKreaV3`, a title of words all shorter than four letters, `Mihăila` for `Mihaila`, full-width letters, the 8.3
+  name `MIHAIL~1`). The transport's free text is unknown text.
+- **S3:** a title that shares a word with Studio's own sentences hid sentences the user must act on ("Folder Settings"
+  hid "No LoRA folder is set. Add one in Settings.").
+- **S4:** the base model was a mask word and garbled ("Krea 2 is not supported here." → "Mi… is not supported here.").
+- **S5:** a title of separator-only tokens backtracked to the 250 ms timeout on every render.
+- **S6:** 14 of 54 mutants survived. **S7:** D3 was out of date.
+
+**The decision: a masked entry never shows free text.** Scrubbing unknown text cannot be made safe; every round found
+another spelling. `NsfwMask` keeps `Name`, `Applies` and `Badge`; `Scrub`, `Sentence`, `Tells`, `TellingWords`,
+`NotTelling`, the regular expressions and the kept parts are deleted with their tests. A masked row shows only sentences
+Studio fixes for it, chosen from the structured state:
+
+| Job | Masked row shows |
+|---|---|
+| Failed, NeedsKey | "A key is needed for this download. Add one in Settings." ("Open Settings" stays) |
+| Failed, Refused | "The site refused this download. Switch to NSFW mode to read why." |
+| Failed, Gone | "This file is no longer there." |
+| Failed, Damaged | "The file arrived damaged and was removed. "Try again" downloads it again." |
+| Failed, NoSpace | "Not enough room on the drive. Switch to NSFW mode to read how much is needed." |
+| Failed, FolderUnusable | "The folder cannot be written to." |
+| Failed, Connection | "The connection broke off. What is there is kept; "Try again" goes on from it." |
+| Failed, any other kind | "The download failed. Switch to NSFW mode to read why." |
+| Done, hand-over open | "The file is saved, but something is left to do. Switch to NSFW mode to read what." |
+| Done otherwise, any other state | "Switch to NSFW mode to read this message." |
+
+A finished job whose hand-over is closed can carry "The file is no longer there: …" or "It was removed, but the list of
+downloads could not be saved: …", so "the file is saved" would not be true there; it gets the neutral sentence. A queued,
+running or paused row shows its numbers, not its message. The waitlist's answer goes to the row with its kind
+(`WaitlistRow.SaidKind`, kept by the panel beside the text): still in early access is made again from the entry's date
+(`WaitText.StillEarlyAccess`, which `CivitaiWaitlist` uses too), no LoRA folder, not on the list and Civitai not reached
+are the constants (`WaitText.NoLoraFolderText`, `NotListedText`, `UnreachableText`; the two of `CouldNotCheck` are told
+apart by being exactly the constant), anything else "It could not be downloaded. Switch to NSFW mode to read why.".
+The tests run over every `DownloadFailureKind` and every `WaitlistDownloadResult` (`Enum.GetValues`) with a hostile
+text, and write the table out themselves.

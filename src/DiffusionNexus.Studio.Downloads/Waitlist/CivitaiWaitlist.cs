@@ -702,7 +702,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             entry = _entries.FirstOrDefault(e => e.VersionId == versionId);
 
         if (entry is null)
-            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.", versionId);
+            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, WaitText.NotListedText, versionId);
 
         var key = await _keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false);
         var result = await CheckAsync(entry, key, ct).ConfigureAwait(false);
@@ -719,7 +719,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
 
         // Removed meanwhile (another window): nothing to download.
         if (applied is not { } after)
-            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.", versionId);
+            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, WaitText.NotListedText, versionId);
 
         if (result.Failed || after.State != WaitState.Free)
         {
@@ -730,7 +730,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
                 WaitState.Waiting => new(WaitlistDownloadResult.StillEarlyAccess, StillEarlyAccessText(after.FreeAt), after.VersionId),
                 WaitState.Paid => new(WaitlistDownloadResult.Paid, "It is for sale for good now and will not become free.", after.VersionId),
                 WaitState.Gone => new(WaitlistDownloadResult.Gone, after.Note ?? WaitText.GoneText, after.VersionId),
-                _ => new(WaitlistDownloadResult.CouldNotCheck, "Civitai could not be reached. Nothing was downloaded.", after.VersionId),
+                _ => new(WaitlistDownloadResult.CouldNotCheck, WaitText.UnreachableText, after.VersionId),
             };
         }
 
@@ -751,7 +751,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             }
             else if (await _offers.TargetDirectoryAsync(offer, version, folder: null, sort: true, ct).ConfigureAwait(false) is null)
             {
-                answer = new(WaitlistDownloadResult.NoLoraFolder, "No LoRA folder is set. Add one in Settings.", after.VersionId);
+                answer = new(WaitlistDownloadResult.NoLoraFolder, WaitText.NoLoraFolderText, after.VersionId);
             }
             else
             {
@@ -796,10 +796,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     private static WaitlistDownload CouldNotAdd(int versionId, string reason) =>
         new(WaitlistDownloadResult.CouldNotCheck, $"The download could not be added: {reason}", versionId);
 
-    private string StillEarlyAccessText(DateTimeOffset? freeAt) =>
-        WaitText.Left(freeAt, _clock.GetUtcNow()) is { } left
-            ? $"It is still in early access: free in {left}."
-            : "It is still in early access: no end date named.";
+    private string StillEarlyAccessText(DateTimeOffset? freeAt) => WaitText.StillEarlyAccess(freeAt, _clock.GetUtcNow());
 
     public async Task<IReadOnlyList<WaitlistDownload>> DownloadAllFreeAsync(CancellationToken ct = default)
     {

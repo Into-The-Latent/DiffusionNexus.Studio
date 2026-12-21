@@ -129,4 +129,42 @@ public sealed class WaitTextTests
 
         WaitText.Row(entry, Now, masked: true).Should().Be("Free in 5 hours");
     }
+
+    // ---------- #65 review round 2: a masked entry's answer by its kind, never its text ----------
+
+    private const string Hostile = "Velvet Mihaila V4 Secret: velvet_secret.safetensors was refused.";
+
+    [Fact]
+    public void StillEarlyAccess_IsMadeFromTheDate()
+    {
+        WaitText.StillEarlyAccess(Now.AddDays(2).AddHours(5), Now).Should().Be("It is still in early access: free in 3 days.");
+        WaitText.StillEarlyAccess(null, Now).Should().Be("It is still in early access: no end date named.");
+        WaitText.StillEarlyAccess(Now.AddDays(-1), Now).Should().Be("It is still in early access: no end date named.");
+    }
+
+    [Theory]
+    [InlineData(WaitlistDownloadResult.StillEarlyAccess, Hostile, "It is still in early access: free in 3 days.")]
+    [InlineData(WaitlistDownloadResult.NoLoraFolder, Hostile, "No LoRA folder is set. Add one in Settings.")]
+    [InlineData(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.", "It is no longer on the waitlist.")]
+    [InlineData(WaitlistDownloadResult.CouldNotCheck, "Civitai could not be reached. Nothing was downloaded.",
+        "Civitai could not be reached. Nothing was downloaded.")]
+    [InlineData(WaitlistDownloadResult.CouldNotCheck, Hostile, "It could not be downloaded. Switch to NSFW mode to read why.")]
+    [InlineData(WaitlistDownloadResult.CouldNotCheck, "The download could not be added: It is no longer on the waitlist.",
+        "It could not be downloaded. Switch to NSFW mode to read why.")]
+    [InlineData(WaitlistDownloadResult.Gone, Hostile, "It could not be downloaded. Switch to NSFW mode to read why.")]
+    [InlineData(WaitlistDownloadResult.Queued, Hostile, "It could not be downloaded. Switch to NSFW mode to read why.")]
+    public void MaskedSaid_ByTheKind_NeverTheText(WaitlistDownloadResult result, string text, string masked)
+    {
+        var entry = WaitlistEntryTests.Entry(Now.AddDays(3), WaitState.Waiting);
+
+        WaitText.MaskedSaid(result, text, entry, Now).Should().Be(masked);
+    }
+
+    [Fact]
+    public void TheWaitlistsSentences_AreTheConstants()
+    {
+        WaitText.NotListedText.Should().Be("It is no longer on the waitlist.");
+        WaitText.UnreachableText.Should().Be("Civitai could not be reached. Nothing was downloaded.");
+        WaitText.NoLoraFolderText.Should().Be("No LoRA folder is set. Add one in Settings.");
+    }
 }

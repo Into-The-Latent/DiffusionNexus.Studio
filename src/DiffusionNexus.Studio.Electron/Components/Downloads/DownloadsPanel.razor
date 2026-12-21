@@ -76,7 +76,8 @@
             @foreach (var entry in waiting)
             {
                 <WaitlistRow @key="entry.VersionId" Entry="entry" Busy="_downloading.Contains(entry.VersionId)"
-                             Said="@(_said.TryGetValue(entry.VersionId, out var said) ? said.Text : null)" OnDownload="DownloadAsync"
+                             Said="@(_said.TryGetValue(entry.VersionId, out var said) ? said.Text : null)"
+                             SaidKind="@(_said.TryGetValue(entry.VersionId, out var kind) ? kind.Result : null)" OnDownload="DownloadAsync"
                              Masked="NsfwMask.Applies(entry.IsNsfw, ContentModes.Mode)" />
             }
             @if (waiting.Count == 0)
@@ -205,8 +206,9 @@
     private readonly HashSet<int> _downloading = [];
 
     // The sentence of the last "Download" that did not queue, by the entry's version id after the call (a followed file's
-    // new one), with the entry as that answer left it: it goes when the entry changes again.
-    private readonly Dictionary<int, (string Text, DiffusionNexus.Studio.Downloads.Waitlist.WaitlistEntry? For)> _said = [];
+    // new one), with the answer's kind (a masked row chooses its sentence by it, #65 review round 2) and the entry as that
+    // answer left it: it goes when the entry changes again.
+    private readonly Dictionary<int, (string Text, WaitlistDownloadResult Result, DiffusionNexus.Studio.Downloads.Waitlist.WaitlistEntry? For)> _said = [];
 
     /// <summary>"Download" on a row: the waitlist checks with Civitai first; a sentence goes under the row it names.</summary>
     private async Task DownloadAsync(int versionId)
@@ -269,13 +271,13 @@
             return;
         }
 
-        _said[answer.VersionId] = (answer.Text, Waitlist.Current.Entries.FirstOrDefault(e => e.VersionId == answer.VersionId));
+        _said[answer.VersionId] = (answer.Text, answer.Result, Waitlist.Current.Entries.FirstOrDefault(e => e.VersionId == answer.VersionId));
     }
 
     // A sentence belongs to the entry as its answer left it; a later change of that entry (or its leaving) takes it away.
     private void ForgetChangedSentences(DiffusionNexus.Studio.Downloads.Waitlist.WaitlistSnapshot waitlist)
     {
-        foreach (var (versionId, (_, said)) in _said.ToList())
+        foreach (var (versionId, (_, _, said)) in _said.ToList())
         {
             if (!Equals(waitlist.Entries.FirstOrDefault(e => e.VersionId == versionId), said))
                 _said.Remove(versionId);
