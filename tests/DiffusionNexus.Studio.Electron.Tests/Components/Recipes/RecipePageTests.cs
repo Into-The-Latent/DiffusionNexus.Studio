@@ -1040,63 +1040,106 @@ public sealed class RecipePageTests : BunitContext
         Row(cut, "Model 3").QuerySelector(".th")!.GetAttribute("style").Should().BeNullOrEmpty();
     }
 
-    // ---------- review round 1: an NSFW model in a safe picture's recipe ----------
+    // ---------- #66: the rows are complete in SFW mode, an NSFW model's with its badge ----------
 
-    [Fact]
-    public void AnNsfwModel_InASafePicture_InSfwMode_IsHidden_AndSaidHowMany()
+    /// <summary>The rows with an "NSFW" badge, by name.</summary>
+    private static IReadOnlyList<string> Badged(IRenderedComponent<RecipePage> cut) =>
+        [.. Rows(cut).Where(r => r.QuerySelector(".chip.nsfw") is not null).Select(r => r.QuerySelector(".nm")!.TextContent)];
+
+    [Theory]
+    [InlineData(1)] // a safe picture's recipe
+    [InlineData(8)] // a guarded one
+    public void AnNsfwModel_InSfwMode_IsListedWithItsBadge_TickedCountedAndDownloaded(int rating)
     {
         _mode.Mode = ContentMode.Sfw;
 
-        var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))], unlinked: [new RecipeLoraUse("private", null, 1, null)]));
+        var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))], rating: rating, unlinked: [new RecipeLoraUse("private", null, 1, null)]));
 
-        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the missing one"));
-        Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "private");
-        cut.Find(".rc-hidden").TextContent.Should().Be("1 hidden by SFW mode");
-        cut.Markup.Should().NotContain("Model 2").And.NotContain("models/2?").And.NotContain("/x/2.jpeg");
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
+        Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "Model 2", "private");
+        Badged(cut).Should().Equal("Model 2");
+        var row = Row(cut, "Model 2");
+        row.QuerySelector(".rc-name-line .chip.nsfw")!.TextContent.Should().Be("NSFW");
+        row.QuerySelector(".th")!.GetAttribute("style").Should().BeNullOrEmpty("SFW mode shows its safe picture, and it has none");
+        cut.Markup.Should().NotContain("/2.jpeg");
+        row.QuerySelector(".rc-state .chip")!.TextContent.Should().Be("Missing");
+        var tick = row.QuerySelector("input[type=checkbox]")!;
+        tick.HasAttribute("checked").Should().BeTrue("the page ticks every missing LoRA");
+        tick.HasAttribute("disabled").Should().BeFalse();
+        cut.Markup.Should().NotContain("hidden by SFW mode");
+        Foot(cut).Should().Be("2 LoRAs · 4.0 MB");
+
+        // Its tick counts like any other.
+        Row(cut, "Model 2").QuerySelector("input[type=checkbox]")!.Change(false);
         Foot(cut).Should().Be("1 LoRA · 2.0 MB");
+        FootButton(cut).TextContent.Should().Be("Download the missing one");
+        Row(cut, "Model 2").QuerySelector("input[type=checkbox]")!.Change(true);
+        Foot(cut).Should().Be("2 LoRAs · 4.0 MB");
 
         FootButton(cut).Click();
-        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
-        _downloads.Added[0].Select(r => r.Key).Should().Equal("civitai:file:100");
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle(), Patience);
+        _downloads.Added[0].Select(r => r.Key).Should().Equal("civitai:file:100", "civitai:file:200");
     }
 
     [Fact]
-    public void TwoNsfwModels_InSfwMode_AreCountedAsTwo_AndAllHiddenStillShowsTheBox()
+    public void OnlyNsfwModels_InSfwMode_AreAllListed_TheBadgeAfterTheType()
     {
         _mode.Mode = ContentMode.Sfw;
 
         var cut = Open(Recipe([Uses(Model(2, nsfw: true)), Plain(Model(5, CivitaiModelType.Checkpoint, nsfw: true))]));
 
-        cut.Find(".rc-hidden").TextContent.Should().Be("2 hidden by SFW mode");
-        Rows(cut).Should().BeEmpty();
-        cut.FindAll(".rc-nores").Should().BeEmpty("Civitai does list resources: they are hidden, not missing");
-        cut.WaitForAssertion(() => Foot(cut).Should().Be("Nothing left to download"));
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the missing one"), Patience);
+        Badged(cut).Should().Equal("Model 2", "Model 5");
+        Row(cut, "Model 5").QuerySelectorAll(".rc-name-line .chip").Select(c => c.TextContent).Should().Equal("Checkpoint", "NSFW");
+        Row(cut, "Model 5").QuerySelector(".rc-model-dl").Should().NotBeNull("an NSFW model downloads as any other");
+        Foot(cut).Should().Be("1 LoRA · 2.0 MB");
+        cut.FindAll(".rc-hidden, .rc-nores").Should().BeEmpty();
     }
 
     [Fact]
-    public void AnNsfwModel_InNsfwMode_IsShown()
+    public void AnNsfwModel_WithASafePicture_ShowsIt_InSfwMode()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var nsfw = Model(2, nsfw: true);
+        var version = nsfw.ModelVersions[0];
+        var safe = new CivitaiModelImage { Id = 22, Url = "https://image.civitai.com/x/22.jpeg", NsfwLevel = 1, Width = 512, Height = 512 };
+        var model = nsfw with { ModelVersions = [version with { Images = [version.Images[0], safe] }] };
+
+        var cut = Open(Recipe([Uses(model)]));
+
+        Row(cut, "Model 2").QuerySelector(".th")!.GetAttribute("style").Should().Contain("/22.jpeg");
+        cut.Markup.Should().NotContain("/2.jpeg");
+        Badged(cut).Should().Equal("Model 2");
+    }
+
+    [Fact]
+    public void AnNsfwModel_InNsfwMode_IsShown_WithoutABadge()
     {
         var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))]));
 
-        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"));
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
         Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "Model 2");
-        cut.FindAll(".rc-hidden").Should().BeEmpty();
+        cut.FindAll(".chip.nsfw, .rc-hidden").Should().BeEmpty();
+        Row(cut, "Model 2").QuerySelector(".th")!.GetAttribute("style").Should().Contain("/2.jpeg");
     }
 
     [Fact]
-    public void SwitchingTheMode_RebuildsTheRows()
+    public void SwitchingTheMode_KeepsEveryRow_AndTheBadgeAndPictureFollow()
     {
         _mode.Mode = ContentMode.Sfw;
         var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))]));
-        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(1));
+        cut.WaitForAssertion(() => Badged(cut).Should().Equal("Model 2"), Patience);
+        Rows(cut).Should().HaveCount(2);
 
         cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
-        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(2));
-        cut.FindAll(".rc-hidden").Should().BeEmpty();
+        cut.WaitForAssertion(() => Badged(cut).Should().BeEmpty(), Patience);
+        Rows(cut).Should().HaveCount(2);
+        Row(cut, "Model 2").QuerySelector(".th")!.GetAttribute("style").Should().Contain("/2.jpeg");
 
         cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
-        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(1));
-        cut.Markup.Should().NotContain("Model 2");
+        cut.WaitForAssertion(() => Badged(cut).Should().Equal("Model 2"), Patience);
+        Rows(cut).Should().HaveCount(2);
+        cut.Markup.Should().NotContain("/2.jpeg");
     }
 
     // ---------- the picture ----------

@@ -5612,6 +5612,13 @@ html, body {
     color: #ffb9b9;
 }
 
+/* "NSFW" (#66): an NSFW model's row in SFW mode; the look of the Browse card's chip (.bc-card .chip.nsfw). */
+.res .chip.nsfw {
+    background: #5a2a32;
+    color: #f3b8c2;
+    font-weight: 600;
+}
+
 .res .w {
     color: #ddd;
     font-variant-numeric: tabular-nums;
@@ -5622,13 +5629,6 @@ html, body {
 .res .w.no {
     color: var(--muted);
     font-size: 11px;
-}
-
-.resbox .rc-hidden {
-    margin: 0;
-    padding: 9px 12px 0;
-    color: var(--muted);
-    font-size: 12px;
 }
 
 .resbox .rc-refusal {

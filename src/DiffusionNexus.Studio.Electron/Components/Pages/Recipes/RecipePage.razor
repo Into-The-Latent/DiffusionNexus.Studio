@@ -132,14 +132,11 @@
                         <div class="resbox">
                             @foreach (var row in _rows)
                             {
+                                @* Every row, in every mode (#66): an NSFW model's has its "NSFW" badge in SFW mode. *@
                                 <RecipeResourceRow @key="row.Key" Row="row" Ticked="IsTicked(row)" Retrying="_retrying"
+                                                   SafeOnly="ContentModes.Mode == ContentMode.Sfw"
                                                    OnTick="value => Tick(row, value)" OnRetry="RetryAsync"
                                                    OnDownloadModel="AskForModel" OnOpenPage="OpenPageAsync" />
-                            }
-                            @if (_hiddenRows > 0)
-                            {
-                                @* SFW mode hides, never blurs, and says how many (review round 1). *@
-                                <p class="rc-hidden hidden-note">@LibraryText.Number(_hiddenRows) hidden by SFW mode</p>
                             }
                             @if (_refusal is { } refusal)
                             {
@@ -285,9 +282,8 @@
     private bool _reading;
     private bool _readAgain;
 
-    // The rows the content mode shows, how many it hid, and how many Civitai's list and the file name in all.
+    // The rows: every resource Civitai's list and the file name, in every mode (#66).
     private IReadOnlyList<RecipeRow> _rows = [];
-    private int _hiddenRows;
     private int _rowCount;
 
     // The ticks the user changed, by row; an untouched tick follows the row's state (a free LoRA is ticked).
@@ -357,7 +353,6 @@
         _ticks.Clear();
         _expanded.Clear();
         _rows = [];
-        _hiddenRows = 0;
         _rowCount = 0;
         _loading = true;
 
@@ -434,14 +429,15 @@
     /// <summary>"Try again" when nothing could be shown: the picture is asked for once more.</summary>
     private Task TryAgainAsync() => _loading ? Task.CompletedTask : LoadAsync(ImageId);
 
-    /// <summary>The rows, worked out when the recipe, the library, the queue or the mode changed: never per render.</summary>
+    /// <summary>
+    /// The rows, worked out when the recipe, the library, the queue or the mode changed: never per render. Every row in every
+    /// mode (#66): the recipe is what the user asked for by its link, and "Download the missing" downloads all that is
+    /// missing. The mode picks a row's picture (the safe one or none in SFW mode).
+    /// </summary>
     private void Rebuild()
     {
-        IReadOnlyList<RecipeRow> all = _recipe is { } recipe ? RecipeRows.Of(recipe, _installed, Offers, ContentModes.Mode) : [];
-        var visible = ContentRules.Filter(all, r => r.IsNsfw, ContentModes.Mode);
-        _rowCount = all.Count;
-        _rows = visible.Items;
-        _hiddenRows = visible.HiddenCount;
+        _rows = _recipe is { } recipe ? RecipeRows.Of(recipe, _installed, Offers, ContentModes.Mode) : [];
+        _rowCount = _rows.Count;
     }
 
     // ---------- what is installed ----------

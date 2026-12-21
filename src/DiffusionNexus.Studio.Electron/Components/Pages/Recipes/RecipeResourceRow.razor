@@ -22,6 +22,11 @@
             {
                 <span class="chip type">@type</span>
             }
+            @if (SafeOnly && Row.IsNsfw)
+            {
+                @* #66: SFW mode lists an NSFW model's row too, with its safe picture or none, and says what it is. *@
+                <span class="chip nsfw">NSFW</span>
+            }
         </div>
         @if (Row.Meta.Length > 0)
         {
@@ -93,6 +98,9 @@
 
     /// <summary>The page's tick for it; only a free LoRA shows it.</summary>
     [Parameter] public bool Ticked { get; set; }
+
+    /// <summary>The page is in SFW mode: an NSFW model's row says "NSFW" (#66). It is listed, ticked and downloaded as any other.</summary>
+    [Parameter] public bool SafeOnly { get; set; }
 
     /// <summary>A "Try again" of this or another row runs: its button is off.</summary>
     [Parameter] public bool Retrying { get; set; }
