@@ -388,6 +388,47 @@ public sealed class RecipesPageTests : BunitContext
         CardOf(2).RenderCount.Should().Be(two, "neither a selection click nor another card's status renders it");
     }
 
+    // Review round 2: a day group keeps its element when only its count changes, so the cards in it keep their components
+    // (and their pictures): a star or a search renders the cards it touches, not every card of the group.
+    private Dictionary<long, RecipeCard> CardComponents(IRenderedComponent<RecipesPage> cut) =>
+        cut.FindComponents<RecipeCard>().ToDictionary(c => c.Instance.Item.ImageId, c => c.Instance);
+
+    [Fact]
+    public void AStarOnOneCard_DoesNotRebuildTheOtherCardsOfItsGroup()
+    {
+        Add(Recipe(1), Today);
+        Add(Recipe(2), Today.AddMinutes(1));
+        Add(Recipe(3), Today.AddMinutes(2));
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(3));
+        var before = CardComponents(cut);
+
+        Card(cut, 1).QuerySelector(".rp-star")!.Click();
+        cut.WaitForAssertion(() => Headings(cut).Should().Equal("Today · 2 recipes"));
+
+        var after = CardComponents(cut);
+        after.Keys.Should().BeEquivalentTo([2L, 3L]);
+        after.Where(a => !ReferenceEquals(before[a.Key], a.Value)).Should().BeEmpty("cards 2 and 3 did not change");
+    }
+
+    [Fact]
+    public async Task ASearch_DoesNotRebuildTheCardsItKeeps()
+    {
+        Add(Recipe(1, prompt: "a cat"), Today);
+        Add(Recipe(2, prompt: "a cat too"), Today.AddMinutes(1));
+        Add(Recipe(3, prompt: "a dog"), Today.AddMinutes(2));
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(3));
+        var before = CardComponents(cut);
+
+        await cut.InvokeAsync(() => Search.SetText("cat"));
+        cut.WaitForAssertion(() => Headings(cut).Should().Equal("Today · 2 recipes"));
+
+        var after = CardComponents(cut);
+        after.Keys.Should().BeEquivalentTo([1L, 2L]);
+        after.Where(a => !ReferenceEquals(before[a.Key], a.Value)).Should().BeEmpty();
+    }
+
     // ---------- keeping ----------
 
     [Fact]

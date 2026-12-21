@@ -502,6 +502,35 @@ public class SelectableGridTests : BunitContext
         System.Text.RegularExpressions.Regex.IsMatch(Css(), @"\.sgrid-group\s*\{\s*display:\s*contents;").Should().BeTrue();
     }
 
+    // Review round 2 of #49: a group's key is the heading's text unless the page gives a stable one; with it, a heading whose
+    // text changes (its count) keeps its group, and the tiles in it keep their components.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AHeadingWhoseTextChanges_KeepsItsTiles_WhenTheGroupHasAStableKey(bool stableKey)
+    {
+        var count = 2;
+        var cut = Render<SelectableGrid<string>>(p =>
+        {
+            p.Add(g => g.Items, Items)
+                .Add(g => g.Selection, _selection)
+                .Add(g => g.Tile, TileWithTool)
+                .Add(g => g.Title, x => "Item " + x)
+                .Add(g => g.HeadingBefore, x => x == "a" ? $"Today · {count} recipes" : null)
+                .Add(g => g.SelectionChanged, () => { });
+            if (stableKey)
+                p.Add(g => g.GroupKeyBefore, x => x == "a" ? "Today" : null);
+        });
+        var before = cut.FindComponents<TileTool>().Select(c => c.Instance).ToList();
+
+        count = 3;
+        cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)[.. Items]));
+
+        cut.Find(".sgrid-heading").TextContent.Should().Be("Today · 3 recipes");
+        var after = cut.FindComponents<TileTool>().Select(c => c.Instance).ToList();
+        after.Zip(before).All(pair => ReferenceEquals(pair.First, pair.Second)).Should().Be(stableKey);
+    }
+
     [Fact]
     public void ItemsBeforeTheFirstHeading_StayDirectlyInTheGrid()
     {

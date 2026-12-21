@@ -114,7 +114,7 @@
 
         <div class="rp-scroll" @key="Session.View" @ref="_scroll">
             <SelectableGrid TItem="RecipeItem" Items="view.Items" Selection="Session.Selection" SelectionChanged="() => { }"
-                            OnOpen="Open" Title="TitleOf" HeadingBefore="_headingOf">
+                            OnOpen="Open" Title="TitleOf" HeadingBefore="_headingOf" GroupKeyBefore="_groupOf">
                 <Tile Context="item">
                     <RecipeCard Item="item" State="item.State" Checking="installed.Is == InstalledKnowledge.NotYet" Busy="_busy" OnOpen="Open" OnStar="ToggleKeptAsync" />
                 </Tile>
@@ -156,6 +156,7 @@
 
     private View? _view;
     private Func<RecipeItem, string?> _headingOf = _ => null;
+    private Func<RecipeItem, string?> _groupOf = _ => null;
     private string _filter = "";
 
     // The path this page was opened on: a search change after a navigation away is the box emptying for the next page,
@@ -173,13 +174,14 @@
 
     /// <summary>What the page shows, worked out on the session's, the mode's and the search's events, never per render.</summary>
     /// <param name="Items">The cards of this view the mode and the search let through, in the order of their day groups.</param>
-    /// <param name="Headings">The day group's heading of each group's first card ("Today · 3 recipes").</param>
+    /// <param name="Groups">The day group each group's first card starts: its name, the group's key in the grid ("Today"), and
+    /// its heading ("Today · 3 recipes"). The key holds no count, so a star or a search keeps the group's cards (review round 2).</param>
     /// <param name="ViewTotal">The cards of this view the mode shows, before the search.</param>
     /// <param name="Hidden">The cards of this view SFW mode hides (of those the search would show).</param>
     /// <param name="Clearable">What "Clear history…" would delete: the readable recipes in History, hidden ones too.</param>
     private sealed record View(
         IReadOnlyList<RecipeItem> Items,
-        IReadOnlyDictionary<RecipeItem, string> Headings,
+        IReadOnlyDictionary<RecipeItem, GroupStart> Groups,
         int HistoryCount,
         int KeptCount,
         string Counter,
@@ -187,6 +189,9 @@
         int Hidden,
         int Clearable,
         string? Empty);
+
+    /// <summary>Where a day group starts: its name ("Today") and its heading ("Today · 3 recipes").</summary>
+    private readonly record struct GroupStart(string Group, string Heading);
 
     /// <summary>A delete that waits for the user's answer.</summary>
     /// <param name="ClearHistory">"Clear history…": each recipe is checked again on disk after the answer.</param>
@@ -198,7 +203,8 @@
         if (!RendererInfo.IsInteractive)
             return;
 
-        _headingOf = item => _view is { } view && view.Headings.TryGetValue(item, out var heading) ? heading : null;
+        _headingOf = item => _view is { } view && view.Groups.TryGetValue(item, out var start) ? start.Heading : null;
+        _groupOf = item => _view is { } view && view.Groups.TryGetValue(item, out var start) ? start.Group : null;
 
         // Before the first render: the box says "Search recipes, or paste a link…". Coming back (another page emptied the
         // box) puts the text the cards were narrowed by back; a text handed over is this page's.
@@ -265,10 +271,10 @@
         var hidden = inView.Count(i => !Shows(i) && RecipeList.Matches(i.State.Info, _filter));
 
         var items = new List<RecipeItem>(visible.Count);
-        var headings = new Dictionary<RecipeItem, string>();
+        var groups = new Dictionary<RecipeItem, GroupStart>();
         foreach (var (header, group) in RecipeDateGrouper.Group(visible, i => i.State.Info.PastedAt, Clock.GetLocalNow().LocalDateTime))
         {
-            headings[group[0]] = $"{header} · {LibraryText.Count(group.Count, "recipe", "recipes")}";
+            groups[group[0]] = new GroupStart(header, $"{header} · {LibraryText.Count(group.Count, "recipe", "recipes")}");
             items.AddRange(group);
         }
 
@@ -287,7 +293,7 @@
 
         return _view = new View(
             items,
-            headings,
+            groups,
             all.Count(i => !i.State.Info.IsKept && Shows(i)),
             all.Count(i => i.State.Info.IsKept && Shows(i)),
             counter,

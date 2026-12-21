@@ -31,7 +31,7 @@
         var groups = Groups();
         for (var g = 0; g < groups.Count; g++)
         {
-            var (heading, items) = groups[g];
+            var (heading, key, items) = groups[g];
             if (heading is null)
             {
                 foreach (var item in items)
@@ -43,7 +43,7 @@
             }
 
             var headingId = $"{_idBase}-h{g.ToString(CultureInfo.InvariantCulture)}";
-            <div @key="new HeadingKey(heading)" class="sgrid-group" role="group" aria-labelledby="@headingId">
+            <div @key="new GroupKey(key!)" class="sgrid-group" role="group" aria-labelledby="@headingId">
                 <div id="@headingId" class="sgrid-heading">@heading</div>
                 @foreach (var item in items)
                 {
@@ -100,24 +100,32 @@
     /// </summary>
     [Parameter] public Func<TItem, string?>? HeadingBefore { get; set; }
 
+    /// <summary>
+    /// The stable key of the group an item starts, beside <see cref="HeadingBefore"/> (review round 2 of #49): the heading's
+    /// text without what changes in it, such as its count ("Today" for "Today · 3 recipes"). A group keeps its element while
+    /// its key stays, so a new count renders the heading, not every tile under it. Null, or without this parameter: the
+    /// heading's text is the key. Keys must differ between the groups of one grid, as the headings' texts must without it.
+    /// </summary>
+    [Parameter] public Func<TItem, string?>? GroupKeyBefore { get; set; }
+
     // A group's key among the tiles' keys (the items): of its own type, so it never equals an item.
-    private sealed record HeadingKey(string Text);
+    private sealed record GroupKey(string Text);
 
     private static int s_grids;
 
     // The start of this grid's heading ids: unique in the window, so a group's aria-labelledby names its own heading.
     private readonly string _idBase = "sgrid-" + Interlocked.Increment(ref s_grids).ToString(CultureInfo.InvariantCulture);
 
-    /// <summary>The items cut where a heading starts: the items before the first heading have none.</summary>
-    private List<(string? Heading, List<TItem> Items)> Groups()
+    /// <summary>The items cut where a heading starts, with the group's key: the items before the first heading have none.</summary>
+    private List<(string? Heading, string? Key, List<TItem> Items)> Groups()
     {
-        var groups = new List<(string? Heading, List<TItem> Items)>();
+        var groups = new List<(string? Heading, string? Key, List<TItem> Items)>();
         foreach (var item in Items)
         {
             if (HeadingBefore!(item) is { } heading)
-                groups.Add((heading, []));
+                groups.Add((heading, GroupKeyBefore?.Invoke(item) ?? heading, []));
             else if (groups.Count == 0)
-                groups.Add((null, []));
+                groups.Add((null, null, []));
 
             groups[^1].Items.Add(item);
         }
