@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Bunit;
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Civitai.Models;
@@ -166,9 +167,11 @@ public sealed class RecipePageTests : BunitContext
     {
         Opens(recipe);
         var cut = Render<RecipePage>(p => p.Add(c => c.ImageId, recipe.ImageId));
-        cut.WaitForAssertion(() => cut.FindAll(".recipe, .rc-withheld").Should().ContainSingle());
+        cut.WaitForAssertion(() => cut.FindAll(".recipe").Should().ContainSingle(), Patience);
         return cut;
     }
+
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     private static IReadOnlyList<AngleSharp.Dom.IElement> Rows(IRenderedComponent<RecipePage> cut) => cut.FindAll(".res");
 
@@ -743,42 +746,286 @@ public sealed class RecipePageTests : BunitContext
 
     // ---------- content mode ----------
 
+    // ---------- #66: an NSFW (or unrated) picture in SFW mode is shown guarded ----------
+
+    // The texts a guarded page must never have in its markup before the click: words no other part of the page uses.
+    private const string SecretPrompt = "an explicit prompt text";
+    private const string SecretNegative = "an explicit negative text";
+    private const string Picture = @"X:\Recipes\143992601\original.png";
+    private const string Both = "In SFW mode its picture is blurred and its prompt is closed until you open it.";
+
+    private static readonly ImageRecipeData Secret = Data with { Prompt = SecretPrompt, NegativePrompt = SecretNegative };
+
+    /// <summary>Neither prompt text anywhere in the page: no attribute, no hidden element, no collapsed remainder.</summary>
+    private static void NoPromptText(IRenderedComponent<RecipePage> cut, string prompt = SecretPrompt, string negative = SecretNegative) =>
+        cut.Markup.Should().NotContain(prompt).And.NotContain(negative);
+
+    /// <summary>The picture is painted once, by the one img in the box, and that box is blurred; the img is never draggable.</summary>
+    private static void OnlyBlurred(IRenderedComponent<RecipePage> cut)
+    {
+        cut.FindAll("img").Should().ContainSingle("nothing else on the page paints the picture");
+        cut.Find(".rc-pic").ClassList.Should().Contain("rc-blur");
+        cut.Find(".rc-pic img").GetAttribute("draggable").Should().Be("false");
+        cut.Markup.Should().NotContain("background-image:url('/recipes/pictures/");
+    }
+
+    private object? PictureKey(IRenderedComponent<RecipePage> cut) => RenderedKeys.Of(Renderer, cut.ComponentId, "div", "rc-pic").Single();
+
     [Fact]
-    public void AnNsfwPicture_InSfwMode_ShowsOnlyTheSentence()
+    public void AnNsfwPicture_InSfwMode_IsShownGuarded()
     {
         _mode.Mode = ContentMode.Sfw;
-        _recipes.Pictures[Id] = @"X:\Recipes\143992601\original.png";
+        _recipes.Pictures[Id] = Picture;
 
-        var cut = Open(Recipe([Uses(Model(1))], rating: 8, unlinked: [new RecipeLoraUse("secret-lora", null, 1, null)]));
+        var cut = Open(Recipe([Uses(Model(1))], Secret, rating: 8, unlinked: [new RecipeLoraUse("secret-lora", null, 1, null)]));
 
-        cut.Find(".rc-withheld").TextContent.Should().Be("This picture is rated X. In SFW mode Studio does not show its recipe.");
-        cut.Markup.Should().NotContain("a cat on a roof").And.NotContain("Model 1").And.NotContain("secret-lora")
-            .And.NotContain("/recipes/pictures/").And.NotContain("image.civitai.com").And.NotContain("Open on Civitai");
+        var guard = cut.Find(".rc-guarded");
+        guard.TextContent.Should().Be("This picture is rated X. " + Both);
+        guard.GetAttribute("role").Should().Be("status");
+        cut.FindAll(".rc-withheld").Should().BeEmpty();
+        OnlyBlurred(cut);
+        cut.Find(".rc-pic img").GetAttribute("src").Should().Be("/recipes/pictures/143992601");
+
+        // The prompts are closed, each with its Copy, without "Show all"; one button opens both.
+        NoPromptText(cut);
+        cut.Find(".rc-prompt .rc-closed").TextContent.Should().Be("Closed in SFW mode");
+        cut.Find(".rc-negative .rc-closed").TextContent.Should().Be("Closed in SFW mode");
+        cut.FindAll(".rc-prompt .rc-text, .rc-negative .rc-text").Should().BeEmpty();
+        cut.Find(".rc-prompt .rc-copy").HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".rc-negative .rc-copy").HasAttribute("disabled").Should().BeFalse();
+        cut.FindAll(".rc-more").Should().BeEmpty();
+        cut.Find(".rc-show-prompt").TextContent.Should().Be("Show the prompt");
+
+        // Everything else is shown as in NSFW mode.
+        Fact(cut, "Checkpoint").Should().Be("krea2.safetensors");
+        Fact(cut, "VAE").Should().Be("ae.safetensors");
+        Fact(cut, "Seed").Should().Be("832350830334358");
+        cut.Find(".rc-by").TextContent.Should().Be("by purplelady · NSFW · X");
+        cut.Find(".rc-size").TextContent.Should().Be("1256 × 1672 · Krea 2");
+        cut.FindAll(".rc-source").Should().ContainSingle();
+        cut.Find(".rc-open").TextContent.Should().Be("Open on Civitai");
+        Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "secret-lora");
     }
 
     [Fact]
-    public void AnUnratedPicture_InSfwMode_IsWithheld()
+    public void AGuardedLongPrompt_LeavesNoRemainder()
     {
         _mode.Mode = ContentMode.Sfw;
+        var longPrompt = "explicit-" + new string('x', 400);
 
-        var cut = Open(Recipe(rating: null));
+        var cut = Open(Recipe(data: Secret with { Prompt = longPrompt }, rating: 8));
 
-        cut.Find(".rc-withheld").TextContent.Should().Be("This picture is not rated. In SFW mode Studio does not show its recipe.");
-        cut.Markup.Should().NotContain("a cat on a roof");
+        NoPromptText(cut, longPrompt);
+        cut.Markup.Should().NotContain("explicit-");
+        cut.FindAll(".rc-more, .prompt.collapsed").Should().BeEmpty("a closed field has nothing to show all of");
     }
 
     [Fact]
-    public void SwitchingToNsfw_ShowsIt()
+    public void ShowThePrompt_OpensBoth_AndThePictureStaysBlurred()
     {
         _mode.Mode = ContentMode.Sfw;
-        var cut = Open(Recipe(rating: 8));
-        cut.FindAll(".rc-withheld").Should().ContainSingle();
+        _recipes.Pictures[Id] = Picture;
+        var cut = Open(Recipe(data: Secret, rating: 8));
+
+        cut.Find(".rc-show-prompt").Click();
+
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
+        cut.Find(".rc-negative .rc-text").TextContent.Should().Be(SecretNegative);
+        cut.FindAll(".rc-show-prompt, .rc-closed").Should().BeEmpty();
+        OnlyBlurred(cut);
+        cut.FindAll(".rc-guarded").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Copy_WhileClosed_CopiesTheRealText_AndShowsNothing()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe(data: Secret, rating: 8));
+
+        cut.Find(".rc-prompt .rc-copy").Click();
+        cut.Find(".rc-negative .rc-copy").Click();
+
+        await Task.Yield();
+        _clipboard.Copied.Should().Equal(SecretPrompt, SecretNegative);
+        NoPromptText(cut);
+        cut.FindAll(".rc-show-prompt").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void SwitchingTheMode_ShowsIt_AndBackInSfw_ItIsGuardedAgain()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _recipes.Pictures[Id] = Picture;
+        var cut = Open(Recipe(data: Secret, rating: 8));
+        var blurredKey = PictureKey(cut);
+        cut.Find(".rc-show-prompt").Click();
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
 
         cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
 
-        cut.WaitForAssertion(() => cut.Find(".rc-prompt .rc-text").TextContent.Should().Be("a cat on a roof at night"));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-guarded").Should().BeEmpty(), Patience);
+        cut.Find(".rc-pic").ClassList.Should().NotContain("rc-blur");
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
+        cut.FindAll(".rc-show-prompt, .rc-closed").Should().BeEmpty();
+        var sharpKey = PictureKey(cut);
+        sharpKey.Should().NotBe(blurredKey, "a mode switch makes a new picture element, never the old one rewritten");
+
+        // Back in SFW mode: blurred and closed again, though it was opened before.
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.FindAll(".rc-guarded").Should().ContainSingle(), Patience);
+        OnlyBlurred(cut);
+        NoPromptText(cut);
+        cut.FindAll(".rc-show-prompt").Should().ContainSingle();
+        PictureKey(cut).Should().NotBe(sharpKey);
+        _recipes.Opens.Should().ContainSingle("a switch asks nothing again");
+    }
+
+    [Fact]
+    public void AnotherPicture_ClosesThePromptAgain()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Opens(Recipe(data: Secret, rating: 8, id: 1));
+        Opens(Recipe(data: Data with { Prompt = "the second explicit prompt", NegativePrompt = "the second explicit negative" }, rating: 8, id: 2));
+        var cut = Render<RecipePage>(p => p.Add(c => c.ImageId, 1L));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-show-prompt").Should().ContainSingle(), Patience);
+        cut.Find(".rc-show-prompt").Click();
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
+
+        cut.Render(p => p.Add(c => c.ImageId, 2L));
+
+        cut.WaitForAssertion(() => cut.FindAll(".rc-show-prompt").Should().ContainSingle(), Patience);
+        NoPromptText(cut, "the second explicit prompt", "the second explicit negative");
+        cut.Find(".rc-show-prompt").Click();
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be("the second explicit prompt");
+    }
+
+    [Fact]
+    public void AnUnratedPicture_InSfwMode_IsGuarded()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _recipes.Pictures[Id] = Picture;
+
+        var cut = Open(Recipe(data: Secret, rating: null));
+
+        cut.Find(".rc-guarded").TextContent.Should().Be("This picture is not rated. " + Both);
+        OnlyBlurred(cut);
+        NoPromptText(cut);
+    }
+
+    [Fact]
+    public void ASafePicture_InSfwMode_IsNotGuarded()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _recipes.Pictures[Id] = Picture;
+
+        var cut = Open(Recipe(data: Secret, rating: 1));
+
+        cut.FindAll(".rc-guarded, .rc-blur, .rc-show-prompt, .rc-closed").Should().BeEmpty();
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
+        cut.Find(".rc-negative .rc-text").TextContent.Should().Be(SecretNegative);
+        cut.Find(".rc-pic img").GetAttribute("draggable").Should().Be("false");
+    }
+
+    [Fact]
+    public void AnNsfwPicture_InNsfwMode_IsShownAsBefore()
+    {
+        _recipes.Pictures[Id] = Picture;
+
+        var cut = Open(Recipe(data: Secret, rating: 8));
+
+        cut.FindAll(".rc-guarded, .rc-blur, .rc-show-prompt, .rc-closed, .rc-withheld").Should().BeEmpty();
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
+        cut.Find(".rc-negative .rc-text").TextContent.Should().Be(SecretNegative);
+        cut.Find(".rc-pic img").GetAttribute("src").Should().Be("/recipes/pictures/143992601");
         cut.Find(".rc-by").TextContent.Should().Be("by purplelady · NSFW · X");
-        _recipes.Opens.Should().ContainSingle("the switch asks nothing again");
+    }
+
+    public static TheoryData<string, string> WhatIsGuarded => new()
+    {
+        // The sentence names only what the page really guards: a video post and a recipe without its file show no picture.
+        { "no picture file", "This picture is rated X. In SFW mode its prompt is closed until you open it." },
+        { "video post", "This picture is rated X. In SFW mode its prompt is closed until you open it." },
+        { "no prompt", "This picture is rated X. In SFW mode its picture is blurred." },
+        { "neither", "This picture is rated X." },
+    };
+
+    [Theory]
+    [MemberData(nameof(WhatIsGuarded))]
+    public void TheGuardLine_NamesWhatThePageGuards(string kind, string sentence)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        if (kind is "video post" or "no prompt")
+            _recipes.Pictures[Id] = Picture;
+        var data = kind switch
+        {
+            "video post" => Secret with { Format = RecipeFileFormat.Video },
+            "no prompt" or "neither" => Data with { Source = RecipeDataSource.ComfyUiWorkflow, Prompt = null, NegativePrompt = null },
+            _ => Secret,
+        };
+
+        var cut = Open(Recipe(data: data, rating: 8, type: kind == "video post" ? "video" : "image"));
+
+        cut.Find(".rc-guarded").TextContent.Should().Be(sentence);
+        NoPromptText(cut);
+        if (kind == "video post")
+            cut.FindAll(".rc-pic img").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NothingToClose_HasNoButton_AndShowsItsWord()
+    {
+        _mode.Mode = ContentMode.Sfw;
+
+        var cut = Open(Recipe(data: Data with { Prompt = null, NegativePrompt = "" }, rating: 8));
+
+        cut.FindAll(".rc-show-prompt, .rc-closed").Should().BeEmpty("there is nothing to close");
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be("none given");
+        cut.Find(".rc-negative .rc-text").TextContent.Should().Be("none given");
+    }
+
+    [Fact]
+    public void AZeroedNegative_StaysSaid_WhileThePromptIsClosed()
+    {
+        _mode.Mode = ContentMode.Sfw;
+
+        var cut = Open(Recipe(data: Secret with { NegativePrompt = null, NegativeZeroedOut = true }, rating: 8));
+
+        cut.Find(".rc-prompt .rc-closed").TextContent.Should().Be("Closed in SFW mode");
+        cut.Find(".rc-negative .rc-text").TextContent.Should().Be("none (the workflow zeroes out the negative prompt)");
+        cut.FindAll(".rc-show-prompt").Should().ContainSingle();
+        NoPromptText(cut);
+    }
+
+    [Fact]
+    public void TheBlur_IsInTheStyleSheet_AndNothingTakesItAway()
+    {
+        // Without its comments: a comment's colon is no state.
+        var css = Regex.Replace(Css(), @"/\*.*?\*/", "", RegexOptions.Singleline);
+
+        Rule(css, ".rc-pic.rc-blur img").Should().Contain("filter: blur(48px) saturate(.7)").And.Contain("transform: scale(1.2)");
+        Rule(css, ".rc-pic img").Should().Contain("-webkit-user-drag: none").And.Contain("user-select: none");
+        Rule(css, ".rc-pic").Should().Contain("overflow: hidden");
+        // No hover, focus or active state of the picture or its box changes how it is drawn.
+        Regex.Matches(css, @"[^{}]*\{")
+            .Select(m => m.Value)
+            .Where(selector => selector.Contains("rc-pic", StringComparison.Ordinal) || selector.Contains("rc-blur", StringComparison.Ordinal))
+            .Should().NotBeEmpty()
+            .And.NotContain(selector => selector.Contains(':', StringComparison.Ordinal));
+    }
+
+    private static string Rule(string css, string selector)
+    {
+        var match = Regex.Match(css, @"(?m)^\s*" + Regex.Escape(selector) + @"\s*\{([^}]*)\}");
+        match.Success.Should().BeTrue($"app.css has a rule for {selector}");
+        return match.Groups[1].Value;
+    }
+
+    private static string Css()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        return File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "app.css"));
     }
 
     [Fact]
