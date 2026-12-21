@@ -544,7 +544,7 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
 - **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the footer, the panel
   and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere (the one exception is Browse's blurred card of
   a pasted link, never sharp), and "N hidden by SFW mode".
-  - **`DownloadAsk.ShowNsfw`** (#63): Browse's "Download {n}" of a link lookup sets it (`DownloadPrompt.Ask(offers, askedBy,
+  - **`DownloadAsk.ShowNsfw`** (#63): Browse's "Download {n}" of a pasted address (never a bare number) sets it (`DownloadPrompt.Ask(offers, askedBy,
     showNsfw)`), because the page shows that NSFW model in SFW mode. The dialog of several then neither leaves out nor
     unticks an NSFW row, also when the mode is switched while it is open; it shows no picture. Without it the dialog of
     several leaves out and unticks what SFW mode hides, as before. The one-model dialog ("▾", a double-click) keeps its

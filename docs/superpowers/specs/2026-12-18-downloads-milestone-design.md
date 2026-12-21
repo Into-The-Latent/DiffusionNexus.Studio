@@ -1213,7 +1213,7 @@ The owner tried the downloads for the first time and asked for four changes (pla
   `IsDefault` mark (`EditBaseModelFoldersAsync`, by place and path, as `ModelFoldersSection` does; it raises
   `ModelFolderChanges`). Its steps follow the Settings sections (one after the other, read again on the window's return,
   on a folder change and on a new phase of the import, nothing in the prerender); a failed save says so and draws the
-  control anew (`Redraws`, as bunit cannot see what the browser keeps). The select is always a new element with the
+  control anew (a new `@key`, which the tests read through `RenderedKeys`, as bunit cannot see what the browser keeps). The select is always a new element with the
   options that match its value: keyed by the side, the generation and its options (review round 1, F1). No usable folder: "No LoRA folder is set." / "No model folder is set." and
   "Open Settings". No example path, no preview (owner's order). The one click and the dialog read the settings when they
   run, so a page test proves a folder chosen in the row and an unticked "Base model folder" decide the request's target.
@@ -1223,9 +1223,10 @@ The owner tried the downloads for the first time and asked for four changes (pla
   a subfolder follows, and no separator is written when nothing follows (a bare `F:\` reads `F:\`; a model without a kind
   is the folder alone). Display only: the real target is made with `Path.Combine`.
 - **D4, a pasted link's model in SFW mode:** the owner ("The user should be in control of the app… show a warning or
-  something, or blur the image, but definitely show it"). `BrowseVisibility` never hides a linked result by the content
-  mode: `IsShown` and `View` change together, `HiddenBySfw` counts only what is hidden (0 for a link lookup), and
-  `IsShownThoughNsfw(result, mode)` (linked, NSFW, SFW mode) is the one place for the exception. The card asks it through
+  something, or blur the image, but definitely show it"). `BrowseVisibility` never hides the result of a pasted
+  address by the content mode (an address, never a bare number: review round 2, G2; `BrowseResult.IsPastedAddress`):
+  `IsShown` and `View` change together, `HiddenBySfw` counts only what is hidden (0 for an address lookup), and
+  `IsShownThoughNsfw(result, mode)` (pasted address, NSFW, SFW mode) is the one place for the exception. The card asks it through
   `BrowseCard.IsShownThoughNsfw` / `IsBlurredIn` with its `SafeOnly`, so its `ShouldRender` (a new card or a mode switch)
   stays right without a new parameter: the safe picture when there is one, sharp; else its picture with `.bc-blur`
   (`blur(28px) saturate(.7)`, `scale(1.25)`, the picture box clips it; no hover or click removes it); the badge "NSFW"
