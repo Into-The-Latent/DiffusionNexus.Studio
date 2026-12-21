@@ -24,9 +24,13 @@ public sealed class BrowseTargetTests : BunitContext
     private const string M2 = @"Y:\Models\Two";
     private const string M3 = @"Z:\Models\Off";
 
+    // Under load (a whole solution's run) bunit's default second is not enough: as the Settings sections' tests (#63 review round 1).
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly LoraFolderChanges _loraChanges = new();
     private readonly ModelFolderChanges _modelChanges = new();
+    private readonly FakeLegacyImportService _import = new();
     private int _modelRaised;
 
     public BrowseTargetTests()
@@ -36,6 +40,7 @@ public sealed class BrowseTargetTests : BunitContext
         Services.AddSingleton<IStudioSettingsStore>(_settings);
         Services.AddSingleton(_loraChanges);
         Services.AddSingleton(_modelChanges);
+        Services.AddSingleton<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>(_import);
         Services.AddScoped<WindowFocus>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
@@ -52,7 +57,7 @@ public sealed class BrowseTargetTests : BunitContext
     private IRenderedComponent<BrowseTarget> RenderRow(bool models = false)
     {
         var cut = Render<BrowseTarget>(p => p.Add(t => t.Models, models));
-        cut.WaitForAssertion(() => cut.FindAll(".bc-target").Should().NotBeEmpty());
+        cut.WaitForAssertion(() => cut.FindAll(".bc-target").Should().NotBeEmpty(), Patience);
         return cut;
     }
 
@@ -108,9 +113,9 @@ public sealed class BrowseTargetTests : BunitContext
 
         Do(cut, () => Select(cut).Change("1"));
 
-        cut.WaitForAssertion(() => _settings.Settings.LoraDownloadFolder.Should().Be(C));
+        cut.WaitForAssertion(() => _settings.Settings.LoraDownloadFolder.Should().Be(C), Patience);
         _settings.SavedKeys.Should().Equal("loraDownloadFolder");
-        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("1"));
+        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("1"), Patience);
         DownloadFolders.ForLoras(_settings.Settings).Should().Be(C);
         cut.Instance.Redraws.Should().Be(0, "a saved change is what the browser shows");
     }
@@ -129,13 +134,13 @@ public sealed class BrowseTargetTests : BunitContext
         cut.Find(".bc-by-category").ParentElement!.GetAttribute("title").Should().Be("A subfolder named after the LoRA's category");
 
         Do(cut, () => cut.Find(".bc-by-base").Change(false));
-        cut.WaitForAssertion(() => (_settings.Settings.LoraSortByBaseModel, _settings.Settings.LoraSortByCategory).Should().Be((false, true)));
+        cut.WaitForAssertion(() => (_settings.Settings.LoraSortByBaseModel, _settings.Settings.LoraSortByCategory).Should().Be((false, true)), Patience);
 
         Do(cut, () => cut.Find(".bc-by-category").Change(false));
-        cut.WaitForAssertion(() => (_settings.Settings.LoraSortByBaseModel, _settings.Settings.LoraSortByCategory).Should().Be((false, false)));
+        cut.WaitForAssertion(() => (_settings.Settings.LoraSortByBaseModel, _settings.Settings.LoraSortByCategory).Should().Be((false, false)), Patience);
 
         Do(cut, () => cut.Find(".bc-by-base").Change(true));
-        cut.WaitForAssertion(() => (_settings.Settings.LoraSortByBaseModel, _settings.Settings.LoraSortByCategory).Should().Be((true, false)));
+        cut.WaitForAssertion(() => (_settings.Settings.LoraSortByBaseModel, _settings.Settings.LoraSortByCategory).Should().Be((true, false)), Patience);
         _settings.SavedKeys.Should().Equal("loraSort", "loraSort", "loraSort");
     }
 
@@ -151,7 +156,7 @@ public sealed class BrowseTargetTests : BunitContext
         Do(cut, () => cut.Find(".bc-by-category").Change(false));
         _settings.SaveGate.SetResult();
 
-        cut.WaitForAssertion(() => (_settings.Settings.LoraSortByBaseModel, _settings.Settings.LoraSortByCategory).Should().Be((false, false)));
+        cut.WaitForAssertion(() => (_settings.Settings.LoraSortByBaseModel, _settings.Settings.LoraSortByCategory).Should().Be((false, false)), Patience);
     }
 
     [Fact]
@@ -163,7 +168,7 @@ public sealed class BrowseTargetTests : BunitContext
 
         Do(cut, () => Select(cut).Change("1"));
 
-        cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: the file is broken"));
+        cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: the file is broken"), Patience);
         Select(cut).GetAttribute("value").Should().Be("0");
         cut.Instance.Redraws.Should().Be(1, "the select is drawn anew, or the browser keeps the folder that was not saved");
         _settings.Settings.LoraDownloadFolder.Should().BeNull();
@@ -178,7 +183,7 @@ public sealed class BrowseTargetTests : BunitContext
 
         Do(cut, () => cut.Find(".bc-by-category").Change(false));
 
-        cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: the disk is away"));
+        cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: the disk is away"), Patience);
         cut.Find(".bc-by-category").HasAttribute("checked").Should().BeTrue();
         cut.Instance.Redraws.Should().Be(1, "the tick is drawn anew, or the browser keeps the tick that was not saved");
         _settings.Settings.LoraSortByCategory.Should().BeTrue();
@@ -186,7 +191,7 @@ public sealed class BrowseTargetTests : BunitContext
         // The next change that works clears the sentence.
         _settings.SaveError = null;
         Do(cut, () => cut.Find(".bc-by-category").Change(false));
-        cut.WaitForAssertion(() => cut.FindAll(".bc-target-error").Should().BeEmpty());
+        cut.WaitForAssertion(() => cut.FindAll(".bc-target-error").Should().BeEmpty(), Patience);
         _settings.Settings.LoraSortByCategory.Should().BeFalse();
     }
 
@@ -239,7 +244,7 @@ public sealed class BrowseTargetTests : BunitContext
         Loras(C, new(A, true), new(C, true));
         cut.InvokeAsync(() => Services.GetRequiredService<WindowFocus>().RaiseReturned());
 
-        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("1"));
+        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("1"), Patience);
     }
 
     [Fact]
@@ -251,7 +256,7 @@ public sealed class BrowseTargetTests : BunitContext
         Loras(null, new(A, true), new(C, true));
         _loraChanges.Raise();
 
-        cut.WaitForAssertion(() => Options(cut).Should().Equal(("0", A), ("1", C)));
+        cut.WaitForAssertion(() => Options(cut).Should().Equal(("0", A), ("1", C)), Patience);
     }
 
     // ---------- the Models side ----------
@@ -280,9 +285,9 @@ public sealed class BrowseTargetTests : BunitContext
         Do(cut, () => Select(cut).Change("2"));
 
         cut.WaitForAssertion(() => _settings.Settings.Imported.BaseModelFolders.Should().Equal(
-            new BaseModelFolderSetting(M1, true, false), new BaseModelFolderSetting(M3, false, false), new BaseModelFolderSetting(M2, true, true)));
+            new BaseModelFolderSetting(M1, true, false), new BaseModelFolderSetting(M3, false, false), new BaseModelFolderSetting(M2, true, true)), Patience);
         _settings.SavedKeys.Should().Equal("baseModelFolders");
-        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("2"));
+        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("2"), Patience);
         Volatile.Read(ref _modelRaised).Should().Be(1, "whoever changes the model folder list raises ModelFolderChanges");
         _settings.LoadCalls.Should().Be(loads, "its own raise is not read again");
     }
@@ -296,7 +301,7 @@ public sealed class BrowseTargetTests : BunitContext
         Do(cut, () => Select(cut).Change("1"));
 
         cut.WaitForAssertion(() => _settings.Settings.Imported.BaseModelFolders.Should().Equal(
-            new BaseModelFolderSetting(M1, true, false), new BaseModelFolderSetting(M1, true, true)));
+            new BaseModelFolderSetting(M1, true, false), new BaseModelFolderSetting(M1, true, true)), Patience);
     }
 
     [Fact]
@@ -309,7 +314,7 @@ public sealed class BrowseTargetTests : BunitContext
         ModelFolders(new(M1, true, true), new(M3, true, false), new(M2, true, false));
         Do(cut, () => Select(cut).Change("1"));
 
-        cut.WaitForAssertion(() => Options(cut).Should().Equal(("0", M1), ("1", M3), ("2", M2)));
+        cut.WaitForAssertion(() => Options(cut).Should().Equal(("0", M1), ("1", M3), ("2", M2)), Patience);
         _settings.Settings.Imported.BaseModelFolders.Should().Equal(
             new BaseModelFolderSetting(M1, true, true), new BaseModelFolderSetting(M3, true, false), new BaseModelFolderSetting(M2, true, false));
         Select(cut).GetAttribute("value").Should().Be("0");
@@ -326,7 +331,7 @@ public sealed class BrowseTargetTests : BunitContext
 
         Do(cut, () => Select(cut).Change("1"));
 
-        cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: no rights"));
+        cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: no rights"), Patience);
         Select(cut).GetAttribute("value").Should().Be("0");
         cut.Instance.Redraws.Should().Be(1);
         _settings.Settings.Imported.BaseModelFolders![0].IsDefault.Should().BeTrue();
@@ -355,6 +360,129 @@ public sealed class BrowseTargetTests : BunitContext
         ModelFolders(new(M1, true, false), new(M2, true, true));
         _modelChanges.Raise();
 
-        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("1"));
+        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("1"), Patience);
+    }
+
+    // ---------- review round 1: the select is always made fresh with the options that match its value (F1) ----------
+
+    // A browser applies a select's value only until one option matches; options rewritten in place under the same value
+    // leave it on the option it had. bunit reads the value attribute and cannot see that (the browser check of F1 in the
+    // report does), so these pin the key the select is drawn with: a new element whenever its options or the side change.
+
+    [Fact]
+    public void ASideSwitch_UnderTheSameValue_DrawsANewSelect()
+    {
+        // LoRA folders A, B with B chosen: value "1". Model folders: one off, M2 the default (also value "1"), M3.
+        Loras(B, new(A, true), new(B, true));
+        ModelFolders(new(M3, false, false), new(M2, true, true), new(M1, true, false));
+        var cut = RenderRow();
+        Select(cut).GetAttribute("value").Should().Be("1");
+        var before = cut.Instance.SelectKey;
+
+        cut.Render(p => p.Add(t => t.Models, true));
+
+        Select(cut).GetAttribute("value").Should().Be("1");
+        Options(cut).Should().Equal(("1", M2), ("2", M1));
+        cut.Instance.SelectKey.Should().NotBe(before);
+    }
+
+    [Fact]
+    public void AListThatChanged_UnderTheSameValue_DrawsANewSelect()
+    {
+        // A, B, C with B chosen; another window switches A off: the value stays "1", the options move.
+        Loras(B, new(A, true), new(B, true), new(C, true));
+        var cut = RenderRow();
+        var before = cut.Instance.SelectKey;
+
+        Loras(B, new(A, false), new(B, true), new(C, true));
+        cut.InvokeAsync(() => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+
+        cut.WaitForAssertion(() => Options(cut).Should().Equal(("1", B), ("2", C)), Patience);
+        Select(cut).GetAttribute("value").Should().Be("1");
+        cut.Instance.SelectKey.Should().NotBe(before);
+    }
+
+    [Fact]
+    public void ATick_LeavesTheSelectAsItIs()
+    {
+        Loras(B, new(A, true), new(B, true));
+        var cut = RenderRow();
+        var before = cut.Instance.SelectKey;
+
+        Do(cut, () => cut.Find(".bc-by-base").Change(false));
+
+        cut.WaitForAssertion(() => _settings.Settings.LoraSortByBaseModel.Should().BeFalse(), Patience);
+        cut.Instance.SelectKey.Should().Be(before, "nothing the select shows changed");
+    }
+
+    // ---------- review round 1: what the row listens to (F3, F4) ----------
+
+    // How many handlers a plain event holds (its backing field): the singletons have no count of their own.
+    private static int Listeners(object source) =>
+        (source.GetType().GetField("Changed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? source.GetType().GetField("Returned", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic))!
+        .GetValue(source) is Delegate d ? d.GetInvocationList().Length : 0;
+
+    [Fact]
+    public async Task AfterTheRowWent_ItListensToNothing()
+    {
+        Loras(null, new FolderSetting(A, true));
+        var focus = Services.GetRequiredService<WindowFocus>();
+        var before = (Listeners(_loraChanges), Listeners(_modelChanges), Listeners(focus), _import.ChangedSubscribers);
+        RenderRow();
+        (Listeners(_loraChanges), Listeners(_modelChanges), Listeners(focus), _import.ChangedSubscribers)
+            .Should().Be((before.Item1 + 1, before.Item2 + 1, before.Item3 + 1, before.Item4 + 1));
+
+        await DisposeComponentsAsync();
+
+        (Listeners(_loraChanges), Listeners(_modelChanges), Listeners(focus), _import.ChangedSubscribers).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task AfterTheRowWent_NothingIsReadAgain()
+    {
+        Loras(null, new FolderSetting(A, true));
+        RenderRow();
+        var focus = Services.GetRequiredService<WindowFocus>();
+        await DisposeComponentsAsync();
+        var loads = _settings.LoadCalls;
+
+        // LoraFolderChanges and ModelFolderChanges are singletons: a row that kept its handler would be read for good.
+        _loraChanges.Raise();
+        _modelChanges.Raise();
+        focus.RaiseReturned();
+        _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 0, 10, null));
+        await Task.Delay(100);
+
+        _settings.LoadCalls.Should().Be(loads);
+        _import.ChangedSubscribers.Should().Be(0);
+    }
+
+    [Fact]
+    public void ANewPhaseOfTheImport_ReadsTheSettingsAgain()
+    {
+        // The row opened before the import wrote the old app's folders: it follows the import, as the Settings sections do.
+        var cut = RenderRow();
+        cut.Find(".bc-target-none").TextContent.Should().Be("No LoRA folder is set.");
+
+        Loras(null, new FolderSetting(A, true));
+        _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 0, 10, null));
+
+        cut.WaitForAssertion(() => Options(cut).Should().Equal(("0", A)), Patience);
+    }
+
+    [Fact]
+    public async Task AStepInsideTheSamePhase_ReadsNothing()
+    {
+        _import.Current = new ImportProgress(ImportPhase.ImportingLoras, 0, 10, null);
+        Loras(null, new FolderSetting(A, true));
+        var cut = RenderRow();
+        var loads = _settings.LoadCalls;
+
+        _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 5, 10, null));
+        await cut.InvokeAsync(() => { });
+        await Task.Delay(100);
+
+        _settings.LoadCalls.Should().Be(loads);
     }
 }

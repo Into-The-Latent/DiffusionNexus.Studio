@@ -471,7 +471,10 @@ else if (_offer is { } model)
                 .Select(o => (o, o.Versions[0])),
         ];
 
-    /// <summary>What the sorting adds for several models, by name: each one's own base model and category.</summary>
+    /// <summary>
+    /// What the sorting adds for several models, by name: each one's own base model and category, joined with a plain
+    /// separator as a real path is ("…\A\base model\category"; review round 1 of #63: " \ " read unevenly).
+    /// </summary>
     private string? SeveralSubfolder
     {
         get
@@ -482,7 +485,7 @@ else if (_offer is { } model)
             List<string> parts = [];
             if (_settings.LoraSortByBaseModel) parts.Add("base model");
             if (_settings.LoraSortByCategory) parts.Add("category");
-            return parts.Count == 0 ? null : string.Join(" \\ ", parts);
+            return parts.Count == 0 ? null : string.Join(Separator, parts);
         }
     }
 

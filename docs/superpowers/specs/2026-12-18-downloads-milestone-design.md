@@ -1211,9 +1211,10 @@ The owner tried the downloads for the first time and asked for four changes (pla
   It edits the existing settings, never a new one: `LoraDownloadFolder` (`SaveLoraDownloadFolderAsync`), the two sort
   flags (`SaveLoraSortAsync`, the tick that did not change keeps what the step before left), and on the Models side the
   `IsDefault` mark (`EditBaseModelFoldersAsync`, by place and path, as `ModelFoldersSection` does; it raises
-  `ModelFolderChanges`). Its steps follow the Settings sections (one after the other, read again on the window's return
-  and on a folder change, nothing in the prerender); a failed save says so and draws the control anew (`Redraws`, as
-  bunit cannot see what the browser keeps). No usable folder: "No LoRA folder is set." / "No model folder is set." and
+  `ModelFolderChanges`). Its steps follow the Settings sections (one after the other, read again on the window's return,
+  on a folder change and on a new phase of the import, nothing in the prerender); a failed save says so and draws the
+  control anew (`Redraws`, as bunit cannot see what the browser keeps). The select is always a new element with the
+  options that match its value: keyed by the side, the generation and its options (review round 1, F1). No usable folder: "No LoRA folder is set." / "No model folder is set." and
   "Open Settings". No example path, no preview (owner's order). The one click and the dialog read the settings when they
   run, so a page test proves a folder chosen in the row and an unticked "Base model folder" decide the request's target.
   The select cuts a long path (`max-width` 420 px, ellipsis; its title holds the whole path).
@@ -1248,3 +1249,30 @@ The owner tried the downloads for the first time and asked for four changes (pla
   replaces the test that pinned the old rule; the link rule table), and page tests for the row's effect on the one
   click, the side, and a pasted NSFW link in SFW mode (blurred, safe, mode switches, one click, "Download 1", a text
   search unchanged).
+
+### #63 review round 1 (2026-12-21)
+
+The first review found one big and three small faults, and a screenshot one spacing flaw; all are fixed here.
+
+- **F1 (big), "Downloads go to" could show a folder that downloads do not go to:** the select was keyed by the generation
+  only and its options were not keyed. A browser applies a select's value only until one option matches; Blazor sends no
+  new value when it did not change, and rewrote the options in place. LoRA folders A, B with B chosen (value "1"), then
+  "Models" with a switched-off folder, M2 (the default, also value "1") and M3: the row showed M3, downloads went to M2.
+  A, B, C with B chosen, then A switched off in another window: the row showed C, downloads went to B. Now the select is
+  keyed by the side, the generation and every option it shows (`BrowseTarget.KeyOf`), and the options by their place,
+  so it is always made fresh with the options that match its value. bunit reads the `value` attribute and passed; the
+  tests now pin the key (`SelectKey`: new after a side switch and after a changed list under the same value, unchanged
+  after a tick). Proven in a headless browser (a copy of the Debug build, a scratch data folder, the headless shell,
+  the selected option read from the page and compared with `settings.json`): both ways WRONG before the fix, OK after.
+- **F2, flaky tests under load:** every wait of the #63 tests (`BrowseTargetTests`, the page and dialog tests of #63, the
+  page's and the dialog's shared open helpers) has a patience of 10 s, as the Settings sections' tests.
+- **F3, test gaps:** a card without a safe picture shows no picture in SFW mode (not linked, and linked but not NSFW: a
+  fall-back to the page's picture is caught); the row lets go of all four events when it goes (listener counts of the
+  singletons, the focus and the import) and reads nothing after; the plural line for two linked NSFW models (a bare
+  number that is a model and a version of another). `_shownThoughNsfw = 0` after a failed rebuild is not tested: the
+  page tests have no way to make the rebuild throw.
+- **F4, the row did not follow a running import:** it reads again on a new phase of the import
+  (`ILegacyImportService.Changed`, compared by phase, posted onto its dispatcher), exactly as the Settings sections, and
+  lets go of it when it goes.
+- **F5, uneven spacing in the dialog of several:** "Goes to" joined base model and category with " \ "; now with a plain
+  backslash (`…\A\base model\category`).

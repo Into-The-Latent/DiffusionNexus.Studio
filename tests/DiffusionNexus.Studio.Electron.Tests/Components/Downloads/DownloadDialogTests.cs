@@ -23,6 +23,9 @@ public sealed class DownloadDialogTests : BunitContext
     private const string Root = @"X:\Fixture\Loras";
     private const long MB = 1024 * 1024;
 
+    // Under load (a whole solution's run) bunit's default second is not enough: as the Settings sections' tests (#63 review round 1).
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
     private readonly FakeCivitaiOffers _offers = new();
     private readonly FakeHuggingFaceOffers _hf = new();
     private readonly FakeDownloads _downloads = new();
@@ -64,7 +67,7 @@ public sealed class DownloadDialogTests : BunitContext
             .Add(d => d.Ask, ask ?? new DownloadAsk(Link, null, "a link"))
             .Add(d => d.OnClose, () => { _closed++; })
             .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
-        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty(), Patience);
         return cut;
     }
 
@@ -236,7 +239,7 @@ public sealed class DownloadDialogTests : BunitContext
 
         // Nothing follows the folder: it is shown as it is, a bare drive with its backslash.
         cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Do not sort").Click();
-        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(unsorted));
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(unsorted), Patience);
     }
 
     [Theory]
@@ -425,8 +428,9 @@ public sealed class DownloadDialogTests : BunitContext
         cut.FindAll(".dl-ver .dl-ver-name .vm").Select(e => e.TextContent.Trim()).Should().Equal("v3 · Pony", "v2.0 · Krea 2");
         cut.FindAll(".dl-ver > .vm").Select(e => e.TextContent.Trim()).Should().Equal("100.0 MB", "228.0 MB");
         cut.FindAll(".dl-ver input").Should().OnlyContain(i => i.HasAttribute("checked"), "every free one is ticked");
-        cut.Find(".dest .path").TextContent.Should().Be(Root + @"\base model \ category");
-        cut.Find(".dest .path em").TextContent.Should().Be(@"base model \ category");
+        // Review round 1 of #63 (F5): one plain backslash between the parts, as a real path reads.
+        cut.Find(".dest .path").TextContent.Should().Be(Root + @"\base model\category");
+        cut.Find(".dest .path em").TextContent.Should().Be(@"base model\category");
         Foot(cut).Should().Be("2 files · 328.0 MB · 1000.0 GB free on X:");
         Go(cut).TextContent.Should().Be("Download 2");
     }
@@ -477,7 +481,7 @@ public sealed class DownloadDialogTests : BunitContext
             .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(2, "B", nsfw: true)]) { ShowNsfw = true })
             .Add(d => d.OnClose, () => { _closed++; })
             .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
-        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().ContainSingle());
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().ContainSingle(), Patience);
 
         cut.FindAll("h4")[0].TextContent.Should().Be("1 LoRA");
         cut.Find(".dl-ver input").HasAttribute("checked").Should().BeTrue();
@@ -487,12 +491,12 @@ public sealed class DownloadDialogTests : BunitContext
         // A switch to NSFW and back changes nothing for such an ask.
         cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
         cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
-        cut.WaitForAssertion(() => cut.Find(".dl-ver input").HasAttribute("checked").Should().BeTrue());
+        cut.WaitForAssertion(() => cut.Find(".dl-ver input").HasAttribute("checked").Should().BeTrue(), Patience);
         Go(cut).TextContent.Should().Be("Download");
 
         Go(cut).Click();
 
-        cut.WaitForAssertion(() => _added.Should().Be(1));
+        cut.WaitForAssertion(() => _added.Should().Be(1), Patience);
         _downloads.Added.Should().ContainSingle().Which.Should().ContainSingle();
     }
 
@@ -504,7 +508,7 @@ public sealed class DownloadDialogTests : BunitContext
             .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(1, "A"), Lora(2, "B", nsfw: true)]))
             .Add(d => d.OnClose, () => { _closed++; }));
 
-        cut.WaitForAssertion(() => cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("A"));
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("A"), Patience);
     }
 
     // #63: the one-model dialog of a pasted link's NSFW model ("▾", a double-click) keeps the rule of its head: the safe

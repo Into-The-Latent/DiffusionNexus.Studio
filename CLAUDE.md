@@ -788,10 +788,16 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   (`SaveLoraDownloadFolderAsync`, `SaveLoraSortAsync`; on the Models side the `isDefault` mark through
   `EditBaseModelFoldersAsync`, by place and only when that place still holds that path, raising `ModelFolderChanges`), as
   the Settings sections do: one step after the other, a failed save says "The settings could not be saved: …" and draws
-  the control anew, read again on `WindowFocus.Returned`, `LoraFolderChanges` and `ModelFolderChanges`, nothing read in
-  the static prerender. Without a usable folder it says "No LoRA folder is set." / "No model folder is set." with "Open
-  Settings". **No example path and no preview, on purpose** (owner). The one click and the dialog read the settings
-  when they run, so the row needs no link to them.
+  the control anew, read again on `WindowFocus.Returned`, `LoraFolderChanges`, `ModelFolderChanges` and a new phase of
+  the import (`ILegacyImportService.Changed`, compared by phase, review round 1), nothing read in the static prerender.
+  Without a usable folder it says "No LoRA folder is set." / "No model folder is set." with "Open Settings". **No example
+  path and no preview, on purpose** (owner). The one click and the dialog read the settings when they run, so the row
+  needs no link to them.
+  - **The select is always a new element with the options that match its value** (review round 1, F1): keyed by the
+    side, the generation and every option it shows (`BrowseTarget.KeyOf`), its options keyed by place. A browser applies a
+    select's value only until one option matches; options rewritten in place under the same value (a side switch, a
+    folder switched off in another window) left it showing another folder than the one downloads go to. bunit reads the
+    `value` attribute and cannot see this; the tests pin the key (`SelectKey`), and the check is a headless browser.
 - **Downloading:** the one click takes the newest version, free, to the settings' folder, sorted as set ("… is downloading
   to Krea 2\Character", with "Show"); without a LoRA folder the dialog opens instead. "Download {n}" opens the dialog of
   several (`DownloadPrompt.Ask(offers, askedBy)`, each model's newest version, also for one); only its additions clear the

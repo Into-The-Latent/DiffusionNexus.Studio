@@ -1,12 +1,15 @@
 @implements IDisposable
 @using System.Globalization
+@using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Data.Legacy
 @using DiffusionNexus.Studio.Electron.Components.Pages.Settings
 @using DiffusionNexus.Studio.Electron.Services
 @inject IStudioSettingsStore Settings
 @inject LoraFolderChanges LoraChanges
 @inject ModelFolderChanges ModelChanges
 @inject WindowFocus Focus
+@inject ILegacyImportService Import
 @inject NavigationManager Navigation
 
 @* Browse Civitai's "Downloads go to" (#63): which folder the downloads of this side go to, and on the LoRA side the two
@@ -18,6 +21,7 @@
 {
     var options = Options(settings);
     var chosen = Models ? DownloadFolders.ForModelsAt(settings) : DownloadFolders.ForLorasAt(settings);
+    var selectKey = _selectKey = KeyOf(Models, _generation, options);
     <div class="bc-target">
         <span class="bc-target-label">Downloads go to</span>
         @if (options.Count == 0)
@@ -27,14 +31,17 @@
         }
         else
         {
-            @* The value is the entry's place in the list: a list may hold one folder twice. Keyed by the generation, so a
-               change that was not saved is drawn again from what the file holds. *@
-            @* The title holds the whole path: a long one is cut with an ellipsis in the row. *@
-            <select @key="_generation" aria-label="Downloads go to" title="@options.FirstOrDefault(o => o.At == chosen).Path"
+            @* The value is the entry's place in the list: a list may hold one folder twice. The select is a new element
+               whenever its side, its options or the generation change (review round 1 of #63, F1): a browser applies a
+               select's value only until one option matches, so options rewritten in place under the same value (a side
+               switch, a folder switched off elsewhere) left it on another folder than the one downloads go to. A change
+               that was not saved is drawn again from what the file holds. The options are keyed by their place too.
+               The title holds the whole path: a long one is cut with an ellipsis in the row. *@
+            <select @key="selectKey" aria-label="Downloads go to" title="@options.FirstOrDefault(o => o.At == chosen).Path"
                     value="@Text(chosen)" @onchange="ChooseAsync">
                 @foreach (var (at, path) in options)
                 {
-                    <option value="@Text(at)">@path</option>
+                    <option @key="at" value="@Text(at)">@path</option>
                 }
             </select>
         }
@@ -69,6 +76,15 @@
     /// <summary>How often the controls were drawn anew: for the tests that a change which was not saved goes back.</summary>
     internal int Redraws => _generation;
 
+    // The key the select was last drawn with (see the markup): a new one is a new element.
+    private string? _selectKey;
+
+    /// <summary>The key the select was last drawn with: for the tests that a changed side or list draws a new select.</summary>
+    internal string? SelectKey => _selectKey;
+
+    // The phase of the import last seen: a new one may bring the old app's folders, a step inside a phase does not.
+    private ImportPhase _phase;
+
     // True while this row raises ModelFolderChanges itself (the handlers run inside Raise, on this thread).
     private bool _raising;
 
@@ -81,7 +97,9 @@
         // The static prerender reads nothing.
         if (!RendererInfo.IsInteractive) return;
 
+        _phase = Import.Current.Phase;
         Focus.Returned += OnReturned;
+        Import.Changed += OnImportChanged;
         LoraChanges.Changed += OnFoldersChanged;
         ModelChanges.Changed += OnModelFoldersChanged;
         await Queue(ReadAsync);
@@ -91,6 +109,7 @@
     {
         _disposed = true;
         Focus.Returned -= OnReturned;
+        Import.Changed -= OnImportChanged;
         LoraChanges.Changed -= OnFoldersChanged;
         ModelChanges.Changed -= OnModelFoldersChanged;
     }
@@ -99,6 +118,18 @@
     private void OnReturned() => Post(() => Queue(ReadAsync));
 
     private void OnFoldersChanged() => Post(() => Queue(ReadAsync));
+
+    // As LoraFoldersSection (review round 1 of #63, F4): the import writes its settings in a phase of their own, before the
+    // LoRAs, so a new phase may bring folders; a progress step inside a phase does not. Raised on the import's thread; the
+    // phase is compared on the row's.
+    private void OnImportChanged() => Post(() =>
+    {
+        var phase = Import.Current.Phase;
+        if (phase == _phase) return Task.CompletedTask;
+
+        _phase = phase;
+        return Queue(ReadAsync);
+    });
 
     // Not for this row's own raise: its change already shows the list the edit returned.
     private void OnModelFoldersChanged()
@@ -294,4 +325,9 @@
     }
 
     private static string Text(int at) => at.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The select's key: the side, the generation and every option it shows, by place and path.</summary>
+    private static string KeyOf(bool models, int generation, IReadOnlyList<(int At, string Path)> options) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"{(models ? "models" : "loras")}|{generation}|{string.Join("|", options.Select(o => $"{o.At}:{o.Path}"))}");
 }

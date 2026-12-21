@@ -31,6 +31,9 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 {
     private const string Root = @"X:\Fixture\Loras";
 
+    // Under load (a whole solution's run) bunit's default second is not enough: as the Settings sections' tests (#63 review round 1).
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
     private readonly Mock<ICivitaiClient> _civitai = new();
     private readonly Mock<ICivitaiBaseModelCatalog> _catalog = new();
     private readonly FakeLoraLibrary _library = new();
@@ -81,6 +84,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         Services.AddScoped<DownloadsPanelState>();
         Services.AddSingleton<LoraFolderChanges>();
         Services.AddSingleton<ModelFolderChanges>();
+        Services.AddSingleton<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>(new FakeLegacyImportService());
         Services.AddScoped<WindowFocus>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
@@ -148,7 +152,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     private IRenderedComponent<IComponent> RenderWithCards(int count = 3)
     {
         var cut = RenderPage();
-        cut.WaitForAssertion(() => cut.FindAll(".bc-card").Should().HaveCount(count));
+        cut.WaitForAssertion(() => cut.FindAll(".bc-card").Should().HaveCount(count), Patience);
         return cut;
     }
 
@@ -368,21 +372,21 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         const string second = @"Y:\Second";
         _settings.Settings = _settings.Settings with { Imported = ImportedSettings.None with { LoraFolders = [new(Root, true), new(second, true)] } };
         var cut = RenderWithCards();
-        cut.WaitForAssertion(() => cut.Find(".bc-target select").GetAttribute("value").Should().Be("0"));
+        cut.WaitForAssertion(() => cut.Find(".bc-target select").GetAttribute("value").Should().Be("0"), Patience);
         cut.Find(".bc-tools").NextElementSibling!.ClassList.Should().Contain("bc-target", "the row sits between the toolbar and the notes");
 
         await cut.InvokeAsync(() => cut.Find(".bc-target select").Change("1"));
-        cut.WaitForAssertion(() => _settings.Settings.LoraDownloadFolder.Should().Be(second));
+        cut.WaitForAssertion(() => _settings.Settings.LoraDownloadFolder.Should().Be(second), Patience);
         CardOf(cut, "Model 2").QuerySelector(".bc-go")!.Click();
 
-        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle(), Patience);
         _downloads.Added[0].Single().TargetDirectory.Should().Be(@"Y:\Second\SDXL 1.0");
 
         await cut.InvokeAsync(() => cut.Find(".bc-by-base").Change(false));
-        cut.WaitForAssertion(() => _settings.Settings.LoraSortByBaseModel.Should().BeFalse());
+        cut.WaitForAssertion(() => _settings.Settings.LoraSortByBaseModel.Should().BeFalse(), Patience);
         CardOf(cut, "Model 3").QuerySelector(".bc-go")!.Click();
 
-        cut.WaitForAssertion(() => _downloads.Added.Should().HaveCount(2));
+        cut.WaitForAssertion(() => _downloads.Added.Should().HaveCount(2), Patience);
         _downloads.Added[1].Single().TargetDirectory.Should().Be(second, "no base-model part");
     }
 
@@ -394,12 +398,12 @@ public sealed class BrowseCivitaiPageTests : BunitContext
             Imported = _settings.Settings.Imported with { BaseModelFolders = [new(@"X:\Fixture\Models", true, true)] },
         };
         var cut = RenderWithCards();
-        cut.WaitForAssertion(() => cut.FindAll(".bc-target option").Select(o => o.TextContent).Should().Equal(Root));
+        cut.WaitForAssertion(() => cut.FindAll(".bc-target option").Select(o => o.TextContent).Should().Equal(Root), Patience);
         cut.FindAll(".bc-by-base").Should().ContainSingle();
 
         cut.FindAll(".bc-side button").Single(b => b.TextContent == "Models").Click();
 
-        cut.WaitForAssertion(() => cut.FindAll(".bc-target option").Select(o => o.TextContent).Should().Equal(@"X:\Fixture\Models"));
+        cut.WaitForAssertion(() => cut.FindAll(".bc-target option").Select(o => o.TextContent).Should().Equal(@"X:\Fixture\Models"), Patience);
         cut.FindAll(".bc-by-base").Should().BeEmpty();
     }
 
@@ -778,7 +782,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         var cut = RenderWithCards();
 
         await cut.InvokeAsync(() => Search.SetText($"https://civitai.com/models/{linked[0].Id}"));
-        cut.WaitForAssertion(() => CardNames(cut).Should().Equal(linked[0].Name));
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal(linked[0].Name), Patience);
         return cut;
     }
 
@@ -806,14 +810,14 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
         // NSFW mode: the plain card, sharp.
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
-        cut.WaitForAssertion(() => Badges(cut).Should().Equal("Your link"));
+        cut.WaitForAssertion(() => Badges(cut).Should().Equal("Your link"), Patience);
         cut.Find(".bc-pic").ClassList.Should().NotContain("bc-blur");
         cut.Find(".bc-pic img").GetAttribute("src").Should().Contain("/5.");
         cut.FindAll(".bc-link-nsfw").Should().BeEmpty();
 
         // And back: blurred again, never sharp in SFW mode.
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
-        cut.WaitForAssertion(() => cut.Find(".bc-pic").ClassList.Should().Contain("bc-blur"));
+        cut.WaitForAssertion(() => cut.Find(".bc-pic").ClassList.Should().Contain("bc-blur"), Patience);
         NoSharpNsfwPicture(cut, "/5.");
         Badges(cut).Should().Equal("NSFW", "Your link");
     }
@@ -830,7 +834,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         cut.Find(".bc-link-nsfw").TextContent.Should().Be(LinkedNsfwSentence);
 
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
-        cut.WaitForAssertion(() => cut.Find(".bc-pic img").GetAttribute("src").Should().NotContain("5-safe"));
+        cut.WaitForAssertion(() => cut.Find(".bc-pic img").GetAttribute("src").Should().NotContain("5-safe"), Patience);
     }
 
     [Fact]
@@ -850,7 +854,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
         cut.Find(".bc-go").Click();
 
-        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle(), Patience);
         _downloads.Added[0].Should().ContainSingle().Which.Key.Should().Be("civitai:file:500");
     }
 
@@ -875,7 +879,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         // A text search: never.
         Prompt.Close();
         await cut.InvokeAsync(() => Search.Clear());
-        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1", "Model 2", "Model 3"));
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1", "Model 2", "Model 3"), Patience);
         CardOf(cut, "Model 1").Click();
         cut.Find(".bc-download-n").Click();
         Prompt.Current!.ShowNsfw.Should().BeFalse();
@@ -891,10 +895,75 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
         await cut.InvokeAsync(() => Search.SetText("cat"));
 
-        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1"));
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1"), Patience);
         cut.Find(".bc-hidden-sfw").TextContent.Should().Be("2 hidden by SFW mode");
         cut.FindAll(".bc-link-nsfw").Should().BeEmpty();
         Badges(cut).Should().NotContain("NSFW");
+    }
+
+    [Fact]
+    public async Task TwoLinkedNsfwModels_InSfwMode_GetThePluralLine()
+    {
+        // A bare number that is model 7 and also a version of model 8: two cards from one paste (review round 1, F3).
+        _mode.Mode = ContentMode.Sfw;
+        _civitai.Setup(c => c.GetModelAsync(7, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(NsfwModel(7, safe: false));
+        _civitai.Setup(c => c.GetModelAsync(8, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(NsfwModel(8, safe: true));
+        _civitai.Setup(c => c.GetModelVersionAsync(7, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CivitaiModelVersion { Id = 7, ModelId = 8, Name = "v7" });
+        var cut = RenderWithCards();
+
+        await cut.InvokeAsync(() => Search.SetText("7"));
+
+        cut.WaitForAssertion(() => CardNames(cut).Should().BeEquivalentTo("Model 7", "Model 8"), Patience);
+        cut.Find(".bc-link-nsfw").TextContent.Should().Be(
+            "These models are marked NSFW on Civitai. They are shown because you pasted their link; in SFW mode their pictures are safe ones or blurred.");
+        cut.FindAll(".bc-hidden-sfw").Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A model that is not NSFW whose only picture with an address is not safe (its safe one has none): the offer has a
+    /// picture and no safe picture (review round 1, F3).
+    /// </summary>
+    private static CivitaiModel SafeModelWithoutASafePicture(int id)
+    {
+        var model = Model(id);
+        var version = model.ModelVersions[0];
+        return model with
+        {
+            ModelVersions =
+            [
+                version with
+                {
+                    Images =
+                    [
+                        new CivitaiModelImage { Id = id + 2000, Url = "", NsfwLevel = 1, Width = 512, Height = 512 },
+                        new CivitaiModelImage { Id = id, Url = $"https://image.civitai.com/x/{id}.jpeg", NsfwLevel = 8, Width = 512, Height = 512 },
+                    ],
+                },
+            ],
+        };
+    }
+
+    [Fact]
+    public void ACardWithoutASafePicture_ShowsNoPicture_InSfwMode()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _answer = _ => Task.FromResult(Page(SafeModelWithoutASafePicture(1), Model(2)));
+        var cut = RenderWithCards(2);
+
+        var pic = CardOf(cut, "Model 1").QuerySelector(".bc-pic")!;
+        pic.QuerySelector("img").Should().BeNull("SFW mode never falls back to the page's picture");
+        pic.ClassList.Should().Contain("no-pic").And.NotContain("bc-blur");
+    }
+
+    [Fact]
+    public async Task ALinkedCardWithoutASafePicture_ThatIsNotNsfw_ShowsNoPicture_InSfwMode()
+    {
+        var cut = await PasteInSfwAsync(SafeModelWithoutASafePicture(5));
+
+        Badges(cut).Should().Equal("Your link");
+        cut.FindAll(".bc-card img").Should().BeEmpty();
+        cut.Find(".bc-pic").ClassList.Should().Contain("no-pic").And.NotContain("bc-blur");
     }
 
     // ---------- answers the first build did not survive (review round 1) ----------
