@@ -12,5 +12,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Core.Tests" />
+    <!-- The download queue writes its list through AtomicFile, as the dataset files are written. -->
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Downloads" />
   </ItemGroup>
 </Project>

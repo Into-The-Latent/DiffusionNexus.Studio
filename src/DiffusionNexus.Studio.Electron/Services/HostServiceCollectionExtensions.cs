@@ -63,11 +63,19 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<ISearchSource, PageSearchSource>();
         services.AddSingleton<ISearchSource, DatasetSearchSource>();
         services.AddSingleton<ISearchSource, LoraSearchSource>();
+        services.AddSingleton<ISearchSource, Downloads.CivitaiLinkSearchSource>();
         services.AddSingleton<SearchIndex>();
 
         // Scoped: one per window.
         services.AddScoped<PageSearch>();
         services.AddScoped<WindowFocus>();
+
+        // Which download dialog is open in the window (#43).
+        services.AddScoped<Downloads.DownloadPrompt>();
+        services.AddScoped<Downloads.DownloadsPanelState>();
+
+        // The LoRA cards whose file arrived in this session ("New"), in memory.
+        services.AddSingleton<Downloads.NewLoraMarks>();
 
         // Open image viewers, found by id from an undocked viewer window.
         services.AddSingleton<ViewerSessions>();

@@ -6,6 +6,8 @@ namespace DiffusionNexus.Studio.Electron.Services;
 /// <summary>What the search can find. The order here is the order of the groups in the list, on every page.</summary>
 public enum SearchKind
 {
+    /// <summary>A Civitai link in the box (#43): first, because the text is for it and not a search.</summary>
+    CivitaiLink,
     Pages,
     Datasets,
     Loras
@@ -17,6 +19,7 @@ public static class SearchKinds
     /// <summary>The headline of the kind's group.</summary>
     public static string Heading(SearchKind kind) => kind switch
     {
+        SearchKind.CivitaiLink => "Civitai link",
         SearchKind.Pages => "Pages",
         SearchKind.Datasets => "Datasets",
         _ => "LoRAs",
@@ -25,6 +28,7 @@ public static class SearchKinds
     /// <summary>The kind inside a sentence ("Show all 7 LoRAs", "Search datasets…").</summary>
     public static string Noun(SearchKind kind) => kind switch
     {
+        SearchKind.CivitaiLink => "links",
         SearchKind.Pages => "pages",
         SearchKind.Datasets => "datasets",
         _ => "LoRAs",
@@ -36,7 +40,12 @@ public static class SearchKinds
 /// <param name="IsNsfw">The source's verdict; whether that hides it is the content mode's, through ContentRules.</param>
 /// <param name="Picture">Its small picture in the asked mode; null shows the grey icon in a group with pictures.</param>
 /// <param name="ItemKey">What the opened page selects (a LoRA card's key); null when <paramref name="Href"/> says it all.</param>
-public sealed record SearchEntry(string Title, string Href, bool IsNsfw = false, ViewerPicture? Picture = null, string? ItemKey = null);
+/// <param name="Model">A Civitai model to download (#43): the row opens the download dialog and navigates nowhere.</param>
+public sealed record SearchEntry(
+    string Title, string Href, bool IsNsfw = false, ViewerPicture? Picture = null, string? ItemKey = null, CivitaiModelRef? Model = null);
+
+/// <summary>The Civitai link a search row stands for.</summary>
+public sealed record CivitaiModelRef(string Link);
 
 /// <summary>What a source answers.</summary>
 /// <param name="Entries">Every match, NSFW ones included with their verdict, in the order of the list.</param>

@@ -176,7 +176,10 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     public Task SaveHuggingfaceApiKeyProtectedAsync(string? protectedText, CancellationToken ct = default) =>
         SaveAfterGate(settings => settings with { Imported = settings.Imported with { HuggingfaceApiKeyProtected = protectedText } }, "huggingfaceApiKeyProtected", ct);
 
-    /// <summary>The keys the saves of #42 wrote, in order, one entry per save.</summary>
+    public Task SaveDownloadsAtOnceAsync(int count, CancellationToken ct = default) =>
+        SaveAfterGate(settings => settings with { DownloadsAtOnce = count }, "downloadsAtOnce", ct);
+
+    /// <summary>The keys the saves of #42 and #43 wrote, in order, one entry per save.</summary>
     public List<string> SavedKeys { get; } = [];
 
     // The change is applied to the settings as they are when the write happens, after the gate, as the real store reads

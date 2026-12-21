@@ -996,7 +996,7 @@ public class LegacyImportSectionTests : BunitContext
         // Real, and above the mockup: no marker, no "Mockup: this would …" inside it. The Datasets section, the folders and
         // the keys (#42) are before it.
         page.FindAll(".li-section h2").Select(h => h.TextContent).Should().Equal(
-            "Datasets", "LoRA folders", "Model folders", "Accounts", "Data from DiffusionNexus");
+            "Datasets", "LoRA folders", "Model folders", "Accounts", "Downloads", "Data from DiffusionNexus");
         var section = page.FindAll(".li-section")[4];
         section.TextContent.Should().NotContain("Mockup");
         section.QuerySelectorAll(".mockup-banner, .mock-note").Should().BeEmpty();

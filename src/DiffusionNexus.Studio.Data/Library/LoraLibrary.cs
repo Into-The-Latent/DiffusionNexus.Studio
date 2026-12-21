@@ -43,6 +43,21 @@ public interface ILoraLibrary
     /// disk again is kept. Nothing on disk is deleted except the removed pictures' thumbnails in the cache folder.
     /// </summary>
     Task<RemoveResult> RemoveMissingFilesAsync(IReadOnlyCollection<int> fileIds, CancellationToken ct = default);
+
+    /// <summary>
+    /// Stores a LoRA file that has arrived, with its version and its Civitai page, in one transaction, and raises
+    /// <see cref="CardsChanged"/> after the commit. A page or a version the library has already is reused, never added a
+    /// second time; the user's own rating and edits are kept. Throws <see cref="InvalidOperationException"/> with a
+    /// sentence for the page while the library is not open ("Studio's library is still opening." or why it could not
+    /// be opened), and writes nothing then.
+    /// </summary>
+    Task AddDownloadedAsync(LoraToAdd lora, CancellationToken ct = default);
+
+    /// <summary>
+    /// The Civitai version ids and SHA-256 of the LoRA files the LoRA Viewer counts as installed: a row that is not
+    /// verified missing, in an enabled LoRA folder. Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
+    /// </summary>
+    Task<InstalledLoras> GetInstalledAsync(CancellationToken ct = default);
 }
 
 /// <inheritdoc />
@@ -54,12 +69,62 @@ internal sealed class LoraLibrary(
     IDbContextFactory<StudioDbContext> factory,
     StudioDataOptions options,
     IStudioSettingsStore settings,
+    IStudioDatabase database,
     LibraryDisk? disk = null) : ILoraLibrary
 {
     // disk: tests only; null is the real disk (MissingLoraFiles).
     private readonly MissingLoraFiles _missing = new(factory, options, disk);
 
     public event Action? CardsChanged;
+
+    public async Task AddDownloadedAsync(LoraToAdd lora, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(lora);
+        if (string.IsNullOrWhiteSpace(lora.File.LocalPath))
+            throw new ArgumentException("A downloaded LoRA needs the path of its file.", nameof(lora));
+
+        ThrowUnlessReady();
+
+        await LoraLibraryWriter.AddAsync(factory, lora, ct);
+        CardsChanged?.Invoke();
+    }
+
+    public async Task<InstalledLoras> GetInstalledAsync(CancellationToken ct = default)
+    {
+        ThrowUnlessReady();
+        var folders = await FoldersAsync(ct);
+
+        List<FileRow> rows;
+        Dictionary<int, string?> hashes;
+        await using (var context = await factory.CreateDbContextAsync(ct))
+        await using (await LoraCards.BeginReadAsync(context, ct))
+        {
+            var candidates = LoraCards.Candidates(context).AsNoTracking();
+            rows = await LoraCards.ReadRowsAsync(candidates, ct);
+            hashes = await candidates.Select(f => new { f.Id, f.HashSHA256 }).ToDictionaryAsync(f => f.Id, f => f.HashSHA256, ct);
+        }
+
+        // The card rule: only files an enabled folder claims, and of rows sharing a path only the one that owns it.
+        var installed = LoraCards.Installed(rows, folders).Select(f => f.Row).ToList();
+        return new InstalledLoras(
+            installed.Where(r => r.VersionCivitaiId is not null).Select(r => r.VersionCivitaiId!.Value).ToHashSet(),
+            installed
+                .Select(r => hashes.GetValueOrDefault(r.FileId))
+                .Where(h => !string.IsNullOrEmpty(h))
+                .Select(h => h!.ToLowerInvariant())
+                .ToHashSet(StringComparer.Ordinal));
+    }
+
+    /// <summary>A write, or a read that is not a page's, needs the opened library: mid-migration the file is not the library yet.</summary>
+    private void ThrowUnlessReady()
+    {
+        var status = database.Status;
+        if (status.IsOpening())
+            throw new InvalidOperationException("Studio's library is still opening.");
+
+        if (status != DatabaseStatus.Ready)
+            throw new InvalidOperationException($"Studio's library could not be opened: {database.Error}");
+    }
 
     public async Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default)
     {

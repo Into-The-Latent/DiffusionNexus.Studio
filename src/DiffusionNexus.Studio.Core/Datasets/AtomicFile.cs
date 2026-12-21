@@ -19,12 +19,24 @@ internal static class AtomicFile
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>Throws the original I/O error when it cannot; the file is then as it was and nothing is left beside it.</summary>
-    public static void WriteAllText(string path, string text)
+    /// <param name="durable">Flush the new file to the disk before it takes the name (the downloads' list); the dataset files
+    /// keep the faster default.</param>
+    public static void WriteAllText(string path, string text, bool durable = false)
     {
         var temp = path + ".tmp";
         try
         {
-            File.WriteAllText(temp, text, Utf8);
+            if (durable)
+            {
+                using var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough);
+                stream.Write(Utf8.GetBytes(text));
+                stream.Flush(flushToDisk: true);
+            }
+            else
+            {
+                File.WriteAllText(temp, text, Utf8);
+            }
+
             for (var attempt = 1; ; attempt++)
             {
                 try

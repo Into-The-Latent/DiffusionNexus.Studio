@@ -1,0 +1,60 @@
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@inject IStudioSettingsStore Settings
+
+@* Settings, "Downloads" (#43): how many downloads run at the same time. Saved on change, as the sort order and the
+   sidebar are. Real, not a mockup. *@
+<section class="li-section" aria-labelledby="dls-heading">
+    <h2 class="li-heading" id="dls-heading">Downloads</h2>
+    @if (_count is { } count)
+    {
+        <div class="li-part">
+            <label class="dls-field">
+                At the same time
+                <select value="@count" @onchange="SaveAsync">
+                    @for (var n = StudioSettings.MinDownloadsAtOnce; n <= StudioSettings.MaxDownloadsAtOnce; n++)
+                    {
+                        <option value="@n">@n</option>
+                    }
+                </select>
+            </label>
+            @if (_error is not null)
+            {
+                <p class="li-error" role="alert">@_error</p>
+            }
+        </div>
+    }
+    else
+    {
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+</section>
+
+@code {
+    private int? _count;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        _count = (await Settings.LoadAsync()).Settings.DownloadsAtOnce;
+    }
+
+    private async Task SaveAsync(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var count))
+            return;
+
+        _error = null;
+        try
+        {
+            await Settings.SaveDownloadsAtOnceAsync(count);
+            _count = count;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentOutOfRangeException)
+        {
+            _error = $"The setting could not be saved: {ex.Message}";
+        }
+    }
+}

@@ -44,10 +44,16 @@ jobs:
 
       - name: Restore
         run: dotnet restore DiffusionNexus.Studio.slnx
+        env:
+          # nuget.config reads %GITHUB_PACKAGES_TOKEN% for the github-littlegod source (the Installer SDK). The
+          # repository secret is named PACKAGES_READ_TOKEN; map one to the other on every step that restores.
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}
 
       - name: Regenerate the inventory
         shell: pwsh
         run: pwsh -NoProfile -File Scripts/Generate-ThirdPartyNotices.ps1
+        env:
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}
 
       - name: Commit and build
         shell: pwsh
