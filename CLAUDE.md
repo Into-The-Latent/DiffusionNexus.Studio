@@ -18,8 +18,8 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 |---|---|
 | `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`) |
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
-| `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`; a port of the old app's |
-| `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler) |
+| `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`, the base-model catalog; a port of the old app's |
+| `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler, `Browse/`: the searching of Browse Civitai) |
 | `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, the shell, pages |
 | `tests/DiffusionNexus.Studio.Core.Tests` | xUnit |
 | `tests/DiffusionNexus.Studio.Data.Tests` | xUnit, on temp-file SQLite databases |
@@ -79,7 +79,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   Icons comment of the `.csproj`) and `<AppLogo />` beside the app name in every window's header.
   A new window puts `<AppLogo />` in its header too.
 - **`Services/NavItems.cs` is the one list of sidebar entries.** The sidebar and the search both read
-  it. A planned entry is shown dimmed, is not a link and is not in search.
+  it. A planned entry is shown dimmed, is not a link and is not in search. The groups (owner, #44): Train (Datasets,
+  Training) · Models (LoRA Viewer, Browse Civitai) · Images (Gallery, Image Comparer) · Create (Image Editor, Workflows)
+  · the foot (Installer Manager, Updates, Settings).
 - **One search box for the whole app** (#29, design `docs/superpowers/specs/2026-12-13-one-search-box-design.md`;
   owner decision): `AppSearchBox` in the header. **A page with a list registers for narrowing and never draws a
   search box of its own.**
@@ -97,8 +99,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     disabled: the circuit's first render replaces it, and what was typed into it would be lost.
 - **`wwwroot/shell.js` is the only JavaScript file:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
-  a tile into view, dropped files, a dialog's focus, the window's focus coming back, and the last text box when the
-  window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
+  a tile into view, keeping a list's scroll place per window (`keepScroll`, Browse Civitai), dropped files, a dialog's
+  focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
     `DatasetThumb`), which shows "No preview" when it fails to load. A Blazor handler would
     cost one event handler per tile and a round trip per failed picture. No other inline script.
@@ -504,12 +506,105 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
 - **Offers** (`ICivitaiOffers`): a link to what the dialog shows. States: Installed (version id or hash, via
   `GetInstalledAsync`), InQueue, Paid, EarlyAccess, NoFile, Free. While the library opens the answer is the problem
   `LibraryNotReady`, never "nothing installed".
+  - **The root guards are in `RequestsAsync`** (review round 1 of #44), so no page can get around them: a model that is not a
+    LoRA (`ModelOffer.IsLora`) and a library that cannot say what is installed refuse with `OfferRefusedException` (the
+    problem and its sentence, `CivitaiOffers.NotALoraText`). The dialog judges an offer a page handed over again
+    (`RefreshAsync`, no call to Civitai), as it judges a link.
+  - **`RequestsAsync` refuses what is installed** (review round 2 of #44): it judges the asked versions with the library it has
+    just read, never with the snapshot the caller's offer was made from (`CivitaiOffers.IsInstalled`: the version's id or its
+    file's SHA-256). The one version asked for refuses with `OfferProblem.AlreadyInstalled` ("{name} {version} is already in
+    your library."); of several, the installed ones are left out and named in `OfferRequests.AlreadyInstalled`, and the caller
+    adds nothing then: it says which and lets the user confirm the new count (a count equals what is added).
+  - **One library read per dialog step** (review round 2): the plural forms `RefreshAsync(offers)` and
+    `RequestsAsync(picks)` read the library once for all models; the dialog of several uses them (opening, adding). Its
+    waiting line says "Asking Civitai" only for a link; a handed-over offer and several say "Checking your library".
 - **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the footer, the panel
   and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere, and "N hidden by SFW mode".
 - **The search box:** a Civitai model link is the first group ("Civitai link", `CivitaiLinkSearchSource`, looked up 400 ms
   after the last different link, one lookup at a time, kept five minutes); it never narrows the page; Enter or a click opens
   the dialog. The LoRA Viewer marks a card whose file arrived in this session "New" (`NewLoraMarks`) until it is opened or
   the viewer is left.
+
+## Browse Civitai
+
+#44 (plan `docs/superpowers/plans/2026-12-18-browse-civitai.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).
+
+- **The searching is plain code** in `Downloads/Civitai/Browse/` (`BrowseSearch`, `BrowseVisibility`, `BrowseFilter`,
+  `BrowseSorter`, `CivitaiLinkLookup`), a port of the old `CivitaiBrowserViewModel` with its comments, tested without Blazor.
+  The page is thin: no queue, transfer or dialog of its own. **A new text, filter or link is a new `BrowseSearch`**, and a new
+  one cancels the running batch, so an older search's answers never land and "busy" is the newest one's.
+  - Civitai is always asked with `nsfw=true`; the content mode hides here. Types and base models go as repeated parameters; no
+    base model, or every one the catalog knows, is no filter. A chosen name Civitai no longer lists is kept and sent.
+  - 100 per page (Civitai's maximum: `query` with `baseModels` keeps only the survivors of each page, see `PageSize`). A
+    batch pages until 50 of **its new** cards are visible, the cursor ends or 10 pages were asked: a filter that hides
+    everything never pages on for good, "Load more" asks for the next ten.
+  - With a text, Civitai answers in relevance order (it still filters each page by base model, see `PageSize`): one `tag=`
+    query is merged in once per search, when its first batch has finished (however many tries that took) and is thin;
+    everything loaded is sorted here, also after a failure, and the page says so (`BrowseVisibility.TextNote`, plus
+    `BaseModelsNote` when base models are ticked).
+  - Archived, taken-down and versionless models are skipped; a model is shown once. "Too many requests": "Civitai asks to
+    wait a moment." while the one retry waits; no answer "Civitai could not be reached."; anything else "Civitai's answer
+    could not be read."; what loaded stays and the cursor still names the failed page ("Try again").
+  - **A batch never throws** (review round 1): anything but its own cancellation is a problem with "Try again". A model
+    that cannot be added or judged is left out and counted; `BrowseVisibility.Judge` answers null for it, and `View` counts
+    it, never a crash of the page. The page's rebuild never throws into the dispatcher (that ends the circuit).
+  - **The client hands out whole answers** (`CivitaiWholeAnswers`, every model and version it returns): a null list is an
+    empty one, a null entry is left out (in a page: counted), `"items": null` is an empty page. JSON's `null` reads without
+    an error, and every caller trusts the declared `[]`.
+  - **A page with a model the client cannot read costs that model, not the page:** `CivitaiClient.GetModelsAsync` reads
+    item by item when the whole page fails and counts the rest in `CivitaiPagedResponse.Unreadable` with their ids
+    (`UnreadableIds`: the search counts one model once, also when the text page and the tag query both send it). Metadata
+    that does not read gives its cursor alone; a cursor that cannot be read, or a body that is not JSON, still throws:
+    ending there would show part of the results as all of them. **A cursor is text, a number, `null` or absent**
+    (`NextCursorJsonConverter`, review round 2): `true`, `false`, an object or a list fails the page ("Civitai's answer could
+    not be read." with "Try again"), never "no more pages".
+  - Installed, early access and paid are the newest version's, by the offers' rule (`CivitaiOffers.StateOf`): a card, a tick
+    and the dialog never disagree. Early access and Paid never stack. Each is hidden only by its own tick; "Show them"
+    brings back exactly the number it names (what SFW mode hides is counted there only). A link ignores the ticks, never
+    the mode.
+- **`BrowseSession`** (scoped, one per window): the filter, the search, the installed snapshot, the catalog's base models.
+  Coming back asks Civitai nothing; an empty box gets the results' text back (`PageSearch.Restore`), and `keepScroll`
+  puts the list's place back. The saved filter is read once, on the first visit in the circuit; nothing is asked in the
+  static prerender and nothing at app start (the catalog, `ICivitaiBaseModelCatalog`, is read when the page first opens;
+  its cache is `cache\civitai`). **After every start the page searches the box's text** (`SearchTheBoxText`, review round
+  2): on the first visit, after a typed text's wait, and when a page went while the start read; a text still in its wait is
+  that path's to search. The box and the results never disagree.
+  - **What is installed is one value** (`BrowseSession.Installed`, an `InstalledAnswer`: knowledge, snapshot and sentence,
+    replaced in one step; review round 2). Read it once and build from that value; the page keeps the one its cards were
+    built with for the notes. Never two fields read apart.
+  - **Its four answers** (`InstalledKnowledge`): Known; NotYet while the library opens (every LoRA card's button is off and
+    says "Checking your library", "Download {n}" is off, the Installed tick hides nothing and says "Your library is still
+    opening: installed LoRAs are not hidden yet.", only then); Unavailable when the library failed (its sentence above the
+    cards, no download from them); Unreadable when the library is open but reading it kept failing ("What is installed could
+    not be read: {reason}" with "Try again", no download). Never a made-up "nothing installed", never "still opening" when
+    nothing opens. The session reads again on `IStudioDatabase.Changed`, without asking Civitai.
+  - **A read that fails while the library is open is tried again by itself** (`BrowseSession.RetryWaits`: 250 ms, 500 ms,
+    1 s; `RetryWait` is the seam tests replace), then Unreadable. The last answer stands while it tries; the window's going
+    ends the tries and publishes nothing.
+  - A scroll place belongs to one search (`SearchNumber`, handed to `keepScroll`): a new search starts at its top, "Load
+    more" keeps the place.
+- **Who renders when:** the page works the cards out on the session's, the mode's, the queue's and the library's events,
+  never per render. A card keeps its instance while it shows the same (`BrowseCard.Shows`), so a finished download renders
+  its own card only; `CivitaiCard` renders for a new instance or a mode switch, `CivitaiCardBar` renders itself on the
+  queue's progress. The selection compares by model id (`BrowseCard.ById`).
+- **The box on this page:** the page registers `SearchKind.Civitai` ("Search Civitai, or paste a link…"); on this page only a
+  model link passes `PageSearch.SetText` and shows its card ("Your link"). The page waits 200 ms more, so a search goes out
+  400 ms after the last key. Elsewhere the last group is Civitai: "Search Civitai for …", or "Show it in Browse Civitai"
+  under a link's dialog row; such a row hands its text over (`SearchEntry.HandOver`) and is left out on the page it would
+  hand it to (`SearchIndex.Find(…, page)`).
+- **Downloading:** the one click takes the newest version, free, to the settings' folder, sorted as set ("… is downloading
+  to Krea 2\Character", with "Show"); without a LoRA folder the dialog opens instead. "Download {n}" opens the dialog of
+  several (`DownloadPrompt.Ask(offers, askedBy)`, each model's newest version, also for one); only its additions clear the
+  selection (`DownloadPrompt.Added`, told apart by `DownloadAsk.Several`), never a card's own dialog. The layout empties
+  the box only after a link's dialog: on this page the box holds the search.
+  - A card built from an older snapshot can still say "Download" for a LoRA installed meanwhile: the one click is refused by
+    `RequestsAsync` (its sentence in the toast), and the session reads the library again, which turns the card "Installed".
+  - **A model that is not a LoRA** (a link or a bare number can find a checkpoint) offers no download: its button is off and
+    says "Not a LoRA", it is never counted in "Download {n}", the dialog of several lists it as a row that cannot be ticked,
+    and "▾" opens the dialog that says why.
+- **The saved filter** is `browseCivitaiFilter` (the enums' names as words, `BrowseFilterSettings`): whole or nothing, an
+  unknown word is no saved filter. "Save filter" saves all of it, ticks included; "Reset" goes to the defaults and leaves
+  the saved one alone. `BaseModelFilter` without `OnSave` has no save part: one control per job.
 
 ## Releasing: the release button
 

@@ -1,0 +1,128 @@
+@using DiffusionNexus.Studio.Electron.Components.Grid
+
+@* One Civitai model inside the shared grid's tile (#44, mockup "3 Browse"). The grid draws the checkbox and the outline;
+   the buttons sit in one TileTool, so they act on this card and never select it. *@
+@{
+    // What this render shows; ShouldRender compares the next card and mode with it.
+    _rendered = Card;
+    _renderedSafeOnly = SafeOnly;
+    var picture = Picture;
+}
+<div class="bc-card">
+    @* Keyed by the address: another picture (a mode switch) is a new element, without the "no-pic" a failed load added. *@
+    <div @key="picture" class="bc-pic @(picture is null ? "no-pic" : null)">
+        @if (picture is not null)
+        {
+            @* The one allowed inline handler (CLAUDE.md, "The shell"): a picture that fails to load shows the text instead. *@
+            <img loading="lazy" alt="" src="@picture" onerror="this.parentElement.classList.add('no-pic')" />
+        }
+        <span class="bc-nopic">@(Card.Offer.IsVideoOnly ? "Video preview" : "No preview")</span>
+
+        <div class="bc-badges">
+            @if (Card.Result.IsLinked)
+            {
+                <span class="chip new">Your link</span>
+            }
+            @if (Card.Action == CardAction.Installed)
+            {
+                <span class="chip have">Installed</span>
+            }
+            @if (Card.OlderInstalled)
+            {
+                <span class="chip have">Older version installed</span>
+            }
+            @if (Card.Result.IsEarlyAccess)
+            {
+                <span class="chip ea">Early access</span>
+            }
+            @if (Card.Result.IsPaid)
+            {
+                <span class="chip paid">Paid</span>
+            }
+        </div>
+
+        <div class="bc-low">
+            @if (Card.Newest?.BaseModel is { } baseModel)
+            {
+                <span class="bc-chip">@baseModel</span>
+            }
+            <span class="bc-stats">↓ @BrowseCard.Short(Card.Offer.DownloadCount)  ♥ @BrowseCard.Short(Card.Offer.ThumbsUpCount)</span>
+        </div>
+
+        @if (Card.IsActive)
+        {
+            <CivitaiCardBar ModelId="Card.ModelId" />
+        }
+    </div>
+
+    <div class="bc-txt">
+        <div class="bc-nm" title="@Card.Name">@Card.Name</div>
+        <div class="bc-by">@Card.Byline</div>
+        <TileTool>
+            <div class="bc-split @(Card.CanDownload ? "go" : null)">
+                <button type="button" class="bc-go" disabled="@(!IsActionable)" title="@ButtonTitle" @onclick="OnLeftAsync">@Card.ButtonText@if (Card.Action == CardAction.Checking)
+                    {
+                        @* The waiting dots of the library's lines (LibraryWaiting): the same look wherever Studio waits for it. *@
+                        <span class="lv-waiting-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                    }</button>
+                <button type="button" class="bc-more" title="Versions and folder" aria-label="Versions and folder" @onclick="() => OnMore.InvokeAsync(Card)">@Card.MoreText</button>
+            </div>
+            <button type="button" class="bc-open" title="Open on Civitai" aria-label="Open on Civitai" @onclick="() => OnOpenPage.InvokeAsync(Card)"><NavIcon Svg="@ExternalIcon" /></button>
+        </TileTool>
+    </div>
+</div>
+
+@code {
+    private const string ExternalIcon = """<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>""";
+
+    [Parameter, EditorRequired] public BrowseCard Card { get; set; } = default!;
+
+    /// <summary>SFW mode: the safe picture or "No preview", never an NSFW picture. Otherwise the page's picture.</summary>
+    [Parameter] public bool SafeOnly { get; set; }
+
+    /// <summary>The left part on a free version: the one click.</summary>
+    [Parameter] public EventCallback<BrowseCard> OnDownload { get; set; }
+
+    /// <summary>The right part: the download dialog for this model.</summary>
+    [Parameter] public EventCallback<BrowseCard> OnMore { get; set; }
+
+    /// <summary>"Buy on Civitai" and "Open on Civitai".</summary>
+    [Parameter] public EventCallback<BrowseCard> OnOpenPage { get; set; }
+
+    /// <summary>"Downloading…" and "In the queue": the Downloads panel.</summary>
+    [Parameter] public EventCallback OnShowQueue { get; set; }
+
+    private BrowseCard? _rendered;
+    private bool _renderedSafeOnly;
+
+    /// <summary>How often the card itself rendered: for the tests that a change renders only its own card.</summary>
+    internal int Renders { get; private set; }
+
+    private string? Picture => SafeOnly ? Card.Offer.SafePictureUrl : Card.Offer.PictureUrl ?? Card.Offer.SafePictureUrl;
+
+    // While the library cannot be opened only what needs no library stays: the queue and the Civitai page.
+    private bool IsActionable => Card.Action switch
+    {
+        CardAction.Download => !Card.LibraryUnavailable,
+        CardAction.Downloading or CardAction.InTheQueue or CardAction.Buy => true,
+        _ => false,
+    };
+
+    private string? ButtonTitle => Card.Action == CardAction.Download ? $"{Card.Newest!.Name} into your LoRA folder" : null;
+
+    /// <summary>
+    /// Only a new card instance, or a mode switch, renders it again: the grid renders every tile for each click and
+    /// selection change, and the page keeps the instance while nothing on the card changed.
+    /// </summary>
+    protected override bool ShouldRender() => !ReferenceEquals(Card, _rendered) || SafeOnly != _renderedSafeOnly;
+
+    protected override void OnAfterRender(bool firstRender) => Renders++;
+
+    private Task OnLeftAsync() => Card.Action switch
+    {
+        CardAction.Download when Card.CanDownload => OnDownload.InvokeAsync(Card),
+        CardAction.Downloading or CardAction.InTheQueue => OnShowQueue.InvokeAsync(),
+        CardAction.Buy => OnOpenPage.InvokeAsync(Card),
+        _ => Task.CompletedTask,
+    };
+}

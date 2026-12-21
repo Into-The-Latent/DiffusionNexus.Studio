@@ -33,6 +33,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string LoraSortByBaseModelKey = "loraSortByBaseModel";
     private const string LoraSortByCategoryKey = "loraSortByCategory";
     private const string DownloadsAtOnceKey = "downloadsAtOnce";
+    private const string BrowseCivitaiFilterKey = "browseCivitaiFilter";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -120,7 +121,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             // On unless the file says off: a value this build cannot read keeps the old app's default.
             ReadFlag(settingsObject, LoraSortByBaseModelKey, unusable: true),
             ReadFlag(settingsObject, LoraSortByCategoryKey, unusable: true),
-            ReadDownloadsAtOnce(settingsObject));
+            ReadDownloadsAtOnce(settingsObject),
+            ReadBrowseFilter(settingsObject));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -169,6 +171,17 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
         SaveKeyAsync(LoraViewerSortKey, sort.ToString(), replaceUnusableFile: false, ct);
+
+    // Refused before anything is written when a load could not read it back: ReadBrowseFilter drops the whole filter for an
+    // empty word or name.
+    public Task SaveBrowseCivitaiFilterAsync(BrowseFilterSetting filter, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        if (!IsReadable(filter))
+            throw new ArgumentException("A word or a base model name of the filter is null or empty.", nameof(filter));
+
+        return SaveKeyAsync(BrowseCivitaiFilterKey, JsonSerializer.SerializeToNode(filter, ListOptions)!, replaceUnusableFile: false, ct);
+    }
 
     public Task<IReadOnlyList<FolderSetting>> EditLoraFoldersAsync(
         Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default) =>
@@ -443,6 +456,26 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             return null;
         }
     }
+
+    // The whole filter or nothing: every field there and of its type (the strict options), every word and name a non-empty
+    // text. Anything else is null (no saved filter), never a reset.
+    private static BrowseFilterSetting? ReadBrowseFilter(JsonObject document)
+    {
+        if (document[BrowseCivitaiFilterKey] is not JsonObject filterObject) return null;
+
+        try
+        {
+            return filterObject.Deserialize<BrowseFilterSetting>(ListOptions) is { } filter && IsReadable(filter) ? filter : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsReadable(BrowseFilterSetting filter) =>
+        !string.IsNullOrEmpty(filter.Types) && !string.IsNullOrEmpty(filter.Sort) && !string.IsNullOrEmpty(filter.Period)
+        && filter.BaseModels is not null && filter.BaseModels.All(name => !string.IsNullOrEmpty(name));
 
     // A list of names: every element a non-empty string, at least one. Anything else is null (no saved list), never a
     // reset, and never half a list.

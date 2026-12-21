@@ -10,7 +10,10 @@ public enum SearchKind
     CivitaiLink,
     Pages,
     Datasets,
-    Loras
+    Loras,
+
+    /// <summary>Civitai itself (#44): Browse Civitai searches it; last, because it asks the internet, not the library.</summary>
+    Civitai
 }
 
 /// <summary>The words for each kind.</summary>
@@ -22,6 +25,7 @@ public static class SearchKinds
         SearchKind.CivitaiLink => "Civitai link",
         SearchKind.Pages => "Pages",
         SearchKind.Datasets => "Datasets",
+        SearchKind.Civitai => "Civitai",
         _ => "LoRAs",
     };
 
@@ -31,8 +35,13 @@ public static class SearchKinds
         SearchKind.CivitaiLink => "links",
         SearchKind.Pages => "pages",
         SearchKind.Datasets => "datasets",
+        SearchKind.Civitai => "Civitai",
         _ => "LoRAs",
     };
+
+    /// <summary>What the search box says while a page of this kind is in front.</summary>
+    public static string Placeholder(SearchKind kind) =>
+        kind == SearchKind.Civitai ? "Search Civitai, or paste a link…" : $"Search {Noun(kind)}…";
 }
 
 /// <summary>One thing the search can open.</summary>
@@ -41,8 +50,15 @@ public static class SearchKinds
 /// <param name="Picture">Its small picture in the asked mode; null shows the grey icon in a group with pictures.</param>
 /// <param name="ItemKey">What the opened page selects (a LoRA card's key); null when <paramref name="Href"/> says it all.</param>
 /// <param name="Model">A Civitai model to download (#43): the row opens the download dialog and navigates nowhere.</param>
+/// <param name="HandOver">A text the opened page searches ("Search Civitai for …", #44); null when it opens unsearched.</param>
 public sealed record SearchEntry(
-    string Title, string Href, bool IsNsfw = false, ViewerPicture? Picture = null, string? ItemKey = null, CivitaiModelRef? Model = null);
+    string Title,
+    string Href,
+    bool IsNsfw = false,
+    ViewerPicture? Picture = null,
+    string? ItemKey = null,
+    CivitaiModelRef? Model = null,
+    string? HandOver = null);
 
 /// <summary>The Civitai link a search row stands for.</summary>
 public sealed record CivitaiModelRef(string Link);
@@ -144,7 +160,11 @@ public sealed class SearchIndex
     /// The groups with matches, or with a reason why they cannot answer. A blank query finds nothing. The content mode
     /// filters centrally, before the count and the cap, so a hidden match takes no place and no number names it.
     /// </summary>
-    public SearchResults Find(string? query, ContentMode mode)
+    /// <param name="page">
+    /// The path of the page in front: a row that would hand the text to that very page is left out, because the page
+    /// searches it already ("Search Civitai for …" on Browse Civitai, #44).
+    /// </param>
+    public SearchResults Find(string? query, ContentMode mode, string? page = null)
     {
         var text = query?.Trim() ?? "";
         if (text.Length == 0)
@@ -155,7 +175,8 @@ public sealed class SearchIndex
         foreach (var source in _sources)
         {
             var answer = source.Find(text, mode);
-            var visible = ContentRules.Filter(answer.Entries, e => e.IsNsfw, mode);
+            var entries = page is null ? answer.Entries : [.. answer.Entries.Where(e => !HandsOverTo(e, page))];
+            var visible = ContentRules.Filter(entries, e => e.IsNsfw, mode);
             hidden += visible.HiddenCount;
             if (visible.Items.Count == 0 && answer.Message is null)
                 continue;
@@ -166,4 +187,7 @@ public sealed class SearchIndex
 
         return new SearchResults(groups, hidden);
     }
+
+    private static bool HandsOverTo(SearchEntry entry, string page) =>
+        entry.HandOver is not null && string.Equals(entry.Href.Trim('/'), page.Trim('/'), StringComparison.OrdinalIgnoreCase);
 }

@@ -318,7 +318,8 @@ public class CivitaiClientTests
     {
         // Any future Civitai response-shape drift (not just width/height) should
         // leave a diagnosable trace instead of a bare "could not be converted" message.
-        const string badJson = "{\"items\":[{\"id\":\"not-a-number\"}]}";
+        // One model: a page reads item by item since Studio #44, so its odd item no longer throws.
+        const string badJson = "{\"id\":\"not-a-number\"}";
         var (client, _) = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(badJson, Encoding.UTF8, "application/json")
@@ -326,7 +327,7 @@ public class CivitaiClientTests
 
         using (client)
         {
-            var act = async () => await client.GetModelsAsync();
+            var act = async () => await client.GetModelAsync(1);
 
             var ex = await act.Should().ThrowAsync<JsonException>();
             ex.Which.Message.Should().Contain("not-a-number");
@@ -340,9 +341,10 @@ public class CivitaiClientTests
         // names/descriptions that can contain emoji, so the cut point can land mid-surrogate
         // pair; slicing there would leave a lone surrogate (an ill-formed string) in the message.
         // Position an emoji so its high surrogate sits exactly at index 3999.
-        const string prefix = "{\"items\":[{\"id\":\"";   // 17 chars -> indices 0..16
+        // One model: a page reads item by item since Studio #44, so its odd item no longer throws.
+        const string prefix = "{\"id\":\"";   // 7 chars -> indices 0..6
         var filler = new string('x', 3999 - prefix.Length);
-        var badJson = prefix + filler + "\U0001F600" + "\"}]}";
+        var badJson = prefix + filler + "\U0001F600" + "\"}";
         badJson[3999].Should().Match<char>(c => char.IsHighSurrogate(c), "test fixture must straddle the cut point");
 
         var (client, _) = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
@@ -352,10 +354,62 @@ public class CivitaiClientTests
 
         using (client)
         {
-            var act = async () => await client.GetModelsAsync();
+            var act = async () => await client.GetModelAsync(1);
 
             var ex = await act.Should().ThrowAsync<JsonException>();
             HasLoneSurrogate(ex.Which.Message).Should().BeFalse();
+        }
+    }
+
+    // Studio #44: one model in a shape the client cannot read costs that model, not the page.
+    [Fact]
+    public async Task GetModelsAsync_AnItemItCannotRead_IsCounted_AndTheRestStays()
+    {
+        const string page = """
+            {"items":[{"id":1,"name":"A"},{"id":"not-a-number","name":"B"},{"id":3,"name":"C"}],
+             "metadata":{"nextCursor":"3|99","pageSize":3}}
+            """;
+        var (client, handler) = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(page, Encoding.UTF8, "application/json")
+        });
+
+        using (client)
+        {
+            var result = await client.GetModelsAsync();
+
+            result.Items.Select(m => m.Id).Should().Equal(1, 3);
+            result.Unreadable.Should().Be(1);
+            result.Metadata!.NextCursor.Should().Be("3|99", "the next page can still be asked for");
+        }
+
+        handler.Requests.Should().ContainSingle("an odd item is no reason to ask again");
+    }
+
+    [Fact]
+    public async Task GetModelsAsync_AWholePageThatReads_CountsNothing()
+    {
+        var (client, _) = CreateClient(_ => Json(HttpStatusCode.OK, new { items = new[] { new { id = 1, name = "A" } } }));
+
+        using (client)
+        {
+            (await client.GetModelsAsync()).Unreadable.Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public async Task GetModelsAsync_ABodyThatIsNotJson_StillThrows_WithThePayload()
+    {
+        var (client, _) = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{ not json at all", Encoding.UTF8, "application/json")
+        });
+
+        using (client)
+        {
+            var act = async () => await client.GetModelsAsync();
+
+            (await act.Should().ThrowAsync<JsonException>()).Which.Message.Should().Contain("not json at all");
         }
     }
 

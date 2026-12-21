@@ -130,21 +130,85 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
             : new OfferAnswer(null, OfferProblem.NotFound, CivitaiOffers.NotFoundText);
     }
 
-    public Task<IReadOnlyList<DownloadRequest>> RequestsAsync(
-        ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default)
+    /// <summary>Version ids the library has "now": the requests leave them out (or refuse the one asked for), and a refresh marks them Installed.</summary>
+    public HashSet<int> InstalledNow { get; } = [];
+
+    /// <summary>How often the plural form was called (one read of the library each).</summary>
+    public int SeveralRequestCalls { get; private set; }
+
+    public Task<OfferRequests> RequestsAsync(
+        ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default) =>
+        Task.FromResult(Make([new OfferPick(offer, versionIds)], folder, sort, askedBy));
+
+    public Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy, CancellationToken ct = default)
     {
-        RequestCalls.Add((offer, versionIds, folder, sort, askedBy));
-        IReadOnlyList<DownloadRequest> requests =
-        [
-            .. offer.Versions.Where(v => versionIds.Contains(v.VersionId)).Select(v => FakeDownloads.Request(
-                title: offer.Name, key: $"civitai:file:{v.VersionId}", size: v.SizeBytes, nsfw: offer.IsNsfw,
-                folder: Target(offer, v, folder, sort) ?? folder ?? "")),
-        ];
-        return Task.FromResult(requests);
+        SeveralRequestCalls++;
+        return Task.FromResult(Make(picks, folder, sort, askedBy));
+    }
+
+    // As the real offers: never a request for a model that is not a LoRA, nor for a version the library has.
+    private OfferRequests Make(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy)
+    {
+        if (picks.FirstOrDefault(p => !p.Offer.IsLora) is { } notALora)
+            throw new OfferRefusedException(OfferProblem.NotALora, CivitaiOffers.NotALoraText(notALora.Offer.Type));
+
+        var asked = picks.Sum(p => p.Offer.Versions.Count(v => p.VersionIds.Contains(v.VersionId)));
+        var requests = new List<DownloadRequest>();
+        var installed = new List<InstalledVersion>();
+        foreach (var (offer, versionIds) in picks)
+        {
+            RequestCalls.Add((offer, versionIds, folder, sort, askedBy));
+            foreach (var v in offer.Versions.Where(v => versionIds.Contains(v.VersionId)))
+            {
+                if (InstalledNow.Contains(v.VersionId))
+                {
+                    var text = CivitaiOffers.AlreadyInstalledText(offer.Name, v.Name);
+                    if (asked == 1)
+                        throw new OfferRefusedException(OfferProblem.AlreadyInstalled, text);
+
+                    installed.Add(new InstalledVersion(offer.ModelId, v.VersionId, text));
+                    continue;
+                }
+
+                requests.Add(FakeDownloads.Request(
+                    title: offer.Name, key: $"civitai:file:{v.VersionId}", size: v.SizeBytes, nsfw: offer.IsNsfw,
+                    folder: Target(offer, v, folder, sort) ?? folder ?? ""));
+            }
+        }
+
+        return new OfferRequests(requests, installed);
     }
 
     public Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default) =>
         Task.FromResult(Target(offer, version, folder, sort));
+
+    /// <summary>What <see cref="RefreshAsync"/> answers; null: the offer as it was handed in.</summary>
+    public OfferAnswer? RefreshAnswer { get; set; }
+
+    /// <summary>When set, a refresh waits for it.</summary>
+    public TaskCompletionSource? RefreshGate { get; set; }
+
+    /// <summary>How often a refresh was asked for (one read of the library each), single or plural.</summary>
+    public int RefreshCalls { get; private set; }
+
+    public async Task<OfferAnswer> RefreshAsync(ModelOffer offer, CancellationToken ct = default) =>
+        (await RefreshAsync([offer], ct))[0];
+
+    public async Task<IReadOnlyList<OfferAnswer>> RefreshAsync(IReadOnlyList<ModelOffer> offers, CancellationToken ct = default)
+    {
+        RefreshCalls++;
+        if (RefreshGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        return [.. offers.Select(o => RefreshAnswer ?? new OfferAnswer(Judged(o), OfferProblem.None, null))];
+    }
+
+    private ModelOffer Judged(ModelOffer offer) =>
+        offer with { Versions = [.. offer.Versions.Select(v => InstalledNow.Contains(v.VersionId) ? v with { State = OfferState.Installed } : v)] };
+
+    /// <summary>The offer for a model a search has; the tests that need it use the real offers.</summary>
+    public ModelOffer OfferFor(DiffusionNexus.Studio.Civitai.Models.CivitaiModel model, DiffusionNexus.Studio.Core.Library.InstalledLoras installed, int? linkedVersionId = null) =>
+        throw new NotSupportedException("The Browse page's tests use the real offers.");
 
     private string? Target(ModelOffer offer, VersionOffer version, string? folder, bool sort) =>
         (folder ?? Root) is not { } root ? null

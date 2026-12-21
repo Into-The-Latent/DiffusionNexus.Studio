@@ -13,9 +13,10 @@ public class NavItemsTests
         NavItems.All.Select(i => (i.Title, i.Href, i.Group)).Should().Equal(
             ("Datasets", "datasets", NavGroup.Train),
             ("Training", "", NavGroup.Train),
-            ("LoRA Viewer", "lora-viewer", NavGroup.Library),
-            ("Gallery", "gallery", NavGroup.Library),
-            ("Image Comparer", "image-comparer", NavGroup.Library),
+            ("LoRA Viewer", "lora-viewer", NavGroup.Models),
+            ("Browse Civitai", "browse-civitai", NavGroup.Models),
+            ("Gallery", "gallery", NavGroup.Images),
+            ("Image Comparer", "image-comparer", NavGroup.Images),
             ("Image Editor", "image-editor", NavGroup.Create),
             ("Workflows", "workflows", NavGroup.Create),
             ("Installer Manager", "installer-manager", NavGroup.Bottom),

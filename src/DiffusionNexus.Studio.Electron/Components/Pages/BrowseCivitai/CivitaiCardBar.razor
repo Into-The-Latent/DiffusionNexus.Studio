@@ -1,0 +1,44 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@inject IDownloads Downloads
+
+@* The thin bar at a card's picture foot while one of its versions downloads. It renders itself on the queue's progress,
+   so a progress event moves the bars and renders neither the page nor a card. *@
+<div class="bc-bar"><i style="@Style"></i></div>
+
+@code {
+    [Parameter, EditorRequired] public int ModelId { get; set; }
+
+    private bool _disposed;
+
+    // The model's jobs that are not done, summed: one card can have several versions in the queue.
+    private string Style
+    {
+        get
+        {
+            var jobs = Downloads.Current.Jobs.Where(j => j.Request.CivitaiModelId == ModelId && DownloadText.IsActive(j)).ToList();
+            var total = jobs.Sum(j => j.BytesTotal ?? 0);
+            var percent = DownloadText.Percent(jobs.Sum(j => j.BytesDone), total > 0 ? total : null);
+            return $"width:{percent.ToString("0.##", CultureInfo.InvariantCulture)}%";
+        }
+    }
+
+    protected override void OnInitialized() => Downloads.Progressed += OnProgressed;
+
+    private void OnProgressed()
+    {
+        if (_disposed)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Downloads.Progressed -= OnProgressed;
+    }
+}

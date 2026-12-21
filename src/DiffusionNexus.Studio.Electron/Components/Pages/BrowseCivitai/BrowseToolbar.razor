@@ -1,0 +1,108 @@
+@using DiffusionNexus.Studio.Civitai.Models
+@using DiffusionNexus.Studio.Downloads.Civitai.Browse
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+
+@* Browse Civitai's filter (#44): a row under the header, not in it, so the header fits 1,000 px. Type, base models, sort
+   and period ask Civitai again; the "Show" ticks only hide what was loaded. "Save filter" keeps all of it for the next
+   visit; "Reset" goes back to the defaults and leaves the saved filter alone. The page owns the filter: this only
+   reports changes. *@
+<div class="bc-tools">
+    <select class="bc-type" aria-label="Type" value="@Filter.Types" @onchange="e => ChangeAsync(Filter with { Types = Parse<BrowseTypes>(e) })">
+        <option value="@BrowseTypes.AllLoras">All LoRA types</option>
+        <option value="@BrowseTypes.Lora">LoRA</option>
+        <option value="@BrowseTypes.LoCon">LoCon</option>
+        <option value="@BrowseTypes.DoRA">DoRA</option>
+    </select>
+
+    @* The LoRA Viewer's panel, fed with the base models Civitai knows; a chosen name Civitai no longer lists is offered
+       too, so it can be seen and unticked. The page's "Save filter" saves it with the rest. *@
+    <BaseModelFilter Options="BaseModelOptions" Selected="_selected" OnToggle="ToggleBaseModelAsync" OnClear="ClearBaseModelsAsync" />
+
+    <select class="bc-sort" aria-label="Sort" value="@Filter.Sort" @onchange="e => ChangeAsync(Filter with { Sort = Parse<BrowseSort>(e) })">
+        <option value="@BrowseSort.Newest">Newest</option>
+        <option value="@BrowseSort.MostDownloaded">Most downloaded</option>
+        <option value="@BrowseSort.HighestRated">Highest rated</option>
+    </select>
+
+    <select class="bc-period" aria-label="Period" value="@Filter.Period" @onchange="e => ChangeAsync(Filter with { Period = Parse<CivitaiPeriod>(e) })">
+        <option value="@CivitaiPeriod.AllTime">All time</option>
+        <option value="@CivitaiPeriod.Year">This year</option>
+        <option value="@CivitaiPeriod.Month">This month</option>
+        <option value="@CivitaiPeriod.Week">This week</option>
+        <option value="@CivitaiPeriod.Day">Today</option>
+    </select>
+
+    <div class="bc-show">
+        <button type="button" class="bc-show-btn @(Hiding ? "on" : null)" aria-haspopup="dialog" aria-expanded="@(_showOpen ? "true" : "false")"
+                title="What is shown" @onclick="() => _showOpen = !_showOpen">Show <span class="bmf-caret" aria-hidden="true">▾</span></button>
+        @if (_showOpen)
+        {
+            <div class="bmf-backdrop" @onclick="() => _showOpen = false"></div>
+            <div class="bc-show-panel" role="dialog" aria-label="What is shown" @onkeydown="OnShowKey">
+                <label><input type="checkbox" checked="@Filter.ShowInstalled" @onchange="e => ChangeAsync(Filter with { ShowInstalled = e.Value is true })" /><span>Installed</span></label>
+                <label><input type="checkbox" checked="@Filter.ShowEarlyAccess" @onchange="e => ChangeAsync(Filter with { ShowEarlyAccess = e.Value is true })" /><span>Early access</span></label>
+                <label><input type="checkbox" checked="@Filter.ShowPaid" @onchange="e => ChangeAsync(Filter with { ShowPaid = e.Value is true })" /><span>Paid</span></label>
+            </div>
+        }
+    </div>
+
+    <span class="bc-tools-end">
+        @* One element whatever it says: a live region is read out only when it was there first. *@
+        <span class="bc-saved @(SaveFailed ? "err" : null)" aria-live="polite">@(SaveFailed ? "Could not save the filter" : JustSaved ? "Saved" : null)</span>
+        <button type="button" class="bc-save" disabled="@IsSaved" title="Browse Civitai opens with the saved filter next time" @onclick="OnSave">Save filter</button>
+        <button type="button" class="bc-reset" disabled="@(Filter.Equals(BrowseFilter.Default))" title="Back to the defaults; the saved filter stays" @onclick="OnReset">Reset</button>
+    </span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public BrowseFilter Filter { get; set; } = BrowseFilter.Default;
+
+    /// <summary>The base models to offer, in the panel's order.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> BaseModelOptions { get; set; } = [];
+
+    /// <summary>The filter the user made.</summary>
+    [Parameter, EditorRequired] public EventCallback<BrowseFilter> OnChange { get; set; }
+
+    /// <summary>The filter is the saved one: "Save filter" is off.</summary>
+    [Parameter] public bool IsSaved { get; set; }
+
+    /// <summary>The last save worked and nothing changed since: "Saved".</summary>
+    [Parameter] public bool JustSaved { get; set; }
+
+    [Parameter] public bool SaveFailed { get; set; }
+
+    [Parameter] public EventCallback OnSave { get; set; }
+
+    [Parameter] public EventCallback OnReset { get; set; }
+
+    private bool _showOpen;
+
+    // The panel names a tick by Civitai's name; the filter may hold it in another case (a saved one).
+    private IReadOnlySet<string> _selected = new HashSet<string>();
+
+    private bool Hiding => !Filter.ShowInstalled || !Filter.ShowEarlyAccess || !Filter.ShowPaid;
+
+    protected override void OnParametersSet() => _selected = new HashSet<string>(Filter.BaseModels, StringComparer.OrdinalIgnoreCase);
+
+    private Task ChangeAsync(BrowseFilter filter) => OnChange.InvokeAsync(filter);
+
+    private Task ToggleBaseModelAsync(string name)
+    {
+        List<string> names = [.. Filter.BaseModels];
+        if (names.RemoveAll(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) == 0)
+            names.Add(name);
+
+        return ChangeAsync(Filter with { BaseModels = names });
+    }
+
+    private Task ClearBaseModelsAsync() => ChangeAsync(Filter with { BaseModels = [] });
+
+    private void OnShowKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            _showOpen = false;
+    }
+
+    // Exact names only: the options' values are the enums' names.
+    private static T Parse<T>(ChangeEventArgs e) where T : struct, Enum => Enum.Parse<T>(e.Value as string ?? "", ignoreCase: false);
+}

@@ -317,3 +317,114 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
     replaced, which such an add rightly forgets. Both were made certain on a copy (an add placed in each window gives the
     message every time) and gone with the fix: the drive is away before its files go, and only files that are their job's
     own are taken away. The queue was right in both.
+
+
+### #44 Browse Civitai (2026-12-18)
+
+- **The client reads a page item by item** when the whole page cannot be read: the models that read stay, the rest is
+  counted in `CivitaiPagedResponse.Unreadable`, and the cursor is kept (Review Focus 2). The plan expected the page to throw
+  and be counted; a whole page has no number of models to count. A body that is not JSON still throws. Two ported client
+  tests that showed the payload in the message now use the single-model endpoint.
+- `BrowseSearch.LoadNextAsync` takes `Func<CivitaiModel, bool>` (the plan: `BrowseResult`): the search holds no installed
+  snapshot, the session judges. A batch counts **its own** new visible cards towards the 50; the old app counted all
+  loaded ones, so its "Load more" was one page whatever the filter hid.
+- `BrowseSearch` takes the catalog's names (for "every base model is no filter"); `BrowseView` carries the text note
+  (`Note`), so `BrowseVisibility.View` takes the text. `BrowseSorter` is its own file (the old sorter's cases for an unknown
+  sort word, a null model and the in-place reorder have nothing to test here).
+- **No automatic top-up after a tick change** (the old `MaybeTopUpVisibleResults`): a tick never asks Civitai; the page
+  says how many it hides, with "Show them", and "Load more" is there (Review Focus 4).
+- `CivitaiLinkLookup` is ported without its log lines (Studio has no log for it). Its status line shows under the link's
+  card, or alone when there is none. An image link says it is not a model link (recipes come with #48).
+- The saved filter is `BrowseFilterSetting` in Core (words); `BrowseFilterSettings` in the Downloads project maps it, and an
+  unknown word there is no saved filter. The store refuses an empty word or name before writing.
+- `ModelOffer` got `DownloadCount`, `ThumbsUpCount`, `PictureRatio`, `SafePictureRatio`, `IsVideoOnly`; `ICivitaiOffers`
+  got `OfferFor`. `CivitaiOffers.NewestFirst` and `StateOf` are shared with `BrowseVisibility`, so a card's badge and the
+  dialog's state are one rule.
+- The page: filter changes search at once (only the text waits, 200 ms on top of the box's); coming back puts the results'
+  text back into the box (`PageSearch.Restore`, new); the scroll place is kept by `shell.js` (`keepScroll`), per window,
+  not by the session. "Open on Civitai" sits at the picture's top left beside the checkbox, on hover. A video-only model
+  shows its still frame, and "Video preview" when that fails to load. "Download {n}" is always in the selection bar (off
+  at 0).
+- **The Civitai rows live in `CivitaiSearchSource`**, the last group: "Search Civitai for …", and for a model link "Show it in
+  Browse Civitai" under the link's dialog row (in its own group, not in `CivitaiLinkSearchSource`, which stays as #43 built
+  it). `SearchEntry.HandOver`, `SearchIndex.Find(…, page)` and `PageSearch.Path` are new; `PageSearch.SetText` lets a model
+  link through on Browse only.
+- The layout empties the box only after a link's dialog (on Browse the box holds the search), and reports the dialog's
+  additions (`DownloadPrompt.Added`), which clear Browse's selection. `DownloadAsk.Several` and
+  `DownloadPrompt.Ask(offers, askedBy)` carry several models; one model is that model's own dialog.
+- `BaseModelFilter` has no save part without `OnSave`: Browse saves its whole filter with its own button.
+- The catalog's cache is `StudioPaths.CivitaiCacheFolder` (`cache\civitai`), not the old app's `%LocalAppData%\DiffusionNexus\Cache`.
+- The route page came with the sidebar entry in the first commit: the shell test wants a page for every entry.
+- **The check in the running app** (headless, scratch folders, anonymous, SFW mode, a counting handler in a build made
+  for the check only): the page opened with 104 cards from two pages (96 hidden by SFW mode); the sidebar showed Train,
+  Models, Images, Create; at 1,440 and 1,000 px, with the panel open, nothing overlapped (the toolbar wraps to two rows at
+  1,000 with the panel). "pixel art" gave 81 cards and the note; "Most downloaded" and SDXL 1.0 sent `sort=Most Downloaded`
+  and `baseModels=SDXL 1.0` and changed the cards. **Civitai refused every anonymous download (11 LoRAs, 5 to 75 MB, old and
+  new): "Civitai wants a key for this download."** So the one click was seen up to the toast, the footer ("N failed") and the
+  panel's sentence with "Open Settings"; a file arriving, the card turning "Installed" and the LoRA Viewer having it were
+  not seen in the running app (the page test covers the card). Three selected cards gave "Download 3" and the dialog of
+  several; a model link on Browse showed its card with "Your link" and the note; on Datasets the same link offered the
+  dialog row and "Show it in Browse Civitai", which opened Browse with the card. Leaving for the LoRA Viewer and coming
+  back sent no request (counted) and showed the same cards.
+
+### #44 review round 1, the logic (2026-12-18)
+
+- **Whole answers:** a body that is JSON but holds `null` where a list belongs (`"modelVersions": null`, `"files": null`,
+  `"images": null`, a `null` item, `"items": null`) threw a `NullReferenceException` out of a batch: the search ended without
+  a word, and a bad model in the list ended the window's circuit on every render (the gateway kept the page two minutes).
+  Now the client makes every model and version whole (`CivitaiWholeAnswers`), a batch never throws (anything but its
+  cancellation is "Civitai's answer could not be read." with "Try again"), a model that cannot be judged is left out and
+  counted (`Judge` answers null), the session observes its loads and the page's rebuild shows a problem instead of throwing.
+- Metadata that does not read keeps its cursor (read on its own); a cursor that cannot be read is a failure, not the end.
+- The tag query is asked once per search, when the first batch has finished, also after a failed try; what has loaded is
+  sorted also when a batch ends with a problem.
+- An unreadable model is counted once per id (the client passes the ids of the items it could not read).
+- **The text note of the plan was wrong.** It said "With a search text Civitai ignores the period and the base models"; the
+  measurement ported with `PageSize` shows Civitai filters each relevance window by base model afterwards, and the base
+  models are still sent. The note now says "With a search text Civitai orders by relevance. The sort order you chose is
+  applied here, to what has loaded.", and with base models ticked also "Base models are filtered page by page, so a page can
+  bring few results." Nothing about the period: it was never measured.
+
+### #44 review round 1, the page and the shell (2026-12-18)
+
+- **A link could download a checkpoint as a LoRA.** The guard of #43 lived only in the single-model dialog. Now
+  `RequestsAsync` refuses a model that is not a LoRA (`OfferRefusedException` with #43's sentence; for several models the
+  dialog never ticks such a row, and a call per model would refuse it), and the card says "Not a LoRA" with its button off.
+- **While the library opened every card offered "Download"** for LoRAs the user has (the session started with "nothing
+  installed" and kept it when the read failed). "What is installed" now has three answers (known, not yet, cannot be); the
+  cards and "Download {n}" offer nothing until it is known, a library that failed says its sentence, the session reads again
+  when the library opens, and `RequestsAsync` refuses while it is not open. The dialog judges a handed-over offer again
+  (`RefreshAsync`), as it judges a link.
+- Only the dialog of several clears the selection; "Download {n}" opens it also for one model.
+- A text handed over while the first start still read was lost; the start now searches the text current when it finishes.
+- `keepScroll` takes the search's number: an old search's place is never put onto a new list.
+- The tests pin Review Focus 1 for a new text, a filter change and a link: the running batch's token is cancelled, its late
+  answer never shows, and "busy" is the new search's.
+
+### #44 review round 2 (2026-12-18)
+
+- **A LoRA installed meanwhile could be downloaded again.** `RequestsAsync` read the library only to see that it was open and
+  judged with the caller's offer, made from the session's old snapshot (a page that came back showed its cards while a new read
+  still ran). It now judges the asked versions with that read (`CivitaiOffers.IsInstalled`, the offers' own rule): the one
+  version asked for refuses with `OfferProblem.AlreadyInstalled` ("{name} {version} is already in your library."), of several
+  the installed ones are left out and named (`OfferRequests.AlreadyInstalled`). The page's one click shows the sentence and
+  reads the library again; the dialog adds nothing then, says which, unticks them and judges its rows again, so its button
+  names what a click adds (the plan had no rule for that case; this keeps "a count equals the list it names").
+- **What is installed is one value** (`InstalledAnswer`, replaced in one step): the knowledge and the snapshot were two
+  fields written one after the other on the thread pool. `InstalledIs` and `LibraryProblem` are gone; the page builds the
+  cards and the notes from the one value it read.
+- **"Still opening" only while the library opens:** it also showed beside "could not be opened".
+- **A failed read with the library open stayed "Checking your library" for good** (the database never changes its status
+  again, so nothing read again). It is tried again three times (250 ms, 500 ms, 1 s), then the new answer Unreadable says
+  "What is installed could not be read: {reason}" with "Try again". A fourth knowledge value rather than reusing Unavailable:
+  Unavailable is the library's own failure and has no "Try again".
+- **A cursor of `true` or `false` read as the end.** The converter now fails on any token but text, a number and `null`; the
+  item-by-item path makes that "Civitai's answer could not be read." The ported converter tests had no case for an odd token.
+- **The dialog read the library once per model, twice** (opening and adding) and said "Asking Civitai" while it did.
+  `ICivitaiOffers` has the plural `RefreshAsync(offers)` and `RequestsAsync(picks)`, one read each; the waiting line says
+  "Checking your library" unless a link is looked up.
+- **The box and the results could disagree after a start** when a text was typed during the start and the page was left and
+  opened again with an empty box: the old page's continuation searched the typed text afterwards. Every path now ends with
+  `SearchTheBoxText`, which compares with the box as it is (and is skipped for a page that went or a text still in its wait).
+  The race the review named (a text handed to a start that had just taken its own, inside `Begin` on the thread pool) has no
+  point a test can hold; the test holds the start and changes the text in that gap through the page instead.

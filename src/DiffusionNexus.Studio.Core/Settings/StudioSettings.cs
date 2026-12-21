@@ -19,6 +19,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="LoraSortByBaseModel">Whether a downloaded LoRA goes into a subfolder named after its base model (#42). Missing or unusable: on.</param>
 /// <param name="LoraSortByCategory">Whether a downloaded LoRA goes into a subfolder named after its category (#42). Missing or unusable: on.</param>
 /// <param name="DownloadsAtOnce">How many downloads run at the same time, 1 to 4 (#43). Missing or unusable: 2.</param>
+/// <param name="BrowseCivitaiFilter">Browse Civitai's saved filter (#44). Missing or unusable: null, no saved filter.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -33,7 +34,8 @@ public sealed record StudioSettings(
     string? LoraDownloadFolder = null,
     bool LoraSortByBaseModel = true,
     bool LoraSortByCategory = true,
-    int DownloadsAtOnce = StudioSettings.DefaultDownloadsAtOnce)
+    int DownloadsAtOnce = StudioSettings.DefaultDownloadsAtOnce,
+    BrowseFilterSetting? BrowseCivitaiFilter = null)
 {
     /// <summary>Two downloads at a time unless the user picks another number (owner decision, 2026-12-18).</summary>
     public const int DefaultDownloadsAtOnce = 2;
@@ -95,6 +97,21 @@ public sealed record BaseModelFolderSetting(string Path, bool Enabled, bool IsDe
 /// <summary>A dataset category: <c>{ name, description, isDefault }</c>. The description may be left out.</summary>
 public sealed record DatasetCategorySetting(string Name, string? Description = null, bool IsDefault = false);
 
+/// <summary>
+/// Browse Civitai's saved filter (#44), as the file holds it: the words are the names Browse Civitai gives its choices.
+/// Core does not know them; the Downloads project turns them into its filter, and an unknown word there makes the whole
+/// saved filter unusable.
+/// </summary>
+/// <param name="BaseModels">Civitai's names, in the order saved; empty for every base model.</param>
+public sealed record BrowseFilterSetting(
+    string Types,
+    IReadOnlyList<string> BaseModels,
+    string Sort,
+    string Period,
+    bool ShowInstalled,
+    bool ShowEarlyAccess,
+    bool ShowPaid);
+
 /// <summary>A load result. <paramref name="WasReset"/>: the file, or the channel in it, could not be used, so Stable applies.</summary>
 public sealed record SettingsLoad(StudioSettings Settings, bool WasReset);
 
@@ -130,6 +147,13 @@ public interface IStudioSettingsStore
 
     /// <summary>Sets the LoRA Viewer's sort order. Throws InvalidDataException for a file that is there but unusable.</summary>
     Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default);
+
+    /// <summary>
+    /// Sets Browse Civitai's saved filter (#44). Throws InvalidDataException for a file that is there but unusable, and
+    /// ArgumentException, before anything is written, for a null or empty word or base model name (a load would not read
+    /// such a filter back).
+    /// </summary>
+    Task SaveBrowseCivitaiFilterAsync(BrowseFilterSetting filter, CancellationToken ct = default);
 
     // The Datasets page's (#36). Like the saves above they throw InvalidDataException for a file that is there but unusable.
 
@@ -217,6 +241,9 @@ public static class StudioPaths
 
     /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\downloads.json</c>: the list of downloads (#43), beside the settings.</summary>
     public static string DownloadsFile { get; } = Path.Combine(Folder, "downloads.json");
+
+    /// <summary><c>…\cache\civitai</c>: what Studio keeps of Civitai for a while (the list of base models, #44). Safe to delete.</summary>
+    public static string CivitaiCacheFolder { get; } = Path.Combine(Folder, "cache", "civitai");
 
     /// <summary><c>…\cache\import</c>: ZIP files that are being added to a dataset, unpacked.</summary>
     public static string DatasetImportFolder { get; } = Path.Combine(Folder, "cache", "import");

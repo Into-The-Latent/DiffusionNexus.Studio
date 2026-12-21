@@ -924,6 +924,101 @@ public class JsonStudioSettingsStoreTests : IDisposable
         File.ReadAllText(SettingsPath).Should().Be(content);
     }
 
+    // ---------- Browse Civitai's saved filter (#44) ----------
+
+    private static readonly BrowseFilterSetting SavedFilter = new("LoCon", ["Pony", "SDXL 1.0"], "MostDownloaded", "Month", false, true, false);
+
+    [Fact]
+    public async Task BrowseCivitaiFilter_Save_ThenLoad_RoundTrips()
+    {
+        await Store().SaveBrowseCivitaiFilterAsync(SavedFilter);
+
+        var loaded = (await Store().LoadAsync()).Settings.BrowseCivitaiFilter;
+        loaded.Should().NotBeNull();
+        loaded!.Should().BeEquivalentTo(SavedFilter, o => o.WithStrictOrdering());
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["browseCivitaiFilter"]!.ToJsonString().Should().Be(
+            """{"types":"LoCon","baseModels":["Pony","SDXL 1.0"],"sort":"MostDownloaded","period":"Month","showInstalled":false,"showEarlyAccess":true,"showPaid":false}""");
+    }
+
+    [Fact]
+    public async Task BrowseCivitaiFilter_NoBaseModels_RoundTrips()
+    {
+        await Store().SaveBrowseCivitaiFilterAsync(SavedFilter with { BaseModels = [] });
+
+        (await Store().LoadAsync()).Settings.BrowseCivitaiFilter!.BaseModels.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task BrowseCivitaiFilter_Missing_IsNoFilter()
+    {
+        WriteFile("{\"channel\":\"Preview\"}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.BrowseCivitaiFilter.Should().BeNull();
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"Newest\"")]
+    [InlineData("[]")]
+    [InlineData("""{"types":"LoCon","baseModels":["Pony"],"sort":"Newest","period":"Month","showInstalled":true,"showEarlyAccess":true}""")]
+    [InlineData("""{"types":"LoCon","baseModels":["Pony"],"sort":"Newest","period":"Month","showInstalled":"yes","showEarlyAccess":true,"showPaid":true}""")]
+    [InlineData("""{"types":"LoCon","baseModels":["Pony",""],"sort":"Newest","period":"Month","showInstalled":true,"showEarlyAccess":true,"showPaid":true}""")]
+    [InlineData("""{"types":"LoCon","baseModels":[null],"sort":"Newest","period":"Month","showInstalled":true,"showEarlyAccess":true,"showPaid":true}""")]
+    [InlineData("""{"types":null,"baseModels":[],"sort":"Newest","period":"Month","showInstalled":true,"showEarlyAccess":true,"showPaid":true}""")]
+    [InlineData("""{"types":"","baseModels":[],"sort":"Newest","period":"Month","showInstalled":true,"showEarlyAccess":true,"showPaid":true}""")]
+    [InlineData("""{"types":"LoCon","sort":"Newest","period":"Month","showInstalled":true,"showEarlyAccess":true,"showPaid":true}""")]
+    public async Task BrowseCivitaiFilter_AnUnusableShape_IsNoFilter_WithoutReset(string value)
+    {
+        WriteFile("{\"channel\":\"Preview\",\"browseCivitaiFilter\":" + value + "}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.BrowseCivitaiFilter.Should().BeNull("a half-read filter would search for something nobody saved");
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveBrowseCivitaiFilter_KeepsUnknownKeys()
+    {
+        WriteFile("""{"channel":"Nope","loraViewerBaseModels":["Pony"],"futureKey":{"a":[1,2]}}""");
+
+        await Store().SaveBrowseCivitaiFilterAsync(SavedFilter);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+        saved["loraViewerBaseModels"]!.ToJsonString().Should().Be("""["Pony"]""");
+        saved["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
+        saved["browseCivitaiFilter"]!["sort"]!.GetValue<string>().Should().Be("MostDownloaded");
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    public async Task SaveBrowseCivitaiFilter_UnusableFile_Throws(string content)
+    {
+        WriteFile(content);
+
+        var save = () => Store().SaveBrowseCivitaiFilterAsync(SavedFilter);
+
+        await save.Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
+    [Fact]
+    public async Task SaveBrowseCivitaiFilter_RefusesWhatALoadCouldNotRead_BeforeWriting()
+    {
+        var emptyName = () => Store().SaveBrowseCivitaiFilterAsync(SavedFilter with { BaseModels = ["Pony", ""] });
+        var emptyWord = () => Store().SaveBrowseCivitaiFilterAsync(SavedFilter with { Sort = "" });
+
+        await emptyName.Should().ThrowAsync<ArgumentException>();
+        await emptyWord.Should().ThrowAsync<ArgumentException>();
+        File.Exists(SettingsPath).Should().BeFalse();
+    }
+
     // ---------- datasets (#36) ----------
 
     [Fact]

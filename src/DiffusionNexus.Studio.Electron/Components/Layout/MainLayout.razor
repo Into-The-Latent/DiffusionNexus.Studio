@@ -105,11 +105,20 @@
 
     private Toast? _toast;
 
-    /// <summary>The dialog added downloads: it closes, the search box empties (the link is done), and a notice says so.</summary>
+    /// <summary>
+    /// The dialog added downloads: it closes, the search box empties when it held the link (the link is done), and a
+    /// notice says so. A dialog a page opened leaves the box alone: on Browse Civitai it holds the search (#44).
+    /// </summary>
     private void OnDownloadsAdded(int count)
     {
+        var ask = Prompt.Current;
+        if (ask is not null)
+            Prompt.ReportAdded(ask, count);
+
+        var fromLink = ask?.Link is not null;
         Prompt.Close();
-        Search.Clear();
+        if (fromLink)
+            Search.Clear();
         _toast?.Show(count == 1 ? "1 download added" : $"{count} downloads added", "Show", () => PanelState.Open());
     }
 

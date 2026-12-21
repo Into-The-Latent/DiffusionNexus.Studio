@@ -31,6 +31,9 @@ public sealed class DownloadDialogTests : BunitContext
     private int _closed;
     private int? _added;
 
+    // The real offers, for a test that counts the library's reads; the fake answers when it is null.
+    private ICivitaiOffers? _realOffers;
+
     public DownloadDialogTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
@@ -38,7 +41,7 @@ public sealed class DownloadDialogTests : BunitContext
         _settings.Settings = new StudioSettings(UpdateChannel.Stable,
             Imported: ImportedSettings.None with { LoraFolders = [new(Root, true), new(@"Y:\Second", true), new(@"Z:\Off", false)] });
 
-        Services.AddSingleton<ICivitaiOffers>(_offers);
+        Services.AddSingleton<ICivitaiOffers>(_ => _realOffers ?? _offers);
         Services.AddSingleton<IDownloads>(_downloads);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IDesktopShell>(_shell);
@@ -322,6 +325,203 @@ public sealed class DownloadDialogTests : BunitContext
 
         _offers.Lookups.Should().BeEmpty();
         Box(cut, "V1").HasAttribute("checked").Should().BeTrue();
+    }
+
+    // ---------- several models at once: Browse Civitai's selection (#44) ----------
+
+    private static ModelOffer Lora(int id, string name, OfferState state = OfferState.Free, string version = "v1", string baseModel = "Pony", long size = 100 * MB, bool nsfw = false) =>
+        new(id, name, "maker", "LORA", "Style", nsfw, null, null,
+            [new VersionOffer(id * 10, version, baseModel, size, state, null, $"{name}.safetensors"), new VersionOffer(id * 10 - 1, "v0", baseModel, size, OfferState.Free, null, "old.safetensors")],
+            null, true);
+
+    private IRenderedComponent<DownloadDialog> OpenSeveral(params ModelOffer[] offers)
+    {
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", offers))
+            .Add(d => d.OnClose, () => { _closed++; })
+            .Add(d => d.OnAdded, n => { _added = n; }));
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
+        return cut;
+    }
+
+    [Fact]
+    public void Several_ListsEachModelsNewestVersion()
+    {
+        var cut = OpenSeveral(Lora(1, "Pixel Hero", version: "v3"), Lora(2, "Toy World", version: "v2.0", baseModel: "Krea 2", size: 228 * MB));
+
+        cut.Find("h3").TextContent.Should().Be("Download selected");
+        cut.FindAll("h4").Select(h => h.TextContent).Should().Equal("2 LoRAs", "Goes to");
+        cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("Pixel Hero", "Toy World");
+        cut.FindAll(".dl-ver .dl-ver-name .vm").Select(e => e.TextContent.Trim()).Should().Equal("v3 · Pony", "v2.0 · Krea 2");
+        cut.FindAll(".dl-ver > .vm").Select(e => e.TextContent.Trim()).Should().Equal("100.0 MB", "228.0 MB");
+        cut.FindAll(".dl-ver input").Should().OnlyContain(i => i.HasAttribute("checked"), "every free one is ticked");
+        cut.Find(".dest .path").TextContent.Should().Be(Root + @"\base model \ category");
+        cut.Find(".dest .path em").TextContent.Should().Be(@"base model \ category");
+        Foot(cut).Should().Be("2 files · 328.0 MB · 1000.0 GB free on X:");
+        Go(cut).TextContent.Should().Be("Download 2");
+    }
+
+    [Fact]
+    public void Several_UntickableRows_SayWhy()
+    {
+        var cut = OpenSeveral(
+            Lora(1, "A", OfferState.Installed), Lora(2, "B", OfferState.InQueue), Lora(3, "C", OfferState.EarlyAccess), Lora(4, "D", OfferState.Paid), Lora(5, "E"));
+
+        cut.FindAll(".dl-ver").Select(r => r.QuerySelector(".dl-ver-state")!.TextContent.Trim()).Should().Equal("Installed", "Downloading", "Early access", "Paid", "");
+        cut.FindAll(".dl-ver input").Select(i => i.HasAttribute("disabled")).Should().Equal(true, true, true, true, false);
+        Go(cut).TextContent.Should().Be("Download");
+    }
+
+    [Fact]
+    public void Several_Download_AddsAll_AndClearsTheSelection()
+    {
+        var cut = OpenSeveral(Lora(1, "A"), Lora(2, "B"), Lora(3, "C"));
+        cut.FindAll(".dl-ver input")[1].Change(false);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(2));
+        _offers.RequestCalls.Select(c => (c.Offer.ModelId, c.Versions.Single(), c.AskedBy)).Should().Equal((1, 10, "Browse"), (3, 30, "Browse"));
+        _downloads.Added.Should().ContainSingle("one hand-over for all of them").Which.Select(r => r.Key).Should().Equal("civitai:file:10", "civitai:file:30");
+    }
+
+    [Fact]
+    public void Several_SfwMode_DropsTheNsfwRows()
+    {
+        var cut = OpenSeveral(Lora(1, "A"), Lora(2, "B", nsfw: true));
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("A"));
+        cut.FindAll("h4")[0].TextContent.Should().Be("1 LoRA");
+        Go(cut).TextContent.Should().Be("Download");
+    }
+
+    // ---------- review round 1 of #44: what cannot be downloaded is never offered ----------
+
+    [Fact]
+    public void Several_ANonLoraRow_CannotBeTicked()
+    {
+        var checkpoint = Lora(2, "Big Model") with { Type = "Checkpoint", IsLora = false };
+        var cut = OpenSeveral(Lora(1, "A"), checkpoint);
+
+        var row = cut.FindAll(".dl-ver")[1];
+        row.QuerySelector(".dl-ver-state")!.TextContent.Trim().Should().Be("Not a LoRA");
+        row.QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+        Go(cut).TextContent.Should().Be("Download");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _offers.RequestCalls.Select(c => c.Offer.ModelId).Should().Equal(1);
+    }
+
+    [Fact]
+    public void AnOfferHandedOver_WhileTheLibraryOpens_SaysSo()
+    {
+        _offers.RefreshAnswer = new OfferAnswer(null, OfferProblem.LibraryNotReady, "Studio's library is still opening.");
+
+        var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(null, FakeCivitaiOffers.Sample(), "Browse")).Add(d => d.OnClose, () => { }));
+
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("Studio's library is still opening."));
+        cut.FindAll(".dl-ver").Should().BeEmpty("never \"nothing installed\"");
+        cut.FindAll(".dlg-go").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Several_WhileTheLibraryOpens_SaysSo()
+    {
+        _offers.RefreshAnswer = new OfferAnswer(null, OfferProblem.LibraryNotReady, "Studio's library is still opening.");
+
+        var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(1, "A"), Lora(2, "B")])).Add(d => d.OnClose, () => { }));
+
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("Studio's library is still opening."));
+        cut.FindAll(".dl-ver").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnOfferHandedOver_IsJudgedAgain_BeforeItIsShown()
+    {
+        var fresh = FakeCivitaiOffers.Sample() with { Name = "Judged again" };
+        _offers.RefreshAnswer = new OfferAnswer(fresh, OfferProblem.None, null);
+
+        var cut = Open(new DownloadAsk(null, FakeCivitaiOffers.Sample(), "Browse"));
+
+        cut.Find(".dl-model .t").TextContent.Should().Be("Judged again");
+    }
+
+    // ---------- review round 2 of #44: what the dialog waits for, and one read for several ----------
+
+    [Fact]
+    public void AHandedOverOffer_SaysCheckingYourLibrary()
+    {
+        // Only the library is asked for a handed-over offer: "Asking Civitai" would say something that is not happening.
+        _offers.RefreshGate = new TaskCompletionSource();
+        var one = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(null, FakeCivitaiOffers.Sample(), "Browse")).Add(d => d.OnClose, () => { }));
+        var several = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(1, "A"), Lora(2, "B")])).Add(d => d.OnClose, () => { }));
+
+        one.Find(".lv-waiting").GetAttribute("aria-label").Should().Be("Checking your library…");
+        several.Find(".lv-waiting").GetAttribute("aria-label").Should().Be("Checking your library…");
+
+        _offers.RefreshGate.SetResult();
+        one.WaitForAssertion(() => one.FindAll(".dl-ver").Should().NotBeEmpty());
+        several.WaitForAssertion(() => several.FindAll(".dl-ver").Should().NotBeEmpty());
+    }
+
+    [Fact]
+    public void Several_ReadTheLibraryOnce()
+    {
+        // The real offers over a counting library: one read when the dialog opens, one when it adds, however many models.
+        var library = new FakeLoraLibrary();
+        var offers = new CivitaiOffers(new Moq.Mock<DiffusionNexus.Studio.Civitai.ICivitaiClient>().Object, library, _downloads, _settings,
+            new Moq.Mock<DiffusionNexus.Studio.Core.Settings.IApiKeys>().Object);
+        _realOffers = offers;
+        var models = Enumerable.Range(1, 5).Select(i => offers.OfferFor(DiffusionNexus.Studio.Electron.Tests.Services.Downloads.BrowseSessionTests.Model(i), DiffusionNexus.Studio.Core.Library.InstalledLoras.None)).ToArray();
+
+        var cut = OpenSeveral(models);
+
+        library.InstalledReads.Should().Be(1, "one read judges all five");
+        Go(cut).TextContent.Should().Be("Download 5");
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(5));
+        library.InstalledReads.Should().Be(2, "one read makes all five requests");
+    }
+
+    [Fact]
+    public void Several_AModelInstalledMeanwhile_IsLeftOut_AndTheCountFollows()
+    {
+        var cut = OpenSeveral(Lora(1, "A"), Lora(2, "B"), Lora(3, "C"));
+        Go(cut).TextContent.Should().Be("Download 3");
+        _offers.InstalledNow.Add(20);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dl-error").TextContent.Should().Be("B v1 is already in your library."));
+        _added.Should().BeNull("\"Download 3\" never adds two");
+        _downloads.Added.Should().BeEmpty();
+        cut.FindAll(".dl-ver")[1].QuerySelector(".dl-ver-state")!.TextContent.Trim().Should().Be("Installed");
+        Go(cut).TextContent.Should().Be("Download 2");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(2));
+        _downloads.Added.Single().Select(r => r.Key).Should().Equal("civitai:file:10", "civitai:file:30");
+    }
+
+    [Fact]
+    public void AVersionInstalledMeanwhile_IsNotAdded_AndSaysSo()
+    {
+        var cut = Open(new DownloadAsk(null, FakeCivitaiOffers.Sample(), "Browse"));
+        _offers.InstalledNow.Add(101);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dl-error").TextContent.Should().Be("Mihaila Krea V1 is already in your library."));
+        _added.Should().BeNull();
+        Row(cut, "V1").QuerySelector(".chip")!.TextContent.Should().Be("Installed");
+        Box(cut, "V1").HasAttribute("checked").Should().BeFalse();
+        Go(cut).HasAttribute("disabled").Should().BeTrue("nothing is ticked any more");
     }
 
     private sealed class FakeFreeSpace : IFreeSpace

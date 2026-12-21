@@ -64,6 +64,7 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<ISearchSource, DatasetSearchSource>();
         services.AddSingleton<ISearchSource, LoraSearchSource>();
         services.AddSingleton<ISearchSource, Downloads.CivitaiLinkSearchSource>();
+        services.AddSingleton<ISearchSource, Downloads.CivitaiSearchSource>();
         services.AddSingleton<SearchIndex>();
 
         // Scoped: one per window.
@@ -73,6 +74,13 @@ public static class HostServiceCollectionExtensions
         // Which download dialog is open in the window (#43).
         services.AddScoped<Downloads.DownloadPrompt>();
         services.AddScoped<Downloads.DownloadsPanelState>();
+
+        // Browse Civitai (#44): this window's filter, results and place, so coming back asks Civitai nothing. The base
+        // models Civitai knows are read when the page first opens (the civitai repository, a week's cache in Studio's own
+        // folder), never at app start.
+        services.AddScoped<Downloads.BrowseSession>();
+        services.AddSingleton<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog>(_ =>
+            new DiffusionNexus.Studio.Civitai.CivitaiBaseModelCatalog(httpClient: null, cacheDirectory: StudioPaths.CivitaiCacheFolder));
 
         // The LoRA cards whose file arrived in this session ("New"), in memory.
         services.AddSingleton<Downloads.NewLoraMarks>();

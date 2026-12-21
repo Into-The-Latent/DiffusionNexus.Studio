@@ -53,6 +53,20 @@ public class NextCursorJsonConverterTests
         ReadCursor("null").Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    [InlineData("{\"a\":1}")]
+    [InlineData("[1]")]
+    public void Read_AnyOtherToken_IsAFailure_NotTheEnd(string cursorJson)
+    {
+        // Studio #44, review round 2: a cursor that is neither text nor a number cannot name the next page. Read as null it
+        // ended the search silently, showing part of the results as all of them.
+        var act = () => ReadCursor(cursorJson);
+
+        act.Should().Throw<JsonException>();
+    }
+
     [Fact]
     public void Read_MissingCursor_DefaultsToNull()
     {

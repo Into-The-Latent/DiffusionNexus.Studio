@@ -31,6 +31,9 @@ public sealed class PageSearch : IDisposable
     /// <summary>What the page in front filters by, without surrounding spaces; empty for no search.</summary>
     public string Text { get; private set; } = "";
 
+    /// <summary>The path of the page in front, lower case, without slashes and query ("browse-civitai").</summary>
+    public string Path => _path;
+
     /// <summary>What the page in front can narrow; null when it has no list.</summary>
     public SearchKind? Narrows => _page?.Kind;
 
@@ -56,18 +59,35 @@ public sealed class PageSearch : IDisposable
         return page;
     }
 
-    /// <summary>The box's text, once it counts. A Civitai model link is no search (#43): the page keeps its list as it is.</summary>
+    /// <summary>
+    /// The box's text, once it counts. A Civitai model link is no search (#43): the page keeps its list as it is. Browse
+    /// Civitai is the exception (#44): a link there shows that model's card.
+    /// </summary>
     public void SetText(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
 
         var trimmed = text.Trim();
-        if (trimmed == Text || CivitaiOffers.IsModelLinkText(trimmed))
+        if (trimmed == Text || (CivitaiOffers.IsModelLinkText(trimmed) && Narrows != SearchKind.Civitai))
             return;
 
         // Another search: a pick still waiting for its page's cards is over.
         Text = trimmed;
         Pick = null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// The page in front puts its own text back into the box: Browse Civitai, opened again, still shows the results of
+    /// the text it was left with (#44), and the box says which. The box shows it as a hand-over does.
+    /// </summary>
+    public void Restore(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        Text = text.Trim();
+        Pick = null;
+        TextReplaced?.Invoke();
         Changed?.Invoke();
     }
 
