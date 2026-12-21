@@ -141,8 +141,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     subscribing to the model. Items must be distinct (comparer and `Equals`) and the same instances
     from render to render.
   - **Headings between the items** (`HeadingBefore`, #49: the Recipes page's day groups): a text for an item draws a heading
-    before it across the whole row (`role="heading"`, never an item: not counted, selected or focused; a range, Ctrl+A and
-    Esc span it). One grid and one model for all groups; a grid without the parameter renders exactly as before.
+    before it across the whole row (never an item: not counted, selected or focused; a range, Ctrl+A and Esc span it).
+    A heading and the tiles under it sit in a `div.sgrid-group` (`role="group"`, labelled by the heading, `display:
+    contents`, so it takes no part in the layout); the heading itself has no ARIA role, because a heading is not allowed
+    inside a listbox. One grid and one model for all groups; a grid without the parameter renders exactly as before.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`), `RatingBar`, `FavoriteToggle`.
 - **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every
@@ -823,9 +825,13 @@ with their weights and whether they are installed.
     folder, never overwriting; the old folder is only read (opened sharing read and write). The folder is found by **the
     waitlist's rule, one shared method** (`OldAppFolder.Find`): a normal run reads `%LocalAppData%\DiffusionNexus\Recipes`;
     a run with its own data folder never reads that place, only `{folder above a scratch Data database}\Recipes`. The
-    marker `old-app-recipes-read` in Studio's recipes folder says it was done and lists the ids still owed (a copy that
-    failed for a passing reason, tried again at the next start, and only those): a recipe the user deletes never comes
-    back. A test run writes the marker into its scratch `Recipes` before the first start as a second guard.
+    marker `old-app-recipes-read` in Studio's recipes folder names what is still to bring over, one id per line (empty:
+    nothing). It is written with every id **before** anything is copied (a first marker that cannot be written copies
+    nothing), each id leaves it as soon as it is settled, and a copy that failed for a passing reason stays on it for the
+    next start. `RecipeStore.Delete` takes its ids off the marker first (one lock with the importer,
+    `OldAppRecipes.MarkerGate`), so a recipe the user deletes never comes back, also after an import that did not finish.
+    While it runs the page says so (`IRecipes.IsBringingOldRecipesOver`) and grows with each recipe that lands. A test
+    run writes the marker into its scratch `Recipes` before the first start as a second guard.
 
 ## Releasing: the release button
 
