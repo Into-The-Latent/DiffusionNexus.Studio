@@ -1,6 +1,7 @@
 @implements IDisposable
 @using System.Globalization
 @using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Downloads
 @using DiffusionNexus.Studio.Downloads.Models
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
@@ -8,11 +9,14 @@
 @using DiffusionNexus.Studio.Electron.Services.Downloads
 @using DiffusionNexus.Studio.Core.Library
 @inject IDownloads Downloads
+@inject IContentModeService ContentModes
 @inject IDesktopShell Shell
 @inject NavigationManager Navigation
 
 @* One job of the Downloads panel. It follows its job by itself, on progress and on every change: a progress event renders
-   the rows and not the panel, and a row whose job failed or finished renders even when the panel passes it nothing new. *@
+   the rows and not the panel, and a row whose job failed or finished renders even when the panel passes it nothing new.
+   In SFW mode an NSFW job is masked (#65): "Mi…" and an "NSFW" badge, no picture, nothing else that names it, every button
+   as always. The row follows the mode itself, so a switch never leaves a name on screen. *@
 @{
     // What this render shows, taken here and not after it: a change that comes between the render and OnAfterRender
     // would otherwise be taken for shown, and the row would keep the older state for good.
@@ -20,14 +24,25 @@
 }
 @if (_shown is { } job)
 {
-    <div class="job @job.State.ToString().ToLowerInvariant()">
-        <div class="th" style="@(job.Request.PictureUrl is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
-            @if (job.Request.PictureUrl is null)
+    var masked = NsfwMask.Applies(job.Request.IsNsfw, ContentModes.Mode);
+    var picture = masked ? null : job.Request.PictureUrl;
+    var message = masked ? DownloadText.MaskedMessage(job) : job.Message;
+    <div class="@("job " + job.State.ToString().ToLowerInvariant() + (masked ? " masked" : ""))">
+        <div class="th" style="@(picture is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
+            @if (picture is null)
             {
                 <NavIcon Svg="@BoxIcon" />
             }
         </div>
-        <div class="t" title="@job.Request.Title">@job.Request.Title</div>
+        @if (masked)
+        {
+            var name = NsfwMask.Name(job.Request.Title);
+            <div class="t" title="@name">@name<span class="chip nsfw">@NsfwMask.Badge</span></div>
+        }
+        else
+        {
+            <div class="t" title="@job.Request.Title">@job.Request.Title</div>
+        }
         <div class="act">
             @if (job.State == DownloadState.Done)
             {
@@ -52,11 +67,11 @@
                 <button type="button" title="Cancel" aria-label="Cancel" @onclick="() => OnCancel.InvokeAsync(job)"><NavIcon Svg="@CrossIcon" /></button>
             }
         </div>
-        <div class="m">@Meta(job)</div>
+        <div class="m">@Meta(job, masked)</div>
         @if (job.State == DownloadState.Done)
         {
-            <div class="s @(job.Message is null ? "ok" : "warn")">
-                @(job.Message ?? Arrived(job))
+            <div class="s @(message is null ? "ok" : "warn")">
+                @(message ?? Arrived(job))
                 @if (job.HandOverOpen)
                 {
                     <button type="button" class="text-button" @onclick="() => RetryAsync(job)">Add it to the library</button>
@@ -67,7 +82,7 @@
             {
                 <div class="s warn dl-tried">Tried again: it is still not in the library.</div>
             }
-            <div class="path" title="@Folder(job)">@Folder(job)</div>
+            <div class="path" title="@DownloadText.Folder(job, masked)">@DownloadText.Folder(job, masked)</div>
         }
         else if (job.HandingOver)
         {
@@ -81,7 +96,7 @@
             @if (job.State == DownloadState.Failed)
             {
                 <div class="s bad">
-                    @job.Message
+                    @message
                     @if (job.Failure == DownloadFailureKind.NeedsKey)
                     {
                         <text> </text><button type="button" class="text-button" @onclick="@(() => Navigation.NavigateTo("settings"))">Open Settings</button>
@@ -133,6 +148,17 @@
     {
         Downloads.Progressed += OnProgressed;
         Downloads.Changed += OnProgressed;
+        ContentModes.Changed += OnModeChanged;
+    }
+
+    // The mode masks or unmasks the row (#65): it renders though its job did not change.
+    private void OnModeChanged()
+    {
+        if (_disposed)
+            return;
+
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
     }
 
     // Only a row whose job moved or changed renders again.
@@ -158,14 +184,15 @@
         return "Saved" + checkedPart + when + (job.Request.Kind == DownloadKind.Lora ? " · not in a LoRA folder" : "");
     }
 
-    // A model's row names its kind after the detail (#46): "v2 fp8 · ZImageTurbo · Checkpoint · from Browse".
-    private static string Meta(DownloadJob job) =>
-        ModelKinds.IsModel(job.Request.Kind)
-            ? $"{job.Request.Detail} · {ModelKinds.Name(job.Request.Kind)} · from {job.Request.AskedBy}"
-            : $"{job.Request.Detail} · from {job.Request.AskedBy}";
-
-    private static string Folder(DownloadJob job) =>
-        job.FinalPath is { } path ? Path.GetDirectoryName(path) ?? path : job.Request.TargetDirectory;
+    // A model's row names its kind after the detail (#46): "v2 fp8 · ZImageTurbo · Checkpoint · from Browse". A masked row
+    // (#65) leaves the detail out: it holds the version's name, and the request has no field of its own for the base model.
+    private static string Meta(DownloadJob job, bool masked)
+    {
+        var kind = ModelKinds.IsModel(job.Request.Kind) ? $"{ModelKinds.Name(job.Request.Kind)} · " : "";
+        return masked
+            ? $"{kind}from {job.Request.AskedBy}"
+            : $"{job.Request.Detail} · {kind}from {job.Request.AskedBy}";
+    }
 
     private Task OpenFolderAsync() => Job?.FinalPath is { } path ? Shell.ShowItemInFolderAsync(path) : Task.CompletedTask;
 
@@ -178,5 +205,6 @@
         _disposed = true;
         Downloads.Progressed -= OnProgressed;
         Downloads.Changed -= OnProgressed;
+        ContentModes.Changed -= OnModeChanged;
     }
 }

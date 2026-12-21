@@ -4688,6 +4688,19 @@ html, body {
     text-overflow: ellipsis;
 }
 
+/* "NSFW" after a masked name (#65): an NSFW download or waitlist entry in SFW mode, in the look of Browse's badge (#63).
+   Inside the one-line title, so it never wraps away from the name. */
+.dl .job .chip.nsfw {
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #5a2a32;
+    color: #f3b8c2;
+    font-size: 10px;
+    font-weight: 600;
+    vertical-align: 1px;
+}
+
 .dl .job .act {
     display: flex;
     grid-row: 1 / 3;

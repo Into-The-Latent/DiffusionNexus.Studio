@@ -31,4 +31,25 @@ public static class NsfwMask
 
     /// <summary>Whether an item is shown masked: an NSFW one in SFW mode.</summary>
     public static bool Applies(bool isNsfw, ContentMode mode) => isNsfw && mode == ContentMode.Sfw;
+
+    /// <summary>
+    /// A sentence about a masked item with every one of <paramref name="names"/> in it replaced by the masked
+    /// <paramref name="name"/> (case ignored, the longest first, so a file name goes before its stem): a message that quotes
+    /// a file's name or path must not name the model. A blank name and one shorter than three characters are skipped; they
+    /// would garble the sentence, and the mask shows two letters anyway.
+    /// </summary>
+    public static string Scrub(string text, string? name, params IEnumerable<string?> names)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(names);
+
+        var masked = Name(name);
+        foreach (var each in names.Select(n => n?.Trim()).Where(n => n is { Length: >= 3 }).Distinct(StringComparer.OrdinalIgnoreCase)
+                     .OrderByDescending(n => n!.Length))
+        {
+            text = text.Replace(each!, masked, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return text;
+    }
 }

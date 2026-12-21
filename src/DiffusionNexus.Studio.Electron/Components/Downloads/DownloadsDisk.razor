@@ -7,7 +7,7 @@
 
 @* One line per drive that has jobs: its free room and what is still to come onto it. *@
 @{
-    var drives = Visible.Where(DownloadText.IsActive)
+    var drives = Jobs.Where(DownloadText.IsActive)
         .GroupBy(j => DownloadFailure.DriveOf(j.Request.TargetDirectory), StringComparer.OrdinalIgnoreCase)
         .Select(g => (Drive: g.Key, Folder: g.First().Request.TargetDirectory, ToCome: g.Sum(DownloadText.Left)))
         .ToList();

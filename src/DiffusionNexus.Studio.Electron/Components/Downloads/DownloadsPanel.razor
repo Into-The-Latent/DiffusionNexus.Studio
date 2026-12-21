@@ -13,11 +13,12 @@
 
 @* The Downloads panel (#43): the one list of downloads, beside whatever page is open. The queue in the order the jobs
    were added; the waitlist of early-access LoRAs (#47), free ones first; the finished ones newest first. It renders on a
-   change of the list or the waitlist; the rows, the queue's line and the drive lines follow the progress themselves. *@
+   change of the list or the waitlist; the rows, the queue's line and the drive lines follow the progress themselves.
+   In SFW mode an NSFW download is masked, never hidden (#65): the user put it there himself and must be able to steer it. *@
 @{
-    var set = ContentRules.Filter(Downloads.Current.Jobs, j => j.Request.IsNsfw, ContentModes.Mode);
-    var queue = set.Items.Where(j => j.State != DownloadState.Done).ToList();
-    var finished = set.Items.Where(j => j.State == DownloadState.Done).OrderByDescending(j => j.FinishedAt).ToList();
+    var jobs = Downloads.Current.Jobs;
+    var queue = jobs.Where(j => j.State != DownloadState.Done).ToList();
+    var finished = jobs.Where(j => j.State == DownloadState.Done).OrderByDescending(j => j.FinishedAt).ToList();
     var waitlist = Waitlist.Current;
     var waiting = ContentRules.Filter(waitlist.Entries, e => e.IsNsfw, ContentModes.Mode);
     var free = waiting.Items.Count(e => e.IsFree);
@@ -25,11 +26,8 @@
     var onQueue = Panel.Tab == DownloadsPanelState.Queue;
     var onWaitlist = Panel.Tab == DownloadsPanelState.Waitlist;
     var onFinished = !onQueue && !onWaitlist;
-    // What SFW mode hides on this tab: nothing disappears silently.
-    var hidden = onWaitlist ? waiting.HiddenCount
-        : ContentModes.Mode == ContentMode.Sfw
-            ? Downloads.Current.Jobs.Count(j => j.Request.IsNsfw && (j.State == DownloadState.Done) != onQueue)
-            : 0;
+    // What SFW mode hides on this tab: nothing disappears silently. The queue and the finished list hide nothing (#65).
+    var hidden = onWaitlist ? waiting.HiddenCount : 0;
 }
 <aside class="dl" aria-label="Downloads">
     <header>
@@ -124,7 +122,8 @@
 @if (_forget is { } forgetting)
 {
     <Dialog Title="Remove it from the list?" ConfirmLabel="Remove" OnConfirm="() => ForgetAsync(forgetting)" OnCancel="() => _forget = null">
-        <p>The file stays where it is and is not in the library: @forgetting.FinalPath</p>
+        @* A masked job's question names its folder only (#65): the path holds the file's name. *@
+        <p>The file stays where it is and is not in the library: @(NsfwMask.Applies(forgetting.Request.IsNsfw, ContentModes.Mode) ? DownloadText.Folder(forgetting, masked: true) : forgetting.FinalPath)</p>
     </Dialog>
 }
 

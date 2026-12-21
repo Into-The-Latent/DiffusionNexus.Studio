@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Downloads;
 
 namespace DiffusionNexus.Studio.Electron.Services.Downloads;
@@ -47,4 +48,39 @@ public static class DownloadText
 
     /// <summary>The share of the bar, 0 to 100.</summary>
     public static double Percent(long done, long? total) => total is > 0 ? Math.Clamp(done * 100.0 / total.Value, 0, 100) : 0;
+
+    /// <summary>
+    /// The folder a row and the panel's question name: the one the file is in, else the one it goes to. A masked row
+    /// (#65) never falls back to the path itself, which holds the file's name.
+    /// </summary>
+    public static string Folder(DownloadJob job, bool masked = false) =>
+        job.FinalPath is { } path
+            ? Path.GetDirectoryName(path) ?? (masked ? job.Request.TargetDirectory : path)
+            : job.Request.TargetDirectory;
+
+    /// <summary>
+    /// A masked row's message (#65): the job's own sentence, with its file's path, the file's names, the model's name, its
+    /// line ("v2.0 · Krea 2") and its address masked. A path keeps its folder ("X:\Loras\Mi…"): the row shows the folder
+    /// anyway. The sentences of a failure or a hand-over can quote any of these (a path in "in use by another program", a
+    /// reason from the file system or the library), so every message goes through here, not only the ones known to.
+    /// </summary>
+    public static string? MaskedMessage(DownloadJob job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        if (job.Message is not { } message)
+            return null;
+
+        var request = job.Request;
+        var masked = NsfwMask.Name(request.Title);
+        if (!string.IsNullOrEmpty(job.FinalPath))
+            message = message.Replace(job.FinalPath, Path.Combine(Folder(job, masked: true), masked), StringComparison.OrdinalIgnoreCase);
+
+        var onDisk = Path.GetFileName(job.FinalPath);
+        var safe = string.IsNullOrWhiteSpace(request.FileName) ? null : DownloadNames.Safe(request.FileName);
+        return NsfwMask.Scrub(message, request.Title,
+            onDisk, Path.GetFileNameWithoutExtension(onDisk),
+            request.FileName, Path.GetFileNameWithoutExtension(request.FileName),
+            safe, Path.GetFileNameWithoutExtension(safe),
+            request.Title, request.Detail, request.Url, Uri.UnescapeDataString(request.Url));
+    }
 }

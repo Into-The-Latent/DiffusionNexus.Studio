@@ -6,13 +6,13 @@
 @* The queue's line: how many transfers run and wait, what is left and how fast, then the files being added to the library
    (they are not transfers: not running, nothing left); "Pause all" / "Continue all". *@
 @{
-    var active = Visible.Where(DownloadText.IsActive).ToList();
+    var active = Jobs.Where(DownloadText.IsActive).ToList();
     var running = active.Count(j => j.State == DownloadState.Running);
     var waiting = active.Count(j => j.State == DownloadState.Queued);
     var pausedJobs = active.Count(j => j.State == DownloadState.Paused);
     var speed = active.Where(j => j.State == DownloadState.Running).Sum(j => j.BytesPerSecond);
     var paused = Downloads.Current.AllPaused;
-    var beingAdded = DownloadText.BeingAdded(Visible.Count(DownloadText.IsBeingAdded));
+    var beingAdded = DownloadText.BeingAdded(Jobs.Count(DownloadText.IsBeingAdded));
 }
 <div class="sum">
     @if (active.Count == 0)
