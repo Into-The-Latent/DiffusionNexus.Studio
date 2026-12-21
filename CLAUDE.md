@@ -122,7 +122,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
     means for its items. SFW **hides** (never blurs), so hidden items cannot be selected or sent.
   - **The exceptions: what the user asked for himself is shown** (the owner on 2026-12-21: "The user should be in
-    control of the app… definitely show it"). The four below; only the first two blur, the last masks, and no other place does either. A blurred
+    control of the app… definitely show it"). The four below; only the first two blur, the last two mask, and no other place does either. A blurred
     picture is never sharp in SFW mode **and never draggable** (a drag picture is the image's own bitmap without the CSS
     blur: `draggable="false"` on the blurred `img`, `-webkit-user-drag: none` as the second guard), and no hover, focus or
     click takes a blur away. A picture that is not blurred keeps its drag (the recipe's in NSFW mode, as before #66).
@@ -139,15 +139,18 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
       below). The Recipes page (`/recipes`) still hides and counts such recipes: a list, not an item asked for by name.
     - **A recipe's "LoRAs and models used"** (#66, the owner's choice): in every recipe, also a safe picture's, SFW mode
       lists the NSFW models too, each with an "NSFW" badge and its safe picture or none; nothing there is hidden or
-      counted as hidden, because "Download the missing" must download all that is missing.
+      counted as hidden, because "Download the missing" must download all that is missing. **Their names are masked**
+      with `NsfwMask` until "Show the names" or "Show the prompt" (#69, the owner on 2026-12-21: "yes mask the names in
+      the recipe too"; details under "Recipes").
     - **The Downloads panel** (#65, the owner on 2026-12-21: "how about we show the first 2 letters and then a NSFW
       label"): the panel (Queue, Waitlist, Finished), its footer cell and its questions **mask** an NSFW download or
       waitlist entry in SFW mode, never hide it: everything there is something the user put there himself, and he
       must be able to watch, pause, cancel and remove it. `NsfwMask` (Core) is the one mask: the first two text
       elements of the name and "…" (`Mihaila Krea` → `Mi…`), then an "NSFW" badge; no picture and nothing else that
       names the model (details under Downloads). Every count there includes the masked ones; the panel has no "N
-      hidden by SFW mode" any more. No other page masks: Browse Civitai, the LoRA Viewer, the Gallery, Datasets, the
-      search box, the recipes and the notices keep their rules.
+      hidden by SFW mode" any more. The panel and the recipe page (#69, above) are the two places that mask: Browse
+      Civitai, the LoRA Viewer, the Gallery, Datasets, the search box, the Recipes page (`/recipes`) and the notices keep
+      their rules.
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
   - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts. An entry with
@@ -928,14 +931,28 @@ with their weights and whether they are installed.
     no "Show all". **Before the click the page's markup holds neither text**, in no attribute, hidden element or collapsed
     remainder. They close again when the page shows another picture and on every switch of the mode. A field with nothing
     to close ("unknown", "none given", the zeroed negative) shows its word; with nothing to close there is no button.
-  - Everything else is shown as in NSFW mode: the settings (Checkpoint and VAE too), creator, rating, size, the source
-    note, "Open on Civitai", the star, the notices (under the guard line), the rows. NSFW mode is unchanged, its picture's
-    drag included.
+  - Everything else is shown as in NSFW mode: the settings, creator, rating, size, the source note, "Open on Civitai", the
+    star, the notices (under the guard line), the rows; but for the names (#69, next bullet): the masked rows, and while
+    one is masked the settings' Checkpoint and VAE and the refusal line. "Show the prompt" opens the names too. NSFW mode
+    is unchanged, its picture's drag included.
 - **The rows are complete in every mode** (#66; it replaced review round 1 of #48, which left an NSFW model's row out and
   said "{n} hidden by SFW mode"): an NSFW model's row (`CivitaiNsfw.IsCardNsfw`, as Browse judges a card) is listed in SFW
   mode with an "NSFW" badge after its type (`RecipeResourceRow.SafeOnly`), its safe picture or none, and is ticked, counted
   and downloaded as any other. The recipe is what the user asked for by its link, and "Download the missing" downloads
   all that is missing; the same rule for a safe picture's recipe and a guarded one.
+  - **Its name is masked until opened** (#69, plan `docs/superpowers/plans/2026-12-21-recipe-masked-names.md`, `NsfwMask`
+    as in the Downloads panel). `RecipePage.IsMasked` is the one place that decides: SFW mode, the names closed, and an
+    NSFW model's row (`RecipeRow.IsNsfw`), or in a guarded recipe also a row without a rating of its own
+    (`!RecipeRow.HasOwnRating`: an unlinked LoRA, a resource that failed to load). A row of a model Civitai rates safe is
+    never masked. `RecipeResourceRow.Masked` shows "Mi…" (its `title` too) and the "NSFW" badge; the tick's label
+    "Download this LoRA"; the meta line `RecipeRow.MaskedMeta` ("{base model} · {size}", made where `Meta` is made, never
+    parsed from it; nothing for an unlinked row); the type chip, the weight, the state, every button; a fixed note as it
+    is (`RecipeRow.HasFixedNote`), a load error as "Could not be loaded" with its "Try again". **A masked row shows no free
+    text**, as the panel (#65): nothing is cleaned of names by replacing.
+  - While a row is masked the settings' "Checkpoint" and "VAE" show `NsfwMask.Name(value)` (no badge, the `title` too;
+    "unknown" stays), and the refusal line under the rows is "Some of them could not be added. Show the names to read
+    why.". "Show the names" (`.rc-show-names`, in the list's head, only while a row is masked) never opens the prompt;
+    "Show the prompt" opens both; both close again for another picture and on every switch of the mode.
 - **The page judges its rows through the offers** (`ICivitaiOffers.OfferFor` with what is installed, read once and again,
   coalesced, on `CardsChanged`, the queue's `Changed` and the library opening). A LoRA's row says "Checking your library"
   until it is known; a model never waits (review round 1): it is judged at once with the queue's finished downloads.

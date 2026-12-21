@@ -1511,3 +1511,53 @@ constant, a number, the folder, the base model, the kind or "from {who asked}". 
   read which." The sentence stays without a variable, as every masked sentence.
 - **S4, a removal or a stop that did not finish read "The download failed":** those jobs have the kind `Other` too.
   The sentence of any other kind is now "Something went wrong with this download. Switch to NSFW mode to read what."
+
+### #69: masked names on the recipe page (2026-12-21)
+
+A follow-up of #65 and #66 (plan `plans/2026-12-21-recipe-masked-names.md`). Since #66 a recipe lists an NSFW model's row
+in SFW mode with its full name and an "NSFW" badge. The owner on 2026-12-21: "yes mask the names in the recipe too". It
+replaces #66's D5 for the settings' Checkpoint and VAE, extends #66's D6 (the rows), and makes the recipe page the second
+place of #65's mask (#65's D6 named the recipes among the pages that keep their rules).
+
+- **D1, the mask is `NsfwMask`** (Core, #65): `NsfwMask.Name(name)` and the "NSFW" badge. One mask in the app.
+- **D2, which rows are masked** in SFW mode while the names are closed (`RecipePage.IsMasked`, the one place that decides):
+  (a) every row of an NSFW model (`RecipeRow.IsNsfw`), in every recipe; (b) in a guarded recipe (the picture NSFW or
+  unrated, #66's `Guarded`) also every row without a rating of its own (`!RecipeRow.HasOwnRating`: the model was not
+  loaded): an unlinked LoRA, a resource that failed to load. Those names come from the NSFW picture's own data and nobody
+  rated them; in the library an unrated card is hidden too. A row of a model Civitai rates safe is never masked, also not
+  one whose version the model page does not list (the model's rating is its own).
+- **D3, what a masked row shows:** the masked name and the badge (`chip nsfw`, for every masked row, also an unrated one
+  of a guarded recipe: it is masked because of NSFW content); its `title` the masked name; the checkbox's `aria-label`
+  "Download this LoRA"; the meta line without the version's name and without a file name (`RecipeRow.MaskedMeta`, made
+  where `Meta` is made, never parsed from it): "{base model} · {size}" for a linked row, nothing (no element) for an
+  unlinked one; the type chip, the weight, the state chips, "Checking your library", the fixed notes (`UnlinkedNote`,
+  `NotListedNote`, `CivitaiOffers.NotDownloadedYetText`; `RecipeRow.HasFixedNote`), every button. Its picture is the safe
+  one or none, as #66.
+- **D4, a load error is free text:** a masked row whose note is a load error (`resource.LoadError`, Civitai's answer or the
+  client's) shows the fixed words "Could not be loaded" (`RecipeRows.CouldNotBeLoaded`) in its place, with "Try again"
+  when the row can retry. No text is cleaned of names by replacing (#65 review round 2).
+- **D5, the settings' "Checkpoint" and "VAE"** show `NsfwMask.Name(value)` (no badge; the `title` the masked value too)
+  while at least one row is masked; "unknown" stays "unknown". They repeat a model's or a file's name, and the page cannot
+  tell which row a field's text belongs to.
+- **D6, opening:** a button "Show the names" (`.b.rc-show-names`) in the list's head beside the "LoRAs and models used"
+  heading, there only while a row is masked. A click opens the names (`_namesOpen`). "Show the prompt" (#66) opens the
+  names too; "Show the names" never opens the prompt: a prompt is more explicit than a name, so the smaller click never
+  opens it.
+- **D7, closing:** `_namesOpen` goes back to false where `_promptOpen` does: another picture, and every switch of the
+  content mode.
+- **D8, the page's other texts:** the refusal line under the rows (`_refusal`: the offers' "… is already in your library."
+  sentences, an exception's message) is "Some of them could not be added. Show the names to read why." while a row is
+  masked, else as before. The toast after "Download the missing" holds only a number.
+- **D9, everything acts as before:** ticks, the foot's count and size, "Download the missing", a row's "Download…",
+  `WaitButton` and "Open on Civitai" act on a masked row as on any other. The download dialog names the model (after the
+  user's click): not changed.
+- **D10, unchanged:** NSFW mode; the Recipes page (`/recipes`); the download dialog, the Downloads panel, Browse Civitai.
+  Not masked: the creator's name, the picture's size.
+- **Tests:** `RecipeResourceRowTests` (the row alone, made by the real `RecipeRows.Of`: a masked linked LoRA, a masked
+  checkpoint, an unlinked row, a load error, a type Studio does not download, a version not listed, none naming the
+  model, the version or the file in its whole markup; the row's own values; the unmasked row's whole markup in SFW and
+  NSFW mode) and `RecipePageTests` (a safe picture's recipe with an NSFW row: masked, the safe one named, the fields
+  masked, ticked, counted and downloaded; "Show the names" leaves the prompt closed; a guarded recipe masks NSFW, unlinked
+  and failed rows and "Show the prompt" opens both; a safe picture's recipe masks no unlinked or failed row; no masked row
+  means no button and the fields as they are, also in NSFW mode; a switch to NSFW and back, and another picture, close
+  the names again; the refusal line). #66's row tests open the names first, or expect the mask.
