@@ -961,11 +961,13 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   The delete's and the save's call is `OldAppRecipes.KeepAway` (it replaced `TakeOffBeforeDelete`).
 - **A delete failed while the picture was being read (G2).** The rename of round 1 meets Windows' rule that no folder with
   an open file in it is renamed, also one opened sharing delete (the picture endpoint, a preview, a virus scanner). The move
-  is tried with `AtomicFile.Patiently` (five tries, 60 ms apart). One that still fails on a sharing violation or no access
+  is tried with `AtomicFile.Patiently` (five tries, 60 ms apart; since round 3 every folder once, then the held ones
+  together in rounds). One that still fails on a sharing violation or no access
   keeps the recipe whole and says "Could not delete 1 recipe: a file of it is open in another program. Try again in a
   moment." (`RecipeStore.HeldReason`; "2 recipes: a file of them is open …" when every one that stayed was held; mixed
-  reasons keep the first one, as before). A list that cannot be changed says "Studio could not update its list of old
-  recipes right now. Try again in a moment." (`OldAppRecipes.ListProblemText`). No delete sentence names a path any more.
+  reasons kept the first one, until round 3 gave each reason its own sentence). A list that cannot be changed says "Studio
+  could not update its list of old recipes right now. Try again in a moment." (`OldAppRecipes.ListProblemText`). No delete
+  sentence names a path any more (round 3 found two that still could, and closed them).
   The test makes "a moment later" without a clock: the store's seam `MovingAside` closes the reader before the second try.
 - **A star or a search rebuilt every card of its day group (G3).** The group's `@key` was the heading's text, which holds
   the count. The grid has `GroupKeyBefore` beside `HeadingBefore`: the page passes the group's name ("Today", "This week",
@@ -980,11 +982,12 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
 - **"No recipes yet" flashed at the end of the import (G6).** The last recipe's read was on its way when the store's flag
   dropped, and the page rendered the list from before it. `RecipesSession.IsBringingOldRecipesOver` stays true after the
   store's flag dropped until a read that began after the drop has landed (a failed read too); that read raises `Changed`
-  once. The page has no rule of its own for it.
+  once. The page has no rule of its own for it. (Round 3: the property no longer reads the store's flag at all.)
 - **Two Studios could undo each other's marker change (G7).** `MarkerGate` is one process's lock; the stable and a dev build
   share the folder. Every read-change-write of the marker and of the not-wanted list (the importer's "still on the marker?
   target there? move in, take off" included) also holds the lock file `old-app-recipes.lock`, opened sharing nothing for the
-  step and asked with `AtomicFile.Patiently` (a quarter of a second at most). Order: the store's lock, `MarkerGate`, the
+  step and asked with `AtomicFile.Patiently` (a quarter of a second at most; since round 3 about a second for a delete or
+  a save, which ask only when a list names their ids). Order: the store's lock, `MarkerGate`, the
   file; the importer never takes the store's lock. A delete that cannot have the file keeps its recipes and says the
   sentence of G2; an import step leaves its id owed; a first start copies nothing. The lock file stays in place and is no
   recipe (it is a file, the store lists folders). Tested with a second handle in this process.
@@ -999,3 +1002,58 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   (`Delete_WhenTheMarkerCannotBeRead_KeepsAll_AndSaysWhy`). Mutations checked against the new tests: the unreadable marker
   read as "names none" (M4), a delete without a marker that records nothing, a first marker that ignores the list, no lock
   file in the delete or in the import step, a save that keeps nothing away, a delete without patience: each fails them.
+
+### #49 review round 3 (2026-12-21)
+
+- **A save that failed kept the old recipe away for good (H1).** `RecipeStore.Save` of a new recipe keeps its id away before
+  the write (round 2, G8); when the write then threw, the new folder went but the id stayed off the marker (or on the
+  not-wanted list), so the old app's copy, with its Kept flag and date, never came over, and nothing said so.
+  `OldAppRecipes.KeepAway` now answers what it changed (`KeptAway.TakenOff`, `KeptAway.Listed`), and a failed save of a new
+  recipe gives exactly that back under the same locks (`OldAppRecipes.PutBack`: onto the marker, or off the not-wanted
+  list), after its folder went. A put-back that fails is swallowed; the save's own failure is what the user is told. This is
+  the one way an id returns to the marker after the first one. A delete is unchanged.
+- **Mixed reasons said "a file of it" for several recipes (H2).** `Recipes.DeleteAsync` kept the first reason with the total
+  count. Now one sentence per reason, each with the number of recipes that have it, the open files first, joined by a
+  blank: "Could not delete 1 recipe: a file of it is open in another program. Try again in a moment. Could not delete 1
+  recipe: it could not be removed from disk. Try again in a moment."
+- **A delete sentence could still name a path, and a recipe already gone was "could not delete" (H3).** A folder another
+  Studio deleted between the listing and the rename was retried for 240 ms and then reported with the raw text of
+  `DirectoryNotFoundException` (its path). A folder that is not there any more is now no failure and is not retried: it is
+  not counted as deleted by this call (`RecipeDelete.Deleted` comes from the store's own count) and frees nothing. Every
+  other disk error of the rename that is not an open file says `RecipeStore.NotRemovedReason` ("it could not be removed
+  from disk. Try again in a moment.", "they …" for several), never the error's text; so does `Recipes.DeleteAsync` when the
+  store throws, and the page's catch. Now no sentence of a delete names a path or an error's own text.
+- **The rename's patience was per folder, under the store's lock (H4).** Twenty held recipes took 5.9 s, and a paste waited
+  that long; 200 would take a minute. The delete now tries every folder once, then only the held ones together, in at most
+  four more rounds (wait 60 ms, try each still held folder once): about a quarter of a second plus the work, whatever the
+  number. A folder whose file closes during a round goes in that round. The seam `MovingAside` now gets the folder's id
+  (its meaning is the same: before each attempt), so the tests check the order of the rounds, not the clock.
+- **Every delete and every paste of a new picture needed the lock file (H5).** `KeepAway` took the lock before it looked at
+  the marker, so for a new user with an empty marker any program holding `old-app-recipes.lock` refused every delete and
+  delayed every paste by about 260 ms. `KeepAway` now first reads the marker under `MarkerGate` alone: when it is there and
+  names none of the ids, it returns at once and the lock file is not asked. Only when the marker names one of them, when
+  there is no marker (the not-wanted list is needed), or when it cannot be read, does it ask for the lock and decide again
+  from a fresh read under it. The unlocked read is safe: an id is put on the marker only by the first marker and by H1's
+  put-back of a failed save, never for a recipe Studio holds.
+- **While another Studio imported, about one delete in ten that needed the lock was refused (H6).** The importer takes the
+  lock once per recipe; a delete asked for a quarter of a second. A delete or a save now asks about a second
+  (`OldAppRecipes.KeepAwayLockAttempts`, 17 asks 60 ms apart; `RecipeStore.LockAttempts` lets a test that holds the lock
+  throughout ask fewer times); the importer's own patience stays five asks. With H5 only deletes and pastes of ids a list
+  really names contend at all.
+- **"No recipes yet" could still flash at the end of an import (H7).** The store dropped its flag and only then called the
+  session's handler, which starts the tail; a render in between saw neither. The page reads one state only, the session's
+  own: `RecipesSession.IsBringingOldRecipesOver` is true from the moment the session learns the store brings over (its
+  handler, or the store's flag at its start, looked at after the handler is in place and ignored once an end was seen) and
+  false only when the tail's read has landed or failed. It never reads the store's flag after that. An import with nothing
+  to do still never shows the line (the store raises nothing).
+- **Tests that could not fail (H8).** New tests, each seen red under its mutation and green again after it was undone:
+  the tail ends only with a read begun after the end (`read >= last`, and "any landed read"), and a failed read ends it
+  (`RecipesSessionTests`, which had one test and now holds the tail's rules without the page); the property ignores the
+  store's flag (the round-2 form of the property); the importer's take-off holds the lock file
+  (`WhileAnotherStudioHoldsTheLock_ASettledIdStaysOnTheMarker_AndTheNextStartTakesItOff`); the lock is asked more than once
+  (`ALockHeldForAMoment_IsWaitedFor`, `TheLockIsAskedForAboutASecond_ThenTheDeleteSaysWhy`); a save keeps its id away
+  before it looks at the folder (`ASave_KeepsItsIdAway_BeforeItLooksAtTheFolder`, through the seam `RecipeStore.AskingLock`).
+  The new delete, put-back and unlocked-read rules were checked the same way (per-folder patience, no rounds, a vanished
+  folder as a failure, the error's text, the held ones not first, the count of `there`, the page's `ex.Message`, no
+  unlocked read, no put-back: each fails a new test). `WhileAnotherStudioHoldsTheLock_ADeleteKeepsTheRecipe_AndSaysWhy` now
+  deletes an owed id: an id no list names no longer needs the lock (H5).

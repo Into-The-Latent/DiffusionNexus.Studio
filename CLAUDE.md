@@ -837,18 +837,28 @@ with their weights and whether they are installed.
     the marker is written. So a recipe the user deletes never comes back, also after an import that did not finish or one
     that never wrote its marker, and Studio's own copy wins over an owed one. A delete whose ids cannot be kept away keeps
     those recipes ("Studio could not update its list of old recipes right now. Try again in a moment."); a save goes on.
+    **A save of a new recipe that fails gives back what it kept away** (`OldAppRecipes.PutBack`, review round 3: onto the
+    marker, or off the not-wanted list), so the old app's copy comes over at the next start; the one way an id returns to
+    the marker after the first one.
   - **Every read-change-write of the two lists holds `OldAppRecipes.MarkerGate` (this process), then the lock file
-    `old-app-recipes.lock` (opened sharing nothing, asked patiently: the stable and a dev build share the folder)**; the
-    store's own lock comes before both, and the importer never takes it. The importer's "still on the marker? target there?
-    move in, take off" is one step under them; when the lock file cannot be had the id stays owed. Both lists are written
-    durably. Files are never copied under a lock.
-  - **A delete moves the folder aside patiently** (`AtomicFile.Patiently`): Windows renames no folder with an open file in
-    it, also one opened sharing delete (the picture served to the page). One that stays open keeps the recipe whole: "Could
-    not delete {N recipes}: a file of it (them) is open in another program. Try again in a moment." No sentence of a delete
-    names a path.
-  - While the import runs the page says so (`IRecipes.IsBringingOldRecipesOver`) and grows with each recipe that lands;
-    `RecipesSession` goes on saying so until a read that began after the import ended has landed, so "No recipes yet" never
-    flashes before the last recipe. In SFW mode the note under the counter names its view ("1 NSFW recipe in History hidden
+    `old-app-recipes.lock` (opened sharing nothing: the stable and a dev build share the folder)**; the store's own lock
+    comes before both, and the importer never takes it. The importer's "still on the marker? target there? move in, take
+    off" is one step under them; when the lock file cannot be had (five asks, 60 ms apart) the id stays owed. A delete or a
+    save first reads the marker under the gate alone (review round 3): a marker that names none of its ids needs no lock
+    file at all; otherwise it asks about a second (`KeepAwayLockAttempts`) and decides again under the lock. Both lists are
+    written durably. Files are never copied under a lock.
+  - **A delete moves each folder aside once, then the held ones again together** (review round 3: at most four rounds,
+    60 ms apart, about a quarter of a second whatever the number): Windows renames no folder with an open file in it, also
+    one opened sharing delete (the picture served to the page). One that stays open keeps the recipe whole. A folder that
+    is not there any more (another Studio deleted it) is no failure and is not counted. The problem is one sentence per
+    reason, each with its number, the open files first: "Could not delete {N recipes}: a file of it (them) is open in
+    another program. Try again in a moment." and "Could not delete {N recipes}: it (they) could not be removed from disk.
+    Try again in a moment." for any other disk error. No sentence of a delete names a path or an error's own text.
+  - While the import runs the page says so and grows with each recipe that lands. The page reads only
+    `RecipesSession.IsBringingOldRecipesOver` (review round 3), the session's own state: true once it learns that the store
+    brings over (`IRecipes.BringingOldRecipesOverChanged`, or `IRecipes.IsBringingOldRecipesOver` at its start), false only
+    when a read that began after the import ended has landed (or failed), so "No recipes yet" never flashes before the last
+    recipe. In SFW mode the note under the counter names its view ("1 NSFW recipe in History hidden
     by SFW mode"); the counter names the hidden ones of both views. A test run writes the marker into its scratch `Recipes`
     before the first start as a second guard.
 

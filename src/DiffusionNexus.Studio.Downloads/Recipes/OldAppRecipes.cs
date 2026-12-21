@@ -62,8 +62,9 @@ internal sealed record KeptAway(IReadOnlySet<long> Kept, string? Reason)
 /// the same steps across processes (review round 2: the stable build and a dev build share the folder). Always the gate
 /// first, then the file. The importer's "is this id still on the marker? is the target there? move the staged folder into
 /// place, take the id off" is one step under both, so a delete or a save that ran in between wins. Files are never copied
-/// under them. Both files are written durably: a power loss never leaves an empty marker that reads as "nothing to bring
-/// over".
+/// under them. A delete or a save first reads the marker under the gate alone and asks for the file only when a list
+/// concerns its ids (<see cref="KeepAway"/>, review round 3). Both files are written durably: a power loss never leaves an
+/// empty marker that reads as "nothing to bring over".
 /// </para>
 /// </remarks>
 public static class OldAppRecipes
