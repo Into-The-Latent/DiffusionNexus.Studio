@@ -833,7 +833,7 @@ public sealed class RecipePageTests : BunitContext
         cut.Find(".rc-negative .rc-text").TextContent.Should().Be(SecretNegative);
         cut.FindAll(".rc-show-prompt, .rc-closed").Should().BeEmpty();
         OnlyBlurred(cut);
-        cut.FindAll(".rc-guarded").Should().ContainSingle();
+        cut.Find(".rc-guarded").TextContent.Should().Be("This picture is rated X. In SFW mode its picture is blurred. Its prompt is open now.");
     }
 
     [Fact]
@@ -865,6 +865,7 @@ public sealed class RecipePageTests : BunitContext
 
         cut.WaitForAssertion(() => cut.FindAll(".rc-guarded").Should().BeEmpty(), Patience);
         cut.Find(".rc-pic").ClassList.Should().NotContain("rc-blur");
+        cut.Find(".rc-pic img").HasAttribute("draggable").Should().BeFalse("NSFW mode drags the picture out as before #66");
         cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
         cut.FindAll(".rc-show-prompt, .rc-closed").Should().BeEmpty();
         var sharpKey = PictureKey(cut);
@@ -924,7 +925,7 @@ public sealed class RecipePageTests : BunitContext
         cut.FindAll(".rc-guarded, .rc-blur, .rc-show-prompt, .rc-closed").Should().BeEmpty();
         cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
         cut.Find(".rc-negative .rc-text").TextContent.Should().Be(SecretNegative);
-        cut.Find(".rc-pic img").GetAttribute("draggable").Should().Be("false");
+        cut.Find(".rc-pic img").HasAttribute("draggable").Should().BeFalse("a safe picture is dragged out as before #66");
     }
 
     [Fact]
@@ -938,24 +939,48 @@ public sealed class RecipePageTests : BunitContext
         cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
         cut.Find(".rc-negative .rc-text").TextContent.Should().Be(SecretNegative);
         cut.Find(".rc-pic img").GetAttribute("src").Should().Be("/recipes/pictures/143992601");
+        cut.Find(".rc-pic img").HasAttribute("draggable").Should().BeFalse("NSFW mode drags the picture out as before #66");
         cut.Find(".rc-by").TextContent.Should().Be("by purplelady · NSFW · X");
     }
 
-    public static TheoryData<string, string> WhatIsGuarded => new()
+    // Review round 1 of #66, R3: the guard line and a notice are both shown, the guard line first.
+    [Fact]
+    public void AGuardedRecipe_WithANotice_ShowsBoth_TheGuardLineFirst()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _recipes.Pictures[Id] = Picture;
+        _recipes.Answers[Id] = new RecipeOpened(Recipe(data: Secret, rating: 8), RecipeOpenProblem.None, "The recipe could not be saved: the disk is full", false);
+
+        var cut = Render<RecipePage>(p => p.Add(c => c.ImageId, Id));
+
+        cut.WaitForAssertion(() => cut.FindAll(".rc-notice").Should().ContainSingle(), Patience);
+        cut.FindAll("p.rc-guarded, p.rc-notice").Select(p => p.ClassName).Should().Equal("rc-guarded", "rc-notice");
+        cut.Find(".rc-guarded").TextContent.Should().Be("This picture is rated X. " + Both);
+        cut.Find(".rc-notice").TextContent.Should().Be("The recipe could not be saved: the disk is full");
+        NoPromptText(cut);
+    }
+
+    public static TheoryData<string, bool, string> WhatIsGuarded => new()
     {
         // The sentence names only what the page really guards: a video post and a recipe without its file show no picture.
-        { "no picture file", "This picture is rated X. In SFW mode its prompt is closed until you open it." },
-        { "video post", "This picture is rated X. In SFW mode its prompt is closed until you open it." },
-        { "no prompt", "This picture is rated X. In SFW mode its picture is blurred." },
-        { "neither", "This picture is rated X." },
+        // After "Show the prompt" it says the prompt is open (review round 1 of #66, R5).
+        { "picture and prompt", false, "This picture is rated X. " + Both },
+        { "picture and prompt", true, "This picture is rated X. In SFW mode its picture is blurred. Its prompt is open now." },
+        { "rated 0", false, "This picture is not rated. " + Both },
+        { "no picture file", false, "This picture is rated X. In SFW mode its prompt is closed until you open it." },
+        { "no picture file", true, "This picture is rated X. Its prompt is open now." },
+        { "video post", false, "This picture is rated X. In SFW mode its prompt is closed until you open it." },
+        { "video post", true, "This picture is rated X. Its prompt is open now." },
+        { "no prompt", false, "This picture is rated X. In SFW mode its picture is blurred." },
+        { "neither", false, "This picture is rated X." },
     };
 
     [Theory]
     [MemberData(nameof(WhatIsGuarded))]
-    public void TheGuardLine_NamesWhatThePageGuards(string kind, string sentence)
+    public void TheGuardLine_NamesWhatThePageGuards(string kind, bool open, string sentence)
     {
         _mode.Mode = ContentMode.Sfw;
-        if (kind is "video post" or "no prompt")
+        if (kind is "picture and prompt" or "rated 0" or "video post" or "no prompt")
             _recipes.Pictures[Id] = Picture;
         var data = kind switch
         {
@@ -964,10 +989,13 @@ public sealed class RecipePageTests : BunitContext
             _ => Secret,
         };
 
-        var cut = Open(Recipe(data: data, rating: 8, type: kind == "video post" ? "video" : "image"));
+        var cut = Open(Recipe(data: data, rating: kind == "rated 0" ? 0 : 8, type: kind == "video post" ? "video" : "image"));
+        if (open)
+            cut.Find(".rc-show-prompt").Click();
 
         cut.Find(".rc-guarded").TextContent.Should().Be(sentence);
-        NoPromptText(cut);
+        if (!open)
+            NoPromptText(cut);
         if (kind == "video post")
             cut.FindAll(".rc-pic img").Should().BeEmpty();
     }
@@ -1003,9 +1031,15 @@ public sealed class RecipePageTests : BunitContext
         // Without its comments: a comment's colon is no state.
         var css = Regex.Replace(Css(), @"/\*.*?\*/", "", RegexOptions.Singleline);
 
-        Rule(css, ".rc-pic.rc-blur img").Should().Contain("filter: blur(48px) saturate(.7)").And.Contain("transform: scale(1.2)");
-        Rule(css, ".rc-pic img").Should().Contain("-webkit-user-drag: none").And.Contain("user-select: none");
+        Rule(css, ".rc-pic.rc-blur img").Should().Contain("filter: blur(48px) saturate(.7)").And.Contain("transform: scale(1.2)")
+            .And.Contain("-webkit-user-drag: none").And.Contain("user-select: none");
+        // The drag guard is the guarded picture's only (review round 1 of #66, R1): NSFW mode drags the picture out as before.
+        Rule(css, ".rc-pic img").Should().NotContain("user-drag").And.NotContain("user-select");
         Rule(css, ".rc-pic").Should().Contain("overflow: hidden");
+        // No other rule that can reach the recipe's picture sets a filter or a transform (review round 1 of #66, R2): a later
+        // ".rc-left img { filter: none !important; }" would make it sharp.
+        RulesReachingThePicture(css).Should().NotContain(rule => SetsFilterOrTransform(rule.Body),
+            "only .rc-pic.rc-blur img draws the recipe's picture differently");
         // No hover, focus or active state of the picture or its box changes how it is drawn.
         Regex.Matches(css, @"[^{}]*\{")
             .Select(m => m.Value)
@@ -1013,6 +1047,30 @@ public sealed class RecipePageTests : BunitContext
             .Should().NotBeEmpty()
             .And.NotContain(selector => selector.Contains(':', StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Every rule (also inside an at-rule) with a selector that ends in an img and is bare or scoped by the recipe page's
+    /// boxes (.recipe, .rc-left, .rc-page, .rc-pic), apart from the blur's own .rc-pic.rc-blur img.
+    /// </summary>
+    private static List<(string Selector, string Body)> RulesReachingThePicture(string css)
+    {
+        var rules = new List<(string, string)>();
+        foreach (System.Text.RegularExpressions.Match rule in Regex.Matches(css, @"([^{}]+)\{([^{}]*)\}"))
+        {
+            foreach (var part in rule.Groups[1].Value.Split(','))
+            {
+                var selector = Regex.Replace(part.Trim(), @"\s+", " ");
+                if (selector == ".rc-pic.rc-blur img" || !Regex.IsMatch(selector, @"(^|[\s>+~])img$"))
+                    continue;
+                if (selector == "img" || Regex.IsMatch(selector, @"\.(recipe|rc-left|rc-page|rc-pic)(?![\w-])"))
+                    rules.Add((selector, rule.Groups[2].Value));
+            }
+        }
+
+        return rules;
+    }
+
+    private static bool SetsFilterOrTransform(string body) => Regex.IsMatch(body, @"(^|[;{\s])(-webkit-)?(filter|transform)\s*:");
 
     private static string Rule(string css, string selector)
     {

@@ -1326,11 +1326,13 @@ chose "Blur, prompt on a click". It replaces the rules of #48 and of #48's revie
   the notices): "This picture is rated {label}." or "This picture is not rated.", then "In SFW mode its picture is blurred
   and its prompt is closed until you open it." The line names only what the page really guards: a video post or a recipe
   without its picture file leaves the picture part out, a recipe without a prompt text the prompt part, and with neither
-  only the rating is said. The markup asks one question, `RecipePage.Guarded`. The withheld sentence is gone.
+  only the rating is said. After "Show the prompt" the line says "… Its prompt is open now." (review round 1, R5). The
+  markup asks one question, `RecipePage.Guarded`. The withheld sentence is gone.
 - **D2, the picture is never sharp in SFW mode:** `.rc-pic.rc-blur img` (`blur(48px) saturate(.7)`, `scale(1.2)`; the box
   already clips; stronger than a card's 28 px because this picture is several hundred pixels wide). No hover, focus or
-  click takes the blur away, and there is no "Show the picture". The `img` carries `draggable="false"` in every mode and
-  `.rc-pic img` has `-webkit-user-drag: none; user-select: none` (#63's G1: a drag picture is the sharp bitmap). The box is
+  click takes the blur away, and there is no "Show the picture". The guarded `img` carries `draggable="false"` and
+  `.rc-pic.rc-blur img` has `-webkit-user-drag: none; user-select: none` (#63's G1: a drag picture is the sharp bitmap);
+  an unguarded `img` has neither and is dragged out as before (review round 1, R1). The box is
   keyed by the picture's address and the blur, so a mode switch makes a new element (#63's G3). Nothing else on the page
   paints the picture: the rows' small pictures are the models' (the safe one or none in SFW mode), and the page has no
   viewer, no background image of it and no link to the file. "Open on Civitai" (D5) opens the picture's page on Civitai
@@ -1352,7 +1354,7 @@ chose "Blur, prompt on a click". It replaces the rules of #48 and of #48's revie
   "Download the missing" must download all that is missing; one rule for a safe picture's recipe and a guarded one.
 - **D7, the Recipes page is unchanged:** `/recipes` (History and Kept) still hides an NSFW recipe in SFW mode and counts
   it: a list, not an item asked for by name.
-- **D8, NSFW mode:** nothing changes, apart from the `img`'s `draggable="false"` (D2).
+- **D8, NSFW mode:** nothing changes, the picture's drag included (review round 1, R1).
 - **Tests** (`RecipePageTests`, every wait with a patience of 10 s): a guarded page (the line, the blur on the one `img`,
   not draggable, neither prompt text in the whole markup, also of a long prompt, everything else shown); "Show the prompt"
   opens both; Copy while closed; the mode switched to NSFW and back (closed again, a new picture element each time, read
@@ -1361,3 +1363,31 @@ chose "Blur, prompt on a click". It replaces the rules of #48 and of #48's revie
   the picture. The rows: an NSFW model listed with its badge, ticked, counted and handed to the queue, in a safe picture's
   and in a guarded recipe; only NSFW models; an NSFW model's safe picture; NSFW mode without a badge; a mode switch keeps
   every row.
+
+### #66 review round 1 (2026-12-21)
+
+The first review found no big fault and four small ones, and a look at the real page one more; all are fixed here.
+
+- **R1, the picture was no longer draggable in NSFW mode:** `draggable="false"` sat on the `img` in every mode and the drag
+  guard on `.rc-pic img`, so a recipe's picture could not be dragged out any more (to the desktop, into ComfyUI, where the
+  file carries its workflow), against D8. The guard belongs to the guarded picture only: `draggable="false"` only when
+  guarded (else no attribute, as before #66), and `-webkit-user-drag: none; user-select: none` moved into
+  `.rc-pic.rc-blur img`. The `@key` of (address, blur) already makes a new element on a switch. Tests: NSFW mode, a safe
+  picture in SFW mode and the switch to NSFW have no `draggable` attribute; the style-sheet test reads the two properties
+  under `.rc-pic.rc-blur img` and not under `.rc-pic img`. `CLAUDE.md` says the same in "The shell" and "Recipes".
+- **R2, the style-sheet test checked less than its name:** it looked only at selectors with `rc-pic` or `rc-blur`, so a
+  later `.rc-left img { filter: none !important; }` kept it green with the picture sharp. It now also asserts that no
+  other rule that can reach the picture (a selector ending in `img` that is bare or under `.recipe`, `.rc-left`,
+  `.rc-page` or `.rc-pic`, apart from `.rc-pic.rc-blur img`; also inside an at-rule) sets `filter` or `transform`. That
+  mutation, appended to `app.css`, fails the test now.
+- **R3, the guard line beside a notice was untested:** `guarded && _notice is null` passed every test. A new test opens a
+  guarded recipe with the could-not-save notice: both lines, the guard line first. The mutation fails it now.
+- **R4, "The shell" did not name the complete rows:** its exceptions get a third sub-bullet: every recipe's "LoRAs and
+  models used" lists NSFW models in SFW mode with an "NSFW" badge and the safe picture or none, nothing hidden or counted,
+  because "Download the missing" must download all that is missing. Only the first two exceptions blur.
+- **R5, the guard line said "closed until you open it" after the click** (seen on the real page). `GuardText` takes whether
+  the prompt is open: picture and prompt open "In SFW mode its picture is blurred. Its prompt is open now.", prompt only
+  open "Its prompt is open now."; the closed and the other forms are unchanged. The theory of the line's forms has the two
+  open rows (and the video post's), the click test asserts the sentence.
+- **Also:** a rating of 0 reads "This picture is not rated." like no rating; a row of the theory pins it (a mutation that
+  treats only null as unrated fails it).

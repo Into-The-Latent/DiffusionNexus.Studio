@@ -5492,17 +5492,17 @@ html, body {
     display: block;
     width: 100%;
     height: auto;
-    /* Never dragged (#66, as the cards since #63): a drag picture is the sharp bitmap, without the blur. The img also
-       carries draggable="false"; this is the second guard. */
-    -webkit-user-drag: none;
-    user-select: none;
 }
 
 /* A guarded recipe (#66): the picture blurred beyond recognition, enlarged so the blur has no soft edge; the box clips it.
-   Stronger than a card's 28 px: this picture is several hundred pixels wide. No hover, focus or click takes it away. */
+   Stronger than a card's 28 px: this picture is several hundred pixels wide. No hover, focus or click takes it away.
+   Never dragged (as the cards since #63): a drag picture is the sharp bitmap, without the blur. The img also carries
+   draggable="false"; this is the second guard. Only the guarded picture: otherwise it is dragged out as before #66. */
 .rc-pic.rc-blur img {
     filter: blur(48px) saturate(.7);
     transform: scale(1.2);
+    -webkit-user-drag: none;
+    user-select: none;
 }
 
 .rc-video {

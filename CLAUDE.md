@@ -122,9 +122,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
     means for its items. SFW **hides** (never blurs), so hidden items cannot be selected or sent.
   - **The exceptions: what the user asked for by its link is shown** (the owner on 2026-12-21: "The user should be in
-    control of the app… definitely show it"). These two, and no other place blurs. In both an NSFW picture is never sharp
-    in SFW mode **and never draggable** (a drag picture is the image's own bitmap without the CSS blur: `draggable="false"`
-    on the `img`, `-webkit-user-drag: none` as the second guard), and no hover, focus or click takes a blur away.
+    control of the app… definitely show it"). The three below; only the first two blur, and no other place does. A blurred
+    picture is never sharp in SFW mode **and never draggable** (a drag picture is the image's own bitmap without the CSS
+    blur: `draggable="false"` on the blurred `img`, `-webkit-user-drag: none` as the second guard), and no hover, focus or
+    click takes a blur away. A picture that is not blurred keeps its drag (the recipe's in NSFW mode, as before #66).
     - **Browse Civitai** (#63): a model whose link the user pasted is shown in SFW mode though it is NSFW
       (`BrowseVisibility.IsShownThoughNsfw`), with its safe picture, else its picture blurred (`.bc-blur`), an "NSFW"
       badge and a line above the cards. **A link is a Civitai address, never a typed bare number** (review round 2: a
@@ -136,6 +137,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     - **The recipe page** (#66, "Blur, prompt on a click"): the recipe of a pasted picture link rated NSFW or not rated is
       shown guarded in SFW mode, its picture blurred (`.rc-blur`) and its prompt closed until "Show the prompt" ("Recipes"
       below). The Recipes page (`/recipes`) still hides and counts such recipes: a list, not an item asked for by name.
+    - **A recipe's "LoRAs and models used"** (#66, the owner's choice): in every recipe, also a safe picture's, SFW mode
+      lists the NSFW models too, each with an "NSFW" badge and its safe picture or none; nothing there is hidden or
+      counted as hidden, because "Download the missing" must download all that is missing.
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
   - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts. An entry with
@@ -872,17 +876,22 @@ with their weights and whether they are installed.
   guarded** (`RecipePage.Guarded`, the one question the markup asks). First on the page a line says why (`.rc-guarded`):
   "This picture is rated {label}." (or "is not rated."), then what is guarded, naming only what the page really shows: "In
   SFW mode its picture is blurred and its prompt is closed until you open it." (a video post or a recipe without its file
-  leaves the picture part out; one without a prompt text the prompt part).
+  leaves the picture part out; one without a prompt text the prompt part). After "Show the prompt" it says "… Its prompt is
+  open now." (review round 1).
   - **The picture** is blurred by CSS beyond recognition (`.rc-pic.rc-blur img`, 48 px; no hover, focus or click takes it
-    away), never draggable (`draggable="false"` in every mode, `-webkit-user-drag: none`), and its box is keyed by the
-    address and the blur, so a mode switch makes a new element. No button shows it sharp; nothing else paints it.
+    away), never draggable while guarded (`draggable="false"` and, in the same rule, `-webkit-user-drag: none`), and its box
+    is keyed by the address and the blur, so a mode switch makes a new element. No button shows it sharp; nothing else
+    paints it, and no other rule that reaches it (a bare `img`, or one under `.recipe`, `.rc-left`, `.rc-page`, `.rc-pic`)
+    may set a `filter` or `transform` (a test reads the style sheet). Unguarded (NSFW mode, a safe picture) the `img` has no
+    `draggable` attribute and is dragged out as before #66 (to the desktop, into ComfyUI: the file carries its workflow).
   - **The prompt and the negative prompt** are closed behind one button "Show the prompt", which opens both: each field
     says "Closed in SFW mode" in place of its text, keeps its "Copy" (it copies the real text, which shows nothing) and has
     no "Show all". **Before the click the page's markup holds neither text**, in no attribute, hidden element or collapsed
     remainder. They close again when the page shows another picture and on every switch of the mode. A field with nothing
     to close ("unknown", "none given", the zeroed negative) shows its word; with nothing to close there is no button.
   - Everything else is shown as in NSFW mode: the settings (Checkpoint and VAE too), creator, rating, size, the source
-    note, "Open on Civitai", the star, the notices, the rows. NSFW mode is unchanged.
+    note, "Open on Civitai", the star, the notices (under the guard line), the rows. NSFW mode is unchanged, its picture's
+    drag included.
 - **The rows are complete in every mode** (#66; it replaced review round 1 of #48, which left an NSFW model's row out and
   said "{n} hidden by SFW mode"): an NSFW model's row (`CivitaiNsfw.IsCardNsfw`, as Browse judges a card) is listed in SFW
   mode with an "NSFW" badge after its type (`RecipeResourceRow.SafeOnly`), its safe picture or none, and is ticked, counted

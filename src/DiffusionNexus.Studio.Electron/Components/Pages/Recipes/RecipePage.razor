@@ -82,7 +82,7 @@
         var picture = ShowsPicture(recipe) ? RecipePictureEndpoint.Url(recipe.ImageId) : null;
         @if (guarded)
         {
-            <p class="rc-guarded" role="status">@GuardText(recipe)</p>
+            <p class="rc-guarded" role="status">@GuardText(recipe, _promptOpen)</p>
         }
         @if (_notice is { } notice)
         {
@@ -97,7 +97,8 @@
             <div class="rc-left">
                 @* Guarded (#66): blurred by CSS beyond recognition (rc-blur), nothing takes the blur away. Keyed by the address and
                    the blur, so a mode switch makes a new element, never the old one rewritten (CivitaiCard's rule since #63).
-                   Never draggable, in any mode: a drag picture is the image's own bitmap, without the blur. *@
+                   A guarded picture is never draggable: a drag picture is the image's own bitmap, without the blur. Otherwise
+                   it is dragged out as before #66 (to the desktop, into ComfyUI: the file carries its workflow). *@
                 <div @key="(picture, guarded)" class="rc-pic @(guarded ? "rc-blur" : null)">
                     @if (recipe.Data.Format == RecipeFileFormat.Video)
                     {
@@ -105,7 +106,7 @@
                     }
                     else if (picture is not null)
                     {
-                        <img src="@picture" alt="" draggable="false" />
+                        <img src="@picture" alt="" draggable="@(guarded ? "false" : null)" />
                     }
                 </div>
                 <p class="rc-by">by @(recipe.Image.Username ?? "an unknown creator") · <span class="rc-rating @(recipe.IsSafe ? "sfw" : "nsfw")">@(recipe.IsSafe ? "SFW" : "NSFW") · @recipe.RatingLabel</span></p>
@@ -649,16 +650,18 @@
     /// <summary>
     /// Why the page is guarded (#66), first on it: the rating, then what SFW mode does here. It names only what the page
     /// really guards: a video post or a recipe without its file shows no picture, a recipe without a prompt text has none to
-    /// close.
+    /// close. After "Show the prompt" it says the prompt is open (review round 1 of #66, R5).
     /// </summary>
-    private string GuardText(CivitaiImageRecipe recipe)
+    private string GuardText(CivitaiImageRecipe recipe, bool promptOpen)
     {
         var rating = recipe.Rating is null or 0 ? "This picture is not rated." : $"This picture is rated {recipe.RatingLabel}.";
-        var guard = (ShowsPicture(recipe), HasPromptToClose(recipe.Data)) switch
+        var guard = (ShowsPicture(recipe), HasPromptToClose(recipe.Data), promptOpen) switch
         {
-            (true, true) => " In SFW mode its picture is blurred and its prompt is closed until you open it.",
-            (true, false) => " In SFW mode its picture is blurred.",
-            (false, true) => " In SFW mode its prompt is closed until you open it.",
+            (true, true, false) => " In SFW mode its picture is blurred and its prompt is closed until you open it.",
+            (true, true, true) => " In SFW mode its picture is blurred. Its prompt is open now.",
+            (true, false, _) => " In SFW mode its picture is blurred.",
+            (false, true, false) => " In SFW mode its prompt is closed until you open it.",
+            (false, true, true) => " Its prompt is open now.",
             _ => "",
         };
         return rating + guard;
