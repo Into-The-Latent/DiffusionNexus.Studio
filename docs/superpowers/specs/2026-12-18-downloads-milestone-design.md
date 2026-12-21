@@ -488,7 +488,8 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   without one it ends a job "nothing in this build takes this kind of file". The queue's logic is unchanged.
 - The proposal's word rule: a word counts when no letter of it touches a letter outside it (digits, `-`, `_`, `.` separate),
   so `t5xxl` is `t5` and `clipboard` is not `clip`; the folders of a path are read before the file name, each in the rules'
-  order (text encoder, VAE, diffusion model, checkpoint).
+  order (text encoder, VAE, diffusion model, checkpoint). (Review round 1 of #54: a file name has no checkpoint rule any
+  more, and its `clip` names a text encoder only as CLIP-L/G/H; folders keep these words.)
 - **Civitai's enums got `fp8` (`CivitaiFloatingPoint`) and `GGUF` (`CivitaiFileFormat`), appended.** The tolerant converter
   reads an unknown word as the enum's first value, so an fp8 file was labelled "fp16" and a GGUF file "SafeTensor": a file
   label would have said a false thing. Other unknown words (nf4, e4m3, …) still read as the first value.
@@ -688,24 +689,28 @@ The fifth and last review of #46 found one big fault and four small ones; all fi
   "Choose what it is…", with Download off and "Studio could not tell what kind of model this is.". It follows the ticks
   (a version, a file, a refused file unticked) until the user picks a kind; from then on it stays the user's
   (`DownloadDialog.FollowTicks`, `_kindChosen`). With nothing ticked it stays as it was; at the opening it is the linked
-  version's own proposal. No new sentence.
+  version's own proposal. No new sentence. (Review round 1 of #54: the pick holds only until a file of another proposal is
+  ticked, and differing proposals get a sentence of their own.)
 - **The files of a version:** on a Checkpoint page, `CivitaiOffers.ModelFiles` leaves out a file whose Civitai type
   (`CivitaiModelFile.Type`) is `VAE`, `Negative`, `Config`, `Training Data` or `Archive`, case ignored: ticked, a version's
-  VAE went into `checkpoints`. A VAE page keeps its files. `ModelFiles`, `ModelFile`, `IsDownloaded` and `ModelStateOf` take
+  VAE went into `checkpoints`. A VAE page keeps its files. (Review round 1 of #54: Civitai has more file types, and the
+  ones that are no model are left out on every page; see that section.) `ModelFiles`, `ModelFile`, `IsDownloaded` and `ModelStateOf` take
   the page's type (`BrowseVisibility.Judge` passes it). In this repository only `Model`, `Training Data` and `Archive`
   occur as file types; the other three names are the issue's, not checked against Civitai (no call to it was made).
 - **`ModelKindGuess.LargestVae`** is 3,500,000,000 bytes: a whole SD 1.5 checkpoint is 4,265,146,304 bytes ("4.27 GB"),
-  under 4 GiB, so the old limit let it be proposed as a VAE by its name. Wan 2.2's VAE (2.82 GB) stays a VAE.
+  under 4 GiB, so the old limit let it be proposed as a VAE by its name. Wan 2.2's VAE (2.82 GB) stays a VAE. (Review
+  round 1 of #54: by its name alone a VAE ends at 1.5 GB; Wan 2.2's 2.82 GB `.pth` stays a VAE only in a `vae` folder.)
 - **`ella`** is no kind (`ella-sd1.5-tsc-t5xl.safetensors`, an adapter, was a text encoder).
 - **A clear name in a checkpoints folder:** a file name that clearly names a text encoder or a VAE wins over a folder named
   `checkpoint` or `checkpoints` (`checkpoints/t5xxl_fp16`, `checkpoints/sdxl_vae`: the review's two "WRONG?" rows, decided
   in the issue). "Clearly" is the file name's own rule word (after a digit it does not count), not a bundled file, and for
-  a VAE not a size above `LargestVae`; a name that says a diffusion model stays a checkpoint there. Any other folder still
+  a VAE not a size above `LargestVae` (review round 1 of #54: `LargestVaeByName`, and `clip` only as CLIP-L/G/H); a name
+  that says a diffusion model stays a checkpoint there. Any other folder still
   wins over the name.
-- **The review's extra names** are `ModelKindGuessTests.RealNamesRoundFive` (78 rows, sizes in bytes). Rows that keep or
-  get another answer than the review's table: `big_vae.safetensors` at 3.9 and 4.1 GB propose nothing (the table was
-  written for the 4 GiB limit); `checkpoint.safetensors` stays Checkpoint (the table wants none; the file name's checkpoint
-  rule of #46 is not part of the issue).
+- **The review's extra names** are `ModelKindGuessTests.RealNamesRoundFive` (78 file names: real ones and made-up edge
+  cases, sizes in bytes). Rows that keep or get another answer than the review's table: `big_vae.safetensors` at 3.9 and
+  4.1 GB propose nothing (the table was written for the 4 GiB limit); `checkpoint.safetensors` stays Checkpoint (the table
+  wants none; the file name's checkpoint rule of #46 is not part of the issue; review round 1 of #54 decided for none).
 - **Tests:** `CivitaiOffersModelKindTests` and `DownloadDialogModelKindTests` (the real offers in the dialog) from the
   reviewer's scratch tests, turned around; `ACheckpointOfAWholeFamily_ProposesCheckpoint_ByTheVersionItsFileComesFrom` has
   versions of two families (`CivitaiFixtures.Checkpoint(olderBaseModel:)`); `ModelRequests_WithChosenFiles_AskForThoseFiles`
@@ -928,3 +933,61 @@ The fifth and last review of #46 found one big fault and four small ones; all fi
   are not touched."; after Yes "History 0", "★ Kept 2", "2 recipes · 19.9 MB on disk". A made-up old app folder with two
   of the cleared recipes (one marked kept) came over at the next start (History 1, Kept 3, the kept one kept), the marker
   empty, and the made-up folder's names, sizes and write times were unchanged.
+
+### #54 review round 1 (2026-12-21)
+
+- **F1, a Checkpoint page's other files (the big one):** Civitai's file type (`CivitaiModelFile.Type`) has more values than
+  the five #54 left out; on real Checkpoint pages the reviewer saw `Model`, `Pruned Model`, `VAE`, `Negative`, `Config`,
+  `Training Data`, `Archive`, `Other`, `Text Encoder`, `UNet`, `Diffusion Model`, `Enhancement LoRA`, `CLIPVision` and
+  `Workflow`. `FromCivitai` never looked at it, so on an Illustrious page (Civitai 1307857, version 3345155) the UNet alone
+  and the CLIPs alone, typed `Other`, were proposed as Checkpoint with Download on. `FromCivitai` now takes the file's type
+  (`FromCivitai(type, fileType, fileName, sizeBytes, baseModel)`), case and surrounding blanks ignored: `Model`,
+  `Pruned Model` or no type keep the page's rule; `Diffusion Model` and `UNet` are diffusion models, `Text Encoder` a text
+  encoder, `VAE` a VAE (size-checked; a Checkpoint page still does not list it); every other type (`Other`, one nobody
+  knows yet) is listed with no proposal. The types that are no model of the four kinds (`Negative`, `Config`,
+  `Training Data`, `Archive`, `Enhancement LoRA`, `CLIPVision`, `Workflow`: `ModelKindGuess.NotAModelFileTypes`) are left
+  out on every page. **F7:** `AVaePage_KeepsItsFiles` pinned a VAE page proposing `EasyNegative.safetensors` (Negative) and
+  `dataset.safetensors` (Training Data) as VAEs; it is now `AVaePage_KeepsItsModelFiles_AndLeavesOutWhatIsNoModel`.
+- **F3, whole checkpoints named "VAE" or "clip" (the second big one):** `FromFile` proposed real SD 1.5 checkpoints as a VAE
+  (`A-Zovya_Photoreal-V3-VAE-pruned`, 2,299,959,484 bytes; `Unyielding Grimoire + VAE pruned`; `Cuteyukimix-NeoChapter-VAE.ckpt`)
+  or a text encoder (`Babes_1.1_clip_fixed`, 3.85 GB), and since #54 also inside a `checkpoints` folder. The file name's
+  rules are narrower than a folder's now: a VAE by its name alone (no folder says VAE) ends at
+  `ModelKindGuess.LargestVaeByName` = 1,500,000,000 bytes (in a checkpoints folder the folder decides again; a size not
+  known is judged by the name as before; `LargestVae` stays the hard limit for every VAE proposal); `clip` names a text
+  encoder only as CLIP-L, CLIP-G or CLIP-H (`ClipStem`: `clip` as a part of its own, one `-`, `_`, `.` or nothing, then
+  `l`, `g` or `h` with no letter after it). The checkpoints-folder override uses exactly these two rules. **Acceptance
+  check:** the 2,298 `Model` / `Pruned Model` file names of the reviewer's Civitai listing, with their sizes, at the root
+  and in `checkpoints/`: before 13 were a VAE or a text encoder, now 5, and those five are real VAEs and text encoders
+  that Wan Video pages ship as type Model (`Wan2_1_VAE_bf16`, `Wan2_1_VAE_fp32`, `wan_2.1_vae`, `umt5-xxl-enc-bf16`,
+  `umt5_xxl_fp8_e4m3fn_scaled`): their proposals are right. **Accepted:** real VAEs above 1.5 GB named only by their file
+  get no proposal at a root (`Wan2.2_VAE.pth` 2,818,839,170 bytes, `hunyuanvideo15_vae_fp16` and `LTX2_video_vae_bf16` at
+  about 2.4 GB in `RealNamesRoundFour`); in a `vae` folder they are VAEs. `clip_vae.safetensors` is a VAE now (its row
+  became `clip_l_vae`, which keeps testing the rules' order).
+- **The word "checkpoint" in a file name** proposes nothing (decided in this round): in machine learning it means
+  saved weights (`checkpoint.pth`, `last-checkpoint.ckpt`, `sam2/checkpoint.pt`). Only a folder whose whole name is
+  `checkpoint` or `checkpoints` proposes Checkpoint. `my-checkpoint-v2.safetensors` and `RealNamesRoundFive`'s
+  `checkpoint.safetensors` were Checkpoint.
+- **OpenVINO:** `openvino` joins the words that are no kind (`vae_decoder/openvino_model.bin` was a VAE).
+- **F4, a kind chosen by hand:** it stuck for good, so the kind chosen for a pasted older Flux version went with the SDXL
+  version ticked after it, into `diffusion_models`. `DownloadDialog.DropAChoiceOfAnotherKind`: a tick of a file whose own
+  proposal is another kind drops the choice, and the ticks decide again; a file of the same or no proposal keeps it. While
+  two or more of the ticked files' proposals differ (a file without one never counts), the line under "Kind" says "The
+  ticked files are of different kinds ({kinds in the select's order and wording}). Tick one kind at a time, or choose one
+  kind for all." instead of "Studio could not tell what kind of model this is."; Download stays off, and a kind chosen then
+  holds for all ticked files.
+- **F5, mutations no test caught:** the case-sensitive type comparison (now caught by F1's tests), the refusal before the
+  library is read (`AModelFileWithoutAKind_IsRefused_BeforeTheLibraryIsRead`), the dialog opening at the page's proposal
+  (`TheDialog_OpensAtTheLinkedVersionsOwnProposal_WhenNothingCanBeTicked`: the line is not dead, it shows while nothing of
+  the linked version can be ticked) and Browse judging a card as a VAE page
+  (`AModelCard_IsJudgedByTheFilesItsPageTypeLists`); each test fails with its mutation applied. **Left:** no test can catch
+  "no `FollowTicks` in `LeaveOutAsync`": Download is on without a choice only while the ticked files share one proposal,
+  and unticking refused files leaves a part of them (or none, which keeps the kind), so the call changes nothing reachable.
+- **F6, the documents:** `RealNamesRoundFive` is 78 file names, real ones and made-up edge cases (`big_vae`, a folder only
+  named like `checkpoints`, a trailing blank, a `.part`, a config), not 78 real ones. Two sizes are the real ones now:
+  `Wan2.2_VAE.pth` 2,818,839,170 bytes, `Wan2_1_VAE_bf16` 253,806,278.
+- **Tests:** `CivitaiOffersModelKindTests` (every file type on a Checkpoint and a VAE page, case and blanks, the Illustrious
+  page's real files, an `Other` file refused without a kind), `ModelKindGuessTests` (`FromCivitai_TheFilesOwnType_Decides`,
+  `AVaeByItsNameAlone_EndsAtOnePointFiveGigabytes`, `WholeCheckpointNames`: 11 whole SD 1.5 checkpoints named "VAE" or
+  "clip", 8 real and 3 made up by the reviewer, `AClipStem_NamesATextEncoder_TheWordAloneDoesNot`,
+  `TheWordCheckpoint_InAFileName_ProposesNothing`, `AnOpenVinoExport_ProposesNothing`), `DownloadDialogModelKindTests`
+  (the reviewer's Flux-then-SDXL path, the line, a pick that survives, the Illustrious UNet ticked alone).

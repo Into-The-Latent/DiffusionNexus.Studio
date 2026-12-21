@@ -36,9 +36,9 @@ Issue #46, rules: no second queue, dialog or panel; a model that needs an accoun
 ## Decisions
 
 - **Kinds and folders.** Four new kinds: Checkpoint → `checkpoints`, Diffusion model → `diffusion_models`, VAE → `vae`, Text encoder → `text_encoders` (ComfyUI's names, as the Installer SDK's `ExtraModelPathsConfig` uses them). The target is `{model folder}\{subfolder}`. A folder the user picks in the dialog is taken as it is, without a subfolder, as for LoRAs.
-- **Studio proposes the kind, the user can change it**, for Civitai and Hugging Face alike (one select in the dialog). When nothing can be told from the type and the name, nothing is proposed and "Download" stays off until a kind is chosen. A guess is never shown as a fact. (Changed in review round 4: a Civitai "Checkpoint" is proposed as a checkpoint only when its base model belongs to a family whose checkpoints are whole: SD 1, SD 2, SDXL, Pony (not Pony V7), Illustrious, NoobAI; for every other base model, or none, nothing is proposed, because for the newer families a "Checkpoint" upload is mostly the diffusion model alone. A GGUF stays a diffusion model, a VAE a VAE.) (Changed in #54: each version is proposed its own kind, from its own file and its own base model, and each file its own, because a page can hold an SDXL and a Flux version; the page's proposal is the newest version's. The dialog's "Kind" starts at the proposal the ticked files share, else at "Choose what it is…", and follows the ticks until the user picks a kind.)
+- **Studio proposes the kind, the user can change it**, for Civitai and Hugging Face alike (one select in the dialog). When nothing can be told from the type and the name, nothing is proposed and "Download" stays off until a kind is chosen. A guess is never shown as a fact. (Changed in review round 4: a Civitai "Checkpoint" is proposed as a checkpoint only when its base model belongs to a family whose checkpoints are whole: SD 1, SD 2, SDXL, Pony (not Pony V7), Illustrious, NoobAI; for every other base model, or none, nothing is proposed, because for the newer families a "Checkpoint" upload is mostly the diffusion model alone. A GGUF stays a diffusion model, a VAE a VAE.) (Changed in #54: each version is proposed its own kind, from its own file and its own base model, and each file its own, because a page can hold an SDXL and a Flux version; the page's proposal is the newest version's. The dialog's "Kind" starts at the proposal the ticked files share, else at "Choose what it is…", and follows the ticks until the user picks a kind. Review round 1 of #54: a file's own Civitai type decides first; the pick holds until a file of another proposal is ticked, and differing proposals are named.)
 - **From Civitai, in this issue:** the types Checkpoint and VAE. Every other type that is not a LoRA stays refused: TextualInversion, Hypernetwork, AestheticGradient, Controlnet, Upscaler and MotionModule with "This is {a/an} {type}. Studio does not download these yet.", any other type with "Studio does not download this type yet." (review round 1, S6: "This is a poses." did not read).
-- **Several files of a version** are listed under the version when there is more than one model file; the primary one is ticked. Several can be ticked. (#54: on a Checkpoint page a file whose Civitai type is VAE, Negative, Config, Training Data or Archive is not listed.)
+- **Several files of a version** are listed under the version when there is more than one model file; the primary one is ticked. Several can be ticked. (#54: on a Checkpoint page a file whose Civitai type is VAE is not listed; review round 1 of #54: on no page a file whose type is no model of the four kinds, Negative, Config, Training Data, Archive, Enhancement LoRA, CLIPVision or Workflow.)
 - **"Installed" for a model** means: the queue holds a finished download of that file, or the library, when it can be read right now, holds the file's SHA-256, or the version's id for the version's own file only and only when none of the version's model files is held by its hash (review rounds 1 to 3). A failed library read is "nothing known", never a refusal. There is no library entry for a model (the issue excludes a viewer). After "Clear finished" the card offers the download again; pressing it then finds the file by its hash and finishes at once without fetching (the queue's existing rule).
 - **Hugging Face: one file per link.** A link to a repository or a folder gets a sentence, not a download. Size and hash come from one HEAD request that is not followed to the CDN.
 - **Browse Civitai gets "LoRAs | Models"** as the first control of its toolbar, as in the mockup; the type select then lists that side's types.
@@ -93,13 +93,15 @@ public static class ModelKinds
 
 public static class ModelKindGuess
 {
-    public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileName, long? sizeBytes, string? baseModel);
-        // sizeBytes: the file's (review round 3: no VAE above LargestVae); baseModel: of the version the file belongs to (review round 4, #54)
+    public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileType, string? fileName, long? sizeBytes, string? baseModel);
+        // fileType: the file's own Civitai type (review round 1 of #54); sizeBytes: the file's (review round 3: no VAE above LargestVae);
+        // baseModel: of the version the file belongs to (review round 4, #54)
     public static DownloadKind? FromFile(string? pathInRepository, string fileName, long? sizeBytes);
 }
 ```
 
-(The rules below are this task's first version; review rounds 1 to 4 and #54 added to them. `ModelKindGuess`'s comments and
+(The rules below are this task's first version; review rounds 1 to 4, #54 and its review round 1 changed them: a file name
+no longer has the `checkpoint` rule, its `clip` is only CLIP-L/G/H, and a VAE by its name alone ends at 1.5 GB. `ModelKindGuess`'s comments and
 `ModelKindGuessTests` are the reference.)
 
 Rules of the proposal (case ignored; `/` and `\` both separate):

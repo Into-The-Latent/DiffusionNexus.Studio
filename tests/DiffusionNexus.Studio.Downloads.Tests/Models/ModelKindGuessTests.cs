@@ -289,8 +289,9 @@ public sealed class ModelKindGuessTests
     public void AVaeByItsNameAlone_EndsAtOnePointFiveGigabytes(string path, long? size, DownloadKind? expected) =>
         ModelKindGuess.FromFile(path, FileNameOf(path), size).Should().Be(expected);
 
-    // Real file names of whole SD 1.5 checkpoints on Civitai (type Model or Pruned Model, sizes in bytes) and three the
-    // reviewer named: none is a VAE or a text encoder, at the root or in a checkpoints folder.
+    // 11 file names of whole SD 1.5 checkpoints: the first eight real, from Civitai's checkpoint pages (type Model or Pruned
+    // Model, their real sizes in bytes), the last three made up by the reviewer (with a pruned fp16 size). None is a VAE or a
+    // text encoder, at the root or in a checkpoints folder.
     public static TheoryData<string, long> WholeCheckpointNames => new()
     {
         { "A-Zovya_Photoreal-V3-VAE-pruned.safetensors", 2_299_959_484 },
@@ -667,8 +668,10 @@ public sealed class ModelKindGuessTests
     public void FromFile_AClearName_WinsOverACheckpointsFolder(string path, long? size, DownloadKind expected) =>
         ModelKindGuess.FromFile(path, FileNameOf(path), size).Should().Be(expected);
 
-    // Point 6: the review's extra names (round 5 of #46), with what Studio proposes. Size in bytes (null: unknown). Where that
-    // is not what ComfyUI wants the comment says so: none instead of a kind is a choice left to the user, never a wrong folder.
+    // Point 6: the review's extra names (round 5 of #46), 78 file names: real ones and made-up edge cases (big_vae, a folder
+    // only named like checkpoints, a trailing blank, a .part, a config, the review's two "WRONG?" placements), with what
+    // Studio proposes. Size in bytes (null: unknown). Where that is not what ComfyUI wants the comment says so: none instead
+    // of a kind is a choice left to the user, never a wrong folder.
     public static TheoryData<string, long?, DownloadKind?> RealNamesRoundFive => new()
     {
         { "clip/clip_l.safetensors", null, TE },
