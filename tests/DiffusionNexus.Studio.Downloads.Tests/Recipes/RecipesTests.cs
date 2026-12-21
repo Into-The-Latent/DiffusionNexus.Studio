@@ -472,8 +472,26 @@ public sealed class RecipesTests : IDisposable
         }
 
         deleted.Deleted.Should().Be(1);
-        deleted.Problem.Should().StartWith("Could not delete 1 recipe: ");
+        deleted.Problem.Should().Be("Could not delete 1 recipe: a file of it is open in another program. Try again in a moment.");
         Directory.Exists(Path.Combine(_root, "1")).Should().BeFalse();
+    }
+
+    // Review round 2 of #49: no path in the sentence, and the plural for several.
+    [Fact]
+    public async Task Delete_SeveralLocked_SaysSoPlainly()
+    {
+        SaveDirectly(1, 2, 3);
+        var recipes = NewRecipes();
+
+        RecipeDelete deleted;
+        using (new FileStream(Path.Combine(_root, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (new FileStream(Path.Combine(_root, "3", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            deleted = await recipes.DeleteAsync([1, 2, 3]);
+        }
+
+        deleted.Deleted.Should().Be(1);
+        deleted.Problem.Should().Be("Could not delete 2 recipes: a file of them is open in another program. Try again in a moment.");
     }
 
     [Fact]

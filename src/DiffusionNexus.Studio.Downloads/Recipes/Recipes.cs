@@ -209,13 +209,17 @@ public sealed class Recipes : IRecipes
             }
             foreach (var id in there) Changed?.Invoke(id);
             return new RecipeDelete(there.Count - failures.Count, freed,
-                failures.Count == 0 ? null : DeleteProblem(failures.Count, failures[0]));
+                failures.Count == 0 ? null : DeleteProblem(failures.Count, ReasonOf(failures)));
         }, ct);
     }
 
     internal static string ChangeProblem(string reason) => $"Could not change the recipe: {reason}";
 
     internal static string DeleteProblem(int count, string reason) => $"Could not delete {RecipeList.Count(count)}: {reason}";
+
+    /// <summary>The first reason; when every recipe stayed because a file of it is open, that sentence for all of them.</summary>
+    private static string ReasonOf(IReadOnlyList<string> failures) =>
+        failures.All(f => f == RecipeStore.HeldReason(1)) ? RecipeStore.HeldReason(failures.Count) : failures[0];
 
     /// <summary>What a write to the store can meet: a locked file (antivirus, backup), no access, a newer version's file.</summary>
     private static bool IsStoreFailure(Exception ex) => ex is IOException or UnauthorizedAccessException or InvalidOperationException;

@@ -6,8 +6,8 @@ namespace DiffusionNexus.Studio.Downloads.Recipes;
 /// <summary>What bringing the old app's recipes over did.</summary>
 /// <param name="Copied">Recipe folders copied into Studio's store.</param>
 /// <param name="AlreadyThere">Recipes Studio already had: never overwritten.</param>
-/// <param name="Skipped">Recipe folders without a <c>recipe.json</c>, deleted in Studio meanwhile, or whose files could not be
-/// read right now (owed).</param>
+/// <param name="Skipped">Recipe folders without a <c>recipe.json</c>, deleted or saved in Studio meanwhile, or whose files could
+/// not be read right now (owed).</param>
 public sealed record OldAppRecipesResult(int Copied, int AlreadyThere, int Skipped)
 {
     /// <summary>The picture ids copied, so the page can be told.</summary>
@@ -27,20 +27,27 @@ public sealed record OldAppRecipesResult(int Copied, int AlreadyThere, int Skipp
 /// <para>
 /// The marker <see cref="MarkerName"/> in Studio's folder is the one truth of what is still to bring over (review round 1 of
 /// #49): one id per line, empty when nothing is. It is written <b>before</b> anything is copied. At the first start (no
-/// marker) the ids of the old folder Studio does not have go on it, and only then the copy begins; a first marker that cannot
-/// be written copies nothing in this start. So "no marker" always means "nothing was copied yet".
+/// marker) the ids of the old folder Studio does not have and does not want (<see cref="NotWantedName"/>) go on it, and only
+/// then the copy begins; a first marker that cannot be written copies nothing in this start. So "no marker" always means
+/// "nothing was copied yet".
 /// </para>
 /// <para>
 /// Each id leaves the marker the moment it is settled: copied, already there, without a <c>recipe.json</c>, or gone from the
 /// old folder. One whose copy failed for a passing reason (a file another program held, an I/O error) stays on it and is tried
 /// again at the next start. An interrupted run (the app closed, a crash) therefore leaves a marker that names exactly what is
-/// left. A delete in Studio takes its ids off the marker first (<see cref="RecipeStore.Delete(IEnumerable{long}, out IReadOnlyList{string})"/>),
-/// so a recipe the user deleted never comes back, also one still owed and pasted in Studio meanwhile.
+/// left. A delete in Studio, and a save of Studio's own copy, keep their ids away first (<see cref="KeepAway"/>): off the
+/// marker, or while there is no marker yet on the list <see cref="NotWantedName"/>, which the first marker leaves out (review
+/// round 2). So a recipe the user deleted never comes back, also one still owed and pasted in Studio meanwhile, and also one
+/// deleted after a first start that failed before its marker.
 /// </para>
 /// <para>
-/// One lock (<see cref="MarkerGate"/>) guards every read-change-write of the marker, the importer's and the delete's; the
-/// importer's "is this id still on the marker? is the target there? move the staged folder into place, take the id off" is
-/// one step under it, so a delete that ran in between wins. Files are never copied under it.
+/// One lock (<see cref="MarkerGate"/>) guards every read-change-write of the marker and of the not-wanted list in this
+/// process, the importer's, the delete's and the save's; a lock file (<see cref="LockName"/>, opened sharing nothing) guards
+/// the same steps across processes (review round 2: the stable build and a dev build share the folder). Always the gate
+/// first, then the file. The importer's "is this id still on the marker? is the target there? move the staged folder into
+/// place, take the id off" is one step under both, so a delete or a save that ran in between wins. Files are never copied
+/// under them. Both files are written durably: a power loss never leaves an empty marker that reads as "nothing to bring
+/// over".
 /// </para>
 /// </remarks>
 public static class OldAppRecipes
@@ -48,12 +55,27 @@ public static class OldAppRecipes
     /// <summary>The marker in Studio's recipes folder: what of the old app's recipes is still to bring over, one id per line.</summary>
     public const string MarkerName = "old-app-recipes-read";
 
+    /// <summary>
+    /// The ids deleted or saved in Studio while there is no marker yet, one per line (review round 2 of #49): the first marker
+    /// leaves them out, then the list goes. With a marker it is neither read nor written.
+    /// </summary>
+    public const string NotWantedName = "old-app-recipes-not-wanted";
+
+    /// <summary>
+    /// The lock file across processes, opened sharing nothing for the length of one step on the two lists. It stays in place;
+    /// it is no folder, so it is never listed or counted as a recipe.
+    /// </summary>
+    public const string LockName = "old-app-recipes.lock";
+
     /// <summary>The old app's recipes, beside its <c>Data</c> folder.</summary>
     public const string FolderName = "Recipes";
 
+    /// <summary>Why a recipe was not deleted: the lists of what is still to bring over could not be changed. No path in it.</summary>
+    internal const string ListProblemText = "Studio could not update its list of old recipes right now. Try again in a moment.";
+
     private const string JsonName = "recipe.json";
 
-    /// <summary>Every read-change-write of a marker, the importer's and a delete's (any store, any root).</summary>
+    /// <summary>Every read-change-write of a marker or a not-wanted list in this process (any store, any root).</summary>
     internal static readonly object MarkerGate = new();
 
     /// <summary>
@@ -65,48 +87,58 @@ public static class OldAppRecipes
 
     /// <summary>
     /// Brings over what the marker in <paramref name="newRoot"/> says is still to bring over; at the first start (no marker)
-    /// first puts every recipe folder of <paramref name="oldRoot"/> whose picture id Studio does not have on it. A missing old
-    /// root (or none) leaves nothing to bring over.
+    /// first puts every recipe folder of <paramref name="oldRoot"/> whose picture id Studio neither has nor keeps away on it.
+    /// A missing old root (or none) leaves nothing to bring over.
     /// </summary>
     /// <param name="copied">Called for each recipe that came over, after its id left the marker (not under any lock).</param>
     /// <param name="starting">Called once before the first copy, only when the marker names something to bring over.</param>
-    /// <exception cref="IOException">The marker could not be read, or the first one could not be written: nothing was copied.</exception>
+    /// <exception cref="IOException">The marker could not be read, the first one could not be written, or the lock file was
+    /// held by another process: nothing was copied.</exception>
     public static async Task<OldAppRecipesResult> CopyAsync(string? oldRoot, string newRoot, CancellationToken ct = default,
         Action<long>? copied = null, Action? starting = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(newRoot);
         var marker = MarkerPath(newRoot);
+        var notWanted = NotWantedPath(newRoot);
         var oldThere = oldRoot is not null && Directory.Exists(oldRoot);
 
         int copiedCount = 0, alreadyThere = 0, skipped = 0;
         IReadOnlyList<long> owed;
         // Listed before the lock: a delete never waits for a look through the old folder.
         var found = !File.Exists(marker) && oldThere ? RecipeFolders(oldRoot!) : [];
+        Directory.CreateDirectory(newRoot);
         lock (MarkerGate)
         {
+            using var held = HoldLock(newRoot);
             if (File.Exists(marker))
             {
-                owed = ReadOwed(marker);
+                owed = ReadIds(marker);
             }
             else
             {
-                // The first start: everything still to bring over is on the marker before the first folder arrives.
+                // The first start: everything still to bring over is on the marker before the first folder arrives. What
+                // Studio has stays Studio's; what it deleted (or saved) before this marker stays away.
                 var studioHas = found.Where(id => Directory.Exists(RecipeStore.FolderPath(newRoot, id))).ToHashSet();
+                var unwanted = File.Exists(notWanted) ? ReadIds(notWanted).ToHashSet() : [];
                 alreadyThere = studioHas.Count;
-                owed = [.. found.Where(id => !studioHas.Contains(id))];
-                Directory.CreateDirectory(newRoot);
-                WriteOwed(marker, owed);
+                skipped = found.Count(id => unwanted.Contains(id) && !studioHas.Contains(id));
+                owed = [.. found.Where(id => !studioHas.Contains(id) && !unwanted.Contains(id))];
+                WriteIds(marker, owed);
             }
+
+            // With a marker the list is read no more. One that cannot go harms nothing: a later start tries again.
+            if (File.Exists(notWanted))
+                AtomicFile.TryDelete(notWanted);
         }
 
         if (owed.Count == 0)
-            return new OldAppRecipesResult(0, alreadyThere, 0);
+            return new OldAppRecipesResult(0, alreadyThere, skipped);
 
         if (!oldThere)
         {
             // The old folder is gone: nothing of it can come over any more.
-            TryTakeOff(marker, owed);
-            return new OldAppRecipesResult(0, alreadyThere, owed.Count);
+            TryTakeOff(newRoot, owed);
+            return new OldAppRecipesResult(0, alreadyThere, skipped + owed.Count);
         }
 
         starting?.Invoke();
@@ -115,7 +147,7 @@ public static class OldAppRecipes
         foreach (var id in owed)
         {
             ct.ThrowIfCancellationRequested();
-            switch (await CopyOneAsync(RecipeStore.FolderPath(oldRoot!, id), id, newRoot, marker, ct).ConfigureAwait(false))
+            switch (await CopyOneAsync(RecipeStore.FolderPath(oldRoot!, id), id, newRoot, ct).ConfigureAwait(false))
             {
                 case Outcome.Copied:
                     copiedCount++;
@@ -130,7 +162,7 @@ public static class OldAppRecipes
                     stillOwed.Add(id);
                     break;
                 default:
-                    // No recipe.json, the folder is gone, or deleted in Studio meanwhile: nothing to owe.
+                    // No recipe.json, the folder is gone, or deleted or saved in Studio meanwhile: nothing to owe.
                     skipped++;
                     break;
             }
@@ -142,42 +174,64 @@ public static class OldAppRecipes
     /// <summary>The marker of a recipes root.</summary>
     internal static string MarkerPath(string root) => Path.Combine(root, MarkerName);
 
+    /// <summary>The not-wanted list of a recipes root.</summary>
+    internal static string NotWantedPath(string root) => Path.Combine(root, NotWantedName);
+
     /// <summary>
-    /// Takes the ids off the root's marker before they are deleted in Studio, so they never come back (under
-    /// <see cref="MarkerGate"/>). The ids the marker names but could not be taken off for, with the reason; empty when there is
-    /// no marker, it names none of them, or the rewrite worked.
+    /// Keeps the ids from ever being brought over, before they are deleted in Studio or saved as Studio's own copy (under
+    /// <see cref="MarkerGate"/> and the lock file): off the root's marker, or, while there is no marker yet, onto the
+    /// not-wanted list (added, never twice). The ids that might still come over because a list could not be read or changed
+    /// right now (the lock file held, a file another program holds), with the reason; empty when the marker names none of
+    /// them or the change worked.
     /// </summary>
-    internal static (IReadOnlySet<long> Kept, string? Reason) TakeOffBeforeDelete(string root, IReadOnlyCollection<long> ids)
+    internal static (IReadOnlySet<long> Kept, string? Reason) KeepAway(string root, IReadOnlyCollection<long> ids)
     {
         var marker = MarkerPath(root);
         lock (MarkerGate)
         {
-            // Deleted while the marker still names them, they would come back at the next start. A marker that cannot be
-            // read might name any of them.
+            // Deleted while a list still names them (or before one leaves them out), they would come back at the next start.
+            // A list that cannot be read might name any of them.
             var named = ids.ToHashSet();
             try
             {
+                Directory.CreateDirectory(root);
+                using var held = HoldLock(root);
                 if (!File.Exists(marker))
+                {
+                    // No marker yet (the first start failed before it): the first marker leaves these out.
+                    var notWanted = NotWantedPath(root);
+                    var listed = File.Exists(notWanted) ? ReadIds(notWanted) : [];
+                    var added = named.Where(id => !listed.Contains(id)).Order().ToList();
+                    if (added.Count > 0)
+                        WriteIds(notWanted, listed.Concat(added));
                     return (new HashSet<long>(), null);
+                }
 
-                var owed = ReadOwed(marker);
+                var owed = ReadIds(marker);
                 named = [.. ids.Where(owed.Contains)];
                 if (named.Count == 0)
                     return (named, null);
 
-                WriteOwed(marker, [.. owed.Where(id => !named.Contains(id))]);
+                WriteIds(marker, [.. owed.Where(id => !named.Contains(id))]);
                 return (new HashSet<long>(), null);
             }
             catch (Exception ex) when (AtomicFile.IsIo(ex))
             {
-                return (named, MarkerProblem(ex.Message));
+                return (named, ListProblemText);
             }
         }
     }
 
-    /// <summary>Why a recipe the marker names was not deleted.</summary>
-    internal static string MarkerProblem(string reason) =>
-        $"The list of old recipes still to bring over could not be changed ({reason.TrimEnd('.')}).";
+    /// <summary>
+    /// The lock across processes for one step on the lists, asked patiently (<see cref="AtomicFile.Patiently"/>: a quarter of
+    /// a second at most). Throws the I/O error when another process keeps it.
+    /// </summary>
+    private static FileStream HoldLock(string root)
+    {
+        FileStream? held = null;
+        AtomicFile.Patiently(() => held = new FileStream(Path.Combine(root, LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+        return held!;
+    }
 
     /// <summary>Every folder of the root whose name is a picture id in the store's form ("0042" and ".staging" are not), in id order.</summary>
     private static List<long> RecipeFolders(string root)
@@ -197,27 +251,30 @@ public static class OldAppRecipes
         return ids;
     }
 
-    /// <summary>The owed ids the marker lists; a line that is no id is left out.</summary>
-    private static List<long> ReadOwed(string marker) =>
-        [.. AtomicFile.ReadAllText(marker)
+    /// <summary>The ids a list (the marker, the not-wanted list) holds; a line that is no id is left out.</summary>
+    private static List<long> ReadIds(string list) =>
+        [.. AtomicFile.ReadAllText(list)
             .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Select(line => long.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : -1)
             .Where(id => id >= 0)
             .Distinct()];
 
-    private static void WriteOwed(string marker, IEnumerable<long> owed) =>
-        AtomicFile.WriteAllText(marker, string.Concat(owed.Select(id => id.ToString(CultureInfo.InvariantCulture) + "\n")));
+    /// <summary>Written durably (review round 2): flushed to the disk before it takes the name.</summary>
+    private static void WriteIds(string list, IEnumerable<long> ids) =>
+        AtomicFile.WriteAllText(list, string.Concat(ids.Select(id => id.ToString(CultureInfo.InvariantCulture) + "\n")), durable: true);
 
     /// <summary>Settles ids: off the marker. One that cannot be taken off now is settled again at the next start.</summary>
-    private static void TryTakeOff(string marker, IReadOnlyCollection<long> ids)
+    private static void TryTakeOff(string root, IReadOnlyCollection<long> ids)
     {
+        var marker = MarkerPath(root);
         lock (MarkerGate)
         {
             try
             {
-                var owed = ReadOwed(marker);
+                using var held = HoldLock(root);
+                var owed = ReadIds(marker);
                 if (owed.Any(ids.Contains))
-                    WriteOwed(marker, owed.Where(id => !ids.Contains(id)));
+                    WriteIds(marker, owed.Where(id => !ids.Contains(id)));
             }
             catch (Exception ex) when (AtomicFile.IsIo(ex))
             {
@@ -232,19 +289,20 @@ public static class OldAppRecipes
     /// The recipe's <c>recipe.json</c> and its <c>original.*</c> into a staging folder of the new root, then moved into place:
     /// never a half-copied recipe folder. Temp files (<c>.tmp</c>, <c>.download</c>) are not copied.
     /// </summary>
-    private static async Task<Outcome> CopyOneAsync(string folder, long id, string newRoot, string marker, CancellationToken ct)
+    private static async Task<Outcome> CopyOneAsync(string folder, long id, string newRoot, CancellationToken ct)
     {
+        var marker = MarkerPath(newRoot);
         var target = RecipeStore.FolderPath(newRoot, id);
         var json = Path.Combine(folder, JsonName);
         if (!File.Exists(json))
         {
-            TryTakeOff(marker, [id]);
+            TryTakeOff(newRoot, [id]);
             return Outcome.Skipped;
         }
 
         if (Directory.Exists(target))
         {
-            TryTakeOff(marker, [id]);
+            TryTakeOff(newRoot, [id]);
             return Outcome.AlreadyThere;
         }
 
@@ -258,8 +316,11 @@ public static class OldAppRecipes
 
             lock (MarkerGate)
             {
-                // A delete in Studio took it off meanwhile (an owed recipe pasted and deleted): it stays away.
-                var owed = ReadOwed(marker);
+                // Another process keeps the lock file: this throws, and the id stays owed for the next start.
+                using var held = HoldLock(newRoot);
+
+                // A delete or a save in Studio took it off meanwhile (an owed recipe pasted, perhaps deleted): it stays away.
+                var owed = ReadIds(marker);
                 if (!owed.Contains(id))
                     return Outcome.Skipped;
 
@@ -273,7 +334,7 @@ public static class OldAppRecipes
 
                 try
                 {
-                    WriteOwed(marker, owed.Where(other => other != id));
+                    WriteIds(marker, owed.Where(other => other != id));
                 }
                 catch (Exception ex) when (AtomicFile.IsIo(ex))
                 {
@@ -285,11 +346,11 @@ public static class OldAppRecipes
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {
-            // A file another program holds, a passing I/O error: owed, tried again at the next start.
+            // A file another program holds, a passing I/O error, the lock file held: owed, tried again at the next start.
             if (!Directory.Exists(target))
                 return Outcome.Owed;
 
-            TryTakeOff(marker, [id]);
+            TryTakeOff(newRoot, [id]);
             return Outcome.AlreadyThere;
         }
         finally

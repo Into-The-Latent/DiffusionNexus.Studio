@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DiffusionNexus.Studio.Core.Datasets;
 
 namespace DiffusionNexus.Studio.Downloads.Recipes;
 
@@ -89,6 +90,20 @@ public sealed class RecipeStore
     /// <summary>Test seam: runs at the start of every <see cref="LoadAll"/>.</summary>
     internal Action? LoadingAll { get; set; }
 
+    /// <summary>Test seam: runs before each attempt of <see cref="Delete(IEnumerable{long}, out IReadOnlyList{string})"/> to move a folder aside.</summary>
+    internal Action? MovingAside { get; set; }
+
+    /// <summary>
+    /// Why recipes stayed whose folder could not be moved aside because a file in it is open (review round 2 of #49): no path,
+    /// "it" for one, "them" for several.
+    /// </summary>
+    internal static string HeldReason(int count) =>
+        $"a file of {(count == 1 ? "it" : "them")} is open in another program. Try again in a moment.";
+
+    /// <summary>A sharing or lock violation, or no access: what Windows answers a rename of a folder with an open file in it.</summary>
+    private static bool IsHeld(Exception ex) =>
+        ex is UnauthorizedAccessException || (ex is IOException && (ex.HResult & 0xFFFF) is 5 or 32 or 33);
+
     /// <summary>Every folder under the root whose name is an image id, broken ones included.</summary>
     public IReadOnlyList<StoredRecipe> LoadAll()
     {
@@ -117,6 +132,9 @@ public sealed class RecipeStore
     /// Writes the recipe; an existing entry for the image keeps its Kept flag and is merged by <see cref="RecipeMerge"/>.
     /// A staged original (<see cref="IsStaged"/>) moves into the recipe folder first, replacing an older one; its
     /// staging folder is gone afterwards whether the save succeeded or not.
+    /// A new recipe first keeps its id away from the old app's recipes still to bring over (<see cref="OldAppRecipes.KeepAway"/>,
+    /// review round 2 of #49): Studio's own copy wins, and the import skips the id. A list that cannot be changed does not stop
+    /// the save.
     /// </summary>
     public StoredRecipe Save(CivitaiImageRecipe recipe, DateTimeOffset pastedAt)
     {
@@ -126,6 +144,10 @@ public sealed class RecipeStore
         {
             lock (_gate)
             {
+                // Before the look at the folder: an old copy the import moves in before this is found and merged.
+                if (!Directory.Exists(FolderFor(recipe.ImageId)))
+                    OldAppRecipes.KeepAway(Root, [recipe.ImageId]);
+
                 var current = TryLoad(recipe.ImageId);
                 ThrowIfNewerFormat(current);
                 var existing = current?.Saved;
@@ -202,12 +224,16 @@ public sealed class RecipeStore
     /// As <see cref="Delete(IEnumerable{long})"/>; <paramref name="failures"/> says why each folder that stayed could not be
     /// deleted (review round 1 of #49):
     /// <list type="bullet">
-    /// <item>The ids first leave the old app's list of what is still to bring over (<see cref="OldAppRecipes"/>'s marker in this
-    /// root): deleted while it names them, they would come back at the next start. One the marker names that cannot be taken
-    /// off is not deleted.</item>
+    /// <item>The ids are first kept away from the old app's recipes still to bring over (<see cref="OldAppRecipes.KeepAway"/>:
+    /// off the marker in this root, or without a marker onto its not-wanted list): deleted while a list names them, or
+    /// before the first marker leaves them out, they would come back at the next start. One that cannot be kept away is not
+    /// deleted (<see cref="OldAppRecipes.ListProblemText"/>).</item>
     /// <item>Each folder is moved aside first, into the staging folder (one rename on the same volume: all of it or nothing),
-    /// then deleted there. A move that fails leaves the recipe whole. A moved-aside folder that cannot be deleted (a file another
-    /// program holds) is gone for the user, deleted and freed all the same; the next start removes it once it is a day old.</item>
+    /// then deleted there. Windows renames no folder with an open file in it, also one opened sharing delete (the picture
+    /// served to the page, a preview, a virus scanner), so the move is tried patiently (<see cref="AtomicFile.Patiently"/>,
+    /// review round 2). A move that still fails leaves the recipe whole; for an open file the reason is
+    /// <see cref="HeldReason"/>, without a path. A moved-aside folder that cannot be deleted (a file another program holds) is
+    /// gone for the user, deleted and freed all the same; the next start removes it once it is a day old.</item>
     /// </list>
     /// </summary>
     public long Delete(IEnumerable<long> imageIds, out IReadOnlyList<string> failures)
@@ -218,7 +244,7 @@ public sealed class RecipeStore
         lock (_gate)
         {
             var there = imageIds.Distinct().Where(id => Directory.Exists(FolderFor(id))).ToList();
-            var (owed, reason) = there.Count == 0 ? (new HashSet<long>(), null) : OldAppRecipes.TakeOffBeforeDelete(Root, there);
+            var (owed, reason) = there.Count == 0 ? (new HashSet<long>(), null) : OldAppRecipes.KeepAway(Root, there);
             foreach (var id in there)
             {
                 if (owed.Contains(id))
@@ -233,11 +259,15 @@ public sealed class RecipeStore
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
-                    Directory.Move(folder, aside);
+                    AtomicFile.Patiently(() =>
+                    {
+                        MovingAside?.Invoke();
+                        Directory.Move(folder, aside);
+                    });
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    failed.Add(ex.Message);
+                    failed.Add(IsHeld(ex) ? HeldReason(1) : ex.Message);
                     continue;
                 }
 

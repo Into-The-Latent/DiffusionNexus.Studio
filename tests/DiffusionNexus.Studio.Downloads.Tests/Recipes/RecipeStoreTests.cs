@@ -245,6 +245,53 @@ public sealed class RecipeStoreTests : IDisposable
         _store.TryLoad(5)!.IsBroken.Should().BeFalse();
     }
 
+    // Review round 2 of #49: Windows renames no folder with an open file in it, also one opened sharing delete (the picture
+    // endpoint, a preview being made, a virus scanner). The move is tried again for a moment.
+    [Fact]
+    public void Delete_APictureReadForAMoment_IsStillDeleted()
+    {
+        _store.Save(Recipe(5), PastedAt);
+        var picture = WriteFile(5, "original.png", length: 4096);
+        var reader = new FileStream(picture, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var attempts = 0;
+        // The reader lets go after the first attempt: what "a moment later" is, without a clock.
+        _store.MovingAside = () =>
+        {
+            if (++attempts == 2) reader.Dispose();
+        };
+
+        try
+        {
+            _store.Delete([5], out var failures);
+
+            failures.Should().BeEmpty();
+            attempts.Should().Be(2, "the first move met the open file");
+        }
+        finally
+        {
+            reader.Dispose();
+        }
+        Directory.Exists(_store.FolderFor(5)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Delete_APictureThatStaysOpen_LeavesTheRecipeWhole_AndSaysSoPlainly()
+    {
+        _store.Save(Recipe(5), PastedAt);
+        var picture = WriteFile(5, "original.png", length: 4096);
+
+        IReadOnlyList<string> failures;
+        using (new FileStream(picture, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            _store.Delete([5], out failures);
+        }
+
+        failures.Should().Equal(RecipeStore.HeldReason(1));
+        RecipeStore.HeldReason(1).Should().Be("a file of it is open in another program. Try again in a moment.");
+        _store.TryLoad(5)!.IsBroken.Should().BeFalse("the recipe is whole");
+        File.Exists(picture).Should().BeTrue();
+    }
+
     [Fact]
     public void Delete_ALeftoverAfterTheMove_IsGoneForTheUser_AndCleanedAtALaterStart()
     {
