@@ -686,6 +686,24 @@ public sealed class RecipesPageTests : BunitContext
         cut.Find(".rp-problem").TextContent.Should().Be("Could not delete 1 recipe: The file is in use.");
     }
 
+    // Review round 3 of #49: no sentence of a delete names a path, also when the service fails as nobody foresaw.
+    [Fact]
+    public void Delete_ThatThrows_SaysSoPlainly_WithoutTheErrorsText()
+    {
+        Add(Recipe(1), Today);
+        Add(Recipe(2), Today);
+        _recipes.DeleteThrows = new IOException(@"Could not find a part of the path 'C:\Users\x\Recipes\1'.");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(2));
+        Select(cut, 1, 2);
+
+        Button(cut, ".rp-delete").Click();
+        cut.Find(".dlg-go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".rp-problem").TextContent.Should()
+            .Be("Could not delete 2 recipes: they could not be removed from disk. Try again in a moment."));
+    }
+
     [Fact]
     public void ClearHistory_LeavesKeptAndUnreadable()
     {

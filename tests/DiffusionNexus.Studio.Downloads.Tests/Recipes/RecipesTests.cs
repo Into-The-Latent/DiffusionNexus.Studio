@@ -29,9 +29,10 @@ public sealed class RecipesTests : IDisposable
         try { Directory.Delete(Path.GetDirectoryName(_root)!, recursive: true); } catch { /* best-effort */ }
     }
 
-    private RecipesService NewRecipes(HttpMessageHandler? handler = null, Func<CancellationToken, Task<string?>>? oldAppRoot = null) => new(
+    private RecipesService NewRecipes(HttpMessageHandler? handler = null, Func<CancellationToken, Task<string?>>? oldAppRoot = null,
+        RecipeStore? store = null) => new(
         new CivitaiImageRecipeService(_client.Object, new CivitaiSiteClient(new HttpClient(handler ?? _http)), _keys, _root),
-        new RecipeStore(_root),
+        store ?? new RecipeStore(_root),
         _clock,
         oldAppRoot);
 
@@ -492,6 +493,73 @@ public sealed class RecipesTests : IDisposable
 
         deleted.Deleted.Should().Be(1);
         deleted.Problem.Should().Be("Could not delete 2 recipes: a file of them is open in another program. Try again in a moment.");
+    }
+
+    /// <summary>Nothing of the old app's is to bring over (an empty marker): a save or a delete writes no list.</summary>
+    private void NothingToBringOver()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, OldAppRecipes.MarkerName), "");
+    }
+
+    // Review round 3 of #49: one sentence per reason, each with its number, the open files first; never a path.
+    [Fact]
+    public async Task Delete_MixedReasons_OneSentenceEach_TheOpenFilesFirst()
+    {
+        NothingToBringOver();
+        SaveDirectly(1, 2, 3);
+        var store = new RecipeStore(_root);
+        // Recipe 1's first try meets another error of the disk (its text holds a path).
+        var attempts = 0;
+        store.MovingAside = id =>
+        {
+            if (id == 1 && ++attempts == 1) throw new IOException($"Could not find a part of the path '{store.FolderFor(1)}'.");
+        };
+        var recipes = NewRecipes(store: store);
+
+        RecipeDelete deleted;
+        using (new FileStream(Path.Combine(_root, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            deleted = await recipes.DeleteAsync([1, 2, 3]);
+        }
+
+        deleted.Deleted.Should().Be(1);
+        deleted.Problem.Should().Be("Could not delete 1 recipe: a file of it is open in another program. Try again in a moment. "
+            + "Could not delete 1 recipe: it could not be removed from disk. Try again in a moment.");
+        deleted.Problem.Should().NotContain(_root);
+    }
+
+    [Fact]
+    public async Task Delete_NoneHeld_SaysTheOtherReasonForAll()
+    {
+        NothingToBringOver();
+        SaveDirectly(1, 2);
+        var store = new RecipeStore(_root) { MovingAside = _ => throw new IOException("The disk is full.") };
+        var recipes = NewRecipes(store: store);
+
+        var deleted = await recipes.DeleteAsync([1, 2]);
+
+        deleted.Should().Be(new RecipeDelete(0, 0, "Could not delete 2 recipes: they could not be removed from disk. Try again in a moment."));
+    }
+
+    // Review round 3 of #49: another Studio deleted it meanwhile. Gone, as asked: no problem, and not counted by this delete.
+    [Fact]
+    public async Task Delete_ARecipeAnotherStudioDeletedMeanwhile_IsNoProblem_AndNotCounted()
+    {
+        NothingToBringOver();
+        SaveDirectly(1, 2);
+        var store = new RecipeStore(_root);
+        store.MovingAside = id =>
+        {
+            if (id == 1 && Directory.Exists(store.FolderFor(1))) Directory.Delete(store.FolderFor(1), recursive: true);
+        };
+        var recipes = NewRecipes(store: store);
+
+        var deleted = await recipes.DeleteAsync([1, 2]);
+
+        deleted.Deleted.Should().Be(1);
+        deleted.Problem.Should().BeNull();
+        Directory.Exists(Path.Combine(_root, "2")).Should().BeFalse();
     }
 
     [Fact]

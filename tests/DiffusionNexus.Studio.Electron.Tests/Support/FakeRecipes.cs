@@ -167,8 +167,14 @@ internal sealed class FakeRecipes : IRecipes
         return Task.FromResult(new RecipeChange(done, newer, problem));
     }
 
+    /// <summary>When set, a delete throws it (a failure the service did not foresee).</summary>
+    public Exception? DeleteThrows { get; set; }
+
     public Task<RecipeDelete> DeleteAsync(IReadOnlyCollection<long> imageIds, CancellationToken ct = default)
     {
+        if (DeleteThrows is { } thrown)
+            return Task.FromException<RecipeDelete>(thrown);
+
         int deleted = 0, failed = 0;
         long freed = 0;
         var gone = new List<long>();

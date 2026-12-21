@@ -29,11 +29,12 @@ public sealed record RecipeOpened(CivitaiImageRecipe? Recipe, RecipeOpenProblem 
 public sealed record RecipeChange(int Done, int NewerFormatLeft, string? Problem);
 
 /// <summary>What deleting did (#49).</summary>
-/// <param name="Deleted">Recipe folders deleted.</param>
+/// <param name="Deleted">Recipe folders this call deleted (one another Studio deleted meanwhile is not counted).</param>
 /// <param name="BytesFreed">What they held.</param>
-/// <param name="Problem">"Could not delete {N recipes}: {first reason}"; null when every one went. When every one stayed
-/// because a file of it is open, the reason is the same plain sentence for all, without a path ("a file of them is open in
-/// another program. Try again in a moment.", review round 2).</param>
+/// <param name="Problem">"Could not delete {N recipes}: {reason}", one such sentence per reason with the number of recipes that
+/// have it, the open files first, joined by a blank (review round 3); null when every one went. No sentence names a path or
+/// holds an error's own text ("a file of them is open in another program. Try again in a moment.", "they could not be
+/// removed from disk. Try again in a moment.").</param>
 public sealed record RecipeDelete(int Deleted, long BytesFreed, string? Problem);
 
 /// <summary>

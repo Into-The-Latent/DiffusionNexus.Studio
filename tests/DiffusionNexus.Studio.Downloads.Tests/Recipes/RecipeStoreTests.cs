@@ -255,7 +255,7 @@ public sealed class RecipeStoreTests : IDisposable
         var reader = new FileStream(picture, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var attempts = 0;
         // The reader lets go after the first attempt: what "a moment later" is, without a clock.
-        _store.MovingAside = () =>
+        _store.MovingAside = _ =>
         {
             if (++attempts == 2) reader.Dispose();
         };
@@ -290,6 +290,119 @@ public sealed class RecipeStoreTests : IDisposable
         RecipeStore.HeldReason(1).Should().Be("a file of it is open in another program. Try again in a moment.");
         _store.TryLoad(5)!.IsBroken.Should().BeFalse("the recipe is whole");
         File.Exists(picture).Should().BeTrue();
+    }
+
+    /// <summary>Nothing of the old app's is to bring over (an empty marker): a save or a delete writes no list.</summary>
+    private void NothingToBringOver()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, OldAppRecipes.MarkerName), "");
+    }
+
+    // Review round 3 of #49: another Studio deleted it between the listing and the move. Not a failure, not tried again.
+    [Fact]
+    public void Delete_AFolderThatWentMeanwhile_IsNoFailure_AndIsNotTriedAgain()
+    {
+        NothingToBringOver();
+        _store.Save(Recipe(1), PastedAt);
+        var attempts = 0;
+        _store.MovingAside = _ =>
+        {
+            attempts++;
+            if (Directory.Exists(_store.FolderFor(1))) Directory.Delete(_store.FolderFor(1), recursive: true);
+        };
+
+        var freed = _store.Delete([1], out var failures, out var deleted);
+
+        failures.Should().BeEmpty();
+        freed.Should().Be(0, "this delete freed nothing");
+        deleted.Should().Be(0, "this delete did not delete it");
+        attempts.Should().Be(1);
+    }
+
+    [Fact]
+    public void Delete_AnotherDiskError_SaysSoPlainly_WithoutAPath()
+    {
+        NothingToBringOver();
+        _store.Save(Recipe(1), PastedAt);
+        var attempts = 0;
+        _store.MovingAside = _ =>
+        {
+            attempts++;
+            throw new IOException($"Could not find a part of the path '{_store.FolderFor(1)}'.");
+        };
+
+        _store.Delete([1], out var failures, out var deleted);
+
+        failures.Should().Equal(RecipeStore.NotRemovedReason(1));
+        RecipeStore.NotRemovedReason(1).Should().Be("it could not be removed from disk. Try again in a moment.");
+        RecipeStore.NotRemovedReason(2).Should().Be("they could not be removed from disk. Try again in a moment.");
+        deleted.Should().Be(0);
+        attempts.Should().Be(1, "only a folder with an open file is tried again");
+        _store.TryLoad(1)!.IsBroken.Should().BeFalse();
+    }
+
+    // Review round 3 of #49: the patience is for all held folders together, not for each: twenty cost what one costs.
+    [Fact]
+    public void Delete_TwentyHeldRecipes_AreTriedAgainTogether_InAFewRounds()
+    {
+        NothingToBringOver();
+        var readers = new List<FileStream>();
+        try
+        {
+            for (var id = 1; id <= 20; id++)
+            {
+                readers.Add(new FileStream(WriteFile(id, "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            }
+            var ids = Enumerable.Range(1, 20).Select(i => (long)i).ToList();
+            var attempts = new List<long>();
+            _store.MovingAside = attempts.Add;
+
+            _store.Delete(ids, out var failures, out var deleted);
+
+            attempts.Should().Equal(Enumerable.Repeat(ids, 5).SelectMany(round => round),
+                "each folder once, then four rounds in which each held one is tried once");
+            failures.Should().HaveCount(20).And.OnlyContain(f => f == RecipeStore.HeldReason(1));
+            deleted.Should().Be(0);
+        }
+        finally
+        {
+            foreach (var reader in readers) reader.Dispose();
+        }
+        _store.LoadAll().Should().HaveCount(20);
+    }
+
+    [Fact]
+    public void Delete_OneOfSeveralHeld_WhoseReaderClosesDuringARound_IsDeleted()
+    {
+        NothingToBringOver();
+        var readers = new Dictionary<long, FileStream>();
+        try
+        {
+            foreach (var id in new long[] { 1, 2, 3 })
+            {
+                readers[id] = new FileStream(WriteFile(id, "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            }
+            var attempts = new List<long>();
+            // Recipe 2's reader lets go before its try in the first round.
+            _store.MovingAside = id =>
+            {
+                attempts.Add(id);
+                if (id == 2 && attempts.Count(a => a == 2) == 2) readers[2].Dispose();
+            };
+
+            _store.Delete([1, 2, 3], out var failures, out var deleted);
+
+            deleted.Should().Be(1);
+            failures.Should().Equal(RecipeStore.HeldReason(1), RecipeStore.HeldReason(1));
+            attempts.Should().Equal([1L, 2L, 3L, 1L, 2L, 3L, 1L, 3L, 1L, 3L, 1L, 3L], "recipe 2 left the rounds once it went");
+        }
+        finally
+        {
+            foreach (var reader in readers.Values) reader.Dispose();
+        }
+        Directory.Exists(_store.FolderFor(2)).Should().BeFalse();
+        _store.LoadAll().Select(r => r.ImageId).Should().BeEquivalentTo([1L, 3L]);
     }
 
     [Fact]

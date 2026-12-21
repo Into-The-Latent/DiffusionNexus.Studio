@@ -502,7 +502,8 @@
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _problem = $"Could not delete {RecipeList.Count(question.Ids.Count)}: {ex.Message}";
+            // Never the error's own text: it may name a path (review round 3 of #49).
+            _problem = $"Could not delete {RecipeList.Count(question.Ids.Count)}: {RecipeStore.NotRemovedReason(question.Ids.Count)}";
         }
         finally
         {

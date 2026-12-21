@@ -197,19 +197,20 @@ public sealed class Recipes : IRecipes
         {
             var there = ids.Where(id => Directory.Exists(_store.FolderFor(id))).ToList();
             long freed;
+            int deleted;
             IReadOnlyList<string> failures;
             try
             {
                 // The store goes on after a folder that cannot go, and says why for each.
-                freed = _store.Delete(there, out failures);
+                freed = _store.Delete(there, out failures, out deleted);
             }
             catch (Exception ex) when (IsStoreFailure(ex))
             {
-                return new RecipeDelete(0, 0, DeleteProblem(there.Count, ex.Message));
+                // Never the error's own text: it may name a path (review round 3).
+                return new RecipeDelete(0, 0, DeleteProblem(there.Count, RecipeStore.NotRemovedReason(there.Count)));
             }
             foreach (var id in there) Changed?.Invoke(id);
-            return new RecipeDelete(there.Count - failures.Count, freed,
-                failures.Count == 0 ? null : DeleteProblem(failures.Count, ReasonOf(failures)));
+            return new RecipeDelete(deleted, freed, failures.Count == 0 ? null : DeleteProblems(failures));
         }, ct);
     }
 
@@ -217,9 +218,22 @@ public sealed class Recipes : IRecipes
 
     internal static string DeleteProblem(int count, string reason) => $"Could not delete {RecipeList.Count(count)}: {reason}";
 
-    /// <summary>The first reason; when every recipe stayed because a file of it is open, that sentence for all of them.</summary>
-    private static string ReasonOf(IReadOnlyList<string> failures) =>
-        failures.All(f => f == RecipeStore.HeldReason(1)) ? RecipeStore.HeldReason(failures.Count) : failures[0];
+    /// <summary>
+    /// One sentence per reason, each with the number of recipes that have it, the open files first, joined by a blank (review
+    /// round 3 of #49): "Could not delete 1 recipe: a file of it is open in another program. Try again in a moment. Could not
+    /// delete 2 recipes: they could not be removed from disk. Try again in a moment."
+    /// </summary>
+    private static string DeleteProblems(IReadOnlyList<string> failures) =>
+        string.Join(" ", failures
+            .GroupBy(f => f)
+            .OrderBy(g => g.Key == RecipeStore.HeldReason(1) ? 0 : 1)
+            .Select(g => DeleteProblem(g.Count(), ReasonFor(g.Key, g.Count()))));
+
+    /// <summary>The store's reason for one recipe, said for <paramref name="count"/>.</summary>
+    private static string ReasonFor(string reason, int count) =>
+        reason == RecipeStore.HeldReason(1) ? RecipeStore.HeldReason(count)
+        : reason == RecipeStore.NotRemovedReason(1) ? RecipeStore.NotRemovedReason(count)
+        : reason;
 
     /// <summary>What a write to the store can meet: a locked file (antivirus, backup), no access, a newer version's file.</summary>
     private static bool IsStoreFailure(Exception ex) => ex is IOException or UnauthorizedAccessException or InvalidOperationException;
