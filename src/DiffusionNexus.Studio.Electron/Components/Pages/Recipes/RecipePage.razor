@@ -29,7 +29,9 @@
 @* A Civitai picture's recipe (#48, mockup "7 Recipe"): its prompt and settings, and the LoRAs and models it used with
    their weights and whether they are installed. The recipe is the old app's (IRecipes, carried over); the rows are judged
    by the offers, and "Download the missing" hands the offers' requests to the one queue. Nothing is asked in the static
-   prerender. In SFW mode an NSFW picture's recipe is withheld whole: a prompt is as explicit as its picture. *@
+   prerender. In SFW mode an NSFW (or unrated) picture's recipe is shown guarded (#66, the owner on 2026-12-21: "Blur,
+   prompt on a click"): the picture blurred and never sharp, the prompts closed until "Show the prompt", everything else
+   as in NSFW mode. *@
 
 <PageTitle>DiffusionNexus Studio</PageTitle>
 <PageHeader Title="Recipe" />
@@ -74,12 +76,14 @@
             </p>
         }
     }
-    else if (ContentModes.Mode == ContentMode.Sfw && !recipe.IsSafe)
-    {
-        <p class="rc-withheld">@WithheldText(recipe)</p>
-    }
     else
     {
+        var guarded = Guarded;
+        var picture = ShowsPicture(recipe) ? RecipePictureEndpoint.Url(recipe.ImageId) : null;
+        @if (guarded)
+        {
+            <p class="rc-guarded" role="status">@GuardText(recipe, _promptOpen)</p>
+        }
         @if (_notice is { } notice)
         {
             <p class="rc-notice" role="status">@notice</p>
@@ -91,14 +95,18 @@
 
         <div class="recipe">
             <div class="rc-left">
-                <div class="rc-pic">
+                @* Guarded (#66): blurred by CSS beyond recognition (rc-blur), nothing takes the blur away. Keyed by the address and
+                   the blur, so a mode switch makes a new element, never the old one rewritten (CivitaiCard's rule since #63).
+                   A guarded picture is never draggable: a drag picture is the image's own bitmap, without the blur. Otherwise
+                   it is dragged out as before #66 (to the desktop, into ComfyUI: the file carries its workflow). *@
+                <div @key="(picture, guarded)" class="rc-pic @(guarded ? "rc-blur" : null)">
                     @if (recipe.Data.Format == RecipeFileFormat.Video)
                     {
                         <span class="rc-video">Video post</span>
                     }
-                    else if (_hasPicture)
+                    else if (picture is not null)
                     {
-                        <img src="@RecipePictureEndpoint.Url(recipe.ImageId)" alt="" />
+                        <img src="@picture" alt="" draggable="@(guarded ? "false" : null)" />
                     }
                 </div>
                 <p class="rc-by">by @(recipe.Image.Username ?? "an unknown creator") · <span class="rc-rating @(recipe.IsSafe ? "sfw" : "nsfw")">@(recipe.IsSafe ? "SFW" : "NSFW") · @recipe.RatingLabel</span></p>
@@ -125,14 +133,11 @@
                         <div class="resbox">
                             @foreach (var row in _rows)
                             {
+                                @* Every row, in every mode (#66): an NSFW model's has its "NSFW" badge in SFW mode. *@
                                 <RecipeResourceRow @key="row.Key" Row="row" Ticked="IsTicked(row)" Retrying="_retrying"
+                                                   SafeOnly="ContentModes.Mode == ContentMode.Sfw"
                                                    OnTick="value => Tick(row, value)" OnRetry="RetryAsync"
                                                    OnDownloadModel="AskForModel" OnOpenPage="OpenPageAsync" />
-                            }
-                            @if (_hiddenRows > 0)
-                            {
-                                @* SFW mode hides, never blurs, and says how many (review round 1). *@
-                                <p class="rc-hidden hidden-note">@LibraryText.Number(_hiddenRows) hidden by SFW mode</p>
                             }
                             @if (_refusal is { } refusal)
                             {
@@ -188,11 +193,18 @@
                         // Not read: "unknown" (a graph's) or "none given" (a settings text without the line). Read and empty ("Negative
                         // prompt: " with nothing after it, an empty prompt node): "none given".
                         var missing = data.Source == RecipeDataSource.SettingsText ? NoneGiven : Unknown;
-                        var prompt = Given(data.Prompt);
-                        var negative = data.NegativeZeroedOut ? null : Given(data.NegativePrompt);
-                        @TextField("rc-prompt", "Prompt", data.Prompt is null ? missing : prompt ?? NoneGiven, prompt)
+                        var prompt = PromptOf(data);
+                        var negative = NegativeOf(data);
+                        // Guarded (#66): a text is closed until "Show the prompt"; a word in its place ("unknown") has nothing to close.
+                        var closed = guarded && !_promptOpen;
+                        @if (closed && (prompt is not null || negative is not null))
+                        {
+                            <button type="button" class="b rc-show-prompt" @onclick="OpenPrompt">Show the prompt</button>
+                        }
+                        @TextField("rc-prompt", "Prompt", data.Prompt is null ? missing : prompt ?? NoneGiven, prompt, closed && prompt is not null)
                         @TextField("rc-negative", "Negative prompt",
-                            data.NegativeZeroedOut ? ZeroedNegativeText : data.NegativePrompt is null ? missing : negative ?? NoneGiven, negative)
+                            data.NegativeZeroedOut ? ZeroedNegativeText : data.NegativePrompt is null ? missing : negative ?? NoneGiven, negative,
+                            closed && negative is not null)
                         <div class="facts">
                             <div><small>Steps</small>@(data.Steps?.ToString(CultureInfo.InvariantCulture) ?? Unknown)</div>
                             <div><small>CFG</small>@(Number(data.Cfg) ?? Unknown)</div>
@@ -240,6 +252,7 @@
     private const string Unknown = "unknown";
     private const string NoneGiven = "none given";
     private const string ZeroedNegativeText = "none (the workflow zeroes out the negative prompt)";
+    private const string ClosedText = "Closed in SFW mode";
 
     /// <summary>A prompt longer than this shows its first lines and "Show all".</summary>
     private const int LongText = 300;
@@ -260,15 +273,18 @@
     private RecipeOpened? _problem;
     private bool _hasPicture;
 
+    // "Show the prompt" was clicked on a guarded page (#66). Closed again when another picture loads and on every switch
+    // of the content mode: a switch to NSFW and back must not leave an explicit text open in SFW mode.
+    private bool _promptOpen;
+
     // What is installed, as one value: never a made-up "nothing installed" (BrowseSession's rule). One read at a time, with
     // at most one more after it however many events arrive meanwhile. On the page's dispatcher only, so no lock.
     private InstalledAnswer _installed = InstalledAnswer.NotYet;
     private bool _reading;
     private bool _readAgain;
 
-    // The rows the content mode shows, how many it hid, and how many Civitai's list and the file name in all.
+    // The rows: every resource Civitai's list and the file name, in every mode (#66).
     private IReadOnlyList<RecipeRow> _rows = [];
-    private int _hiddenRows;
     private int _rowCount;
 
     // The ticks the user changed, by row; an untouched tick follows the row's state (a free LoRA is ticked).
@@ -332,12 +348,12 @@
         _notice = null;
         _problem = null;
         _hasPicture = false;
+        _promptOpen = false;
         _refusal = null;
         _retrying = false;
         _ticks.Clear();
         _expanded.Clear();
         _rows = [];
-        _hiddenRows = 0;
         _rowCount = 0;
         _loading = true;
 
@@ -399,17 +415,30 @@
         Rebuild();
     }
 
+    /// <summary>
+    /// SFW mode and a picture that is not safe (NSFW or unrated, #66): the recipe is shown guarded. The one question the
+    /// markup asks.
+    /// </summary>
+    private bool Guarded => ContentModes.Mode == ContentMode.Sfw && _recipe is { IsSafe: false };
+
+    /// <summary>The page paints the picture: a picture post whose file Studio has.</summary>
+    private bool ShowsPicture(CivitaiImageRecipe recipe) => recipe.Data.Format != RecipeFileFormat.Video && _hasPicture;
+
+    /// <summary>"Show the prompt" (#66): both prompts at once, until another picture or a switch of the mode.</summary>
+    private void OpenPrompt() => _promptOpen = true;
+
     /// <summary>"Try again" when nothing could be shown: the picture is asked for once more.</summary>
     private Task TryAgainAsync() => _loading ? Task.CompletedTask : LoadAsync(ImageId);
 
-    /// <summary>The rows, worked out when the recipe, the library, the queue or the mode changed: never per render.</summary>
+    /// <summary>
+    /// The rows, worked out when the recipe, the library, the queue or the mode changed: never per render. Every row in every
+    /// mode (#66): the recipe is what the user asked for by its link, and "Download the missing" downloads all that is
+    /// missing. The mode picks a row's picture (the safe one or none in SFW mode).
+    /// </summary>
     private void Rebuild()
     {
-        IReadOnlyList<RecipeRow> all = _recipe is { } recipe ? RecipeRows.Of(recipe, _installed, Offers, ContentModes.Mode) : [];
-        var visible = ContentRules.Filter(all, r => r.IsNsfw, ContentModes.Mode);
-        _rowCount = all.Count;
-        _rows = visible.Items;
-        _hiddenRows = visible.HiddenCount;
+        _rows = _recipe is { } recipe ? RecipeRows.Of(recipe, _installed, Offers, ContentModes.Mode) : [];
+        _rowCount = _rows.Count;
     }
 
     // ---------- what is installed ----------
@@ -618,10 +647,34 @@
 
     // ---------- the texts ----------
 
-    private static string WithheldText(CivitaiImageRecipe recipe) =>
-        recipe.Rating is null or 0
-            ? "This picture is not rated. In SFW mode Studio does not show its recipe."
-            : $"This picture is rated {recipe.RatingLabel}. In SFW mode Studio does not show its recipe.";
+    /// <summary>
+    /// Why the page is guarded (#66), first on it: the rating, then what SFW mode does here. It names only what the page
+    /// really guards: a video post or a recipe without its file shows no picture, a recipe without a prompt text has none to
+    /// close. After "Show the prompt" it says the prompt is open (review round 1 of #66, R5).
+    /// </summary>
+    private string GuardText(CivitaiImageRecipe recipe, bool promptOpen)
+    {
+        var rating = recipe.Rating is null or 0 ? "This picture is not rated." : $"This picture is rated {recipe.RatingLabel}.";
+        var guard = (ShowsPicture(recipe), HasPromptToClose(recipe.Data), promptOpen) switch
+        {
+            (true, true, false) => " In SFW mode its picture is blurred and its prompt is closed until you open it.",
+            (true, true, true) => " In SFW mode its picture is blurred. Its prompt is open now.",
+            (true, false, _) => " In SFW mode its picture is blurred.",
+            (false, true, false) => " In SFW mode its prompt is closed until you open it.",
+            (false, true, true) => " Its prompt is open now.",
+            _ => "",
+        };
+        return rating + guard;
+    }
+
+    /// <summary>The prompt text, or null when there is none ("unknown", "none given").</summary>
+    private static string? PromptOf(ImageRecipeData data) => Given(data.Prompt);
+
+    /// <summary>The negative prompt's text, or null when there is none (also a workflow that zeroes it out).</summary>
+    private static string? NegativeOf(ImageRecipeData data) => data.NegativeZeroedOut ? null : Given(data.NegativePrompt);
+
+    private static bool HasPromptToClose(ImageRecipeData data) =>
+        data.Source != RecipeDataSource.None && (PromptOf(data) is not null || NegativeOf(data) is not null);
 
     private string NoDataWarning(CivitaiImageRecipe recipe) => string.Join(" ", new[]
     {
@@ -641,15 +694,26 @@
 
     private static string? Number(double? value) => value?.ToString("0.###", CultureInfo.InvariantCulture);
 
-    /// <summary>A prompt field: its text, "Copy" (off when there is nothing to copy) and, for a long one, "Show all".</summary>
-    private RenderFragment TextField(string key, string label, string shown, string? copy) => __builder =>
+    /// <summary>
+    /// A prompt field: its text, "Copy" (off when there is nothing to copy) and, for a long one, "Show all". A closed one (#66)
+    /// shows "Closed in SFW mode" in place of its text and has no "Show all": nothing of the text is in the page, not even
+    /// a collapsed remainder. Its "Copy" still copies the real text, which shows nothing.
+    /// </summary>
+    private RenderFragment TextField(string key, string label, string shown, string? copy, bool closed = false) => __builder =>
     {
-        var isLong = shown.Length > LongText;
+        var isLong = !closed && shown.Length > LongText;
         var expanded = _expanded.Contains(key);
         <div class="rc-field @key">
             <span class="rc-label">@label</span>
             <div class="prompt @(isLong && !expanded ? "collapsed" : null)">
-                <span class="rc-text">@shown</span>
+                @if (closed)
+                {
+                    <span class="rc-closed">@ClosedText</span>
+                }
+                else
+                {
+                    <span class="rc-text">@shown</span>
+                }
                 <div class="rc-tools">
                     <button type="button" class="b rc-copy" disabled="@(copy is null)" @onclick="() => CopyAsync(copy)">Copy</button>
                     @if (isLong)
@@ -673,6 +737,7 @@
 
     private void OnModeChanged() => _ = Post(() =>
     {
+        _promptOpen = false;
         Rebuild();
         StateHasChanged();
         return Task.CompletedTask;

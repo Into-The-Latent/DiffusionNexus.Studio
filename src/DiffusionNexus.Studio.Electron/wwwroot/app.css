@@ -5431,7 +5431,7 @@ html, body {
 
 .rc-asking,
 .rc-problem,
-.rc-withheld,
+.rc-guarded,
 .rc-notice {
     margin: 0;
     padding: 12px 18px 0;
@@ -5442,10 +5442,9 @@ html, body {
     color: #ffd68a;
 }
 
-.rc-withheld {
-    padding-top: 40px;
-    color: var(--muted);
-    text-align: center;
+/* Why the recipe is guarded (#66): an NSFW or unrated picture in SFW mode; the muted red of the "NSFW" chip. */
+.rc-guarded {
+    color: #f3b8c2;
 }
 
 .recipe {
@@ -5501,6 +5500,17 @@ html, body {
     display: block;
     width: 100%;
     height: auto;
+}
+
+/* A guarded recipe (#66): the picture blurred beyond recognition, enlarged so the blur has no soft edge; the box clips it.
+   Stronger than a card's 28 px: this picture is several hundred pixels wide. No hover, focus or click takes it away.
+   Never dragged (as the cards since #63): a drag picture is the sharp bitmap, without the blur. The img also carries
+   draggable="false"; this is the second guard. Only the guarded picture: otherwise it is dragged out as before #66. */
+.rc-pic.rc-blur img {
+    filter: blur(48px) saturate(.7);
+    transform: scale(1.2);
+    -webkit-user-drag: none;
+    user-select: none;
 }
 
 .rc-video {
@@ -5610,6 +5620,13 @@ html, body {
     color: #ffb9b9;
 }
 
+/* "NSFW" (#66): an NSFW model's row in SFW mode; the look of the Browse card's chip (.bc-card .chip.nsfw). */
+.res .chip.nsfw {
+    background: #5a2a32;
+    color: #f3b8c2;
+    font-weight: 600;
+}
+
 .res .w {
     color: #ddd;
     font-variant-numeric: tabular-nums;
@@ -5620,13 +5637,6 @@ html, body {
 .res .w.no {
     color: var(--muted);
     font-size: 11px;
-}
-
-.resbox .rc-hidden {
-    margin: 0;
-    padding: 9px 12px 0;
-    color: var(--muted);
-    font-size: 12px;
 }
 
 .resbox .rc-refusal {
@@ -5694,6 +5704,16 @@ html, body {
 /* The text's own line breaks stay; the markup's do not. */
 .prompt .rc-text {
     white-space: pre-wrap;
+}
+
+/* A closed prompt (#66): quiet words in place of the text. */
+.prompt .rc-closed {
+    color: var(--muted);
+    font-style: italic;
+}
+
+.rc-data .rc-show-prompt {
+    margin-bottom: 10px;
 }
 
 .prompt.collapsed .rc-text {
