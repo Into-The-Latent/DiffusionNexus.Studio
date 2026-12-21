@@ -1010,6 +1010,11 @@ html, body {
     height: 180px;
 }
 
+/* A heading and its tiles are a group labelled by it (review round 1 of #49); the group takes no part in the layout. */
+.sgrid-group {
+    display: contents;
+}
+
 /* A heading between the items (HeadingBefore, #49): across the whole row in every layout, never a tile. */
 .sgrid-heading {
     color: var(--muted);

@@ -445,6 +445,11 @@ public class SelectableGridTests : BunitContext
             .Add(g => g.HeadingBefore, x => x switch { "a" => "Today · 2 recipes", "c" => "October · 2 recipes", _ => null })
             .Add(g => g.SelectionChanged, () => { }));
 
+    /// <summary>What the grid draws in order: "H:" + a heading's text, else a tile's name; a group's content in its place.</summary>
+    private static IEnumerable<string?> Drawn(AngleSharp.Dom.IElement parent) =>
+        parent.Children.SelectMany(c => c.ClassList.Contains("sgrid-group") ? Drawn(c)
+            : [c.ClassList.Contains("sgrid-heading") ? "H:" + c.TextContent : c.GetAttribute("aria-label")]);
+
     [Fact]
     public void AHeading_IsDrawnBeforeItsItem_AcrossTheRow()
     {
@@ -452,20 +457,76 @@ public class SelectableGridTests : BunitContext
         {
             var cut = RenderWithHeadings(layout);
 
-            var children = cut.Find(".sgrid").Children;
-            children.Select(c => c.ClassList.Contains("sgrid-heading") ? "H:" + c.TextContent : c.GetAttribute("aria-label"))
-                .Should().Equal("H:Today · 2 recipes", "Item a", "Item b", "H:October · 2 recipes", "Item c", "Item d");
-            var heading = cut.Find(".sgrid-heading");
-            heading.GetAttribute("role").Should().Be("heading");
-            heading.GetAttribute("aria-level").Should().Be("2");
+            Drawn(cut.Find(".sgrid")).Should().Equal("H:Today · 2 recipes", "Item a", "Item b", "H:October · 2 recipes", "Item c", "Item d");
         }
 
         // Across the whole row in every layout: the rule is in the shell's style sheet.
-        var root = AppContext.BaseDirectory;
-        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
-        var css = File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "app.css"));
+        var css = Css();
         css.Should().Contain(".sgrid-grid .sgrid-heading").And.Contain("grid-column: 1 / -1")
             .And.Contain(".sgrid-showcase .sgrid-heading");
+    }
+
+    private static string Css() => WwwRoot("app.css");
+
+    private static string WwwRoot(string name)
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        return File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", name));
+    }
+
+    // Review round 1 of #49: role="heading" inside role="listbox" is invalid ARIA. A heading and its tiles are a group
+    // labelled by the heading, and the group takes no part in the layout.
+    [Fact]
+    public void AHeading_AndItsTiles_AreAGroupLabelledByIt()
+    {
+        var cut = RenderWithHeadings();
+
+        var groups = cut.FindAll(".sgrid > .sgrid-group");
+        groups.Should().HaveCount(2);
+        cut.Find(".sgrid").Children.Should().OnlyContain(c => c.ClassList.Contains("sgrid-group"), "every item lies under a heading here");
+        foreach (var group in groups)
+        {
+            group.GetAttribute("role").Should().Be("group");
+            var heading = group.Children[0];
+            heading.ClassList.Should().Contain("sgrid-heading");
+            heading.Id.Should().NotBeNullOrEmpty();
+            group.GetAttribute("aria-labelledby").Should().Be(heading.Id);
+            heading.HasAttribute("role").Should().BeFalse("not an ARIA heading inside the listbox");
+            heading.HasAttribute("aria-level").Should().BeFalse();
+            group.Children.Skip(1).Should().OnlyContain(t => t.GetAttribute("role") == "option");
+        }
+        groups[0].GetAttribute("aria-labelledby").Should().NotBe(groups[1].GetAttribute("aria-labelledby"));
+
+        // The group takes no part in the layout: the grid looks as before.
+        System.Text.RegularExpressions.Regex.IsMatch(Css(), @"\.sgrid-group\s*\{\s*display:\s*contents;").Should().BeTrue();
+    }
+
+    [Fact]
+    public void ItemsBeforeTheFirstHeading_StayDirectlyInTheGrid()
+    {
+        var cut = Render<SelectableGrid<string>>(p => p
+            .Add(g => g.Items, Items)
+            .Add(g => g.Selection, _selection)
+            .Add(g => g.Tile, PlainTile)
+            .Add(g => g.Title, x => "Item " + x)
+            .Add(g => g.HeadingBefore, x => x == "c" ? "October · 2 recipes" : null)
+            .Add(g => g.SelectionChanged, () => { }));
+
+        cut.FindAll(".sgrid > .sgrid-tile").Select(t => t.GetAttribute("aria-label")).Should().Equal("Item a", "Item b");
+        cut.FindAll(".sgrid > .sgrid-group > .sgrid-tile").Select(t => t.GetAttribute("aria-label")).Should().Equal("Item c", "Item d");
+        Drawn(cut.Find(".sgrid")).Should().Equal("Item a", "Item b", "H:October · 2 recipes", "Item c", "Item d");
+    }
+
+    [Fact]
+    public void ScrollingToATile_FindsItInsideAGroup()
+    {
+        var cut = RenderWithHeadings();
+
+        // shell.js counts the tiles by the item's place in Items, those inside a group too.
+        WwwRoot("shell.js").Should().Contain("':scope > .sgrid-tile, :scope > .sgrid-group > .sgrid-tile'");
+        cut.FindAll(".sgrid > .sgrid-tile, .sgrid > .sgrid-group > .sgrid-tile").Select(t => t.GetAttribute("aria-label"))
+            .Should().Equal("Item a", "Item b", "Item c", "Item d");
     }
 
     [Fact]
@@ -498,7 +559,7 @@ public class SelectableGridTests : BunitContext
         foreach (var heading in cut.FindAll(".sgrid-heading"))
         {
             heading.HasAttribute("tabindex").Should().BeFalse();
-            heading.GetAttribute("role").Should().Be("heading");
+            heading.HasAttribute("role").Should().BeFalse();
             heading.HasAttribute("aria-selected").Should().BeFalse();
             heading.ClassList.Should().NotContain("sel");
             heading.QuerySelector(".sgrid-check").Should().BeNull();

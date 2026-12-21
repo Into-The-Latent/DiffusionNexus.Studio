@@ -195,7 +195,7 @@ public sealed class RecipesPageTests : BunitContext
         cut.WaitForAssertion(() => Headings(cut).Should().Equal(
             "Today · 2 recipes", "This week · 1 recipe", "October · 1 recipe", "December 2025 · 1 recipe"));
         Ids(cut).Should().Equal(2, 1, 3, 4, 5);
-        cut.FindAll(".sgrid-heading").Should().OnlyContain(h => h.GetAttribute("role") == "heading");
+        cut.FindAll(".sgrid-group").Should().HaveCount(4).And.OnlyContain(g => g.GetAttribute("role") == "group");
     }
 
     [Fact]

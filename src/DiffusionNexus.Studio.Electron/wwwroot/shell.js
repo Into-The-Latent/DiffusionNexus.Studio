@@ -176,8 +176,9 @@ window.dnShell = (() => {
             if (row) row.scrollIntoView({ block: 'nearest' });
         },
 
+        // The tiles in the order of the grid's items, those inside a heading's group too (#49).
         scrollToTile(grid, index) {
-            const tile = grid && grid.querySelectorAll(':scope > .sgrid-tile')[index];
+            const tile = grid && grid.querySelectorAll(':scope > .sgrid-tile, :scope > .sgrid-group > .sgrid-tile')[index];
             if (tile) tile.scrollIntoView({ block: 'center' });
         },
 
