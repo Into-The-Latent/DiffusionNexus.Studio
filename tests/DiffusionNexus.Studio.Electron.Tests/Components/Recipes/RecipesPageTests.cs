@@ -234,10 +234,40 @@ public sealed class RecipesPageTests : BunitContext
 
         var cut = RenderPage();
 
-        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 2.0 MB on disk"));
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 2.0 MB on disk · 1 hidden by SFW mode"));
         _recipes.Put(new StoredRecipe(3, @"X:\Recipes\3", null, 0, "gone"));
         _recipes.SetKeptNow(2, false);
-        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 1.5 MB on disk"), TimeSpan.FromSeconds(3));
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 1.5 MB on disk · 1 hidden by SFW mode"), TimeSpan.FromSeconds(3));
+    }
+
+    // Review round 1: History + Kept + hidden is the counter's number, in both views, with or without a search.
+    [Theory]
+    [InlineData("History", "")]
+    [InlineData("Kept", "")]
+    [InlineData("History", "cat")]
+    [InlineData("Kept", "dog")]
+    public async Task SfwMode_TheNumbersAddUp(string view, string search)
+    {
+        Add(Recipe(1, prompt: "a cat"), Today);
+        Add(Recipe(2, rating: 8, prompt: "a dog"), Today, kept: true);
+        Add(Recipe(3, rating: 8, prompt: "a bird"), Today);
+        Add(Recipe(4, prompt: "a fish"), Today, kept: true);
+        Broken(5, size: 1024 * 1024);
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+        if (view == "Kept")
+            Button(cut, ".rp-kept").Click();
+        if (search.Length > 0)
+            await cut.InvokeAsync(() => Search.SetText(search));
+
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("5 recipes · 5.0 MB on disk · 2 hidden by SFW mode"));
+        Button(cut, ".rp-history").TextContent.Should().Be("History 2");
+        Button(cut, ".rp-kept").TextContent.Should().Be("★ Kept 1");
+
+        await _mode.SetModeAsync(ContentMode.Nsfw);
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("5 recipes · 5.0 MB on disk"));
+        Button(cut, ".rp-history").TextContent.Should().Be("History 3");
+        Button(cut, ".rp-kept").TextContent.Should().Be("★ Kept 2");
     }
 
     [Fact]

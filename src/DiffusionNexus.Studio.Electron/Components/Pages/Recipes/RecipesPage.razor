@@ -277,12 +277,18 @@
             : _filter.Length > 0 ? NoMatchText
             : null;
 
+        // The counter names every recipe and its size (the disk's truth: "Clear history…" deletes hidden ones too) and, in
+        // SFW mode, how many of them the mode hides in either view: History + Kept + hidden is its number (review round 1).
+        var hiddenAll = all.Count(i => !Shows(i));
+        var counter = $"{RecipeList.Count(all.Count)} · {SizeText.Of(all.Sum(i => i.State.Info.SizeBytes))} on disk"
+            + (hiddenAll > 0 ? $" · {LibraryText.Number(hiddenAll)} hidden by SFW mode" : "");
+
         return _view = new View(
             items,
             headings,
             all.Count(i => !i.State.Info.IsKept && Shows(i)),
             all.Count(i => i.State.Info.IsKept && Shows(i)),
-            $"{RecipeList.Count(all.Count)} · {SizeText.Of(all.Sum(i => i.State.Info.SizeBytes))} on disk",
+            counter,
             shown.Count,
             hidden,
             all.Count(i => !i.State.Info.IsKept && !i.State.Info.IsBroken),
