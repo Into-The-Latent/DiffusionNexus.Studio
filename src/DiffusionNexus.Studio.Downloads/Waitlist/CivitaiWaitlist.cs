@@ -49,11 +49,11 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
 
     private static readonly TimeSpan Tick = TimeSpan.FromMinutes(1);
 
-    // The notes (copy).
-    private const string FollowedPrefix = "The creator published this file again as ";
-    private const string OldAppFollowedPrefix = "This version is gone; the same file is now on Civitai as ";
-    private const string GoneTooSuffix = " That one is gone too.";
-    private const string HashFailedNote = "This version is no longer on Civitai, and looking for its file elsewhere failed.";
+    // The notes (copy): in WaitText, beside the words a masked row shows for them (#65).
+    private const string FollowedPrefix = WaitText.FollowedPrefix;
+    private const string OldAppFollowedPrefix = WaitText.OldAppFollowedPrefix;
+    private const string GoneTooSuffix = WaitText.GoneTooSuffix;
+    private const string HashFailedNote = WaitText.HashFailedNote;
 
     // The list's problems (copy for the read problems is not in the plan; see the report of #47).
     private const string UnreadableText = "The waitlist could not be read. Its file is kept.";
@@ -546,7 +546,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     }
 
     private static string AlreadyListedNote(string where) =>
-        $"This version is gone. The same file is on Civitai as \"{where}\", which is already on your waitlist.";
+        $"{WaitText.AlreadyListedPrefix}\"{where}\", which is already on your waitlist.";
 
     /// <summary>The note of a followed file, without what a later check added; null for any other note.</summary>
     private static string? FollowNoteOf(string? note)
@@ -702,7 +702,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             entry = _entries.FirstOrDefault(e => e.VersionId == versionId);
 
         if (entry is null)
-            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.", versionId);
+            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, WaitText.NotListedText, versionId);
 
         var key = await _keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false);
         var result = await CheckAsync(entry, key, ct).ConfigureAwait(false);
@@ -719,7 +719,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
 
         // Removed meanwhile (another window): nothing to download.
         if (applied is not { } after)
-            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, "It is no longer on the waitlist.", versionId);
+            return new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, WaitText.NotListedText, versionId);
 
         if (result.Failed || after.State != WaitState.Free)
         {
@@ -730,7 +730,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
                 WaitState.Waiting => new(WaitlistDownloadResult.StillEarlyAccess, StillEarlyAccessText(after.FreeAt), after.VersionId),
                 WaitState.Paid => new(WaitlistDownloadResult.Paid, "It is for sale for good now and will not become free.", after.VersionId),
                 WaitState.Gone => new(WaitlistDownloadResult.Gone, after.Note ?? WaitText.GoneText, after.VersionId),
-                _ => new(WaitlistDownloadResult.CouldNotCheck, "Civitai could not be reached. Nothing was downloaded.", after.VersionId),
+                _ => new(WaitlistDownloadResult.CouldNotCheck, WaitText.UnreachableText, after.VersionId),
             };
         }
 
@@ -751,7 +751,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             }
             else if (await _offers.TargetDirectoryAsync(offer, version, folder: null, sort: true, ct).ConfigureAwait(false) is null)
             {
-                answer = new(WaitlistDownloadResult.NoLoraFolder, "No LoRA folder is set. Add one in Settings.", after.VersionId);
+                answer = new(WaitlistDownloadResult.NoLoraFolder, WaitText.NoLoraFolderText, after.VersionId);
             }
             else
             {
@@ -763,7 +763,12 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
                 }
                 else
                 {
-                    await _downloads.AddAsync(made.Requests, ct).ConfigureAwait(false);
+                    // An NSFW entry's job is NSFW (review round 3 of #65): the entry's flag is only ever raised, the
+                    // request's is the fresh model's, and the panel must not name in the queue what it masked on the
+                    // waitlist.
+                    IReadOnlyList<DownloadRequest> requests =
+                        after.IsNsfw ? [.. made.Requests.Select(r => r with { IsNsfw = true })] : made.Requests;
+                    await _downloads.AddAsync(requests, ct).ConfigureAwait(false);
                     answer = new(WaitlistDownloadResult.Queued, $"{entry.ModelName} {entry.VersionName} is downloading.", after.VersionId);
                     leaves = true;
                 }
@@ -796,10 +801,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     private static WaitlistDownload CouldNotAdd(int versionId, string reason) =>
         new(WaitlistDownloadResult.CouldNotCheck, $"The download could not be added: {reason}", versionId);
 
-    private string StillEarlyAccessText(DateTimeOffset? freeAt) =>
-        WaitText.Left(freeAt, _clock.GetUtcNow()) is { } left
-            ? $"It is still in early access: free in {left}."
-            : "It is still in early access: no end date named.";
+    private string StillEarlyAccessText(DateTimeOffset? freeAt) => WaitText.StillEarlyAccess(freeAt, _clock.GetUtcNow());
 
     public async Task<IReadOnlyList<WaitlistDownload>> DownloadAllFreeAsync(CancellationToken ct = default)
     {

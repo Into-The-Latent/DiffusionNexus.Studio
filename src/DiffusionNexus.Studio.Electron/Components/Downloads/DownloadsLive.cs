@@ -16,16 +16,18 @@ public abstract class DownloadsLive : ComponentBase, IDisposable
 
     [Inject] protected IContentModeService ContentModes { get; set; } = default!;
 
-    /// <summary>The jobs the content mode shows.</summary>
-    protected IReadOnlyList<DownloadJob> Visible =>
-        ContentRules.Filter(Downloads.Current.Jobs, j => j.Request.IsNsfw, ContentModes.Mode).Items;
+    /// <summary>
+    /// Every job: the panel lists them all in either mode (#65: an NSFW job is masked in SFW mode, never hidden), so the
+    /// lines count and sum them all.
+    /// </summary>
+    protected IReadOnlyList<DownloadJob> Jobs => Downloads.Current.Jobs;
 
     protected override void OnInitialized()
     {
         Downloads.Changed += OnChanged;
         Downloads.Progressed += OnChanged;
 
-        // What they count depends on the mode: a switch renders them at once, as it does the list beside them.
+        // A switch renders them at once, as it does the list beside them, whose rows' words depend on the mode.
         ContentModes.Changed += OnChanged;
     }
 

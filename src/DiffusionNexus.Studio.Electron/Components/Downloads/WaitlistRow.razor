@@ -1,3 +1,4 @@
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Downloads.Waitlist
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
@@ -7,29 +8,42 @@
 
 @* One entry of the Downloads panel's Waitlist tab (#47): its picture, name and version, what the clock and the last check
    say, and "Download" when it is free. The panel hands it the entry as the clock sees it now, whether its download call
-   runs, and the sentence of the last one that did not queue; it renders again only when one of them, or the time left it
-   would show, changed. The panel leaves out an NSFW entry in SFW mode, so its picture never shows there. *@
+   runs, the sentence of the last one that did not queue, and whether it is masked; it renders again only when one of
+   them, or the time left it would show, changed. In SFW mode an NSFW entry is masked (#65): "Ve…" and an "NSFW" badge, no
+   picture, the base model without the version's name, notes and sentences without a name, every button as always. *@
 @{
     // What this render shows, taken here: a change between the render and its end must not be taken for shown.
     var now = Clock.GetUtcNow();
-    _shown = (Entry, Busy, Said, Words(Entry, now));
+    _shown = (Entry, Busy, Said, SaidKind, Masked, Words(Entry, now));
     var entry = Entry;
+    var picture = Masked ? null : entry.PictureUrl;
+    var note = Masked ? WaitText.MaskedNote(entry.Note) : entry.Note;
+    // A masked entry's answer is the fixed sentence of its kind, never its text (#65 review round 2).
+    var said = Masked && Said is { } text ? WaitText.MaskedSaid(SaidKind ?? WaitlistDownloadResult.CouldNotCheck, text, entry, now) : Said;
 }
-<div class="job wait @entry.State.ToString().ToLowerInvariant()">
-    <div class="th" style="@(entry.PictureUrl is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
-        @if (entry.PictureUrl is null)
+<div class="@("job wait " + entry.State.ToString().ToLowerInvariant() + (Masked ? " masked" : ""))">
+    <div class="th" style="@(picture is { } url ? $"background-image:url('{CssSafe(url)}')" : null)">
+        @if (picture is null)
         {
             <NavIcon Svg="@BoxIcon" />
         }
     </div>
-    <div class="t" title="@entry.ModelName">@entry.ModelName</div>
+    @if (Masked)
+    {
+        var name = NsfwMask.Name(entry.ModelName);
+        <div class="t" title="@name">@name<span class="chip nsfw">@NsfwMask.Badge</span></div>
+    }
+    else
+    {
+        <div class="t" title="@entry.ModelName">@entry.ModelName</div>
+    }
     <div class="act">
         <button type="button" title="Open on Civitai" aria-label="Open on Civitai" @onclick="OpenAsync"><NavIcon Svg="@ExternalIcon" /></button>
         <button type="button" title="Remove from the waitlist" aria-label="Remove from the waitlist" @onclick="RemoveAsync"><NavIcon Svg="@CrossIcon" /></button>
     </div>
-    <div class="m">@(entry.BaseModel is { } baseModel ? $"{entry.VersionName} · {baseModel}" : entry.VersionName)</div>
+    <div class="m">@(Masked ? entry.BaseModel : entry.BaseModel is { } baseModel ? $"{entry.VersionName} · {baseModel}" : entry.VersionName)</div>
     <div class="s @(entry.State switch { WaitState.Free => "ok", WaitState.Paid or WaitState.Gone => "bad", WaitState.CheckFailed => "warn", _ => null })">
-        @WaitText.Row(entry, now)
+        @WaitText.Row(entry, now, Masked)
         @if (entry.IsFree)
         {
             <button type="button" class="b go" disabled="@Busy" @onclick="() => OnDownload.InvokeAsync(entry.VersionId)">@(Busy ? "Checking with Civitai…" : "Download")</button>
@@ -39,14 +53,14 @@
     {
         <div class="s">@freeIn</div>
     }
-    @if (entry.State is WaitState.Waiting or WaitState.Free && entry.Note is { } note)
+    @if (entry.State is WaitState.Waiting or WaitState.Free && note is { } shownNote)
     {
         @* A followed file: the row keeps the names it was added under, so the note says where "Open on Civitai" goes. *@
-        <div class="s note">@note</div>
+        <div class="s note">@shownNote</div>
     }
-    @if (Said is { } said)
+    @if (said is { } shownSaid)
     {
-        <div class="s warn said" role="status">@said</div>
+        <div class="s warn said" role="status">@shownSaid</div>
     }
 </div>
 
@@ -64,17 +78,23 @@
     /// <summary>The sentence of the last "Download" that did not queue (the panel clears it when the entry changes).</summary>
     [Parameter] public string? Said { get; set; }
 
+    /// <summary>The kind of that answer: a masked row shows the fixed sentence of the kind, never <see cref="Said"/> (#65).</summary>
+    [Parameter] public WaitlistDownloadResult? SaidKind { get; set; }
+
     /// <summary>"Download" was pressed: the panel asks the waitlist, which checks with Civitai first.</summary>
     [Parameter] public EventCallback<int> OnDownload { get; set; }
 
-    private (WaitlistEntry? Entry, bool Busy, string? Said, string Words) _shown;
+    /// <summary>An NSFW entry in SFW mode (#65): shown masked. The panel knows the mode.</summary>
+    [Parameter] public bool Masked { get; set; }
+
+    private (WaitlistEntry? Entry, bool Busy, string? Said, WaitlistDownloadResult? SaidKind, bool Masked, string Words) _shown;
 
     // The words that move with the clock (review round 1): "Free in 3 days" becomes "Free in 2 days" while the panel is open.
     private static string Words(WaitlistEntry entry, DateTimeOffset now) =>
         WaitText.Row(entry, now) + "|" + WaitText.FreeIn(entry.FreeAt, now);
 
     // Only a row whose entry, button, sentence or time left changed renders again: the panel renders on every change.
-    protected override bool ShouldRender() => _shown != (Entry, Busy, Said, Words(Entry, Clock.GetUtcNow()));
+    protected override bool ShouldRender() => _shown != (Entry, Busy, Said, SaidKind, Masked, Words(Entry, Clock.GetUtcNow()));
 
     private Task RemoveAsync() => Waitlist.RemoveAsync(Entry.VersionId);
 

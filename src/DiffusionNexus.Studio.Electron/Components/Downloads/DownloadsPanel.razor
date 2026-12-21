@@ -13,23 +13,20 @@
 
 @* The Downloads panel (#43): the one list of downloads, beside whatever page is open. The queue in the order the jobs
    were added; the waitlist of early-access LoRAs (#47), free ones first; the finished ones newest first. It renders on a
-   change of the list or the waitlist; the rows, the queue's line and the drive lines follow the progress themselves. *@
+   change of the list or the waitlist; the rows, the queue's line and the drive lines follow the progress themselves.
+   In SFW mode an NSFW download or waitlist entry is masked, never hidden (#65): the user put it there himself and must be
+   able to steer it. So nothing here is hidden, and every count includes the masked ones. *@
 @{
-    var set = ContentRules.Filter(Downloads.Current.Jobs, j => j.Request.IsNsfw, ContentModes.Mode);
-    var queue = set.Items.Where(j => j.State != DownloadState.Done).ToList();
-    var finished = set.Items.Where(j => j.State == DownloadState.Done).OrderByDescending(j => j.FinishedAt).ToList();
+    var jobs = Downloads.Current.Jobs;
+    var queue = jobs.Where(j => j.State != DownloadState.Done).ToList();
+    var finished = jobs.Where(j => j.State == DownloadState.Done).OrderByDescending(j => j.FinishedAt).ToList();
     var waitlist = Waitlist.Current;
-    var waiting = ContentRules.Filter(waitlist.Entries, e => e.IsNsfw, ContentModes.Mode);
-    var free = waiting.Items.Count(e => e.IsFree);
+    var waiting = waitlist.Entries;
+    var free = waiting.Count(e => e.IsFree);
     ForgetChangedSentences(waitlist);
     var onQueue = Panel.Tab == DownloadsPanelState.Queue;
     var onWaitlist = Panel.Tab == DownloadsPanelState.Waitlist;
     var onFinished = !onQueue && !onWaitlist;
-    // What SFW mode hides on this tab: nothing disappears silently.
-    var hidden = onWaitlist ? waiting.HiddenCount
-        : ContentModes.Mode == ContentMode.Sfw
-            ? Downloads.Current.Jobs.Count(j => j.Request.IsNsfw && (j.State == DownloadState.Done) != onQueue)
-            : 0;
 }
 <aside class="dl" aria-label="Downloads">
     <header>
@@ -40,7 +37,7 @@
         <button type="button" role="tab" class="@(onQueue ? "on" : null)" aria-selected="@(onQueue ? "true" : "false")"
                 @onclick="() => Panel.Open(DownloadsPanelState.Queue)"><span>Queue</span>@if (queue.Count > 0) { <span class="n">@queue.Count</span> }</button>
         <button type="button" role="tab" class="@(onWaitlist ? "on" : null)" aria-selected="@(onWaitlist ? "true" : "false")"
-                @onclick="() => Panel.Open(DownloadsPanelState.Waitlist)"><span>Waitlist</span>@if (waiting.Items.Count > 0) { <span class="n">@waiting.Items.Count</span> }@if (free > 0) { <span class="n hot">@free free</span> }</button>
+                @onclick="() => Panel.Open(DownloadsPanelState.Waitlist)"><span>Waitlist</span>@if (waiting.Count > 0) { <span class="n">@waiting.Count</span> }@if (free > 0) { <span class="n hot">@free free</span> }</button>
         <button type="button" role="tab" class="@(onFinished ? "on" : null)" aria-selected="@(onFinished ? "true" : "false")"
                 @onclick="() => Panel.Open(DownloadsPanelState.Finished)"><span>Finished</span>@if (finished.Count > 0) { <span class="n">@finished.Count</span> }</button>
     </div>
@@ -51,7 +48,7 @@
     else if (onWaitlist)
     {
         <div class="sum">
-            <span>@LibraryText.Count(waiting.Items.Count, "LoRA", "LoRAs")</span>
+            <span>@LibraryText.Count(waiting.Count, "LoRA", "LoRAs")</span>
             <button type="button" class="b check" disabled="@waitlist.Checking" @onclick="CheckDatesAsync">@(waitlist.Checking ? "Checking…" : "Check dates")</button>
             @if (free >= 2 || _downloadingAll)
             {
@@ -76,12 +73,14 @@
             {
                 <p class="dl-notice" role="status">@problem</p>
             }
-            @foreach (var entry in waiting.Items)
+            @foreach (var entry in waiting)
             {
                 <WaitlistRow @key="entry.VersionId" Entry="entry" Busy="_downloading.Contains(entry.VersionId)"
-                             Said="@(_said.TryGetValue(entry.VersionId, out var said) ? said.Text : null)" OnDownload="DownloadAsync" />
+                             Said="@(_said.TryGetValue(entry.VersionId, out var said) ? said.Text : null)"
+                             SaidKind="@(_said.TryGetValue(entry.VersionId, out var kind) ? kind.Result : null)" OnDownload="DownloadAsync"
+                             Masked="NsfwMask.Applies(entry.IsNsfw, ContentModes.Mode)" />
             }
-            @if (waiting.Items.Count == 0)
+            @if (waiting.Count == 0)
             {
                 <div class="empty2">Early-access LoRAs you want to wait for are listed here, with the time left.</div>
             }
@@ -113,10 +112,6 @@
                 <p class="dl-uncleared" role="status">@left could not be cleared: their files are not in the library yet.</p>
             }
         }
-        @if (hidden > 0)
-        {
-            <p class="dl-hidden">@hidden hidden by SFW mode</p>
-        }
     </div>
     <DownloadsDisk />
 </aside>
@@ -124,7 +119,8 @@
 @if (_forget is { } forgetting)
 {
     <Dialog Title="Remove it from the list?" ConfirmLabel="Remove" OnConfirm="() => ForgetAsync(forgetting)" OnCancel="() => _forget = null">
-        <p>The file stays where it is and is not in the library: @forgetting.FinalPath</p>
+        @* A masked job's question names its folder only (#65): the path holds the file's name. *@
+        <p>The file stays where it is and is not in the library: @(NsfwMask.Applies(forgetting.Request.IsNsfw, ContentModes.Mode) ? DownloadText.Folder(forgetting, masked: true) : forgetting.FinalPath)</p>
     </Dialog>
 }
 
@@ -210,8 +206,9 @@
     private readonly HashSet<int> _downloading = [];
 
     // The sentence of the last "Download" that did not queue, by the entry's version id after the call (a followed file's
-    // new one), with the entry as that answer left it: it goes when the entry changes again.
-    private readonly Dictionary<int, (string Text, DiffusionNexus.Studio.Downloads.Waitlist.WaitlistEntry? For)> _said = [];
+    // new one), with the answer's kind (a masked row chooses its sentence by it, #65 review round 2) and the entry as that
+    // answer left it: it goes when the entry changes again.
+    private readonly Dictionary<int, (string Text, WaitlistDownloadResult Result, DiffusionNexus.Studio.Downloads.Waitlist.WaitlistEntry? For)> _said = [];
 
     /// <summary>"Download" on a row: the waitlist checks with Civitai first; a sentence goes under the row it names.</summary>
     private async Task DownloadAsync(int versionId)
@@ -234,8 +231,9 @@
     }
 
     /// <summary>
-    /// "Download all free ones": each free entry the tab shows, one after the other in its order. Never through
-    /// <c>DownloadAllFreeAsync</c>, which knows no content mode: an entry SFW mode hides is never downloaded from here.
+    /// "Download all free ones": each free entry the tab shows, one after the other in its order, the masked NSFW ones of SFW
+    /// mode too (#65): the tab shows and counts every entry, so the run takes what the count says. Run here, not through
+    /// <c>DownloadAllFreeAsync</c>, so each row shows its own "Checking with Civitai…" and its own sentence.
     /// </summary>
     private async Task DownloadAllAsync()
     {
@@ -247,8 +245,7 @@
         StateHasChanged();
         try
         {
-            var shown = ContentRules.Filter(Waitlist.Current.Entries, e => e.IsNsfw, ContentModes.Mode).Items;
-            foreach (var versionId in shown.Where(e => e.IsFree).Select(e => e.VersionId).ToList())
+            foreach (var versionId in Waitlist.Current.Entries.Where(e => e.IsFree).Select(e => e.VersionId).ToList())
             {
                 await DownloadAsync(versionId);
                 StateHasChanged();
@@ -274,13 +271,13 @@
             return;
         }
 
-        _said[answer.VersionId] = (answer.Text, Waitlist.Current.Entries.FirstOrDefault(e => e.VersionId == answer.VersionId));
+        _said[answer.VersionId] = (answer.Text, answer.Result, Waitlist.Current.Entries.FirstOrDefault(e => e.VersionId == answer.VersionId));
     }
 
     // A sentence belongs to the entry as its answer left it; a later change of that entry (or its leaving) takes it away.
     private void ForgetChangedSentences(DiffusionNexus.Studio.Downloads.Waitlist.WaitlistSnapshot waitlist)
     {
-        foreach (var (versionId, (_, said)) in _said.ToList())
+        foreach (var (versionId, (_, _, said)) in _said.ToList())
         {
             if (!Equals(waitlist.Entries.FirstOrDefault(e => e.VersionId == versionId), said))
                 _said.Remove(versionId);

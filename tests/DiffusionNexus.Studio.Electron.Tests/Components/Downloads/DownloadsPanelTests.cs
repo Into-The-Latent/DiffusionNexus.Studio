@@ -103,13 +103,51 @@ public sealed class DownloadsPanelTests : BunitContext
         Panel.IsOpen.Should().BeFalse();
     }
 
+    // #65: the footer counts every job, as the panel lists every job; one NSFW job alone is masked.
     [Fact]
-    public void SfwMode_CountsOnlyWhatShows()
+    public void SfwMode_OneNsfwJob_IsMasked_AndCounted()
     {
         _mode.Mode = ContentMode.Sfw;
-        Jobs(Running(), Running("Hidden one", key: "b", nsfw: true));
+        Jobs(SecretRunning());
 
-        Render<DownloadsFooterCell>().Find(".dlcell").TextContent.Trim().Should().Be("Plastic Toy World · 178.0 MB left · 2.0 MB/s");
+        var cell = Render<DownloadsFooterCell>().Find(".dlcell");
+
+        cell.TextContent.Trim().Should().Be("Mi… NSFW · 178.0 MB left · 2.0 MB/s");
+        ShowsNoName(cell);
+    }
+
+    [Fact]
+    public void SfwMode_CountsTheNsfwJobs()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Running(), SecretRunning(),
+            Job(Secret("f"), DownloadState.Failed, failure: DownloadFailureKind.Gone, message: "This file is no longer there."));
+
+        var cut = Render<DownloadsFooterCell>();
+
+        cut.Find(".dlcell").TextContent.Trim().Should().Be("2 downloads · 356.0 MB left · 4.0 MB/s1 failed");
+        ShowsNoName(cut.Find(".dlcell"));
+    }
+
+    [Fact]
+    public void NsfwMode_OneNsfwJob_IsNamed()
+    {
+        Jobs(SecretRunning());
+
+        Render<DownloadsFooterCell>().Find(".dlcell").TextContent.Trim().Should().Be("Mihaila Krea · 178.0 MB left · 2.0 MB/s");
+    }
+
+    [Fact]
+    public void AModeSwitch_MasksTheFootersName_AndUnmasksIt()
+    {
+        Jobs(SecretRunning());
+        var cut = Render<DownloadsFooterCell>();
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => cut.Find(".dlcell").TextContent.Trim().Should().StartWith("Mi… NSFW · "), Patience);
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.Find(".dlcell").TextContent.Trim().Should().StartWith("Mihaila Krea · "), Patience);
     }
 
     [Fact]
@@ -353,17 +391,314 @@ public sealed class DownloadsPanelTests : BunitContext
         line.TextContent.Should().Contain("Drive X:").And.Contain("900.0 MB free · 406.0 MB still to come");
     }
 
+    // ---------- #65: in SFW mode an NSFW job is shown masked, never hidden ----------
+
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    private const string SecretFolder = @"X:\Fixture\Loras\Krea 2";
+    private const string SecretPath = SecretFolder + @"\mihaila_krea_v3.safetensors";
+
+    // Everything that names the NSFW model: its name, its version's name, its file's name and its picture.
+    private static readonly string[] SecretNames = ["Mihaila", "Velvet", "mihaila_krea_v3", "secret.jpeg"];
+
+    private static DownloadRequest Secret(string key = "s") =>
+        Request("Mihaila Krea", key, nsfw: true, folder: SecretFolder, picture: "https://image.civitai.com/x/width=450/secret.jpeg")
+            with { Detail = "v3 Velvet · Krea 2", FileName = "mihaila_krea_v3.safetensors" };
+
+    private static DownloadJob SecretRunning(string key = "s") => Job(Secret(key), DownloadState.Running, 50 * MB, 228 * MB, 2 * MB);
+
+    // No text and no attribute of the element holds a name (case ignored).
+    private static void ShowsNoName(AngleSharp.Dom.IElement element)
+    {
+        foreach (var name in SecretNames)
+            element.OuterHtml.Should().NotContainEquivalentOf(name);
+    }
+
+    private static AngleSharp.Dom.IElement Masked(IRenderedComponent<DownloadsPanel> cut) => cut.Find(".job.masked");
+
     [Fact]
-    public void SfwMode_HidesNsfwJobs_AndSaysHowMany()
+    public void SfwMode_ShowsAnNsfwJobMasked_BesideTheSafeOne()
     {
         _mode.Mode = ContentMode.Sfw;
-        Jobs(Running(), Running("Hidden one", key: "b", nsfw: true));
+        Jobs(Running(), SecretRunning());
 
         var cut = OpenPanel();
 
-        Rows(cut).Should().ContainSingle();
-        cut.Find(".dl-hidden").TextContent.Should().Be("1 hidden by SFW mode");
-        cut.Markup.Should().NotContain("Hidden one");
+        var rows = Rows(cut);
+        rows.Should().HaveCount(2);
+        rows[0].ClassList.Should().NotContain("masked");
+        rows[0].QuerySelector(".t")!.TextContent.Should().Be("Plastic Toy World");
+        var masked = rows[1];
+        masked.ClassList.Should().Contain("masked");
+        masked.QuerySelector(".t")!.TextContent.Should().Be("Mi…NSFW");
+        masked.QuerySelector(".t")!.GetAttribute("title").Should().Be("Mi…");
+        masked.QuerySelector(".t .chip.nsfw")!.TextContent.Should().Be("NSFW");
+        masked.QuerySelector(".th")!.GetAttribute("style").Should().BeNull("no picture of an NSFW model in SFW mode");
+        masked.QuerySelector(".th svg").Should().NotBeNull("the box icon instead");
+        masked.QuerySelector(".m")!.TextContent.Should().Be("from a link");
+        masked.QuerySelector(".s")!.TextContent.Should().Be("50.0 MB of 228.0 MB · 2.0 MB/s · 1 min left");
+        masked.QuerySelector(".pbar").Should().NotBeNull();
+        Buttons(masked).Should().Equal("Pause", "Cancel");
+        ShowsNoName(masked);
+
+        // Nothing is hidden, so nothing says so; every count holds the masked job too.
+        cut.Markup.Should().NotContain("hidden by SFW mode");
+        cut.Find(".dl .tabs button .n").TextContent.Should().Be("2");
+        cut.Find(".dl .sum span").TextContent.Should().Be("2 running · 356.0 MB left · 4.0 MB/s");
+        cut.Find(".disk .row").TextContent.Should().Contain("356.0 MB still to come");
+    }
+
+    [Fact]
+    public void SfwMode_AMaskedModel_NamesItsKindOnly()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Secret() with { Kind = DownloadKind.Checkpoint }, DownloadState.Queued));
+
+        var masked = Masked(OpenPanel());
+
+        masked.QuerySelector(".m")!.TextContent.Should().Be("Checkpoint · from a link");
+        ShowsNoName(masked);
+    }
+
+    [Fact]
+    public void SfwMode_TheMaskedRowsButtons_ActOnItsJob()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var secret = SecretRunning();
+        Jobs(Running(), secret);
+        var cut = OpenPanel();
+
+        Masked(cut).QuerySelectorAll(".act button").Single(b => b.GetAttribute("title") == "Pause").Click();
+        _downloads.Calls.Should().Equal(("Pause", secret.Id));
+
+        Jobs(Running(), secret with { State = DownloadState.Paused, BytesPerSecond = 0 });
+        _downloads.RaiseChanged();
+        cut.WaitForAssertion(() => Buttons(Masked(cut)).Should().Equal("Continue", "Cancel"), Patience);
+        Masked(cut).QuerySelectorAll(".act button").Single(b => b.GetAttribute("title") == "Continue").Click();
+        _downloads.Calls.Last().Should().Be(("Resume", secret.Id));
+
+        // Cancel with bytes on the disk asks; the question names nothing of the model.
+        Masked(cut).QuerySelectorAll(".act button").Single(b => b.GetAttribute("title") == "Cancel").Click();
+        cut.Find(".dlg h3").TextContent.Should().Be("Cancel this download?");
+        ShowsNoName(cut.Find(".dlg"));
+        cut.Find(".dlg-go").Click();
+        _downloads.Calls.Last().Should().Be(("Remove", secret.Id));
+    }
+
+    [Fact]
+    public void SfwMode_AFinishedNsfwJob_IsMasked_AndOpensItsFolder()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture\Loras", true)] });
+        var at = DateTimeOffset.UtcNow;
+        var secret = Job(Secret(), DownloadState.Done, 228 * MB, 228 * MB, finalPath: SecretPath, finishedAt: at.AddMinutes(1)) with { FileSha256 = "AB" };
+        Jobs(Job(Request("Safe one", "f"), DownloadState.Done, finalPath: @"X:\Fixture\Loras\safe.safetensors", finishedAt: at), secret);
+
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(2), Patience);
+        var masked = Masked(cut);
+        masked.QuerySelector(".t")!.TextContent.Should().Be("Mi…NSFW");
+        masked.QuerySelector(".s")!.TextContent.Should().StartWith("In your library · checked · ");
+        masked.QuerySelector(".path")!.TextContent.Should().Be(SecretFolder);
+        masked.QuerySelector(".path")!.GetAttribute("title").Should().Be(SecretFolder);
+        ShowsNoName(masked);
+        cut.FindAll(".dl .tabs button")[2].QuerySelector(".n")!.TextContent.Should().Be("2");
+        cut.Find(".dl .sum span").TextContent.Should().Be("2 downloads");
+        cut.Markup.Should().NotContain("hidden by SFW mode");
+
+        // "Open folder" opens Explorer at the file, outside Studio.
+        masked.QuerySelectorAll(".act button").Single(b => b.GetAttribute("title") == "Open folder").Click();
+        _shell.ShownItems.Should().Equal(SecretPath);
+    }
+
+    [Fact]
+    public void SfwMode_TheRemoveQuestionOfAMaskedJob_NamesTheFolderOnly()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var secret = Job(Secret(), DownloadState.Done, finalPath: SecretPath, finishedAt: DateTimeOffset.UtcNow,
+            message: "The file is saved, but Studio could not add it to the library: it is still opening.") with { HandOverOpen = true };
+        Jobs(secret);
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.WaitForAssertion(() => Masked(cut).QuerySelectorAll(".text-button").Should().HaveCount(2), Patience);
+        Masked(cut).QuerySelectorAll(".text-button").Single(b => b.TextContent == "Remove").Click();
+
+        cut.Find(".dlg h3").TextContent.Should().Be("Remove it from the list?");
+        cut.Find(".dlg-body").TextContent.Trim().Should().Be($"The file stays where it is and is not in the library: {SecretFolder}");
+        ShowsNoName(cut.Find(".dlg"));
+        cut.Find(".dlg-go").Click();
+        _downloads.Calls.Should().Equal(("Remove", secret.Id));
+    }
+
+    // ---------- review round 2 of #65: a masked job shows no free text, only Studio's fixed sentence of its state ----------
+
+    // A message that names the model in every way the earlier rounds met: the masked row must show none of it.
+    private const string Hostile =
+        @"Mihaila Krea failed to download: connection reset X:\Loras\mihaila_krea_v2.safetensors %22Mihaila%20Krea%22 v3 Velvet";
+
+    // A folder that holds no name, so the whole markup can be searched.
+    private const string PlainFolder = @"X:\Fixture\Loras\Sorted";
+
+    private static readonly string[] HostileNames = ["Mihaila", "Krea", "Velvet", "mihaila_krea", "connection reset", "secret.jpeg"];
+
+    private static DownloadRequest Plain() => Secret() with { TargetDirectory = PlainFolder };
+
+    private static void ShowsNothingOfTheMessage(AngleSharp.Dom.IElement element)
+    {
+        foreach (var name in HostileNames)
+            element.OuterHtml.Should().NotContainEquivalentOf(name);
+    }
+
+    // The table, written out here and not taken from the code: a new kind gets the sentence of any other kind.
+    private static string MaskedSentenceOf(DownloadFailureKind kind) => kind switch
+    {
+        DownloadFailureKind.NeedsKey => "A key is needed for this download. Add one in Settings.",
+        DownloadFailureKind.Refused => "The site refused this download. Switch to NSFW mode to read why.",
+        DownloadFailureKind.Gone => "This file is no longer there.",
+        DownloadFailureKind.Damaged => "The file arrived damaged and was removed. \"Try again\" downloads it again.",
+        DownloadFailureKind.NoSpace => "Not enough room on the drive. Switch to NSFW mode to read how much is needed.",
+        DownloadFailureKind.FolderUnusable => "The folder cannot be written to. Switch to NSFW mode to read which.",
+        DownloadFailureKind.Connection => "The connection broke off. What is there is kept; \"Try again\" goes on from it.",
+        // Not "the download failed" (review round 3): a removal that did not finish has this kind too.
+        _ => "Something went wrong with this download. Switch to NSFW mode to read what.",
+    };
+
+    public static TheoryData<DownloadFailureKind> EveryFailureKind => [.. Enum.GetValues<DownloadFailureKind>()];
+
+    [Theory]
+    [MemberData(nameof(EveryFailureKind))]
+    public void SfwMode_AFailedMaskedJob_ShowsTheFixedSentenceOfItsKind_NeverItsMessage(DownloadFailureKind kind)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Plain(), DownloadState.Failed, 20 * MB, 228 * MB, failure: kind, message: Hostile, finalPath: PlainFolder + @"\mihaila_krea_v3.safetensors"));
+
+        var masked = Masked(OpenPanel());
+
+        masked.QuerySelector(".s.bad")!.FirstChild!.TextContent.Trim().Should().Be(MaskedSentenceOf(kind));
+        masked.QuerySelectorAll(".s.bad .text-button").Select(t => t.TextContent).Should()
+            .Equal(kind == DownloadFailureKind.NeedsKey ? ["Open Settings"] : []);
+        ShowsNothingOfTheMessage(masked);
+        Buttons(masked).Should().Equal("Try again", "Remove");
+    }
+
+    [Fact]
+    public void SfwMode_AFinishedMaskedJobsWarning_WithAnOpenHandOver_IsTheFixedSentence()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Plain(), DownloadState.Done, finalPath: PlainFolder + @"\mihaila_krea_v3.safetensors", finishedAt: DateTimeOffset.UtcNow,
+            message: Hostile) with { HandOverOpen = true });
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.WaitForAssertion(() => Masked(cut).QuerySelector(".s.warn")!.TextContent
+            .Should().StartWith("The file is saved, but something is left to do. Switch to NSFW mode to read what."), Patience);
+        Masked(cut).QuerySelector(".s.warn")!.FirstChild!.TextContent.Trim()
+            .Should().Be("The file is saved, but something is left to do. Switch to NSFW mode to read what.");
+        Masked(cut).QuerySelectorAll(".s.warn .text-button").Select(b => b.TextContent).Should().Equal("Add it to the library", "Remove");
+        Masked(cut).QuerySelector(".path")!.TextContent.Should().Be(PlainFolder);
+        ShowsNothingOfTheMessage(Masked(cut));
+    }
+
+    [Fact]
+    public void SfwMode_AFinishedMaskedJobsMessage_WithoutAHandOver_IsTheNeutralSentence()
+    {
+        // "The file is no longer there: {path}", "It was removed, but the list … could not be saved: …": not "saved".
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Plain(), DownloadState.Done, finalPath: PlainFolder + @"\mihaila_krea_v3.safetensors", finishedAt: DateTimeOffset.UtcNow,
+            message: Hostile));
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.WaitForAssertion(() => Masked(cut).QuerySelector(".s.warn")!.TextContent.Trim()
+            .Should().Be("Switch to NSFW mode to read this message."), Patience);
+        ShowsNothingOfTheMessage(Masked(cut));
+    }
+
+    [Theory]
+    [InlineData(DownloadState.Queued)]
+    [InlineData(DownloadState.Running)]
+    [InlineData(DownloadState.Paused)]
+    public void SfwMode_AMaskedJobInAnotherState_ShowsNothingOfItsMessage(DownloadState state)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Plain(), state, 20 * MB, 228 * MB, 2 * MB, message: Hostile));
+
+        ShowsNothingOfTheMessage(Masked(OpenPanel()));
+    }
+
+    [Theory]
+    [InlineData(DownloadState.Queued)]
+    [InlineData(DownloadState.Running)]
+    [InlineData(DownloadState.Paused)]
+    public void MaskedMessage_InAnotherState_IsTheNeutralSentence(DownloadState state) =>
+        DownloadText.MaskedMessage(Job(Plain(), state, message: Hostile)).Should().Be("Switch to NSFW mode to read this message.");
+
+    [Fact]
+    public void MaskedMessage_OfNoMessage_IsNone()
+    {
+        DownloadText.MaskedMessage(Job(Plain(), DownloadState.Failed, failure: DownloadFailureKind.Other)).Should().BeNull();
+        DownloadText.MaskedMessage(Job(Plain(), DownloadState.Done)).Should().BeNull();
+    }
+
+    [Fact]
+    public void SfwMode_AFinishedMaskedJobWithoutAMessage_ShowsNoMessageLine()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Job(Plain(), DownloadState.Done, finalPath: PlainFolder + @"\mihaila_krea_v3.safetensors", finishedAt: DateTimeOffset.UtcNow));
+        var cut = OpenPanel(DownloadsPanelState.Finished);
+
+        cut.WaitForAssertion(() => Masked(cut).QuerySelector(".s.ok")!.TextContent.Should().StartWith("Saved · "), Patience);
+        Masked(cut).QuerySelectorAll(".s.warn").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NsfwMode_AFailedNsfwJob_ShowsItsMessageUnchanged()
+    {
+        Jobs(Job(Plain(), DownloadState.Failed, 20 * MB, 228 * MB, failure: DownloadFailureKind.Other, message: Hostile));
+
+        OpenPanel().Find(".job .s.bad").TextContent.Trim().Should().Be(Hostile);
+    }
+
+    [Fact]
+    public void AModeSwitch_UnmasksTheRow_AndMasksItAgain()
+    {
+        // The row alone: it renders on the mode's change itself, not only when the panel passes it something.
+        var secret = SecretRunning();
+        Jobs(secret);
+        var row = Render<DownloadRow>(p => p.Add(r => r.JobId, secret.Id));
+        row.Find(".t").TextContent.Should().Be("Mihaila Krea");
+
+        _mode.SetModeAsync(ContentMode.Sfw);
+        row.WaitForAssertion(() => row.Find(".t").TextContent.Should().Be("Mi…NSFW"), Patience);
+        ShowsNoName(row.Find(".job"));
+
+        _mode.SetModeAsync(ContentMode.Nsfw);
+        row.WaitForAssertion(() => row.Find(".t").TextContent.Should().Be("Mihaila Krea"), Patience);
+        row.Find(".m").TextContent.Should().Be("v3 Velvet · Krea 2 · from a link");
+    }
+
+    [Fact]
+    public void NsfwMode_AnNsfwJobsRow_IsUnchanged()
+    {
+        Jobs(SecretRunning(), Job(Secret("f"), DownloadState.Failed, 20 * MB, 228 * MB, failure: DownloadFailureKind.Other,
+            message: "The file is in use by another program right now: " + SecretPath, finalPath: SecretPath));
+
+        var rows = Rows(OpenPanel());
+
+        rows[0].MarkupMatches(
+            """
+            <div class="job running">
+              <div class="th" style="background-image:url('https://image.civitai.com/x/width=450/secret.jpeg')"></div>
+              <div class="t" title="Mihaila Krea">Mihaila Krea</div>
+              <div class="act">
+                <button type="button" title="Pause" aria-label="Pause"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"></path></svg></button>
+                <button type="button" title="Cancel" aria-label="Cancel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+              </div>
+              <div class="m">v3 Velvet · Krea 2 · from a link</div>
+              <div class="pbar"><i style="width:21.9%"></i></div>
+              <div class="s">50.0 MB of 228.0 MB · 2.0 MB/s · 1 min left</div>
+            </div>
+            """);
+        rows[1].QuerySelector(".s.bad")!.TextContent.Trim().Should().Be("The file is in use by another program right now: " + SecretPath);
     }
 
     [Fact]
@@ -397,17 +732,20 @@ public sealed class DownloadsPanelTests : BunitContext
         row.WaitForAssertion(() => row.Find(".s.bad").TextContent.Should().StartWith("Civitai wants a key for this download."));
     }
 
+    // #65: a switch to SFW masks the NSFW job and leaves the queue's line and the drive lines as they were.
     [Fact]
-    public void AModeSwitch_ChangesTheQueueLineAndTheDriveLines_AtOnce()
+    public void AModeSwitch_MasksTheRow_AndChangesNoCount()
     {
-        Jobs(Running(), Job(Request("Hidden", "b", nsfw: true), DownloadState.Queued));
+        Jobs(Running(), Job(Secret("b"), DownloadState.Queued));
         var cut = OpenPanel();
         cut.Find(".dl .sum span").TextContent.Should().Be("1 running · 1 waiting · 406.0 MB left · 2.0 MB/s");
 
         _mode.SetModeAsync(ContentMode.Sfw);
 
-        cut.WaitForAssertion(() => cut.Find(".dl .sum span").TextContent.Should().Be("1 running · 178.0 MB left · 2.0 MB/s"));
-        cut.Find(".disk .row").TextContent.Should().Contain("178.0 MB still to come");
+        cut.WaitForAssertion(() => Masked(cut).QuerySelector(".t")!.TextContent.Should().Be("Mi…NSFW"), Patience);
+        cut.Find(".dl .sum span").TextContent.Should().Be("1 running · 1 waiting · 406.0 MB left · 2.0 MB/s");
+        cut.Find(".disk .row").TextContent.Should().Contain("406.0 MB still to come");
+        Rows(cut).Should().HaveCount(2);
     }
 
     private static DownloadJob OpenHandOver(string title = "Not in yet", string key = "h") =>

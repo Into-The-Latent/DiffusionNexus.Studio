@@ -121,8 +121,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it.
   - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
     means for its items. SFW **hides** (never blurs), so hidden items cannot be selected or sent.
-  - **The exceptions: what the user asked for by its link is shown** (the owner on 2026-12-21: "The user should be in
-    control of the app… definitely show it"). The three below; only the first two blur, and no other place does. A blurred
+  - **The exceptions: what the user asked for himself is shown** (the owner on 2026-12-21: "The user should be in
+    control of the app… definitely show it"). The four below; only the first two blur, the last masks, and no other place does either. A blurred
     picture is never sharp in SFW mode **and never draggable** (a drag picture is the image's own bitmap without the CSS
     blur: `draggable="false"` on the blurred `img`, `-webkit-user-drag: none` as the second guard), and no hover, focus or
     click takes a blur away. A picture that is not blurred keeps its drag (the recipe's in NSFW mode, as before #66).
@@ -140,6 +140,14 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     - **A recipe's "LoRAs and models used"** (#66, the owner's choice): in every recipe, also a safe picture's, SFW mode
       lists the NSFW models too, each with an "NSFW" badge and its safe picture or none; nothing there is hidden or
       counted as hidden, because "Download the missing" must download all that is missing.
+    - **The Downloads panel** (#65, the owner on 2026-12-21: "how about we show the first 2 letters and then a NSFW
+      label"): the panel (Queue, Waitlist, Finished), its footer cell and its questions **mask** an NSFW download or
+      waitlist entry in SFW mode, never hide it: everything there is something the user put there himself, and he
+      must be able to watch, pause, cancel and remove it. `NsfwMask` (Core) is the one mask: the first two text
+      elements of the name and "…" (`Mihaila Krea` → `Mi…`), then an "NSFW" badge; no picture and nothing else that
+      names the model (details under Downloads). Every count there includes the masked ones; the panel has no "N
+      hidden by SFW mode" any more. No other page masks: Browse Civitai, the LoRA Viewer, the Gallery, Datasets, the
+      search box, the recipes and the notices keep their rules.
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
   - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts. An entry with
@@ -183,7 +191,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - `ViewerSession` is shared by two Blazor sessions; events are marshalled with `InvokeAsync` (the link's
     dispatcher). `ElectronDetection.IsActive` is the safe Electron check (the library's throws in tests).
 - **Downloads in the shell** (#43): the footer's `DownloadsFooterCell` (what downloads, left, speed, "N failed"; it renders
-  itself on the queue's events) opens `DownloadsPanel`, a column right of `<main>` in `.body` (390 px, 340 px under
+  itself on the queue's events; it counts every job and every waitlist entry, #65) opens `DownloadsPanel`, a column right of `<main>` in `.body` (390 px, 340 px under
   1,100 px), per window through `DownloadsPanelState`. `MainLayout` renders the one `DownloadDialog` while `DownloadPrompt`
   has one, and the toast "N downloads added" with "Show". The docked viewer covers the panel as it covers the page.
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it),
@@ -550,9 +558,32 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   - **One library read per dialog step** (review round 2): the plural forms `RefreshAsync(offers)` and
     `RequestsAsync(picks)` read the library once for all models; the dialog of several uses them (opening, adding). Its
     waiting line says "Asking Civitai" only for a link; a handed-over offer and several say "Checking your library".
-- **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the footer, the panel
-  and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere in them (the one exception of the
-  downloads is Browse's blurred card of a pasted link, never sharp), and "N hidden by SFW mode".
+- **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the dialog goes
+  through `ContentRules`; in SFW mode no NSFW picture anywhere in the downloads (the one exception of the downloads is
+  Browse's blurred card of a pasted link, never sharp).
+  - **The panel, its footer cell and its questions mask, never hide** (#65, the shell's exception for the panel): in SFW mode an NSFW
+    job (`NsfwMask.Applies(Request.IsNsfw, mode)`) is listed like any other, as `div.job.masked`: the title is
+    `NsfwMask.Name(Title)` (its `title` attribute too) and a `chip nsfw` badge; the box icon, never its picture; the meta line
+    without `Detail` (it holds the version's name; the request has no field of its own for the base model, and the text is
+    never parsed): "from {AskedBy}", a model's "{kind} · from {AskedBy}"; the state words, the bar and the folder
+    (`DownloadText.Folder(job, masked: true)`, never the path with the file name) as always, and every button acting on
+    its job ("Open folder" opens Explorer at the file, outside Studio).
+    - **A masked entry shows no free text** (review round 2 of #65): scrubbing unknown text cannot be made safe, every
+      round found another spelling. Its message is `DownloadText.MaskedMessage`, chosen by the job's state and
+      `DownloadFailureKind` alone, never taken from `job.Message`: a fixed sentence per kind ("A key is needed for this
+      download. Add one in Settings.", "This file is no longer there.", …); where the real sentence holds numbers or a reason,
+      "… Switch to NSFW mode to read why." (any kind it does not name: "Something went wrong with this download. Switch
+      to NSFW mode to read what.", never "the download failed": a removal that did not finish has that kind too, review
+      round 3); a finished job with an open hand-over "The file is saved, but something is left to do. Switch to NSFW mode to
+      read what."; any other message "Switch to NSFW mode to read this message.". The buttons are decided as always.
+    - A waitlist entry's "Download" answer goes to the row with its kind (`WaitlistRow.SaidKind`); the masked row shows
+      `WaitText.MaskedSaid`: still in early access made again from the entry's date (`WaitText.StillEarlyAccess`), the
+      fixed sentences of no LoRA folder, not on the list and Civitai not reached, anything else "It could not be downloaded.
+      Switch to NSFW mode to read why.".
+    A row renders on the mode's change itself, so a switch never leaves a
+    name on screen. "Remove it from the list?" names a masked job's folder only; "Cancel this download?" names nothing.
+    The footer names one masked job "Mi… NSFW · … left". The queue's line, the drive lines (`DownloadsLive.Jobs`), the tabs'
+    numbers and the footer count every job; there is no "N hidden by SFW mode" in the panel. NSFW mode is unchanged.
   - **`DownloadAsk.ShowNsfw`** (#63): Browse's "Download {n}" of a pasted address (never a bare number) sets it (`DownloadPrompt.Ask(offers, askedBy,
     showNsfw)`), because the page shows that NSFW model in SFW mode. The dialog of several then neither leaves out nor
     unticks an NSFW row, also when the mode is switched while it is open; it shows no picture. Without it the dialog of
@@ -713,10 +744,18 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     and in green "{n} free"; rows are `WaitlistRow`, rendered only when their entry changed), the footer's "{n} now free"
     (on every page; it opens the tab and downloads nothing), and **one button, `WaitButton`** ("Wait 3 days" / "On the
     waitlist", `WaitText.Button`) on a Browse card in early access, in the dialog's early-access row (not in the dialog of
-    several) and in the LoRA Viewer block. A paid version and a model that is not a LoRA never get it. SFW mode hides NSFW
-    entries ("N hidden by SFW mode") and the footer does not count them. **"Download" and "Download all free ones" run in the
-    panel** (review round 1): the latter is each free entry the tab shows, one after the other (never the service's
-    `DownloadAllFreeAsync`, which knows no content mode); a sentence of a "Download" that did not queue shows under the row
+    several) and in the LoRA Viewer block. A paid version and a model that is not a LoRA never get it. **SFW mode masks an
+    NSFW entry, never hides it** (#65): the panel passes `WaitlistRow.Masked` (part of the row's change check); the row shows
+    `NsfwMask.Name(ModelName)` and the badge, no picture, the base model alone on its meta line (never `VersionName`), and
+    its notes through `WaitText.MaskedNote` (`WaitText.Row(entry, now, masked)` for a gone one): a followed file's and an
+    "already on your waitlist" note quote the new model's names, so they say the same "under another name"; a note Studio
+    did not write (the old app's list) is left out, on a gone row `GoneText` instead. The notes' copy lives in `WaitText`
+    beside their masked forms (a masked note is one of Studio's fixed sentences or nothing). A masked row's sentence of a
+    "Download" that did not queue is chosen by the answer's kind, never its text (`WaitText.MaskedSaid`, #65 review round 2;
+    the panel keeps the kind beside the text and passes `SaidKind`). The tab's numbers, "{n} free", the footer's "{n} now free" and "Download all free ones" include
+    the masked entries. **"Download" and "Download all free ones" run in the panel** (review round 1): the latter is each
+    free entry the tab shows, one after the other (not the service's `DownloadAllFreeAsync`, so each row shows its own
+    "Checking with Civitai…" and its own sentence); a sentence of a "Download" that did not queue shows under the row
     of `WaitlistDownload.VersionId` (a followed file's new id) until that entry changes, none for Gone and Paid (the state
     line says it). Components read "now" from `TimeProvider` (registered in `AddStudioDownloads`), so tests set the clock.
 
@@ -756,7 +795,7 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   - Installed, early access and paid are the newest version's, by the offers' rule (`CivitaiOffers.StateOf`): a card, a tick
     and the dialog never disagree. Early access and Paid never stack. Each is hidden only by its own tick; "Show them"
     brings back exactly the number it names (what SFW mode hides is counted there only). **A link ignores the ticks and the
-    mode** (#63, the shell's one exception; the mode only for an address, never a bare number, review round 2): its NSFW
+    mode** (#63, the shell's first exception; the mode only for an address, never a bare number, review round 2): its NSFW
     model is shown in SFW mode, never "hidden by SFW mode" (`HiddenBySfw` counts only what is really hidden); the card shows
     the safe picture, else its picture blurred (`BrowseCard.IsBlurredIn`; the tile takes that picture's ratio), and the
     badge "NSFW" first; the notes say "This model is marked NSFW on Civitai. It is shown because you pasted its link; in SFW

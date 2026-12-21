@@ -277,20 +277,233 @@ public sealed class WaitlistPanelTests : BunitContext
         OpenOnWaitlist().Find(".list > .dl-notice").TextContent.Should().Be("The waitlist could not be saved: The disk is full.");
     }
 
+    // ---------- #65: in SFW mode an NSFW entry is shown masked, never hidden ----------
+
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    // Everything that names the NSFW entry: its name, its version's name, its file's name and its picture.
+    private static readonly string[] SecretNames = ["Velvet", "Secret", "velvet_secret", "nsfw.jpeg"];
+
+    private static WaitlistEntry Secret(int versionId = 2, WaitState state = WaitState.Free, int days = -1, string? note = null) =>
+        Entry(versionId, "Velvet Mihaila", "V4 Secret", Now.AddDays(days), state, note, nsfw: true, picture: "https://image.civitai.com/x/nsfw.jpeg")
+            with { FileName = "velvet_secret.safetensors" };
+
+    private static void ShowsNoName(AngleSharp.Dom.IElement element)
+    {
+        foreach (var name in SecretNames)
+            element.OuterHtml.Should().NotContainEquivalentOf(name);
+    }
+
     [Fact]
-    public void AnNsfwEntry_InSfwMode_ShowsNoNsfwPicture()
+    public void AnNsfwEntry_InSfwMode_IsShownMasked_AndCounted()
     {
         _mode.Mode = ContentMode.Sfw;
-        Entries(
-            Entry(1, "Safe one", picture: "https://image.civitai.com/x/safe.jpeg"),
-            Entry(2, "Nsfw one", nsfw: true, picture: "https://image.civitai.com/x/nsfw.jpeg", freeAt: Now.AddDays(-1), state: WaitState.Free));
+        Entries(Entry(1, "Safe one", picture: "https://image.civitai.com/x/safe.jpeg"), Secret());
 
         var cut = OpenOnWaitlist();
 
-        cut.Markup.Should().NotContain("nsfw.jpeg").And.NotContain("Nsfw one");
+        var rows = cut.FindAll(".job");
+        rows.Should().HaveCount(2);
+        var masked = cut.Find(".job.masked");
+        masked.QuerySelector(".t")!.TextContent.Should().Be("Ve…NSFW");
+        masked.QuerySelector(".t")!.GetAttribute("title").Should().Be("Ve…");
+        masked.QuerySelector(".t .chip.nsfw")!.TextContent.Should().Be("NSFW");
+        masked.QuerySelector(".th")!.GetAttribute("style").Should().BeNull("no picture of an NSFW entry in SFW mode");
+        masked.QuerySelector(".th svg").Should().NotBeNull();
+        masked.QuerySelector(".m")!.TextContent.Should().Be("Krea 2", "the base model only, never the version's name");
+        masked.QuerySelector(".s")!.TextContent.Replace("Download", "").Trim().Should().Be("Free now · 100.0 MB");
+        masked.QuerySelector("button.go").Should().NotBeNull();
+        ShowsNoName(masked);
         cut.Markup.Should().Contain("safe.jpeg");
-        cut.Find(".dl-hidden").TextContent.Should().Be("1 hidden by SFW mode");
-        cut.FindAll(".tabs button")[1].QuerySelectorAll(".n").Select(n => n.TextContent).Should().Equal("1");
+
+        cut.Markup.Should().NotContain("hidden by SFW mode");
+        cut.FindAll(".tabs button")[1].QuerySelectorAll(".n").Select(n => n.TextContent).Should().Equal("2", "1 free");
+        cut.Find(".sum span").TextContent.Should().Be("2 LoRAs");
+    }
+
+    [Fact]
+    public void AMaskedEntrysButtons_ActOnIt()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Entries(Entry(1, "Safe one"), Secret(2), Secret(3, state: WaitState.Waiting, days: 3));
+        var cut = OpenOnWaitlist();
+        cut.FindAll(".job.masked").Should().HaveCount(2);
+
+        cut.FindAll(".job.masked")[0].QuerySelector("button[title='Open on Civitai']")!.Click();
+        _shell.OpenedUrls.Should().Equal("https://civitai.red/models/2833924?modelVersionId=2");
+
+        // Download: the entry is queued and leaves the tab.
+        cut.FindAll(".job.masked")[0].QuerySelector("button.go")!.Click();
+        cut.WaitForAssertion(() => cut.FindAll(".job.masked").Should().ContainSingle(), Patience);
+        _waitlist.Downloads.Should().Equal(2);
+
+        cut.Find(".job.masked button[title='Remove from the waitlist']").Click();
+        _waitlist.Removed.Should().Equal(3);
+        cut.WaitForAssertion(() => cut.FindAll(".job .t").Select(t => t.TextContent).Should().Equal("Safe one"), Patience);
+    }
+
+    public static TheoryData<WaitState, int, string, string[]> MaskedNotes => new()
+    {
+        {
+            WaitState.Waiting, 3, "The creator published this file again as \"Velvet Mihaila — V5 Secret\". Studio follows that one.",
+            ["Free in 3 days", "The creator published this file again under another name. Studio follows that one."]
+        },
+        {
+            WaitState.Gone, -1, "The creator published this file again as \"Velvet Mihaila — V5 Secret\". Studio follows that one. That one is gone too.",
+            ["The creator published this file again under another name. Studio follows that one. That one is gone too."]
+        },
+        {
+            WaitState.Gone, -1, "This version is gone. The same file is on Civitai as \"Velvet Mihaila — V5 Secret\", which is already on your waitlist.",
+            ["This version is gone. The same file is on Civitai under another name, which is already on your waitlist."]
+        },
+        {
+            WaitState.Gone, -1, "This version is no longer on Civitai, and looking for its file elsewhere failed.",
+            ["This version is no longer on Civitai, and looking for its file elsewhere failed."]
+        },
+        { WaitState.Gone, -1, "Velvet Mihaila was taken down by its creator.", ["This version is no longer on Civitai."] },
+        { WaitState.Waiting, 3, "Velvet Mihaila V4 Secret moved.", ["Free in 3 days"] },
+    };
+
+    [Theory]
+    [MemberData(nameof(MaskedNotes))]
+    public void AMaskedEntrysNote_NamesNoModel(WaitState state, int days, string note, string[] lines)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Entries(Secret(state: state, days: days, note: note));
+
+        var row = OpenOnWaitlist().Find(".job.masked");
+
+        row.QuerySelectorAll(".s").Select(s => s.TextContent.Trim()).Should().Equal(lines);
+        ShowsNoName(row);
+    }
+
+    // ---------- review round 2 of #65: a masked entry's answer is the fixed sentence of its kind, never its text ----------
+
+    private const string HostileSaid = "The download could not be added: Velvet Mihaila V4 Secret velvet_secret.safetensors was refused.";
+
+    public static TheoryData<WaitlistDownloadResult> EveryResult => [.. Enum.GetValues<WaitlistDownloadResult>()];
+
+    [Theory]
+    [MemberData(nameof(EveryResult))]
+    public void AMaskedEntrysAnswer_IsTheFixedSentenceOfItsKind_NeverItsText(WaitlistDownloadResult result)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Entries(Secret(104));
+        _waitlist.DownloadAnswer = _ =>
+        {
+            // Still in early access: the check moved the date; the stored text is hostile, the shown one comes from the date.
+            if (result == WaitlistDownloadResult.StillEarlyAccess)
+                Entries(Secret(104, WaitState.Waiting, days: 3));
+
+            return new WaitlistDownload(result, HostileSaid, 104);
+        };
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.go").Click();
+        cut.WaitForAssertion(() => _waitlist.Downloads.Should().Equal(104), Patience);
+
+        // The table, written out here: a new kind gets the sentence of any other kind.
+        string? expected = result switch
+        {
+            // Queued and in the library: the entry leaves; Gone and Paid: the state line says it, no sentence.
+            WaitlistDownloadResult.Queued or WaitlistDownloadResult.AlreadyInLibrary
+                or WaitlistDownloadResult.Gone or WaitlistDownloadResult.Paid => null,
+            WaitlistDownloadResult.StillEarlyAccess => "It is still in early access: free in 3 days.",
+            WaitlistDownloadResult.NoLoraFolder => "No LoRA folder is set. Add one in Settings.",
+            _ => "It could not be downloaded. Switch to NSFW mode to read why.",
+        };
+        if (expected is null)
+        {
+            cut.WaitForAssertion(() => cut.FindAll(".job.masked .said").Should().BeEmpty(), Patience);
+        }
+        else
+        {
+            cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent.Should().Be(expected), Patience);
+        }
+
+        cut.Markup.Should().NotContain("refused");
+        foreach (var row in cut.FindAll(".job.masked"))
+            ShowsNoName(row);
+    }
+
+    [Theory]
+    [InlineData("It is no longer on the waitlist.")]
+    [InlineData("Civitai could not be reached. Nothing was downloaded.")]
+    public void AMaskedEntrysFailedCheck_ShowsItsFixedSentence(string said)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Entries(Secret(104));
+        _waitlist.DownloadAnswer = _ => new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, said, 104);
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent.Should().Be(said), Patience);
+    }
+
+    [Fact]
+    public void AnNsfwEntrysAnswer_InNsfwMode_IsItsTextUnchanged()
+    {
+        Entries(Secret(104));
+        _waitlist.DownloadAnswer = _ => new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, HostileSaid, 104);
+        var cut = OpenOnWaitlist();
+
+        cut.Find("button.go").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".job .said").TextContent.Should().Be(HostileSaid), Patience);
+    }
+
+    [Fact]
+    public void AMaskedEntrysAnswer_FollowsAModeSwitch()
+    {
+        Entries(Secret(104));
+        _waitlist.DownloadAnswer = _ => new WaitlistDownload(WaitlistDownloadResult.CouldNotCheck, HostileSaid, 104);
+        var cut = OpenOnWaitlist();
+        cut.Find("button.go").Click();
+        cut.WaitForAssertion(() => cut.Find(".job .said").TextContent.Should().Be(HostileSaid), Patience);
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.Find(".job.masked .said").TextContent
+            .Should().Be("It could not be downloaded. Switch to NSFW mode to read why."), Patience);
+        ShowsNoName(cut.Find(".job.masked"));
+    }
+
+    [Fact]
+    public void AModeSwitch_UnmasksTheEntry_AndMasksItAgain()
+    {
+        Entries(Secret());
+        var cut = OpenOnWaitlist();
+        cut.Find(".job .t").TextContent.Should().Be("Velvet Mihaila");
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => cut.Find(".job .t").TextContent.Should().Be("Ve…NSFW"), Patience);
+        ShowsNoName(cut.Find(".job"));
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.Find(".job .t").TextContent.Should().Be("Velvet Mihaila"), Patience);
+        cut.Find(".job .m").TextContent.Should().Be("V4 Secret · Krea 2");
+    }
+
+    [Fact]
+    public void AnNsfwEntry_InNsfwMode_IsUnchanged()
+    {
+        Entries(Secret(state: WaitState.Waiting, days: 3, note: "The creator published this file again as \"A — B\". Studio follows that one."));
+
+        OpenOnWaitlist().Find(".job").MarkupMatches(
+            """
+            <div class="job wait waiting">
+              <div class="th" style="background-image:url('https://image.civitai.com/x/nsfw.jpeg')"></div>
+              <div class="t" title="Velvet Mihaila">Velvet Mihaila</div>
+              <div class="act">
+                <button type="button" title="Open on Civitai" aria-label="Open on Civitai"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"></path><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg></button>
+                <button type="button" title="Remove from the waitlist" aria-label="Remove from the waitlist"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+              </div>
+              <div class="m">V4 Secret · Krea 2</div>
+              <div class="s">Free in 3 days</div>
+              <div class="s note">The creator published this file again as "A — B". Studio follows that one.</div>
+            </div>
+            """);
     }
 
     [Fact]
@@ -378,18 +591,18 @@ public sealed class WaitlistPanelTests : BunitContext
     }
 
     [Fact]
-    public void DownloadAll_InSfwMode_DownloadsOnlyTheShownOnes()
+    public void DownloadAll_InSfwMode_DownloadsEveryOneTheTabShows_TheMaskedOnesToo()
     {
-        // Finding B: the tab said "2 free" and "Download all free ones" downloaded three.
+        // Finding B of #47: the count and the run agree. #65: the tab shows a masked NSFW entry, so both include it.
         _mode.Mode = ContentMode.Sfw;
         Entries(FreeOne(1, "Safe A"), FreeOne(2, "Safe B"), Entry(3, "Nsfw C", freeAt: Now.AddDays(-1), state: WaitState.Free, nsfw: true));
         var cut = OpenOnWaitlist();
-        cut.Find(".tabs .n.hot").TextContent.Should().Be("2 free");
+        cut.Find(".tabs .n.hot").TextContent.Should().Be("3 free");
 
         cut.Find("button.all").Click();
 
-        cut.WaitForAssertion(() => _waitlist.Downloads.Should().Equal(1, 2));
-        _waitlist.DownloadAlls.Should().Be(0, "the service's own loop knows no content mode");
+        cut.WaitForAssertion(() => _waitlist.Downloads.Should().Equal(1, 2, 3), Patience);
+        _waitlist.DownloadAlls.Should().Be(0, "the panel runs it, one row after the other");
     }
 
     [Fact]
@@ -549,12 +762,26 @@ public sealed class WaitlistPanelTests : BunitContext
         Render<DownloadsFooterCell>().FindAll(".dl-free").Should().BeEmpty();
     }
 
+    // #65: the tab shows a masked NSFW entry, so the footer counts it too; the footer names no entry.
     [Fact]
-    public void TheFooter_InSfwMode_DoesNotCountAnNsfwEntry()
+    public void TheFooter_InSfwMode_CountsAnNsfwEntry()
     {
         _mode.Mode = ContentMode.Sfw;
-        Entries(Entry(2, nsfw: true, freeAt: Now.AddDays(-1), state: WaitState.Free));
+        Entries(Secret(2), FreeOne(3, "Safe one"));
 
-        Render<DownloadsFooterCell>().FindAll(".dl-free").Should().BeEmpty();
+        var cut = Render<DownloadsFooterCell>();
+
+        cut.Find(".dl-free").TextContent.Should().Be("2 now free");
+        cut.Find(".dl-free").GetAttribute("title").Should().Be("Show the waitlist");
+        ShowsNoName(cut.Find(".dl-free"));
+    }
+
+    [Fact]
+    public void TheFooter_InSfwMode_CountsAnNsfwEntryAlone()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Entries(Secret(2));
+
+        Render<DownloadsFooterCell>().Find(".dl-free").TextContent.Should().Be("1 now free");
     }
 }

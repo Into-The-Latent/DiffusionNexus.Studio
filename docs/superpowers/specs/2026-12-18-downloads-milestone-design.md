@@ -1391,3 +1391,123 @@ The first review found no big fault and four small ones, and a look at the real 
   open rows (and the video post's), the click test asserts the sentence.
 - **Also:** a rating of 0 reads "This picture is not rated." like no rating; a row of the theory pins it (a mutation that
   treats only null as unrated fails it).
+
+### #65: masked NSFW entries in the Downloads panel (2026-12-21)
+
+Since #63 an NSFW model can be downloaded in SFW mode (the card of a pasted address). The card said "Downloading…", the
+notice's "Show" opened the panel, and the panel listed nothing but "1 hidden by SFW mode": the download could not be
+watched, paused or cancelled. The owner on 2026-12-21: "how about we show the first 2 letters and then a NSFW label or
+something" (plan `plans/2026-12-21-masked-nsfw-downloads.md`).
+
+- **D1, nothing hidden, an NSFW one masked:** in SFW mode the panel (Queue, Waitlist, Finished) hides no job and no
+  waitlist entry; an NSFW one is shown masked. Everything in the panel is something the user put there himself.
+- **D2, the mask:** the first two letters of the name, then "…" (`Mihaila Krea` → `Mi…`), then an "NSFW" badge.
+  `NsfwMask` in Core is the one place: `Name` counts text elements (`StringInfo`), so a surrogate pair or a combined
+  character is never cut, and a name of one or two is still followed by "…", so the row never says whether more follows;
+  `Applies(isNsfw, mode)`; `Badge`.
+- **D3, nothing else that names the model:** no picture (the box icon), no version name (`Detail` and `VersionName` are
+  left out), no file name, no tooltip with the full name (the `title` is the masked name), **no free text** (review
+  round 2): a job's message is `DownloadText.MaskedMessage`, Studio's fixed sentence for the job's state and kind of
+  failure, never `job.Message`; a waitlist note is `WaitText.MaskedNote` (a followed file's and an "already on your
+  waitlist" note say the same "under another name"; a note Studio did not write is left out); a "Download" answer is
+  `WaitText.MaskedSaid`, chosen by the answer's kind. The question "Remove it from the list?" names the folder only.
+- **D4, what stays:** the base model (the waitlist's `BaseModel`; a job's request has no field of its own for it, and
+  `Detail` is never parsed, so a job's meta line is "from {who asked}", a model's "{kind} · from {who asked}"), the size,
+  the progress, the state words, the folder without the file name, and every button. "Open folder" opens Explorer at the
+  file, outside Studio.
+- **D5, counts:** all counts include the masked entries: the tabs' numbers, the queue's line and the drive lines
+  (`DownloadsLive.Jobs`), the footer ("2 downloads", "{n} failed", "{n} now free"), "{n} free" and "Download all free
+  ones". "N hidden by SFW mode" leaves the panel. One masked job alone reads "Mi… NSFW · … left" in the footer.
+- **D6, only here:** the rule is the panel's, the footer cell's and the panel's questions' only. Browse Civitai, the LoRA
+  Viewer (also its waitlist block), the Gallery, Datasets, the search box, the recipes and the notices keep their rules;
+  #63's card stays as built.
+- **D7, NSFW mode:** nothing changes (tests pin a row's whole markup).
+- A row renders on the mode's change itself (`DownloadRow` subscribes; `WaitlistRow.Masked` is part of its change check),
+  so a switch to SFW never leaves a name on screen, and a switch back unmasks it.
+
+### #65 review round 1 (2026-12-21)
+
+0 big and 3 small findings, all in the masking of a message. **Replaced in review round 2:** the scrub, the fixed head,
+the whole words and pieces, the spellings and the last guard below are gone; a masked entry shows no free text at all.
+
+- **S1, a short title that is a common word garbled Studio's words** ("Load" made "The downLo… failed"). A model's names
+  (the title, `Detail` and its " · " parts, a waitlist entry's model and version name) are replaced only as whole words
+  (no letter or digit before or after, `Regex.Escape`, IgnoreCase, CultureInvariant, a match timeout); file names, stems,
+  paths and addresses stay pieces. `NsfwMask.Scrub(text, name, words, pieces, keep)`. Two more rules settle what the
+  whole-word rule alone left: a message's fixed head (up to the first ": ") is left alone, as "File" is a whole word of
+  "The file is saved, …"; and `DownloadFailure`'s own sentences are shown as they are (they hold the site, sizes, drive
+  and folder only; a title "Download" would garble "Civitai wants a key for this download."). A name in a script written
+  without blanks (Chinese, Japanese, Thai, …) has no word edge: it is matched as a piece (`東京の夜` inside
+  `ダウンロード東京の夜が…` is masked).
+- **S2, four layers no test told apart.** `SfwMode_EachLayerOfTheMessagesMask` has a row per layer: the full path (its
+  folder another than the target folder: the path's replacement is kept as it is, so its "Krea 2" is not masked as a part
+  of the line), the name on the disk (shortened), the source's name (with a ":"), the safe name, the address escaped
+  beyond its blanks (`%28`) and unescaped. Each layer taken away failed exactly its row.
+- **S3, the name in another spelling inside a free-form reason.** A model's name matches with its words joined by blanks
+  (also several), `_`, `-`, `+`, `.`, `%20` or nothing, and escaped; a piece also escaped and with its blanks as `_`, `-`,
+  `+`, `%20` or one blank. Then the last guard (`NsfwMask.Sentence`): a reason that still holds a telling word of the title
+  or the version's name (`TellingWords`: runs of four or more letters or digits, without lora, locon, dora, model, style,
+  version, checkpoint, safetensors) as a whole word, outside the kept folders, is not shown: "{head}. The reason names the
+  model: switch to NSFW mode to read it." (without a head: "This message names the model: switch to NSFW mode to read
+  it."). The head is not looked at, so "Download Helper" keeps "The download failed: the server answered 500.". The
+  waitlist's "Download" sentence goes through the same `Sentence`. A masked waitlist note gets no guard: `MaskedNote`
+  returns only Studio's fixed sentences, which a guard could only refuse wrongly.
+
+### #65 review round 2 (2026-12-21)
+
+0 big and 7 small findings, all in the masking of a message:
+
+- **S1:** the head before the first ": " and the seven failure kinds were trusted without looking at the text
+  (`Mihaila Krea failed to download: connection reset` was shown whole). No code wrote such a message, but nothing
+  checked it.
+- **S2:** a name glued to digits, letters or a `%XX` escape passed both the scrub and the guard (`%22Mihaila%20Krea%22`,
+  `mihailaKreaV3`, a title of words all shorter than four letters, `Mihăila` for `Mihaila`, full-width letters, the 8.3
+  name `MIHAIL~1`). The transport's free text is unknown text.
+- **S3:** a title that shares a word with Studio's own sentences hid sentences the user must act on ("Folder Settings"
+  hid "No LoRA folder is set. Add one in Settings.").
+- **S4:** the base model was a mask word and garbled ("Krea 2 is not supported here." → "Mi… is not supported here.").
+- **S5:** a title of separator-only tokens backtracked to the 250 ms timeout on every render.
+- **S6:** 14 of 54 mutants survived. **S7:** D3 was out of date.
+
+**The decision: a masked entry never shows free text.** Scrubbing unknown text cannot be made safe; every round found
+another spelling. `NsfwMask` keeps `Name`, `Applies` and `Badge`; `Scrub`, `Sentence`, `Tells`, `TellingWords`,
+`NotTelling`, the regular expressions and the kept parts are deleted with their tests. A masked row shows only sentences
+Studio fixes for it, chosen from the structured state:
+
+| Job | Masked row shows |
+|---|---|
+| Failed, NeedsKey | "A key is needed for this download. Add one in Settings." ("Open Settings" stays) |
+| Failed, Refused | "The site refused this download. Switch to NSFW mode to read why." |
+| Failed, Gone | "This file is no longer there." |
+| Failed, Damaged | "The file arrived damaged and was removed. "Try again" downloads it again." |
+| Failed, NoSpace | "Not enough room on the drive. Switch to NSFW mode to read how much is needed." |
+| Failed, FolderUnusable | "The folder cannot be written to. Switch to NSFW mode to read which." |
+| Failed, Connection | "The connection broke off. What is there is kept; "Try again" goes on from it." |
+| Failed, any other kind | "Something went wrong with this download. Switch to NSFW mode to read what." |
+| Done, hand-over open | "The file is saved, but something is left to do. Switch to NSFW mode to read what." |
+| Done otherwise, any other state | "Switch to NSFW mode to read this message." |
+
+A finished job whose hand-over is closed can carry "The file is no longer there: …" or "It was removed, but the list of
+downloads could not be saved: …", so "the file is saved" would not be true there; it gets the neutral sentence. A queued,
+running or paused row shows its numbers, not its message. The waitlist's answer goes to the row with its kind
+(`WaitlistRow.SaidKind`, kept by the panel beside the text): still in early access is made again from the entry's date
+(`WaitText.StillEarlyAccess`, which `CivitaiWaitlist` uses too), no LoRA folder, not on the list and Civitai not reached
+are the constants (`WaitText.NoLoraFolderText`, `NotListedText`, `UnreachableText`; the two of `CouldNotCheck` are told
+apart by being exactly the constant), anything else "It could not be downloaded. Switch to NSFW mode to read why.".
+The tests run over every `DownloadFailureKind` and every `WaitlistDownloadResult` (`Enum.GetValues`) with a hostile
+text, and write the table out themselves.
+
+### #65 review round 3 (2026-12-21)
+
+0 big, 4 small (44 of 49 mutations caught); every expression a masked entry can put on screen was traced to a
+constant, a number, the folder, the base model, the kind or "from {who asked}". Settled:
+
+- **S1, a masked waitlist entry became an unmasked job:** the request took the fresh model's rating
+  (`CivitaiOffers`), the entry keeps its own (only ever raised). `CivitaiWaitlist.DownloadOneAsync` now marks the
+  requests of an NSFW entry NSFW; a safe entry keeps the offers' rating.
+- **S2, the two `is` checks of `WaitText.MaskedSaid` had no test:** rows for a text that only holds a constant (a name
+  before or after it, another case, a zero-width character) and for an equal text that is another object.
+- **S3, "The folder cannot be written to." named no folder and gave no hint:** it now ends "Switch to NSFW mode to
+  read which." The sentence stays without a variable, as every masked sentence.
+- **S4, a removal or a stop that did not finish read "The download failed":** those jobs have the kind `Other` too.
+  The sentence of any other kind is now "Something went wrong with this download. Switch to NSFW mode to read what."
