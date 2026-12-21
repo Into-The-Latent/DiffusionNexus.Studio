@@ -465,7 +465,9 @@ public sealed class RecipesPageTests : BunitContext
 
         Card(cut, 1).QuerySelector(".rp-star")!.Click();
 
-        _recipes.KeptCalls.Should().ContainSingle().Which.Should().BeEquivalentTo((new long[] { 1 }, true));
+        // A click waits only when the renderer is free: one of the first reads' renders may still be on its way (review
+        // round 2), so every look after a click waits for what the click did.
+        cut.WaitForAssertion(() => _recipes.KeptCalls.Should().ContainSingle().Which.Should().BeEquivalentTo((new long[] { 1 }, true)));
         Ids(cut).Should().Equal([1, 2], "the store has not been read again yet");
         Session.Selection.Count.Should().Be(0, "the star never selects");
         Tile(cut, 1).ClassList.Should().NotContain("sel");
@@ -478,7 +480,7 @@ public sealed class RecipesPageTests : BunitContext
         Button(cut, ".rp-kept").TextContent.Should().Be("★ Kept 1");
 
         Button(cut, ".rp-kept").Click();
-        Card(cut, 1).QuerySelector(".rp-star")!.TextContent.Should().Be("★");
+        cut.WaitForAssertion(() => Card(cut, 1).QuerySelector(".rp-star")!.TextContent.Should().Be("★"));
         Card(cut, 1).QuerySelector(".rp-star")!.Click();
         cut.WaitForAssertion(() => Ids(cut).Should().BeEmpty());
         _recipes.KeptCalls[^1].Kept.Should().BeFalse();
@@ -498,6 +500,7 @@ public sealed class RecipesPageTests : BunitContext
         var read = new TaskCompletionSource();
         _recipes.ListGate = read;
 
+        cut.WaitForAssertion(() => cut.FindAll(".dlg-go").Should().ContainSingle());
         cut.Find(".dlg-go").Click();
 
         cut.WaitForAssertion(() => Card(cut, 1).QuerySelector(".rp-star")!.HasAttribute("disabled").Should().BeTrue());
@@ -611,7 +614,7 @@ public sealed class RecipesPageTests : BunitContext
         var cut = RenderPage();
         cut.WaitForAssertion(() => Status(cut, 2).Should().Be("1 of 1 LoRAs missing"));
         Select(cut, 1, 2);
-        Button(cut, ".rp-download").TextContent.Should().Be("Download missing LoRAs (2)");
+        cut.WaitForAssertion(() => Button(cut, ".rp-download").TextContent.Should().Be("Download missing LoRAs (2)"));
 
         Button(cut, ".rp-download").Click();
 
