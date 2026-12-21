@@ -34,8 +34,9 @@ public sealed record RecipeRow
     public bool IsLora { get; init; }
 
     /// <summary>
-    /// The model is NSFW (<see cref="CivitaiNsfw.IsCardNsfw"/>, as Browse judges a card): SFW mode leaves the row out and says
-    /// how many it hid (review round 1 of #48). A failed resource and an unlinked LoRA have no rating and are never hidden.
+    /// The model is NSFW (<see cref="CivitaiNsfw.IsCardNsfw"/>, as Browse judges a card): SFW mode lists the row all the same,
+    /// with an "NSFW" badge and its safe picture or none (#66; it replaced review round 1 of #48, which left it out). A failed
+    /// resource and an unlinked LoRA have no rating.
     /// </summary>
     public bool IsNsfw { get; init; }
 
@@ -88,7 +89,8 @@ public static class RecipeRows
     /// what the page read of the library: while it opens a LoRA's row says "Checking your library"; when it cannot be read, a
     /// LoRA's row has no state (the foot says why). Never a made-up "nothing installed". A model Studio downloads never waits
     /// for the library (review round 1): it is judged at once with what is known, the queue's finished downloads included.
-    /// Every row is made, NSFW ones too: the page filters them through the content mode.
+    /// Every row is made, NSFW ones too, and the page shows them all in every mode (#66); the mode only picks a row's picture:
+    /// in SFW mode the safe one or none.
     /// </summary>
     public static IReadOnlyList<RecipeRow> Of(CivitaiImageRecipe recipe, InstalledAnswer installed, ICivitaiOffers offers, ContentMode mode)
     {
