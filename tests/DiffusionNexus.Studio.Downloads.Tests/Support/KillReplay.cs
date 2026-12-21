@@ -273,7 +273,8 @@ internal sealed class KillReplay(string root, string loras, string list)
         foreach (var file in Directory.GetFiles(folder))
         {
             try { files[Path.GetFileName(file)] = File.ReadAllText(file); }
-            catch (IOException) { }
+            catch (IOException) { } // gone since it was listed, or held a moment
+            catch (UnauthorizedAccessException) { } // its delete is pending (another handle still open): it is going
         }
 
         return files;

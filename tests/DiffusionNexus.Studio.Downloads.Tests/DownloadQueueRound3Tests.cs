@@ -45,8 +45,9 @@ public sealed partial class DownloadQueueTests
             {
                 return File.ReadAllText(path);
             }
-            catch (FileNotFoundException)
+            catch (Exception ex) when (ex is FileNotFoundException or UnauthorizedAccessException)
             {
+                // Gone, or its delete is pending (another handle still open): it is going.
                 return null;
             }
             catch (IOException) when (attempt < 100)
