@@ -12,6 +12,14 @@ public sealed record DownloadAsk(string? Link, ModelOffer? Offer, string AskedBy
     /// settings' folder.
     /// </summary>
     public string? Folder { get; init; }
+
+    /// <summary>
+    /// The dialog of several shows an NSFW model also in SFW mode (#63): Browse's selection of a pasted link's model, which
+    /// the page shows though it is NSFW (<c>BrowseVisibility.IsShownThoughNsfw</c>). Without it that dialog would list nothing.
+    /// It neither leaves out nor unticks an NSFW row then, also when the mode is switched while it is open; it shows no
+    /// picture, so nothing NSFW is seen.
+    /// </summary>
+    public bool ShowNsfw { get; init; }
 }
 
 /// <summary>
@@ -66,11 +74,12 @@ public sealed class DownloadPrompt
     /// A selection's models, each with its newest version: the dialog of several, also for one, so its additions can be told
     /// from a single card's (they clear the selection; review round 1 of #44).
     /// </summary>
-    public void Ask(IReadOnlyList<ModelOffer> offers, string askedBy)
+    /// <param name="showNsfw">The page shows these models also in SFW mode (#63: a pasted link's): see <see cref="DownloadAsk.ShowNsfw"/>.</param>
+    public void Ask(IReadOnlyList<ModelOffer> offers, string askedBy, bool showNsfw = false)
     {
         ArgumentNullException.ThrowIfNull(offers);
         ArgumentOutOfRangeException.ThrowIfZero(offers.Count);
-        Set(new DownloadAsk(null, null, askedBy, [.. offers]));
+        Set(new DownloadAsk(null, null, askedBy, [.. offers]) { ShowNsfw = showNsfw });
     }
 
     public void Close() => Set(null);

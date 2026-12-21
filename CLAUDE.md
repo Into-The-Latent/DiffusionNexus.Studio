@@ -121,6 +121,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it.
   - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
     means for its items. SFW **hides** (never blurs), so hidden items cannot be selected or sent.
+  - **The one exception** (#63, the owner on 2026-12-21: "The user should be in control of the app… definitely show it"): on
+    Browse Civitai a model whose link the user pasted is shown in SFW mode though it is NSFW
+    (`BrowseVisibility.IsShownThoughNsfw`), with its safe picture, else its picture blurred (`.bc-blur`, no hover or click
+    takes it away), an "NSFW" badge and a line above the cards. An NSFW picture is never sharp in SFW mode. Nothing else
+    blurs: a text search still hides and counts NSFW models.
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
   - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts.
@@ -531,7 +536,13 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     `RequestsAsync(picks)` read the library once for all models; the dialog of several uses them (opening, adding). Its
     waiting line says "Asking Civitai" only for a link; a handed-over offer and several say "Checking your library".
 - **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the footer, the panel
-  and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere, and "N hidden by SFW mode".
+  and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere (the one exception is Browse's blurred card of
+  a pasted link, never sharp), and "N hidden by SFW mode".
+  - **`DownloadAsk.ShowNsfw`** (#63): Browse's "Download {n}" of a link lookup sets it (`DownloadPrompt.Ask(offers, askedBy,
+    showNsfw)`), because the page shows that NSFW model in SFW mode. The dialog of several then neither leaves out nor
+    unticks an NSFW row, also when the mode is switched while it is open; it shows no picture. Without it the dialog of
+    several leaves out and unticks what SFW mode hides, as before. The one-model dialog ("▾", a double-click) keeps its
+    head's rule: the safe picture or "No preview".
 - **The search box:** a Civitai model link is the first group ("Civitai link", `CivitaiLinkSearchSource`, looked up 400 ms
   after the last different link, one lookup at a time, kept five minutes); it never narrows the page; Enter or a click opens
   the dialog. The LoRA Viewer marks a card whose file arrived in this session "New" (`NewLoraMarks`) until it is opened or
@@ -729,8 +740,12 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     not be read." with "Try again"), never "no more pages".
   - Installed, early access and paid are the newest version's, by the offers' rule (`CivitaiOffers.StateOf`): a card, a tick
     and the dialog never disagree. Early access and Paid never stack. Each is hidden only by its own tick; "Show them"
-    brings back exactly the number it names (what SFW mode hides is counted there only). A link ignores the ticks, never
-    the mode.
+    brings back exactly the number it names (what SFW mode hides is counted there only). **A link ignores the ticks and the
+    mode** (#63, the shell's one exception): its NSFW model is shown in SFW mode, never "hidden by SFW mode" (`HiddenBySfw`
+    counts only what is really hidden); the card shows the safe picture, else its picture blurred (`BrowseCard.IsBlurredIn`;
+    the tile takes that picture's ratio), and the badge "NSFW" first; the notes say "This model is marked NSFW on Civitai.
+    It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred." (`.bc-link-nsfw`). The card
+    asks the rule with its `SafeOnly`, so a mode switch renders it as before.
   - **One badge counts the installed versions** (#63, `BrowseCard.InstalledBadge`): "Installed" when the newest is the only
     installed one, else "1 version installed" / "N versions installed" (the versions whose state is Installed, the dialog's
     "Installed" rows). Never "older": the other version is often for another base model (owner).

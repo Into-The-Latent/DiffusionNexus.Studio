@@ -460,11 +460,14 @@ else if (_offer is { } model)
     /// <summary>How many files the button and the foot count: a model's ticked files, else the ticked versions.</summary>
     private int TickedCount => _hf is not null ? 1 : IsModel ? TickedFiles.Count : Ticked.Count;
 
-    /// <summary>The models of the dialog of several, each with its newest version, as far as the content mode shows them.</summary>
+    /// <summary>
+    /// The models of the dialog of several, each with its newest version, as far as the content mode shows them; all of them
+    /// for an ask that shows NSFW (#63: Browse shows a pasted link's NSFW model in SFW mode, and this dialog has no picture).
+    /// </summary>
     private List<(ModelOffer Offer, VersionOffer Version)> SeveralRows() =>
         [
             .. (_several ?? [])
-                .Where(o => o.Versions.Count > 0 && ContentRules.IsVisible(o.IsNsfw, ContentModes.Mode))
+                .Where(o => o.Versions.Count > 0 && (Ask.ShowNsfw || ContentRules.IsVisible(o.IsNsfw, ContentModes.Mode)))
                 .Select(o => (o, o.Versions[0])),
         ];
 
@@ -1038,8 +1041,9 @@ else if (_offer is { } model)
         {
             _ = InvokeAsync(() =>
             {
-                // What SFW mode hides meanwhile is no longer chosen, also when it shows again.
-                if (Ask.Several is { } several)
+                // What SFW mode hides meanwhile is no longer chosen, also when it shows again. An ask that shows NSFW (#63)
+                // hides nothing, so a switch changes nothing for it.
+                if (Ask.Several is { } several && !Ask.ShowNsfw)
                     _tickedModels.ExceptWith(several.Where(o => !ContentRules.IsVisible(o.IsNsfw, ContentModes.Mode)).Select(o => o.ModelId));
 
                 StateHasChanged();

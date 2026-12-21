@@ -151,18 +151,45 @@ public sealed class BrowseVisibilityTests
     }
 
     [Fact]
-    public void View_ALink_IgnoresTheTicks_ButNotTheMode()
+    public void View_ALink_IgnoresTheTicks_AndTheMode()
     {
+        // #63, the owner on 2026-12-21: "The user should be in control of the app." A model the user pasted the link of is
+        // shown also in SFW mode (its card shows a safe or a blurred picture); nothing of it is "hidden by SFW mode".
         var filter = BrowseFilter.Default with { ShowInstalled = false, ShowPaid = false };
         var models = new[] { Model(1, paid: true), Model(2, nsfw: true) };
 
         var view = View(models, filter, ContentMode.Sfw, Installed(10), isLink: true);
 
-        Ids(view).Should().Equal(1);
-        view.Visible[0].IsLinked.Should().BeTrue();
+        Ids(view).Should().Equal(1, 2);
+        view.Visible.Should().OnlyContain(r => r.IsLinked);
         view.IsLinkLookup.Should().BeTrue();
         view.Counts.HiddenByFilter.Should().Be(0);
-        view.Counts.HiddenBySfw.Should().Be(1);
+        view.Counts.HiddenBySfw.Should().Be(0, "only what is really hidden is counted");
+    }
+
+    // linked, NSFW, mode → shown, shown though NSFW
+    public static TheoryData<bool, bool, ContentMode, bool, bool> LinkRule => new()
+    {
+        { true, true, ContentMode.Sfw, true, true },
+        { true, true, ContentMode.Nsfw, true, false },
+        { true, false, ContentMode.Sfw, true, false },
+        { false, true, ContentMode.Sfw, false, false },
+        { false, true, ContentMode.Nsfw, true, false },
+        { false, false, ContentMode.Sfw, true, false },
+    };
+
+    [Theory]
+    [MemberData(nameof(LinkRule))]
+    public void ALinkedNsfwModel_IsShownInSfwMode_ATextSearchsIsNot(bool linked, bool nsfw, ContentMode mode, bool shown, bool thoughNsfw)
+    {
+        var result = BrowseVisibility.Judge(Model(1, nsfw: nsfw), InstalledLoras.None, isLinked: linked)!;
+
+        BrowseVisibility.IsShown(result, BrowseFilter.Default, mode).Should().Be(shown);
+        BrowseVisibility.IsShownThoughNsfw(result, mode).Should().Be(thoughNsfw);
+
+        var view = View([Model(1, nsfw: nsfw)], mode: mode, isLink: linked);
+        Ids(view).Should().Equal(shown ? [1] : []);
+        view.Counts.HiddenBySfw.Should().Be(shown ? 0 : 1);
     }
 
     [Fact]

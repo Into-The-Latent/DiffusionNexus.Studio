@@ -15,7 +15,7 @@ public sealed record BrowseResult(CivitaiModel Model, bool IsNsfw, bool IsInstal
 
 /// <param name="Loaded">Every model the search loaded.</param>
 /// <param name="HiddenByFilter">Hidden by the three ticks and not by SFW mode: exactly what "Show them" brings back.</param>
-/// <param name="HiddenBySfw">Hidden by SFW mode, whatever the ticks say.</param>
+/// <param name="HiddenBySfw">Hidden by SFW mode, whatever the ticks say; never a linked model, which SFW mode shows (#63).</param>
 /// <param name="Unreadable">Models Civitai sent in a shape that could not be read.</param>
 public sealed record BrowseCounts(int Loaded, int HiddenByFilter, int HiddenBySfw, int Unreadable);
 
@@ -81,9 +81,27 @@ public static class BrowseVisibility
             || (!filter.ShowEarlyAccess && result.IsEarlyAccess)
             || (!filter.ShowPaid && result.IsPaid));
 
-    /// <summary>Whether its card is shown; the content mode applies to a linked model too.</summary>
+    /// <summary>
+    /// SFW mode shows it though it is NSFW: a model the user pasted the link of (#63, the owner on 2026-12-21: "The user
+    /// should be in control of the app"). Its card shows the safe picture, else its picture blurred, and an "NSFW" badge.
+    /// The one place for the exception: the card and the page ask it. A text search's NSFW model stays hidden and counted.
+    /// </summary>
+    public static bool IsShownThoughNsfw(BrowseResult result, ContentMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.IsLinked && result.IsNsfw && mode == ContentMode.Sfw;
+    }
+
+    /// <summary>
+    /// Whether its card is shown. The content mode hides an NSFW model in SFW mode, except one from a pasted link
+    /// (<see cref="IsShownThoughNsfw"/>); the ticks never hide a linked one.
+    /// </summary>
     public static bool IsShown(BrowseResult? result, BrowseFilter filter, ContentMode mode) =>
-        result is not null && ContentRules.IsVisible(result.IsNsfw, mode) && !IsHiddenByFilter(result, filter);
+        result is not null && !IsHiddenBySfw(result, mode) && !IsHiddenByFilter(result, filter);
+
+    // What SFW mode really hides: never a linked model, so "hidden by SFW mode" counts only what is not on screen.
+    private static bool IsHiddenBySfw(BrowseResult result, ContentMode mode) =>
+        !result.IsLinked && !ContentRules.IsVisible(result.IsNsfw, mode);
 
     public static BrowseView View(
         IReadOnlyList<CivitaiModel> models,
@@ -110,7 +128,7 @@ public static class BrowseVisibility
                 continue;
             }
 
-            if (!ContentRules.IsVisible(result.IsNsfw, mode)) hiddenBySfw++;
+            if (IsHiddenBySfw(result, mode)) hiddenBySfw++;
             else if (IsHiddenByFilter(result, filter)) hiddenByFilter++;
             else visible.Add(result);
         }

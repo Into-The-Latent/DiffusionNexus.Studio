@@ -1,5 +1,6 @@
 using System.Globalization;
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Downloads.Civitai.Browse;
@@ -77,6 +78,18 @@ public sealed class BrowseCard
         InstalledVersions == 0 ? null
         : InstalledVersions == 1 && Newest?.State == OfferState.Installed ? "Installed"
         : LibraryText.Count(InstalledVersions, "version", "versions") + " installed";
+
+    /// <summary>
+    /// SFW mode shows it though it is NSFW (#63): a pasted link's model. Its card has the "NSFW" badge and a safe picture,
+    /// else its picture blurred. The rule is <see cref="BrowseVisibility.IsShownThoughNsfw"/>.
+    /// </summary>
+    public bool IsShownThoughNsfw(ContentMode mode) => BrowseVisibility.IsShownThoughNsfw(Result, mode);
+
+    /// <summary>
+    /// Its picture is shown blurred in <paramref name="mode"/> (#63): shown though it is NSFW, without a safe picture to show
+    /// instead. The only way an NSFW picture is on screen in SFW mode, and never sharp.
+    /// </summary>
+    public bool IsBlurredIn(ContentMode mode) => IsShownThoughNsfw(mode) && Offer.SafePictureUrl is null && Offer.PictureUrl is not null;
 
     /// <summary>One of its versions is in the queue, running or waiting: the bar at the picture's foot.</summary>
     public bool IsActive { get; }

@@ -70,6 +70,13 @@
                 {
                     <p class="bc-link-note">Showing the model from your link. Filters do not apply. · <button type="button" class="text-button" @onclick="Search.Clear">Back to browsing</button></p>
                 }
+                @if (_shownThoughNsfw > 0)
+                {
+                    @* SFW mode shows a pasted link's NSFW model (#63, the owner: "definitely show it"): said, with why. *@
+                    <p class="bc-link-nsfw">@(_shownThoughNsfw == 1
+                        ? "This model is marked NSFW on Civitai. It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred."
+                        : "These models are marked NSFW on Civitai. They are shown because you pasted their link; in SFW mode their pictures are safe ones or blurred.")</p>
+                }
                 @if (search.Message is { } message)
                 {
                     <p class="bc-link-message">@message</p>
@@ -163,6 +170,9 @@
     private BrowseSearch? _viewOf;
     private InstalledAnswer _installed = InstalledAnswer.NotYet;
     private bool _safeOnly;
+
+    // How many visible cards SFW mode shows though they are NSFW (#63: a pasted link's): the line above the cards.
+    private int _shownThoughNsfw;
     private bool _rebuildFailed;
     private IReadOnlyList<string> _baseModelOptions = [];
 
@@ -175,7 +185,8 @@
     private bool _disposed;
 
     private static readonly Func<BrowseCard, double> PictureRatio = c => c.Offer.PictureRatio;
-    private static readonly Func<BrowseCard, double> SafeRatio = c => c.Offer.SafePictureRatio;
+    // SFW mode: the safe picture's ratio, or the blurred picture's own for a pasted link's NSFW model without one (#63).
+    private static readonly Func<BrowseCard, double> SafeRatio = c => c.IsBlurredIn(ContentMode.Sfw) ? c.Offer.PictureRatio : c.Offer.SafePictureRatio;
 
     protected override void OnInitialized()
     {
@@ -263,6 +274,7 @@
             _rebuildFailed = true;
             _cards = [];
             _byId = [];
+            _shownThoughNsfw = 0;
             _installed = Session.Installed;
             _viewOf = search;
             return _view = new BrowseView([], new BrowseCounts(0, 0, 0, 0), false, search.IsLinkLookup, BrowseSearch.UnreadableAnswerText);
@@ -300,6 +312,7 @@
 
         _cards = cards;
         _byId = byId;
+        _shownThoughNsfw = view.Visible.Count(r => BrowseVisibility.IsShownThoughNsfw(r, mode));
         _installed = installed;
         _view = view;
         _viewOf = search;
@@ -535,11 +548,14 @@
 
     private void OpenDialog(BrowseCard card) => Prompt.Ask(_byId.GetValueOrDefault(card.ModelId)?.Offer ?? card.Offer, AskedBy);
 
-    /// <summary>"Download {n}": the dialog for the selected models that can be downloaded, each with its newest version.</summary>
+    /// <summary>
+    /// "Download {n}": the dialog for the selected models that can be downloaded, each with its newest version. For a pasted
+    /// link the dialog shows what the page shows (#63): its NSFW model in SFW mode too, or it would list nothing.
+    /// </summary>
     private void DownloadSelected(IReadOnlyList<BrowseCard> free)
     {
         if (free.Count > 0)
-            Prompt.Ask([.. free.Select(c => c.Offer)], AskedBy);
+            Prompt.Ask([.. free.Select(c => c.Offer)], AskedBy, showNsfw: Session.Search?.IsLinkLookup == true);
     }
 
     private Task OpenPageAsync(BrowseCard card) => Shell.OpenExternalAsync(card.CivitaiUrl);

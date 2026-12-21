@@ -5042,6 +5042,11 @@ html, body {
     font-weight: 600;
 }
 
+/* A pasted link's NSFW model in SFW mode (#63): the line says why it shows, in the "NSFW" chip's colour. */
+.bc-notes .bc-link-nsfw {
+    color: #f3b8c2;
+}
+
 /* The cards and "Load more" scroll together, so more cards land under the ones there and the place is kept. */
 .bc-scroll {
     flex: 1;
@@ -5113,6 +5118,17 @@ html, body {
     display: block;
 }
 
+/* A pasted link's NSFW model in SFW mode without a safe picture (#63): its picture blurred, enlarged so the blur has no
+   soft edge, and clipped to its box (the card's text sits under it). No hover or click takes the blur away. */
+.bc-pic.bc-blur {
+    overflow: hidden;
+}
+
+.bc-pic.bc-blur img {
+    filter: blur(28px) saturate(.7);
+    transform: scale(1.25);
+}
+
 .bc-badges {
     position: absolute;
     top: 8px;
@@ -5154,6 +5170,13 @@ html, body {
     background: var(--accent);
     color: #05221f;
     font-weight: 700;
+}
+
+/* "NSFW" (#63): a pasted link's NSFW model shown in SFW mode; a muted red, beside the other chips. */
+.bc-card .chip.nsfw {
+    background: #5a2a32;
+    color: #f3b8c2;
+    font-weight: 600;
 }
 
 .bc-low {

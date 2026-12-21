@@ -1221,3 +1221,26 @@ The owner tried the downloads for the first time and asked for four changes (pla
   owner's `F:\SoftwareTest\LAB\`) read `LAB\\Krea 2`. `DownloadDialog.ShownRoot` drops the root's trailing separators when
   a subfolder follows, and no separator is written when nothing follows (a bare `F:\` reads `F:\`; a model without a kind
   is the folder alone). Display only: the real target is made with `Path.Combine`.
+- **D4, a pasted link's model in SFW mode:** the owner ("The user should be in control of the app… show a warning or
+  something, or blur the image, but definitely show it"). `BrowseVisibility` never hides a linked result by the content
+  mode: `IsShown` and `View` change together, `HiddenBySfw` counts only what is hidden (0 for a link lookup), and
+  `IsShownThoughNsfw(result, mode)` (linked, NSFW, SFW mode) is the one place for the exception. The card asks it through
+  `BrowseCard.IsShownThoughNsfw` / `IsBlurredIn` with its `SafeOnly`, so its `ShouldRender` (a new card or a mode switch)
+  stays right without a new parameter: the safe picture when there is one, sharp; else its picture with `.bc-blur`
+  (`blur(28px) saturate(.7)`, `scale(1.25)`, the picture box clips it; no hover or click removes it); the badge "NSFW"
+  first. In NSFW mode nothing changes. The tile's ratio is the blurred picture's own (`PictureRatio`), else the safe one's
+  (in the Grid layout the ratio has no visible effect; it is kept for the Showcase layout). The notes say "This model is
+  marked NSFW on Civitai. It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred."
+  ("These models are … their pictures are safe ones or blurred." for several). "Download {n}" of a link lookup asks with
+  `DownloadAsk.ShowNsfw`, so the dialog of several lists and keeps the row; the one click and the one-model dialog need
+  nothing new (its head shows the safe picture or "No preview").
+- **D5, the rest of SFW mode is unchanged:** a text search hides and counts NSFW models; the dialog's head, the Downloads
+  panel and the LoRA Viewer keep their rules. The search box's own "Civitai link" row (`CivitaiLinkSearchSource`) is
+  still filtered by the content mode: not part of this issue.
+- **Tests:** `BrowseCardTests` (the badge table, the blur table), `BrowseTargetTests` (the row: options by place, the
+  fallback, each save, failures that draw the control anew, the Models side's mark by place and path, its raise, no
+  folder, no example path, nothing in the prerender, reads on return and on folder changes), `ModelHeadTests`, the
+  dialog's separator theories and its several-with-`ShowNsfw` tests, `BrowseVisibilityTests` (`View_ALink_IgnoresTheTicks_AndTheMode`
+  replaces the test that pinned the old rule; the link rule table), and page tests for the row's effect on the one
+  click, the side, and a pasted NSFW link in SFW mode (blurred, safe, mode switches, one click, "Download 1", a text
+  search unchanged).

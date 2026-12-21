@@ -744,6 +744,159 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1", "Model 2", "Model 3"));
     }
 
+    // ---------- a pasted link's NSFW model in SFW mode (#63) ----------
+
+    private const string LinkedNsfwSentence =
+        "This model is marked NSFW on Civitai. It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred.";
+
+    /// <summary>An NSFW model, its NSFW picture first; with <paramref name="safe"/> a safe picture after it.</summary>
+    private static CivitaiModel NsfwModel(int id, bool safe)
+    {
+        var model = Model(id, nsfw: true);
+        var version = model.ModelVersions[0];
+        return model with
+        {
+            ModelVersions =
+            [
+                version with
+                {
+                    Images =
+                    [
+                        .. version.Images,
+                        .. safe ? [new CivitaiModelImage { Id = id + 1000, Url = $"https://image.civitai.com/x/{id}-safe.jpeg", NsfwLevel = 1, Width = 512, Height = 512 }] : Array.Empty<CivitaiModelImage>(),
+                    ],
+                },
+            ],
+        };
+    }
+
+    private async Task<IRenderedComponent<IComponent>> PasteInSfwAsync(params CivitaiModel[] linked)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        foreach (var model in linked)
+            _civitai.Setup(c => c.GetModelAsync(model.Id, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(model);
+        var cut = RenderWithCards();
+
+        await cut.InvokeAsync(() => Search.SetText($"https://civitai.com/models/{linked[0].Id}"));
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal(linked[0].Name));
+        return cut;
+    }
+
+    private static IReadOnlyList<string> Badges(IRenderedComponent<IComponent> cut) =>
+        [.. cut.FindAll(".bc-badges .chip").Select(c => c.TextContent.Trim())];
+
+    /// <summary>Review Focus 1: in SFW mode no NSFW picture is ever sharp on a card.</summary>
+    private static void NoSharpNsfwPicture(IRenderedComponent<IComponent> cut, string nsfwPicture) =>
+        cut.FindAll(".bc-card img").Where(i => i.GetAttribute("src")!.Contains(nsfwPicture, StringComparison.Ordinal))
+            .Should().OnlyContain(i => i.ParentElement!.ClassList.Contains("bc-blur"));
+
+    [Fact]
+    public async Task ALinkedNsfwModel_InSfwMode_IsShown_Blurred_WithItsBadgeAndTheLine()
+    {
+        var cut = await PasteInSfwAsync(NsfwModel(5, safe: false));
+
+        Badges(cut).Should().Equal("NSFW", "Your link");
+        var pic = cut.Find(".bc-pic");
+        pic.ClassList.Should().Contain("bc-blur");
+        pic.QuerySelector("img")!.GetAttribute("src").Should().Contain("/5.");
+        NoSharpNsfwPicture(cut, "/5.");
+        cut.Find(".bc-link-nsfw").TextContent.Should().Be(LinkedNsfwSentence);
+        cut.FindAll(".bc-hidden-sfw").Should().BeEmpty("nothing is hidden");
+        Notes(cut).Should().NotContain("hidden by SFW mode");
+
+        // NSFW mode: the plain card, sharp.
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => Badges(cut).Should().Equal("Your link"));
+        cut.Find(".bc-pic").ClassList.Should().NotContain("bc-blur");
+        cut.Find(".bc-pic img").GetAttribute("src").Should().Contain("/5.");
+        cut.FindAll(".bc-link-nsfw").Should().BeEmpty();
+
+        // And back: blurred again, never sharp in SFW mode.
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => cut.Find(".bc-pic").ClassList.Should().Contain("bc-blur"));
+        NoSharpNsfwPicture(cut, "/5.");
+        Badges(cut).Should().Equal("NSFW", "Your link");
+    }
+
+    [Fact]
+    public async Task ALinkedNsfwModel_WithASafePicture_ShowsItSharp_InSfwMode()
+    {
+        var cut = await PasteInSfwAsync(NsfwModel(5, safe: true));
+
+        Badges(cut).Should().Equal("NSFW", "Your link");
+        cut.Find(".bc-pic").ClassList.Should().NotContain("bc-blur");
+        cut.Find(".bc-pic img").GetAttribute("src").Should().Contain("5-safe");
+        cut.FindAll(".bc-card img").Should().OnlyContain(i => !i.GetAttribute("src")!.Contains("/5."), "the NSFW picture is not used at all");
+        cut.Find(".bc-link-nsfw").TextContent.Should().Be(LinkedNsfwSentence);
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.Find(".bc-pic img").GetAttribute("src").Should().NotContain("5-safe"));
+    }
+
+    [Fact]
+    public async Task ALinkedSafeModel_InSfwMode_HasNoNsfwBadgeOrLine()
+    {
+        var cut = await PasteInSfwAsync(Model(5));
+
+        Badges(cut).Should().Equal("Your link");
+        cut.FindAll(".bc-link-nsfw").Should().BeEmpty();
+        cut.FindAll(".bc-blur").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ALinkedNsfwModel_InSfwMode_DownloadsWithOneClick()
+    {
+        var cut = await PasteInSfwAsync(NsfwModel(5, safe: false));
+
+        cut.Find(".bc-go").Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Should().ContainSingle().Which.Key.Should().Be("civitai:file:500");
+    }
+
+    [Fact]
+    public async Task ALinkedNsfwModel_InSfwMode_DownloadN_AsksToShowNsfw_ATextSearchDoesNot()
+    {
+        var cut = await PasteInSfwAsync(NsfwModel(5, safe: false));
+
+        CardOf(cut, "Model 5").Click();
+        cut.Find(".bc-download-n").TextContent.Trim().Should().Be("Download 1");
+        cut.Find(".bc-download-n").Click();
+
+        Prompt.Current!.Several!.Select(o => o.ModelId).Should().Equal(5);
+        Prompt.Current.ShowNsfw.Should().BeTrue("the dialog of several would leave it out");
+
+        // The card's own dialog keeps its own rule (the head's safe picture or none): handed the offer as it is.
+        Prompt.Close();
+        CardOf(cut, "Model 5").QuerySelector(".bc-more")!.Click();
+        Prompt.Current!.Offer!.ModelId.Should().Be(5);
+        Prompt.Current.ShowNsfw.Should().BeFalse();
+
+        // A text search: never.
+        Prompt.Close();
+        await cut.InvokeAsync(() => Search.Clear());
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1", "Model 2", "Model 3"));
+        CardOf(cut, "Model 1").Click();
+        cut.Find(".bc-download-n").Click();
+        Prompt.Current!.ShowNsfw.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ATextSearch_InSfwMode_StillHidesAndCountsNsfwModels()
+    {
+        // Review Focus 5: the link's exception never reaches a text search.
+        _mode.Mode = ContentMode.Sfw;
+        _answer = q => Task.FromResult(q.Query == "cat" ? Page(Model(1), NsfwModel(2, safe: false), NsfwModel(3, safe: true)) : Page(Model(1), Model(2), Model(3)));
+        var cut = RenderWithCards();
+
+        await cut.InvokeAsync(() => Search.SetText("cat"));
+
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1"));
+        cut.Find(".bc-hidden-sfw").TextContent.Should().Be("2 hidden by SFW mode");
+        cut.FindAll(".bc-link-nsfw").Should().BeEmpty();
+        Badges(cut).Should().NotContain("NSFW");
+    }
+
     // ---------- answers the first build did not survive (review round 1) ----------
 
     private sealed class JsonHandler(string body) : HttpMessageHandler

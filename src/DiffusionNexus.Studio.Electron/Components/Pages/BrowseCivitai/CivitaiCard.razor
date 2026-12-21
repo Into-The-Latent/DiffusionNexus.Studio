@@ -1,3 +1,4 @@
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Downloads.Waitlist
 @using DiffusionNexus.Studio.Electron.Components.Downloads
 @using DiffusionNexus.Studio.Electron.Components.Grid
@@ -9,10 +10,13 @@
     _rendered = Card;
     _renderedSafeOnly = SafeOnly;
     var picture = Picture;
+    var mode = SafeOnly ? ContentMode.Sfw : ContentMode.Nsfw;
+    var thoughNsfw = Card.IsShownThoughNsfw(mode);
 }
 <div class="bc-card">
     @* Keyed by the address: another picture (a mode switch) is a new element, without the "no-pic" a failed load added. *@
-    <div @key="picture" class="bc-pic @(picture is null ? "no-pic" : null)">
+    @* A pasted link's NSFW model in SFW mode (#63) without a safe picture: its picture blurred (bc-blur), never sharp. *@
+    <div @key="picture" class="bc-pic @(picture is null ? "no-pic" : null) @(Card.IsBlurredIn(mode) ? "bc-blur" : null)">
         @if (picture is not null)
         {
             @* The one allowed inline handler (CLAUDE.md, "The shell"): a picture that fails to load shows the text instead. *@
@@ -21,6 +25,11 @@
         <span class="bc-nopic">@(Card.Offer.IsVideoOnly ? "Video preview" : "No preview")</span>
 
         <div class="bc-badges">
+            @if (thoughNsfw)
+            {
+                @* Shown in SFW mode only because its link was pasted (#63): said first. *@
+                <span class="chip nsfw">NSFW</span>
+            }
             @if (Card.Result.IsLinked)
             {
                 <span class="chip new">Your link</span>
@@ -84,7 +93,10 @@
 
     [Parameter, EditorRequired] public BrowseCard Card { get; set; } = default!;
 
-    /// <summary>SFW mode: the safe picture or "No preview", never an NSFW picture. Otherwise the page's picture.</summary>
+    /// <summary>
+    /// SFW mode: the safe picture or "No preview", never a sharp NSFW picture; a pasted link's NSFW model without a safe
+    /// picture shows its picture blurred (#63). Otherwise the page's picture.
+    /// </summary>
     [Parameter] public bool SafeOnly { get; set; }
 
     /// <summary>The left part on a free version: the one click.</summary>
@@ -108,7 +120,10 @@
     /// <summary>How often the card itself rendered: for the tests that a change renders only its own card.</summary>
     internal int Renders { get; private set; }
 
-    private string? Picture => SafeOnly ? Card.Offer.SafePictureUrl : Card.Offer.PictureUrl ?? Card.Offer.SafePictureUrl;
+    private string? Picture =>
+        !SafeOnly ? Card.Offer.PictureUrl ?? Card.Offer.SafePictureUrl
+        : Card.IsBlurredIn(ContentMode.Sfw) ? Card.Offer.PictureUrl
+        : Card.Offer.SafePictureUrl;
 
     // While the library cannot be opened only what needs no library stays: the queue and the Civitai page.
     private bool IsActionable => Card.Action switch

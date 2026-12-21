@@ -467,6 +467,65 @@ public sealed class DownloadDialogTests : BunitContext
         Go(cut).TextContent.Should().Be("Download");
     }
 
+    // #63: "Download 1" for a pasted link's NSFW model in SFW mode. The ask says so; the dialog neither leaves it out nor
+    // unticks it, also when the mode is switched while it is open.
+    [Fact]
+    public void Several_ForAPastedLink_KeepsAnNsfwRow_InSfwMode()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(2, "B", nsfw: true)]) { ShowNsfw = true })
+            .Add(d => d.OnClose, () => { _closed++; })
+            .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().ContainSingle());
+
+        cut.FindAll("h4")[0].TextContent.Should().Be("1 LoRA");
+        cut.Find(".dl-ver input").HasAttribute("checked").Should().BeTrue();
+        cut.Find(".dl-ver input").HasAttribute("disabled").Should().BeFalse();
+        cut.FindAll(".dl-model img").Should().BeEmpty("the dialog of several shows no picture");
+
+        // A switch to NSFW and back changes nothing for such an ask.
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => cut.Find(".dl-ver input").HasAttribute("checked").Should().BeTrue());
+        Go(cut).TextContent.Should().Be("Download");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _downloads.Added.Should().ContainSingle().Which.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Several_WithoutShowNsfw_StillDropsAnNsfwRow_InSfwMode()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(1, "A"), Lora(2, "B", nsfw: true)]))
+            .Add(d => d.OnClose, () => { _closed++; }));
+
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("A"));
+    }
+
+    // #63: the one-model dialog of a pasted link's NSFW model ("▾", a double-click) keeps the rule of its head: the safe
+    // picture, or none, in SFW mode.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnNsfwOfferHandedOver_InSfwMode_ShowsTheSafePictureOrNone(bool hasSafe)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var offer = FakeCivitaiOffers.Sample(nsfw: true) with { SafePictureUrl = hasSafe ? "https://image.civitai.com/x/width=450/safe.jpeg" : null };
+
+        var cut = Open(new DownloadAsk(null, offer, "Browse"));
+
+        cut.Markup.Should().NotContain("nsfw.jpeg");
+        if (hasSafe)
+            cut.Find(".dl-model .dl-pic img").GetAttribute("src").Should().Contain("safe.jpeg");
+        else
+            cut.FindAll(".dl-model img").Should().BeEmpty();
+    }
+
     // ---------- review round 1 of #44: what cannot be downloaded is never offered ----------
 
     [Fact]

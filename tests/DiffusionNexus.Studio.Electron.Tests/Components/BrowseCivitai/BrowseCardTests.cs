@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Civitai.Models;
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Downloads.Civitai.Browse;
 using DiffusionNexus.Studio.Electron.Components.Pages.BrowseCivitai;
@@ -9,7 +10,8 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.BrowseCivitai;
 
 /// <summary>
 /// A card's one badge for what is installed (#63): "Installed" when the newest is the only installed version, else
-/// "N versions installed". The other version is often for another base model, not an older one.
+/// "N versions installed". The other version is often for another base model, not an older one. And a pasted link's NSFW
+/// model in SFW mode (#63): shown, its picture blurred when it has no safe one.
 /// </summary>
 public sealed class BrowseCardTests
 {
@@ -57,5 +59,31 @@ public sealed class BrowseCardTests
 
         card.InstalledVersions.Should().Be(count);
         card.InstalledBadge.Should().Be(badge);
+    }
+
+    private const string Nsfw = "https://image.civitai.com/x/nsfw.jpeg";
+    private const string Safe = "https://image.civitai.com/x/safe.jpeg";
+
+    // linked, NSFW, the picture, the safe picture, mode → shown though NSFW, blurred
+    public static TheoryData<bool, bool, string?, string?, ContentMode, bool, bool> Blur => new()
+    {
+        { true, true, Nsfw, null, ContentMode.Sfw, true, true },
+        { true, true, Nsfw, Safe, ContentMode.Sfw, true, false },
+        { true, true, null, null, ContentMode.Sfw, true, false },
+        { true, true, Nsfw, null, ContentMode.Nsfw, false, false },
+        { true, false, Safe, Safe, ContentMode.Sfw, false, false },
+        { false, true, Nsfw, null, ContentMode.Sfw, false, false },
+    };
+
+    [Theory]
+    [MemberData(nameof(Blur))]
+    public void ALinkedNsfwCard_IsBlurredInSfwMode_OnlyWithoutASafePicture(
+        bool linked, bool nsfw, string? picture, string? safe, ContentMode mode, bool thoughNsfw, bool blurred)
+    {
+        var offer = Offer(model: false, OfferState.Free) with { IsNsfw = nsfw, PictureUrl = picture, SafePictureUrl = safe };
+        var card = BrowseCard.Of(new BrowseResult(new CivitaiModel { Id = 1, Name = "Model 1" }, nsfw, false, false, false, linked), offer, NothingRunning);
+
+        card.IsShownThoughNsfw(mode).Should().Be(thoughNsfw);
+        card.IsBlurredIn(mode).Should().Be(blurred);
     }
 }
