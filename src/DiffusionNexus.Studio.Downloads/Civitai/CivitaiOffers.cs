@@ -32,13 +32,6 @@ public sealed class CivitaiOffers(
 
     private static readonly CivitaiModelType[] LoraTypes = [CivitaiModelType.LORA, CivitaiModelType.LoCon, CivitaiModelType.DoRA];
 
-    /// <summary>
-    /// Civitai's file types (<see cref="CivitaiModelFile.Type"/>) that are not a checkpoint itself (#54, review round 5 of
-    /// #46): a checkpoint's version may ship its VAE, a negative embedding, a config, training data or an archive beside the
-    /// model. Ticked, they went into <c>checkpoints</c> with it. Case ignored.
-    /// </summary>
-    private static readonly string[] NotTheCheckpointItself = ["VAE", "Negative", "Config", "Training Data", "Archive"];
-
     public bool IsModelLink(string text) => IsModelLinkText(text);
 
     /// <summary><see cref="IsModelLink"/> without an instance: the search box's narrowing asks it on every key.</summary>
@@ -271,12 +264,12 @@ public sealed class CivitaiOffers(
     }
 
     /// <summary>
-    /// The kind proposed for a model's file (#54): by the page's type, the file itself and the base model of the version it
-    /// belongs to (<see cref="ModelKindGuess.FromCivitai"/>). A page can hold versions of two families, and a version files
+    /// The kind proposed for a model's file (#54): by the page's type, the file's own Civitai type, the file itself and the
+    /// base model of the version it belongs to (<see cref="ModelKindGuess.FromCivitai"/>). A page can hold versions of two families, and a version files
     /// of two kinds (a GGUF beside a checkpoint), so each version and each file is judged on its own.
     /// </summary>
     private static DownloadKind? ProposalOf(CivitaiModel model, CivitaiModelVersion? version, CivitaiModelFile? file) =>
-        ModelKindGuess.FromCivitai(model.Type, file?.Name, CivitaiLoraMapper.SizeBytes(file), version?.BaseModel);
+        ModelKindGuess.FromCivitai(model.Type, file?.Type, file?.Name, CivitaiLoraMapper.SizeBytes(file), version?.BaseModel);
 
     /// <summary>A page's versions, newest first: the order the dialog lists them and the one "newest" means everywhere.</summary>
     internal static IEnumerable<CivitaiModelVersion> NewestFirst(CivitaiModel model) =>
@@ -409,15 +402,17 @@ public sealed class CivitaiOffers(
 
     /// <summary>
     /// A model version's files to choose from (#46): every file with an address whose name is a model file, the primary
-    /// first, then in Civitai's order. The first is the model's own file (<see cref="ModelFile"/>). On a Checkpoint page a
-    /// file whose Civitai type says it is not the checkpoint itself is left out (#54); a VAE page keeps its files.
+    /// first, then in Civitai's order. The first is the model's own file (<see cref="ModelFile"/>). A file whose Civitai type
+    /// is no model of the four kinds (<see cref="ModelKindGuess.NotAModelFileTypes"/>) is left out on every page, and on a
+    /// Checkpoint page a VAE too (#54, review round 1 of #54); case and surrounding blanks ignored.
     /// </summary>
     private static IEnumerable<CivitaiModelFile> ModelFiles(CivitaiModelType type, CivitaiModelVersion version)
     {
         var primary = DownloadableFile(version);
         var files = version.Files
             .Where(f => f is not null && ModelKinds.IsModelFile(f.Name))
-            .Where(f => type != CivitaiModelType.Checkpoint || !NotTheCheckpointItself.Contains(f.Type?.Trim(), StringComparer.OrdinalIgnoreCase))
+            .Where(f => !ModelKindGuess.IsFileType(f.Type, ModelKindGuess.NotAModelFileTypes))
+            .Where(f => type != CivitaiModelType.Checkpoint || !ModelKindGuess.IsFileType(f.Type, [ModelKindGuess.VaeFileType]))
             .Where(f => ReferenceEquals(f, primary) || !string.IsNullOrWhiteSpace(f.DownloadUrl))
             .ToList();
         return primary is not null && files.Remove(primary) ? [primary, .. files] : files;

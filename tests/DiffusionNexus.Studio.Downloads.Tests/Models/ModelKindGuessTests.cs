@@ -16,7 +16,7 @@ public sealed class ModelKindGuessTests
     [InlineData(CivitaiModelType.Checkpoint, "x.gguf", DownloadKind.DiffusionModel)]
     [InlineData(CivitaiModelType.Checkpoint, "Flux-Q4_K_M.GGUF", DownloadKind.DiffusionModel)]
     public void FromCivitai_ProposesTheKind(CivitaiModelType type, string? fileName, DownloadKind expected) =>
-        ModelKindGuess.FromCivitai(type, fileName, null, "SDXL 1.0").Should().Be(expected);
+        ModelKindGuess.FromCivitai(type, "Model", fileName, null, "SDXL 1.0").Should().Be(expected);
 
     [Theory]
     [InlineData(CivitaiModelType.TextualInversion)]
@@ -24,8 +24,56 @@ public sealed class ModelKindGuessTests
     [InlineData(CivitaiModelType.Controlnet)]
     [InlineData(CivitaiModelType.Upscaler)]
     [InlineData(CivitaiModelType.Other)]
-    public void FromCivitai_AnyOtherType_ProposesNothing(CivitaiModelType type) =>
-        ModelKindGuess.FromCivitai(type, "x.safetensors", null, "SDXL 1.0").Should().BeNull();
+    public void FromCivitai_AnyOtherType_ProposesNothing(CivitaiModelType type)
+    {
+        ModelKindGuess.FromCivitai(type, "Model", "x.safetensors", null, "SDXL 1.0").Should().BeNull();
+        ModelKindGuess.FromCivitai(type, "Diffusion Model", "x.safetensors", null, "SDXL 1.0").Should().BeNull();
+    }
+
+    [Theory]
+    // Review round 1 of #54 (F1): the file's own Civitai type (CivitaiModelFile.Type), case and surrounding blanks ignored.
+    // A Model, a Pruned Model or no type: the page's rule. A type that names a kind: that kind, on either page.
+    [InlineData("Model", DownloadKind.Checkpoint, DownloadKind.Vae)]
+    [InlineData("Pruned Model", DownloadKind.Checkpoint, DownloadKind.Vae)]
+    [InlineData(null, DownloadKind.Checkpoint, DownloadKind.Vae)]
+    [InlineData("", DownloadKind.Checkpoint, DownloadKind.Vae)]
+    [InlineData("  ", DownloadKind.Checkpoint, DownloadKind.Vae)]
+    [InlineData("Diffusion Model", DownloadKind.DiffusionModel, DownloadKind.DiffusionModel)]
+    [InlineData("UNet", DownloadKind.DiffusionModel, DownloadKind.DiffusionModel)]
+    [InlineData("Text Encoder", DownloadKind.TextEncoder, DownloadKind.TextEncoder)]
+    [InlineData("VAE", DownloadKind.Vae, DownloadKind.Vae)] // on a Checkpoint page such a file is not listed at all
+    [InlineData("pruned MODEL", DownloadKind.Checkpoint, DownloadKind.Vae)]
+    [InlineData(" text encoder ", DownloadKind.TextEncoder, DownloadKind.TextEncoder)]
+    [InlineData("unet", DownloadKind.DiffusionModel, DownloadKind.DiffusionModel)]
+    // No model of the four kinds (never listed), and every other type: no proposal, the user chooses.
+    [InlineData("Negative", null, null)]
+    [InlineData("Config", null, null)]
+    [InlineData("Training Data", null, null)]
+    [InlineData("Archive", null, null)]
+    [InlineData("Enhancement LoRA", null, null)]
+    [InlineData("CLIPVision", null, null)]
+    [InlineData("Workflow", null, null)]
+    [InlineData("Other", null, null)]
+    [InlineData("other", null, null)]
+    [InlineData("Brand New Type", null, null)]
+    public void FromCivitai_TheFilesOwnType_Decides(string? fileType, DownloadKind? onACheckpointPage, DownloadKind? onAVaePage)
+    {
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, fileType, "x.safetensors", 1_500_000_000, "SDXL 1.0").Should().Be(onACheckpointPage);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, fileType, "x.safetensors", 300_000_000, "SDXL 1.0").Should().Be(onAVaePage);
+    }
+
+    [Fact]
+    public void FromCivitai_AFileTypedVae_IsSizeChecked_AndATypeThatNamesAKindIgnoresTheFamily()
+    {
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "VAE", "x.safetensors", 4_000_000_000, null).Should().BeNull();
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "Diffusion Model", "x.safetensors", 12_000_000_000, "Flux.1 D").Should().Be(DownloadKind.DiffusionModel);
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "Model", "x.safetensors", 12_000_000_000, "Flux.1 D").Should().BeNull();
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "Other", "x.gguf", 5_000_000_000, "SDXL 1.0").Should().BeNull("an Other file is the user's to choose, a GGUF too");
+    }
+
+    [Fact]
+    public void TheFileTypesThatAreNoModel_AreCivitaisSeven() =>
+        ModelKindGuess.NotAModelFileTypes.Should().BeEquivalentTo("Negative", "Config", "Training Data", "Archive", "Enhancement LoRA", "CLIPVision", "Workflow");
 
     [Theory]
     // The folders of the path first.
@@ -198,7 +246,7 @@ public sealed class ModelKindGuessTests
         // Review round 4 (SMALL 3): the limit is 4 GB.
         ModelKindGuess.FromFile(path, FileNameOf(path), 6900 * MB).Should().BeNull();
         ModelKindGuess.FromFile(path, FileNameOf(path), 4096 * MB + 1).Should().BeNull();
-        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "big_vae.safetensors", 6900 * MB, "SDXL 1.0").Should().BeNull();
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "Model", "big_vae.safetensors", 6900 * MB, "SDXL 1.0").Should().BeNull();
     }
 
     [Theory]
@@ -210,15 +258,15 @@ public sealed class ModelKindGuessTests
         ModelKindGuess.FromFile(path, FileNameOf(path), 2820 * MB).Should().Be(DownloadKind.Vae, "Wan 2.2's VAE is 2.8 GB");
         ModelKindGuess.FromFile(path, FileNameOf(path), ModelKindGuess.LargestVae).Should().Be(DownloadKind.Vae, "the limit itself is not above");
         ModelKindGuess.FromFile(path, FileNameOf(path), null).Should().Be(DownloadKind.Vae);
-        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", 335 * MB, null).Should().Be(DownloadKind.Vae);
-        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", null, null).Should().Be(DownloadKind.Vae);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "Model", "ae.safetensors", 335 * MB, null).Should().Be(DownloadKind.Vae);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "Model", "ae.safetensors", null, null).Should().Be(DownloadKind.Vae);
     }
 
     [Fact]
     public void TheSize_TakesNothingElseAway()
     {
         ModelKindGuess.FromFile("t5xxl_fp16.safetensors", "t5xxl_fp16.safetensors", 9500 * MB).Should().Be(DownloadKind.TextEncoder);
-        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "big.safetensors", 22000 * MB, "SDXL 1.0").Should().Be(DownloadKind.Checkpoint);
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "Model", "big.safetensors", 22000 * MB, "SDXL 1.0").Should().Be(DownloadKind.Checkpoint);
     }
 
     // ---- Review round 4 of #46: 171 more real file names (the reviewer's list), with what Studio proposes ----
@@ -458,9 +506,9 @@ public sealed class ModelKindGuessTests
     [MemberData(nameof(CivitaiBaseModels))]
     public void FromCivitai_ACheckpoint_IsOneOnlyForAWholeFamily(string? baseModel, DownloadKind? expected)
     {
-        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "model.safetensors", 6900 * MB, baseModel).Should().Be(expected);
-        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "model-Q4_K_M.gguf", 6900 * MB, baseModel).Should().Be(DownloadKind.DiffusionModel);
-        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", 335 * MB, baseModel).Should().Be(DownloadKind.Vae);
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "Model", "model.safetensors", 6900 * MB, baseModel).Should().Be(expected);
+        ModelKindGuess.FromCivitai(CivitaiModelType.Checkpoint, "Model", "model-Q4_K_M.gguf", 6900 * MB, baseModel).Should().Be(DownloadKind.DiffusionModel);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "Model", "ae.safetensors", 335 * MB, baseModel).Should().Be(DownloadKind.Vae);
     }
 
     // ---- #54, the review's leftovers (review round 5 of #46) ----
@@ -474,7 +522,7 @@ public sealed class ModelKindGuessTests
     {
         ModelKindGuess.FromFile("sdxl_vae.safetensors", "sdxl_vae.safetensors", size).Should().Be(expected);
         ModelKindGuess.FromFile("vae/diffusion_pytorch_model.safetensors", "diffusion_pytorch_model.safetensors", size).Should().Be(expected);
-        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "ae.safetensors", size, null).Should().Be(expected);
+        ModelKindGuess.FromCivitai(CivitaiModelType.VAE, "Model", "ae.safetensors", size, null).Should().Be(expected);
     }
 
     [Theory]

@@ -56,20 +56,64 @@ public static class ModelKindGuess
     // alone. When unsure the rule ends at "you choose".
     private static readonly string[] NotWholeCheckpointFamilies = ["Pony V7"];
 
+    // Review round 1 of #54 (F1): Civitai's file types (CivitaiModelFile.Type) as they come on real Checkpoint pages. A
+    // file's own type says more than the page's: a Checkpoint page of an SDXL family ships its UNet alone, its CLIPs, GGUFs,
+    // a VAE, a negative embedding, a workflow … beside the checkpoint, and only "Model" and "Pruned Model" are the page's
+    // kind itself.
+    private static readonly string[] PagesOwnFileTypes = ["Model", "Pruned Model"];
+    private static readonly string[] DiffusionModelFileTypes = ["Diffusion Model", "UNet"];
+    private static readonly string[] TextEncoderFileTypes = ["Text Encoder"];
+
+    /// <summary>Civitai's file type of a VAE (<see cref="CivitaiModelFile.Type"/>): a Checkpoint page does not list such a file (#54).</summary>
+    public const string VaeFileType = "VAE";
+
     /// <summary>
-    /// A Civitai type: VAE is a VAE (none when its file is known to be above <see cref="LargestVae"/>); a "Checkpoint" is a
-    /// diffusion model when its file is a GGUF, a checkpoint only when <paramref name="baseModel"/> (Civitai's spelling, of the
-    /// version whose file is judged) belongs to a family whose checkpoints are whole (its name starts with SD 1, SD 2, SDXL,
-    /// Pony, Illustrious or NoobAI, but not Pony V7), and nothing for any other base model or none (review round 4); else
-    /// nothing.
+    /// Civitai's file types that are no model of the four kinds (review round 1 of #54): a negative embedding, a config,
+    /// training data, an archive, a LoRA, a CLIP vision model, a workflow. Such a file is listed on no page.
     /// </summary>
-    public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileName, long? sizeBytes, string? baseModel) => SizeChecked(type switch
+    public static IReadOnlyList<string> NotAModelFileTypes { get; } =
+        ["Negative", "Config", "Training Data", "Archive", "Enhancement LoRA", "CLIPVision", "Workflow"];
+
+    /// <summary>Whether a Civitai file type is one of <paramref name="types"/>, case and surrounding blanks ignored.</summary>
+    public static bool IsFileType(string? fileType, IEnumerable<string> types) =>
+        fileType?.Trim() is { } trimmed && types.Contains(trimmed, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A Civitai file by the page's type <paramref name="type"/> and the file's own <paramref name="fileType"/> (case and
+    /// surrounding blanks ignored; review round 1 of #54). Only a Checkpoint or a VAE page proposes anything.
+    /// <list type="bullet">
+    /// <item><c>Model</c>, <c>Pruned Model</c> or no file type (older saved data has none): the page's rule. A VAE page's
+    /// file is a VAE (none when it is known to be above <see cref="LargestVae"/>); a Checkpoint page's is a diffusion model
+    /// when it is a GGUF, a checkpoint only when <paramref name="baseModel"/> (Civitai's spelling, of the version whose file is
+    /// judged) belongs to a family whose checkpoints are whole (its name starts with SD 1, SD 2, SDXL, Pony, Illustrious or
+    /// NoobAI, but not Pony V7), and nothing for any other base model or none (review round 4 of #46).</item>
+    /// <item><c>Diffusion Model</c> or <c>UNet</c>: a diffusion model; <c>Text Encoder</c>: a text encoder; <c>VAE</c>: a
+    /// VAE, size-checked as above (a Checkpoint page does not list it, <c>CivitaiOffers.ModelFiles</c>).</item>
+    /// <item>Every other type (<see cref="NotAModelFileTypes"/>, <c>Other</c>, one nobody knows yet): nothing, the user
+    /// chooses. On a Checkpoint page an <c>Other</c> file is often the UNet or the CLIPs alone, and a wrong proposal is worse
+    /// than none.</item>
+    /// </list>
+    /// </summary>
+    public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileType, string? fileName, long? sizeBytes, string? baseModel)
     {
-        CivitaiModelType.VAE => DownloadKind.Vae,
-        CivitaiModelType.Checkpoint when IsGguf(fileName) => DownloadKind.DiffusionModel,
-        CivitaiModelType.Checkpoint when IsWholeCheckpointFamily(baseModel) => DownloadKind.Checkpoint,
-        _ => null,
-    }, sizeBytes);
+        if (type is not (CivitaiModelType.Checkpoint or CivitaiModelType.VAE))
+            return null;
+
+        var pagesOwn = string.IsNullOrWhiteSpace(fileType) || IsFileType(fileType, PagesOwnFileTypes);
+        return SizeChecked(
+            pagesOwn ? type switch
+            {
+                CivitaiModelType.VAE => DownloadKind.Vae,
+                _ when IsGguf(fileName) => DownloadKind.DiffusionModel,
+                _ when IsWholeCheckpointFamily(baseModel) => DownloadKind.Checkpoint,
+                _ => null,
+            }
+            : IsFileType(fileType, DiffusionModelFileTypes) ? DownloadKind.DiffusionModel
+            : IsFileType(fileType, TextEncoderFileTypes) ? DownloadKind.TextEncoder
+            : IsFileType(fileType, [VaeFileType]) ? DownloadKind.Vae
+            : null,
+            sizeBytes);
+    }
 
     /// <summary>Whether a Civitai base model's checkpoints are whole (<see cref="WholeCheckpointFamilies"/>), case ignored.</summary>
     public static bool IsWholeCheckpointFamily(string? baseModel) =>

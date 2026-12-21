@@ -165,15 +165,128 @@ public sealed class CivitaiOffersModelKindTests
     }
 
     [Fact]
-    public async Task AVaePage_KeepsItsFiles()
+    public async Task AVaePage_KeepsItsModelFiles_AndLeavesOutWhatIsNoModel()
     {
-        // Only a Checkpoint page leaves out the files that are not its model: a VAE page's files are the VAE.
+        // Review round 1 of #54 (F7): a VAE page keeps its VAE files, but a negative embedding, a config, training data and
+        // an archive are no VAE on any page (this test asserted they were proposed as VAEs).
         _civitai.Setup(c => c.GetModelAsync(901, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => WithExtras(type: "VAE"));
 
         var offer = (await Offers().FindAsync("https://civitai.com/models/901")).Offer!;
 
-        offer.Versions.Single().Files.Select(f => f.FileId).Should().Equal(1, 2, 3, 4, 5, 6, 7, 8);
+        offer.Versions.Single().Files.Select(f => f.FileId).Should().Equal(1, 2, 7, 8);
         offer.Versions.Single().Files.Should().OnlyContain(f => f.ProposedKind == DownloadKind.Vae);
+    }
+
+    // ---- review round 1 of #54 (F1): every file type Civitai sends, on a Checkpoint page and on a VAE page ----
+
+    /// <summary>
+    /// A page of <paramref name="pageType"/> (base model SDXL 1.0) whose one version has its model file (type Model, the
+    /// primary) and one more file of <paramref name="fileType"/> (null: no type at all, as older saved data has).
+    /// </summary>
+    private static CivitaiModel WithFileType(string pageType, string? fileType) =>
+        JsonSerializer.Deserialize<CivitaiModel>($$"""
+            {"id":77,"name":"X","type":"{{pageType}}","nsfw":false,"creator":{"username":"u"},"tags":[],"modelVersions":[
+              {"id":770,"name":"v1","baseModel":"SDXL 1.0","publishedAt":"2026-09-21T14:45:31Z","files":[
+                {"id":1,"sizeKB":300000,"name":"x.safetensors","type":"Model","primary":true,"downloadUrl":"https://civitai.com/api/download/models/770"},
+                {"id":2,"sizeKB":1500000,"name":"x_extra.safetensors",{{(fileType is null ? "" : $"\"type\":\"{fileType}\",")}}"downloadUrl":"https://civitai.com/api/download/models/770?type=x"}],"images":[]}]}
+            """)!;
+
+    // The file's Civitai type, then on a Checkpoint page: listed, proposed; on a VAE page: listed, proposed.
+    public static TheoryData<string?, bool, DownloadKind?, bool, DownloadKind?> FileTypes => new()
+    {
+        { "Model", true, DownloadKind.Checkpoint, true, DownloadKind.Vae },
+        { "Pruned Model", true, DownloadKind.Checkpoint, true, DownloadKind.Vae },
+        { null, true, DownloadKind.Checkpoint, true, DownloadKind.Vae },
+        { "", true, DownloadKind.Checkpoint, true, DownloadKind.Vae },
+        { "Diffusion Model", true, DownloadKind.DiffusionModel, true, DownloadKind.DiffusionModel },
+        { "UNet", true, DownloadKind.DiffusionModel, true, DownloadKind.DiffusionModel },
+        { "Text Encoder", true, DownloadKind.TextEncoder, true, DownloadKind.TextEncoder },
+        { "VAE", false, null, true, DownloadKind.Vae },
+        { "Negative", false, null, false, null },
+        { "Config", false, null, false, null },
+        { "Training Data", false, null, false, null },
+        { "Archive", false, null, false, null },
+        { "Enhancement LoRA", false, null, false, null },
+        { "CLIPVision", false, null, false, null },
+        { "Workflow", false, null, false, null },
+        { "Other", true, null, true, null },
+        { "Something New", true, null, true, null },
+        // Case and surrounding blanks ignored.
+        { "pruned model", true, DownloadKind.Checkpoint, true, DownloadKind.Vae },
+        { "UNET", true, DownloadKind.DiffusionModel, true, DownloadKind.DiffusionModel },
+        { "diffusion model", true, DownloadKind.DiffusionModel, true, DownloadKind.DiffusionModel },
+        { " Text Encoder ", true, DownloadKind.TextEncoder, true, DownloadKind.TextEncoder },
+        { "vae", false, null, true, DownloadKind.Vae },
+        { "  training data ", false, null, false, null },
+        { "clipvision", false, null, false, null },
+        { "OTHER", true, null, true, null },
+    };
+
+    [Theory]
+    [MemberData(nameof(FileTypes))]
+    public async Task EveryFileType_IsListedAndProposed_ByItsType(
+        string? fileType, bool listedOnCheckpoint, DownloadKind? onCheckpoint, bool listedOnVae, DownloadKind? onVae)
+    {
+        foreach (var (page, listed, proposed) in new[] { ("Checkpoint", listedOnCheckpoint, onCheckpoint), ("VAE", listedOnVae, onVae) })
+        {
+            _civitai.Setup(c => c.GetModelAsync(77, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => WithFileType(page, fileType));
+
+            var files = (await Offers().FindAsync("https://civitai.com/models/77")).Offer!.Versions.Single().Files;
+
+            files[0].FileId.Should().Be(1, "the model's own file stays first");
+            var extra = files.SingleOrDefault(f => f.FileId == 2);
+            (extra is not null).Should().Be(listed, $"a file of type '{fileType}' on a {page} page");
+            extra?.ProposedKind.Should().Be(proposed, $"a file of type '{fileType}' on a {page} page");
+        }
+    }
+
+    [Fact]
+    public async Task AFileOfAnUnknownType_IsRefusedWithoutAKind_AndGoesWhereTheUserChooses()
+    {
+        _civitai.Setup(c => c.GetModelAsync(77, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => WithFileType("Checkpoint", "Other"));
+        var offer = (await Offers().FindAsync("https://civitai.com/models/77")).Offer!;
+
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [770]) { FileIds = [2] }], null, false, "a link");
+        (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
+
+        var chosen = await Offers().RequestsAsync([new OfferPick(offer, [770]) { FileIds = [2], Kind = DownloadKind.TextEncoder }], null, false, "a link");
+        chosen.Requests.Single().TargetDirectory.Should().Be(Path.Combine(Models, "text_encoders"));
+    }
+
+    /// <summary>
+    /// Civitai model 1307857 "Unholy Desire Mix - Sinister Aesthetic (Illustrious)", version 3345155, its real files (read
+    /// anonymously from the public API on 2026-12-21 by the reviewer): the checkpoint, a GGUF typed "Diffusion Model", a
+    /// VAE, and the UNet and the CLIPs alone, typed "Other".
+    /// </summary>
+    internal static CivitaiModel Unholy() =>
+        JsonSerializer.Deserialize<CivitaiModel>("""
+            {"id":1307857,"name":"Unholy Desire Mix - Sinister Aesthetic (Illustrious)","type":"Checkpoint","nsfw":false,"creator":{"username":"u"},"tags":[],"modelVersions":[
+              {"id":3345155,"name":"V5","baseModel":"Illustrious","publishedAt":"2026-09-21T14:45:31Z","files":[
+                {"id":3232557,"sizeKB":3469600.17,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_FP8.safetensors","type":"Model","primary":true,"downloadUrl":"https://civitai.com/api/download/models/3345155"},
+                {"id":3232592,"sizeKB":2672294.97,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_Q8.gguf","type":"Diffusion Model","downloadUrl":"https://civitai.com/api/download/models/3345155?type=Diffusion%20Model&format=GGUF"},
+                {"id":3232149,"sizeKB":1597193.78,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_clips.safetensors","type":"Other","downloadUrl":"https://civitai.com/api/download/models/3345155?type=Other&format=SafeTensor&fp=fp16"},
+                {"id":3232128,"sizeKB":163413.54,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_vae.safetensors","type":"VAE","downloadUrl":"https://civitai.com/api/download/models/3345155?type=VAE&format=SafeTensor&fp=fp16"},
+                {"id":3232168,"sizeKB":2507535.93,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_FP8_unet.safetensors","type":"Other","downloadUrl":"https://civitai.com/api/download/models/3345155?type=Other&format=SafeTensor&fp=fp8"},
+                {"id":3232187,"sizeKB":5014818.80,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_unet.safetensors","type":"Other","downloadUrl":"https://civitai.com/api/download/models/3345155?type=Other&format=SafeTensor&fp=fp16"}],"images":[]}]}
+            """)!;
+
+    [Fact]
+    public async Task TheUnetAndClipsOfAnIllustriousVersion_AreProposedNothing()
+    {
+        _civitai.Setup(c => c.GetModelAsync(1307857, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Unholy());
+
+        var offer = (await Offers().FindAsync("https://civitai.com/models/1307857?modelVersionId=3345155")).Offer!;
+
+        offer.Versions.Single().Files.Select(f => (f.Name, f.ProposedKind)).Should().Equal(
+            ("UnholyDesireMixSinisterAesthetic_V5_Illustrious_FP8.safetensors", DownloadKind.Checkpoint),
+            ("UnholyDesireMixSinisterAesthetic_V5_Illustrious_Q8.gguf", DownloadKind.DiffusionModel),
+            ("UnholyDesireMixSinisterAesthetic_V5_Illustrious_clips.safetensors", null),
+            ("UnholyDesireMixSinisterAesthetic_V5_Illustrious_FP8_unet.safetensors", null),
+            ("UnholyDesireMixSinisterAesthetic_V5_Illustrious_unet.safetensors", null));
+
+        // One click with the UNet ticked alone asks for a kind: it never goes into checkpoints.
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [3345155]) { FileIds = [3232187] }], null, false, "a link");
+        (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
     }
 
     [Fact]
