@@ -10,13 +10,19 @@ public enum BrowseSort
     HighestRated,
 }
 
-/// <summary>Which kinds of LoRA are asked for. Checkpoints and other models come with #46.</summary>
+/// <summary>
+/// Which types are asked for: the LoRA side's, then the Models side's (#46: checkpoints and VAEs). The saved filter stores
+/// the names, so new ones are appended and none is renamed.
+/// </summary>
 public enum BrowseTypes
 {
     AllLoras,
     Lora,
     LoCon,
     DoRA,
+    AllModels,
+    Checkpoint,
+    Vae,
 }
 
 /// <summary>
@@ -50,8 +56,20 @@ public sealed record BrowseFilter(
         BrowseTypes.Lora => [CivitaiModelType.LORA],
         BrowseTypes.LoCon => [CivitaiModelType.LoCon],
         BrowseTypes.DoRA => [CivitaiModelType.DoRA],
+        BrowseTypes.AllModels => [CivitaiModelType.Checkpoint, CivitaiModelType.VAE],
+        BrowseTypes.Checkpoint => [CivitaiModelType.Checkpoint],
+        BrowseTypes.Vae => [CivitaiModelType.VAE],
         _ => [CivitaiModelType.LORA, CivitaiModelType.LoCon, CivitaiModelType.DoRA],
     };
+
+    /// <summary>The filter is on the Models side ("LoRAs | Models", #46): its types are model types.</summary>
+    public bool IsModels => IsModelTypes(Types);
+
+    /// <summary>Whether the types belong to the Models side.</summary>
+    public static bool IsModelTypes(BrowseTypes types) => types is BrowseTypes.AllModels or BrowseTypes.Checkpoint or BrowseTypes.Vae;
+
+    /// <summary>A side's "all" entry: what switching to it sets.</summary>
+    public static BrowseTypes AllOf(bool models) => models ? BrowseTypes.AllModels : BrowseTypes.AllLoras;
 
     /// <summary>Civitai's word for the sort.</summary>
     public string CivitaiSort => Sort switch

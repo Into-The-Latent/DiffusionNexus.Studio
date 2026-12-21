@@ -74,10 +74,11 @@
             {
                 <p class="bc-count">@LibraryText.Count(view.Visible.Count, "result", "results")</p>
             }
-            @if (installed.Is == InstalledKnowledge.NotYet && !Session.Filter.ShowInstalled)
+            @if (installed.Is == InstalledKnowledge.NotYet && !Session.Filter.ShowInstalled && !Session.Filter.IsModels)
             {
                 @* The "Installed" tick cannot hide what is not known yet: said, so the list does not seem to ignore it. Only
-                   while the library opens (review round 2): when it cannot be known, the sentence above says why. *@
+                   while the library opens (review round 2): when it cannot be known, the sentence above says why. Not on the
+                   Models side, which never waits for the library (review round 1 of #46). *@
                 <p class="bc-installed-unknown">Your library is still opening: installed LoRAs are not hidden yet.</p>
             }
             @if (view.Counts.HiddenByFilter > 0)
@@ -101,7 +102,7 @@
         <SelectionBar Selection="_selection">
             @{
                 var picked = Picked();
-                var free = picked.Where(c => c.CanDownload).ToList();
+                var free = picked.Where(c => c.CanDownloadWithOthers).ToList();
             }
             <button type="button" class="bc-download-n" disabled="@(free.Count == 0)" @onclick="() => DownloadSelected(free)">Download @free.Count</button>
             @if (free.Count < picked.Count)
@@ -270,7 +271,10 @@
         // Read once: the session replaces it whole, so the cards and the notes are built from one answer.
         var installed = Session.Installed;
         _safeOnly = mode == ContentMode.Sfw;
-        var view = BrowseVisibility.View(search.Models, Session.Filter, mode, installed.Loras, search.HasMore, search.IsLinkLookup, search.Unreadable, search.Problem, search.Text);
+        // What is installed of a model (#46) is the queue's finished jobs: read once, for the view and the offers alike.
+        var finished = CivitaiOffers.FinishedKeys(Downloads.Current);
+        var view = BrowseVisibility.View(
+            search.Models, Session.Filter, mode, installed.Loras, search.HasMore, search.IsLinkLookup, search.Unreadable, search.Problem, search.Text, finished);
 
         var running = Downloads.Current.Jobs
             .Where(j => j.State == DownloadState.Running && j.Request.CivitaiModelId is not null)
@@ -315,6 +319,10 @@
     {
         if (Session.Search is not { } search)
             return;
+
+        // "LoRAs | Models" (#46): the other side's cards are other cards, so the selection goes.
+        if (filter.IsModels != Session.Filter.IsModels)
+            _selection.Clear();
 
         if (filter.AsksTheSame(Session.Filter) || search.IsLinkLookup)
             Session.Keep(filter);
@@ -403,12 +411,19 @@
 
     /// <summary>
     /// The one click: the newest version, to the settings' folder, sorted as set there. Without a LoRA folder the dialog
-    /// opens instead and says what to do.
+    /// opens instead and says what to do. A model (#46): the newest version's primary file as the proposed kind, into that
+    /// kind's subfolder of the model folder; without a model folder or a proposal the dialog opens instead.
     /// </summary>
     private async Task DownloadAsync(BrowseCard card)
     {
         if (card.Newest is not { State: OfferState.Free } newest)
             return;
+
+        if (card.Offer is { IsLora: false, IsModel: true })
+        {
+            await DownloadModelAsync(card, newest);
+            return;
+        }
 
         StudioSettings settings;
         try
@@ -452,8 +467,56 @@
             // The folder went between the two reads: the dialog explains.
             Prompt.Ask(card.Offer, AskedBy);
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException)
+        catch (Exception ex)
         {
+            // Anything else (review round 2 of #46): said, never thrown out of the click, which would end the window's circuit.
+            _toast?.Show($"The download could not be added: {ex.Message}");
+        }
+    }
+
+    private async Task DownloadModelAsync(BrowseCard card, VersionOffer newest)
+    {
+        StudioSettings settings;
+        try
+        {
+            settings = (await SettingsStore.LoadAsync()).Settings;
+        }
+        catch (Exception)
+        {
+            settings = new StudioSettings(UpdateChannel.Stable);
+        }
+
+        if (DownloadFolders.ForModels(settings) is null || card.Offer.ProposedKind is null)
+        {
+            Prompt.Ask(card.Offer, AskedBy);
+            return;
+        }
+
+        try
+        {
+            var requests = (await Offers.RequestsAsync([new OfferPick(card.Offer, [newest.VersionId])], folder: null, sort: false, AskedBy)).Requests;
+            if (requests.Count == 0)
+            {
+                Prompt.Ask(card.Offer, AskedBy);
+                return;
+            }
+
+            await Downloads.AddAsync(requests);
+            _toast?.Show($"{card.Name} {newest.Name} is downloading to {LastTwoFolders(requests[0].TargetDirectory)}", "Show", () => Panel.Open());
+        }
+        catch (OfferRefusedException refused)
+        {
+            // Its file is finished in the queue by now, or its kind is not known: never a download on a guess.
+            _toast?.Show(refused.Message);
+        }
+        catch (InvalidOperationException)
+        {
+            // The folder went between the two reads: the dialog explains.
+            Prompt.Ask(card.Offer, AskedBy);
+        }
+        catch (Exception ex)
+        {
+            // Anything else (review round 2 of #46): said, never thrown out of the click, which would end the window's circuit.
             _toast?.Show($"The download could not be added: {ex.Message}");
         }
     }
@@ -495,7 +558,7 @@
 
     // The dialog of the selection ("Download {n}") added its downloads: the selection has done its job. A card's own dialog
     // ("▾", a double-click) leaves the selection alone (review round 1). Told apart by what was asked, not by a text.
-    private void OnDownloadsAdded(DownloadAsk ask, int count)
+    private void OnDownloadsAdded(DownloadAsk ask, DownloadsAdded added)
     {
         if (ask.Several is not null && ask.AskedBy == AskedBy)
             Post(() =>

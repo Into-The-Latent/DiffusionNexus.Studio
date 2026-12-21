@@ -1,0 +1,157 @@
+using System.Text.RegularExpressions;
+using DiffusionNexus.Studio.Civitai.Models;
+
+namespace DiffusionNexus.Studio.Downloads.Models;
+
+/// <summary>
+/// The kind Studio proposes for a model's file (#46). A proposal, never a fact: the dialog shows it in a select the user can
+/// change, and when nothing can be told it proposes nothing and waits for the user's choice.
+/// </summary>
+public static class ModelKindGuess
+{
+    // The rules in their order: the first that matches wins. A word counts only as a whole part (see Contains).
+    private static readonly (string[] Words, DownloadKind Kind)[] Rules =
+    [
+        (["text_encoder", "text_encoders", "clip", "t5", "umt5"], DownloadKind.TextEncoder),
+        (["vae"], DownloadKind.Vae),
+        (["diffusion_model", "diffusion_models", "unet", "transformer"], DownloadKind.DiffusionModel),
+        (["checkpoint", "checkpoints"], DownloadKind.Checkpoint),
+    ];
+
+    // Review round 1 of #46: what is none of the four kinds (a CLIP vision model, a VAE preview), and a file that bundles
+    // several ("…_incl_clips_t5xxl…"). A GGUF with a language model's word is no diffusion model.
+    // Review round 4: a ViT is an image encoder (CLIP vision), never a text encoder.
+    private static readonly string[] NotAKind = ["clip_vision", "vae_approx", "visual", "vit"];
+    private static readonly string[] Bundled = ["incl", "including"];
+    private static readonly string[] LanguageModel = ["qwen", "llama", "gemma", "mistral", "instruct", "vl", "llm", "mmproj"];
+
+    // Review round 2 of #46: a GGUF with this word is an image model even when it has a language model's word (qwen-image).
+    private const string ImageWord = "image";
+
+    // Review round 3 of #46: "with", "baked" or "no" right before "vae" (any separators between) is a file that bundles a VAE
+    // or says it has none, never a VAE: "…_with_vae", "…-baked-vae", "…_no_vae".
+    private static readonly Regex BundledVae = new(@"(?<![a-z])(with|baked|no)[-_. ]*vae(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // Review round 4: OpenCLIP's files ("open_clip_model", "open-clip-…") are image encoders, not text encoders.
+    private static readonly Regex OpenClip = new(@"(?<![a-z])open[-_. ]*clip(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // Review round 4: a folder is the Checkpoint rule only when its whole name is this ("process_checkpoint",
+    // "checkpoint-1000" are not).
+    private static readonly string[] CheckpointFolders = ["checkpoint", "checkpoints"];
+
+    /// <summary>
+    /// Above this a file is no VAE whatever its name says (review rounds 3 and 4 of #46: VAEs are a few hundred MB, Wan 2.2's is
+    /// 2.8 GB, a whole SD 1.5 checkpoint 4.27 GB).
+    /// </summary>
+    public const long LargestVae = 4L * 1024 * 1024 * 1024;
+
+    // Review round 4 (BIG 1): the families whose Civitai "Checkpoint" files are whole checkpoints (model, text encoders and
+    // VAE in one). For the newer ones (Flux, Qwen-Image, Wan, …) a "Checkpoint" upload is mostly the diffusion model alone.
+    // An allow-list on purpose: a family nobody knows yet gets no proposal ("you choose"), never a wrong folder.
+    private static readonly string[] WholeCheckpointFamilies = ["SD 1", "SD 2", "SDXL", "Pony", "Illustrious", "NoobAI"];
+
+    // The one exception to the prefixes: Pony V7 is AuraFlow-based, and its "Checkpoint" files may be the diffusion model
+    // alone. When unsure the rule ends at "you choose".
+    private static readonly string[] NotWholeCheckpointFamilies = ["Pony V7"];
+
+    /// <summary>
+    /// A Civitai type: VAE is a VAE (none when its file is known to be above <see cref="LargestVae"/>); a "Checkpoint" is a
+    /// diffusion model when its file is a GGUF, a checkpoint only when <paramref name="baseModel"/> (Civitai's spelling, of the
+    /// version whose file is judged) belongs to a family whose checkpoints are whole (its name starts with SD 1, SD 2, SDXL,
+    /// Pony, Illustrious or NoobAI, but not Pony V7), and nothing for any other base model or none (review round 4); else
+    /// nothing.
+    /// </summary>
+    public static DownloadKind? FromCivitai(CivitaiModelType type, string? fileName, long? sizeBytes, string? baseModel) => SizeChecked(type switch
+    {
+        CivitaiModelType.VAE => DownloadKind.Vae,
+        CivitaiModelType.Checkpoint when IsGguf(fileName) => DownloadKind.DiffusionModel,
+        CivitaiModelType.Checkpoint when IsWholeCheckpointFamily(baseModel) => DownloadKind.Checkpoint,
+        _ => null,
+    }, sizeBytes);
+
+    /// <summary>Whether a Civitai base model's checkpoints are whole (<see cref="WholeCheckpointFamilies"/>), case ignored.</summary>
+    public static bool IsWholeCheckpointFamily(string? baseModel) =>
+        !string.IsNullOrWhiteSpace(baseModel)
+        && WholeCheckpointFamilies.Any(family => baseModel.Trim().StartsWith(family, StringComparison.OrdinalIgnoreCase))
+        && !NotWholeCheckpointFamilies.Any(family => baseModel.Trim().StartsWith(family, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// A file by its place: the folder names of <paramref name="pathInRepository"/> first (the path of the file in its
+    /// repository, its own name last; / and \ both separate), then <paramref name="fileName"/>. A GGUF that matched nothing is
+    /// a diffusion model, unless its name has a language model's word and not <c>image</c>. Null when nothing can be told, for
+    /// what is none of the four (<c>clip_vision</c>, <c>vae_approx</c>, <c>visual</c>), and for a file that bundles several
+    /// (<c>incl</c>, <c>including</c>, <c>with</c>/<c>baked</c>/<c>no</c> right before <c>vae</c>) unless a folder names its
+    /// kind. In the file name a rule word right after a digit is part of a version (<c>0.9vae</c>), not a part of its own.
+    /// Review round 4: only a model file (<see cref="ModelKinds.FileEndings"/>) gets a proposal; a ViT or OpenCLIP file is no
+    /// kind; a folder is the Checkpoint rule only when its whole name is <c>checkpoint</c> or <c>checkpoints</c>. A VAE
+    /// proposal for a file known to be above <see cref="LargestVae"/> is dropped.
+    /// </summary>
+    public static DownloadKind? FromFile(string? pathInRepository, string fileName, long? sizeBytes) =>
+        SizeChecked(FromPlace(pathInRepository, fileName), sizeBytes);
+
+    /// <summary>The second guard, which does not depend on names: a VAE is never gigabytes large.</summary>
+    private static DownloadKind? SizeChecked(DownloadKind? kind, long? sizeBytes) =>
+        kind == DownloadKind.Vae && sizeBytes > LargestVae ? null : kind;
+
+    private static DownloadKind? FromPlace(string? pathInRepository, string fileName)
+    {
+        var segments = (pathInRepository ?? string.Empty).Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        var folders = segments.Length > 1 ? segments[..^1] : [];
+        var name = fileName ?? string.Empty;
+
+        if (!ModelKinds.IsModelFile(name))
+            return null;
+
+        if (folders.Append(name).Any(part => NotAKind.Any(word => Contains(part, word)) || OpenClip.IsMatch(part)))
+            return null;
+
+        // A folder says what its files are, also a file that bundles several (review round 2 of #46).
+        foreach (var (words, kind) in Rules)
+        {
+            var matches = kind == DownloadKind.Checkpoint
+                ? folders.Any(folder => CheckpointFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
+                : folders.Any(folder => words.Any(word => Contains(folder, word)));
+            if (matches)
+                return kind;
+        }
+
+        if (Bundled.Any(word => Contains(name, word)) || BundledVae.IsMatch(name))
+            return null;
+
+        foreach (var (words, kind) in Rules)
+        {
+            if (words.Any(word => Contains(name, word, afterADigit: false)))
+                return kind;
+        }
+
+        var languageModel = LanguageModel.Any(word => Contains(name, word)) && !Contains(name, ImageWord);
+        return IsGguf(fileName) && !languageModel ? DownloadKind.DiffusionModel : null;
+    }
+
+    private static bool IsGguf(string? fileName) => fileName?.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// Whether <paramref name="word"/> is a whole part of <paramref name="name"/>, case ignored. Parts are separated by
+    /// <c>-</c>, <c>_</c>, <c>.</c> and digits: a letter of the word never touches a letter outside it. So "clipboard" is not
+    /// "clip", but "clip_l" is, and "t5xxl" is "t5" (its 5 ends the part before the letters).
+    /// </summary>
+    /// <param name="afterADigit">
+    /// False for the file name's rule words (review round 3): a word right after a digit is part of a version ("0.9vae",
+    /// "v51vae"), not a part of its own.
+    /// </param>
+    private static bool Contains(string name, string word, bool afterADigit = true)
+    {
+        for (var at = name.IndexOf(word, StringComparison.OrdinalIgnoreCase); at >= 0;
+             at = name.IndexOf(word, at + 1, StringComparison.OrdinalIgnoreCase))
+        {
+            var end = at + word.Length;
+            var startsClean = at == 0
+                || (!(char.IsLetter(name[at - 1]) && char.IsLetter(word[0])) && (afterADigit || !char.IsAsciiDigit(name[at - 1])));
+            var endsClean = end == name.Length || !(char.IsLetter(name[end]) && char.IsLetter(word[^1]));
+            if (startsClean && endsClean)
+                return true;
+        }
+
+        return false;
+    }
+}

@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Downloads.Civitai;
+using DiffusionNexus.Studio.Downloads.HuggingFace;
 using DiffusionNexus.Studio.Electron.Components.Downloads;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Downloads;
@@ -23,6 +24,7 @@ public sealed class DownloadDialogTests : BunitContext
     private const long MB = 1024 * 1024;
 
     private readonly FakeCivitaiOffers _offers = new();
+    private readonly FakeHuggingFaceOffers _hf = new();
     private readonly FakeDownloads _downloads = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeDesktopShell _shell = new();
@@ -30,6 +32,7 @@ public sealed class DownloadDialogTests : BunitContext
     private readonly FakeFreeSpace _space = new();
     private int _closed;
     private int? _added;
+    private IReadOnlyList<string>? _leftOut;
 
     // The real offers, for a test that counts the library's reads; the fake answers when it is null.
     private ICivitaiOffers? _realOffers;
@@ -42,6 +45,7 @@ public sealed class DownloadDialogTests : BunitContext
             Imported: ImportedSettings.None with { LoraFolders = [new(Root, true), new(@"Y:\Second", true), new(@"Z:\Off", false)] });
 
         Services.AddSingleton<ICivitaiOffers>(_ => _realOffers ?? _offers);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers>(_hf);
         Services.AddSingleton<IDownloads>(_downloads);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IDesktopShell>(_shell);
@@ -55,7 +59,7 @@ public sealed class DownloadDialogTests : BunitContext
         var cut = Render<DownloadDialog>(p => p
             .Add(d => d.Ask, ask ?? new DownloadAsk(Link, null, "a link"))
             .Add(d => d.OnClose, () => { _closed++; })
-            .Add(d => d.OnAdded, n => { _added = n; }));
+            .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
         cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
         return cut;
     }
@@ -286,10 +290,10 @@ public sealed class DownloadDialogTests : BunitContext
     [Fact]
     public void NotALora_SaysSo()
     {
-        _offers.Answers[Link] = new OfferAnswer(FakeCivitaiOffers.Sample(type: "Checkpoint"), OfferProblem.None, null);
+        _offers.Answers[Link] = new OfferAnswer(FakeCivitaiOffers.Sample(type: "TextualInversion"), OfferProblem.None, null);
         var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(Link, null, "a link")).Add(d => d.OnClose, () => { _closed++; }));
 
-        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("This is a checkpoint. Studio downloads LoRAs for now."));
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("This is a textual inversion. Studio does not download these yet."));
         cut.FindAll(".dl-ver").Should().BeEmpty();
         cut.FindAll(".dlg-go").Should().BeEmpty();
         cut.Find(".dlg-cancel").TextContent.Should().Be("Close");
@@ -339,7 +343,7 @@ public sealed class DownloadDialogTests : BunitContext
         var cut = Render<DownloadDialog>(p => p
             .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", offers))
             .Add(d => d.OnClose, () => { _closed++; })
-            .Add(d => d.OnAdded, n => { _added = n; }));
+            .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
         cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
         return cut;
     }
@@ -402,7 +406,7 @@ public sealed class DownloadDialogTests : BunitContext
     [Fact]
     public void Several_ANonLoraRow_CannotBeTicked()
     {
-        var checkpoint = Lora(2, "Big Model") with { Type = "Checkpoint", IsLora = false };
+        var checkpoint = Lora(2, "Big Model") with { Type = "TextualInversion", IsLora = false };
         var cut = OpenSeveral(Lora(1, "A"), checkpoint);
 
         var row = cut.FindAll(".dl-ver")[1];
@@ -638,6 +642,567 @@ public sealed class DownloadDialogTests : BunitContext
         prompt.Current!.Folder.Should().Be(expected);
         prompt.Current.Offer.Should().NotBeNull();
         prompt.Current.AskedBy.Should().Be("LoRA Viewer");
+    }
+
+    // ---------- models (#46) ----------
+
+    private const string ModelLink = "https://civitai.com/models/500";
+    private const string Models = @"X:\Fixture\Models";
+
+    private IRenderedComponent<DownloadDialog> OpenModel(ModelOffer? offer = null, bool withModelFolder = true)
+    {
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = _settings.Settings.Imported with { BaseModelFolders = withModelFolder ? [new(Models, true, true)] : [] },
+        };
+        if (!withModelFolder)
+            _offers.ModelRoot = null;
+        _offers.Answers[ModelLink] = new OfferAnswer(offer ?? FakeCivitaiOffers.ModelSample(), OfferProblem.None, null);
+        return Open(new DownloadAsk(ModelLink, null, "a link"));
+    }
+
+    private static IReadOnlyList<AngleSharp.Dom.IElement> Files(IRenderedComponent<DownloadDialog> cut) => cut.FindAll(".dl-file");
+
+    private static AngleSharp.Dom.IElement File(IRenderedComponent<DownloadDialog> cut, string name) =>
+        Files(cut).Single(f => f.QuerySelector(".vn")!.TextContent.Trim() == name);
+
+    private static void ChooseKind(IRenderedComponent<DownloadDialog> cut, DownloadKind kind) => cut.Find(".dl-kind select").Change(kind.ToString());
+
+    [Fact]
+    public void AModel_ShowsVersionsKindAndTheModelFolder()
+    {
+        var cut = OpenModel();
+
+        cut.Find(".dl-model .m").TextContent.Should().Be("Checkpoint · by maker");
+        cut.FindAll("h4").Select(h => h.TextContent).Should().Equal("Versions", "Kind", "Goes to");
+        cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("v3", "v2", "v1");
+        Row(cut, "v3").QuerySelector(".chip")!.TextContent.Should().Be("Paid");
+        Box(cut, "v2").HasAttribute("checked").Should().BeTrue("the linked version");
+
+        cut.FindAll(".dl-kind option").Select(o => o.TextContent).Should().Equal("Checkpoint", "Diffusion model", "VAE", "Text encoder");
+        cut.Find(".dl-kind select").GetAttribute("value").Should().Be("Checkpoint");
+
+        cut.Find(".dest .path").TextContent.Should().Be(Models + @"\checkpoints");
+        cut.Find(".dest .path em").TextContent.Should().Be("checkpoints");
+        cut.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Checkpoints have their own subfolder.");
+        cut.FindAll(".dest .text-button").Select(b => b.TextContent).Should().Equal("Change folder…");
+        Foot(cut).Should().Be("1 file · 12.0 GB · 1000.0 GB free on X:");
+        Go(cut).TextContent.Should().Be("Download");
+    }
+
+    [Fact]
+    public void AVersionWithSeveralFiles_ListsThem_PrimaryTicked()
+    {
+        var cut = OpenModel();
+
+        Files(cut).Select(f => f.QuerySelector(".vn")!.TextContent.Trim())
+            .Should().Equal("ZImage fp16.safetensors", "ZImage fp8.safetensors", "ZImage-Q4_K_M.gguf");
+        File(cut, "ZImage fp16.safetensors").TextContent.Should().Contain("fp16 · pruned · SafeTensor").And.Contain("12.0 GB");
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeFalse();
+        File(cut, "ZImage-Q4_K_M.gguf").QuerySelector(".chip")!.TextContent.Should().Be("Installed");
+        File(cut, "ZImage-Q4_K_M.gguf").QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+
+        // Ticking the fp8 one as well counts two files; a version with one file lists none under it.
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+        Foot(cut).Should().Be("2 files · 18.0 GB · 1000.0 GB free on X:");
+        Go(cut).TextContent.Should().Be("Download 2");
+
+        Box(cut, "v1").Change(true);
+        Files(cut).Should().HaveCount(3, "v1 has one file: nothing is listed under it");
+        Foot(cut).Should().StartWith("3 files · 30.0 GB");
+    }
+
+    [Fact]
+    public void UntickingTheLastFile_UnticksTheVersion()
+    {
+        var cut = OpenModel();
+
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.Change(false);
+
+        Box(cut, "v2").HasAttribute("checked").Should().BeFalse();
+        Files(cut).Should().BeEmpty("only a ticked version lists its files");
+        Foot(cut).Should().Be("Nothing ticked");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        // Ticking the version again ticks its primary file.
+        Box(cut, "v2").Change(true);
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+    }
+
+    [Fact]
+    public void ChangingTheKind_ChangesTheSubfolder()
+    {
+        var cut = OpenModel();
+
+        ChooseKind(cut, DownloadKind.Vae);
+
+        cut.Find(".dest .path").TextContent.Should().Be(Models + @"\vae");
+        cut.Find(".dest .path em").TextContent.Should().Be("vae");
+        cut.Find(".dest .why").TextContent.Should().Contain("VAEs have their own subfolder.");
+    }
+
+    [Fact]
+    public void NoProposal_DownloadIsOff_UntilAKindIsChosen()
+    {
+        var cut = OpenModel(FakeCivitaiOffers.ModelSample(proposed: null));
+
+        cut.FindAll(".dl-kind option").Select(o => o.TextContent).Should().Equal("Choose what it is…", "Checkpoint", "Diffusion model", "VAE", "Text encoder");
+        cut.Find(".dl-kind").TextContent.Should().Contain("Studio could not tell what kind of model this is.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        ChooseKind(cut, DownloadKind.TextEncoder);
+
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".dest .path em").TextContent.Should().Be("text_encoders");
+        cut.Find(".dl-kind").TextContent.Should().NotContain("could not tell");
+    }
+
+    [Fact]
+    public void NoModelFolder_Explains()
+    {
+        var cut = OpenModel(withModelFolder: false);
+
+        cut.Find(".dest").TextContent.Should().Contain("No model folder is set.");
+        cut.FindAll(".dest .text-button").Select(b => b.TextContent).Should().Equal("Open Settings", "Choose a folder…");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        _shell.PickedFolder = @"W:\Picked";
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Choose a folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Picked"));
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void APickedFolder_IsShownAsItIs()
+    {
+        _shell.PickedFolder = @"W:\Picked";
+        var cut = OpenModel();
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Picked"));
+        cut.FindAll(".dest .path em").Should().BeEmpty("a picked folder is taken as it is, without a subfolder");
+        cut.Find(".dest .why").TextContent.Should().Contain("The folder you chose.");
+    }
+
+    [Fact]
+    public void AModel_NeverShowsTheLoraFolderNote()
+    {
+        var cut = OpenModel();
+
+        cut.FindAll(".dl-outside").Should().BeEmpty();
+        cut.Markup.Should().NotContain("LoRA folders");
+    }
+
+    [Fact]
+    public void AModel_FromTheLoraViewer_GoesToTheModelFolder_NotBesideTheLora()
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Models, true, true)] } };
+        var cut = Open(new DownloadAsk(null, FakeCivitaiOffers.ModelSample(), "LoRA Viewer") { Folder = Root + @"\Krea 2" });
+
+        cut.Find(".dest .path").TextContent.Should().Be(Models + @"\checkpoints");
+    }
+
+    [Fact]
+    public void Download_AsksForTheTickedFiles_WithTheKind()
+    {
+        var cut = OpenModel();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+        ChooseKind(cut, DownloadKind.DiffusionModel);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(2));
+        var pick = _offers.Picks.Should().ContainSingle().Which;
+        pick.VersionIds.Should().Equal(5002);
+        pick.FileIds.Should().BeEquivalentTo([50021, 50022]);
+        pick.Kind.Should().Be(DownloadKind.DiffusionModel);
+        _offers.RequestCalls.Single().Should().Match<(ModelOffer Offer, IReadOnlyCollection<int> Versions, string? Folder, bool Sort, string AskedBy)>(
+            c => c.Folder == null && !c.Sort && c.AskedBy == "a link");
+        _downloads.Added.Single().Should().OnlyContain(r => r.Kind == DownloadKind.DiffusionModel && r.TargetDirectory == Models + @"\diffusion_models");
+    }
+
+    private static ModelOffer OneFileModel(int id, string name, DownloadKind? proposed, string type = "Checkpoint", long size = 2L * 1024 * MB) =>
+        new(id, name, "maker", type, null, false, null, null,
+            [
+                new VersionOffer(id * 10, "v1", "Flux.1 D", size, OfferState.Free, null, $"{name}.safetensors")
+                {
+                    Files = [new FileOffer(id * 100, $"{name}.safetensors", size, "", OfferState.Free, true)],
+                },
+            ],
+            null, false)
+        { IsModel = true, ProposedKind = proposed };
+
+    [Fact]
+    public void SeveralModels_ListThem_WithoutAKindSelect()
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Models, true, true)] } };
+        var cut = OpenSeveral(OneFileModel(1, "Big Checkpoint", DownloadKind.Checkpoint), OneFileModel(2, "Flux VAE", DownloadKind.Vae, "VAE", 300 * MB));
+
+        cut.FindAll("h4").Select(h => h.TextContent).Should().Equal("2 models", "Goes to");
+        cut.FindAll(".dl-kind").Should().BeEmpty();
+        cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("Big Checkpoint", "Flux VAE");
+        cut.FindAll(".dl-ver input").Should().OnlyContain(i => i.HasAttribute("checked"));
+        cut.Find(".dest .path").TextContent.Should().Be(Models + @"\kind");
+        cut.Find(".dest .path em").TextContent.Should().Be("kind");
+        cut.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Each kind has its own subfolder.");
+        cut.FindAll(".dl-outside").Should().BeEmpty();
+        Foot(cut).Should().Be("2 files · 2.3 GB · 1000.0 GB free on X:");
+        Go(cut).TextContent.Should().Be("Download 2");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(2));
+        _offers.Picks.Should().HaveCount(2).And.OnlyContain(p => p.FileIds == null && p.Kind == null);
+        _downloads.Added.Single().Select(r => r.TargetDirectory).Should().Equal(Models + @"\checkpoints", Models + @"\vae");
+    }
+
+    [Fact]
+    public void ARowWithoutAProposal_CannotBeTicked()
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Models, true, true)] } };
+        var cut = OpenSeveral(OneFileModel(1, "Big Checkpoint", DownloadKind.Checkpoint), OneFileModel(2, "Unknown", null));
+
+        var row = cut.FindAll(".dl-ver")[1];
+        row.QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+        row.QuerySelector(".dl-ver-state")!.TextContent.Trim().Should().Be("Open it alone to choose its kind");
+        Go(cut).TextContent.Should().Be("Download");
+    }
+
+    [Fact]
+    public void AnUnsupportedType_SaysSo()
+    {
+        _offers.Answers[ModelLink] = new OfferAnswer(FakeCivitaiOffers.Sample(type: "TextualInversion"), OfferProblem.None, null);
+        var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(ModelLink, null, "a link")).Add(d => d.OnClose, () => { }));
+
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Should().Be("This is a textual inversion. Studio does not download these yet."));
+        cut.FindAll(".dlg-go").Should().BeEmpty();
+    }
+
+    // ---------- a Hugging Face file (#46) ----------
+
+    private const string HfLink = "https://huggingface.co/Comfy-Org/z_image/blob/main/split_files/text_encoders/qwen_3_4b.safetensors";
+
+    private IRenderedComponent<DownloadDialog> OpenHuggingFace(HuggingFaceAnswer answer, bool withModelFolder = true)
+    {
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = _settings.Settings.Imported with { BaseModelFolders = withModelFolder ? [new(Models, true, true)] : [] },
+        };
+        _hf.Answers[HfLink] = answer;
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(HfLink, null, "a link"))
+            .Add(d => d.OnClose, () => { _closed++; })
+            .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
+        cut.WaitForAssertion(() => cut.FindAll(".lv-waiting").Should().BeEmpty());
+        return cut;
+    }
+
+    private static HuggingFaceAnswer HfFile(DownloadKind? proposed = DownloadKind.TextEncoder, long? size = 8L * 1024 * 1024 * 1024) =>
+        new(new HuggingFaceOffer(HuggingFaceLink.Parse(HfLink)!, size, null, proposed), HuggingFaceProblem.None, null);
+
+    [Fact]
+    public void AHuggingFaceFile_ShowsNameSizeKindAndFolder()
+    {
+        _hf.Gate = new TaskCompletionSource();
+        var cut = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(HfLink, null, "a link")).Add(d => d.OnClose, () => { }));
+        cut.Find(".lv-waiting").GetAttribute("aria-label").Should().Be("Asking Hugging Face…");
+        _offers.Lookups.Should().BeEmpty("Civitai is not asked for a Hugging Face link");
+        _hf.Gate.SetResult();
+        _hf.Gate = null;
+
+        var dialog = OpenHuggingFace(HfFile());
+
+        dialog.Find(".dl-model .t").TextContent.Should().Be("qwen_3_4b.safetensors");
+        dialog.Find(".dl-model .m").TextContent.Should().Be("Comfy-Org/z_image · Hugging Face · 8.0 GB");
+        dialog.FindAll("h4").Select(h => h.TextContent).Should().Equal("Kind", "Goes to");
+        dialog.Find(".dl-kind select").GetAttribute("value").Should().Be("TextEncoder");
+        dialog.Find(".dest .path").TextContent.Should().Be(Models + @"\text_encoders");
+        dialog.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Text encoders have their own subfolder.");
+        Foot(dialog).Should().Be("1 file · 8.0 GB · 1000.0 GB free on X:");
+        Go(dialog).TextContent.Should().Be("Download");
+        dialog.FindAll(".dl-outside").Should().BeEmpty();
+
+        // Without a size, and without a proposal.
+        var bare = OpenHuggingFace(HfFile(proposed: null, size: null));
+        bare.Find(".dl-model .m").TextContent.Should().Be("Comfy-Org/z_image · Hugging Face · Size not named");
+        bare.Find(".dl-kind").TextContent.Should().Contain("Studio could not tell what kind of model this is.");
+        Go(bare).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void AGatedFile_SaysSo_AndOpensThePage()
+    {
+        var cut = OpenHuggingFace(new HuggingFaceAnswer(null, HuggingFaceProblem.NeedsAgreement, HuggingFaceOffers.NeedsAgreementText,
+            "https://huggingface.co/black-forest-labs/FLUX.1-dev"));
+
+        cut.Find(".dl-note").TextContent.Should().StartWith(
+            "This model needs a Hugging Face account that has accepted its terms. Open its page, accept them, and add your Hugging Face key in Settings.");
+        cut.FindAll(".dlg-go").Should().BeEmpty("nothing is queued");
+
+        cut.FindAll(".dl-note .text-button").Single(b => b.TextContent == "Open on Hugging Face").Click();
+
+        _shell.OpenedUrls.Should().Equal("https://huggingface.co/black-forest-labs/FLUX.1-dev");
+        _downloads.Added.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnotherHuggingFaceProblem_HasNoPageButton()
+    {
+        var cut = OpenHuggingFace(new HuggingFaceAnswer(null, HuggingFaceProblem.NotFound, HuggingFaceOffers.NotFoundText));
+
+        cut.Find(".dl-note").TextContent.Trim().Should().Be("Hugging Face has no file under this link.");
+        cut.FindAll(".dl-note .text-button").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Download_AddsOneRequest_OfTheChosenKind()
+    {
+        var cut = OpenHuggingFace(HfFile(proposed: DownloadKind.DiffusionModel));
+        ChooseKind(cut, DownloadKind.TextEncoder);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _hf.RequestCalls.Should().ContainSingle().Which.Should().Match<(HuggingFaceOffer Offer, DownloadKind Kind, string? Folder, string AskedBy)>(
+            c => c.Kind == DownloadKind.TextEncoder && c.Folder == null && c.AskedBy == "a link");
+        var request = _downloads.Added.Should().ContainSingle().Which.Should().ContainSingle().Subject;
+        request.Kind.Should().Be(DownloadKind.TextEncoder);
+        request.Auth.Should().Be(DownloadAuth.HuggingFace);
+        request.TargetDirectory.Should().Be(Models + @"\text_encoders");
+        _offers.RequestCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AHuggingFaceFile_WithoutAModelFolder_Explains()
+    {
+        _hf.ModelRoot = null;
+        var cut = OpenHuggingFace(HfFile(), withModelFolder: false);
+
+        cut.Find(".dest").TextContent.Should().Contain("No model folder is set.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    // ---------- review round 1 of #46 (S8): a Hugging Face file the queue already has ----------
+
+    private const string HfKey = "hf:comfy-org/z_image@main:split_files/text_encoders/qwen_3_4b.safetensors";
+
+    private static DownloadJob HfJob(DownloadState state) =>
+        FakeDownloads.Job(FakeDownloads.Request(title: "qwen_3_4b.safetensors", key: HfKey, auth: DownloadAuth.HuggingFace) with { Kind = DownloadKind.TextEncoder }, state);
+
+    [Fact]
+    public void AHuggingFaceFileAlreadyDownloaded_SaysSo_AndDownloadIsOff()
+    {
+        _downloads.Current = new DownloadsSnapshot([HfJob(DownloadState.Done)], false);
+
+        var cut = OpenHuggingFace(HfFile());
+
+        cut.Find(".dl-note").TextContent.Trim().Should().Be("This file is already downloaded.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void AHuggingFaceFileDownloading_SaysSo_AndFollowsTheQueue()
+    {
+        _downloads.Current = new DownloadsSnapshot([HfJob(DownloadState.Running)], false);
+        var cut = OpenHuggingFace(HfFile());
+
+        cut.Find(".dl-note").TextContent.Trim().Should().Be("This file is downloading.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        _downloads.Current = new DownloadsSnapshot([HfJob(DownloadState.Done)], false);
+        cut.InvokeAsync(_downloads.RaiseChanged);
+        cut.WaitForAssertion(() => cut.Find(".dl-note").TextContent.Trim().Should().Be("This file is already downloaded."));
+
+        // Removed from the list: it can be asked for again.
+        _downloads.Current = DownloadsSnapshot.Empty;
+        cut.InvokeAsync(_downloads.RaiseChanged);
+        cut.WaitForAssertion(() => cut.FindAll(".dl-note").Should().BeEmpty());
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void AHuggingFaceFile_ThatFailedOrIsElsewhere_CanBeDownloaded()
+    {
+        _downloads.Current = new DownloadsSnapshot(
+            [HfJob(DownloadState.Failed), FakeDownloads.Job(FakeDownloads.Request(key: "hf:other/repo@main:a.safetensors"), DownloadState.Done)], false);
+
+        var cut = OpenHuggingFace(HfFile());
+
+        cut.FindAll(".dl-note").Should().BeEmpty();
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    // ---------- review round 1 of #46: the other files of a version (B1) and a LoRA folder as the target (S1) ----------
+
+    private static ModelOffer TwoFiles(OfferState primary, OfferState other, OfferState version) =>
+        new(500, "ZImage Turbo", "maker", "Checkpoint", null, false, null, null,
+            [
+                new VersionOffer(5002, "v2", "ZImageTurbo", 12L * 1024 * MB, version, null, "ZImage fp16.safetensors")
+                {
+                    Files =
+                    [
+                        new FileOffer(50021, "ZImage fp16.safetensors", 12L * 1024 * MB, "fp16", primary, true),
+                        new FileOffer(50022, "ZImage fp8.safetensors", 6L * 1024 * MB, "fp8", other, false),
+                    ],
+                },
+            ],
+            5002, false)
+        { IsModel = true, ProposedKind = DownloadKind.Checkpoint };
+
+    [Theory]
+    [InlineData(OfferState.Installed, "Installed")]
+    [InlineData(OfferState.InQueue, "Downloading")]
+    public void APrimaryDownloadedOrDownloading_LeavesTheOtherFilesWithinReach(OfferState primary, string chip)
+    {
+        var cut = OpenModel(TwoFiles(primary, OfferState.Free, primary));
+
+        Box(cut, "v2").HasAttribute("disabled").Should().BeFalse("a file of the version is free");
+        Box(cut, "v2").HasAttribute("checked").Should().BeTrue("the linked version, with its first free file");
+        File(cut, "ZImage fp16.safetensors").QuerySelector(".chip")!.TextContent.Should().Be(chip);
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+        Foot(cut).Should().StartWith("1 file · 6.0 GB");
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _offers.Picks.Single().FileIds.Should().Equal(50022);
+    }
+
+    [Fact]
+    public void AVersionWithoutAFreeFile_CannotBeTicked()
+    {
+        var cut = OpenModel(TwoFiles(OfferState.Installed, OfferState.InQueue, OfferState.Installed));
+
+        Box(cut, "v2").HasAttribute("disabled").Should().BeTrue();
+        Row(cut, "v2").QuerySelector(".chip")!.TextContent.Should().Be("Installed");
+        Files(cut).Should().BeEmpty();
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    private const string LoraFolderNote = "This folder is inside one of your LoRA folders. Programs that read it may list the file as a LoRA.";
+
+    [Theory]
+    [InlineData(Root)]
+    [InlineData(Root + @"\Models")]
+    public void AModel_PickedIntoALoraFolder_GetsTheNote(string picked)
+    {
+        _shell.PickedFolder = picked;
+        var cut = OpenModel();
+        cut.FindAll(".dl-outside").Should().BeEmpty("the model folder is no LoRA folder");
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .dl-outside").TextContent.Should().Be(LoraFolderNote));
+        Go(cut).HasAttribute("disabled").Should().BeFalse("it is allowed");
+    }
+
+    [Fact]
+    public void AModel_PickedElsewhere_GetsNoNote()
+    {
+        _shell.PickedFolder = @"W:\Elsewhere";
+        var cut = OpenModel();
+
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Elsewhere"));
+        cut.FindAll(".dl-outside").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AModelFolderInsideALoraFolder_GetsTheNote_ForAModelAndAHuggingFaceFile()
+    {
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Root + @"\All models", true, true)] },
+        };
+        _offers.Answers[ModelLink] = new OfferAnswer(FakeCivitaiOffers.ModelSample(), OfferProblem.None, null);
+        var model = Open(new DownloadAsk(ModelLink, null, "a link"));
+
+        model.Find(".dest .path").TextContent.Should().Be(Root + @"\All models\checkpoints");
+        model.Find(".dest .dl-outside").TextContent.Should().Be(LoraFolderNote);
+
+        _hf.Answers[HfLink] = HfFile();
+        var file = Render<DownloadDialog>(p => p.Add(d => d.Ask, new DownloadAsk(HfLink, null, "a link")).Add(d => d.OnClose, () => { }));
+        file.WaitForAssertion(() => file.Find(".dest .dl-outside").TextContent.Should().Be(LoraFolderNote));
+    }
+
+    // ---------- review round 2 of #46: refused files (SMALL 3) and an error nobody expected (BIG 1) ----------
+
+    [Fact]
+    public void RefusedModelFiles_AreNamedOnce_AndTheFreeOneIsAddedByTheSameClick()
+    {
+        _offers.RefusedFileIds.Add(50021);
+        var cut = OpenModel();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+        Go(cut).TextContent.Should().Be("Download 2");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _downloads.Added.Single().Select(r => r.Key).Should().Equal("civitai:file:50022");
+        cut.FindAll(".dl-error").Select(e => e.TextContent).Should().Equal("ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.");
+        File(cut, "ZImage fp16.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeFalse("only the refused file is unticked");
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue();
+    }
+
+    [Fact]
+    public void APartlyRefusedClick_ReportsTheCountAndTheSentences()
+    {
+        // Review round 3 of #46 (F3): the layout closes the dialog, so what was left out travels with the count.
+        _offers.RefusedFileIds.Add(50021);
+        var cut = OpenModel();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _leftOut.Should().Equal("ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.");
+    }
+
+    [Fact]
+    public void AClickWithNothingLeftOut_ReportsNoSentences()
+    {
+        var cut = OpenModel();
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1));
+        _leftOut.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AllModelFilesRefused_AddNothing_AndNameEachOnce()
+    {
+        _offers.RefusedFileIds.UnionWith([50021, 50022]);
+        var cut = OpenModel();
+        File(cut, "ZImage fp8.safetensors").QuerySelector("input")!.Change(true);
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => cut.Find(".dl-error").TextContent.Should().Be(
+            "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded. ZImage Turbo v2 · ZImage fp8.safetensors is already downloaded."));
+        _downloads.Added.Should().BeEmpty();
+        _added.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("model")]
+    [InlineData("lora")]
+    public void AnErrorNobodyExpected_OnDownload_IsSaid_NotThrown(string what)
+    {
+        _offers.RequestError = new NullReferenceException("Something nobody expected.");
+        var cut = what == "model" ? OpenModel() : Open();
+
+        var click = () => Go(cut).Click();
+
+        click.Should().NotThrow();
+        cut.WaitForAssertion(() => cut.Find(".dl-error").TextContent.Should().Be("The downloads could not be added: Something nobody expected."));
+        _added.Should().BeNull();
     }
 
     private sealed class FakeFreeSpace : IFreeSpace

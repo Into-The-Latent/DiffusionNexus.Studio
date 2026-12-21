@@ -18,7 +18,10 @@ public enum CardAction
     Buy,
     NoFile,
 
-    /// <summary>A checkpoint, a VAE, …: Studio downloads LoRAs for now (#46); "▾" and the dialog say why.</summary>
+    /// <summary>
+    /// Neither a LoRA nor a model Studio downloads (a textual inversion, …; checkpoints and VAEs download since #46); "▾" and
+    /// the dialog say why.
+    /// </summary>
     NotALora,
 
     /// <summary>What is installed is not known yet (the library opens): nothing is offered on a guess.</summary>
@@ -67,11 +70,23 @@ public sealed class BrowseCard
     /// <summary>One of its versions is in the queue, running or waiting: the bar at the picture's foot.</summary>
     public bool IsActive { get; }
 
-    /// <summary>The one click downloads it: a LoRA whose newest version is free, and what is installed is known.</summary>
+    /// <summary>
+    /// The one click downloads it: a LoRA whose newest version is free, and what is installed is known; or a model (#46)
+    /// whose newest version is free (what is installed of a model is the queue's, never the library's).
+    /// </summary>
     public bool CanDownload => Action == CardAction.Download && !LibraryUnavailable;
 
+    /// <summary>
+    /// "Download {n}" counts it: it can be downloaded, and a model's kind is known (one without a proposal is opened alone to
+    /// choose it; the dialog of several cannot tick it).
+    /// </summary>
+    public bool CanDownloadWithOthers => CanDownload && (Offer.IsLora || Offer.ProposedKind is not null);
+
     /// <param name="running">Model ids with a job that is running now.</param>
-    /// <param name="installed">Whether what is installed is known (review round 1): never offered on a guess.</param>
+    /// <param name="installed">
+    /// Whether what is installed is known (review round 1): never offered on a guess. It concerns LoRAs only: a model (#46)
+    /// never waits for the library.
+    /// </param>
     public static BrowseCard Of(BrowseResult result, ModelOffer offer, IReadOnlySet<int> running, InstalledKnowledge installed = InstalledKnowledge.Known)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -81,8 +96,8 @@ public sealed class BrowseCard
         var queued = offer.Versions.Any(v => v.State == OfferState.InQueue);
         var action = newest?.State switch
         {
-            _ when !offer.IsLora => CardAction.NotALora,
-            _ when installed == InstalledKnowledge.NotYet => CardAction.Checking,
+            _ when !offer.IsLora && !offer.IsModel => CardAction.NotALora,
+            _ when installed == InstalledKnowledge.NotYet && offer.IsLora => CardAction.Checking,
             OfferState.Free => CardAction.Download,
             OfferState.Installed => CardAction.Installed,
             OfferState.InQueue => running.Contains(result.Model.Id) ? CardAction.Downloading : CardAction.InTheQueue,
@@ -92,7 +107,8 @@ public sealed class BrowseCard
         };
 
         var olderInstalled = newest?.State != OfferState.Installed && offer.Versions.Skip(1).Any(v => v.State == OfferState.Installed);
-        return new BrowseCard(result, offer, action, olderInstalled, queued, installed is InstalledKnowledge.Unavailable or InstalledKnowledge.Unreadable);
+        return new BrowseCard(
+            result, offer, action, olderInstalled, queued, offer.IsLora && installed is InstalledKnowledge.Unavailable or InstalledKnowledge.Unreadable);
     }
 
     /// <summary>Whether the two show the same: the same answer from Civitai, the same flags and the same button.</summary>

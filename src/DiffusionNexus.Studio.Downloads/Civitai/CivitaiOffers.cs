@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Civitai.Models;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Downloads.Models;
 
 namespace DiffusionNexus.Studio.Downloads.Civitai;
 
@@ -22,6 +23,12 @@ public sealed class CivitaiOffers(
     public const string NotFoundText = "Civitai has no model under this link.";
     public const string TryLaterText = "Civitai asks to wait a moment.";
     public const string FailedText = "Civitai could not be reached.";
+
+    /// <summary>
+    /// A library read that failed while the library is open (a locked file, a busy disk; review round 2 of #46): a LoRA is
+    /// refused with it, never downloaded on a guess.
+    /// </summary>
+    public const string LibraryUnreadableText = "Your library could not be read right now. Try again in a moment.";
 
     private static readonly CivitaiModelType[] LoraTypes = [CivitaiModelType.LORA, CivitaiModelType.LoCon, CivitaiModelType.DoRA];
 
@@ -79,18 +86,16 @@ public sealed class CivitaiOffers(
         if (model is null)
             return new OfferAnswer(null, OfferProblem.NotFound, NotFoundText);
 
-        InstalledLoras installed;
-        try
-        {
-            installed = await library.GetInstalledAsync(ct).ConfigureAwait(false);
-        }
-        catch (InvalidOperationException ex)
-        {
-            // Never "nothing installed": that would offer a LoRA the user has as Free.
-            return new OfferAnswer(null, OfferProblem.LibraryNotReady, ex.Message);
-        }
+        // A model (#46) is installed by the queue's finished jobs and, when the library can be read right now, by what it
+        // holds (review round 1); it never waits for the library and is never refused because of it.
+        if (IsModelType(model.Type))
+            return new OfferAnswer(Offer(model, linkedVersionId, await HeldNowAsync(ct).ConfigureAwait(false), Queued(), Finished()), OfferProblem.None, null);
 
-        return new OfferAnswer(Offer(model, linkedVersionId, installed, Queued()), OfferProblem.None, null);
+        // Never "nothing installed" for a LoRA: that would offer a LoRA the user has as Free.
+        var (installed, problem) = await ReadLibraryAsync(ct).ConfigureAwait(false);
+        return problem is not null
+            ? new OfferAnswer(null, OfferProblem.LibraryNotReady, problem)
+            : new OfferAnswer(Offer(model, linkedVersionId, installed, Queued(), Finished()), OfferProblem.None, null);
     }
 
     public async Task<OfferAnswer> RefreshAsync(ModelOffer offer, CancellationToken ct = default)
@@ -104,49 +109,62 @@ public sealed class CivitaiOffers(
         ArgumentNullException.ThrowIfNull(offers);
 
         // One read for all of them (review round 2 of #44): the dialog of several judged each model with a full read of
-        // the library, 200 reads before it showed for 200 selected models.
-        InstalledLoras installed;
-        try
-        {
-            installed = await library.GetInstalledAsync(ct).ConfigureAwait(false);
-        }
-        catch (InvalidOperationException ex)
-        {
-            // As for a link: never "nothing installed", which would offer a LoRA the user has as Free.
-            var notReady = new OfferAnswer(null, OfferProblem.LibraryNotReady, ex.Message);
-            return [.. offers.Select(_ => notReady)];
-        }
+        // the library, 200 reads before it showed for 200 selected models. A model (#46) takes what the library holds when
+        // it can be read, and nothing when not; a LoRA is LibraryNotReady then.
+        // As for a link: never "nothing installed" for a LoRA, which would offer a LoRA the user has as Free.
+        var (installed, problem) = await ReadLibraryAsync(ct).ConfigureAwait(false);
+        var notReady = problem is null ? null : new OfferAnswer(null, OfferProblem.LibraryNotReady, problem);
 
         var queued = Queued();
+        var finished = Finished();
         return
         [
-            .. offers.Select(offer => new OfferAnswer(
-                offer.Source is { } model ? Offer(model, offer.LinkedVersionId, installed, queued) : offer, OfferProblem.None, null)),
+            .. offers.Select(offer =>
+                !offer.IsModel && notReady is not null ? notReady
+                : new OfferAnswer(
+                    offer.Source is { } model ? Offer(model, offer.LinkedVersionId, installed, queued, finished) : offer, OfferProblem.None, null)),
         ];
     }
 
     /// <summary>"{name} {version} is already in your library.": a version asked for that the library has (review round 2 of #44).</summary>
     public static string AlreadyInstalledText(string name, string version) => $"{name} {version} is already in your library.";
 
-    /// <summary>"This is a checkpoint. Studio downloads LoRAs for now." with the type's own word (#43's dialog sentence).</summary>
-    public static string NotALoraText(string type)
+    /// <summary>"{name} {version} is already downloaded.": a model's file asked for again (review round 1 of #46); models have no library.</summary>
+    public static string AlreadyDownloadedText(string name, string version) => $"{name} {version} is already downloaded.";
+
+    /// <summary>
+    /// "{name} {version} · {file name} is already downloaded." when the version has more than one model file, so several
+    /// refused files of one version read apart (review round 2 of #46); without a file name the short sentence.
+    /// </summary>
+    public static string AlreadyDownloadedText(string name, string version, string? fileName) =>
+        fileName is null ? AlreadyDownloadedText(name, version) : $"{name} {version} · {fileName} is already downloaded.";
+
+    /// <summary>"The kind is not chosen": the dialog never lets it come to that (#46).</summary>
+    public const string NoKindText = "Choose what kind of model this is.";
+
+    /// <summary>
+    /// "This is a textual inversion. Studio does not download these yet." with the type's own word (#46; it replaces #43's
+    /// "Studio downloads LoRAs for now"): a page that is neither a LoRA nor a model Studio downloads.
+    /// </summary>
+    public static string NotDownloadedYetText(string type)
     {
-        if (type is "Other" or "Unknown" || string.IsNullOrWhiteSpace(type))
-            return "This is not a LoRA. Studio downloads LoRAs for now.";
+        // Only the types whose word reads as one thing (review round 1 of #46: "This is a poses." did not).
+        if (type is not ("TextualInversion" or "Hypernetwork" or "AestheticGradient" or "Controlnet" or "Upscaler" or "MotionModule"))
+            return "Studio does not download this type yet.";
 
         // "TextualInversion" is "textual inversion"; a word in capitals (VAE) stays as it is.
         var word = type.All(char.IsUpper)
             ? type
             : string.Concat(type.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
         var article = "aeiou".Contains(char.ToLowerInvariant(word[0])) ? "an" : "a";
-        return $"This is {article} {word}. Studio downloads LoRAs for now.";
+        return $"This is {article} {word}. Studio does not download these yet.";
     }
 
     public ModelOffer OfferFor(CivitaiModel model, InstalledLoras installed, int? linkedVersionId = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(installed);
-        return Offer(model, linkedVersionId, installed, Queued());
+        return Offer(model, linkedVersionId, installed, Queued(), Finished());
     }
 
     /// <summary>The keys of the jobs that are queued, running or paused; a failed one can be asked for again (that queues it again).</summary>
@@ -156,15 +174,68 @@ public sealed class CivitaiOffers(
             .Select(j => j.Request.Key)
             .ToHashSet(StringComparer.Ordinal);
 
-    private static ModelOffer Offer(CivitaiModel model, int? linkedVersionId, InstalledLoras installed, HashSet<string> queued)
+    /// <summary>The keys of the finished jobs: what is installed of a model (#46), which has no library entry.</summary>
+    private HashSet<string> Finished() => FinishedKeys(downloads.Current);
+
+    /// <summary>
+    /// What the library holds right now, for a model (review round 1 of #46): nothing while it cannot be read. Never a wait
+    /// and never a refusal: a model is downloaded whatever the library's state.
+    /// </summary>
+    private async Task<InstalledLoras> HeldNowAsync(CancellationToken ct) => (await ReadLibraryAsync(ct).ConfigureAwait(false)).Installed;
+
+    /// <summary>
+    /// One read of the library. A problem is a sentence: the library's own when it is not open
+    /// (<see cref="LibraryNotOpenException"/>, review round 3), <see cref="LibraryUnreadableText"/> for any other failure
+    /// (review round 2 of #46: a locked file, a busy disk, a disposed context); then <c>Installed</c> is <see cref="InstalledLoras.None"/>, which is "nothing known"
+    /// for a model and never used for a LoRA. Only the caller's cancel goes on as an exception.
+    /// </summary>
+    private async Task<(InstalledLoras Installed, string? Problem)> ReadLibraryAsync(CancellationToken ct)
     {
-        var versions = NewestFirst(model)
-            .Select(v => VersionOffer(v, installed, queued))
+        try
+        {
+            return (await library.GetInstalledAsync(ct).ConfigureAwait(false), null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (LibraryNotOpenException ex)
+        {
+            // Only "not open" has a sentence of the library's own (review round 3): any other text (a disposed context's) is
+            // never shown as one.
+            return (InstalledLoras.None, ex.Message);
+        }
+        catch (Exception)
+        {
+            return (InstalledLoras.None, LibraryUnreadableText);
+        }
+    }
+
+    /// <summary>The keys of the finished jobs of a list: what is installed of a model (#46). Browse Civitai judges its cards by it.</summary>
+    public static HashSet<string> FinishedKeys(DownloadsSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.Jobs.Where(j => j.State == DownloadState.Done).Select(j => j.Request.Key).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>Civitai's types Studio downloads as a model (#46): Checkpoint and VAE.</summary>
+    public static bool IsModelType(CivitaiModelType type) => type is CivitaiModelType.Checkpoint or CivitaiModelType.VAE;
+
+    private static ModelOffer Offer(CivitaiModel model, int? linkedVersionId, InstalledLoras installed, HashSet<string> queued, HashSet<string> finished)
+    {
+        var isModel = IsModelType(model.Type);
+        var newestFirst = NewestFirst(model).ToList();
+        var versions = newestFirst
+            .Select(v => isModel ? ModelVersionOffer(v, installed, queued, finished) : VersionOffer(v, installed, queued))
             .ToList();
 
         var linked = linkedVersionId is { } id && versions.Any(v => v.VersionId == id) ? id : versions.FirstOrDefault()?.VersionId;
         var picture = CivitaiNsfw.SelectPreview(model, showNsfw: true);
         var safePicture = CivitaiNsfw.SelectPreview(model, showNsfw: false);
+
+        // The proposal comes from the type and the newest version's own file (a GGUF checkpoint is a diffusion model).
+        var proposedVersion = newestFirst.FirstOrDefault(v => ModelFile(v) is not null);
+        var proposedFile = proposedVersion is null ? null : ModelFile(proposedVersion);
 
         return new ModelOffer(
             model.Id,
@@ -186,6 +257,8 @@ public sealed class CivitaiOffers(
             SafePictureRatio = Ratio(safePicture),
             // SelectPreview prefers a still: a video is chosen only when the page has nothing else.
             IsVideoOnly = CivitaiNsfw.IsVideoAsset(picture),
+            IsModel = isModel,
+            ProposedKind = isModel ? ModelKindGuess.FromCivitai(model.Type, proposedFile?.Name, CivitaiLoraMapper.SizeBytes(proposedFile), proposedVersion?.BaseModel) : null,
         };
     }
 
@@ -202,15 +275,50 @@ public sealed class CivitaiOffers(
     internal static OfferState StateOf(CivitaiModelVersion version, InstalledLoras installed, IReadOnlySet<string> queued)
     {
         var file = DownloadableFile(version);
-
-        return
-            IsInstalled(version, installed) ? OfferState.Installed
-            : queued.Contains(RequestKey(version, file)) ? OfferState.InQueue
-            : version.IsPermanentlyPaid() ? OfferState.Paid
-            : version.IsEarlyAccessActive() ? OfferState.EarlyAccess
-            : file is null ? OfferState.NoFile
-            : OfferState.Free;
+        return IsInstalled(version, installed) ? OfferState.Installed : StateOfFile(version, file, queued);
     }
+
+    /// <summary>
+    /// A model's version (#46), judged by its own file (<see cref="ModelFile"/>): installed when the queue holds a finished
+    /// download of it or the library holds it (<paramref name="installed"/>: what could be read, review round 1), then as
+    /// <see cref="StateOf"/>. Without a model file it is <see cref="OfferState.NoFile"/>.
+    /// </summary>
+    internal static OfferState ModelStateOf(
+        CivitaiModelVersion version, InstalledLoras installed, IReadOnlySet<string> queued, IReadOnlySet<string> finished)
+    {
+        var file = ModelFile(version);
+        return file is not null && IsDownloaded(version, file, installed, finished) ? OfferState.Installed : StateOfFile(version, file, queued);
+    }
+
+    /// <summary>
+    /// A model's file is there: its download is finished in the queue, or the library holds its version or its bytes (a
+    /// checkpoint in a LoRA folder, matched to its page; review round 1 of #46).
+    /// </summary>
+    private static bool IsDownloaded(CivitaiModelVersion version, CivitaiModelFile file, InstalledLoras installed, IReadOnlySet<string> finished)
+    {
+        // The library's version id names the version's own file only (review round 2), and only when none of the version's
+        // model files is held by its hash (review round 3): then the id is all that is known. When one is, the hashes say
+        // which file the library has.
+        return finished.Contains(RequestKey(version, file))
+            || IsHeldByHash(file, installed)
+            || (installed.CivitaiVersionIds.Contains(version.Id)
+                && ReferenceEquals(file, ModelFile(version))
+                && !ModelFiles(version).Any(f => IsHeldByHash(f, installed)));
+    }
+
+    private static bool IsHeldByHash(CivitaiModelFile file, InstalledLoras installed)
+    {
+        var sha256 = file.Hashes?.SHA256?.ToLowerInvariant();
+        return sha256 is not null && installed.Sha256.Contains(sha256);
+    }
+
+    /// <summary>What is left of the rule once "installed" is ruled out: in the queue, paid, early access, no file, free.</summary>
+    private static OfferState StateOfFile(CivitaiModelVersion version, CivitaiModelFile? file, IReadOnlySet<string> queued) =>
+        queued.Contains(RequestKey(version, file)) ? OfferState.InQueue
+        : version.IsPermanentlyPaid() ? OfferState.Paid
+        : version.IsEarlyAccessActive() ? OfferState.EarlyAccess
+        : file is null ? OfferState.NoFile
+        : OfferState.Free;
 
     /// <summary>The library has the version: by its id, or by its file's SHA-256 (the same file under another page).</summary>
     internal static bool IsInstalled(CivitaiModelVersion version, InstalledLoras installed)
@@ -231,7 +339,85 @@ public sealed class CivitaiOffers(
             CivitaiLoraMapper.SizeBytes(file),
             state,
             state == OfferState.EarlyAccess ? version.EarlyAccessDeadline ?? version.PaidAccess?.EndsAt : null,
-            file?.Name ?? string.Empty);
+            file?.Name ?? string.Empty)
+        {
+            // A LoRA has one file to download: its primary.
+            Files = file is null ? [] : [new FileOffer(file.Id, file.Name, CivitaiLoraMapper.SizeBytes(file), Label(file), state, IsPrimary: true)],
+        };
+    }
+
+    private static VersionOffer ModelVersionOffer(CivitaiModelVersion version, InstalledLoras installed, HashSet<string> queued, HashSet<string> finished)
+    {
+        var primary = ModelFile(version);
+        var state = ModelStateOf(version, installed, queued, finished);
+
+        return new VersionOffer(
+            version.Id,
+            version.Name,
+            string.IsNullOrWhiteSpace(version.BaseModel) ? null : version.BaseModel,
+            CivitaiLoraMapper.SizeBytes(primary),
+            state,
+            state == OfferState.EarlyAccess ? version.EarlyAccessDeadline ?? version.PaidAccess?.EndsAt : null,
+            primary?.Name ?? string.Empty)
+        {
+            Files = [.. ModelFiles(version).Select(file => new FileOffer(
+                file.Id,
+                file.Name,
+                CivitaiLoraMapper.SizeBytes(file),
+                Label(file),
+                FileState(version, file, installed, queued, finished),
+                ReferenceEquals(file, primary)))],
+        };
+    }
+
+    /// <summary>A model's file: installed when it is downloaded (<see cref="IsDownloaded"/>), downloading while it is queued, else what the version's access gives it.</summary>
+    private static OfferState FileState(
+        CivitaiModelVersion version, CivitaiModelFile file, InstalledLoras installed, HashSet<string> queued, HashSet<string> finished)
+    {
+        // The version's access holds for every file (review round 2): an early-access or paid version's other files are never
+        // free because its own file is installed or queued.
+        return IsDownloaded(version, file, installed, finished) ? OfferState.Installed
+            : queued.Contains(RequestKey(version, file)) ? OfferState.InQueue
+            : version.IsPermanentlyPaid() ? OfferState.Paid
+            : version.IsEarlyAccessActive() ? OfferState.EarlyAccess
+            : OfferState.Free;
+    }
+
+
+    /// <summary>
+    /// A model version's files to choose from (#46): every file with an address whose name is a model file, the primary
+    /// first, then in Civitai's order. The first is the model's own file (<see cref="ModelFile"/>).
+    /// </summary>
+    private static IEnumerable<CivitaiModelFile> ModelFiles(CivitaiModelVersion version)
+    {
+        var primary = DownloadableFile(version);
+        var files = version.Files
+            .Where(f => f is not null && ModelKinds.IsModelFile(f.Name))
+            .Where(f => ReferenceEquals(f, primary) || !string.IsNullOrWhiteSpace(f.DownloadUrl))
+            .ToList();
+        return primary is not null && files.Remove(primary) ? [primary, .. files] : files;
+    }
+
+    /// <summary>
+    /// A model version's own file (review round 1 of #46): the first of <see cref="ModelFiles"/>, the primary when it is a
+    /// model file. A primary that is a ZIP is never downloaded as the model; a version without a model file has none.
+    /// </summary>
+    private static CivitaiModelFile? ModelFile(CivitaiModelVersion version) => ModelFiles(version).FirstOrDefault();
+
+    /// <summary>
+    /// "fp16 · pruned · SafeTensor" from Civitai's file details; missing parts are left out, may be empty. A word Studio does
+    /// not know (nf4) is left out too (review round 1 of #46): the enum would read it as its first value.
+    /// </summary>
+    private static string Label(CivitaiModelFile file)
+    {
+        var metadata = file.Metadata;
+        string?[] parts =
+        [
+            metadata is { FpIsKnown: true } ? metadata.Fp?.ToString() : null,
+            metadata is { SizeIsKnown: true } ? metadata.Size?.ToString() : null,
+            metadata is { FormatIsKnown: true } ? metadata.Format?.ToString() : null,
+        ];
+        return string.Join(" · ", parts.Where(p => !string.IsNullOrWhiteSpace(p)));
     }
 
     public Task<OfferRequests> RequestsAsync(
@@ -252,63 +438,120 @@ public sealed class CivitaiOffers(
             ArgumentNullException.ThrowIfNull(pick.VersionIds);
         }
 
-        // The root guards (review round 1 of #44), here at the one way in, so no page can get around them: a model that is
-        // not a LoRA never becomes a LoRA download (a checkpoint into the LoRA folder and the LoRA library), and nothing is
-        // asked for while what is installed is not known (a LoRA the user has would be downloaded again).
-        if (picks.FirstOrDefault(p => !p.Offer.IsLora) is { } notALora)
-            throw new OfferRefusedException(OfferProblem.NotALora, NotALoraText(notALora.Offer.Type));
+        // The root guards (review round 1 of #44), here at the one way in, so no page can get around them: a page that is
+        // neither a LoRA nor a model Studio downloads (#46) is never downloaded, a model never becomes a LoRA download (a
+        // checkpoint into the LoRA folder and the LoRA library), and no LoRA is asked for while what is installed is not
+        // known (a LoRA the user has would be downloaded again). A model never waits for the library.
+        if (picks.FirstOrDefault(p => !p.Offer.IsLora && !p.Offer.IsModel) is { } neither)
+            throw new OfferRefusedException(OfferProblem.NotALora, NotDownloadedYetText(neither.Offer.Type));
+
+        var anyLora = picks.Any(p => p.Offer.IsLora);
+        var kinds = new Dictionary<OfferPick, DownloadKind>(ReferenceEqualityComparer.Instance);
+        foreach (var pick in picks.Where(p => !p.Offer.IsLora))
+        {
+            if ((pick.Kind ?? pick.Offer.ProposedKind) is not { } kind || !ModelKinds.IsModel(kind))
+                throw new OfferRefusedException(OfferProblem.NotALora, NoKindText);
+            kinds[pick] = kind;
+        }
 
         // What is installed is judged with this read, never with the snapshot the caller's offer was made from (review round
         // 2 of #44): a page that came back showed its old cards while a new read still ran, and a LoRA installed meanwhile was
-        // queued a second time. One read serves all the picks.
-        InstalledLoras installed;
-        try
-        {
-            installed = await library.GetInstalledAsync(ct).ConfigureAwait(false);
-        }
-        catch (InvalidOperationException ex)
-        {
-            throw new OfferRefusedException(OfferProblem.LibraryNotReady, ex.Message);
-        }
+        // queued a second time. One read serves all the picks. A model takes it when it can be read and nothing when not
+        // (review round 1 of #46): it is never refused or held back because of the library.
+        // Only models: a failed read is "nothing known", so the queue alone says what is downloaded (review round 2).
+        var (installed, problem) = await ReadLibraryAsync(ct).ConfigureAwait(false);
+        if (problem is not null && anyLora)
+            throw new OfferRefusedException(OfferProblem.LibraryNotReady, problem);
 
+        var finished = Finished();
         var current = (await settings.LoadAsync(ct).ConfigureAwait(false)).Settings;
-        var root = folder ?? DownloadFolders.ForLoras(current) ?? throw new InvalidOperationException("No LoRA folder is set.");
+        var loraRoot = anyLora
+            ? folder ?? DownloadFolders.ForLoras(current) ?? throw new InvalidOperationException("No LoRA folder is set.")
+            : null;
 
-        // One version asked for in all is refused with its sentence; of several, the installed ones are left out and named.
-        var asked = picks.Sum(p => p.Offer.Versions.Count(v => p.VersionIds.Contains(v.VersionId)));
+        // One file asked for in all is refused with its sentence; of several, the installed ones are left out and named.
+        var chosen = picks.Select(p => (Pick: p, Versions: p.Offer.Versions.Where(v => p.VersionIds.Contains(v.VersionId)).ToList())).ToList();
+        var asked = chosen.Sum(c => c.Pick.Offer.IsLora || c.Pick.FileIds is null
+            ? c.Versions.Count
+            : c.Versions.Sum(v => v.Files.Count(f => c.Pick.FileIds.Contains(f.FileId))));
         var requests = new List<DownloadRequest>();
         var alreadyInstalled = new List<InstalledVersion>();
-        foreach (var (offer, versionIds) in picks)
+        foreach (var (pick, versionOffers) in chosen)
         {
+            var offer = pick.Offer;
             var model = offer.Source ?? await civitai.GetModelAsync(offer.ModelId, await keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException(NotFoundText);
 
-            foreach (var versionOffer in offer.Versions.Where(v => versionIds.Contains(v.VersionId)))
+            var modelTarget = offer.IsLora
+                ? null
+                : ModelKinds.TargetDirectory(current, kinds[pick], folder) ?? throw new InvalidOperationException("No model folder is set.");
+
+            foreach (var versionOffer in versionOffers)
             {
                 var version = model.ModelVersions.FirstOrDefault(v => v.Id == versionOffer.VersionId);
                 if (version is null)
                     continue;
 
-                if (IsInstalled(version, installed))
+                if (offer.IsLora)
                 {
-                    var text = AlreadyInstalledText(offer.Name, version.Name);
-                    if (asked == 1)
-                        throw new OfferRefusedException(OfferProblem.AlreadyInstalled, text);
+                    if (IsInstalled(version, installed))
+                    {
+                        if (Refuse(offer, version, AlreadyInstalledText(offer.Name, version.Name), asked, alreadyInstalled))
+                            continue;
+                    }
 
-                    alreadyInstalled.Add(new InstalledVersion(offer.ModelId, version.Id, text));
+                    if (DownloadableFile(version) is { } file)
+                        requests.Add(Request(offer, version, file, Target(loraRoot!, version.BaseModel, offer.Category, sort, current), askedBy)
+                            with { Payload = JsonSerializer.Serialize(CivitaiLoraMapper.ToLora(model, version)) });
                     continue;
                 }
 
-                if (DownloadableFile(version) is { } file)
-                    requests.Add(Request(offer, model, version, file, root, sort, current, askedBy));
+                // A model's files: the ones chosen, else its own file (never a primary ZIP, review round 1). A file that is
+                // downloaded (finished in the queue, or held by the library) is refused as "already downloaded".
+                var files = pick.FileIds is { } fileIds
+                    ? ModelFiles(version).Where(f => fileIds.Contains(f.Id)).ToList()
+                    : ModelFile(version) is { } own ? [own] : [];
+                foreach (var file in files)
+                {
+                    if (IsDownloaded(version, file, installed, finished))
+                    {
+                        // Several refused files of one version read apart (review round 2): the file is named when its
+                        // version has more than one model file.
+                        var named = ModelFiles(version).Skip(1).Any() ? file.Name : null;
+                        Refuse(offer, version, AlreadyDownloadedText(offer.Name, version.Name, named), asked, alreadyInstalled, file.Id);
+                        continue;
+                    }
+
+                    var label = Label(file);
+                    var request = Request(offer, version, file, modelTarget!, askedBy);
+                    requests.Add(request with
+                    {
+                        Kind = kinds[pick],
+                        Detail = label.Length == 0 ? request.Detail : $"{request.Detail} · {label}",
+                    });
+                }
             }
         }
 
         return new OfferRequests(requests, alreadyInstalled);
     }
 
-    private static DownloadRequest Request(
-        ModelOffer offer, CivitaiModel model, CivitaiModelVersion version, CivitaiModelFile file, string root, bool sort, StudioSettings current, string askedBy) =>
+    /// <summary>
+    /// A version (or a model's file) that is installed: the only one asked for throws with its sentence; of several it is
+    /// named and left out (true).
+    /// </summary>
+    private static bool Refuse(
+        ModelOffer offer, CivitaiModelVersion version, string text, int asked, List<InstalledVersion> alreadyInstalled, int? fileId = null)
+    {
+        if (asked == 1)
+            throw new OfferRefusedException(OfferProblem.AlreadyInstalled, text);
+
+        alreadyInstalled.Add(new InstalledVersion(offer.ModelId, version.Id, text) { FileId = fileId });
+        return true;
+    }
+
+    /// <summary>A LoRA's request without its payload, or a model's before its kind and label are set.</summary>
+    private static DownloadRequest Request(ModelOffer offer, CivitaiModelVersion version, CivitaiModelFile file, string target, string askedBy) =>
         new()
         {
             Key = RequestKey(version, file),
@@ -318,7 +561,7 @@ public sealed class CivitaiOffers(
             Url = file.DownloadUrl ?? version.DownloadUrl!,
             Auth = DownloadAuth.Civitai,
             FileName = file.Name,
-            TargetDirectory = Target(root, version.BaseModel, offer.Category, sort, current),
+            TargetDirectory = target,
             SizeBytes = CivitaiLoraMapper.SizeBytes(file),
             Sha256 = string.IsNullOrWhiteSpace(file.Hashes?.SHA256) ? null : file.Hashes!.SHA256,
             CollisionSuffix = version.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -326,7 +569,6 @@ public sealed class CivitaiOffers(
             // The panel shows the job's picture only where the mode allows: an NSFW job's in NSFW mode, else a safe one.
             PictureUrl = offer.IsNsfw ? offer.PictureUrl : offer.SafePictureUrl,
             IsNsfw = offer.IsNsfw,
-            Payload = JsonSerializer.Serialize(CivitaiLoraMapper.ToLora(model, version)),
             CivitaiModelId = offer.ModelId,
         };
 

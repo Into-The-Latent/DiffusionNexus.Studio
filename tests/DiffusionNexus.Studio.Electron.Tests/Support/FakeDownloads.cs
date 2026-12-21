@@ -168,6 +168,12 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     /// <summary>Version ids the library has "now": the requests leave them out (or refuse the one asked for), and a refresh marks them Installed.</summary>
     public HashSet<int> InstalledNow { get; } = [];
 
+    /// <summary>Model files already downloaded "now" (review round 2 of #46): refused by file, as the real offers do.</summary>
+    public HashSet<int> RefusedFileIds { get; } = [];
+
+    /// <summary>When set, a request call throws it (an error nobody expected).</summary>
+    public Exception? RequestError { get; set; }
+
     /// <summary>How often the plural form was called (one read of the library each).</summary>
     public int SeveralRequestCalls { get; private set; }
 
@@ -181,18 +187,37 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
         return Task.FromResult(Make(picks, folder, sort, askedBy));
     }
 
-    // As the real offers: never a request for a model that is not a LoRA, nor for a version the library has.
+    /// <summary>The model folder the settings would name (#46); null for none.</summary>
+    public string? ModelRoot { get; set; } = @"X:\Fixture\Models";
+
+    /// <summary>Every pick asked for, with its files and kind (#46), in order.</summary>
+    public List<OfferPick> Picks { get; } = [];
+
+    // As the real offers: never a request for a page that is neither a LoRA nor a model, nor for a version the library has.
     private OfferRequests Make(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy)
     {
-        if (picks.FirstOrDefault(p => !p.Offer.IsLora) is { } notALora)
-            throw new OfferRefusedException(OfferProblem.NotALora, CivitaiOffers.NotALoraText(notALora.Offer.Type));
+        if (RequestError is { } error)
+            throw error;
 
-        var asked = picks.Sum(p => p.Offer.Versions.Count(v => p.VersionIds.Contains(v.VersionId)));
+        if (picks.FirstOrDefault(p => !p.Offer.IsLora && !p.Offer.IsModel) is { } neither)
+            throw new OfferRefusedException(OfferProblem.NotALora, CivitaiOffers.NotDownloadedYetText(neither.Offer.Type));
+
+        var asked = picks.Sum(p => p.Offer.IsLora || p.FileIds is null
+            ? p.Offer.Versions.Count(v => p.VersionIds.Contains(v.VersionId))
+            : p.Offer.Versions.Where(v => p.VersionIds.Contains(v.VersionId)).Sum(v => v.Files.Count(f => p.FileIds.Contains(f.FileId))));
         var requests = new List<DownloadRequest>();
         var installed = new List<InstalledVersion>();
-        foreach (var (offer, versionIds) in picks)
+        foreach (var pick in picks)
         {
+            Picks.Add(pick);
+            var (offer, versionIds) = pick;
             RequestCalls.Add((offer, versionIds, folder, sort, askedBy));
+            if (!offer.IsLora)
+            {
+                requests.AddRange(ModelRequests(pick, folder, asked, installed));
+                continue;
+            }
+
             foreach (var v in offer.Versions.Where(v => versionIds.Contains(v.VersionId)))
             {
                 if (InstalledNow.Contains(v.VersionId))
@@ -212,6 +237,40 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
         }
 
         return new OfferRequests(requests, installed);
+    }
+
+    // A model's pick as the real offers make it: its kind's subfolder of the model folder, or the picked folder; the files
+    // chosen, else each version's primary. A file in RefusedFileIds is refused by file, with the file named when its version
+    // has more than one.
+    private List<DownloadRequest> ModelRequests(OfferPick pick, string? folder, int asked, List<InstalledVersion> installed)
+    {
+        var made = new List<DownloadRequest>();
+        if ((pick.Kind ?? pick.Offer.ProposedKind) is not { } kind)
+            throw new OfferRefusedException(OfferProblem.NotALora, CivitaiOffers.NoKindText);
+
+        var target = folder ?? (ModelRoot is { } root ? Path.Combine(root, DiffusionNexus.Studio.Downloads.Models.ModelKinds.Subfolder(kind)) : null)
+            ?? throw new InvalidOperationException("No model folder is set.");
+        foreach (var v in pick.Offer.Versions.Where(v => pick.VersionIds.Contains(v.VersionId)))
+        {
+            var files = pick.FileIds is { } ids ? v.Files.Where(f => ids.Contains(f.FileId)) : v.Files.Where(f => f.IsPrimary);
+            foreach (var file in files)
+            {
+                if (RefusedFileIds.Contains(file.FileId))
+                {
+                    var text = CivitaiOffers.AlreadyDownloadedText(pick.Offer.Name, v.Name, v.Files.Count > 1 ? file.Name : null);
+                    if (asked == 1)
+                        throw new OfferRefusedException(OfferProblem.AlreadyInstalled, text);
+
+                    installed.Add(new InstalledVersion(pick.Offer.ModelId, v.VersionId, text) { FileId = file.FileId });
+                    continue;
+                }
+
+                made.Add(FakeDownloads.Request(title: pick.Offer.Name, key: $"civitai:file:{file.FileId}", size: file.SizeBytes, nsfw: pick.Offer.IsNsfw, folder: target)
+                    with { Kind = kind, FileName = file.Name });
+            }
+        }
+
+        return made;
     }
 
     public Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default) =>
@@ -264,5 +323,97 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
             new VersionOffer(100, "V0", "Krea 2", 50 * 1024 * 1024, OfferState.Free, null, "v0.safetensors"),
         ],
         linked,
-        type is "LORA" or "LoCon" or "DoRA");
+        type is "LORA" or "LoCon" or "DoRA")
+    {
+        IsModel = type is "Checkpoint" or "VAE",
+        ProposedKind = type switch { "Checkpoint" => DownloadKind.Checkpoint, "VAE" => DownloadKind.Vae, _ => null },
+    };
+
+    /// <summary>
+    /// A checkpoint page (#46): a newest version with three files (the primary fp16 first, fp8, GGUF), an older one with one,
+    /// and a paid one.
+    /// </summary>
+    public static ModelOffer ModelSample(DownloadKind? proposed = DownloadKind.Checkpoint, string type = "Checkpoint", int id = 500, string name = "ZImage Turbo") => new(
+        id, name, "maker", type, null, false,
+        "https://image.civitai.com/x/width=450/ck.jpeg", "https://image.civitai.com/x/width=450/ck.jpeg",
+        [
+            new VersionOffer(5003, "v3", "ZImageTurbo", 9L * 1024 * 1024 * 1024, OfferState.Paid, null, "v3.safetensors")
+            {
+                Files = [new FileOffer(50031, "v3.safetensors", 9L * 1024 * 1024 * 1024, "", OfferState.Paid, true)],
+            },
+            new VersionOffer(5002, "v2", "ZImageTurbo", 12L * 1024 * 1024 * 1024, OfferState.Free, null, "ZImage fp16.safetensors")
+            {
+                Files =
+                [
+                    new FileOffer(50021, "ZImage fp16.safetensors", 12L * 1024 * 1024 * 1024, "fp16 · pruned · SafeTensor", OfferState.Free, true),
+                    new FileOffer(50022, "ZImage fp8.safetensors", 6L * 1024 * 1024 * 1024, "fp8 · SafeTensor", OfferState.Free, false),
+                    new FileOffer(50023, "ZImage-Q4_K_M.gguf", 4L * 1024 * 1024 * 1024, "GGUF", OfferState.Installed, false),
+                ],
+            },
+            new VersionOffer(5001, "v1", "ZImageTurbo", 12L * 1024 * 1024 * 1024, OfferState.Free, null, "ZImage v1.safetensors")
+            {
+                Files = [new FileOffer(50011, "ZImage v1.safetensors", 12L * 1024 * 1024 * 1024, "", OfferState.Free, true)],
+            },
+        ],
+        5002,
+        false)
+    {
+        IsModel = true,
+        ProposedKind = proposed,
+    };
+}
+
+/// <summary>Hugging Face answers the test sets per link (#46); requests as simple as the real ones. Asks nobody.</summary>
+internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers
+{
+    public Dictionary<string, DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceAnswer> Answers { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The links looked up, in order: typing must never add one.</summary>
+    public List<string> Lookups { get; } = [];
+
+    /// <summary>When set, a lookup waits for it.</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
+    /// <summary>The model folder the settings would name; null for none.</summary>
+    public string? ModelRoot { get; set; } = @"X:\Fixture\Models";
+
+    public List<(DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffer Offer, DownloadKind Kind, string? Folder, string AskedBy)> RequestCalls { get; } = [];
+
+    public bool IsLink(string text) =>
+        DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLink.KindOf(text) != DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLinkKind.None;
+
+    public string KeyOf(DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceFile file) => $"hf:{file.Repository.ToLowerInvariant()}@{file.Revision}:{file.Path}";
+
+    public async Task<DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceAnswer> FindAsync(string link, CancellationToken ct = default)
+    {
+        Lookups.Add(link);
+        if (Gate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        return Answers.TryGetValue(link.Trim(), out var answer)
+            ? answer
+            : new(null, DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceProblem.NotFound, DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffers.NotFoundText);
+    }
+
+    public Task<DownloadRequest> RequestAsync(
+        DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffer offer, DownloadKind kind, string? folder, string askedBy, CancellationToken ct = default)
+    {
+        RequestCalls.Add((offer, kind, folder, askedBy));
+        var target = folder ?? (ModelRoot is { } root ? Path.Combine(root, DiffusionNexus.Studio.Downloads.Models.ModelKinds.Subfolder(kind)) : null)
+            ?? throw new InvalidOperationException("No model folder is set.");
+        return Task.FromResult(new DownloadRequest
+        {
+            Key = KeyOf(offer.File),
+            Title = offer.File.FileName,
+            Detail = $"{offer.File.Repository} · Hugging Face",
+            Kind = kind,
+            Url = offer.File.ResolveUrl + "?download=true",
+            Auth = DownloadAuth.HuggingFace,
+            FileName = offer.File.FileName,
+            TargetDirectory = target,
+            SizeBytes = offer.SizeBytes,
+            Sha256 = offer.Sha256,
+            AskedBy = askedBy,
+        });
+    }
 }

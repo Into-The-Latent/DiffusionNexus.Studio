@@ -18,7 +18,24 @@ public enum OfferState
 /// <param name="SizeBytes">The size of its file; null when Civitai names none.</param>
 /// <param name="FreeAt">When early access ends, when Civitai says.</param>
 /// <param name="FileName">The file's name as Civitai names it; empty for <see cref="OfferState.NoFile"/>.</param>
-public sealed record VersionOffer(int VersionId, string Name, string? BaseModel, long? SizeBytes, OfferState State, DateTimeOffset? FreeAt, string FileName);
+public sealed record VersionOffer(int VersionId, string Name, string? BaseModel, long? SizeBytes, OfferState State, DateTimeOffset? FreeAt, string FileName)
+{
+    /// <summary>
+    /// The version's files to choose from (#46), the primary first; for a LoRA only its primary file. Empty for
+    /// <see cref="OfferState.NoFile"/>. The version's own state, size and file name are its primary file's.
+    /// </summary>
+    public IReadOnlyList<FileOffer> Files { get; init; } = [];
+}
+
+/// <summary>One downloadable file of a version (models may have several: fp8, fp16, GGUF; #46).</summary>
+/// <param name="SizeBytes">Its size; null when Civitai names none.</param>
+/// <param name="Label">
+/// What tells the files apart, from Civitai's file details ("fp16 · pruned · SafeTensor"); parts that are missing are left
+/// out; may be empty.
+/// </param>
+/// <param name="State">For a model's file: Installed when the queue holds a finished download of it, InQueue while it
+/// downloads, else its version's state.</param>
+public sealed record FileOffer(int FileId, string Name, long? SizeBytes, string Label, OfferState State, bool IsPrimary);
 
 /// <summary>A Civitai page, as the download dialog shows it.</summary>
 /// <param name="Type">Civitai's word for the type ("LORA", "Checkpoint", …).</param>
@@ -27,7 +44,7 @@ public sealed record VersionOffer(int VersionId, string Name, string? BaseModel,
 /// <param name="SafePictureUrl">The picture SFW mode may show; null when the page has none that is safe.</param>
 /// <param name="Versions">Newest first.</param>
 /// <param name="LinkedVersionId">The version the dialog ticks first: the link's, else the newest.</param>
-/// <param name="IsLora">Whether Studio downloads it in this issue (LORA, LoCon, DoRA).</param>
+/// <param name="IsLora">Whether it is a LoRA (LORA, LoCon, DoRA); a model Studio downloads is <see cref="IsModel"/> (#46).</param>
 public sealed record ModelOffer(
     int ModelId,
     string Name,
@@ -58,6 +75,12 @@ public sealed record ModelOffer(
 
     /// <summary>Every preview of the page is a video: its picture is a still frame of one.</summary>
     public bool IsVideoOnly { get; init; }
+
+    /// <summary>What the page is to Studio (#46): a LoRA, a model it downloads (Checkpoint, VAE), or neither.</summary>
+    public bool IsModel { get; init; }
+
+    /// <summary>The kind proposed for the model's files; null for a LoRA or when none can be told.</summary>
+    public DownloadKind? ProposedKind { get; init; }
 }
 
 public enum OfferProblem
@@ -71,7 +94,10 @@ public enum OfferProblem
     /// <summary>The library is still opening or could not be opened: what is installed is not known yet.</summary>
     LibraryNotReady,
 
-    /// <summary>The model is not a LoRA (a checkpoint, a VAE, …): Studio downloads LoRAs for now (#46 lifts it).</summary>
+    /// <summary>
+    /// The page is neither a LoRA nor a model Studio downloads (a textual inversion, …; #46 took checkpoints and VAEs in), or
+    /// a model's kind was not chosen. The name stays from #43.
+    /// </summary>
     NotALora,
 
     /// <summary>The one version asked for is already in the library (review round 2 of #44): it is never downloaded again.</summary>
@@ -94,11 +120,22 @@ public sealed class OfferRefusedException(OfferProblem problem, string message) 
 public sealed record OfferAnswer(ModelOffer? Offer, OfferProblem Problem, string? Text, TimeSpan? RetryAfter = null);
 
 /// <summary>One model's versions to make requests for (the dialog of several asks for many models at once).</summary>
-public sealed record OfferPick(ModelOffer Offer, IReadOnlyCollection<int> VersionIds);
+public sealed record OfferPick(ModelOffer Offer, IReadOnlyCollection<int> VersionIds)
+{
+    /// <summary>The files chosen, of the picked versions (#46); null = each version's primary file. Ignored for a LoRA.</summary>
+    public IReadOnlyCollection<int>? FileIds { get; init; }
+
+    /// <summary>The kind the user chose for a model's files (#46); null = the proposed one. Ignored for a LoRA.</summary>
+    public DownloadKind? Kind { get; init; }
+}
 
 /// <summary>A version that was asked for and is already in the library, so no request was made for it.</summary>
 /// <param name="Text">"{name} {version} is already in your library."</param>
-public sealed record InstalledVersion(int ModelId, int VersionId, string Text);
+public sealed record InstalledVersion(int ModelId, int VersionId, string Text)
+{
+    /// <summary>A model's file that was refused (review round 2 of #46); null for a LoRA, whose version is refused whole.</summary>
+    public int? FileId { get; init; }
+}
 
 /// <summary>
 /// The requests made, and the versions asked for that the library already has (review round 2 of #44). The caller adds
@@ -124,6 +161,9 @@ public interface ICivitaiOffers
     /// The requests for the chosen versions, in the offer's order, to the folder the settings name (or
     /// <paramref name="folder"/>, another the user picked), sorted into subfolders unless <paramref name="sort"/> is false.
     /// A version without a file is left out. Throws <see cref="InvalidOperationException"/> when no LoRA folder is set.
+    /// A model's pick (#46) goes to its kind's subfolder of the model folder (<see cref="Models.ModelKinds.TargetDirectory"/>),
+    /// or exactly to <paramref name="folder"/>; <paramref name="sort"/> is ignored, the library is never read, and a file whose
+    /// download the queue holds finished counts as installed. Without a model folder it throws "No model folder is set.".
     /// What is installed is read here, fresh (review round 2 of #44): a version the library has is never asked for. For
     /// the one version asked for that is <see cref="OfferRefusedException"/> with <see cref="OfferProblem.AlreadyInstalled"/>;
     /// of several, the installed ones are left out and listed in <see cref="OfferRequests.AlreadyInstalled"/>.

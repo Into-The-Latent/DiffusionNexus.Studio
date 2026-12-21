@@ -5,13 +5,27 @@
 @* Browse Civitai's filter (#44): a row under the header, not in it, so the header fits 1,000 px. Type, base models, sort
    and period ask Civitai again; the "Show" ticks only hide what was loaded. "Save filter" keeps all of it for the next
    visit; "Reset" goes back to the defaults and leaves the saved filter alone. The page owns the filter: this only
-   reports changes. *@
+   reports changes. "LoRAs | Models" (#46) comes first: a switch sets that side's "all" type and keeps the rest. *@
 <div class="bc-tools">
+    <span class="seg bc-side" role="group" aria-label="What to browse">
+        <button type="button" class="@(Filter.IsModels ? null : "on")" aria-pressed="@(Filter.IsModels ? "false" : "true")" @onclick="() => SideAsync(models: false)">LoRAs</button>
+        <button type="button" class="@(Filter.IsModels ? "on" : null)" aria-pressed="@(Filter.IsModels ? "true" : "false")" @onclick="() => SideAsync(models: true)">Models</button>
+    </span>
+
     <select class="bc-type" aria-label="Type" value="@Filter.Types" @onchange="e => ChangeAsync(Filter with { Types = Parse<BrowseTypes>(e) })">
-        <option value="@BrowseTypes.AllLoras">All LoRA types</option>
-        <option value="@BrowseTypes.Lora">LoRA</option>
-        <option value="@BrowseTypes.LoCon">LoCon</option>
-        <option value="@BrowseTypes.DoRA">DoRA</option>
+        @if (Filter.IsModels)
+        {
+            <option value="@BrowseTypes.AllModels">All model types</option>
+            <option value="@BrowseTypes.Checkpoint">Checkpoint</option>
+            <option value="@BrowseTypes.Vae">VAE</option>
+        }
+        else
+        {
+            <option value="@BrowseTypes.AllLoras">All LoRA types</option>
+            <option value="@BrowseTypes.Lora">LoRA</option>
+            <option value="@BrowseTypes.LoCon">LoCon</option>
+            <option value="@BrowseTypes.DoRA">DoRA</option>
+        }
     </select>
 
     @* The LoRA Viewer's panel, fed with the base models Civitai knows; a chosen name Civitai no longer lists is offered
@@ -85,6 +99,10 @@
     protected override void OnParametersSet() => _selected = new HashSet<string>(Filter.BaseModels, StringComparer.OrdinalIgnoreCase);
 
     private Task ChangeAsync(BrowseFilter filter) => OnChange.InvokeAsync(filter);
+
+    // A side's switch: its "all" entry, every other filter as it is. Pressing the side that is on changes nothing.
+    private Task SideAsync(bool models) =>
+        models == Filter.IsModels ? Task.CompletedTask : ChangeAsync(Filter with { Types = BrowseFilter.AllOf(models) });
 
     private Task ToggleBaseModelAsync(string name)
     {

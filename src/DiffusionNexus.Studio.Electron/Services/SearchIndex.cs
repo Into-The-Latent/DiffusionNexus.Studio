@@ -8,6 +8,9 @@ public enum SearchKind
 {
     /// <summary>A Civitai link in the box (#43): first, because the text is for it and not a search.</summary>
     CivitaiLink,
+
+    /// <summary>A Hugging Face link in the box (#46): beside the Civitai link, at the top, for the same reason.</summary>
+    HuggingFaceLink,
     Pages,
     Datasets,
     Loras,
@@ -23,6 +26,7 @@ public static class SearchKinds
     public static string Heading(SearchKind kind) => kind switch
     {
         SearchKind.CivitaiLink => "Civitai link",
+        SearchKind.HuggingFaceLink => "Hugging Face link",
         SearchKind.Pages => "Pages",
         SearchKind.Datasets => "Datasets",
         SearchKind.Civitai => "Civitai",
@@ -32,7 +36,7 @@ public static class SearchKinds
     /// <summary>The kind inside a sentence ("Show all 7 LoRAs", "Search datasets…").</summary>
     public static string Noun(SearchKind kind) => kind switch
     {
-        SearchKind.CivitaiLink => "links",
+        SearchKind.CivitaiLink or SearchKind.HuggingFaceLink => "links",
         SearchKind.Pages => "pages",
         SearchKind.Datasets => "datasets",
         SearchKind.Civitai => "Civitai",
@@ -49,7 +53,9 @@ public static class SearchKinds
 /// <param name="IsNsfw">The source's verdict; whether that hides it is the content mode's, through ContentRules.</param>
 /// <param name="Picture">Its small picture in the asked mode; null shows the grey icon in a group with pictures.</param>
 /// <param name="ItemKey">What the opened page selects (a LoRA card's key); null when <paramref name="Href"/> says it all.</param>
-/// <param name="Model">A Civitai model to download (#43): the row opens the download dialog and navigates nowhere.</param>
+/// <param name="Model">
+/// A Civitai model to download (#43), or a Hugging Face file (#46): the row opens the download dialog and navigates nowhere.
+/// </param>
 /// <param name="HandOver">A text the opened page searches ("Search Civitai for …", #44); null when it opens unsearched.</param>
 public sealed record SearchEntry(
     string Title,
@@ -60,7 +66,7 @@ public sealed record SearchEntry(
     CivitaiModelRef? Model = null,
     string? HandOver = null);
 
-/// <summary>The Civitai link a search row stands for.</summary>
+/// <summary>The link a download row stands for: a Civitai model, or a Hugging Face file (#46; the name stays from #43).</summary>
 public sealed record CivitaiModelRef(string Link);
 
 /// <summary>What a source answers.</summary>

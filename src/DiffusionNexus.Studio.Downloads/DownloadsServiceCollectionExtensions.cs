@@ -1,5 +1,7 @@
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads.Civitai;
+using DiffusionNexus.Studio.Downloads.HuggingFace;
+using DiffusionNexus.Studio.Downloads.Models;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DiffusionNexus.Studio.Downloads;
@@ -19,6 +21,18 @@ public static class DownloadsServiceCollectionExtensions
         // ILoraLibrary and IStudioDatabase (AddStudioData) and ICivitaiClient (AddStudioCivitai).
         services.AddSingleton<IDownloadKindHandler, LoraDownloadHandler>();
         services.AddSingleton<ICivitaiOffers, CivitaiOffers>();
+
+        // A model's file (#46) needs nothing once it has arrived: no library entry. One handler per model kind.
+        foreach (var kind in ModelKinds.All)
+            services.AddSingleton<IDownloadKindHandler>(new ModelFileHandler(kind));
+
+        // A pasted Hugging Face file link (#46): one HEAD per dialog, on a client of its own that never follows a redirect
+        // (the key goes to huggingface.co only) and gives up after 15 s, as the key check does.
+        services.AddSingleton<IHuggingFaceOffers>(sp => new HuggingFaceOffers(
+            new HttpClient(HuggingFaceOffers.NewHandler()) { Timeout = TimeSpan.FromSeconds(15) },
+            sp.GetRequiredService<IApiKeys>(),
+            sp.GetRequiredService<IStudioSettingsStore>()));
+
         services.AddSingleton<IFreeSpace, DriveFreeSpace>();
 
         // The transfer: the Installer SDK's resumable download, with one HttpClient of its own and no overall timeout.

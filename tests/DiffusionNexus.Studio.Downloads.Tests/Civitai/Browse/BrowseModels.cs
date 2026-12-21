@@ -56,7 +56,7 @@ internal static class BrowseModels
         };
     }
 
-    public static CivitaiModel[] Models(params int[] ids) => [.. ids.Select(id => Model(id))];
+    public static CivitaiModel[] ModelList(params int[] ids) => [.. ids.Select(id => Model(id))];
 
     public static CivitaiPagedResponse<CivitaiModel> Page(IEnumerable<CivitaiModel> models, string? next = null, int unreadable = 0) =>
         new()

@@ -68,7 +68,7 @@ public sealed class BrowseSearchTests
     [Fact]
     public async Task ASecondBatch_UsesTheCursor()
     {
-        _answer = q => q.Cursor is null ? Page(Enumerable.Range(1, 60).Select(i => Model(i)), next: "c2") : Page(Models(100));
+        _answer = q => q.Cursor is null ? Page(Enumerable.Range(1, 60).Select(i => Model(i)), next: "c2") : Page(ModelList(100));
         var search = Search();
 
         await search.LoadNextAsync(All);
@@ -94,7 +94,7 @@ public sealed class BrowseSearchTests
     [Fact]
     public async Task WithoutMore_LoadNextAsksNothing()
     {
-        _answer = _ => Page(Models(1));
+        _answer = _ => Page(ModelList(1));
         var search = Search();
         await search.LoadNextAsync(All);
 
@@ -117,7 +117,7 @@ public sealed class BrowseSearchTests
     [Fact]
     public async Task AModelIsShownOnce()
     {
-        _answer = q => q.Cursor is null ? Page(Models(1, 2), next: "c2") : Page(Models(2, 3));
+        _answer = q => q.Cursor is null ? Page(ModelList(1, 2), next: "c2") : Page(ModelList(2, 3));
 
         var search = Search();
         await search.LoadNextAsync(All);
@@ -140,7 +140,7 @@ public sealed class BrowseSearchTests
     public async Task ABatch_StopsAtTheCap_WhenTheFilterHidesEverything()
     {
         var next = 0;
-        _answer = _ => Page(Models(++next), next: $"c{next}");
+        _answer = _ => Page(ModelList(++next), next: $"c{next}");
         var search = Search();
 
         await search.LoadNextAsync(_ => false);
@@ -158,7 +158,7 @@ public sealed class BrowseSearchTests
         _answer = q => q.Cursor switch
         {
             null => Page(Enumerable.Range(1, 60).Select(i => Model(i)), next: "c2"),
-            "c2" => Page(Models(200), next: "c3"),
+            "c2" => Page(ModelList(200), next: "c3"),
             _ => Page(Enumerable.Range(300, 60).Select(i => Model(i)), next: "c4"),
         };
         var search = Search();
@@ -182,7 +182,7 @@ public sealed class BrowseSearchTests
     [Fact]
     public async Task AText_MergesTheTagQuery_Once()
     {
-        _answer = q => q.Tag is not null ? Page(Models(2, 5)) : q.Cursor is null ? Page(Models(1, 2), next: "c2") : Page(Models(3));
+        _answer = q => q.Tag is not null ? Page(ModelList(2, 5)) : q.Cursor is null ? Page(ModelList(1, 2), next: "c2") : Page(ModelList(3));
         var filter = BrowseFilter.Default with { Sort = BrowseSort.HighestRated, BaseModels = ["Pony"] };
         var search = Search("pixel art", filter, known: ["Pony", "SDXL 1.0"]);
 
@@ -204,7 +204,7 @@ public sealed class BrowseSearchTests
     [Fact]
     public async Task TheTagQuery_IsNotAskedForALaterBatch()
     {
-        _answer = q => q.Tag is not null ? Page(Models(900)) : Page(Models(_queries.Count), next: $"c{_queries.Count}");
+        _answer = q => q.Tag is not null ? Page(ModelList(900)) : Page(ModelList(_queries.Count), next: $"c{_queries.Count}");
         var search = Search("pixel art");
 
         await search.LoadNextAsync(All);
@@ -228,7 +228,7 @@ public sealed class BrowseSearchTests
     {
         _civitai.Setup(c => c.GetModelsAsync(It.Is<CivitaiModelsQuery?>(q => q!.Tag != null), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("down"));
-        _answer = _ => Page(Models(1));
+        _answer = _ => Page(ModelList(1));
         var search = Search("pixel art");
 
         await search.LoadNextAsync(All);
@@ -241,7 +241,7 @@ public sealed class BrowseSearchTests
     public async Task AText_SortsLocally()
     {
         // Civitai ignores sort= as soon as query= is set: the pages come in relevance order.
-        _answer = q => q.Tag is not null ? Page(Models()) : Page([Model(1, downloads: 10), Model(2, downloads: 500), Model(3, downloads: 50)]);
+        _answer = q => q.Tag is not null ? Page(ModelList()) : Page([Model(1, downloads: 10), Model(2, downloads: 500), Model(3, downloads: 50)]);
 
         var search = Search("pixel art", BrowseFilter.Default with { Sort = BrowseSort.MostDownloaded });
         await search.LoadNextAsync(All);
@@ -289,7 +289,7 @@ public sealed class BrowseSearchTests
     public async Task AnUnreadableModel_IsCounted_AndTheRestStays()
     {
         _answer = q => q.Cursor is null
-            ? Page(Models(1, 2), next: "c2", unreadable: 3)
+            ? Page(ModelList(1, 2), next: "c2", unreadable: 3)
             : throw new JsonException("not JSON at all");
         var search = Search();
 
@@ -300,7 +300,7 @@ public sealed class BrowseSearchTests
         search.Problem.Should().Be(BrowseSearch.UnreadableAnswerText);
         search.HasMore.Should().BeTrue("the page that could not be read can be asked for again");
 
-        _answer = _ => Page(Models(3));
+        _answer = _ => Page(ModelList(3));
         await search.LoadNextAsync(All);
 
         _queries.Select(q => q.Cursor).Should().Equal(null, "c2", "c2");
@@ -312,7 +312,7 @@ public sealed class BrowseSearchTests
     public async Task TooManyRequests_TriesAgainOnce()
     {
         var calls = 0;
-        _answer = _ => ++calls == 1 ? throw new CivitaiRateLimitedException("429", TimeSpan.FromMilliseconds(1)) : Page(Models(1));
+        _answer = _ => ++calls == 1 ? throw new CivitaiRateLimitedException("429", TimeSpan.FromMilliseconds(1)) : Page(ModelList(1));
         var search = Search();
 
         await search.LoadNextAsync(All);
@@ -326,7 +326,7 @@ public sealed class BrowseSearchTests
     public async Task TooManyRequests_Twice_SaysSo_AndKeepsWhatLoaded()
     {
         var calls = 0;
-        _answer = q => q.Cursor is null ? Page(Models(1), next: "c2") : ++calls > 0 ? throw new CivitaiRateLimitedException("429", null) : Page([]);
+        _answer = q => q.Cursor is null ? Page(ModelList(1), next: "c2") : ++calls > 0 ? throw new CivitaiRateLimitedException("429", null) : Page([]);
         var search = Search();
 
         await search.LoadNextAsync(All);
@@ -341,7 +341,7 @@ public sealed class BrowseSearchTests
     public async Task TheWait_IsSaid_WhileItLasts()
     {
         var calls = 0;
-        _answer = _ => ++calls == 1 ? throw new CivitaiRateLimitedException("429", TimeSpan.FromMilliseconds(200)) : Page(Models(1));
+        _answer = _ => ++calls == 1 ? throw new CivitaiRateLimitedException("429", TimeSpan.FromMilliseconds(200)) : Page(ModelList(1));
         var search = Search();
         var seen = new List<string?>();
         search.Changed += () => { lock (seen) seen.Add(search.Problem); };
@@ -355,7 +355,7 @@ public sealed class BrowseSearchTests
     [Fact]
     public async Task AFailure_KeepsWhatLoaded_AndSaysSo()
     {
-        _answer = q => q.Cursor is null ? Page(Models(1, 2), next: "c2") : throw new HttpRequestException("down");
+        _answer = q => q.Cursor is null ? Page(ModelList(1, 2), next: "c2") : throw new HttpRequestException("down");
         var search = Search();
 
         await search.LoadNextAsync(All);
@@ -373,7 +373,7 @@ public sealed class BrowseSearchTests
         _answer = _ =>
         {
             cts.Cancel();
-            return Page(Models(1));
+            return Page(ModelList(1));
         };
         var search = Search();
 
@@ -393,7 +393,7 @@ public sealed class BrowseSearchTests
 
         var batch = search.LoadNextAsync(All);
         search.IsLoading.Should().BeTrue();
-        gate.SetResult(Page(Models(1)));
+        gate.SetResult(Page(ModelList(1)));
         await batch;
 
         search.IsLoading.Should().BeFalse();

@@ -4320,6 +4320,70 @@ html, body {
     font-size: 12px;
 }
 
+/* A model's files under its ticked version (#46): indented rows in the version's grid. */
+.dl-file {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto auto;
+    gap: 10px;
+    align-items: center;
+    margin: 0 0 6px 28px;
+    padding: 5px 10px;
+    border: 1px solid #303030;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.dl-file.on {
+    border-color: var(--accent);
+}
+
+.dl-file.off {
+    cursor: default;
+}
+
+.dl-file.off .dl-ver-name,
+.dl-file.off > .vm {
+    opacity: .65;
+}
+
+.dl-file .vn {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dl-file .vm {
+    color: var(--muted);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.dl-file .chip {
+    padding: 1px 7px;
+    border-radius: 9px;
+    background: #333;
+    color: #ddd;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.dl-file .chip.have {
+    background: rgba(31, 184, 166, .18);
+    color: #9fe3d9;
+}
+
+.dl-kind {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.dl-kind .why {
+    color: #ffd68a;
+    font-size: 12px;
+}
+
 .dl .dl-uncleared {
     margin: 0;
     padding: 9px 12px;
@@ -4761,6 +4825,11 @@ html, body {
 
 .bc-show-panel input {
     accent-color: var(--accent);
+}
+
+/* "LoRAs | Models" (#46): the first control of the row, flush with its start. */
+.bc-tools .bc-side {
+    margin-left: 0;
 }
 
 .bc-tools-end {

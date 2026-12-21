@@ -160,7 +160,7 @@ public sealed class CivitaiOffersTests
     [Fact]
     public async Task ById_WhileTheLibraryOpens_IsLibraryNotReady()
     {
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var answer = await Offers().FindAsync(ModelId);
 
@@ -294,7 +294,7 @@ public sealed class CivitaiOffersTests
     [Fact]
     public async Task Find_WhileTheLibraryOpens_IsAProblem_NeverNothingInstalled()
     {
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var answer = await Offers().FindAsync(Link);
 
@@ -432,10 +432,9 @@ public sealed class CivitaiOffersTests
     // ---- Review round 1 of #44: the root guards ----
 
     [Theory]
-    [InlineData("Checkpoint", "This is a checkpoint. Studio downloads LoRAs for now.")]
-    [InlineData("TextualInversion", "This is a textual inversion. Studio downloads LoRAs for now.")]
-    [InlineData("VAE", "This is a VAE. Studio downloads LoRAs for now.")]
-    [InlineData("Other", "This is not a LoRA. Studio downloads LoRAs for now.")]
+    [InlineData("TextualInversion", "This is a textual inversion. Studio does not download these yet.")]
+    [InlineData("Hypernetwork", "This is a hypernetwork. Studio does not download these yet.")]
+    [InlineData("Other", "Studio does not download this type yet.")]
     public async Task Requests_ForAModelThatIsNotALora_AreNeverMade(string type, string sentence)
     {
         var offer = Offers().OfferFor(Model(type), InstalledLoras.None);
@@ -445,14 +444,14 @@ public sealed class CivitaiOffersTests
         var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
         refused.Problem.Should().Be(OfferProblem.NotALora);
         refused.Message.Should().Be(sentence);
-        CivitaiOffers.NotALoraText(type).Should().Be(sentence);
+        CivitaiOffers.NotDownloadedYetText(type).Should().Be(sentence);
     }
 
     [Fact]
     public async Task Requests_WhileTheLibraryOpens_AreRefused()
     {
         var offer = Offers().OfferFor(Model(), InstalledLoras.None);
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
 
@@ -479,7 +478,7 @@ public sealed class CivitaiOffersTests
     public async Task Refresh_WhileTheLibraryOpens_IsLibraryNotReady()
     {
         var offer = Offers().OfferFor(Model(), InstalledLoras.None);
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var answer = await Offers().RefreshAsync(offer);
 
@@ -543,7 +542,7 @@ public sealed class CivitaiOffersTests
     public async Task Plural_WhileTheLibraryOpens_EveryAnswerSaysSo()
     {
         var offers = Offers();
-        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Studio's library is still opening."));
+        _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
         var answers = await offers.RefreshAsync([offers.OfferFor(Model(), InstalledLoras.None), offers.OfferFor(Model(), InstalledLoras.None)]);
 

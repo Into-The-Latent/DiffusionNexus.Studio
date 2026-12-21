@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Downloads.Tests.Support;
 using FluentAssertions;
 using Moq;
 using Xunit;
+using DiffusionNexus.Studio.Data.Library;
 
 namespace DiffusionNexus.Studio.Downloads.Tests;
 
@@ -752,7 +753,7 @@ public sealed partial class DownloadQueueTests : IDisposable
     [Fact]
     public async Task Handler_Throws_TheJobIsStillDone_WithAMessage()
     {
-        _handler.Throws = new InvalidOperationException("Studio's library is still opening.");
+        _handler.Throws = new LibraryNotOpenException("Studio's library is still opening.");
         var queue = await StartedQueue();
         await queue.AddAsync([Request()]);
 

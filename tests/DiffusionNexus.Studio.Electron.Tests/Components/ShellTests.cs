@@ -43,6 +43,7 @@ public class ShellTests : BunitContext
 
         // The download dialog's (#43).
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(_offers);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers>(new FakeHuggingFaceOffers());
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
         Services.AddSingleton<IStudioSettingsStore>(new FakeStudioSettingsStore
         {
@@ -385,6 +386,30 @@ public class ShellTests : BunitContext
         Render<IndexPage>();
 
         Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/datasets");
+    }
+
+    [Fact]
+    public async Task TheToast_NamesWhatWasLeftOut()
+    {
+        // Review round 3 of #46 (F3): a partly refused click closes the dialog; the notice says what was left out, each once.
+        var cut = RenderLayout();
+        var prompt = Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
+        await cut.InvokeAsync(() => prompt.Ask(FakeCivitaiOffers.ModelSample(), "Browse"));
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().NotBeEmpty());
+        var dialog = cut.FindComponent<DiffusionNexus.Studio.Electron.Components.Downloads.DownloadDialog>();
+
+        await cut.InvokeAsync(() => dialog.Instance.OnAdded.InvokeAsync(new DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsAdded(
+            2, ["ZImage Turbo v2 · a is already downloaded.", "ZImage Turbo v2 · b is already downloaded.", "ZImage Turbo v2 · a is already downloaded."])));
+
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty());
+        cut.Find(".toast").TextContent.Should().Contain(
+            "2 downloads added. ZImage Turbo v2 · a is already downloaded. ZImage Turbo v2 · b is already downloaded.");
+
+        await cut.InvokeAsync(() => prompt.Ask(FakeCivitaiOffers.ModelSample(), "Browse"));
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().NotBeEmpty());
+        dialog = cut.FindComponent<DiffusionNexus.Studio.Electron.Components.Downloads.DownloadDialog>();
+        await cut.InvokeAsync(() => dialog.Instance.OnAdded.InvokeAsync(new DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsAdded(1, ["X is already downloaded."])));
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("1 download added. X is already downloaded."));
     }
 
     [Fact]

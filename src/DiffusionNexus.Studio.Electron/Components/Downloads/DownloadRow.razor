@@ -2,6 +2,7 @@
 @using System.Globalization
 @using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Downloads.Models
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Downloads
@@ -51,7 +52,7 @@
                 <button type="button" title="Cancel" aria-label="Cancel" @onclick="() => OnCancel.InvokeAsync(job)"><NavIcon Svg="@CrossIcon" /></button>
             }
         </div>
-        <div class="m">@job.Request.Detail · from @job.Request.AskedBy</div>
+        <div class="m">@Meta(job)</div>
         @if (job.State == DownloadState.Done)
         {
             <div class="s @(job.Message is null ? "ok" : "warn")">
@@ -156,6 +157,12 @@
         // Honest: a LoRA saved outside the LoRA folders shows no card.
         return "Saved" + checkedPart + when + (job.Request.Kind == DownloadKind.Lora ? " · not in a LoRA folder" : "");
     }
+
+    // A model's row names its kind after the detail (#46): "v2 fp8 · ZImageTurbo · Checkpoint · from Browse".
+    private static string Meta(DownloadJob job) =>
+        ModelKinds.IsModel(job.Request.Kind)
+            ? $"{job.Request.Detail} · {ModelKinds.Name(job.Request.Kind)} · from {job.Request.AskedBy}"
+            : $"{job.Request.Detail} · from {job.Request.AskedBy}";
 
     private static string Folder(DownloadJob job) =>
         job.FinalPath is { } path ? Path.GetDirectoryName(path) ?? path : job.Request.TargetDirectory;

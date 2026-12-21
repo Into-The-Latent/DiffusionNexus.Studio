@@ -372,7 +372,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         CardOf(cut, "Model 2").Click(new MouseEventArgs { CtrlKey = true });
         cut.Find(".bc-download-n").Click();
 
-        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, 2));
+        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, new DownloadsAdded(2, [])));
 
         cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile.sel").Should().BeEmpty());
     }
@@ -686,12 +686,13 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
     // ---------- review round 1, part two: what the page offers ----------
 
-    private static CivitaiModel Checkpoint(int id) => Model(id) with { Type = CivitaiModelType.Checkpoint };
+    // A type Studio does not download (#46 took checkpoints and VAEs in).
+    private static CivitaiModel Embedding(int id) => Model(id) with { Type = CivitaiModelType.TextualInversion };
 
     [Fact]
-    public void ACheckpointLink_OneClick_OffersNoDownload()
+    public void AnEmbeddingLink_OneClick_OffersNoDownload()
     {
-        _civitai.Setup(c => c.GetModelAsync(5, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(Checkpoint(5));
+        _civitai.Setup(c => c.GetModelAsync(5, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(Embedding(5));
         var cut = RenderWithCards();
 
         cut.InvokeAsync(() => Search.SetText("https://civitai.com/models/5"));
@@ -703,13 +704,13 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         _downloads.Added.Should().BeEmpty();
 
         cut.Find(".bc-more").Click();
-        Prompt.Current!.Offer!.IsLora.Should().BeFalse("the dialog says why: \"This is a checkpoint. Studio downloads LoRAs for now.\"");
+        Prompt.Current!.Offer!.IsLora.Should().BeFalse("the dialog says why");
     }
 
     [Fact]
-    public void ACheckpointCard_OffersNoDownload_AndIsNotCounted()
+    public void AnEmbeddingCard_OffersNoDownload_AndIsNotCounted()
     {
-        _answer = _ => Task.FromResult(Page(Model(1), Checkpoint(2)));
+        _answer = _ => Task.FromResult(Page(Model(1), Embedding(2)));
         var cut = RenderWithCards(2);
 
         CardOf(cut, "Model 1").Click();
@@ -725,7 +726,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     public void WhileTheLibraryOpens_TheCardsSayCheckingYourLibrary_AndOfferNoDownload()
     {
         _database.Status = DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
 
         var cut = RenderWithCards();
 
@@ -740,7 +741,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     public void WhileTheLibraryOpens_TheInstalledTick_HidesNothing_AndSaysWhy()
     {
         _database.Status = DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
         var cut = RenderWithCards();
 
         cut.Find(".bc-show-btn").Click();
@@ -755,7 +756,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     public void WhenTheLibraryBecomesReady_TheCardsShowWhatIsInstalled_WithoutAskingCivitai()
     {
         _database.Status = DatabaseStatus.Opening;
-        _library.InstalledError = new InvalidOperationException("Studio's library is still opening.");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
         var cut = RenderWithCards();
 
         _library.InstalledError = null;
@@ -772,7 +773,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     {
         _database.Status = DatabaseStatus.Unavailable;
         _database.Error = "the disk is gone";
-        _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library could not be opened: the disk is gone");
 
         var cut = RenderWithCards();
 
@@ -791,7 +792,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
         // The "▾" of a third card, not "Download 2": its dialog adds one version.
         CardOf(cut, "Model 3").QuerySelector(".bc-more")!.Click();
-        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, 1));
+        cut.InvokeAsync(() => Prompt.ReportAdded(Prompt.Current!, new DownloadsAdded(1, [])));
 
         cut.Find(".sbar-count").TextContent.Should().Be("2 selected");
     }
@@ -903,7 +904,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     {
         _database.Status = DatabaseStatus.Unavailable;
         _database.Error = "the disk is gone";
-        _library.InstalledError = new InvalidOperationException("Studio's library could not be opened: the disk is gone");
+        _library.InstalledError = new LibraryNotOpenException("Studio's library could not be opened: the disk is gone");
         var cut = RenderWithCards();
 
         cut.Find(".bc-show-btn").Click();
@@ -979,5 +980,229 @@ public sealed class BrowseCivitaiPageTests : BunitContext
         await cut.InvokeAsync(() => { });
         Session.Search!.Text.Should().Be(Search.Text, "the box and the results never disagree");
         Search.Text.Should().BeEmpty();
+    }
+
+    // ---------- "LoRAs | Models" (#46) ----------
+
+    private const string Models = @"X:\Fixture\Models";
+
+    private static CivitaiModel CheckpointModel(int id) => Model(id) with { Type = CivitaiModelType.Checkpoint };
+
+    private void WithModelFolder() =>
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(Models, true, true)] } };
+
+    private static IReadOnlyList<string> TypeOptions(IRenderedComponent<IComponent> cut) =>
+        [.. cut.FindAll("select.bc-type option").Select(o => o.TextContent)];
+
+    private static AngleSharp.Dom.IElement Side(IRenderedComponent<IComponent> cut, string name) =>
+        cut.FindAll(".bc-tools .bc-side button").Single(b => b.TextContent == name);
+
+    [Fact]
+    public void TheSwitch_ToModels_SearchesModelTypes_AndClearsTheSelection()
+    {
+        var cut = RenderWithCards();
+        cut.Find("select.bc-sort").Change("MostDownloaded");
+        cut.WaitForAssertion(() => _queries.Should().HaveCount(2));
+        cut.WaitForAssertion(() => cut.FindAll(".bc-card").Should().HaveCount(3));
+        CardOf(cut, "Model 1").Click();
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        cut.Find(".bc-tools > *").ClassList.Should().Contain("bc-side", "the switch is the first control of the toolbar");
+        Side(cut, "LoRAs").ClassList.Should().Contain("on");
+
+        _answer = _ => Task.FromResult(Page(CheckpointModel(4)));
+        Side(cut, "Models").Click();
+
+        cut.WaitForAssertion(() => _queries.Should().HaveCount(3));
+        _queries[2].Types.Should().Equal(CivitaiModelType.Checkpoint, CivitaiModelType.VAE);
+        _queries[2].Sort.Should().Be("Most Downloaded", "the other filters stay");
+        Side(cut, "Models").ClassList.Should().Contain("on");
+        cut.Find("select.bc-type").GetAttribute("value").Should().Be("AllModels");
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 4"));
+        cut.FindAll(".sgrid-tile.sel").Should().BeEmpty();
+        cut.Find(".bc-count").TextContent.Should().Be("1 result");
+
+        Side(cut, "LoRAs").Click();
+        cut.WaitForAssertion(() => _queries.Should().HaveCount(4));
+        _queries[3].Types.Should().Equal(CivitaiModelType.LORA, CivitaiModelType.LoCon, CivitaiModelType.DoRA);
+    }
+
+    [Fact]
+    public void TheTypeSelect_ListsThatSidesTypes()
+    {
+        var cut = RenderWithCards();
+        TypeOptions(cut).Should().Equal("All LoRA types", "LoRA", "LoCon", "DoRA");
+
+        Side(cut, "Models").Click();
+
+        cut.WaitForAssertion(() => TypeOptions(cut).Should().Equal("All model types", "Checkpoint", "VAE"));
+        cut.Find("select.bc-type").Change("Vae");
+        cut.WaitForAssertion(() => _queries.Last().Types.Should().Equal(CivitaiModelType.VAE));
+    }
+
+    [Fact]
+    public void OneClickOnAModel_AddsThePrimaryFile_ToTheKindsFolder_AndToasts()
+    {
+        WithModelFolder();
+        _answer = _ => Task.FromResult(Page(Model(1), CheckpointModel(5)));
+        var cut = RenderWithCards(2);
+        CardOf(cut, "Model 5").QuerySelector(".bc-go")!.GetAttribute("title").Should().Be("v1 into your folder for models");
+
+        CardOf(cut, "Model 5").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        var request = _downloads.Added[0].Should().ContainSingle().Subject;
+        request.Key.Should().Be("civitai:file:500");
+        request.Kind.Should().Be(DownloadKind.Checkpoint);
+        request.Payload.Should().BeNull();
+        request.TargetDirectory.Should().Be(Models + @"\checkpoints");
+        request.AskedBy.Should().Be("Browse");
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain(@"Model 5 v1 is downloading to Models\checkpoints"));
+        Prompt.Current.Should().BeNull();
+    }
+
+    [Fact]
+    public void OneClickOnAModel_WithoutAModelFolder_OpensTheDialog()
+    {
+        _answer = _ => Task.FromResult(Page(CheckpointModel(5)));
+        var cut = RenderWithCards(1);
+
+        CardOf(cut, "Model 5").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => Prompt.Current.Should().NotBeNull());
+        Prompt.Current!.Offer!.ModelId.Should().Be(5);
+        Prompt.Current.Offer.IsModel.Should().BeTrue();
+        _downloads.Added.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AFinishedModelDownload_TurnsItsCardToInstalled()
+    {
+        WithModelFolder();
+        _answer = _ => Task.FromResult(Page(CheckpointModel(5)));
+        var job = FakeDownloads.Job(FakeDownloads.Request(key: "civitai:file:500") with { CivitaiModelId = 5, Kind = DownloadKind.Checkpoint }, DownloadState.Running, done: 1, total: 4);
+        _downloads.Current = new DownloadsSnapshot([job], false);
+        var cut = RenderWithCards(1);
+        CardOf(cut, "Model 5").QuerySelector(".bc-go")!.TextContent.Trim().Should().Be("Downloading…");
+        _downloads.Current = new DownloadsSnapshot([job with { State = DownloadState.Done }], false);
+        cut.InvokeAsync(_downloads.RaiseChanged);
+
+        cut.WaitForAssertion(() => CardOf(cut, "Model 5").QuerySelector(".bc-go")!.TextContent.Trim().Should().Be("Installed"));
+        CardOf(cut, "Model 5").QuerySelector(".bc-go")!.HasAttribute("disabled").Should().BeTrue();
+        _queries.Should().ContainSingle("Civitai is asked nothing");
+
+        // "Clear finished": the card offers the download again.
+        _downloads.Current = DownloadsSnapshot.Empty;
+        cut.InvokeAsync(_downloads.RaiseChanged);
+        cut.WaitForAssertion(() => CardOf(cut, "Model 5").QuerySelector(".bc-go")!.TextContent.Trim().Should().StartWith("Download v1"));
+    }
+
+    [Fact]
+    public void SelectingModels_ThenDownloadN_OpensTheDialogForSeveral()
+    {
+        WithModelFolder();
+        _answer = _ => Task.FromResult(Page(CheckpointModel(5), CheckpointModel(6), CheckpointModel(7) with { ModelVersions = [.. CheckpointModel(7).ModelVersions.Select(v => v with { PaidAccess = new CivitaiPaidAccess { Permanent = true } })] }));
+        var cut = RenderWithCards();
+
+        CardOf(cut, "Model 5").Click();
+        CardOf(cut, "Model 6").Click(new MouseEventArgs { CtrlKey = true });
+        CardOf(cut, "Model 7").Click(new MouseEventArgs { CtrlKey = true });
+
+        cut.Find(".bc-download-n").TextContent.Trim().Should().Be("Download 2");
+        cut.Find(".bc-download-n").Click();
+
+        Prompt.Current!.Several!.Select(o => o.ModelId).Should().Equal(5, 6);
+        Prompt.Current.Several!.Should().OnlyContain(o => o.IsModel);
+        _downloads.Added.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WhileTheLibraryOpens_AModelCard_StillOffersItsDownload()
+    {
+        // Review Focus 2: a model never waits for the library; a LoRA still does.
+        WithModelFolder();
+        _database.Status = DatabaseStatus.Opening;
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
+        _answer = _ => Task.FromResult(Page(Model(1), CheckpointModel(5)));
+        var cut = RenderWithCards(2);
+
+        CardOf(cut, "Model 1").QuerySelector(".bc-go")!.TextContent.Trim().Should().Be("Checking your library");
+        var go = CardOf(cut, "Model 5").QuerySelector(".bc-go")!;
+        go.TextContent.Trim().Should().StartWith("Download v1");
+        go.HasAttribute("disabled").Should().BeFalse();
+
+        go.Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Single().TargetDirectory.Should().Be(Models + @"\checkpoints");
+    }
+
+    [Fact]
+    public void TheModelsSide_WhileTheLibraryOpens_SaysNothingAboutInstalledLoras()
+    {
+        // Review round 1 of #46 (S7), from the reviewer's scratch test turned around.
+        WithModelFolder();
+        _settings.Settings = _settings.Settings with
+        {
+            BrowseCivitaiFilter = new BrowseFilterSetting("AllModels", [], "Newest", "AllTime", false, true, true),
+        };
+        _database.Status = DatabaseStatus.Opening;
+        _library.InstalledError = new LibraryNotOpenException("Studio's library is still opening.");
+        _answer = _ => Task.FromResult(Page(CheckpointModel(5), CheckpointModel(6)));
+
+        var cut = RenderWithCards(2);
+
+        Side(cut, "Models").ClassList.Should().Contain("on");
+        cut.FindAll(".bc-installed-unknown").Should().BeEmpty();
+
+        Side(cut, "LoRAs").Click();
+        cut.WaitForAssertion(() => cut.Find(".bc-installed-unknown").TextContent.Should().Be("Your library is still opening: installed LoRAs are not hidden yet."));
+    }
+
+    // ---------- review round 2 of #46 (BIG 1): a library read that fails while the library is open ----------
+
+    [Fact]
+    public void OneClickOnAModel_WhileTheLibraryCannotBeRead_Downloads()
+    {
+        WithModelFolder();
+        _answer = _ => Task.FromResult(Page(Model(1), CheckpointModel(5)));
+        var cut = RenderWithCards(2);
+        _library.InstalledError = new Microsoft.Data.Sqlite.SqliteException("database is locked", 5);
+
+        CardOf(cut, "Model 5").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Single().TargetDirectory.Should().Be(Models + @"\checkpoints");
+    }
+
+    [Fact]
+    public void OneClickOnALora_WhileTheLibraryCannotBeRead_SaysSo_AndAddsNothing()
+    {
+        var cut = RenderWithCards();
+        _library.InstalledError = new Microsoft.Data.Sqlite.SqliteException("database is locked", 5);
+
+        CardOf(cut, "Model 2").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Your library could not be read right now. Try again in a moment."));
+        _downloads.Added.Should().BeEmpty();
+    }
+
+    // ---------- review round 4 of #46 (BIG 1): a checkpoint of a family whose checkpoints are split ----------
+
+    [Fact]
+    public void OneClickOnAModelWithoutAProposal_OpensTheDialog()
+    {
+        WithModelFolder();
+        var flux = CheckpointModel(8) with
+        {
+            ModelVersions = [.. CheckpointModel(8).ModelVersions.Select(v => v with { BaseModel = "Flux.1 D" })],
+        };
+        _answer = _ => Task.FromResult(Page(flux));
+        var cut = RenderWithCards(1);
+
+        CardOf(cut, "Model 8").QuerySelector(".bc-go")!.Click();
+
+        cut.WaitForAssertion(() => Prompt.Current.Should().NotBeNull());
+        Prompt.Current!.Offer!.ProposedKind.Should().BeNull();
+        _downloads.Added.Should().BeEmpty("nobody saw a proposal: the one click never guesses the checkpoints folder");
     }
 }

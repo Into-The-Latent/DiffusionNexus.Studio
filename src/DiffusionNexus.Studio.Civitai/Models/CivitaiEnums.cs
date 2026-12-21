@@ -88,7 +88,10 @@ public enum CivitaiFloatingPoint
 {
     fp16,
     fp32,
-    bf16
+    bf16,
+
+    /// <summary>Appended (#46): read as <see cref="fp16"/> before, the default an unknown word falls back to.</summary>
+    fp8
 }
 
 /// <summary>
@@ -112,7 +115,10 @@ public enum CivitaiFileFormat
     Diffusers,
     Core,
     ONNX,
-    Other
+    Other,
+
+    /// <summary>Appended (#46): read as <see cref="SafeTensor"/> before, the default an unknown word falls back to.</summary>
+    GGUF
 }
 
 /// <summary>
