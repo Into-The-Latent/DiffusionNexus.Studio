@@ -1009,8 +1009,31 @@ public sealed class RecipesPageTests : BunitContext
         Button(back, ".rp-kept").GetAttribute("aria-pressed").Should().Be("true");
         Session.Selection.Selected.Select(i => i.ImageId).Should().Equal(2);
         Tile(back, 2).ClassList.Should().Contain("sel");
-        JSInterop.Invocations.Where(i => i.Identifier == "dnShell.keepScroll").Select(i => (string)i.Arguments[2]!)
-            .Should().EndWith("Kept", "the Kept view's place is put back");
+        JSInterop.Invocations.Where(i => i.Identifier == "dnShell.keepScroll").Select(i => (string)i.Arguments[1]!)
+            .Should().EndWith("recipes-Kept", "the Kept view's place is put back");
+    }
+
+    // Review round 1: each view keeps its own place (keepScroll's key is the place), on an element of its own, so the
+    // other view's content never scrolls or clamps the place being kept.
+    [Fact]
+    public void EachView_KeepsItsOwnScrollPlace()
+    {
+        Add(Recipe(1), Today);
+        Add(Recipe(2), Today, kept: true);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+
+        Button(cut, ".rp-kept").Click();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(2));
+        Button(cut, ".rp-history").Click();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+
+        var calls = JSInterop.Invocations.Where(i => i.Identifier == "dnShell.keepScroll").ToList();
+        calls.Select(i => ((string)i.Arguments[1]!, (string)i.Arguments[2]!)).Should().Equal(
+            ("recipes-History", "History"), ("recipes-Kept", "Kept"), ("recipes-History", "History"));
+        var elements = calls.Select(i => ((ElementReference)i.Arguments[0]!).Id).ToList();
+        elements[1].Should().NotBe(elements[0], "Kept scrolls an element of its own");
+        elements[2].Should().NotBe(elements[1]);
     }
 
     [Fact]

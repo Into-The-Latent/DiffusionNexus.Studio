@@ -112,7 +112,7 @@
             <button type="button" class="rp-delete" disabled="@(selected.Count == 0 || _busy)" @onclick="AskDelete">Delete…</button>
         </SelectionBar>
 
-        <div class="rp-scroll" @ref="_scroll">
+        <div class="rp-scroll" @key="Session.View" @ref="_scroll">
             <SelectableGrid TItem="RecipeItem" Items="view.Items" Selection="Session.Selection" SelectionChanged="() => { }"
                             OnOpen="Open" Title="TitleOf" HeadingBefore="_headingOf">
                 <Tile Context="item">
@@ -222,14 +222,16 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Each view keeps its place in this window: put back when it is shown again, noted as it scrolls.
+        // Each view keeps its own place in this window (review round 1): keepScroll's key is the place, so it names the view;
+        // put back when the view is shown again, noted as it scrolls. Each view has a scroll element of its own (@key), so
+        // the other view's shorter content never clamps, and so overwrites, the place being kept.
         if (!RendererInfo.IsInteractive || !Session.HasList || _disposed || _scrollKeptFor == Session.View)
             return;
 
         _scrollKeptFor = Session.View;
         try
         {
-            await JS.InvokeVoidAsync("dnShell.keepScroll", _scroll, "recipes", Session.View.ToString());
+            await JS.InvokeVoidAsync("dnShell.keepScroll", _scroll, $"recipes-{Session.View}", Session.View.ToString());
         }
         catch (JSDisconnectedException)
         {
