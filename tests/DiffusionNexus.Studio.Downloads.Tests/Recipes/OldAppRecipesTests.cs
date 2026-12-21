@@ -578,9 +578,14 @@ public sealed class OldAppRecipesTests : IDisposable
     public async Task WhileAnotherStudioHoldsTheLock_ADeleteKeepsTheRecipe_AndSaysWhy()
     {
         OldRecipe(2);
-        await OldAppRecipes.CopyAsync(_old, _new);
-        var studio = new RecipeStore(_new);
-        studio.Save(Recipe(3), PastedAt);
+        OldRecipe(3);
+        using (new FileStream(Path.Combine(_old, "3", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).OwedIds.Should().Equal(3L);
+        }
+        // Since round 3 only an id a list names needs the lock: recipe 3 is owed, and Studio has it without a save.
+        StudioHasWithoutASave(3);
+        var studio = new RecipeStore(_new) { LockAttempts = 2 };
 
         IReadOnlyList<string> failures;
         using (new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
@@ -595,8 +600,147 @@ public sealed class OldAppRecipesTests : IDisposable
 
         failures.Should().BeEmpty("the lock is free again");
         StudioRecipeFolders().Should().Equal("2");
+        File.ReadAllText(Marker).Should().BeEmpty();
         File.Exists(LockFile).Should().BeTrue("the lock file stays where it is");
         studio.LoadAll().Select(r => r.ImageId).Should().Equal(2L);
+    }
+
+    // Review round 3 of #49: an empty marker names nothing, so a delete and a paste need no lock file (another program
+    // that holds it, a reader that shares nothing, a second Studio, never stops them).
+    [Fact]
+    public async Task WhileTheLockIsHeld_ADeleteAndAPaste_ThatNoListNames_DoNotAskForIt()
+    {
+        await OldAppRecipes.CopyAsync(null, _new);
+        File.ReadAllText(Marker).Should().BeEmpty();
+        var asks = 0;
+        var studio = new RecipeStore(_new) { AskingLock = () => asks++ };
+
+        IReadOnlyList<string> failures;
+        using (new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            studio.Save(Recipe(5), PastedAt);
+            studio.Delete([5], out failures);
+        }
+
+        failures.Should().BeEmpty();
+        StudioRecipeFolders().Should().BeEmpty();
+        asks.Should().Be(0, "nothing on the marker: the lock file is not asked");
+    }
+
+    [Fact]
+    public async Task ALockHeldForAMoment_IsWaitedFor()
+    {
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        StudioHasWithoutASave(2);
+        var held = new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var asks = 0;
+        // The other Studio lets go after the first ask: what "a moment later" is, without a clock.
+        var studio = new RecipeStore(_new)
+        {
+            AskingLock = () =>
+            {
+                if (++asks == 2) held.Dispose();
+            },
+        };
+
+        try
+        {
+            studio.Delete([2], out var failures);
+
+            failures.Should().BeEmpty();
+            asks.Should().Be(2, "the first ask met the other Studio's lock");
+        }
+        finally
+        {
+            held.Dispose();
+        }
+        StudioRecipeFolders().Should().BeEmpty();
+        File.ReadAllText(Marker).Should().BeEmpty();
+    }
+
+    // Review round 3 of #49: while another Studio imports (it takes the lock once per recipe), a delete waits about a second.
+    [Fact]
+    public async Task TheLockIsAskedForAboutASecond_ThenTheDeleteSaysWhy()
+    {
+        ((OldAppRecipes.KeepAwayLockAttempts - 1) * 60).Should().BeInRange(900, 1100, "60 ms apart, about a second in all");
+        new RecipeStore(_new).LockAttempts.Should().Be(OldAppRecipes.KeepAwayLockAttempts);
+
+        OldRecipe(2);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        StudioHasWithoutASave(2);
+        var asks = 0;
+        var studio = new RecipeStore(_new) { LockAttempts = 3, AskingLock = () => asks++ };
+
+        IReadOnlyList<string> failures;
+        using (new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            studio.Delete([2], out failures);
+        }
+
+        asks.Should().Be(3);
+        failures.Should().Equal(OldAppRecipes.ListProblemText);
+        StudioRecipeFolders().Should().Equal("2");
+    }
+
+    // Mutation O9 of round 3: the importer's "take a settled id off" holds the lock file too.
+    [Fact]
+    public async Task WhileAnotherStudioHoldsTheLock_ASettledIdStaysOnTheMarker_AndTheNextStartTakesItOff()
+    {
+        OldRecipe(1);
+        // A folder without a recipe.json: on the first marker, settled (nothing to copy) when its turn comes.
+        Directory.CreateDirectory(Path.Combine(_old, "2"));
+        FileStream? held = null;
+
+        // The other Studio takes the lock once recipe 1 came over.
+        await OldAppRecipes.CopyAsync(_old, _new, copied: _ =>
+            held = new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+
+        held!.Dispose();
+        File.ReadAllText(Marker).Should().Be("2\n", "it could not be taken off without the lock");
+
+        await OldAppRecipes.CopyAsync(_old, _new);
+
+        File.ReadAllText(Marker).Should().BeEmpty();
+        StudioRecipeFolders().Should().Equal("1");
+    }
+
+    // Mutation S2 of round 3: a save keeps its id away before it looks at the folder, so an old copy the importer moved in
+    // before the save had the lock is found and merged, never written over as new.
+    [Fact]
+    public async Task ASave_KeepsItsIdAway_BeforeItLooksAtTheFolder()
+    {
+        OldRecipe(2, kept: true);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await OldAppRecipes.CopyAsync(_old, _new);
+        }
+        var moved = false;
+        // The other Studio's importer, just before this save has the lock: it moves the old copy in and settles the id.
+        var studio = new RecipeStore(_new)
+        {
+            AskingLock = () =>
+            {
+                if (moved) return;
+                moved = true;
+                Directory.CreateDirectory(Path.Combine(_new, "2"));
+                File.Copy(Path.Combine(_old, "2", "recipe.json"), Path.Combine(_new, "2", "recipe.json"));
+                File.WriteAllText(Marker, "");
+            },
+        };
+
+        studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+
+        moved.Should().BeTrue();
+        var saved = studio.TryLoad(2)!.Saved!;
+        saved.Recipe.Data.Prompt.Should().Be("pasted in Studio");
+        saved.Kept.Should().BeTrue("the old copy was found and merged, its flag kept");
     }
 
     [Fact]

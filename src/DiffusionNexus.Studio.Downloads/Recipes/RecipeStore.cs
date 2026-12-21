@@ -93,6 +93,15 @@ public sealed class RecipeStore
     /// <summary>Test seam: runs before each attempt of <see cref="Delete(IEnumerable{long}, out IReadOnlyList{string})"/> to move a folder aside.</summary>
     internal Action? MovingAside { get; set; }
 
+    /// <summary>Test seam: runs before each ask for the lock file of the old app's lists (<see cref="OldAppRecipes.KeepAway"/>).</summary>
+    internal Action? AskingLock { get; set; }
+
+    /// <summary>
+    /// How often a save or a delete asks for the lock file of the old app's lists, 60 ms apart
+    /// (<see cref="OldAppRecipes.KeepAwayLockAttempts"/>). Tests that hold the lock throughout ask fewer times.
+    /// </summary>
+    internal int LockAttempts { get; set; } = OldAppRecipes.KeepAwayLockAttempts;
+
     /// <summary>
     /// Why recipes stayed whose folder could not be moved aside because a file in it is open (review round 2 of #49): no path,
     /// "it" for one, "them" for several.
@@ -148,7 +157,7 @@ public sealed class RecipeStore
                 // Before the look at the folder: an old copy the import moves in before this is found and merged.
                 var keptAway = Directory.Exists(FolderFor(recipe.ImageId))
                     ? KeptAway.Nothing
-                    : OldAppRecipes.KeepAway(Root, [recipe.ImageId]);
+                    : OldAppRecipes.KeepAway(Root, [recipe.ImageId], LockAttempts, AskingLock);
 
                 var current = TryLoad(recipe.ImageId);
                 ThrowIfNewerFormat(current);
@@ -168,7 +177,7 @@ public sealed class RecipeStore
                     try { Directory.Delete(folder, recursive: true); } catch { /* best-effort */ }
 
                     // Studio has no copy after all: the old app's may come over again (after the folder went).
-                    OldAppRecipes.PutBack(Root, keptAway);
+                    OldAppRecipes.PutBack(Root, keptAway, LockAttempts, AskingLock);
                     throw;
                 }
             }
@@ -249,7 +258,7 @@ public sealed class RecipeStore
         lock (_gate)
         {
             var there = imageIds.Distinct().Where(id => Directory.Exists(FolderFor(id))).ToList();
-            var (owed, reason) = there.Count == 0 ? KeptAway.Nothing : OldAppRecipes.KeepAway(Root, there);
+            var (owed, reason) = there.Count == 0 ? KeptAway.Nothing : OldAppRecipes.KeepAway(Root, there, LockAttempts, AskingLock);
             foreach (var id in there)
             {
                 if (owed.Contains(id))

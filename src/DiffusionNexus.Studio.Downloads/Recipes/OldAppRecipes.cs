@@ -89,6 +89,15 @@ public static class OldAppRecipes
     /// <summary>Why a recipe was not deleted: the lists of what is still to bring over could not be changed. No path in it.</summary>
     internal const string ListProblemText = "Studio could not update its list of old recipes right now. Try again in a moment.";
 
+    /// <summary>
+    /// How often a delete or a save asks for the lock file, 60 ms apart (<see cref="AtomicFile.Patiently"/>): about a second
+    /// (review round 3 of #49), so a delete is not refused while another Studio imports and takes the lock once per recipe.
+    /// </summary>
+    internal const int KeepAwayLockAttempts = 17;
+
+    /// <summary>How often the importer asks for the lock file: a quarter of a second; an id it cannot settle stays owed.</summary>
+    private const int ImportLockAttempts = 5;
+
     private const string JsonName = "recipe.json";
 
     /// <summary>Every read-change-write of a marker or a not-wanted list in this process (any store, any root).</summary>
@@ -201,18 +210,31 @@ public static class OldAppRecipes
     /// empty when the marker names none of them or the change worked. What was changed is in the answer too, so that a save
     /// that fails can give it back (<see cref="PutBack"/>, review round 3).
     /// </summary>
-    internal static KeptAway KeepAway(string root, IReadOnlyCollection<long> ids)
+    /// <remarks>
+    /// The marker is first read without the lock file (review round 3 of #49): when it is there and names none of the ids,
+    /// nothing is to do and the lock file is not asked, so a program that holds it never stops a delete or a paste that no
+    /// list names. That read is safe: an id is put on the marker only by the first marker (there is none before it) and by
+    /// <see cref="PutBack"/> of a failed save, which is never for a recipe Studio holds. Otherwise (the marker names one,
+    /// there is none, it cannot be read) the lock file is asked, <paramref name="lockAttempts"/> times 60 ms apart, and the
+    /// decision is made again from a fresh read under it.
+    /// </remarks>
+    /// <param name="askingLock">Test seam: runs before each ask for the lock file.</param>
+    internal static KeptAway KeepAway(string root, IReadOnlyCollection<long> ids, int lockAttempts = KeepAwayLockAttempts,
+        Action? askingLock = null)
     {
         var marker = MarkerPath(root);
         lock (MarkerGate)
         {
+            if (NamesNone(marker, ids))
+                return KeptAway.Nothing;
+
             // Deleted while a list still names them (or before one leaves them out), they would come back at the next start.
             // A list that cannot be read might name any of them.
             var named = ids.ToHashSet();
             try
             {
                 Directory.CreateDirectory(root);
-                using var held = HoldLock(root);
+                using var held = HoldLock(root, lockAttempts, askingLock);
                 if (!File.Exists(marker))
                 {
                     // No marker yet (the first start failed before it): the first marker leaves these out.
@@ -239,13 +261,26 @@ public static class OldAppRecipes
         }
     }
 
+    /// <summary>Whether the marker is there and names none of the ids, read without the lock file; false when it cannot be read.</summary>
+    private static bool NamesNone(string marker, IReadOnlyCollection<long> ids)
+    {
+        try
+        {
+            return File.Exists(marker) && !ReadIds(marker).Any(ids.Contains);
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Gives back what <see cref="KeepAway"/> changed for a save of a new recipe that then failed (review round 3 of #49): the
     /// ids it took off go back onto the marker, the ids it added leave the not-wanted list, under the same locks. Otherwise
     /// the old app's copy of a recipe Studio does not have would never come over. This is the one way an id returns to the
     /// marker after the first one. A failure is swallowed: the save's own failure is what the user is told.
     /// </summary>
-    internal static void PutBack(string root, KeptAway change)
+    internal static void PutBack(string root, KeptAway change, int lockAttempts = KeepAwayLockAttempts, Action? askingLock = null)
     {
         if (change.TakenOff.Count == 0 && change.Listed.Count == 0)
             return;
@@ -256,7 +291,7 @@ public static class OldAppRecipes
         {
             try
             {
-                using var held = HoldLock(root);
+                using var held = HoldLock(root, lockAttempts, askingLock);
                 if (change.TakenOff.Count > 0 && File.Exists(marker))
                 {
                     var owed = ReadIds(marker);
@@ -280,13 +315,18 @@ public static class OldAppRecipes
     }
 
     /// <summary>
-    /// The lock across processes for one step on the lists, asked patiently (<see cref="AtomicFile.Patiently"/>: a quarter of
-    /// a second at most). Throws the I/O error when another process keeps it.
+    /// The lock across processes for one step on the lists, asked patiently (<see cref="AtomicFile.Patiently"/>: the
+    /// importer a quarter of a second at most, a delete or a save about a second). Throws the I/O error when another process
+    /// keeps it.
     /// </summary>
-    private static FileStream HoldLock(string root)
+    private static FileStream HoldLock(string root, int attempts = ImportLockAttempts, Action? asking = null)
     {
         FileStream? held = null;
-        AtomicFile.Patiently(() => held = new FileStream(Path.Combine(root, LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+        AtomicFile.Patiently(() =>
+        {
+            asking?.Invoke();
+            held = new FileStream(Path.Combine(root, LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }, attempts);
         return held!;
     }
 
