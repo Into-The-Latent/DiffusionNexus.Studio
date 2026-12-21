@@ -6,3 +6,6 @@ Scripts/license-data/npm-inventory.json text eol=crlf
 
 # cmd.exe misreads a batch file with LF line endings.
 *.cmd text eol=crlf
+
+# The recipe readers' fixtures are the old app's files byte for byte (#48): no line-end conversion.
+tests/DiffusionNexus.Studio.Downloads.Tests/TestData/Recipes/** -text

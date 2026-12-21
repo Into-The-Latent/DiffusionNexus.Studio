@@ -22,4 +22,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/DiffusionNexus.Studio.Downloads/DiffusionNexus.Studio.Downloads.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The old app's example picture's texts (Civitai image 143992601), carried over with the recipe readers (#48). -->
+    <None Include="TestData\Recipes\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

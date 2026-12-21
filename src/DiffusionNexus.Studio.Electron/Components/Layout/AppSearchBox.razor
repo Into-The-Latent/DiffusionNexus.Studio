@@ -187,8 +187,14 @@
         }
     }
 
-    // A Civitai link's row is marked on every page: the text is for it, and it narrows nothing (#43).
-    private int First => _rows.Count > 0 && (Search.Narrows is null || _rows[0].Entry?.Model is not null) ? 0 : -1;
+    // A Civitai link's row is marked on every page: the text is for it, and it narrows nothing (#43). So is a picture link's
+    // (#48), which is in the same group.
+    private int First => _rows.Count > 0
+        && (Search.Narrows is null || _rows[0].Entry?.Model is not null || IsRecipeRow(_rows[0]))
+            ? 0
+            : -1;
+
+    private static bool IsRecipeRow(SearchRow row) => row.Group.Kind == SearchKind.CivitaiLink && row.Entry is { Model: null };
 
     private void OnKeyDown(KeyboardEventArgs e)
     {
@@ -230,6 +236,15 @@
         {
             StopWaiting();
             Prompt.Ask(model.Link);
+            return;
+        }
+
+        // A picture link (#48): its recipe page opens, and the link is done, as a model link's is after its dialog.
+        if (IsRecipeRow(row))
+        {
+            StopWaiting();
+            Search.Clear();
+            Search.Open(row.Entry!.Href);
             return;
         }
 

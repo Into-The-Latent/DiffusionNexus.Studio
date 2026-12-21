@@ -2,6 +2,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Downloads.HuggingFace;
 using DiffusionNexus.Studio.Downloads.Models;
+using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Downloads.Waitlist;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -82,6 +83,18 @@ public static class DownloadsServiceCollectionExtensions
                     StudioPaths.HasOwnDataFolder,
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
             }));
+
+        // The recipes of Civitai pictures (#48): one service for the whole app, so one load per picture at a time. Built by
+        // hand: its constructor is internal. The store's root is also where a load caches the picture before it is saved.
+        // Resolving it only clears day-old staging folders; nothing is asked of Civitai until a recipe is opened.
+        services.AddSingleton<IRecipes>(sp => new Recipes.Recipes(
+            new CivitaiImageRecipeService(
+                sp.GetRequiredService<DiffusionNexus.Studio.Civitai.ICivitaiClient>(),
+                sp.GetRequiredService<DiffusionNexus.Studio.Civitai.ICivitaiSiteClient>(),
+                sp.GetRequiredService<IApiKeys>(),
+                StudioPaths.RecipesFolder),
+            new RecipeStore(StudioPaths.RecipesFolder),
+            sp.GetRequiredService<TimeProvider>()));
 
         return services;
     }

@@ -255,6 +255,12 @@ public static class StudioPaths
     /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\waitlist.json</c>: the waitlist for early-access LoRAs (#47), beside the settings.</summary>
     public static string WaitlistFile { get; } = Path.Combine(Folder, "waitlist.json");
 
+    /// <summary>
+    /// <c>%LocalAppData%\DiffusionNexus.Studio\Recipes</c>: the recipes of Civitai pictures (#48), one folder per picture in the
+    /// old app's layout and format (<c>{id}\recipe.json</c> and the original). Never deleted by itself.
+    /// </summary>
+    public static string RecipesFolder { get; } = Path.Combine(Folder, "Recipes");
+
     /// <summary><c>…\cache\civitai</c>: what Studio keeps of Civitai for a while (the list of base models, #44). Safe to delete.</summary>
     public static string CivitaiCacheFolder { get; } = Path.Combine(Folder, "cache", "civitai");
 

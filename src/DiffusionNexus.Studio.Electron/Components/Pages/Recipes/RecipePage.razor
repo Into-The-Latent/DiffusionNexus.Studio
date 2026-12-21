@@ -1,0 +1,674 @@
+@page "/recipe/{ImageId:long}"
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Data.Library
+@using DiffusionNexus.Studio.Data.Store
+@using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Downloads.Recipes
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@using DiffusionNexus.Studio.Electron.Services.Recipes
+@inject IRecipes Recipes
+@inject ICivitaiOffers Offers
+@inject IDownloads Downloads
+@inject ILoraLibrary Library
+@inject IStudioDatabase Database
+@inject IContentModeService ContentModes
+@inject DownloadPrompt Prompt
+@inject DownloadsPanelState Panel
+@inject IDesktopShell Shell
+@inject IClipboard Clipboard
+
+@* A Civitai picture's recipe (#48, mockup "7 Recipe"): its prompt and settings, and the LoRAs and models it used with
+   their weights and whether they are installed. The recipe is the old app's (IRecipes, carried over); the rows are judged
+   by the offers, and "Download the missing" hands the offers' requests to the one queue. Nothing is asked in the static
+   prerender. In SFW mode an NSFW picture's recipe is withheld whole: a prompt is as explicit as its picture. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Recipe" />
+
+<div class="rc-page">
+    @if (!RendererInfo.IsInteractive)
+    {
+        <LibraryWaiting Class="rc-asking" Text="Asking Civitai" />
+    }
+    else if (_recipe is not { } recipe)
+    {
+        @if (_loading)
+        {
+            <LibraryWaiting Class="rc-asking" Text="Asking Civitai" />
+        }
+        else if (_problem is { } problem)
+        {
+            <p class="rc-problem" role="alert">
+                @problem.Notice
+                @if (problem.Problem != RecipeOpenProblem.NotFound)
+                {
+                    <text> </text><button type="button" class="text-button" @onclick="TryAgainAsync">Try again</button>
+                }
+            </p>
+        }
+    }
+    else if (ContentModes.Mode == ContentMode.Sfw && !recipe.IsSafe)
+    {
+        <p class="rc-withheld">@WithheldText(recipe)</p>
+    }
+    else
+    {
+        @if (_notice is { } notice)
+        {
+            <p class="rc-notice" role="status">@notice</p>
+        }
+        @if (_loading)
+        {
+            <LibraryWaiting Class="rc-asking" Text="Asking Civitai" />
+        }
+
+        <div class="recipe">
+            <div class="rc-left">
+                <div class="rc-pic">
+                    @if (recipe.Data.Format == RecipeFileFormat.Video)
+                    {
+                        <span class="rc-video">Video post</span>
+                    }
+                    else if (_hasPicture)
+                    {
+                        <img src="@RecipePictureEndpoint.Url(recipe.ImageId)" alt="" />
+                    }
+                </div>
+                <p class="rc-by">by @(recipe.Image.Username ?? "an unknown creator") · <span class="rc-rating @(recipe.IsSafe ? "sfw" : "nsfw")">@(recipe.IsSafe ? "SFW" : "NSFW") · @recipe.RatingLabel</span></p>
+                @if (SizeLine(recipe) is { Length: > 0 } size)
+                {
+                    <p class="rc-size">@size</p>
+                }
+                @if (recipe.Data.Source != RecipeDataSource.None)
+                {
+                    <p class="rc-source">✓ @recipe.Data.SourceNote</p>
+                }
+                <button type="button" class="b rc-open" @onclick="() => Shell.OpenExternalAsync(recipe.CivitaiUrl)">Open on Civitai</button>
+            </div>
+
+            <div class="rc-right">
+                <section class="rc-resources">
+                    <h6>LoRAs and models used</h6>
+                    @if (_rowCount == 0)
+                    {
+                        <p class="rc-nores">@(recipe.HasApiKey ? NoResourcesText : NoResourcesWithoutKeyText)</p>
+                    }
+                    else
+                    {
+                        <div class="resbox">
+                            @foreach (var row in _rows)
+                            {
+                                <RecipeResourceRow @key="row.Key" Row="row" Ticked="IsTicked(row)" Retrying="_retrying"
+                                                   OnTick="value => Tick(row, value)" OnRetry="RetryAsync"
+                                                   OnDownloadModel="AskForModel" OnOpenPage="OpenPageAsync" />
+                            }
+                            @if (_hiddenRows > 0)
+                            {
+                                @* SFW mode hides, never blurs, and says how many (review round 1). *@
+                                <p class="rc-hidden hidden-note">@LibraryText.Number(_hiddenRows) hidden by SFW mode</p>
+                            }
+                            @if (_refusal is { } refusal)
+                            {
+                                <p class="dl-error rc-refusal" role="alert">@refusal</p>
+                            }
+                            @{
+                                var ticked = TickedRows();
+                            }
+                            <div class="resfoot">
+                                @if (_installed.Is == InstalledKnowledge.NotYet)
+                                {
+                                    <span>@RecipeRows.CheckingText</span>
+                                }
+                                else if (_installed.Is != InstalledKnowledge.Known)
+                                {
+                                    <span>
+                                        @_installed.Problem
+                                        @if (_installed.Is == InstalledKnowledge.Unreadable)
+                                        {
+                                            <text> </text><button type="button" class="text-button" @onclick="RefreshInstalledAsync">Try again</button>
+                                        }
+                                    </span>
+                                }
+                                else if (ticked.Count > 0)
+                                {
+                                    <span>@LibraryText.Count(ticked.Count, "LoRA", "LoRAs") · @SizeText.Of(ticked.Sum(r => r.SizeBytes ?? 0))</span>
+                                }
+                                else
+                                {
+                                    <span>Nothing left to download</span>
+                                }
+                                <button type="button" class="b go" disabled="@(ticked.Count == 0 || _adding)" @onclick="DownloadMissingAsync">@DownloadLabel(ticked.Count)</button>
+                            </div>
+                        </div>
+                    }
+                </section>
+
+                <section class="rc-data">
+                    <h6>Generation data</h6>
+                    @if (recipe.Data.Source == RecipeDataSource.None)
+                    {
+                        <div class="rc-nodata">
+                            <p>@NoDataWarning(recipe)</p>
+                            @if (recipe.Data.ReadError is { } error)
+                            {
+                                <p class="rc-readerror">@error</p>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        var data = recipe.Data;
+                        // Not read: "unknown" (a graph's) or "none given" (a settings text without the line). Read and empty ("Negative
+                        // prompt: " with nothing after it, an empty prompt node): "none given".
+                        var missing = data.Source == RecipeDataSource.SettingsText ? NoneGiven : Unknown;
+                        var prompt = Given(data.Prompt);
+                        var negative = data.NegativeZeroedOut ? null : Given(data.NegativePrompt);
+                        @TextField("rc-prompt", "Prompt", data.Prompt is null ? missing : prompt ?? NoneGiven, prompt)
+                        @TextField("rc-negative", "Negative prompt",
+                            data.NegativeZeroedOut ? ZeroedNegativeText : data.NegativePrompt is null ? missing : negative ?? NoneGiven, negative)
+                        <div class="facts">
+                            <div><small>Steps</small>@(data.Steps?.ToString(CultureInfo.InvariantCulture) ?? Unknown)</div>
+                            <div><small>CFG</small>@(Number(data.Cfg) ?? Unknown)</div>
+                            <div><small>Sampler</small>@(data.Sampler ?? Unknown)</div>
+                            <div><small>Scheduler</small>@(data.Scheduler ?? Unknown)</div>
+                            <div><small>Seed</small>@(data.Seed?.ToString(CultureInfo.InvariantCulture) ?? Unknown)</div>
+                            <div><small>Size</small>@(PictureSize(recipe) ?? Unknown)</div>
+                            <div class="wide"><small>Checkpoint</small>@(data.Checkpoint ?? Unknown)</div>
+                            <div class="wide"><small>VAE</small>@(data.Vae ?? Unknown)</div>
+                            @if (Number(data.Guidance) is { } guidance)
+                            {
+                                <div><small>Flux guidance</small>@guidance</div>
+                            }
+                        </div>
+                    }
+                </section>
+            </div>
+        </div>
+    }
+
+    <Toast @ref="_toast" />
+</div>
+
+@code {
+    /// <summary>The picture whose recipe is shown: from <c>/recipe/{ImageId}</c>.</summary>
+    [Parameter] public long ImageId { get; set; }
+
+    /// <summary>Who the queue's panel says asked ("from Recipe").</summary>
+    public const string AskedBy = "Recipe";
+
+    // The old recipe view's texts (CivitaiRecipeViewModel), with "Studio" for "the app".
+    internal const string NoDataText =
+        "This image's file carries no generation data, and Civitai does not publish it either. " +
+        "The prompt, settings and LoRA weights are unknown.";
+
+    private const string ResourcesStillListedText =
+        "The list of resources below still comes from Civitai, so the LoRAs can be downloaded.";
+
+    internal const string NoResourcesWithoutKeyText =
+        "Civitai's public API lists no resources for this image. With your Civitai key (Settings) Studio can read the list the " +
+        "image page shows. Until then, open the image on Civitai to see it.";
+
+    internal const string NoResourcesText = "Civitai lists no resources for this image.";
+
+    private const string Unknown = "unknown";
+    private const string NoneGiven = "none given";
+    private const string ZeroedNegativeText = "none (the workflow zeroes out the negative prompt)";
+
+    /// <summary>A prompt longer than this shows its first lines and "Show all".</summary>
+    private const int LongText = 300;
+
+    // The picture asked for, and the question's cancellation. A new picture cancels the old question; its answer, should it
+    // still arrive, is dropped because it is not the current question any more. Never disposed: a late read of the token
+    // cannot throw then.
+    private long? _shownId;
+    private CancellationTokenSource? _load;
+
+    // Ends a read of the library when the page goes. Never disposed, as _load.
+    private readonly CancellationTokenSource _life = new();
+    private bool _disposed;
+
+    private bool _loading;
+    private CivitaiImageRecipe? _recipe;
+    private string? _notice;
+    private RecipeOpened? _problem;
+    private bool _hasPicture;
+
+    // What is installed, as one value: never a made-up "nothing installed" (BrowseSession's rule). One read at a time, with
+    // at most one more after it however many events arrive meanwhile. On the page's dispatcher only, so no lock.
+    private InstalledAnswer _installed = InstalledAnswer.NotYet;
+    private bool _reading;
+    private bool _readAgain;
+
+    // The rows the content mode shows, how many it hid, and how many Civitai's list and the file name in all.
+    private IReadOnlyList<RecipeRow> _rows = [];
+    private int _hiddenRows;
+    private int _rowCount;
+
+    // The ticks the user changed, by row; an untouched tick follows the row's state (a free LoRA is ticked).
+    private readonly Dictionary<string, bool> _ticks = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
+    private string? _refusal;
+    private bool _adding;
+    private bool _retrying;
+    private Toast? _toast;
+
+    protected override void OnInitialized()
+    {
+        // The static prerender asks nothing: neither Civitai, nor the recipes, nor the library.
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        ContentModes.Changed += OnModeChanged;
+        Library.CardsChanged += OnLibraryChanged;
+        Downloads.Changed += OnDownloadsChanged;
+        Database.Changed += OnDatabaseChanged;
+        _ = Post(RefreshInstalledAsync);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive || ImageId == _shownId)
+            return;
+
+        await LoadAsync(ImageId);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _load?.Cancel();
+        _life.Cancel();
+        ContentModes.Changed -= OnModeChanged;
+        Library.CardsChanged -= OnLibraryChanged;
+        Downloads.Changed -= OnDownloadsChanged;
+        Database.Changed -= OnDatabaseChanged;
+    }
+
+    // A question is current while the page lives and no later picture replaced it.
+    private bool IsCurrent(CancellationTokenSource load) => !_disposed && ReferenceEquals(load, _load);
+
+    /// <summary>
+    /// The saved copy at once, when there is one, then the recipe as Civitai has it now (IRecipes saves it). A new picture
+    /// starts over: nothing of the previous one stays, and its answer is dropped when it comes.
+    /// </summary>
+    private async Task LoadAsync(long imageId)
+    {
+        _load?.Cancel();
+        var load = _load = new CancellationTokenSource();
+        _shownId = imageId;
+        _recipe = null;
+        _notice = null;
+        _problem = null;
+        _hasPicture = false;
+        _refusal = null;
+        _retrying = false;
+        _ticks.Clear();
+        _expanded.Clear();
+        _rows = [];
+        _hiddenRows = 0;
+        _rowCount = 0;
+        _loading = true;
+
+        CivitaiImageRecipe? saved;
+        try
+        {
+            saved = await Recipes.SavedAsync(imageId, load.Token);
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            // A saved copy that cannot be read is no saved copy: Civitai is asked all the same.
+            saved = null;
+        }
+
+        if (!IsCurrent(load))
+            return;
+
+        if (saved is not null)
+        {
+            Show(saved, notice: null);
+            StateHasChanged();
+        }
+
+        RecipeOpened opened;
+        try
+        {
+            opened = await Recipes.OpenAsync(imageId, load.Token);
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            opened = new RecipeOpened(null, RecipeOpenProblem.Failed, CivitaiOffers.FailedText, false);
+        }
+
+        if (!IsCurrent(load))
+            return;
+
+        _loading = false;
+        if (opened.Recipe is { } recipe)
+            Show(recipe, opened.Notice);
+        else if (_recipe is null)
+            _problem = opened;
+        else
+            _notice = opened.Notice;
+    }
+
+    private void Show(CivitaiImageRecipe recipe, string? notice)
+    {
+        _recipe = recipe;
+        _notice = notice;
+        _hasPicture = Recipes.PictureFile(recipe.ImageId) is not null;
+        Rebuild();
+    }
+
+    /// <summary>"Try again" when nothing could be shown: the picture is asked for once more.</summary>
+    private Task TryAgainAsync() => _loading ? Task.CompletedTask : LoadAsync(ImageId);
+
+    /// <summary>The rows, worked out when the recipe, the library, the queue or the mode changed: never per render.</summary>
+    private void Rebuild()
+    {
+        IReadOnlyList<RecipeRow> all = _recipe is { } recipe ? RecipeRows.Of(recipe, _installed, Offers, ContentModes.Mode) : [];
+        var visible = ContentRules.Filter(all, r => r.IsNsfw, ContentModes.Mode);
+        _rowCount = all.Count;
+        _rows = visible.Items;
+        _hiddenRows = visible.HiddenCount;
+    }
+
+    // ---------- what is installed ----------
+
+    /// <summary>
+    /// Reads what is installed again, and judges the rows by it: one read at a time, with at most one more after it however
+    /// many events arrive meanwhile (BrowseSession.RefreshInstalledAsync's rule). On the page's dispatcher.
+    /// </summary>
+    private async Task RefreshInstalledAsync()
+    {
+        if (_reading)
+        {
+            _readAgain = true;
+            return;
+        }
+
+        _reading = true;
+        try
+        {
+            do
+            {
+                _readAgain = false;
+                var answer = await ReadInstalledAsync();
+                if (_disposed || answer is null)
+                    return;
+
+                _installed = answer;
+                Rebuild();
+                StateHasChanged();
+            }
+            while (_readAgain && !_disposed);
+        }
+        finally
+        {
+            _reading = false;
+        }
+    }
+
+    /// <summary>
+    /// One read; null when the page went meanwhile. Never "nothing installed": still opening is NotYet (read again when it is
+    /// open), a library that failed is Unavailable with its sentence, any other failure Unreadable with "Try again".
+    /// </summary>
+    private async Task<InstalledAnswer?> ReadInstalledAsync()
+    {
+        try
+        {
+            return InstalledAnswer.Known(await Library.GetInstalledAsync(_life.Token));
+        }
+        catch (OperationCanceledException) when (_life.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception) when (Database.Status.IsOpening())
+        {
+            return InstalledAnswer.NotYet;
+        }
+        catch (InvalidOperationException ex) when (Database.Status == DatabaseStatus.Unavailable)
+        {
+            return new InstalledAnswer(InstalledKnowledge.Unavailable, InstalledLoras.None, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return new InstalledAnswer(InstalledKnowledge.Unreadable, InstalledLoras.None, BrowseSession.UnreadableText(ex.Message));
+        }
+    }
+
+    // ---------- the rows ----------
+
+    private bool IsTicked(RecipeRow row) => !_ticks.TryGetValue(row.Key, out var ticked) || ticked;
+
+    private List<RecipeRow> TickedRows() => [.. _rows.Where(r => r.CanTick && IsTicked(r))];
+
+    private void Tick(RecipeRow row, bool ticked)
+    {
+        _ticks[row.Key] = ticked;
+        _refusal = null;
+    }
+
+    private static string DownloadLabel(int count) => count switch
+    {
+        0 => "Download",
+        1 => "Download the missing one",
+        _ => $"Download the {count} missing",
+    };
+
+    /// <summary>
+    /// "Download the missing": the ticked LoRAs, one pick per model, to the settings' folder, sorted as set there. A version the
+    /// library got meanwhile is never asked for: the offers refuse it or name it, nothing is added, the sentence says which,
+    /// and the rows are judged again (a count shown must equal what is added).
+    /// </summary>
+    private async Task DownloadMissingAsync()
+    {
+        var ticked = TickedRows();
+        if (_adding || ticked.Count == 0)
+            return;
+
+        _adding = true;
+        _refusal = null;
+        try
+        {
+            var picks = ticked
+                .GroupBy(r => r.Offer!.ModelId)
+                .Select(g => new OfferPick(g.First().Offer!, [.. g.Select(r => r.Version!.VersionId)]))
+                .ToList();
+            var result = await Offers.RequestsAsync(picks, folder: null, sort: true, AskedBy);
+            if (result.AlreadyInstalled.Count > 0 || result.Requests.Count == 0)
+            {
+                _refusal = result.AlreadyInstalled.Count > 0 ? string.Join(" ", result.AlreadyInstalled.Select(i => i.Text)) : null;
+                await RefreshInstalledAsync();
+                return;
+            }
+
+            await Downloads.AddAsync(result.Requests);
+            var count = result.Requests.Count;
+            _toast?.Show(count == 1 ? "1 download added" : $"{count} downloads added", "Show", () => Panel.Open());
+        }
+        catch (OfferRefusedException refused)
+        {
+            // The library has it by now, or cannot say what it has: never a download on a guess.
+            _refusal = refused.Message;
+            await RefreshInstalledAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            // No LoRA folder is set (the offers' sentence).
+            _refusal = ex.Message;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException)
+        {
+            _refusal = $"The download could not be added: {ex.Message}";
+        }
+        finally
+        {
+            _adding = false;
+        }
+    }
+
+    /// <summary>A model's "Download…" (#46): the one dialog, with that version ticked. Never part of "Download the missing".</summary>
+    private void AskForModel(RecipeRow row) =>
+        Prompt.Ask(row.Offer! with { LinkedVersionId = row.Version!.VersionId }, AskedBy);
+
+    private Task OpenPageAsync(RecipeRow row) => row.PageUrl is { } url ? Shell.OpenExternalAsync(url) : Task.CompletedTask;
+
+    /// <summary>"Try again" on a row that failed for a passing reason: the failed ones are asked again, once at a time.</summary>
+    private async Task RetryAsync()
+    {
+        if (_retrying || _recipe is not { } recipe || _load is not { } load)
+            return;
+
+        _retrying = true;
+        try
+        {
+            var fresh = await Recipes.RetryFailedAsync(recipe, load.Token);
+            if (IsCurrent(load))
+            {
+                _recipe = fresh;
+                Rebuild();
+            }
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested)
+        {
+            // Another picture, or the page went.
+        }
+        catch (Exception)
+        {
+            // The rows keep their sentences; "Try again" stays.
+        }
+        finally
+        {
+            if (IsCurrent(load))
+                _retrying = false;
+        }
+    }
+
+    // ---------- the texts ----------
+
+    private static string WithheldText(CivitaiImageRecipe recipe) =>
+        recipe.Rating is null or 0
+            ? "This picture is not rated. In SFW mode Studio does not show its recipe."
+            : $"This picture is rated {recipe.RatingLabel}. In SFW mode Studio does not show its recipe.";
+
+    private string NoDataWarning(CivitaiImageRecipe recipe) => string.Join(" ", new[]
+    {
+        NoDataText,
+        recipe.Data.SavedBy is { } program ? $"The file was last saved by {program}, which may have removed it." : null,
+        _rowCount > 0 ? ResourcesStillListedText : null,
+    }.Where(part => part is not null));
+
+    private static string? PictureSize(CivitaiImageRecipe recipe) =>
+        recipe.Image.Width is int w && recipe.Image.Height is int h ? $"{w} × {h}" : null;
+
+    /// <summary>"{w} × {h} · {base model}", parts left out when unknown.</summary>
+    private static string SizeLine(CivitaiImageRecipe recipe) =>
+        string.Join(" · ", new[] { PictureSize(recipe), recipe.Image.BaseModel }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    private static string? Given(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
+
+    private static string? Number(double? value) => value?.ToString("0.###", CultureInfo.InvariantCulture);
+
+    /// <summary>A prompt field: its text, "Copy" (off when there is nothing to copy) and, for a long one, "Show all".</summary>
+    private RenderFragment TextField(string key, string label, string shown, string? copy) => __builder =>
+    {
+        var isLong = shown.Length > LongText;
+        var expanded = _expanded.Contains(key);
+        <div class="rc-field @key">
+            <span class="rc-label">@label</span>
+            <div class="prompt @(isLong && !expanded ? "collapsed" : null)">
+                <span class="rc-text">@shown</span>
+                <div class="rc-tools">
+                    <button type="button" class="b rc-copy" disabled="@(copy is null)" @onclick="() => CopyAsync(copy)">Copy</button>
+                    @if (isLong)
+                    {
+                        <button type="button" class="text-button rc-more" @onclick="() => Toggle(key)">@(expanded ? "Show less" : "Show all")</button>
+                    }
+                </div>
+            </div>
+        </div>
+    };
+
+    private void Toggle(string key)
+    {
+        if (!_expanded.Remove(key))
+            _expanded.Add(key);
+    }
+
+    private Task CopyAsync(string? text) => text is null ? Task.CompletedTask : Clipboard.SetTextAsync(text);
+
+    // ---------- events: raised on any thread, worked on the page's dispatcher ----------
+
+    private void OnModeChanged() => _ = Post(() =>
+    {
+        Rebuild();
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
+
+    // A job's state changed: the rows follow at once (Downloading), and what is installed is read again (a file arrived).
+    private void OnDownloadsChanged() => _ = Post(() =>
+    {
+        Rebuild();
+        StateHasChanged();
+        return RefreshInstalledAsync();
+    });
+
+    private void OnLibraryChanged() => _ = Post(RefreshInstalledAsync);
+
+    // The library opened (or failed): what is installed is read, without asking Civitai anything.
+    private void OnDatabaseChanged()
+    {
+        if (!Database.Status.IsOpening())
+            _ = Post(RefreshInstalledAsync);
+    }
+
+    /// <summary>
+    /// Runs the work on the page's dispatcher. An event already on its way when the page went does nothing, and never
+    /// throws into the thread that raised it.
+    /// </summary>
+    private Task Post(Func<Task> work)
+    {
+        if (_disposed)
+            return Task.CompletedTask;
+
+        try
+        {
+            return InvokeAsync(async () =>
+            {
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    // Not lost in a discarded task: the circuit handles it like any other component error.
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+            return Task.CompletedTask;
+        }
+    }
+}

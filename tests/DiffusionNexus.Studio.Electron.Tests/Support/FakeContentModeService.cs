@@ -13,6 +13,9 @@ internal sealed class FakeContentModeService : IContentModeService
 
     public event Action? Changed;
 
+    /// <summary>How many handlers listen: a component that was disposed must have let go.</summary>
+    public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
     public Task LoadAsync(CancellationToken ct = default)
     {
         Loads++;

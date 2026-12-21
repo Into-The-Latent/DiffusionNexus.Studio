@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
@@ -7,11 +8,25 @@ namespace DiffusionNexus.Studio.Electron.Services.Downloads;
 /// <summary>
 /// A Civitai model link in the search box (#43): the list's first group shows the model it names, and a click on it opens
 /// the download dialog. <see cref="Find"/> answers at once; the lookup runs behind it, 400 ms after the last different
-/// link, one at a time, and the answer is kept for a while so typing never sends a call per key.
+/// link, one at a time, and the answer is kept for a while so typing never sends a call per key. A picture link (#48) is
+/// one row in the same group, "Open its recipe", which opens the recipe page without a lookup.
 /// </summary>
 public sealed class CivitaiLinkSearchSource : ISearchSource
 {
     public const string LookingUp = "Looking it up on Civitai";
+
+    /// <summary>The row of a picture link (#48).</summary>
+    public const string OpenRecipeText = "Open its recipe";
+
+    /// <summary>
+    /// The picture a text links to (<c>/images/{id}</c> on a Civitai host, as <see cref="CivitaiLinkQuery"/> reads it); null
+    /// for anything else: a bare number, a post, a model.
+    /// </summary>
+    public static long? PictureIdOf(string? text) =>
+        CivitaiLinkQuery.TryParse(text, out var query) && query is { IsImageLink: true } ? query.ImageId : null;
+
+    /// <summary>The recipe page of a picture (#48).</summary>
+    public static string RecipeHref(long imageId) => $"recipe/{imageId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
     private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(400);
 
@@ -61,6 +76,10 @@ public sealed class CivitaiLinkSearchSource : ISearchSource
 
     public SearchAnswer Find(string text, ContentMode mode)
     {
+        // A picture link (#48): one row that opens its recipe page, which asks Civitai when it opens; nothing is asked here.
+        if (PictureIdOf(text) is { } imageId)
+            return new SearchAnswer([new SearchEntry(OpenRecipeText, RecipeHref(imageId), Detail: $"Picture {imageId} on Civitai")]);
+
         if (!_offers.IsModelLink(text))
             return new SearchAnswer([]);
 

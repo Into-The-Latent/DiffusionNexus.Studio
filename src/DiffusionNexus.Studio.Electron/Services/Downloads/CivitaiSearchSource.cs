@@ -8,7 +8,8 @@ namespace DiffusionNexus.Studio.Electron.Services.Downloads;
 /// Civitai in the search box (#44), the last group on every page: "Search Civitai for …" opens Browse Civitai with the
 /// text, and for a model link "Show it in Browse Civitai" stands under the link's own row (the dialog, #43). Nothing is
 /// asked here: Browse asks once it opens. On Browse itself the row is left out (<see cref="SearchIndex.Find"/>), because
-/// that page already searches the text. A Hugging Face link (#46) gets no row: it is a download, not a Civitai search.
+/// that page already searches the text. A Hugging Face link (#46) gets no row: it is a download, not a Civitai search; nor
+/// does a Civitai picture link (#48): it opens its recipe.
 /// </summary>
 public sealed class CivitaiSearchSource : ISearchSource
 {
@@ -24,7 +25,8 @@ public sealed class CivitaiSearchSource : ISearchSource
     public SearchAnswer Find(string text, ContentMode mode)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (HuggingFaceLink.KindOf(text) != HuggingFaceLinkKind.None)
+        // A picture link (#48) opens its recipe from the link's own row; it is no search of Civitai either.
+        if (HuggingFaceLink.KindOf(text) != HuggingFaceLinkKind.None || CivitaiLinkSearchSource.PictureIdOf(text) is not null)
             return new SearchAnswer([]);
 
         var row = CivitaiOffers.IsModelLinkText(text)

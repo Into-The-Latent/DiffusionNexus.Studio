@@ -9,6 +9,7 @@ using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Library;
+using DiffusionNexus.Studio.Electron.Services.Recipes;
 using DiffusionNexus.Studio.Electron.Updates;
 using ElectronNET.API;
 using ElectronNET.API.Entities;
@@ -104,6 +105,9 @@ LibraryImageEndpoint.Map(app);
 
 // The datasets' pictures and videos, by a key Studio gave out only (/datasets-media/{key}?size=thumb|full).
 DatasetMediaEndpoint.Map(app);
+
+// A saved recipe's picture, by the picture's id only (/recipes/pictures/{id}, #48).
+RecipePictureEndpoint.Map(app);
 
 // Read the remembered settings before anything renders. The prerender would otherwise draw the
 // first page with the defaults (SFW, sidebar open) while the file is still being read, and flip after

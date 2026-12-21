@@ -723,6 +723,15 @@ html, body {
     font-weight: 600;
 }
 
+/* A row's second text ("Picture 143992601 on Civitai", #48): quieter, at the row's end, never cut before the title. */
+.sr-detail {
+    margin-left: auto;
+    flex: none;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
 .sr-all {
     font-size: 12px;
     color: var(--accent);
@@ -5216,6 +5225,373 @@ html, body {
 
 .bc-cannot {
     color: var(--muted);
+}
+
+/* ---------- The recipe page (#48, mockup "7 Recipe"): the picture on the left, the LoRAs and models and the generation
+   data on the right. Values from the mockup's .recipe, .resbox, .res, .resfoot, .facts and .prompt. ---------- */
+
+.rc-page {
+    font-size: 12.5px;
+    /* The page's own width decides the layout: the sidebar and the downloads panel take their share of the window. */
+    container-type: inline-size;
+}
+
+.rc-page .b {
+    padding: 4px 11px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.rc-page .b:hover:not(:disabled) {
+    border-color: #777;
+}
+
+.rc-page .b.go {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
+.rc-page .b.go:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+.rc-page .b:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.rc-asking,
+.rc-problem,
+.rc-withheld,
+.rc-notice {
+    margin: 0;
+    padding: 12px 18px 0;
+}
+
+.rc-problem,
+.rc-notice {
+    color: #ffd68a;
+}
+
+.rc-withheld {
+    padding-top: 40px;
+    color: var(--muted);
+    text-align: center;
+}
+
+.recipe {
+    display: grid;
+    grid-template-columns: minmax(230px, 320px) minmax(0, 1fr);
+    gap: 20px;
+    padding: 16px 18px 26px;
+    align-items: start;
+}
+
+.recipe h6 {
+    margin: 0 0 7px;
+    font-size: 10.5px;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.recipe section {
+    margin-bottom: 18px;
+}
+
+.rc-left p {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.rc-left .rc-by {
+    margin-top: 10px;
+    color: #ddd;
+}
+
+.rc-left .rc-source {
+    color: #8fd9a8;
+}
+
+.rc-left .rc-open {
+    margin-top: 10px;
+}
+
+.rc-pic {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 200px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #161616;
+}
+
+.rc-pic img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.rc-video {
+    color: var(--muted);
+}
+
+.rc-rating.sfw {
+    color: #9fe3d9;
+}
+
+.rc-rating.nsfw {
+    color: #ffb9b9;
+}
+
+.resbox {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: #1b1b1c;
+}
+
+.res {
+    display: grid;
+    grid-template-columns: 18px 36px minmax(0, 1fr) auto 96px;
+    gap: 10px;
+    align-items: center;
+    padding: 7px 10px;
+    border-bottom: 1px solid #2c2c2c;
+}
+
+.res .th {
+    width: 36px;
+    height: 36px;
+    border-radius: 5px;
+    background: #2a2a2a center 20% / cover;
+}
+
+.rc-name {
+    min-width: 0;
+}
+
+.rc-name-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.res .nm {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.res .mm {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.rc-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    max-width: 260px;
+    font-size: 11.5px;
+    text-align: right;
+}
+
+.rc-checking,
+.rc-note {
+    color: var(--muted);
+}
+
+.res .chip {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(31, 184, 166, .2);
+    color: #9fe3d9;
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.res .chip.grey,
+.res .chip.type {
+    background: #333;
+    color: #bbb;
+}
+
+.res .chip.have {
+    background: #1f5c3a;
+    color: #bff0cf;
+}
+
+.res .chip.ea {
+    background: #6b4a12;
+    color: #ffd68a;
+}
+
+.res .chip.paid {
+    background: #6a2424;
+    color: #ffb9b9;
+}
+
+.res .w {
+    color: #ddd;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.res .w.no {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.resbox .rc-hidden {
+    margin: 0;
+    padding: 9px 12px 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.resbox .rc-refusal {
+    margin: 0;
+    padding: 9px 12px 0;
+    color: #ff9b9b;
+}
+
+.resfoot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+}
+
+.resfoot span {
+    margin-right: auto;
+    color: #cfcfcf;
+}
+
+.rc-nores,
+.rc-nodata p {
+    margin: 0;
+    color: var(--muted);
+    line-height: 1.5;
+}
+
+.rc-nodata {
+    padding: 9px 11px;
+    border: 1px solid rgba(234, 179, 8, .4);
+    border-radius: 7px;
+    background: rgba(234, 179, 8, .1);
+}
+
+.rc-nodata p {
+    color: #ddd;
+}
+
+.rc-nodata .rc-readerror {
+    margin-top: 6px;
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+.rc-field {
+    margin-bottom: 10px;
+}
+
+.rc-label {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.prompt {
+    padding: 9px 11px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: #1b1b1c;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+/* The text's own line breaks stay; the markup's do not. */
+.prompt .rc-text {
+    white-space: pre-wrap;
+}
+
+.prompt.collapsed .rc-text {
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.rc-tools {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 7px;
+    white-space: normal;
+}
+
+.facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 8px;
+}
+
+.facts div {
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: #1b1b1c;
+    overflow-wrap: anywhere;
+}
+
+.facts div.wide {
+    grid-column: span 2;
+}
+
+.facts small {
+    display: block;
+    color: var(--muted);
+    font-size: 10.5px;
+}
+
+/* Narrow (1,000 px with the sidebar and the panel open): one column, the picture above, no wider than it needs. */
+@container (max-width: 760px) {
+    .recipe {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rc-left {
+        max-width: 320px;
+    }
+
+    .res {
+        grid-template-columns: 18px 36px minmax(0, 1fr) auto;
+    }
+
+    .res .w {
+        grid-column: 3 / -1;
+        text-align: left;
+    }
 }
 
 /* ---------------------------------------------------------------------------

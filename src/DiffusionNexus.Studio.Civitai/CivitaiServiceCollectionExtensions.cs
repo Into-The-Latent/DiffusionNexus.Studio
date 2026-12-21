@@ -62,6 +62,12 @@ public static class CivitaiServiceCollectionExtensions
             sp.GetRequiredService<CivitaiResponseCache>(),
             CivitaiCallLane.Background));
 
+        // A picture's recipe (#48): Civitai's page data for it (with the key, never redirected) and the picture file (no
+        // key; its own 2-minute limit per file, so the client has no overall timeout).
+        services.AddSingleton<ICivitaiSiteClient>(_ => new CivitaiSiteClient(
+            new HttpClient(CivitaiSiteClient.NewSiteHandler()),
+            new HttpClient(CivitaiSiteClient.NewPictureHandler()) { Timeout = Timeout.InfiniteTimeSpan }));
+
         return services;
     }
 }

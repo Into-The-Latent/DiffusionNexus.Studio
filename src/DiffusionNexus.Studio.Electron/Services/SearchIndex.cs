@@ -57,6 +57,7 @@ public static class SearchKinds
 /// A Civitai model to download (#43), or a Hugging Face file (#46): the row opens the download dialog and navigates nowhere.
 /// </param>
 /// <param name="HandOver">A text the opened page searches ("Search Civitai for …", #44); null when it opens unsearched.</param>
+/// <param name="Detail">A second, quieter text after the title ("Picture 143992601 on Civitai", #48); null for none.</param>
 public sealed record SearchEntry(
     string Title,
     string Href,
@@ -64,7 +65,8 @@ public sealed record SearchEntry(
     ViewerPicture? Picture = null,
     string? ItemKey = null,
     CivitaiModelRef? Model = null,
-    string? HandOver = null);
+    string? HandOver = null,
+    string? Detail = null);
 
 /// <summary>The link a download row stands for: a Civitai model, or a Hugging Face file (#46; the name stays from #43).</summary>
 public sealed record CivitaiModelRef(string Link);
