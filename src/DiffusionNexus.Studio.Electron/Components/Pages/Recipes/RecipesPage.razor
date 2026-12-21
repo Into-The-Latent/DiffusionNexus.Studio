@@ -387,9 +387,9 @@
         _problem = null;
         try
         {
-            var picks = missing.ToAsk
-                .GroupBy(a => a.Model.Id)
-                .Select(g => new OfferPick(Offers.OfferFor(g.First().Model, installed.Loras), [.. g.Select(a => a.VersionId).Distinct()]))
+            // One model per pick that lists every version asked of it, whichever recipe's snapshot named which (review round 1).
+            var picks = RecipeList.Picks(missing)
+                .Select(p => new OfferPick(Offers.OfferFor(p.Model, installed.Loras), p.VersionIds))
                 .ToList();
             var result = await Offers.RequestsAsync(picks, folder: null, sort: true, AskedBy);
             if (result.AlreadyInstalled.Count > 0 || result.Requests.Count == 0)

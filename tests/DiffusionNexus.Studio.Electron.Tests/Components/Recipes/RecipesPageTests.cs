@@ -534,6 +534,33 @@ public sealed class RecipesPageTests : BunitContext
         Session.Selection.Count.Should().Be(2, "the selection stays");
     }
 
+    // Review round 1: two recipes need two versions of one LoRA; the older recipe's saved model lists only the older version.
+    [Fact]
+    public void DownloadMissing_TwoSnapshotsOfOneModel_AddsWhatTheButtonSays()
+    {
+        var old = Model(10);
+        var v2 = old.ModelVersions[0] with
+        {
+            Id = 101,
+            Name = "v2",
+            Files = [old.ModelVersions[0].Files[0] with { Id = 1001, Name = "model-10-v2.safetensors", DownloadUrl = "https://civitai.com/api/download/models/101" }],
+        };
+        var newer = old with { ModelVersions = [v2, old.ModelVersions[0]] };
+        Add(Recipe(1, resources: [Uses(old)]), Today);
+        Add(Recipe(2, resources: [new CivitaiRecipeResource(101, v2, newer, new RecipeLoraUse("Model 10", null, 1, null), null)]), Today.AddHours(-2));
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Status(cut, 2).Should().Be("1 of 1 LoRAs missing"));
+        Select(cut, 1, 2);
+        Button(cut, ".rp-download").TextContent.Should().Be("Download missing LoRAs (2)");
+
+        Button(cut, ".rp-download").Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        _downloads.Added[0].Select(r => r.Url).Should().BeEquivalentTo(
+            ["https://civitai.com/api/download/models/100", "https://civitai.com/api/download/models/101"]);
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("2 downloads added"));
+    }
+
     [Fact]
     public void DownloadMissing_NamesWhatIsLeftOut()
     {
