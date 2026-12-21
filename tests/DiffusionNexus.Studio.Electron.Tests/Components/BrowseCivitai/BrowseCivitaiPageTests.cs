@@ -262,8 +262,9 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     }
 
     [Fact]
-    public void AnOlderVersionInstalled_IsSaid()
+    public void AnotherVersionInstalled_IsCounted()
     {
+        // #63: the other version is often for another base model, not an older one: the badge counts.
         var model = Model(1);
         var newer = model.ModelVersions[0] with { Id = 11, Name = "v2", PublishedAt = DateTimeOffset.Parse("2026-12-01T00:00:00Z") };
         _answer = _ => Task.FromResult(Page(model with { ModelVersions = [newer, model.ModelVersions[0]] }));
@@ -271,9 +272,28 @@ public sealed class BrowseCivitaiPageTests : BunitContext
 
         var cut = RenderWithCards(1);
 
-        cut.FindAll(".bc-badges .chip").Select(c => c.TextContent.Trim()).Should().Equal("Older version installed");
+        cut.FindAll(".bc-badges .chip").Select(c => c.TextContent.Trim()).Should().Equal("1 version installed");
         cut.Find(".bc-go").TextContent.Trim().Should().StartWith("Download v2");
         cut.Find(".bc-more").TextContent.Trim().Should().Be("2 ▾");
+    }
+
+    [Fact]
+    public void TheNewestAndAnotherInstalled_IsOneBadge_ThatAgreesWithTheDialog()
+    {
+        var model = Model(1);
+        var newer = model.ModelVersions[0] with { Id = 11, Name = "v2", PublishedAt = DateTimeOffset.Parse("2026-12-01T00:00:00Z") };
+        var newest = model.ModelVersions[0] with { Id = 12, Name = "v3", PublishedAt = DateTimeOffset.Parse("2026-12-10T00:00:00Z") };
+        _answer = _ => Task.FromResult(Page(model with { ModelVersions = [newest, newer, model.ModelVersions[0]] }));
+        _library.Installed = Installed(12, 10);
+
+        var cut = RenderWithCards(1);
+
+        cut.FindAll(".bc-badges .chip").Select(c => c.TextContent.Trim()).Should().Equal("2 versions installed");
+        cut.Find(".bc-go").TextContent.Trim().Should().Be("Installed");
+
+        // The dialog's rows say "Installed" for exactly the versions the badge counts (Review Focus 4).
+        cut.Find(".bc-more").Click();
+        Prompt.Current!.Offer!.Versions.Count(v => v.State == OfferState.Installed).Should().Be(2);
     }
 
     [Fact]

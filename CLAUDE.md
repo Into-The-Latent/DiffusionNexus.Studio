@@ -729,6 +729,9 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     and the dialog never disagree. Early access and Paid never stack. Each is hidden only by its own tick; "Show them"
     brings back exactly the number it names (what SFW mode hides is counted there only). A link ignores the ticks, never
     the mode.
+  - **One badge counts the installed versions** (#63, `BrowseCard.InstalledBadge`): "Installed" when the newest is the only
+    installed one, else "1 version installed" / "N versions installed" (the versions whose state is Installed, the dialog's
+    "Installed" rows). Never "older": the other version is often for another base model (owner).
 - **`BrowseSession`** (scoped, one per window): the filter, the search, the installed snapshot, the catalog's base models.
   Coming back asks Civitai nothing; an empty box gets the results' text back (`PageSearch.Restore`), and `keepScroll`
   puts the list's place back. The saved filter is read once, on the first visit in the circuit; nothing is asked in the

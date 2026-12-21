@@ -1200,3 +1200,8 @@ The owner tried the downloads for the first time and asked for four changes (pla
   dialog is about 500 px wide). `ModelHead` draws it as a Browse card does: an `img` (lazy, keyed by its address) in
   `.dl-pic` with the `onerror` class swap, and "No preview" / "Video preview" under it; no picture is `no-pic` from the
   start and no `img`. The background-image style is gone. The Hugging Face head has no picture and keeps its 62 px box.
+- **D2, "N versions installed":** a Browse card has one badge for what is installed, `BrowseCard.InstalledBadge` over
+  `InstalledVersions` (the versions whose state is Installed, as the dialog's rows say it): "Installed" when the newest is
+  the only installed one, else "1 version installed" / "N versions installed" (`LibraryText.Count`). "Older version
+  installed" is gone: the other version is often for another base model, not an older one. A LoRA and a model card follow
+  the same rule; the button and `CardAction` are unchanged.

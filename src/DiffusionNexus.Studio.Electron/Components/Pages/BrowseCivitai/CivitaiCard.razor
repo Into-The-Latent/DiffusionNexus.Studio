@@ -25,13 +25,10 @@
             {
                 <span class="chip new">Your link</span>
             }
-            @if (Card.Action == CardAction.Installed)
+            @if (Card.InstalledBadge is { } installed)
             {
-                <span class="chip have">Installed</span>
-            }
-            @if (Card.OlderInstalled)
-            {
-                <span class="chip have">Older version installed</span>
+                @* One badge counts the installed versions (#63): "Installed", or "2 versions installed". *@
+                <span class="chip have">@installed</span>
             }
             @if (Card.Result.IsEarlyAccess)
             {
