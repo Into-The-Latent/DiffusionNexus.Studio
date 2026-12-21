@@ -102,7 +102,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   a tile into view, keeping a list's scroll place per window (`keepScroll`, Browse Civitai), dropped files, a dialog's
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
-    `DatasetThumb`), which shows "No preview" when it fails to load. A Blazor handler would
+    `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
     cost one event handler per tile and a round trip per failed picture. No other inline script.
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so

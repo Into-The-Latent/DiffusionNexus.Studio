@@ -1190,3 +1190,13 @@ The second review found no big fault and two small ones; with it the review of #
   Text Encoder, UNet or Diffusion Model gets its type's kind, no primary file is lost); 1,500 random walks of ticks and
   picks in the dialog found no fault but S1; 45 of 49 mutations caught (the others: K20b and D10 above, one equivalent,
   one unreachable).
+
+### #63: changes after the first try (2026-12-21)
+
+The owner tried the downloads for the first time and asked for four changes (plan
+`plans/2026-12-21-downloads-first-try-changes.md`).
+
+- **D1, the dialog's picture is 120 × 160 px** (was 62 × 62: "way too small"; Civitai's pictures are mostly upright, the
+  dialog is about 500 px wide). `ModelHead` draws it as a Browse card does: an `img` (lazy, keyed by its address) in
+  `.dl-pic` with the `onerror` class swap, and "No preview" / "Video preview" under it; no picture is `no-pic` from the
+  start and no `img`. The background-image style is gone. The Hugging Face head has no picture and keeps its 62 px box.

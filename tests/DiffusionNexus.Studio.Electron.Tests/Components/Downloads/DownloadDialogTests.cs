@@ -296,11 +296,14 @@ public sealed class DownloadDialogTests : BunitContext
         _offers.Answers[Link] = new OfferAnswer(FakeCivitaiOffers.Sample(nsfw: true), OfferProblem.None, null);
         var cut = Open();
 
+        // An NSFW model without a safe picture (#63): no img at all, "No preview" from the start.
         cut.Markup.Should().NotContain("nsfw.jpeg");
-        cut.Find(".dl-model .th").GetAttribute("style").Should().BeNullOrEmpty();
+        cut.FindAll(".dl-model img").Should().BeEmpty();
+        cut.Find(".dl-model .dl-pic").ClassList.Should().Contain("no-pic");
 
         _mode.SetModeAsync(ContentMode.Nsfw);
-        cut.WaitForAssertion(() => cut.Find(".dl-model .th").GetAttribute("style").Should().Contain("nsfw.jpeg"));
+        cut.WaitForAssertion(() => cut.Find(".dl-model .dl-pic img").GetAttribute("src").Should().Contain("nsfw.jpeg"));
+        cut.Find(".dl-model .dl-pic").ClassList.Should().NotContain("no-pic");
     }
 
     [Fact]
@@ -309,7 +312,7 @@ public sealed class DownloadDialogTests : BunitContext
         _mode.Mode = ContentMode.Sfw;
         var cut = Open();
 
-        cut.Find(".dl-model .th").GetAttribute("style").Should().Contain("safe.jpeg");
+        cut.Find(".dl-model .dl-pic img").GetAttribute("src").Should().Contain("safe.jpeg");
     }
 
     [Fact]

@@ -1,9 +1,18 @@
 @using DiffusionNexus.Studio.Downloads.Civitai
 
 @* The page's picture, name and maker at the top of the download dialog. The picture is the one the dialog may show in
-   the content mode (none rather than an NSFW one in SFW mode). *@
+   the content mode (none rather than an NSFW one in SFW mode). 120 × 160 (#63: 62 × 62 was far too small), drawn the way
+   a Browse card draws its picture. *@
 <div class="dl-model">
-    <div class="th" style="@(Picture is { } url ? $"background-image:url('{CssSafe(url)}')" : null)"></div>
+    @* Keyed by the address: another picture (a mode switch) is a new element, without the "no-pic" a failed load added. *@
+    <div @key="Picture" class="dl-pic @(Picture is null ? "no-pic" : null)">
+        @if (Picture is not null)
+        {
+            @* The one allowed inline handler (CLAUDE.md, "The shell"): a picture that fails to load shows the text instead. *@
+            <img loading="lazy" alt="" src="@Picture" onerror="this.parentElement.classList.add('no-pic')" />
+        }
+        <span class="dl-nopic">@(Offer.IsVideoOnly ? "Video preview" : "No preview")</span>
+    </div>
     <div>
         <div class="t">@Offer.Name</div>
         <div class="m">@(string.IsNullOrEmpty(Offer.Creator) ? Offer.Type : $"{Offer.Type} · by {Offer.Creator}")</div>
@@ -14,8 +23,4 @@
     [Parameter, EditorRequired] public ModelOffer Offer { get; set; } = default!;
 
     [Parameter] public string? Picture { get; set; }
-
-    // The address goes into url('…'): a quote or a bracket must not end it.
-    private static string CssSafe(string url) =>
-        url.Replace("'", "%27", StringComparison.Ordinal).Replace("(", "%28", StringComparison.Ordinal).Replace(")", "%29", StringComparison.Ordinal);
 }
