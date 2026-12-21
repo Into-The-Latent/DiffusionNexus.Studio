@@ -82,7 +82,7 @@
             }
             @if (view.Hidden > 0)
             {
-                <p class="rp-hidden hidden-note">@HiddenText(view.Hidden)</p>
+                <p class="rp-hidden hidden-note">@HiddenText(view.Hidden, Session.View)</p>
             }
             @if (_problem is { } problem)
             {
@@ -303,8 +303,12 @@
             empty);
     }
 
-    private static string HiddenText(int count) =>
-        count == 1 ? "1 NSFW recipe hidden by SFW mode" : $"{LibraryText.Number(count)} NSFW recipes hidden by SFW mode";
+    /// <summary>
+    /// What SFW mode hides in this view: the note names its view, because the counter above it names the hidden ones of both
+    /// (review round 2).
+    /// </summary>
+    private static string HiddenText(int count, RecipesView view) =>
+        count == 1 ? $"1 NSFW recipe in {view} hidden by SFW mode" : $"{LibraryText.Number(count)} NSFW recipes in {view} hidden by SFW mode";
 
     /// <summary>The download button's title: what is left out, else what it does.</summary>
     private static string DownloadTitle(RecipeMissing? missing)

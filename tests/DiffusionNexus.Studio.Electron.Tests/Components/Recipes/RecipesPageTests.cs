@@ -270,6 +270,25 @@ public sealed class RecipesPageTests : BunitContext
         Button(cut, ".rp-kept").TextContent.Should().Be("★ Kept 2");
     }
 
+    // Review round 2: the counter names what the mode hides in both views, the note under it names its view.
+    [Theory]
+    [InlineData("History", "1 NSFW recipe in History hidden by SFW mode")]
+    [InlineData("Kept", "2 NSFW recipes in Kept hidden by SFW mode")]
+    public void SfwMode_TheNoteNamesItsView(string view, string note)
+    {
+        Add(Recipe(1, prompt: "a cat"), Today);
+        Add(Recipe(2, rating: 8, prompt: "a dog"), Today, kept: true);
+        Add(Recipe(3, rating: 8, prompt: "a bird"), Today);
+        Add(Recipe(4, rating: 8, prompt: "a fish"), Today, kept: true);
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+        if (view == "Kept")
+            Button(cut, ".rp-kept").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".rp-hidden").TextContent.Should().Be(note));
+        cut.Find(".rp-counter").TextContent.Should().Be("4 recipes · 4.0 MB on disk · 3 hidden by SFW mode");
+    }
+
     [Fact]
     public void TheCounter_SaysRecipeForOne()
     {
@@ -798,7 +817,7 @@ public sealed class RecipesPageTests : BunitContext
         var cut = RenderPage();
 
         cut.WaitForAssertion(() => Ids(cut).Should().BeEquivalentTo([1L, 4L]));
-        cut.Find(".rp-hidden").TextContent.Should().Be("2 NSFW recipes hidden by SFW mode");
+        cut.Find(".rp-hidden").TextContent.Should().Be("2 NSFW recipes in History hidden by SFW mode");
         Button(cut, ".rp-history").TextContent.Should().Be("History 2");
 
         _mode.SetModeAsync(ContentMode.Nsfw);
@@ -808,7 +827,7 @@ public sealed class RecipesPageTests : BunitContext
         _recipes.Put(new StoredRecipe(3, @"X:\Recipes\3", new SavedRecipe(1, Today, false, Recipe(3, rating: 1)), 10, null));
         _mode.SetModeAsync(ContentMode.Sfw);
         _recipes.RaiseChanged(3);
-        cut.WaitForAssertion(() => cut.Find(".rp-hidden").TextContent.Should().Be("1 NSFW recipe hidden by SFW mode"));
+        cut.WaitForAssertion(() => cut.Find(".rp-hidden").TextContent.Should().Be("1 NSFW recipe in History hidden by SFW mode"));
     }
 
     // ---------- the search ----------
@@ -852,7 +871,7 @@ public sealed class RecipesPageTests : BunitContext
     [InlineData("history", "No recipes yet. Paste the link of a Civitai picture into the search box and it lands here.", null)]
     [InlineData("kept", "Nothing kept yet. Use ★ on a recipe to keep it.", null)]
     [InlineData("no match", "No recipe matches.", null)]
-    [InlineData("no match, hidden", "No recipe matches.", "1 NSFW recipe hidden by SFW mode")]
+    [InlineData("no match, hidden", "No recipe matches.", "1 NSFW recipe in History hidden by SFW mode")]
     public async Task EmptyStates_SayWhy(string state, string empty, string? hidden)
     {
         switch (state)
