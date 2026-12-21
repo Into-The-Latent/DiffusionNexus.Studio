@@ -1,8 +1,10 @@
 using System.Globalization;
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Downloads.Civitai.Browse;
+using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
 using DiffusionNexus.Studio.Electron.Services.Downloads;
 
 namespace DiffusionNexus.Studio.Electron.Components.Pages.BrowseCivitai;
@@ -38,12 +40,12 @@ public sealed class BrowseCard
     /// <summary>The same model is the same card, whatever the instance: the selection survives a rebuild.</summary>
     public static IEqualityComparer<BrowseCard> ById { get; } = EqualityComparer<BrowseCard>.Create((a, b) => a?.ModelId == b?.ModelId, c => c.ModelId);
 
-    private BrowseCard(BrowseResult result, ModelOffer offer, CardAction action, bool olderInstalled, bool isActive, bool libraryUnavailable)
+    private BrowseCard(BrowseResult result, ModelOffer offer, CardAction action, int installedVersions, bool isActive, bool libraryUnavailable)
     {
         Result = result;
         Offer = offer;
         Action = action;
-        OlderInstalled = olderInstalled;
+        InstalledVersions = installedVersions;
         IsActive = isActive;
         LibraryUnavailable = libraryUnavailable;
     }
@@ -64,8 +66,30 @@ public sealed class BrowseCard
 
     public CardAction Action { get; }
 
-    /// <summary>The newest version is not installed, an older one is.</summary>
-    public bool OlderInstalled { get; }
+    /// <summary>How many of its versions are installed: the ones the dialog's rows say "Installed" for (#63).</summary>
+    public int InstalledVersions { get; }
+
+    /// <summary>
+    /// The one badge for what is installed (#63): "Installed" when the newest is the only installed version, else
+    /// "1 version installed" / "N versions installed"; null when none is. Never "older": the other version is often for
+    /// another base model (owner, 2026-12-21).
+    /// </summary>
+    public string? InstalledBadge =>
+        InstalledVersions == 0 ? null
+        : InstalledVersions == 1 && Newest?.State == OfferState.Installed ? "Installed"
+        : LibraryText.Count(InstalledVersions, "version", "versions") + " installed";
+
+    /// <summary>
+    /// SFW mode shows it though it is NSFW (#63): a pasted link's model. Its card has the "NSFW" badge and a safe picture,
+    /// else its picture blurred. The rule is <see cref="BrowseVisibility.IsShownThoughNsfw"/>.
+    /// </summary>
+    public bool IsShownThoughNsfw(ContentMode mode) => BrowseVisibility.IsShownThoughNsfw(Result, mode);
+
+    /// <summary>
+    /// Its picture is shown blurred in <paramref name="mode"/> (#63): shown though it is NSFW, without a safe picture to show
+    /// instead. The only way an NSFW picture is on screen in SFW mode, and never sharp.
+    /// </summary>
+    public bool IsBlurredIn(ContentMode mode) => IsShownThoughNsfw(mode) && Offer.SafePictureUrl is null && Offer.PictureUrl is not null;
 
     /// <summary>One of its versions is in the queue, running or waiting: the bar at the picture's foot.</summary>
     public bool IsActive { get; }
@@ -106,9 +130,9 @@ public sealed class BrowseCard
             _ => CardAction.NoFile,
         };
 
-        var olderInstalled = newest?.State != OfferState.Installed && offer.Versions.Skip(1).Any(v => v.State == OfferState.Installed);
+        var installedVersions = offer.Versions.Count(v => v.State == OfferState.Installed);
         return new BrowseCard(
-            result, offer, action, olderInstalled, queued, offer.IsLora && installed is InstalledKnowledge.Unavailable or InstalledKnowledge.Unreadable);
+            result, offer, action, installedVersions, queued, offer.IsLora && installed is InstalledKnowledge.Unavailable or InstalledKnowledge.Unreadable);
     }
 
     /// <summary>Whether the two show the same: the same answer from Civitai, the same flags and the same button.</summary>
@@ -116,7 +140,7 @@ public sealed class BrowseCard
         ReferenceEquals(Result.Model, other.Result.Model)
         && Result == other.Result
         && Action == other.Action
-        && OlderInstalled == other.OlderInstalled
+        && InstalledVersions == other.InstalledVersions
         && IsActive == other.IsActive
         && LibraryUnavailable == other.LibraryUnavailable
         && Offer.Versions.Select(v => v.State).SequenceEqual(other.Offer.Versions.Select(v => v.State));

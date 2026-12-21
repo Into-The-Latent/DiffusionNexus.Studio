@@ -315,7 +315,7 @@ else if (_offer is { } model)
             else
             {
                 @* The subfolder the sorting adds is in the accent colour. *@
-                <div class="path">@Root@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
+                <div class="path">@ShownRoot(Root, subfolder)@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
                 <div class="why">
                     @(IsBeside ? "Beside the version you have."
                         : _folder is null ? "Your LoRA folder for downloads, sorted as set in Settings."
@@ -357,7 +357,8 @@ else if (_offer is { } model)
             }
             else if (DownloadFolders.ForModels(_settings) is { } root)
             {
-                <div class="path">@root@Separator<em>@(Ask.Several is not null ? "kind" : kind is { } k ? ModelKinds.Subfolder(k) : null)</em></div>
+                var subfolder = Ask.Several is not null ? "kind" : kind is { } k ? ModelKinds.Subfolder(k) : null;
+                <div class="path">@ShownRoot(root, subfolder)@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
                 <div class="why">
                     @(Ask.Several is null && kind is { } named
                         ? $"Your folder for models. {ModelKinds.Plural(named)} have their own subfolder."
@@ -388,6 +389,14 @@ else if (_offer is { } model)
     [Parameter] public EventCallback<DownloadsAdded> OnAdded { get; set; }
 
     private const string Separator = "\\";
+
+    /// <summary>
+    /// The folder as "Goes to" shows it before a subfolder: without its trailing separators, so a folder that ends in one
+    /// ("F:\SoftwareTest\LAB\", #63) never reads "LAB\\Krea 2". With nothing after it, it is shown as it is (a bare "F:\").
+    /// Display only: the real target is made with Path.Combine.
+    /// </summary>
+    private static string? ShownRoot(string? root, string? subfolder) =>
+        root is not null && subfolder is { Length: > 0 } ? root.TrimEnd('\\', '/') : root;
 
     private bool _loading = true;
     private ModelOffer? _offer;
@@ -451,15 +460,21 @@ else if (_offer is { } model)
     /// <summary>How many files the button and the foot count: a model's ticked files, else the ticked versions.</summary>
     private int TickedCount => _hf is not null ? 1 : IsModel ? TickedFiles.Count : Ticked.Count;
 
-    /// <summary>The models of the dialog of several, each with its newest version, as far as the content mode shows them.</summary>
+    /// <summary>
+    /// The models of the dialog of several, each with its newest version, as far as the content mode shows them; all of them
+    /// for an ask that shows NSFW (#63: Browse shows a pasted link's NSFW model in SFW mode, and this dialog has no picture).
+    /// </summary>
     private List<(ModelOffer Offer, VersionOffer Version)> SeveralRows() =>
         [
             .. (_several ?? [])
-                .Where(o => o.Versions.Count > 0 && ContentRules.IsVisible(o.IsNsfw, ContentModes.Mode))
+                .Where(o => o.Versions.Count > 0 && (Ask.ShowNsfw || ContentRules.IsVisible(o.IsNsfw, ContentModes.Mode)))
                 .Select(o => (o, o.Versions[0])),
         ];
 
-    /// <summary>What the sorting adds for several models, by name: each one's own base model and category.</summary>
+    /// <summary>
+    /// What the sorting adds for several models, by name: each one's own base model and category, joined with a plain
+    /// separator as a real path is ("…\A\base model\category"; review round 1 of #63: " \ " read unevenly).
+    /// </summary>
     private string? SeveralSubfolder
     {
         get
@@ -470,7 +485,7 @@ else if (_offer is { } model)
             List<string> parts = [];
             if (_settings.LoraSortByBaseModel) parts.Add("base model");
             if (_settings.LoraSortByCategory) parts.Add("category");
-            return parts.Count == 0 ? null : string.Join(" \\ ", parts);
+            return parts.Count == 0 ? null : string.Join(Separator, parts);
         }
     }
 
@@ -1029,8 +1044,9 @@ else if (_offer is { } model)
         {
             _ = InvokeAsync(() =>
             {
-                // What SFW mode hides meanwhile is no longer chosen, also when it shows again.
-                if (Ask.Several is { } several)
+                // What SFW mode hides meanwhile is no longer chosen, also when it shows again. An ask that shows NSFW (#63)
+                // hides nothing, so a switch changes nothing for it.
+                if (Ask.Several is { } several && !Ask.ShowNsfw)
                     _tickedModels.ExceptWith(several.Where(o => !ContentRules.IsVisible(o.IsNsfw, ContentModes.Mode)).Select(o => o.ModelId));
 
                 StateHasChanged();

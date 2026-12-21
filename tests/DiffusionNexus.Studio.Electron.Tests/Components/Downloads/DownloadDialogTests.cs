@@ -23,6 +23,9 @@ public sealed class DownloadDialogTests : BunitContext
     private const string Root = @"X:\Fixture\Loras";
     private const long MB = 1024 * 1024;
 
+    // Under load (a whole solution's run) bunit's default second is not enough: as the Settings sections' tests (#63 review round 1).
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
     private readonly FakeCivitaiOffers _offers = new();
     private readonly FakeHuggingFaceOffers _hf = new();
     private readonly FakeDownloads _downloads = new();
@@ -64,7 +67,7 @@ public sealed class DownloadDialogTests : BunitContext
             .Add(d => d.Ask, ask ?? new DownloadAsk(Link, null, "a link"))
             .Add(d => d.OnClose, () => { _closed++; })
             .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
-        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty());
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().NotBeEmpty(), Patience);
         return cut;
     }
 
@@ -219,6 +222,44 @@ public sealed class DownloadDialogTests : BunitContext
         cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().StartWith(@"W:\Picked"));
     }
 
+    // #63: a folder that ends in a backslash (the owner's "F:\SoftwareTest\LAB\") read "LAB\\Krea 2". Display only: the
+    // real target is made with Path.Combine.
+    [Theory]
+    [InlineData(@"F:\SoftwareTest\LAB\", @"F:\SoftwareTest\LAB\Flux.1 D\Character", @"F:\SoftwareTest\LAB\")]
+    [InlineData(@"F:\", @"F:\Flux.1 D\Character", @"F:\")]
+    [InlineData(@"F:\SoftwareTest\LAB", @"F:\SoftwareTest\LAB\Flux.1 D\Character", @"F:\SoftwareTest\LAB")]
+    public void GoesTo_NeverDoublesTheSeparator(string root, string sorted, string unsorted)
+    {
+        _offers.Root = root;
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(root, true)] });
+        var cut = Open();
+
+        cut.Find(".dest .path").TextContent.Should().Be(sorted);
+        cut.Find(".dest .path em").TextContent.Should().Be(@"Flux.1 D\Character");
+
+        // Nothing follows the folder: it is shown as it is, a bare drive with its backslash.
+        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Do not sort").Click();
+        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(unsorted), Patience);
+    }
+
+    [Theory]
+    [InlineData(@"F:\Models\", @"F:\Models\checkpoints", @"F:\Models\")]
+    [InlineData(@"F:\", @"F:\checkpoints", @"F:\")]
+    public void AModelsGoesTo_NeverDoublesTheSeparator(string root, string withKind, string withoutKind)
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = [new(root, true, true)] } };
+        _offers.ModelRoot = root;
+        _offers.Answers[ModelLink] = new OfferAnswer(FakeCivitaiOffers.ModelSample(), OfferProblem.None, null);
+        var cut = Open(new DownloadAsk(ModelLink, null, "a link"));
+
+        cut.Find(".dest .path").TextContent.Should().Be(withKind);
+
+        // Without a kind nothing follows the folder: no separator after it.
+        _offers.Answers[ModelLink] = new OfferAnswer(FakeCivitaiOffers.ModelSample(proposed: null), OfferProblem.None, null);
+        var none = Open(new DownloadAsk(ModelLink, null, "a link"));
+        none.Find(".dest .path").TextContent.Should().Be(withoutKind);
+    }
+
     [Fact]
     public void NoLoraFolder_OffersSettings_AndDownloadIsOff()
     {
@@ -296,11 +337,15 @@ public sealed class DownloadDialogTests : BunitContext
         _offers.Answers[Link] = new OfferAnswer(FakeCivitaiOffers.Sample(nsfw: true), OfferProblem.None, null);
         var cut = Open();
 
+        // An NSFW model without a safe picture (#63): no img at all, "No preview" from the start.
         cut.Markup.Should().NotContain("nsfw.jpeg");
-        cut.Find(".dl-model .th").GetAttribute("style").Should().BeNullOrEmpty();
+        cut.FindAll(".dl-model img").Should().BeEmpty();
+        cut.Find(".dl-model .dl-pic").ClassList.Should().Contain("no-pic");
 
         _mode.SetModeAsync(ContentMode.Nsfw);
-        cut.WaitForAssertion(() => cut.Find(".dl-model .th").GetAttribute("style").Should().Contain("nsfw.jpeg"));
+        cut.WaitForAssertion(() => cut.Find(".dl-model .dl-pic img").GetAttribute("src").Should().Contain("nsfw.jpeg"), Patience);
+        cut.Find(".dl-model .dl-pic").ClassList.Should().NotContain("no-pic");
+        cut.Find(".dl-model .dl-pic img").GetAttribute("draggable").Should().Be("false");
     }
 
     [Fact]
@@ -309,7 +354,7 @@ public sealed class DownloadDialogTests : BunitContext
         _mode.Mode = ContentMode.Sfw;
         var cut = Open();
 
-        cut.Find(".dl-model .th").GetAttribute("style").Should().Contain("safe.jpeg");
+        cut.Find(".dl-model .dl-pic img").GetAttribute("src").Should().Contain("safe.jpeg");
     }
 
     [Fact]
@@ -384,8 +429,9 @@ public sealed class DownloadDialogTests : BunitContext
         cut.FindAll(".dl-ver .dl-ver-name .vm").Select(e => e.TextContent.Trim()).Should().Equal("v3 · Pony", "v2.0 · Krea 2");
         cut.FindAll(".dl-ver > .vm").Select(e => e.TextContent.Trim()).Should().Equal("100.0 MB", "228.0 MB");
         cut.FindAll(".dl-ver input").Should().OnlyContain(i => i.HasAttribute("checked"), "every free one is ticked");
-        cut.Find(".dest .path").TextContent.Should().Be(Root + @"\base model \ category");
-        cut.Find(".dest .path em").TextContent.Should().Be(@"base model \ category");
+        // Review round 1 of #63 (F5): one plain backslash between the parts, as a real path reads.
+        cut.Find(".dest .path").TextContent.Should().Be(Root + @"\base model\category");
+        cut.Find(".dest .path em").TextContent.Should().Be(@"base model\category");
         Foot(cut).Should().Be("2 files · 328.0 MB · 1000.0 GB free on X:");
         Go(cut).TextContent.Should().Be("Download 2");
     }
@@ -424,6 +470,65 @@ public sealed class DownloadDialogTests : BunitContext
         cut.WaitForAssertion(() => cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("A"));
         cut.FindAll("h4")[0].TextContent.Should().Be("1 LoRA");
         Go(cut).TextContent.Should().Be("Download");
+    }
+
+    // #63: "Download 1" for a pasted link's NSFW model in SFW mode. The ask says so; the dialog neither leaves it out nor
+    // unticks it, also when the mode is switched while it is open.
+    [Fact]
+    public void Several_ForAPastedLink_KeepsAnNsfwRow_InSfwMode()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(2, "B", nsfw: true)]) { ShowNsfw = true })
+            .Add(d => d.OnClose, () => { _closed++; })
+            .Add(d => d.OnAdded, n => { _added = n.Count; _leftOut = n.LeftOut; }));
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver").Should().ContainSingle(), Patience);
+
+        cut.FindAll("h4")[0].TextContent.Should().Be("1 LoRA");
+        cut.Find(".dl-ver input").HasAttribute("checked").Should().BeTrue();
+        cut.Find(".dl-ver input").HasAttribute("disabled").Should().BeFalse();
+        cut.FindAll(".dl-model img").Should().BeEmpty("the dialog of several shows no picture");
+
+        // A switch to NSFW and back changes nothing for such an ask.
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => cut.Find(".dl-ver input").HasAttribute("checked").Should().BeTrue(), Patience);
+        Go(cut).TextContent.Should().Be("Download");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1), Patience);
+        _downloads.Added.Should().ContainSingle().Which.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Several_WithoutShowNsfw_StillDropsAnNsfwRow_InSfwMode()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Render<DownloadDialog>(p => p
+            .Add(d => d.Ask, new DownloadAsk(null, null, "Browse", [Lora(1, "A"), Lora(2, "B", nsfw: true)]))
+            .Add(d => d.OnClose, () => { _closed++; }));
+
+        cut.WaitForAssertion(() => cut.FindAll(".dl-ver .vn").Select(e => e.TextContent.Trim()).Should().Equal("A"), Patience);
+    }
+
+    // #63: the one-model dialog of a pasted link's NSFW model ("▾", a double-click) keeps the rule of its head: the safe
+    // picture, or none, in SFW mode.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnNsfwOfferHandedOver_InSfwMode_ShowsTheSafePictureOrNone(bool hasSafe)
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var offer = FakeCivitaiOffers.Sample(nsfw: true) with { SafePictureUrl = hasSafe ? "https://image.civitai.com/x/width=450/safe.jpeg" : null };
+
+        var cut = Open(new DownloadAsk(null, offer, "Browse"));
+
+        cut.Markup.Should().NotContain("nsfw.jpeg");
+        if (hasSafe)
+            cut.Find(".dl-model .dl-pic img").GetAttribute("src").Should().Contain("safe.jpeg");
+        else
+            cut.FindAll(".dl-model img").Should().BeEmpty();
     }
 
     // ---------- review round 1 of #44: what cannot be downloaded is never offered ----------

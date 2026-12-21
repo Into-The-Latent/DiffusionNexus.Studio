@@ -68,6 +68,10 @@ public static class SearchKinds
 /// </param>
 /// <param name="HandOver">A text the opened page searches ("Search Civitai for …", #44); null when it opens unsearched.</param>
 /// <param name="Detail">A second, quieter text after the title ("Picture 143992601 on Civitai", #48); null for none.</param>
+/// <param name="AskedByLink">
+/// The user pasted this very item's link (#63, owner 2026-12-21: "The user should be in control of the app"): the content
+/// mode never hides it, and "N matches hidden by SFW mode" never counts it. Its source still picks a safe picture or none.
+/// </param>
 public sealed record SearchEntry(
     string Title,
     string Href,
@@ -76,7 +80,8 @@ public sealed record SearchEntry(
     string? ItemKey = null,
     CivitaiModelRef? Model = null,
     string? HandOver = null,
-    string? Detail = null);
+    string? Detail = null,
+    bool AskedByLink = false);
 
 /// <summary>The link a download row stands for: a Civitai model, or a Hugging Face file (#46; the name stays from #43).</summary>
 public sealed record CivitaiModelRef(string Link);
@@ -176,7 +181,8 @@ public sealed class SearchIndex
 
     /// <summary>
     /// The groups with matches, or with a reason why they cannot answer. A blank query finds nothing. The content mode
-    /// filters centrally, before the count and the cap, so a hidden match takes no place and no number names it.
+    /// filters centrally, before the count and the cap, so a hidden match takes no place and no number names it. A pasted
+    /// link's own row (<see cref="SearchEntry.AskedByLink"/>, #63) is never hidden.
     /// </summary>
     /// <param name="page">
     /// The path of the page in front: a row that would hand the text to that very page is left out, because the page
@@ -194,7 +200,8 @@ public sealed class SearchIndex
         {
             var answer = source.Find(text, mode);
             var entries = page is null ? answer.Entries : [.. answer.Entries.Where(e => !HandsOverTo(e, page))];
-            var visible = ContentRules.Filter(entries, e => e.IsNsfw, mode);
+            // A pasted link's own row is never hidden (#63): the user asked for exactly that item.
+            var visible = ContentRules.Filter(entries, e => e.IsNsfw && !e.AskedByLink, mode);
             hidden += visible.HiddenCount;
             if (visible.Items.Count == 0 && answer.Message is null)
                 continue;

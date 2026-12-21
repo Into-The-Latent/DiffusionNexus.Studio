@@ -102,7 +102,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   a tile into view, keeping a list's scroll place per window (`keepScroll`, Browse Civitai), dropped files, a dialog's
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
-    `DatasetThumb`), which shows "No preview" when it fails to load. A Blazor handler would
+    `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
     cost one event handler per tile and a round trip per failed picture. No other inline script.
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
@@ -121,9 +121,20 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it.
   - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
     means for its items. SFW **hides** (never blurs), so hidden items cannot be selected or sent.
+  - **The one exception** (#63, the owner on 2026-12-21: "The user should be in control of the app… definitely show it"): on
+    Browse Civitai a model whose link the user pasted is shown in SFW mode though it is NSFW
+    (`BrowseVisibility.IsShownThoughNsfw`), with its safe picture, else its picture blurred (`.bc-blur`, no hover or click
+    takes it away), an "NSFW" badge and a line above the cards. **A link is a Civitai address, never a typed bare number**
+    (review round 2: a number is looked up as a model id and as a version id and can find a model nobody asked for; its
+    NSFW models are hidden and counted; `BrowseResult.IsPastedAddress`, `BrowseSearch.IsAddressLookup`). An NSFW picture
+    is never sharp in SFW mode, **and never draggable** (review round 2: a drag picture is the image's own bitmap without
+    the CSS blur; `draggable="false"` on the card's and the dialog head's `img`, `-webkit-user-drag: none` as the second
+    guard). Nothing else blurs: a text search still hides and counts NSFW models. The search box's row of that link is shown too
+    (`SearchEntry.AskedByLink`): it says "NSFW" after the name and has the safe picture or the grey icon, never a blur.
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
-  - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts.
+  - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts. An entry with
+    `AskedByLink` (a pasted link's own row, #63) is never hidden and never counted as hidden.
 - **Selection** (slice 4, design `docs/superpowers/specs/2026-12-07-shared-selection-design.md`):
   every selectable list uses `SelectableGrid<TItem>` + `SelectionModel<T>` (Core) + `SelectionBar`
   (`Components/Grid/`). **No module handles selection clicks or keys itself.**
@@ -328,6 +339,8 @@ same format**: both apps work on them side by side. There is no database and no 
 
 #42 (plan `docs/superpowers/plans/2026-12-18-settings-folders-and-keys.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).
 The Settings page shows and changes the LoRA folders, the model folders, the folder rule for downloads and the two keys.
+Browse Civitai's row "Downloads go to" (#63, `BrowseTarget`) edits the same settings (the LoRA download folder, the two
+subfolder ticks, the model folders' `isDefault` mark) through the same store calls: one value, two places to set it.
 
 - **The values stay in `settings.json` under the keys the import writes** (`loraFolders`, `baseModelFolders`,
   `civitaiApiKeyProtected`, `huggingfaceApiKeyProtected`), so imported values show up unchanged; new are `loraDownloadFolder`,
@@ -529,7 +542,13 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     `RequestsAsync(picks)` read the library once for all models; the dialog of several uses them (opening, adding). Its
     waiting line says "Asking Civitai" only for a link; a handed-over offer and several say "Checking your library".
 - **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the footer, the panel
-  and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere, and "N hidden by SFW mode".
+  and the dialog go through `ContentRules`; in SFW mode no NSFW picture anywhere (the one exception is Browse's blurred card of
+  a pasted link, never sharp), and "N hidden by SFW mode".
+  - **`DownloadAsk.ShowNsfw`** (#63): Browse's "Download {n}" of a pasted address (never a bare number) sets it (`DownloadPrompt.Ask(offers, askedBy,
+    showNsfw)`), because the page shows that NSFW model in SFW mode. The dialog of several then neither leaves out nor
+    unticks an NSFW row, also when the mode is switched while it is open; it shows no picture. Without it the dialog of
+    several leaves out and unticks what SFW mode hides, as before. The one-model dialog ("▾", a double-click) keeps its
+    head's rule: the safe picture or "No preview".
 - **The search box:** a Civitai model link is the first group ("Civitai link", `CivitaiLinkSearchSource`, looked up 400 ms
   after the last different link, one lookup at a time, kept five minutes); it never narrows the page; Enter or a click opens
   the dialog. The LoRA Viewer marks a card whose file arrived in this session "New" (`NewLoraMarks`) until it is opened or
@@ -727,8 +746,18 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     not be read." with "Try again"), never "no more pages".
   - Installed, early access and paid are the newest version's, by the offers' rule (`CivitaiOffers.StateOf`): a card, a tick
     and the dialog never disagree. Early access and Paid never stack. Each is hidden only by its own tick; "Show them"
-    brings back exactly the number it names (what SFW mode hides is counted there only). A link ignores the ticks, never
-    the mode.
+    brings back exactly the number it names (what SFW mode hides is counted there only). **A link ignores the ticks and the
+    mode** (#63, the shell's one exception; the mode only for an address, never a bare number, review round 2): its NSFW
+    model is shown in SFW mode, never "hidden by SFW mode" (`HiddenBySfw` counts only what is really hidden); the card shows
+    the safe picture, else its picture blurred (`BrowseCard.IsBlurredIn`; the tile takes that picture's ratio), and the
+    badge "NSFW" first; the notes say "This model is marked NSFW on Civitai. It is shown because you pasted its link; in SFW
+    mode its picture is a safe one or blurred." (`.bc-link-nsfw`; one address finds one model at most, so there is no
+    plural). The card asks the rule with its `SafeOnly`, so a mode switch renders it as before; its picture box is keyed by
+    the address and the blur, so a switch makes a new box (a "no-pic" the browser added stays true). A bare number's
+    "Download {n}" does not set `ShowNsfw`.
+  - **One badge counts the installed versions** (#63, `BrowseCard.InstalledBadge`): "Installed" when the newest is the only
+    installed one, else "1 version installed" / "N versions installed" (the versions whose state is Installed, the dialog's
+    "Installed" rows). Never "older": the other version is often for another base model (owner).
 - **`BrowseSession`** (scoped, one per window): the filter, the search, the installed snapshot, the catalog's base models.
   Coming back asks Civitai nothing; an empty box gets the results' text back (`PageSearch.Restore`), and `keepScroll`
   puts the list's place back. The saved filter is read once, on the first visit in the circuit; nothing is asked in the
@@ -759,6 +788,23 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   400 ms after the last key. Elsewhere the last group is Civitai: "Search Civitai for …", or "Show it in Browse Civitai"
   under a link's dialog row; such a row hands its text over (`SearchEntry.HandOver`) and is left out on the page it would
   hand it to (`SearchIndex.Find(…, page)`).
+- **"Downloads go to"** (#63, `BrowseTarget`, its own row `.bc-target` between the toolbar and the notes): a select of this
+  side's enabled folders with a path (the option's value is the entry's place, the selected one `DownloadFolders.ForLorasAt`
+  / `ForModelsAt`) and, on the LoRA side, the ticks "Base model folder" and "Category folder" (the old app's "Create Base
+  Model Folder" / "Create Category Folder", on by default). It saves into the very settings the Settings page shows
+  (`SaveLoraDownloadFolderAsync`, `SaveLoraSortAsync`; on the Models side the `isDefault` mark through
+  `EditBaseModelFoldersAsync`, by place and only when that place still holds that path, raising `ModelFolderChanges`), as
+  the Settings sections do: one step after the other, a failed save says "The settings could not be saved: …" and draws
+  the control anew, read again on `WindowFocus.Returned`, `LoraFolderChanges`, `ModelFolderChanges` and a new phase of
+  the import (`ILegacyImportService.Changed`, compared by phase, review round 1), nothing read in the static prerender.
+  Without a usable folder it says "No LoRA folder is set." / "No model folder is set." with "Open Settings". **No example
+  path and no preview, on purpose** (owner). The one click and the dialog read the settings when they run, so the row
+  needs no link to them.
+  - **The select is always a new element with the options that match its value** (review round 1, F1): keyed by the
+    side, the generation and every option it shows (`BrowseTarget.KeyOf`), its options keyed by place. A browser applies a
+    select's value only until one option matches; options rewritten in place under the same value (a side switch, a
+    folder switched off in another window) left it showing another folder than the one downloads go to. bunit reads the
+    `value` attribute and cannot see this; the tests pin the key (`SelectKey`), and the check is a headless browser.
 - **Downloading:** the one click takes the newest version, free, to the settings' folder, sorted as set ("… is downloading
   to Krea 2\Character", with "Show"); without a LoRA folder the dialog opens instead. "Download {n}" opens the dialog of
   several (`DownloadPrompt.Ask(offers, askedBy)`, each model's newest version, also for one); only its additions clear the

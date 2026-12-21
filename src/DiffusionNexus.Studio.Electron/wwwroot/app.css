@@ -4183,16 +4183,60 @@ html, body {
 .dl-model {
     display: flex;
     gap: 12px;
-    align-items: center;
+    align-items: flex-start;
     margin: 2px 0 4px;
 }
 
+/* A Hugging Face file's head (#46): no picture, a plain box. */
 .dl-model .th {
     width: 62px;
     height: 62px;
     flex: none;
     border-radius: 8px;
     background: #2a2a2a center 20% / cover;
+}
+
+/* A Civitai page's picture (#63): 120 × 160, as a Browse card draws it; Civitai's pictures are mostly upright. */
+.dl-model .dl-pic {
+    position: relative;
+    width: 120px;
+    height: 160px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 8px;
+    background: #2a2a2a;
+}
+
+.dl-model .dl-pic img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+    /* Never dragged (review round 2 of #63, G1): the img also carries draggable="false". */
+    -webkit-user-drag: none;
+    user-select: none;
+}
+
+/* "No preview" (or "Video preview"): no picture, or one that failed to load (the img's onerror adds no-pic). */
+.dl-model .dl-nopic {
+    display: none;
+    padding: 0 8px;
+    color: var(--muted);
+    font-size: 11.5px;
+    text-align: center;
+}
+
+.dl-model .dl-pic.no-pic img {
+    display: none;
+}
+
+.dl-model .dl-pic.no-pic .dl-nopic {
+    display: block;
 }
 
 .dl-model .t {
@@ -4935,9 +4979,75 @@ html, body {
     color: #ff9b9b;
 }
 
+/* "Downloads go to" (#63): a row of its own under the filter, so it never widens the header or the toolbar. The select
+   shrinks and cuts a long path (its title holds the whole one); a tick never wraps inside its label. */
+.bc-target {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.bc-target-label {
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.bc-target select {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 420px;
+    height: 26px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: #1f1f1f;
+    border: 1px solid #3a3a3a;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bc-target select:hover {
+    border-color: #4a4a4a;
+}
+
+.bc-target-tick {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bc-target-tick input {
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.bc-target-none {
+    color: var(--muted);
+}
+
+.bc-target-error {
+    color: #ff9b9b;
+}
+
 .bc-notes .bc-count {
     color: var(--text);
     font-weight: 600;
+}
+
+/* A pasted link's NSFW model in SFW mode (#63): the line says why it shows, in the "NSFW" chip's colour. */
+.bc-notes .bc-link-nsfw {
+    color: #f3b8c2;
 }
 
 /* The cards and "Load more" scroll together, so more cards land under the ones there and the place is kept. */
@@ -4986,6 +5096,10 @@ html, body {
     height: 100%;
     object-fit: cover;
     object-position: center 20%;
+    /* Never dragged (review round 2 of #63, G1): a drag picture is the sharp bitmap, without the blur. The img also carries
+       draggable="false"; this is the second guard. */
+    -webkit-user-drag: none;
+    user-select: none;
 }
 
 .bc-pic::after {
@@ -5009,6 +5123,17 @@ html, body {
 
 .bc-pic.no-pic .bc-nopic {
     display: block;
+}
+
+/* A pasted link's NSFW model in SFW mode without a safe picture (#63): its picture blurred, enlarged so the blur has no
+   soft edge, and clipped to its box (the card's text sits under it). No hover or click takes the blur away. */
+.bc-pic.bc-blur {
+    overflow: hidden;
+}
+
+.bc-pic.bc-blur img {
+    filter: blur(28px) saturate(.7);
+    transform: scale(1.25);
 }
 
 .bc-badges {
@@ -5052,6 +5177,13 @@ html, body {
     background: var(--accent);
     color: #05221f;
     font-weight: 700;
+}
+
+/* "NSFW" (#63): a pasted link's NSFW model shown in SFW mode; a muted red, beside the other chips. */
+.bc-card .chip.nsfw {
+    background: #5a2a32;
+    color: #f3b8c2;
+    font-weight: 600;
 }
 
 .bc-low {

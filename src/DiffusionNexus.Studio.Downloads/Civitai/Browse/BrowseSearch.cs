@@ -82,6 +82,12 @@ public sealed class BrowseSearch
 
     public bool IsLinkLookup => Link is not null;
 
+    /// <summary>
+    /// The lookup is of a pasted Civitai address, not of a typed bare number (review round 2 of #63): only an address's model
+    /// is shown in SFW mode though it is NSFW (<see cref="BrowseVisibility.IsShownThoughNsfw"/>).
+    /// </summary>
+    public bool IsAddressLookup => Link is { IsBareId: false };
+
     /// <summary>Everything loaded, each model once, in the order to show. A new list after every change.</summary>
     public IReadOnlyList<CivitaiModel> Models => Volatile.Read(ref _models);
 

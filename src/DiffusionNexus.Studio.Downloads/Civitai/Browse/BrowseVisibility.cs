@@ -11,11 +11,19 @@ namespace DiffusionNexus.Studio.Downloads.Civitai.Browse;
 /// disjoint: a version paid for good is Paid only.
 /// </summary>
 /// <param name="IsLinked">The model came from a pasted link or id ("Your link").</param>
-public sealed record BrowseResult(CivitaiModel Model, bool IsNsfw, bool IsInstalled, bool IsEarlyAccess, bool IsPaid, bool IsLinked);
+public sealed record BrowseResult(CivitaiModel Model, bool IsNsfw, bool IsInstalled, bool IsEarlyAccess, bool IsPaid, bool IsLinked)
+{
+    /// <summary>
+    /// The model came from a pasted Civitai address, not from a typed bare number (review round 2 of #63): only then does SFW
+    /// mode show it though it is NSFW (<see cref="BrowseVisibility.IsShownThoughNsfw"/>). A bare number is looked up as a
+    /// model id and as a version id, so it can find a model nobody asked for.
+    /// </summary>
+    public bool IsPastedAddress { get; init; }
+}
 
 /// <param name="Loaded">Every model the search loaded.</param>
 /// <param name="HiddenByFilter">Hidden by the three ticks and not by SFW mode: exactly what "Show them" brings back.</param>
-/// <param name="HiddenBySfw">Hidden by SFW mode, whatever the ticks say.</param>
+/// <param name="HiddenBySfw">Hidden by SFW mode, whatever the ticks say; never a pasted address's model, which SFW mode shows (#63).</param>
 /// <param name="Unreadable">Models Civitai sent in a shape that could not be read.</param>
 public sealed record BrowseCounts(int Loaded, int HiddenByFilter, int HiddenBySfw, int Unreadable);
 
@@ -47,7 +55,9 @@ public static class BrowseVisibility
     /// installed when <paramref name="finished"/> (the queue's finished jobs' keys) holds its newest version's own file, or
     /// the snapshot <paramref name="installed"/> holds it (review round 1).
     /// </summary>
-    public static BrowseResult? Judge(CivitaiModel model, InstalledLoras installed, bool isLinked, IReadOnlySet<string>? finished = null)
+    /// <param name="isPastedAddress">The link lookup is a Civitai address, not a bare number (review round 2 of #63); only with <paramref name="isLinked"/>.</param>
+    public static BrowseResult? Judge(
+        CivitaiModel model, InstalledLoras installed, bool isLinked, IReadOnlySet<string>? finished = null, bool isPastedAddress = false)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(installed);
@@ -66,7 +76,10 @@ public static class BrowseVisibility
                 state == OfferState.Installed,
                 state == OfferState.EarlyAccess,
                 state == OfferState.Paid,
-                isLinked);
+                isLinked)
+            {
+                IsPastedAddress = isLinked && isPastedAddress,
+            };
         }
         catch (Exception ex) when (ex is NullReferenceException or ArgumentNullException or InvalidOperationException)
         {
@@ -81,9 +94,28 @@ public static class BrowseVisibility
             || (!filter.ShowEarlyAccess && result.IsEarlyAccess)
             || (!filter.ShowPaid && result.IsPaid));
 
-    /// <summary>Whether its card is shown; the content mode applies to a linked model too.</summary>
+    /// <summary>
+    /// SFW mode shows it though it is NSFW: a model the user pasted the address of (#63, the owner on 2026-12-21: "The user
+    /// should be in control of the app"); an address, never a bare number (review round 2). Its card shows the safe picture,
+    /// else its picture blurred, and an "NSFW" badge. The one place for the exception: the card and the page ask it. A text
+    /// search's and a bare number's NSFW models stay hidden and counted.
+    /// </summary>
+    public static bool IsShownThoughNsfw(BrowseResult result, ContentMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.IsPastedAddress && result.IsNsfw && mode == ContentMode.Sfw;
+    }
+
+    /// <summary>
+    /// Whether its card is shown. The content mode hides an NSFW model in SFW mode, except one from a pasted address
+    /// (<see cref="IsShownThoughNsfw"/>); the ticks never hide a linked one (a bare number's too).
+    /// </summary>
     public static bool IsShown(BrowseResult? result, BrowseFilter filter, ContentMode mode) =>
-        result is not null && ContentRules.IsVisible(result.IsNsfw, mode) && !IsHiddenByFilter(result, filter);
+        result is not null && !IsHiddenBySfw(result, mode) && !IsHiddenByFilter(result, filter);
+
+    // What SFW mode really hides: never a pasted address's model, so "hidden by SFW mode" counts only what is not on screen.
+    private static bool IsHiddenBySfw(BrowseResult result, ContentMode mode) =>
+        !result.IsPastedAddress && !ContentRules.IsVisible(result.IsNsfw, mode);
 
     public static BrowseView View(
         IReadOnlyList<CivitaiModel> models,
@@ -95,7 +127,8 @@ public static class BrowseVisibility
         int unreadable,
         string? problem,
         string? text = null,
-        IReadOnlySet<string>? finished = null)
+        IReadOnlySet<string>? finished = null,
+        bool isAddress = false)
     {
         ArgumentNullException.ThrowIfNull(models);
         ArgumentNullException.ThrowIfNull(filter);
@@ -104,13 +137,13 @@ public static class BrowseVisibility
         int hiddenByFilter = 0, hiddenBySfw = 0, unjudged = 0;
         foreach (var model in models)
         {
-            if (model is null || Judge(model, installed, isLink, finished) is not { } result)
+            if (model is null || Judge(model, installed, isLink, finished, isAddress) is not { } result)
             {
                 unjudged++;
                 continue;
             }
 
-            if (!ContentRules.IsVisible(result.IsNsfw, mode)) hiddenBySfw++;
+            if (IsHiddenBySfw(result, mode)) hiddenBySfw++;
             else if (IsHiddenByFilter(result, filter)) hiddenByFilter++;
             else visible.Add(result);
         }

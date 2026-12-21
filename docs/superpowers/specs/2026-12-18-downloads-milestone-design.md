@@ -1190,3 +1190,125 @@ The second review found no big fault and two small ones; with it the review of #
   Text Encoder, UNet or Diffusion Model gets its type's kind, no primary file is lost); 1,500 random walks of ticks and
   picks in the dialog found no fault but S1; 45 of 49 mutations caught (the others: K20b and D10 above, one equivalent,
   one unreachable).
+
+### #63: changes after the first try (2026-12-21)
+
+The owner tried the downloads for the first time and asked for four changes (plan
+`plans/2026-12-21-downloads-first-try-changes.md`).
+
+- **D1, the dialog's picture is 120 × 160 px** (was 62 × 62: "way too small"; Civitai's pictures are mostly upright, the
+  dialog is about 500 px wide). `ModelHead` draws it as a Browse card does: an `img` (lazy, keyed by its address) in
+  `.dl-pic` with the `onerror` class swap, and "No preview" / "Video preview" under it; no picture is `no-pic` from the
+  start and no `img`. The background-image style is gone. The Hugging Face head has no picture and keeps its 62 px box.
+- **D2, "N versions installed":** a Browse card has one badge for what is installed, `BrowseCard.InstalledBadge` over
+  `InstalledVersions` (the versions whose state is Installed, as the dialog's rows say it): "Installed" when the newest is
+  the only installed one, else "1 version installed" / "N versions installed" (`LibraryText.Count`). "Older version
+  installed" is gone: the other version is often for another base model, not an older one. A LoRA and a model card follow
+  the same rule; the button and `CardAction` are unchanged.
+- **D3, "Downloads go to" on Browse Civitai:** a row of its own under the toolbar (`BrowseTarget`, `.bc-target`): a
+  select of the side's enabled folders with a path, by their place in the list, and on the LoRA side the ticks "Base
+  model folder" and "Category folder" ("bring back" the old app's `DownloadDestinationView` ticks, both on by default).
+  It edits the existing settings, never a new one: `LoraDownloadFolder` (`SaveLoraDownloadFolderAsync`), the two sort
+  flags (`SaveLoraSortAsync`, the tick that did not change keeps what the step before left), and on the Models side the
+  `IsDefault` mark (`EditBaseModelFoldersAsync`, by place and path, as `ModelFoldersSection` does; it raises
+  `ModelFolderChanges`). Its steps follow the Settings sections (one after the other, read again on the window's return,
+  on a folder change and on a new phase of the import, nothing in the prerender); a failed save says so and draws the
+  control anew (a new `@key`, which the tests read through `RenderedKeys`, as bunit cannot see what the browser keeps). The select is always a new element with the
+  options that match its value: keyed by the side, the generation and its options (review round 1, F1). No usable folder: "No LoRA folder is set." / "No model folder is set." and
+  "Open Settings". No example path, no preview (owner's order). The one click and the dialog read the settings when they
+  run, so a page test proves a folder chosen in the row and an unticked "Base model folder" decide the request's target.
+  The select cuts a long path (`max-width` 420 px, ellipsis; its title holds the whole path).
+- **The dialog's doubled backslash:** "Goes to" wrote `{root}\{subfolder}`, so a folder that ends in a backslash (the
+  owner's `F:\SoftwareTest\LAB\`) read `LAB\\Krea 2`. `DownloadDialog.ShownRoot` drops the root's trailing separators when
+  a subfolder follows, and no separator is written when nothing follows (a bare `F:\` reads `F:\`; a model without a kind
+  is the folder alone). Display only: the real target is made with `Path.Combine`.
+- **D4, a pasted link's model in SFW mode:** the owner ("The user should be in control of the app… show a warning or
+  something, or blur the image, but definitely show it"). `BrowseVisibility` never hides the result of a pasted
+  address by the content mode (an address, never a bare number: review round 2, G2; `BrowseResult.IsPastedAddress`):
+  `IsShown` and `View` change together, `HiddenBySfw` counts only what is hidden (0 for an address lookup), and
+  `IsShownThoughNsfw(result, mode)` (pasted address, NSFW, SFW mode) is the one place for the exception. The card asks it through
+  `BrowseCard.IsShownThoughNsfw` / `IsBlurredIn` with its `SafeOnly`, so its `ShouldRender` (a new card or a mode switch)
+  stays right without a new parameter: the safe picture when there is one, sharp; else its picture with `.bc-blur`
+  (`blur(28px) saturate(.7)`, `scale(1.25)`, the picture box clips it; no hover or click removes it); the badge "NSFW"
+  first. In NSFW mode nothing changes. The tile's ratio is the blurred picture's own (`PictureRatio`), else the safe one's
+  (in the Grid layout the ratio has no visible effect; it is kept for the Showcase layout). The notes say "This model is
+  marked NSFW on Civitai. It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred."
+  (review round 2: an address only, and one address finds one model at most, so no plural). "Download {n}" of an address asks with
+  `DownloadAsk.ShowNsfw`, so the dialog of several lists and keeps the row; the one click and the one-model dialog need
+  nothing new (its head shows the safe picture or "No preview").
+- **D5, the rest of SFW mode is unchanged:** a text search hides and counts NSFW models; the dialog's head, the Downloads
+  panel and the LoRA Viewer keep their rules.
+- **The search box's own "Civitai link" row follows D4:** the owner's words were "we hide it, but show one match hidden",
+  which is the drop-down's "1 match hidden by SFW mode". The row of a pasted link is never hidden
+  (`SearchEntry.AskedByLink`, set by `CivitaiLinkSearchSource`; `SearchIndex.Find` leaves such an entry in and does not
+  count it). In SFW mode the row of an NSFW model says "NSFW" after its name and has the safe picture or the grey icon,
+  never the NSFW picture and no blur. Every other source's NSFW match is hidden and counted as before.
+- **Tests:** `BrowseCardTests` (the badge table, the blur table), `BrowseTargetTests` (the row: options by place, the
+  fallback, each save, failures that draw the control anew, the Models side's mark by place and path, its raise, no
+  folder, no example path, nothing in the prerender, reads on return and on folder changes), `ModelHeadTests`, the
+  dialog's separator theories and its several-with-`ShowNsfw` tests, `BrowseVisibilityTests` (`View_ALink_IgnoresTheTicks_AndTheMode`
+  replaces the test that pinned the old rule; the link rule table), and page tests for the row's effect on the one
+  click, the side, and a pasted NSFW link in SFW mode (blurred, safe, mode switches, one click, "Download 1", a text
+  search unchanged).
+
+### #63 review round 1 (2026-12-21)
+
+The first review found one big and three small faults, and a screenshot one spacing flaw; all are fixed here.
+
+- **F1 (big), "Downloads go to" could show a folder that downloads do not go to:** the select was keyed by the generation
+  only and its options were not keyed. A browser applies a select's value only until one option matches; Blazor sends no
+  new value when it did not change, and rewrote the options in place. LoRA folders A, B with B chosen (value "1"), then
+  "Models" with a switched-off folder, M2 (the default, also value "1") and M3: the row showed M3, downloads went to M2.
+  A, B, C with B chosen, then A switched off in another window: the row showed C, downloads went to B. Now the select is
+  keyed by the side, the generation and every option it shows (`BrowseTarget.KeyOf`), and the options by their place,
+  so it is always made fresh with the options that match its value. bunit reads the `value` attribute and passed; the
+  tests now pin the key (`SelectKey`: new after a side switch and after a changed list under the same value, unchanged
+  after a tick). Proven in a headless browser (a copy of the Debug build, a scratch data folder, the headless shell,
+  the selected option read from the page and compared with `settings.json`): both ways WRONG before the fix, OK after.
+- **F2, flaky tests under load:** every wait of the #63 tests (`BrowseTargetTests`, the page and dialog tests of #63, the
+  page's and the dialog's shared open helpers) has a patience of 10 s, as the Settings sections' tests.
+- **F3, test gaps:** a card without a safe picture shows no picture in SFW mode (not linked, and linked but not NSFW: a
+  fall-back to the page's picture is caught); the row lets go of all four events when it goes (listener counts of the
+  singletons, the focus and the import) and reads nothing after; the plural line for two linked NSFW models (a bare
+  number that is a model and a version of another). `_shownThoughNsfw = 0` after a failed rebuild is not tested: the
+  page tests have no way to make the rebuild throw.
+- **F4, the row did not follow a running import:** it reads again on a new phase of the import
+  (`ILegacyImportService.Changed`, compared by phase, posted onto its dispatcher), exactly as the Settings sections, and
+  lets go of it when it goes.
+- **F5, uneven spacing in the dialog of several:** "Goes to" joined base model and category with " \ "; now with a plain
+  backslash (`…\A\base model\category`).
+
+### #63 review round 2 (2026-12-21)
+
+The second review found one big and four small faults; all are fixed here.
+
+- **G1 (big), the blurred picture could be dragged, and the drag picture was the sharp bitmap:** Chromium makes a drag
+  picture from the image's own bitmap, without the CSS blur, and a drop outside the window hands over the file. The card's
+  `img` and the dialog head's `img` carry `draggable="false"` always (as `DatasetThumb` does), and `.bc-pic img` /
+  `.dl-model .dl-pic img` have `-webkit-user-drag: none; user-select: none` as a second guard. Proven in a headless
+  browser (a copy of the Debug build before and after the fix, a scratch data folder, SFW mode, no key; an address of an
+  NSFW model without a safe picture pasted into the box): before, `draggable` true, `-webkit-user-drag: auto` and a
+  `dragstart` with `Files` after a press and an 80 px move; after, `draggable` false, `none` and no `dragstart`. The same
+  run looked for any other element that paints that address (an `src`, a background image, also of `::before` /
+  `::after`) with the drop-down open, on the page, with the tile selected and with the card's dialog open: only the blurred
+  card's own `img`. In the code the drop-down row takes the safe picture or none, the dialog head the safe picture or
+  "No preview", and the Downloads panel's and the waitlist's pictures belong to rows SFW mode hides.
+- **G2, a typed bare number counted as "a pasted link":** a number is looked up as a model id and as a version id, so it can
+  bring a model nobody asked for. The exception now needs an address (`BrowseSearch.IsAddressLookup`:
+  `Link is { IsBareId: false }`, handed to `BrowseVisibility.View` as `isAddress` and kept on `BrowseResult.IsPastedAddress`);
+  `HiddenBySfw`, the card, the page's line and "Download {n}"'s `ShowNsfw` follow that one flag. A bare number's NSFW models
+  are hidden and counted as before #63; "Your link" and the ticks rule for it stay. The search box gives a bare number no
+  row of its own (`CivitaiOffers.IsModelLink` refuses it), so `AskedByLink` is only ever an address's. One address finds one
+  model at most (`CivitaiLinkLookup.ResolveLinkAsync`, and a text with a blank is no link), so the plural line and its test
+  are gone.
+- **G3, "No preview" could be lost on a blurred card after a mode switch:** the picture box was keyed by the address alone,
+  which a blurred card keeps in both modes; the rewritten `class` dropped the `no-pic` the browser's `onerror` had added.
+  It is keyed by the address and the blur now.
+- **G4, the failed-save tests pinned a counter:** the test-only `Redraws` and `SelectKey` are gone. The tests read the real
+  `@key` of the row's elements from the render tree (`Support/RenderedKeys`, through the renderer's own
+  `GetCurrentRenderTreeFrames`): the select's key differs after a failed folder or model save, both ticks' keys differ after
+  a failed tick save, the options are keyed by their place, and a saved change keeps the keys. Taking the generation out of
+  the select's key, the key off the ticks, or the key off the options each fails a test now. The select's `title` is the
+  chosen folder's path (asserted).
+- **G5, one default wait left** in `DownloadDialogTests` (`SfwMode_ShowsNoNsfwPicture`): it has the patience now; no other
+  wait this branch added lacks it.

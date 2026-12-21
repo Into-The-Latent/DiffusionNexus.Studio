@@ -1,0 +1,324 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Data.Legacy
+@using DiffusionNexus.Studio.Electron.Components.Pages.Settings
+@using DiffusionNexus.Studio.Electron.Services
+@inject IStudioSettingsStore Settings
+@inject LoraFolderChanges LoraChanges
+@inject ModelFolderChanges ModelChanges
+@inject WindowFocus Focus
+@inject ILegacyImportService Import
+@inject NavigationManager Navigation
+
+@* Browse Civitai's "Downloads go to" (#63): which folder the downloads of this side go to, and on the LoRA side the two
+   subfolder ticks, picked on the page without going to Settings (owner: "the user should be able to pick and switch").
+   It edits the very settings the Settings page shows (loraDownloadFolder, loraSortByBaseModel, loraSortByCategory; the
+   isDefault mark of the model folders), through the same store calls, so the two never tell two stories. No example
+   path and no preview, on purpose (owner's order). The one click and the dialog read the settings when they run. *@
+@if (_settings is { } settings)
+{
+    var options = Options(settings);
+    var chosen = Models ? DownloadFolders.ForModelsAt(settings) : DownloadFolders.ForLorasAt(settings);
+    var selectKey = KeyOf(Models, _generation, options);
+    <div class="bc-target">
+        <span class="bc-target-label">Downloads go to</span>
+        @if (options.Count == 0)
+        {
+            <span class="bc-target-none">@(Models ? "No model folder is set." : "No LoRA folder is set.")</span>
+            <button type="button" class="text-button" @onclick="OpenSettings">Open Settings</button>
+        }
+        else
+        {
+            @* The value is the entry's place in the list: a list may hold one folder twice. The select is a new element
+               whenever its side, its options or the generation change (review round 1 of #63, F1): a browser applies a
+               select's value only until one option matches, so options rewritten in place under the same value (a side
+               switch, a folder switched off elsewhere) left it on another folder than the one downloads go to. A change
+               that was not saved is drawn again from what the file holds. The options are keyed by their place too.
+               The title holds the whole path: a long one is cut with an ellipsis in the row. *@
+            <select @key="selectKey" aria-label="Downloads go to" title="@options.FirstOrDefault(o => o.At == chosen).Path"
+                    value="@Text(chosen)" @onchange="ChooseAsync">
+                @foreach (var (at, path) in options)
+                {
+                    <option @key="at" value="@Text(at)">@path</option>
+                }
+            </select>
+        }
+        @if (!Models)
+        {
+            @* The old app's "Create Base Model Folder" / "Create Category Folder", both on by default. *@
+            <label class="bc-target-tick" title="A subfolder named after the LoRA's base model"><input type="checkbox" class="bc-by-base" @key="_generation"
+                   checked="@settings.LoraSortByBaseModel" @onchange="e => SetSortAsync(e.Value is true, null)" /> Base model folder</label>
+            <label class="bc-target-tick" title="A subfolder named after the LoRA's category"><input type="checkbox" class="bc-by-category" @key="_generation"
+                   checked="@settings.LoraSortByCategory" @onchange="e => SetSortAsync(null, e.Value is true)" /> Category folder</label>
+        }
+        @if (_error is not null)
+        {
+            <span class="bc-target-error" role="alert">@_error</span>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>The Models side (#46): the model folders, without ticks. The page passes its filter's side.</summary>
+    [Parameter] public bool Models { get; set; }
+
+    // The settings as the file held them at the last read or change; null until read (never in the static prerender).
+    private StudioSettings? _settings;
+    private string? _error;
+
+    // A new number draws the select and the ticks anew (their @key): the browser keeps what was clicked, and a change that
+    // was not saved must not stay on screen.
+    private int _generation;
+    private bool _disposed;
+
+    // The phase of the import last seen: a new one may bring the old app's folders, a step inside a phase does not.
+    private ImportPhase _phase;
+
+    // True while this row raises ModelFolderChanges itself (the handlers run inside Raise, on this thread).
+    private bool _raising;
+
+    // One step after the other, as the Settings sections do: the reads and the changes. A change queued here is saved also
+    // after the page was left; only the row's own display is then not updated.
+    private Task _steps = Task.CompletedTask;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The static prerender reads nothing.
+        if (!RendererInfo.IsInteractive) return;
+
+        _phase = Import.Current.Phase;
+        Focus.Returned += OnReturned;
+        Import.Changed += OnImportChanged;
+        LoraChanges.Changed += OnFoldersChanged;
+        ModelChanges.Changed += OnModelFoldersChanged;
+        await Queue(ReadAsync);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Focus.Returned -= OnReturned;
+        Import.Changed -= OnImportChanged;
+        LoraChanges.Changed -= OnFoldersChanged;
+        ModelChanges.Changed -= OnModelFoldersChanged;
+    }
+
+    // The Settings page of another window may have changed the folders or the ticks.
+    private void OnReturned() => Post(() => Queue(ReadAsync));
+
+    private void OnFoldersChanged() => Post(() => Queue(ReadAsync));
+
+    // As LoraFoldersSection (review round 1 of #63, F4): the import writes its settings in a phase of their own, before the
+    // LoRAs, so a new phase may bring folders; a progress step inside a phase does not. Raised on the import's thread; the
+    // phase is compared on the row's.
+    private void OnImportChanged() => Post(() =>
+    {
+        var phase = Import.Current.Phase;
+        if (phase == _phase) return Task.CompletedTask;
+
+        _phase = phase;
+        return Queue(ReadAsync);
+    });
+
+    // Not for this row's own raise: its change already shows the list the edit returned.
+    private void OnModelFoldersChanged()
+    {
+        if (_raising) return;
+
+        Post(() => Queue(ReadAsync));
+    }
+
+    private async Task ReadAsync()
+    {
+        StudioSettings settings;
+        try
+        {
+            settings = (await Settings.LoadAsync()).Settings;
+        }
+        catch (Exception)
+        {
+            // The store answers defaults for a file it cannot read; anything else keeps what was read last, and never ends
+            // the window's circuit.
+            return;
+        }
+
+        if (_disposed) return;
+
+        _settings = settings;
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// The folders downloads can go to, with their place in the list: enabled and with a path, in list order, as
+    /// <see cref="DownloadFolders"/> takes them.
+    /// </summary>
+    private IReadOnlyList<(int At, string Path)> Options(StudioSettings settings) =>
+        Models
+            ? [.. (settings.Imported.BaseModelFolders ?? []).Select((f, i) => (f, i)).Where(x => Usable(x.f.Enabled, x.f.Path)).Select(x => (x.i, x.f.Path))]
+            : [.. (settings.Imported.LoraFolders ?? []).Select((f, i) => (f, i)).Where(x => Usable(x.f.Enabled, x.f.Path)).Select(x => (x.i, x.f.Path))];
+
+    private static bool Usable(bool enabled, string? path) => enabled && !string.IsNullOrWhiteSpace(path);
+
+    private Task ChooseAsync(ChangeEventArgs e)
+    {
+        if (_settings is not { } settings
+            || !int.TryParse(e.Value as string, NumberStyles.None, CultureInfo.InvariantCulture, out var at)
+            || Options(settings).FirstOrDefault(o => o.At == at) is not { Path: { } path })
+        {
+            return Task.CompletedTask;
+        }
+
+        return Models ? UseModelFolderAsync(new FolderList.At(at, path)) : UseLoraFolderAsync(path);
+    }
+
+    // As LoraFoldersSection.UseForDownloadsAsync: the choice is a path; DownloadFolders decides by the list the file holds.
+    private Task UseLoraFolderAsync(string path) => SaveAsync(
+        () => Settings.SaveLoraDownloadFolderAsync(path),
+        settings => settings with { LoraDownloadFolder = path });
+
+    // As LoraFoldersSection.SetSortAsync. Null: that tick did not change; the other keeps what the step before left.
+    private Task SetSortAsync(bool? byBaseModel, bool? byCategory)
+    {
+        bool byBase = false, byCat = false;
+        return SaveAsync(() =>
+        {
+            byBase = byBaseModel ?? _settings!.LoraSortByBaseModel;
+            byCat = byCategory ?? _settings!.LoraSortByCategory;
+            return Settings.SaveLoraSortAsync(byBase, byCat);
+        }, settings => settings with { LoraSortByBaseModel = byBase, LoraSortByCategory = byCat });
+    }
+
+    /// <summary>
+    /// As ModelFoldersSection.UseForDownloadsAsync: the default moves to this place and off every other, in one edit of the
+    /// list as the file holds it now, and only when that place still holds that path (an import may have changed it).
+    /// </summary>
+    private Task UseModelFolderAsync(FolderList.At row) => Queue(async () =>
+    {
+        var changed = false;
+        IReadOnlyList<BaseModelFolderSetting> after;
+        try
+        {
+            after = await Settings.EditBaseModelFoldersAsync(current =>
+            {
+                IReadOnlyList<BaseModelFolderSetting>? next = row.IsIn(current, f => f.Path)
+                    ? [.. current.Select((f, i) => f with { IsDefault = i == row.Index })]
+                    : null;
+                changed = next is not null;
+                return next;
+            });
+        }
+        catch (Exception ex)
+        {
+            Failed(ex);
+            return;
+        }
+
+        // Whoever changes the model folder list raises it (CLAUDE.md, "Settings"): told also when the page is gone.
+        if (changed)
+        {
+            _raising = true;
+            try
+            {
+                ModelChanges.Raise();
+            }
+            finally
+            {
+                _raising = false;
+            }
+        }
+
+        if (_settings is { } settings)
+            _settings = settings with { Imported = settings.Imported with { BaseModelFolders = after } };
+        _error = null;
+
+        // A place that no longer held that path changed nothing: the select is drawn again from the file's list.
+        if (!changed)
+            _generation++;
+    });
+
+    /// <summary>A save of one key (the LoRA folder, the ticks); <paramref name="shown"/> is what the row then shows.</summary>
+    private Task SaveAsync(Func<Task> save, Func<StudioSettings, StudioSettings> shown) => Queue(async () =>
+    {
+        try
+        {
+            await save();
+        }
+        catch (Exception ex)
+        {
+            // Said, never thrown out of the change, which would end the window's circuit.
+            Failed(ex);
+            return;
+        }
+
+        if (_settings is { } settings)
+            _settings = shown(settings);
+        _error = null;
+    });
+
+    private void Failed(Exception ex)
+    {
+        _error = $"The settings could not be saved: {ex.Message}";
+        _generation++;
+    }
+
+    private void OpenSettings() => Navigation.NavigateTo("settings");
+
+    private Task Queue(Func<Task> step)
+    {
+        var before = _steps;
+        return _steps = RunAsync();
+
+        async Task RunAsync()
+        {
+            try
+            {
+                await before;
+            }
+            catch (Exception)
+            {
+                // That step reported its own failure; this one still runs.
+            }
+
+            await step();
+        }
+    }
+
+    /// <summary>
+    /// Runs the work on the row's dispatcher, as the Settings sections do: an event already on its way when the row went does
+    /// nothing, and never throws into the thread that raised it.
+    /// </summary>
+    private void Post(Func<Task> work)
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed) return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the row.
+        }
+    }
+
+    private static string Text(int at) => at.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The select's key: the side, the generation and every option it shows, by place and path.</summary>
+    private static string KeyOf(bool models, int generation, IReadOnlyList<(int At, string Path)> options) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"{(models ? "models" : "loras")}|{generation}|{string.Join("|", options.Select(o => $"{o.At}:{o.Path}"))}");
+}
