@@ -67,6 +67,7 @@ public sealed class RecipesSession(
     private Task? _installedStart;
     private bool _readingList;
     private bool _readListAgain;
+    private string? _listProblem;
     private bool _readingInstalled;
     private bool _readInstalledAgain;
     private InstalledAnswer _installed = InstalledAnswer.NotYet;
@@ -88,8 +89,17 @@ public sealed class RecipesSession(
     /// <summary>The recipe the page opened last; its page then offers the way back to the view.</summary>
     public long? OpenedFromList { get; set; }
 
-    /// <summary>The first read of the store has answered.</summary>
+    /// <summary>A read of the store has succeeded: <see cref="Items"/> is a list the store gave (review round 1: never after a failed read alone).</summary>
     public bool HasList { get; private set; }
+
+    /// <summary>Why the last read of the store failed; null once a read succeeded again. The cards stay the last good list.</summary>
+    public string? ListProblem
+    {
+        get { lock (_gate) return _listProblem; }
+    }
+
+    /// <summary>The old app's recipes are coming over right now (<see cref="IRecipes.IsBringingOldRecipesOver"/>).</summary>
+    public bool IsBringingOldRecipesOver => recipes.IsBringingOldRecipesOver;
 
     /// <summary>Every card, in no particular order; the page sorts and filters.</summary>
     public IReadOnlyList<RecipeItem> Items => Volatile.Read(ref _list);
@@ -141,6 +151,7 @@ public sealed class RecipesSession(
 
         // Outside the lock: the read raises Changed, and a listener must never run under it.
         recipes.Changed += OnRecipesChanged;
+        recipes.BringingOldRecipesOverChanged += Raise;
         _ = Complete(RefreshListAsync(), started);
         return started.Task;
     }
@@ -213,13 +224,18 @@ public sealed class RecipesSession(
                     Raise();
                 }
             }
-            catch (Exception)
+            catch (OperationCanceledException) when (_life.IsCancellationRequested)
             {
-                // The window went, or the store's folder could not be read: the cards stay as they were, and the next change
-                // reads again.
-                if (!HasList && !_disposed)
+                // The window went.
+            }
+            catch (Exception ex)
+            {
+                // The store's folder could not be read: the cards stay the last good list (none before the first), the page
+                // says why, and "Try again" or the next change reads again. Never "no recipes" (review round 1).
+                if (!_disposed)
                 {
-                    HasList = true;
+                    lock (_gate)
+                        _listProblem = ex.Message;
                     Raise();
                 }
             }
@@ -271,6 +287,7 @@ public sealed class RecipesSession(
             _stored = byId;
             Volatile.Write(ref _list, [.. items.Values]);
             HasList = true;
+            _listProblem = null;
         }
     }
 
@@ -453,6 +470,7 @@ public sealed class RecipesSession(
 
         _life.Cancel();
         recipes.Changed -= OnRecipesChanged;
+        recipes.BringingOldRecipesOverChanged -= Raise;
         library.CardsChanged -= OnLibraryChanged;
         downloads.Changed -= OnLibraryChanged;
         database.Changed -= OnDatabaseChanged;

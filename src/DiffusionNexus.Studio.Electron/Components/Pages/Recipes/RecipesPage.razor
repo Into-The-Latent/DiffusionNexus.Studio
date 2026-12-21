@@ -30,9 +30,16 @@
 <PageHeader Title="Recipes" />
 
 <div class="rp-page">
-    @if (!RendererInfo.IsInteractive || !Session.HasList)
+    @if (!RendererInfo.IsInteractive || (!Session.HasList && Session.ListProblem is null))
     {
         <LibraryWaiting Class="rp-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+    else if (!Session.HasList)
+    {
+        @* No read has succeeded: never "No recipes yet", no counter of zeros, only why (review round 1). *@
+        <div class="lv-notes rp-notes">
+            <p class="rp-unreadable" role="alert">@UnreadableText(Session.ListProblem!) <button type="button" class="text-button" @onclick="ReadListAgain">Try again</button></p>
+        </div>
     }
     else
     {
@@ -56,6 +63,14 @@
             @if (_filter.Length > 0)
             {
                 <SearchNote Text="@_filter" Matches="view.Items.Count" Total="view.ViewTotal" Kind="SearchKind.Recipes" />
+            }
+            @if (Session.ListProblem is { } listProblem)
+            {
+                <p class="rp-unreadable" role="alert">@UnreadableText(listProblem) <button type="button" class="text-button" @onclick="ReadListAgain">Try again</button></p>
+            }
+            @if (Session.IsBringingOldRecipesOver)
+            {
+                <p class="rp-bringing" role="status">@BringingOverText</p>
             }
             @if (installed.Is == InstalledKnowledge.Unavailable)
             {
@@ -133,6 +148,9 @@
     internal const string HistoryEmptyText = "No recipes yet. Paste the link of a Civitai picture into the search box and it lands here.";
     internal const string NoMatchText = "No recipe matches.";
     internal const string DownloadAllText = "Downloads the LoRAs these recipes are missing, each once.";
+    internal const string BringingOverText = "Bringing over the recipes of the old DiffusionNexus…";
+
+    private static string UnreadableText(string reason) => $"The recipes could not be read: {reason}";
 
     private static readonly Func<RecipeItem, string> TitleOf = item => item.State.Info.Title;
 
@@ -252,7 +270,9 @@
             items.AddRange(group);
         }
 
+        // While the old app's recipes come over, History is not empty yet: the notes line says what happens.
         var empty = visible.Count > 0 ? null
+            : inView.Count == 0 && !kept && Session.IsBringingOldRecipesOver ? null
             : inView.Count == 0 ? (kept ? KeptEmptyText : HistoryEmptyText)
             : _filter.Length > 0 ? NoMatchText
             : null;
@@ -473,6 +493,8 @@
     }
 
     private void ReadInstalledAgain() => _ = Session.RefreshInstalledAsync();
+
+    private void ReadListAgain() => _ = Session.RefreshListAsync();
 
     // ---------- the search box ----------
 

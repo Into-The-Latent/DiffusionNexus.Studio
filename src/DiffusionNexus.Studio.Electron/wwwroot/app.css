@@ -5660,8 +5660,13 @@ html, body {
 
 .rp-problem,
 .rp-library,
-.rp-installed-unreadable {
+.rp-installed-unreadable,
+.rp-unreadable {
     color: #ffd68a;
+}
+
+.rp-bringing {
+    color: var(--muted);
 }
 
 /* The day groups and their cards scroll together; each view keeps its place in the window. */

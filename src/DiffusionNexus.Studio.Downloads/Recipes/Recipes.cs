@@ -101,20 +101,48 @@ public sealed class Recipes : IRecipes
             return _start ??= Task.Run(() => BringOldRecipesOverAsync(ct), CancellationToken.None);
     }
 
-    /// <summary>The old app's recipes, once (<see cref="OldAppRecipes"/>); the page is told of each that came over.</summary>
+    public bool IsBringingOldRecipesOver => Volatile.Read(ref _bringingOver);
+
+    public event Action? BringingOldRecipesOverChanged;
+
+    private bool _bringingOver;
+
+    /// <summary>
+    /// The old app's recipes, once (<see cref="OldAppRecipes"/>); the page is told of each as it lands, and that the copy runs
+    /// while it runs (only when the marker names something to bring over).
+    /// </summary>
     private async Task BringOldRecipesOverAsync(CancellationToken ct)
     {
         try
         {
             var oldRoot = _oldAppRoot is { } find ? await find(ct).ConfigureAwait(false) : null;
-            var result = await OldAppRecipes.CopyAsync(oldRoot, _store.Root, ct).ConfigureAwait(false);
-            foreach (var id in result.CopiedIds) Changed?.Invoke(id);
+            await OldAppRecipes.CopyAsync(oldRoot, _store.Root, ct,
+                copied: id => Changed?.Invoke(id),
+                starting: () => SetBringingOver(true)).ConfigureAwait(false);
         }
         catch (Exception)
         {
-            // Not done to the end (the settings could not be read, the disk refused the marker, the start was cancelled): no
-            // marker, so the next start looks again; what came over stays and is not copied twice.
+            // Not done to the end (the settings could not be read, the disk refused the marker, the start was cancelled): the
+            // marker names what is left (no marker: nothing was copied), so the next start goes on from there.
         }
+        finally
+        {
+            SetBringingOver(false);
+        }
+    }
+
+    private void SetBringingOver(bool running)
+    {
+        lock (_gate)
+        {
+            if (_bringingOver == running)
+                return;
+
+            Volatile.Write(ref _bringingOver, running);
+        }
+
+        // Outside the lock: a listener never runs under it.
+        BringingOldRecipesOverChanged?.Invoke();
     }
 
     public Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default) =>

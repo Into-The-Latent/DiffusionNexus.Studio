@@ -62,6 +62,15 @@ public interface IRecipes
     /// </summary>
     Task StartAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// The old app's recipes are being brought over right now (review round 1 of #49): from the start of the copy until it
+    /// ended, whatever way it ended. Never set for a start that has nothing to bring over.
+    /// </summary>
+    bool IsBringingOldRecipesOver { get; }
+
+    /// <summary><see cref="IsBringingOldRecipesOver"/> changed; not on the UI thread.</summary>
+    event Action? BringingOldRecipesOverChanged;
+
     /// <summary>Every saved recipe, unreadable ones included; read off the caller's thread. Unchanged recipes are not parsed again.</summary>
     Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default);
 
@@ -74,6 +83,6 @@ public interface IRecipes
     /// <summary>Deletes the recipes' folders, unreadable ones too. A failure on one does not stop the others. Only after the user said yes.</summary>
     Task<RecipeDelete> DeleteAsync(IReadOnlyCollection<long> imageIds, CancellationToken ct = default);
 
-    /// <summary>A recipe was saved, changed, deleted or brought over; not on the UI thread.</summary>
+    /// <summary>A recipe was saved, changed, deleted or brought over (each as it lands); not on the UI thread.</summary>
     event Action<long>? Changed;
 }

@@ -509,6 +509,60 @@ public sealed class RecipesTests : IDisposable
         (await recipes.ListAsync()).Select(r => r.ImageId).Should().Equal(2L);
     }
 
+    // Review round 1 of #49: each recipe is announced as it lands, and the service says while it brings them over.
+    [Fact]
+    public async Task Start_AnnouncesEachRecipeAsItLands_AndSaysWhileItRuns()
+    {
+        var old = Path.Combine(Path.GetDirectoryName(_root)!, "old", "Recipes");
+        var oldStore = new RecipeStore(old);
+        oldStore.Save(Plain(1), _clock.GetLocalNow());
+        oldStore.Save(Plain(2), _clock.GetLocalNow());
+        var recipes = NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(old));
+        var seen = new List<(long Id, bool SecondThere, bool Running)>();
+        var flags = new List<bool>();
+        recipes.Changed += id => seen.Add((id, Directory.Exists(Path.Combine(_root, "2")), recipes.IsBringingOldRecipesOver));
+        recipes.BringingOldRecipesOverChanged += () => flags.Add(recipes.IsBringingOldRecipesOver);
+        recipes.IsBringingOldRecipesOver.Should().BeFalse();
+
+        await recipes.StartAsync();
+
+        seen.Should().Equal((1L, false, true), (2L, true, true));
+        flags.Should().Equal(true, false);
+        recipes.IsBringingOldRecipesOver.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Start_WithNothingToBringOver_NeverSaysItRuns()
+    {
+        var recipes = NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(Path.Combine(Path.GetDirectoryName(_root)!, "none")));
+        var flags = new List<bool>();
+        recipes.BringingOldRecipesOverChanged += () => flags.Add(recipes.IsBringingOldRecipesOver);
+
+        await recipes.StartAsync();
+
+        flags.Should().BeEmpty("the line must not flash for a start that has nothing to copy");
+        File.Exists(Path.Combine(_root, OldAppRecipes.MarkerName)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Start_ThatStopsHalfWay_SaysItEnded()
+    {
+        var old = Path.Combine(Path.GetDirectoryName(_root)!, "old", "Recipes");
+        var oldStore = new RecipeStore(old);
+        oldStore.Save(Plain(1), _clock.GetLocalNow());
+        oldStore.Save(Plain(2), _clock.GetLocalNow());
+        var recipes = NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(old));
+        using var stop = new CancellationTokenSource();
+        var flags = new List<bool>();
+        recipes.Changed += _ => stop.Cancel();
+        recipes.BringingOldRecipesOverChanged += () => flags.Add(recipes.IsBringingOldRecipesOver);
+
+        await recipes.StartAsync(stop.Token);
+
+        flags.Should().Equal(true, false);
+        File.ReadAllText(Path.Combine(_root, OldAppRecipes.MarkerName)).Should().Be("2\n", "the next start brings the rest");
+    }
+
     [Fact]
     public async Task Start_WhenTheOldPlaceCannotBeAsked_ReadsNothing_AndTriesAgainNextTime()
     {

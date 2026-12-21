@@ -791,6 +791,82 @@ public sealed class RecipesPageTests : BunitContext
         (_recipes.ListCalls - before).Should().BeInRange(1, 2);
     }
 
+    // Review round 1: a failed read is never "No recipes yet".
+    [Fact]
+    public void AFailedFirstRead_SaysWhy_AndTryAgainReads()
+    {
+        Add(Recipe(1), Today);
+        var gate = new TaskCompletionSource();
+        gate.SetException(new UnauthorizedAccessException("Access to the path 'Recipes' is denied."));
+        _recipes.ListGate = gate;
+
+        var cut = Render<RecipesPage>();
+
+        cut.WaitForAssertion(() => cut.Find(".rp-unreadable").TextContent.Should()
+            .Be("The recipes could not be read: Access to the path 'Recipes' is denied. Try again"));
+        cut.FindAll(".rp-empty").Should().BeEmpty();
+        cut.FindAll(".rp-card").Should().BeEmpty();
+        cut.FindAll(".rp-counter").Should().BeEmpty("no counter of zeros");
+        cut.FindAll(".rp-history").Should().BeEmpty();
+        cut.FindAll(".rp-loading").Should().BeEmpty();
+
+        _recipes.ListGate = null;
+        cut.Find(".rp-unreadable .text-button").Click();
+
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+        cut.FindAll(".rp-unreadable").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ALaterFailedRead_KeepsTheLastGoodList_AndSaysWhy()
+    {
+        Add(Recipe(1), Today);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+        var gate = new TaskCompletionSource();
+        gate.SetException(new IOException("The network path was not found."));
+        _recipes.ListGate = gate;
+
+        _recipes.RaiseChanged(2);
+
+        cut.WaitForAssertion(() => cut.Find(".rp-unreadable").TextContent.Should().StartWith("The recipes could not be read: The network path was not found."));
+        Ids(cut).Should().Equal(1);
+        cut.Find(".rp-counter").TextContent.Should().Be("1 recipe · 1.0 MB on disk");
+    }
+
+    // Review round 1: while the old app's recipes come over, the page says so and does not say "No recipes yet".
+    [Fact]
+    public void WhileTheOldRecipesComeOver_TheLineSaysSo_AndThePageGrows()
+    {
+        _recipes.SetBringingOver(true);
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find(".rp-bringing").TextContent.Should().Be("Bringing over the recipes of the old DiffusionNexus…"));
+        cut.FindAll(".rp-empty").Should().BeEmpty("not \"No recipes yet\" while they come over");
+
+        Add(Recipe(1), Today);
+        _recipes.RaiseChanged(1);
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(1));
+        cut.FindAll(".rp-bringing").Should().ContainSingle();
+
+        _recipes.SetBringingOver(false);
+        cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().BeEmpty());
+    }
+
+    [Fact]
+    public void WhenNothingCameOver_TheEmptyHistorySaysSo()
+    {
+        _recipes.SetBringingOver(true);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.FindAll(".rp-bringing").Should().ContainSingle());
+
+        _recipes.SetBringingOver(false);
+
+        cut.WaitForAssertion(() => cut.Find(".rp-empty").TextContent.Should().StartWith("No recipes yet."));
+        cut.FindAll(".rp-bringing").Should().BeEmpty();
+    }
+
     [Fact]
     public void AtMidnight_TodayBecomesThisWeek_WithoutReadingTheStore()
     {

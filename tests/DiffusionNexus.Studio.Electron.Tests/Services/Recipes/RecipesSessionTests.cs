@@ -21,6 +21,7 @@ public sealed class RecipesSessionTests
         await session.StartAsync();
 
         _recipes.Listeners.Should().Be(1, "the store's Changed");
+        _recipes.BringingOverListeners.Should().Be(1);
         _library.CardsChangedListeners.Should().Be(1);
         _downloads.ChangedListeners.Should().Be(1);
         _database.ChangedSubscribers.Should().Be(1);
@@ -29,6 +30,7 @@ public sealed class RecipesSessionTests
         session.Dispose();
 
         _recipes.Listeners.Should().Be(0);
+        _recipes.BringingOverListeners.Should().Be(0);
         _library.CardsChangedListeners.Should().Be(0);
         _downloads.ChangedListeners.Should().Be(0);
         _database.ChangedSubscribers.Should().Be(0);

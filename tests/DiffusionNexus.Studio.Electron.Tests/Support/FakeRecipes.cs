@@ -116,6 +116,20 @@ internal sealed class FakeRecipes : IRecipes
         return Task.CompletedTask;
     }
 
+    public bool IsBringingOldRecipesOver { get; private set; }
+
+    public event Action? BringingOldRecipesOverChanged;
+
+    /// <summary>How many handlers listen to <see cref="BringingOldRecipesOverChanged"/>.</summary>
+    public int BringingOverListeners => BringingOldRecipesOverChanged?.GetInvocationList().Length ?? 0;
+
+    /// <summary>The old app's recipes start or stop coming over, as the real start says it.</summary>
+    public void SetBringingOver(bool running)
+    {
+        IsBringingOldRecipesOver = running;
+        BringingOldRecipesOverChanged?.Invoke();
+    }
+
     public async Task<IReadOnlyList<StoredRecipe>> ListAsync(CancellationToken ct = default)
     {
         Interlocked.Increment(ref _listCalls);
