@@ -1571,3 +1571,19 @@ place of #65's mask (#65's D6 named the recipes among the pages that keep their 
   and failed rows and "Show the prompt" opens both; a safe picture's recipe masks no unlinked or failed row; no masked row
   means no button and the fields as they are, also in NSFW mode; a switch to NSFW and back, and another picture, close
   the names again; the refusal line). #66's row tests open the names first, or expect the mask.
+
+### #69 review round 1 (2026-12-21)
+
+0 big, 3 small (39 of 40 mutations caught); no path was found that names a row that must be masked. Settled:
+
+- **S1, the fixed refusal sentence also hid reasons that name nothing:** with a masked row, "No LoRA folder is set."
+  read "Some of them could not be added. Show the names to read why.", so the user had to open the NSFW names to
+  learn he must set a folder. The page now keeps whether a refusal's text can name a model (`_refusalNames`: the
+  offers' "already in your library" sentences, an exception's free text) and replaces only those; the offers' fixed
+  sentences are shown as they are.
+- **S2, a guarded recipe without a masked row showed Checkpoint and VAE:** D5 is widened. The two fields are masked
+  while a row is masked, and in a guarded recipe until the names are opened also when no row is (all its models rated
+  safe, or no rows at all): they come from the NSFW picture's own data, as an unrated row's name (D2 b). "Show the
+  names" is there for them too (`HasNameField`).
+- **S3, the plan's D2(b) named "a version the page does not list":** such a row has its model loaded and follows
+  D2(a); the plan is corrected.

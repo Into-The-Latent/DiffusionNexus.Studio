@@ -81,6 +81,10 @@
     {
         var guarded = Guarded;
         var anyMasked = AnyMasked;
+        // The settings' Checkpoint and VAE (review round 1 of #69): masked while a row is, and in a guarded recipe until
+        // the names are opened also when no row is: they come from the NSFW picture's own data, as an unrated row's name.
+        var fieldsMasked = anyMasked || (guarded && !_namesOpen);
+        var showNames = anyMasked || (fieldsMasked && HasNameField(recipe.Data));
         var picture = ShowsPicture(recipe) ? RecipePictureEndpoint.Url(recipe.ImageId) : null;
         @if (guarded)
         {
@@ -128,7 +132,7 @@
                     @* #69: while a row is masked, one click opens the names (never the prompt). *@
                     <div class="rc-res-head">
                         <h6>LoRAs and models used</h6>
-                        @if (anyMasked)
+                        @if (showNames)
                         {
                             <button type="button" class="b rc-show-names" @onclick="OpenNames">Show the names</button>
                         }
@@ -153,7 +157,7 @@
                             {
                                 @* Its sentences name models (the offers' "… is already in your library.") or hold an exception's
                                    text: beside a masked row the fixed sentence (#69). *@
-                                <p class="dl-error rc-refusal" role="alert">@(anyMasked ? MaskedRefusalText : refusal)</p>
+                                <p class="dl-error rc-refusal" role="alert">@(anyMasked && _refusalNames ? MaskedRefusalText : refusal)</p>
                             }
                             @{
                                 var ticked = TickedRows();
@@ -227,8 +231,8 @@
                             <div><small>Scheduler</small>@(data.Scheduler ?? Unknown)</div>
                             <div><small>Seed</small>@(data.Seed?.ToString(CultureInfo.InvariantCulture) ?? Unknown)</div>
                             <div><small>Size</small>@(PictureSize(recipe) ?? Unknown)</div>
-                            <div class="wide"><small>Checkpoint</small>@NameField(data.Checkpoint, anyMasked)</div>
-                            <div class="wide"><small>VAE</small>@NameField(data.Vae, anyMasked)</div>
+                            <div class="wide"><small>Checkpoint</small>@NameField(data.Checkpoint, fieldsMasked)</div>
+                            <div class="wide"><small>VAE</small>@NameField(data.Vae, fieldsMasked)</div>
                             @if (Number(data.Guidance) is { } guidance)
                             {
                                 <div><small>Flux guidance</small>@guidance</div>
@@ -313,6 +317,11 @@
     private readonly Dictionary<string, bool> _ticks = new(StringComparer.Ordinal);
     private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
     private string? _refusal;
+
+    // The refusal's text can name a model (review round 1 of #69): the offers' "already in your library" sentences and an
+    // exception's free text. Only then is it replaced beside a masked row; "No LoRA folder is set." and the offers' other
+    // fixed sentences name nothing, and the user must read them to act.
+    private bool _refusalNames;
     private bool _adding;
     private bool _retrying;
     private Toast? _toast;
@@ -471,6 +480,10 @@
     /// <summary>A row is masked: "Show the names" is there, and the settings' names and the refusal line are masked too (#69).</summary>
     private bool AnyMasked => _rows.Any(IsMasked);
 
+    /// <summary>The recipe's settings name a checkpoint or a VAE: what "Show the names" opens when no row is masked.</summary>
+    private static bool HasNameField(ImageRecipeData data) =>
+        data.Source != RecipeDataSource.None && (data.Checkpoint is not null || data.Vae is not null);
+
     /// <summary>"Try again" when nothing could be shown: the picture is asked for once more.</summary>
     private Task TryAgainAsync() => _loading ? Task.CompletedTask : LoadAsync(ImageId);
 
@@ -591,6 +604,7 @@
             if (result.AlreadyInstalled.Count > 0 || result.Requests.Count == 0)
             {
                 _refusal = result.AlreadyInstalled.Count > 0 ? string.Join(" ", result.AlreadyInstalled.Select(i => i.Text)) : null;
+                _refusalNames = true;
                 await RefreshInstalledAsync();
                 return;
             }
@@ -603,16 +617,19 @@
         {
             // The library has it by now, or cannot say what it has: never a download on a guess.
             _refusal = refused.Message;
+            _refusalNames = refused.Problem == OfferProblem.AlreadyInstalled;
             await RefreshInstalledAsync();
         }
         catch (InvalidOperationException ex)
         {
-            // No LoRA folder is set (the offers' sentence).
+            // No LoRA folder is set (the offers' sentence). Any other text of this kind is not known to name nothing.
             _refusal = ex.Message;
+            _refusalNames = ex.Message is not ("No LoRA folder is set." or "No model folder is set.");
         }
         catch (Exception ex) when (ex is ArgumentException or IOException)
         {
             _refusal = $"The download could not be added: {ex.Message}";
+            _refusalNames = true;
         }
         finally
         {

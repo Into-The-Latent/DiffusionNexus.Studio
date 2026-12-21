@@ -1332,7 +1332,7 @@ public sealed class RecipePageTests : BunitContext
         Fact(cut, "Checkpoint").Should().Be("krea2.safetensors");
     }
 
-    public static TheoryData<string> NothingMasked => new() { "sfw, safe models", "sfw, guarded, safe models", "nsfw" };
+    public static TheoryData<string> NothingMasked => new() { "sfw, safe models", "nsfw" };
 
     [Theory]
     [MemberData(nameof(NothingMasked))]
@@ -1342,7 +1342,6 @@ public sealed class RecipePageTests : BunitContext
         var recipe = kind switch
         {
             "sfw, safe models" => Recipe([Uses(Model(1)), Uses(Named(2, "Safe Name", "Safe Version", nsfw: false))], rating: 1),
-            "sfw, guarded, safe models" => Recipe([Uses(Model(1)), Uses(Named(2, "Safe Name", "Safe Version", nsfw: false))], Secret, rating: 8),
             _ => Recipe([Uses(Model(1)), Uses(Named(2, NsfwName, NsfwVersion)), Failed(30, FailedName)], Secret, rating: 8,
                 unlinked: [new RecipeLoraUse(UnlinkedName, UnlinkedFile, 1, null)]),
         };
@@ -1409,6 +1408,59 @@ public sealed class RecipePageTests : BunitContext
         cut.WaitForAssertion(() => Names(cut).Should().Equal("Ve…"), Patience);
         cut.FindAll(".rc-show-names").Should().ContainSingle();
         NamesNothing(cut, "Velvet Secret", "Hidden Take");
+    }
+
+    [Fact]
+    public void AGuardedRecipe_WithOnlySafeModels_MasksCheckpointAndVae_UntilTheNamesAreOpen()
+    {
+        // Review round 1 of #69: these two names come from the NSFW picture's own data, as an unrated row's does. No row
+        // is masked here (both models are rated safe), and still the fields are, with the one button to open them.
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe(
+            [Uses(Model(1)), Uses(Named(2, "Safe Name", "Safe Version", nsfw: false))],
+            Secret with { Checkpoint = "pornmaster_v8.safetensors", Vae = "velvetvae.safetensors" }, rating: 8));
+
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
+        Names(cut).Should().Equal("Model 1", "Safe Name");
+        cut.FindAll(".chip.nsfw").Should().BeEmpty();
+        Fact(cut, "Checkpoint").Should().Be("po…");
+        Fact(cut, "VAE").Should().Be("ve…");
+        NamesNothing(cut, "pornmaster", "velvetvae");
+        cut.FindAll(".rc-show-names").Should().ContainSingle();
+
+        cut.Find(".rc-show-names").Click();
+
+        Fact(cut, "Checkpoint").Should().Be("pornmaster_v8.safetensors");
+        Fact(cut, "VAE").Should().Be("velvetvae.safetensors");
+        cut.FindAll(".rc-show-names").Should().BeEmpty();
+        cut.FindAll(".rc-show-prompt").Should().ContainSingle("the names' button never opens the prompt");
+    }
+
+    [Fact]
+    public void AGuardedRecipe_WithoutACheckpointOrVae_AndWithoutAMaskedRow_HasNoShowTheNames()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe([Uses(Model(1))], Secret with { Checkpoint = null, Vae = null }, rating: 8));
+
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the missing one"), Patience);
+        cut.FindAll(".rc-show-names").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ARefusalThatNamesNoModel_IsShownAsItIs_AlsoBesideAMaskedRow()
+    {
+        // Review round 1 of #69: "No LoRA folder is set." names nothing, and the user must read it to act; hiding it
+        // behind "Show the names" made him reveal the NSFW names to learn he has to set a folder.
+        _mode.Mode = ContentMode.Sfw;
+        _settings.Settings = new StudioSettings(UpdateChannel.Stable, LoraSortByCategory: false);
+        var cut = Open(Recipe([Uses(Model(1)), Uses(Named(2, NsfwName, NsfwVersion))], rating: 1));
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
+
+        FootButton(cut).Click();
+
+        cut.WaitForAssertion(() => cut.Find(".rc-refusal").TextContent.Should().Be("No LoRA folder is set."), Patience);
+        NamesNothing(cut, NsfwName, NsfwVersion);
+        _downloads.Added.Should().BeEmpty();
     }
 
     [Fact]
