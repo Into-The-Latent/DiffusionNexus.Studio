@@ -103,13 +103,51 @@ public sealed class DownloadsPanelTests : BunitContext
         Panel.IsOpen.Should().BeFalse();
     }
 
+    // #65: the footer counts every job, as the panel lists every job; one NSFW job alone is masked.
     [Fact]
-    public void SfwMode_CountsOnlyWhatShows()
+    public void SfwMode_OneNsfwJob_IsMasked_AndCounted()
     {
         _mode.Mode = ContentMode.Sfw;
-        Jobs(Running(), Running("Hidden one", key: "b", nsfw: true));
+        Jobs(SecretRunning());
 
-        Render<DownloadsFooterCell>().Find(".dlcell").TextContent.Trim().Should().Be("Plastic Toy World · 178.0 MB left · 2.0 MB/s");
+        var cell = Render<DownloadsFooterCell>().Find(".dlcell");
+
+        cell.TextContent.Trim().Should().Be("Mi… NSFW · 178.0 MB left · 2.0 MB/s");
+        ShowsNoName(cell);
+    }
+
+    [Fact]
+    public void SfwMode_CountsTheNsfwJobs()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Jobs(Running(), SecretRunning(),
+            Job(Secret("f"), DownloadState.Failed, failure: DownloadFailureKind.Gone, message: "This file is no longer there."));
+
+        var cut = Render<DownloadsFooterCell>();
+
+        cut.Find(".dlcell").TextContent.Trim().Should().Be("2 downloads · 356.0 MB left · 4.0 MB/s1 failed");
+        ShowsNoName(cut.Find(".dlcell"));
+    }
+
+    [Fact]
+    public void NsfwMode_OneNsfwJob_IsNamed()
+    {
+        Jobs(SecretRunning());
+
+        Render<DownloadsFooterCell>().Find(".dlcell").TextContent.Trim().Should().Be("Mihaila Krea · 178.0 MB left · 2.0 MB/s");
+    }
+
+    [Fact]
+    public void AModeSwitch_MasksTheFootersName_AndUnmasksIt()
+    {
+        Jobs(SecretRunning());
+        var cut = Render<DownloadsFooterCell>();
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => cut.Find(".dlcell").TextContent.Trim().Should().StartWith("Mi… NSFW · "), Patience);
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.Find(".dlcell").TextContent.Trim().Should().StartWith("Mihaila Krea · "), Patience);
     }
 
     [Fact]

@@ -685,12 +685,26 @@ public sealed class WaitlistPanelTests : BunitContext
         Render<DownloadsFooterCell>().FindAll(".dl-free").Should().BeEmpty();
     }
 
+    // #65: the tab shows a masked NSFW entry, so the footer counts it too; the footer names no entry.
     [Fact]
-    public void TheFooter_InSfwMode_DoesNotCountAnNsfwEntry()
+    public void TheFooter_InSfwMode_CountsAnNsfwEntry()
     {
         _mode.Mode = ContentMode.Sfw;
-        Entries(Entry(2, nsfw: true, freeAt: Now.AddDays(-1), state: WaitState.Free));
+        Entries(Secret(2), FreeOne(3, "Safe one"));
 
-        Render<DownloadsFooterCell>().FindAll(".dl-free").Should().BeEmpty();
+        var cut = Render<DownloadsFooterCell>();
+
+        cut.Find(".dl-free").TextContent.Should().Be("2 now free");
+        cut.Find(".dl-free").GetAttribute("title").Should().Be("Show the waitlist");
+        ShowsNoName(cut.Find(".dl-free"));
+    }
+
+    [Fact]
+    public void TheFooter_InSfwMode_CountsAnNsfwEntryAlone()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Entries(Secret(2));
+
+        Render<DownloadsFooterCell>().Find(".dl-free").TextContent.Should().Be("1 now free");
     }
 }

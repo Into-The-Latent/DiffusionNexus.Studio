@@ -11,13 +11,14 @@
 @inject DownloadsPanelState Panel
 
 @* The footer's live cell (#43): what downloads, how much is left and how fast. A click opens or closes the Downloads
-   panel. It follows the queue's progress and renders only itself. It counts what the content mode shows. Beside it, on
+   panel. It follows the queue's progress and renders only itself. It counts every job and every waitlist entry, as the
+   panel lists them all (#65); the one job it names is masked in SFW mode when it is NSFW ("Mi… NSFW"). Beside it, on
    every page, "1 now free" when a waitlisted LoRA is free (#47); its click opens the Waitlist tab and downloads nothing. *@
 @{
-    var visible = ContentRules.Filter(Downloads.Current.Jobs, j => j.Request.IsNsfw, ContentModes.Mode).Items;
-    var active = visible.Where(DownloadText.IsActive).ToList();
-    var failed = visible.Count(j => j.State == DownloadState.Failed);
-    var free = ContentRules.Filter(Waitlist.Current.Entries, e => e.IsNsfw, ContentModes.Mode).Items.Count(e => e.IsFree);
+    var jobs = Downloads.Current.Jobs;
+    var active = jobs.Where(DownloadText.IsActive).ToList();
+    var failed = jobs.Count(j => j.State == DownloadState.Failed);
+    var free = Waitlist.Current.Entries.Count(e => e.IsFree);
 }
 <button type="button" class="dlcell @(Panel.IsOpen ? "on" : null)" title="Downloads" aria-expanded="@(Panel.IsOpen ? "true" : "false")" @onclick="Panel.Toggle">
     @if (active.Count == 0)
@@ -30,7 +31,7 @@
         var done = active.Sum(j => j.BytesDone);
         var speed = active.Where(j => j.State == DownloadState.Running).Sum(j => j.BytesPerSecond);
         <span class="mini"><i style="width:@(DownloadText.Percent(done, total).ToString("0.#", CultureInfo.InvariantCulture))%"></i></span>
-        <span>@(active.Count == 1 ? active[0].Request.Title : $"{active.Count} downloads") · @SizeText.Of(active.Sum(DownloadText.Left)) left@(Downloads.Current.AllPaused ? " · Paused" : speed > 0 ? $" · {DownloadText.Speed(speed)}" : "")</span>
+        <span>@(active.Count == 1 ? Name(active[0]) : $"{active.Count} downloads") · @SizeText.Of(active.Sum(DownloadText.Left)) left@(Downloads.Current.AllPaused ? " · Paused" : speed > 0 ? $" · {DownloadText.Speed(speed)}" : "")</span>
     }
     @if (failed > 0)
     {
@@ -44,6 +45,10 @@
 
 @code {
     private bool _disposed;
+
+    // The one job's name; an NSFW one in SFW mode masked, with the badge as a word (#65).
+    private string Name(DownloadJob job) =>
+        NsfwMask.Applies(job.Request.IsNsfw, ContentModes.Mode) ? $"{NsfwMask.Name(job.Request.Title)} {NsfwMask.Badge}" : job.Request.Title;
 
     protected override void OnInitialized()
     {
