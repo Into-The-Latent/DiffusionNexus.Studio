@@ -796,15 +796,16 @@ public sealed class RecipePageTests : BunitContext
         cut.FindAll(".rc-more").Should().BeEmpty();
         cut.Find(".rc-show-prompt").TextContent.Should().Be("Show the prompt");
 
-        // Everything else is shown as in NSFW mode.
-        Fact(cut, "Checkpoint").Should().Be("krea2.safetensors");
-        Fact(cut, "VAE").Should().Be("ae.safetensors");
+        // Everything else is shown as in NSFW mode, but for the names (#69): the unlinked row nobody rated is masked, and
+        // with it the settings' names.
+        Fact(cut, "Checkpoint").Should().Be("kr…");
+        Fact(cut, "VAE").Should().Be("ae…");
         Fact(cut, "Seed").Should().Be("832350830334358");
         cut.Find(".rc-by").TextContent.Should().Be("by purplelady · NSFW · X");
         cut.Find(".rc-size").TextContent.Should().Be("1256 × 1672 · Krea 2");
         cut.FindAll(".rc-source").Should().ContainSingle();
         cut.Find(".rc-open").TextContent.Should().Be("Open on Civitai");
-        Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "secret-lora");
+        Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "se…");
     }
 
     [Fact]
@@ -1114,6 +1115,8 @@ public sealed class RecipePageTests : BunitContext
         var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))], rating: rating, unlinked: [new RecipeLoraUse("private", null, 1, null)]));
 
         cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
+        // With the names open (#69): the row of #66. Masked, it is ticked, counted and downloaded the same (the #69 tests).
+        cut.Find(".rc-show-names").Click();
         Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent).Should().Equal("Model 1", "Model 2", "private");
         Badged(cut).Should().Equal("Model 2");
         var row = Row(cut, "Model 2");
@@ -1147,6 +1150,9 @@ public sealed class RecipePageTests : BunitContext
         var cut = Open(Recipe([Uses(Model(2, nsfw: true)), Plain(Model(5, CivitaiModelType.Checkpoint, nsfw: true))]));
 
         cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the missing one"), Patience);
+        Badged(cut).Should().Equal("Mo…", "Mo…");
+        // With the names open (#69): the rows of #66, the badge after the type.
+        cut.Find(".rc-show-names").Click();
         Badged(cut).Should().Equal("Model 2", "Model 5");
         Row(cut, "Model 5").QuerySelectorAll(".rc-name-line .chip").Select(c => c.TextContent).Should().Equal("Checkpoint", "NSFW");
         Row(cut, "Model 5").QuerySelector(".rc-model-dl").Should().NotBeNull("an NSFW model downloads as any other");
@@ -1165,9 +1171,10 @@ public sealed class RecipePageTests : BunitContext
 
         var cut = Open(Recipe([Uses(model)]));
 
-        Row(cut, "Model 2").QuerySelector(".th")!.GetAttribute("style").Should().Contain("/22.jpeg");
+        // Masked (#69), with its safe picture all the same.
+        Row(cut, "Mo…").QuerySelector(".th")!.GetAttribute("style").Should().Contain("/22.jpeg");
         cut.Markup.Should().NotContain("/2.jpeg");
-        Badged(cut).Should().Equal("Model 2");
+        Badged(cut).Should().Equal("Mo…");
     }
 
     [Fact]
@@ -1186,7 +1193,7 @@ public sealed class RecipePageTests : BunitContext
     {
         _mode.Mode = ContentMode.Sfw;
         var cut = Open(Recipe([Uses(Model(1)), Uses(Model(2, nsfw: true))]));
-        cut.WaitForAssertion(() => Badged(cut).Should().Equal("Model 2"), Patience);
+        cut.WaitForAssertion(() => Badged(cut).Should().Equal("Mo…"), Patience);
         Rows(cut).Should().HaveCount(2);
 
         cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
@@ -1195,9 +1202,232 @@ public sealed class RecipePageTests : BunitContext
         Row(cut, "Model 2").QuerySelector(".th")!.GetAttribute("style").Should().Contain("/2.jpeg");
 
         cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
-        cut.WaitForAssertion(() => Badged(cut).Should().Equal("Model 2"), Patience);
+        cut.WaitForAssertion(() => Badged(cut).Should().Equal("Mo…"), Patience);
         Rows(cut).Should().HaveCount(2);
         cut.Markup.Should().NotContain("/2.jpeg");
+    }
+
+    // ---------- #69: in SFW mode the names of NSFW models are masked until opened ----------
+
+    // Words no fixed text of the page uses: none may be in its markup while the names are closed, case ignored.
+    private const string NsfwName = "Mihaila Krea";
+    private const string NsfwVersion = "Secret Cut v3";
+    private const string FailedName = "Failed Secret";
+    private const string UnlinkedName = "hidden_lora";
+    private const string UnlinkedFile = @"Krea2\hidden_lora_file.safetensors";
+    private const string MaskedRefusal = "Some of them could not be added. Show the names to read why.";
+
+    /// <summary>Model(id) with names of its own.</summary>
+    private static CivitaiModel Named(int id, string name, string version, bool nsfw = true)
+    {
+        var model = Model(id, nsfw: nsfw);
+        return model with { Name = name, ModelVersions = [model.ModelVersions[0] with { Name = version }] };
+    }
+
+    /// <summary>A resource Civitai could not load: its name comes from the picture's own data.</summary>
+    private static CivitaiRecipeResource Failed(int versionId, string name, string error = "429 Too Many Requests") =>
+        new(versionId, Model(3).ModelVersions[0] with { Id = versionId, Name = "Failed Version", Model = new CivitaiVersionModelInfo { Name = name } },
+            null, null, error);
+
+    private static void NamesNothing(IRenderedComponent<RecipePage> cut, params string[] names)
+    {
+        var markup = cut.Markup.ToLowerInvariant();
+        foreach (var name in names)
+            markup.Should().NotContain(name.ToLowerInvariant());
+    }
+
+    private static IReadOnlyList<string> Names(IRenderedComponent<RecipePage> cut) =>
+        [.. Rows(cut).Select(r => r.QuerySelector(".nm")!.TextContent)];
+
+    private static AngleSharp.Dom.IElement FactBox(IRenderedComponent<RecipePage> cut, string label) =>
+        cut.FindAll(".facts > div").Single(d => d.QuerySelector("small")!.TextContent == label);
+
+    [Fact]
+    public void InSfwMode_AnNsfwModelsRow_IsMasked_ASafeOneIsNamed_AndBothAreDownloaded()
+    {
+        _mode.Mode = ContentMode.Sfw;
+
+        var cut = Open(Recipe([Uses(Model(1)), Uses(Named(2, NsfwName, NsfwVersion))], rating: 1));
+
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
+        Names(cut).Should().Equal("Model 1", "Mi…");
+        Badged(cut).Should().Equal("Mi…");
+        Row(cut, "Mi…").QuerySelector(".mm")!.TextContent.Should().Be("Krea 2 · 2.0 MB");
+        Row(cut, "Model 1").QuerySelector(".mm")!.TextContent.Should().Be("v1 · Krea 2 · 2.0 MB");
+        cut.Find(".rc-show-names").TextContent.Should().Be("Show the names");
+        NamesNothing(cut, NsfwName, NsfwVersion, "model-2.safetensors");
+
+        // The settings' fields repeat a model's or a file's name: masked while a row is.
+        Fact(cut, "Checkpoint").Should().Be("kr…");
+        Fact(cut, "VAE").Should().Be("ae…");
+        FactBox(cut, "Checkpoint").QuerySelector("[title]")!.GetAttribute("title").Should().Be("kr…");
+        NamesNothing(cut, "krea2.safetensors", "ae.safetensors");
+
+        // Ticked, counted and downloaded as any other.
+        Row(cut, "Mi…").QuerySelector("input[type=checkbox]")!.GetAttribute("aria-label").Should().Be("Download this LoRA");
+        Foot(cut).Should().Be("2 LoRAs · 4.0 MB");
+        FootButton(cut).Click();
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle(), Patience);
+        _downloads.Added[0].Select(r => r.Key).Should().Equal("civitai:file:100", "civitai:file:200");
+    }
+
+    [Fact]
+    public void ShowTheNames_ShowsThemWithTheBadge_AndLeavesThePromptClosed()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe([Uses(Model(1)), Uses(Named(2, NsfwName, NsfwVersion))], Secret, rating: 8));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-show-names").Should().ContainSingle(), Patience);
+
+        cut.Find(".rc-show-names").Click();
+
+        Names(cut).Should().Equal("Model 1", NsfwName);
+        Badged(cut).Should().Equal(NsfwName);
+        Row(cut, NsfwName).QuerySelector(".mm")!.TextContent.Should().Be("Secret Cut v3 · Krea 2 · 2.0 MB");
+        Fact(cut, "Checkpoint").Should().Be("krea2.safetensors");
+        cut.FindAll(".rc-show-names").Should().BeEmpty();
+        NoPromptText(cut);
+        cut.FindAll(".rc-show-prompt").Should().ContainSingle("the smaller click never opens the prompt");
+    }
+
+    [Fact]
+    public void AGuardedRecipe_MasksItsNsfwAndUnratedRows_NamesASafeModel_AndShowThePromptOpensBoth()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe(
+            [Uses(Model(1)), Uses(Named(2, NsfwName, NsfwVersion)), Failed(30, FailedName, "429 for Failed Secret")],
+            Secret, rating: 8, unlinked: [new RecipeLoraUse(UnlinkedName, UnlinkedFile, 1, null)]));
+
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
+        Names(cut).Should().Equal("Model 1", "Mi…", "Fa…", "hi…");
+        Badged(cut).Should().Equal("Mi…", "Fa…", "hi…");
+        Row(cut, "Fa…").QuerySelector(".rc-note")!.TextContent.Should().Be("Could not be loaded");
+        Row(cut, "Fa…").QuerySelector(".rc-retry").Should().NotBeNull();
+        Row(cut, "hi…").QuerySelector(".rc-note")!.TextContent.Should().Be("not linked on Civitai");
+        Row(cut, "hi…").QuerySelector(".mm").Should().BeNull();
+        NamesNothing(cut, NsfwName, NsfwVersion, FailedName, "Failed Version", UnlinkedName, "hidden_lora_file", "429");
+        Fact(cut, "Checkpoint").Should().Be("kr…");
+        Fact(cut, "VAE").Should().Be("ae…");
+
+        cut.Find(".rc-show-prompt").Click();
+
+        Names(cut).Should().Equal("Model 1", NsfwName, FailedName, UnlinkedName);
+        Badged(cut).Should().Equal(NsfwName);
+        Row(cut, FailedName).QuerySelector(".rc-note")!.TextContent.Should().Be("429 for Failed Secret");
+        Row(cut, UnlinkedName).QuerySelector(".mm")!.TextContent.Should().Be(UnlinkedFile);
+        Fact(cut, "Checkpoint").Should().Be("krea2.safetensors");
+        Fact(cut, "VAE").Should().Be("ae.safetensors");
+        cut.Find(".rc-prompt .rc-text").TextContent.Should().Be(SecretPrompt);
+        cut.FindAll(".rc-show-names, .rc-show-prompt").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ASafePicturesRecipe_DoesNotMaskAnUnlinkedOrAFailedRow()
+    {
+        _mode.Mode = ContentMode.Sfw;
+
+        var cut = Open(Recipe([Uses(Model(1)), Failed(30, FailedName)], rating: 1, unlinked: [new RecipeLoraUse(UnlinkedName, UnlinkedFile, 1, null)]));
+
+        Names(cut).Should().Equal("Model 1", FailedName, UnlinkedName);
+        cut.FindAll(".rc-show-names, .chip.nsfw").Should().BeEmpty();
+        Fact(cut, "Checkpoint").Should().Be("krea2.safetensors");
+    }
+
+    public static TheoryData<string> NothingMasked => new() { "sfw, safe models", "sfw, guarded, safe models", "nsfw" };
+
+    [Theory]
+    [MemberData(nameof(NothingMasked))]
+    public void NoMaskedRow_HasNoShowTheNames_AndTheFieldsAsTheyAre(string kind)
+    {
+        _mode.Mode = kind == "nsfw" ? ContentMode.Nsfw : ContentMode.Sfw;
+        var recipe = kind switch
+        {
+            "sfw, safe models" => Recipe([Uses(Model(1)), Uses(Named(2, "Safe Name", "Safe Version", nsfw: false))], rating: 1),
+            "sfw, guarded, safe models" => Recipe([Uses(Model(1)), Uses(Named(2, "Safe Name", "Safe Version", nsfw: false))], Secret, rating: 8),
+            _ => Recipe([Uses(Model(1)), Uses(Named(2, NsfwName, NsfwVersion)), Failed(30, FailedName)], Secret, rating: 8,
+                unlinked: [new RecipeLoraUse(UnlinkedName, UnlinkedFile, 1, null)]),
+        };
+
+        var cut = Open(recipe);
+
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
+        cut.FindAll(".rc-show-names, .chip.nsfw").Should().BeEmpty();
+        Names(cut).Should().NotContain(n => n.EndsWith('…'));
+        Fact(cut, "Checkpoint").Should().Be("krea2.safetensors");
+        Fact(cut, "VAE").Should().Be("ae.safetensors");
+        FactBox(cut, "Checkpoint").QuerySelector("[title]").Should().BeNull("an unmasked field is as before #69");
+        if (kind == "nsfw")
+        {
+            Names(cut).Should().Equal("Model 1", NsfwName, FailedName, UnlinkedName);
+            Row(cut, NsfwName).QuerySelector("input[type=checkbox]")!.GetAttribute("aria-label").Should().Be($"Download {NsfwName}");
+            Row(cut, FailedName).QuerySelector(".rc-note")!.TextContent.Should().Be("429 Too Many Requests");
+        }
+    }
+
+    [Fact]
+    public void SwitchingTheMode_ShowsTheNames_AndBackInSfw_TheyAreClosedAgain()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe([Uses(Named(2, NsfwName, NsfwVersion))], Secret, rating: 8));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-show-names").Should().ContainSingle(), Patience);
+        cut.Find(".rc-show-names").Click();
+        Names(cut).Should().Equal(NsfwName);
+
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-guarded").Should().BeEmpty(), Patience);
+        Names(cut).Should().Equal(NsfwName);
+        cut.FindAll(".rc-show-names, .chip.nsfw").Should().BeEmpty();
+
+        // Back in SFW mode: masked again, though the names were open before.
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => Names(cut).Should().Equal("Mi…"), Patience);
+        cut.FindAll(".rc-show-names").Should().ContainSingle();
+        NamesNothing(cut, NsfwName, NsfwVersion, "krea2.safetensors");
+
+        // And a switch closes what "Show the prompt" opened too.
+        cut.Find(".rc-show-prompt").Click();
+        Names(cut).Should().Equal(NsfwName);
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-guarded").Should().BeEmpty(), Patience);
+        cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+        cut.WaitForAssertion(() => Names(cut).Should().Equal("Mi…"), Patience);
+        NoPromptText(cut);
+    }
+
+    [Fact]
+    public void AnotherPicture_ClosesTheNamesAgain()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        Opens(Recipe([Uses(Named(2, NsfwName, NsfwVersion))], rating: 1, id: 1));
+        Opens(Recipe([Uses(Named(4, "Velvet Secret", "Hidden Take"))], rating: 1, id: 2));
+        var cut = Render<RecipePage>(p => p.Add(c => c.ImageId, 1L));
+        cut.WaitForAssertion(() => cut.FindAll(".rc-show-names").Should().ContainSingle(), Patience);
+        cut.Find(".rc-show-names").Click();
+        Names(cut).Should().Equal(NsfwName);
+
+        cut.Render(p => p.Add(c => c.ImageId, 2L));
+
+        cut.WaitForAssertion(() => Names(cut).Should().Equal("Ve…"), Patience);
+        cut.FindAll(".rc-show-names").Should().ContainSingle();
+        NamesNothing(cut, "Velvet Secret", "Hidden Take");
+    }
+
+    [Fact]
+    public void TheRefusal_WithAMaskedRow_IsTheFixedSentence_AndTheNamesOpenIt()
+    {
+        _mode.Mode = ContentMode.Sfw;
+        var cut = Open(Recipe([Uses(Model(1)), Uses(Named(2, NsfwName, NsfwVersion))], rating: 1));
+        cut.WaitForAssertion(() => FootButton(cut).TextContent.Should().Be("Download the 2 missing"), Patience);
+
+        // The library got the NSFW one a moment ago: the offers name it in their sentence.
+        _library.Installed = Installed([20]);
+        FootButton(cut).Click();
+
+        cut.WaitForAssertion(() => cut.Find(".rc-refusal").TextContent.Should().Be(MaskedRefusal), Patience);
+        NamesNothing(cut, NsfwName, NsfwVersion);
+        _downloads.Added.Should().BeEmpty();
+
+        cut.Find(".rc-show-names").Click();
+        cut.Find(".rc-refusal").TextContent.Should().Be($"{NsfwName} {NsfwVersion} is already in your library.");
     }
 
     // ---------- the picture ----------

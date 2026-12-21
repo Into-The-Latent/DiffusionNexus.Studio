@@ -5467,6 +5467,19 @@ html, body {
     margin-bottom: 18px;
 }
 
+/* The list's head (#69): the heading, and "Show the names" beside it while a row is masked. */
+.rc-res-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 7px;
+}
+
+.recipe .rc-res-head h6 {
+    margin: 0;
+}
+
 .rc-left p {
     margin: 6px 0 0;
     color: var(--muted);
