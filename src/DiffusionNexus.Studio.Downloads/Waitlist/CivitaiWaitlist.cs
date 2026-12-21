@@ -49,11 +49,11 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
 
     private static readonly TimeSpan Tick = TimeSpan.FromMinutes(1);
 
-    // The notes (copy).
-    private const string FollowedPrefix = "The creator published this file again as ";
-    private const string OldAppFollowedPrefix = "This version is gone; the same file is now on Civitai as ";
-    private const string GoneTooSuffix = " That one is gone too.";
-    private const string HashFailedNote = "This version is no longer on Civitai, and looking for its file elsewhere failed.";
+    // The notes (copy): in WaitText, beside the words a masked row shows for them (#65).
+    private const string FollowedPrefix = WaitText.FollowedPrefix;
+    private const string OldAppFollowedPrefix = WaitText.OldAppFollowedPrefix;
+    private const string GoneTooSuffix = WaitText.GoneTooSuffix;
+    private const string HashFailedNote = WaitText.HashFailedNote;
 
     // The list's problems (copy for the read problems is not in the plan; see the report of #47).
     private const string UnreadableText = "The waitlist could not be read. Its file is kept.";
@@ -546,7 +546,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     }
 
     private static string AlreadyListedNote(string where) =>
-        $"This version is gone. The same file is on Civitai as \"{where}\", which is already on your waitlist.";
+        $"{WaitText.AlreadyListedPrefix}\"{where}\", which is already on your waitlist.";
 
     /// <summary>The note of a followed file, without what a later check added; null for any other note.</summary>
     private static string? FollowNoteOf(string? note)

@@ -4621,16 +4621,11 @@ html, body {
     overflow: auto;
 }
 
-.dl .dl-notice,
-.dl .dl-hidden {
+.dl .dl-notice {
     margin: 0;
     padding: 9px 12px;
-    color: var(--muted);
-    font-size: 12px;
-}
-
-.dl .dl-notice {
     color: #ffd68a;
+    font-size: 12px;
 }
 
 .dl .disk {

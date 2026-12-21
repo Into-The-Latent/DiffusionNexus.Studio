@@ -64,6 +64,50 @@ public static class WaitText
         };
     }
 
+    // The notes a check writes (copy). Here, beside their masked forms, so the two never drift apart (#65).
+    internal const string FollowedPrefix = "The creator published this file again as ";
+    internal const string OldAppFollowedPrefix = "This version is gone; the same file is now on Civitai as ";
+    internal const string GoneTooSuffix = " That one is gone too.";
+    internal const string HashFailedNote = "This version is no longer on Civitai, and looking for its file elsewhere failed.";
+    internal const string AlreadyListedPrefix = "This version is gone. The same file is on Civitai as ";
+
+    /// <summary>A followed file's note on a masked row (#65): the new names would name the model.</summary>
+    public const string MaskedFollowedNote = "The creator published this file again under another name. Studio follows that one.";
+
+    /// <summary>"Already on your waitlist" on a masked row (#65).</summary>
+    public const string MaskedAlreadyListedNote =
+        "This version is gone. The same file is on Civitai under another name, which is already on your waitlist.";
+
+    /// <summary>
+    /// A note as a masked row shows it (#65, the Downloads panel in SFW mode): a note that names no model as it is; a
+    /// followed file's or an "already on your waitlist" one, which quote the new model's and version's names, in words of
+    /// the same meaning without them. Null for a blank note and for one Studio did not write (the old app's list may hold
+    /// any text): the row leaves it out.
+    /// </summary>
+    public static string? MaskedNote(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+            return null;
+
+        if (note is GoneText or HashFailedNote)
+            return note;
+
+        if (note.StartsWith(FollowedPrefix, StringComparison.Ordinal) || note.StartsWith(OldAppFollowedPrefix, StringComparison.Ordinal))
+            return MaskedFollowedNote + (note.EndsWith(GoneTooSuffix, StringComparison.Ordinal) ? GoneTooSuffix : "");
+
+        return note.StartsWith(AlreadyListedPrefix, StringComparison.Ordinal) ? MaskedAlreadyListedNote : null;
+    }
+
+    /// <summary>
+    /// The state line of a masked row (#65): a gone entry's note masked (<see cref="MaskedNote"/>), else
+    /// <see cref="GoneText"/>; every other state's line names nothing and is the same.
+    /// </summary>
+    public static string Row(WaitlistEntry entry, DateTimeOffset now, bool masked)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return masked && entry.At(now).State == WaitState.Gone ? MaskedNote(entry.Note) ?? GoneText : Row(entry, now);
+    }
+
     private static long Up(long ticks, long unit) => (ticks + unit - 1) / unit;
 
     private static string Count(long count, string unit) =>

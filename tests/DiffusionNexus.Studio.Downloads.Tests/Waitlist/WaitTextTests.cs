@@ -74,4 +74,59 @@ public sealed class WaitTextTests
 
         WaitText.Row(entry, Now).Should().Be("Free now");
     }
+
+    // ---------- #65: a masked row's notes name no model ----------
+
+    public static TheoryData<string?, string?> MaskedNotes => new()
+    {
+        { null, null },
+        { "  ", null },
+        { WaitText.GoneText, WaitText.GoneText },
+        {
+            "This version is no longer on Civitai, and looking for its file elsewhere failed.",
+            "This version is no longer on Civitai, and looking for its file elsewhere failed."
+        },
+        {
+            "The creator published this file again as \"Velvet — V5 Secret\". Studio follows that one.",
+            "The creator published this file again under another name. Studio follows that one."
+        },
+        {
+            "The creator published this file again as \"Velvet — V5 Secret\". Studio follows that one. That one is gone too.",
+            "The creator published this file again under another name. Studio follows that one. That one is gone too."
+        },
+        {
+            "This version is gone; the same file is now on Civitai as Velvet — V5 Secret.",
+            "The creator published this file again under another name. Studio follows that one."
+        },
+        {
+            "This version is gone. The same file is on Civitai as \"Velvet — V5 Secret\", which is already on your waitlist.",
+            "This version is gone. The same file is on Civitai under another name, which is already on your waitlist."
+        },
+        // A note Studio did not write (the old app's list) may name anything: a masked row leaves it out.
+        { "Velvet was taken down by its creator.", null },
+    };
+
+    [Theory]
+    [MemberData(nameof(MaskedNotes))]
+    public void MaskedNote_KeepsTheMeaning_WithoutAName(string? note, string? masked) => WaitText.MaskedNote(note).Should().Be(masked);
+
+    [Theory]
+    [InlineData("The creator published this file again as \"Velvet — V5\". Studio follows that one. That one is gone too.",
+        "The creator published this file again under another name. Studio follows that one. That one is gone too.")]
+    [InlineData("Velvet was taken down by its creator.", WaitText.GoneText)]
+    [InlineData(null, WaitText.GoneText)]
+    public void Row_Masked_ForAGoneEntry_IsItsMaskedNote_ElseGone(string? note, string expected)
+    {
+        var entry = WaitlistEntryTests.Entry(null, WaitState.Gone) with { Note = note };
+
+        WaitText.Row(entry, Now, masked: true).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Row_Masked_ForAnyOtherState_IsTheStateLine()
+    {
+        var entry = WaitlistEntryTests.Entry(Now.AddHours(5), WaitState.Waiting) with { Note = "The creator published this file again as \"Velvet — V5\". Studio follows that one." };
+
+        WaitText.Row(entry, Now, masked: true).Should().Be("Free in 5 hours");
+    }
 }
