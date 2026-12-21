@@ -17,6 +17,21 @@ public sealed record OldAppRecipesResult(int Copied, int AlreadyThere, int Skipp
     public IReadOnlyList<long> OwedIds { get; init; } = [];
 }
 
+/// <summary>What <see cref="OldAppRecipes.KeepAway"/> did.</summary>
+/// <param name="Kept">The ids that might still come over: a list could not be read or changed right now.</param>
+/// <param name="Reason">Why, without a path; null when <paramref name="Kept"/> is empty.</param>
+internal sealed record KeptAway(IReadOnlySet<long> Kept, string? Reason)
+{
+    /// <summary>Nothing to do: no list names the ids.</summary>
+    public static KeptAway Nothing { get; } = new(new HashSet<long>(), null);
+
+    /// <summary>The ids it took off the marker.</summary>
+    public IReadOnlyList<long> TakenOff { get; init; } = [];
+
+    /// <summary>The ids it added to the not-wanted list (no marker yet).</summary>
+    public IReadOnlyList<long> Listed { get; init; } = [];
+}
+
 /// <summary>
 /// The old app's recipes, brought over once (#49). Its store has the same layout and JSON as Studio's (#48), so each recipe
 /// folder Studio does not have yet is copied as it is: the JSON unread, so "kept" comes with it, and an unreadable one stays
@@ -38,7 +53,8 @@ public sealed record OldAppRecipesResult(int Copied, int AlreadyThere, int Skipp
 /// left. A delete in Studio, and a save of Studio's own copy, keep their ids away first (<see cref="KeepAway"/>): off the
 /// marker, or while there is no marker yet on the list <see cref="NotWantedName"/>, which the first marker leaves out (review
 /// round 2). So a recipe the user deleted never comes back, also one still owed and pasted in Studio meanwhile, and also one
-/// deleted after a first start that failed before its marker.
+/// deleted after a first start that failed before its marker. A save of a new recipe that then fails gives its id back
+/// (<see cref="PutBack"/>, review round 3): the one way an id returns to the marker after the first one.
 /// </para>
 /// <para>
 /// One lock (<see cref="MarkerGate"/>) guards every read-change-write of the marker and of the not-wanted list in this
@@ -180,11 +196,12 @@ public static class OldAppRecipes
     /// <summary>
     /// Keeps the ids from ever being brought over, before they are deleted in Studio or saved as Studio's own copy (under
     /// <see cref="MarkerGate"/> and the lock file): off the root's marker, or, while there is no marker yet, onto the
-    /// not-wanted list (added, never twice). The ids that might still come over because a list could not be read or changed
-    /// right now (the lock file held, a file another program holds), with the reason; empty when the marker names none of
-    /// them or the change worked.
+    /// not-wanted list (added, never twice). <see cref="KeptAway.Kept"/> holds the ids that might still come over because a
+    /// list could not be read or changed right now (the lock file held, a file another program holds), with the reason; it is
+    /// empty when the marker names none of them or the change worked. What was changed is in the answer too, so that a save
+    /// that fails can give it back (<see cref="PutBack"/>, review round 3).
     /// </summary>
-    internal static (IReadOnlySet<long> Kept, string? Reason) KeepAway(string root, IReadOnlyCollection<long> ids)
+    internal static KeptAway KeepAway(string root, IReadOnlyCollection<long> ids)
     {
         var marker = MarkerPath(root);
         lock (MarkerGate)
@@ -204,20 +221,60 @@ public static class OldAppRecipes
                     var added = named.Where(id => !listed.Contains(id)).Order().ToList();
                     if (added.Count > 0)
                         WriteIds(notWanted, listed.Concat(added));
-                    return (new HashSet<long>(), null);
+                    return KeptAway.Nothing with { Listed = added };
                 }
 
                 var owed = ReadIds(marker);
                 named = [.. ids.Where(owed.Contains)];
                 if (named.Count == 0)
-                    return (named, null);
+                    return KeptAway.Nothing;
 
                 WriteIds(marker, [.. owed.Where(id => !named.Contains(id))]);
-                return (new HashSet<long>(), null);
+                return KeptAway.Nothing with { TakenOff = [.. named.Order()] };
             }
             catch (Exception ex) when (AtomicFile.IsIo(ex))
             {
-                return (named, ListProblemText);
+                return new KeptAway(named, ListProblemText);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gives back what <see cref="KeepAway"/> changed for a save of a new recipe that then failed (review round 3 of #49): the
+    /// ids it took off go back onto the marker, the ids it added leave the not-wanted list, under the same locks. Otherwise
+    /// the old app's copy of a recipe Studio does not have would never come over. This is the one way an id returns to the
+    /// marker after the first one. A failure is swallowed: the save's own failure is what the user is told.
+    /// </summary>
+    internal static void PutBack(string root, KeptAway change)
+    {
+        if (change.TakenOff.Count == 0 && change.Listed.Count == 0)
+            return;
+
+        var marker = MarkerPath(root);
+        var notWanted = NotWantedPath(root);
+        lock (MarkerGate)
+        {
+            try
+            {
+                using var held = HoldLock(root);
+                if (change.TakenOff.Count > 0 && File.Exists(marker))
+                {
+                    var owed = ReadIds(marker);
+                    var back = change.TakenOff.Where(id => !owed.Contains(id)).ToList();
+                    if (back.Count > 0)
+                        WriteIds(marker, owed.Concat(back));
+                }
+
+                if (change.Listed.Count > 0 && File.Exists(notWanted))
+                {
+                    var listed = ReadIds(notWanted);
+                    if (listed.Any(change.Listed.Contains))
+                        WriteIds(notWanted, listed.Where(id => !change.Listed.Contains(id)));
+                }
+            }
+            catch (Exception ex) when (AtomicFile.IsIo(ex))
+            {
+                // Kept away as before the failed save: the old copy does not come over, as in round 2.
             }
         }
     }

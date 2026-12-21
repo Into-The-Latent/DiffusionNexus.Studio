@@ -134,7 +134,8 @@ public sealed class RecipeStore
     /// staging folder is gone afterwards whether the save succeeded or not.
     /// A new recipe first keeps its id away from the old app's recipes still to bring over (<see cref="OldAppRecipes.KeepAway"/>,
     /// review round 2 of #49): Studio's own copy wins, and the import skips the id. A list that cannot be changed does not stop
-    /// the save.
+    /// the save. A save of a new recipe that fails gives back what it changed (<see cref="OldAppRecipes.PutBack"/>, review
+    /// round 3): the old app's copy comes over at the next start.
     /// </summary>
     public StoredRecipe Save(CivitaiImageRecipe recipe, DateTimeOffset pastedAt)
     {
@@ -145,8 +146,9 @@ public sealed class RecipeStore
             lock (_gate)
             {
                 // Before the look at the folder: an old copy the import moves in before this is found and merged.
-                if (!Directory.Exists(FolderFor(recipe.ImageId)))
-                    OldAppRecipes.KeepAway(Root, [recipe.ImageId]);
+                var keptAway = Directory.Exists(FolderFor(recipe.ImageId))
+                    ? KeptAway.Nothing
+                    : OldAppRecipes.KeepAway(Root, [recipe.ImageId]);
 
                 var current = TryLoad(recipe.ImageId);
                 ThrowIfNewerFormat(current);
@@ -164,6 +166,9 @@ public sealed class RecipeStore
                 {
                     // The folder is this save's own: left with only the original it would be a broken card.
                     try { Directory.Delete(folder, recursive: true); } catch { /* best-effort */ }
+
+                    // Studio has no copy after all: the old app's may come over again (after the folder went).
+                    OldAppRecipes.PutBack(Root, keptAway);
                     throw;
                 }
             }
@@ -244,7 +249,7 @@ public sealed class RecipeStore
         lock (_gate)
         {
             var there = imageIds.Distinct().Where(id => Directory.Exists(FolderFor(id))).ToList();
-            var (owed, reason) = there.Count == 0 ? (new HashSet<long>(), null) : OldAppRecipes.KeepAway(Root, there);
+            var (owed, reason) = there.Count == 0 ? KeptAway.Nothing : OldAppRecipes.KeepAway(Root, there);
             foreach (var id in there)
             {
                 if (owed.Contains(id))

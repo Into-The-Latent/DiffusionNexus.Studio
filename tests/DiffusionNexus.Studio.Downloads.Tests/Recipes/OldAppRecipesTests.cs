@@ -695,6 +695,57 @@ public sealed class OldAppRecipesTests : IDisposable
         File.ReadAllText(Marker).Should().Be("2\n");
     }
 
+    // ---------- review round 3 ----------
+
+    [Fact]
+    public async Task ASaveThatFails_PutsTheOwedIdBack_AndTheNextStartBringsItOver()
+    {
+        OldRecipe(2, kept: true);
+        using (new FileStream(Path.Combine(_old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await OldAppRecipes.CopyAsync(_old, _new)).OwedIds.Should().Equal(2L);
+        }
+
+        // The save fails: a file where its folder goes (stands for any failing write: a held temp file, a full disk).
+        var blocker = Path.Combine(_new, "2");
+        File.WriteAllText(blocker, "x");
+        var studio = new RecipeStore(_new);
+        var save = () => studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+        save.Should().Throw<IOException>();
+        File.ReadAllText(Marker).Should().Be("2\n", "the failed save gave the id back");
+        File.Delete(blocker);
+
+        var next = await OldAppRecipes.CopyAsync(_old, _new);
+
+        next.CopiedIds.Should().Equal(2L);
+        StudioRecipeFolders().Should().Equal("2");
+        studio.TryLoad(2)!.Saved!.Kept.Should().BeTrue("the old app's copy came over, with its flag");
+    }
+
+    [Fact]
+    public async Task ASaveThatFailsBeforeTheFirstMarker_TakesItsIdOffTheNotWantedList_AndTheNextStartBringsItOver()
+    {
+        OldRecipe(2);
+        OldRecipe(5);
+        await FirstStartFailsBeforeTheMarker();
+        StudioHasWithoutASave(5);
+        var studio = new RecipeStore(_new);
+        studio.Delete([5], out _);
+        File.ReadAllText(NotWanted).Should().Be("5\n");
+
+        var blocker = Path.Combine(_new, "2");
+        File.WriteAllText(blocker, "x");
+        var save = () => studio.Save(Recipe(2, "pasted in Studio"), PastedAt.AddDays(1));
+        save.Should().Throw<IOException>();
+        File.ReadAllText(NotWanted).Should().Be("5\n", "only what the failed save added went again");
+        File.Delete(blocker);
+
+        var next = await OldAppRecipes.CopyAsync(_old, _new);
+
+        next.CopiedIds.Should().Equal(2L);
+        StudioRecipeFolders().Should().Equal("2");
+    }
+
     [Theory]
     [InlineData(false, @"D:\Backup\Data\Diffusion_Nexus-core.db", @"C:\Users\x\AppData\Local\DiffusionNexus\Recipes")]
     [InlineData(true, @"E:\Temp\studio49\oldapp\Data\Diffusion_Nexus-core.db", @"E:\Temp\studio49\oldapp\Recipes")]
