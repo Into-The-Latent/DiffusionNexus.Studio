@@ -80,6 +80,12 @@ public static class HostServiceCollectionExtensions
         // models Civitai knows are read when the page first opens (the civitai repository, a week's cache in Studio's own
         // folder), never at app start.
         services.AddScoped<Downloads.BrowseSession>();
+
+        // The Recipes page (#49): this window's view, search, selection and place, and the cards' small pictures (made the
+        // way the dataset tiles get theirs, in a cache folder of their own).
+        services.AddScoped<Recipes.RecipesSession>();
+        services.AddSingleton(sp => new Recipes.RecipePreviews(
+            sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder));
         services.AddSingleton<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog>(_ =>
             new DiffusionNexus.Studio.Civitai.CivitaiBaseModelCatalog(httpClient: null, cacheDirectory: StudioPaths.CivitaiCacheFolder));
 

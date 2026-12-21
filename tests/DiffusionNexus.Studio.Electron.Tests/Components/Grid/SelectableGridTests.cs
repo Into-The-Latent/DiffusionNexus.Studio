@@ -398,4 +398,201 @@ public class SelectableGridTests : BunitContext
 
         cut.WaitForAssertion(() => changes.Should().Be(2));
     }
+
+    // ---------- headings between the items (#49) ----------
+
+    private static string Markup<T>(IRenderedComponent<T> cut) where T : IComponent =>
+        System.Text.RegularExpressions.Regex.Replace(cut.Markup, "blazor:elementReference=\"[^\"]*\"", "blazor:elementReference=\"\"");
+
+    // The markup as the grid rendered it before HeadingBefore existed (captured from that build): a grid without headings
+    // renders exactly that, in both layouts.
+    private const string GridBefore =
+        """
+        <div class="sgrid sgrid-grid has-selection" role="listbox" aria-multiselectable="true" tabindex="0" blazor:onkeydown="1" blazor:elementReference=""><div class="sgrid-leading"><div class="lead">+</div></div><div class="sgrid-tile " role="option" aria-selected="false" aria-label="Item a" blazor:onclick="2" blazor:ondblclick="3"><span class="sgrid-check " aria-hidden="true" blazor:onclick="4" blazor:onclick:stopPropagation blazor:ondblclick:stopPropagation></span>
+                    <div class="sgrid-body"><span class="t">a</span></div></div><div class="sgrid-tile sel" role="option" aria-selected="true" aria-label="Item b" blazor:onclick="5" blazor:ondblclick="6"><span class="sgrid-check on" aria-hidden="true" blazor:onclick="7" blazor:onclick:stopPropagation blazor:ondblclick:stopPropagation></span>
+                    <div class="sgrid-body"><span class="t">b</span></div></div><div class="sgrid-tile " role="option" aria-selected="false" aria-label="Item c" blazor:onclick="8" blazor:ondblclick="9"><span class="sgrid-check " aria-hidden="true" blazor:onclick="10" blazor:onclick:stopPropagation blazor:ondblclick:stopPropagation></span>
+                    <div class="sgrid-body"><span class="t">c</span></div></div><div class="sgrid-tile " role="option" aria-selected="false" aria-label="Item d" blazor:onclick="11" blazor:ondblclick="12"><span class="sgrid-check " aria-hidden="true" blazor:onclick="13" blazor:onclick:stopPropagation blazor:ondblclick:stopPropagation></span>
+                    <div class="sgrid-body"><span class="t">d</span></div></div></div>
+        """;
+
+    private const string ShowcaseBefore =
+        """
+        <div class="sgrid sgrid-showcase has-selection" role="listbox" aria-multiselectable="true" tabindex="0" blazor:onkeydown="14" blazor:elementReference=""><div class="sgrid-leading"><div class="lead">+</div></div><div class="sgrid-tile " style="width:270px;height:180px" role="option" aria-selected="false" aria-label="Item a" blazor:onclick="15" blazor:ondblclick="16"><span class="sgrid-check " aria-hidden="true" blazor:onclick="17" blazor:onclick:stopPropagation blazor:ondblclick:stopPropagation></span>
+                    <div class="sgrid-body"><span class="t">a</span></div></div><div class="sgrid-tile sel" style="width:270px;height:180px" role="option" aria-selected="true" aria-label="Item b" blazor:onclick="18" blazor:ondblclick="19"><span class="sgrid-check on" aria-hidden="true" blazor:onclick="20" blazor:onclick:stopPropagation blazor:ondblclick:stopPropagation></span>
+                    <div class="sgrid-body"><span class="t">b</span></div></div><div class="sgrid-tile " style="width:270px;height:180px" role="option" aria-selected="false" aria-label="Item c" blazor:onclick="21" blazor:ondblclick="22"><span class="sgrid-check " aria-hidden="true" blazor:onclick="23" blazor:onclick:stopPropagation blazor:ondblclick:stopPropagation></span>
+                    <div class="sgrid-body"><span class="t">c</span></div></div><div class="sgrid-tile " style="width:270px;height:180px" role="option" aria-selected="false" aria-label="Item d" blazor:onclick="24" blazor:ondblclick="25"><span class="sgrid-check " aria-hidden="true" blazor:onclick="26" blazor:onclick:stopPropagation blazor:ondblclick:stopPropagation></span>
+                    <div class="sgrid-body"><span class="t">d</span></div></div></div>
+        """;
+
+    [Fact]
+    public void WithoutHeadings_TheGridIsAsBefore()
+    {
+        var grid = RenderGrid();
+        grid.FindAll(".sgrid-tile")[1].Click();
+        var showcase = RenderGrid(layout: GridLayout.Showcase);
+
+        Markup(grid).Should().Be(GridBefore);
+        Markup(showcase).Should().Be(ShowcaseBefore);
+    }
+
+    private IRenderedComponent<SelectableGrid<string>> RenderWithHeadings(GridLayout layout = GridLayout.Grid) =>
+        Render<SelectableGrid<string>>(p => p
+            .Add(g => g.Items, Items)
+            .Add(g => g.Selection, _selection)
+            .Add(g => g.Layout, layout)
+            .Add(g => g.Tile, PlainTile)
+            .Add(g => g.Title, x => "Item " + x)
+            .Add(g => g.HeadingBefore, x => x switch { "a" => "Today · 2 recipes", "c" => "October · 2 recipes", _ => null })
+            .Add(g => g.SelectionChanged, () => { }));
+
+    /// <summary>What the grid draws in order: "H:" + a heading's text, else a tile's name; a group's content in its place.</summary>
+    private static IEnumerable<string?> Drawn(AngleSharp.Dom.IElement parent) =>
+        parent.Children.SelectMany(c => c.ClassList.Contains("sgrid-group") ? Drawn(c)
+            : [c.ClassList.Contains("sgrid-heading") ? "H:" + c.TextContent : c.GetAttribute("aria-label")]);
+
+    [Fact]
+    public void AHeading_IsDrawnBeforeItsItem_AcrossTheRow()
+    {
+        foreach (var layout in new[] { GridLayout.Grid, GridLayout.Showcase })
+        {
+            var cut = RenderWithHeadings(layout);
+
+            Drawn(cut.Find(".sgrid")).Should().Equal("H:Today · 2 recipes", "Item a", "Item b", "H:October · 2 recipes", "Item c", "Item d");
+        }
+
+        // Across the whole row in every layout: the rule is in the shell's style sheet.
+        var css = Css();
+        css.Should().Contain(".sgrid-grid .sgrid-heading").And.Contain("grid-column: 1 / -1")
+            .And.Contain(".sgrid-showcase .sgrid-heading");
+    }
+
+    private static string Css() => WwwRoot("app.css");
+
+    private static string WwwRoot(string name)
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        return File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", name));
+    }
+
+    // Review round 1 of #49: role="heading" inside role="listbox" is invalid ARIA. A heading and its tiles are a group
+    // labelled by the heading, and the group takes no part in the layout.
+    [Fact]
+    public void AHeading_AndItsTiles_AreAGroupLabelledByIt()
+    {
+        var cut = RenderWithHeadings();
+
+        var groups = cut.FindAll(".sgrid > .sgrid-group");
+        groups.Should().HaveCount(2);
+        cut.Find(".sgrid").Children.Should().OnlyContain(c => c.ClassList.Contains("sgrid-group"), "every item lies under a heading here");
+        foreach (var group in groups)
+        {
+            group.GetAttribute("role").Should().Be("group");
+            var heading = group.Children[0];
+            heading.ClassList.Should().Contain("sgrid-heading");
+            heading.Id.Should().NotBeNullOrEmpty();
+            group.GetAttribute("aria-labelledby").Should().Be(heading.Id);
+            heading.HasAttribute("role").Should().BeFalse("not an ARIA heading inside the listbox");
+            heading.HasAttribute("aria-level").Should().BeFalse();
+            group.Children.Skip(1).Should().OnlyContain(t => t.GetAttribute("role") == "option");
+        }
+        groups[0].GetAttribute("aria-labelledby").Should().NotBe(groups[1].GetAttribute("aria-labelledby"));
+
+        // The group takes no part in the layout: the grid looks as before.
+        System.Text.RegularExpressions.Regex.IsMatch(Css(), @"\.sgrid-group\s*\{\s*display:\s*contents;").Should().BeTrue();
+    }
+
+    // Review round 2 of #49: a group's key is the heading's text unless the page gives a stable one; with it, a heading whose
+    // text changes (its count) keeps its group, and the tiles in it keep their components.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AHeadingWhoseTextChanges_KeepsItsTiles_WhenTheGroupHasAStableKey(bool stableKey)
+    {
+        var count = 2;
+        var cut = Render<SelectableGrid<string>>(p =>
+        {
+            p.Add(g => g.Items, Items)
+                .Add(g => g.Selection, _selection)
+                .Add(g => g.Tile, TileWithTool)
+                .Add(g => g.Title, x => "Item " + x)
+                .Add(g => g.HeadingBefore, x => x == "a" ? $"Today · {count} recipes" : null)
+                .Add(g => g.SelectionChanged, () => { });
+            if (stableKey)
+                p.Add(g => g.GroupKeyBefore, x => x == "a" ? "Today" : null);
+        });
+        var before = cut.FindComponents<TileTool>().Select(c => c.Instance).ToList();
+
+        count = 3;
+        cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)[.. Items]));
+
+        cut.Find(".sgrid-heading").TextContent.Should().Be("Today · 3 recipes");
+        var after = cut.FindComponents<TileTool>().Select(c => c.Instance).ToList();
+        after.Zip(before).All(pair => ReferenceEquals(pair.First, pair.Second)).Should().Be(stableKey);
+    }
+
+    [Fact]
+    public void ItemsBeforeTheFirstHeading_StayDirectlyInTheGrid()
+    {
+        var cut = Render<SelectableGrid<string>>(p => p
+            .Add(g => g.Items, Items)
+            .Add(g => g.Selection, _selection)
+            .Add(g => g.Tile, PlainTile)
+            .Add(g => g.Title, x => "Item " + x)
+            .Add(g => g.HeadingBefore, x => x == "c" ? "October · 2 recipes" : null)
+            .Add(g => g.SelectionChanged, () => { }));
+
+        cut.FindAll(".sgrid > .sgrid-tile").Select(t => t.GetAttribute("aria-label")).Should().Equal("Item a", "Item b");
+        cut.FindAll(".sgrid > .sgrid-group > .sgrid-tile").Select(t => t.GetAttribute("aria-label")).Should().Equal("Item c", "Item d");
+        Drawn(cut.Find(".sgrid")).Should().Equal("Item a", "Item b", "H:October · 2 recipes", "Item c", "Item d");
+    }
+
+    [Fact]
+    public void ScrollingToATile_FindsItInsideAGroup()
+    {
+        var cut = RenderWithHeadings();
+
+        // shell.js counts the tiles by the item's place in Items, those inside a group too.
+        WwwRoot("shell.js").Should().Contain("':scope > .sgrid-tile, :scope > .sgrid-group > .sgrid-tile'");
+        cut.FindAll(".sgrid > .sgrid-tile, .sgrid > .sgrid-group > .sgrid-tile").Select(t => t.GetAttribute("aria-label"))
+            .Should().Equal("Item a", "Item b", "Item c", "Item d");
+    }
+
+    [Fact]
+    public void ARangeSelection_SpansAHeading()
+    {
+        var cut = RenderWithHeadings();
+
+        cut.FindAll(".sgrid-tile")[1].Click();
+        cut.FindAll(".sgrid-tile")[2].Click(new MouseEventArgs { ShiftKey = true });
+        SelectedFlags(cut).Should().Equal(false, true, true, false);
+
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "a", CtrlKey = true });
+        _selection.Count.Should().Be(4, "the headings are no items");
+        _selection.Total.Should().Be(4);
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        _selection.Count.Should().Be(0);
+    }
+
+    [Fact]
+    public void AHeading_IsNeverSelectedOrFocused()
+    {
+        var cut = RenderWithHeadings();
+
+        // No click reaches anything from a heading: neither it nor the grid around it has a click handler.
+        var click = () => cut.Find(".sgrid-heading").Click();
+        click.Should().Throw<MissingEventHandlerException>();
+        _selection.Count.Should().Be(0);
+
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "a", CtrlKey = true });
+        foreach (var heading in cut.FindAll(".sgrid-heading"))
+        {
+            heading.HasAttribute("tabindex").Should().BeFalse();
+            heading.HasAttribute("role").Should().BeFalse();
+            heading.HasAttribute("aria-selected").Should().BeFalse();
+            heading.ClassList.Should().NotContain("sel");
+            heading.QuerySelector(".sgrid-check").Should().BeNull();
+        }
+        cut.FindAll("[role=option]").Should().HaveCount(4);
+    }
 }

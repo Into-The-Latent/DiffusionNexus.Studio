@@ -1,0 +1,602 @@
+@page "/recipes"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Downloads
+@using DiffusionNexus.Studio.Downloads.Civitai
+@using DiffusionNexus.Studio.Downloads.Recipes
+@using DiffusionNexus.Studio.Electron.Components.Grid
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Downloads
+@using DiffusionNexus.Studio.Electron.Services.Recipes
+@inject RecipesSession Session
+@inject IRecipes Recipes
+@inject IContentModeService ContentModes
+@inject ICivitaiOffers Offers
+@inject IDownloads Downloads
+@inject PageSearch Search
+@inject DownloadsPanelState Panel
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject TimeProvider Clock
+
+@* The Recipes page (#49, mockup "8 Recipes"): every pasted picture, in History until the star keeps it. The cards are plain
+   code (RecipeList, a port of the old Recipes tab), the window's state is RecipesSession; this page draws them with the
+   shared grid and selection bar, asks before every delete, and hands downloads to the one queue. Nothing is read in the
+   static prerender. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Recipes" />
+
+<div class="rp-page">
+    @if (!RendererInfo.IsInteractive || (!Session.HasList && Session.ListProblem is null))
+    {
+        <LibraryWaiting Class="rp-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+    else if (!Session.HasList)
+    {
+        @* No read has succeeded: never "No recipes yet", no counter of zeros, only why (review round 1). *@
+        <div class="lv-notes rp-notes">
+            <p class="rp-unreadable" role="alert">@UnreadableText(Session.ListProblem!) <button type="button" class="text-button" @onclick="ReadListAgain">Try again</button></p>
+        </div>
+    }
+    else
+    {
+        var view = _view ?? Rebuild();
+        var installed = Session.Installed;
+        <div class="rp-tools">
+            <span class="seg rp-views">
+                <button type="button" class="rp-history @(Session.View == RecipesView.History ? "on" : null)"
+                        aria-pressed="@(Session.View == RecipesView.History ? "true" : "false")" @onclick="() => Show(RecipesView.History)">History @view.HistoryCount</button>
+                <button type="button" class="rp-kept @(Session.View == RecipesView.Kept ? "on" : null)"
+                        aria-pressed="@(Session.View == RecipesView.Kept ? "true" : "false")" @onclick="() => Show(RecipesView.Kept)">★ Kept @view.KeptCount</button>
+            </span>
+            <span class="rp-counter">@view.Counter</span>
+            @if (Session.View == RecipesView.History)
+            {
+                <button type="button" class="b rp-clear" disabled="@(view.Clearable == 0 || _busy)" @onclick="AskClearHistory">Clear history…</button>
+            }
+        </div>
+
+        <div class="lv-notes rp-notes">
+            @if (_filter.Length > 0)
+            {
+                <SearchNote Text="@_filter" Matches="view.Items.Count" Total="view.ViewTotal" Kind="SearchKind.Recipes" />
+            }
+            @if (Session.ListProblem is { } listProblem)
+            {
+                <p class="rp-unreadable" role="alert">@UnreadableText(listProblem) <button type="button" class="text-button" @onclick="ReadListAgain">Try again</button></p>
+            }
+            @if (Session.IsBringingOldRecipesOver)
+            {
+                <p class="rp-bringing" role="status">@BringingOverText</p>
+            }
+            @if (installed.Is == InstalledKnowledge.Unavailable)
+            {
+                <p class="rp-library" role="alert">@installed.Problem</p>
+            }
+            else if (installed.Is == InstalledKnowledge.Unreadable)
+            {
+                <p class="rp-installed-unreadable" role="alert">@installed.Problem <button type="button" class="text-button" @onclick="ReadInstalledAgain">Try again</button></p>
+            }
+            @if (view.Hidden > 0)
+            {
+                <p class="rp-hidden hidden-note">@HiddenText(view.Hidden, Session.View)</p>
+            }
+            @if (_problem is { } problem)
+            {
+                <p class="rp-problem" role="alert">@problem</p>
+            }
+        </div>
+
+
+        <SelectionBar Selection="Session.Selection">
+            @{
+                var selected = Session.Selection.SelectedInOrder;
+                var readable = selected.Count(i => !i.State.Info.IsBroken);
+                var missing = installed.Is == InstalledKnowledge.Known
+                    ? RecipeList.Missing([.. selected.Select(i => i.State.Info)], installed.Loras, Clock.GetUtcNow())
+                    : null;
+            }
+            @if (Session.View == RecipesView.History)
+            {
+                <button type="button" class="rp-keep" disabled="@(readable == 0 || _busy)" @onclick="() => KeepSelectedAsync(true)">★ Keep</button>
+            }
+            else
+            {
+                <button type="button" class="rp-unkeep" disabled="@(readable == 0 || _busy)" @onclick="() => KeepSelectedAsync(false)">Move back to History</button>
+            }
+            <button type="button" class="rp-download" disabled="@(missing is null || missing.ToAsk.Count == 0 || _busy)" title="@DownloadTitle(missing)"
+                    @onclick="DownloadMissingAsync">@(missing is null ? "Download missing LoRAs" : $"Download missing LoRAs ({missing.ToAsk.Count})")</button>
+            <button type="button" class="rp-delete" disabled="@(selected.Count == 0 || _busy)" @onclick="AskDelete">Delete…</button>
+        </SelectionBar>
+
+        <div class="rp-scroll" @key="Session.View" @ref="_scroll">
+            <SelectableGrid TItem="RecipeItem" Items="view.Items" Selection="Session.Selection" SelectionChanged="() => { }"
+                            OnOpen="Open" Title="TitleOf" HeadingBefore="_headingOf" GroupKeyBefore="_groupOf">
+                <Tile Context="item">
+                    <RecipeCard Item="item" State="item.State" Checking="installed.Is == InstalledKnowledge.NotYet" Busy="_busy" OnOpen="Open" OnStar="ToggleKeptAsync" />
+                </Tile>
+            </SelectableGrid>
+            @if (view.Empty is { } empty)
+            {
+                <p class="rp-empty">@empty</p>
+            }
+        </div>
+
+        @if (_question is { } question)
+        {
+            <Dialog Title="@question.Title" ConfirmLabel="Delete" Danger="true" OnConfirm="AnswerYesAsync" OnCancel="AnswerNo">
+                <p class="rp-question">@question.Text</p>
+            </Dialog>
+        }
+    }
+
+    <Toast @ref="_toast" />
+</div>
+
+@code {
+    /// <summary>Who the queue's panel says asked ("from Recipes").</summary>
+    public const string AskedBy = "Recipes";
+
+    /// <summary>How long the box must rest before the cards are narrowed.</summary>
+    internal static readonly TimeSpan SearchPause = TimeSpan.FromMilliseconds(250);
+
+    // The page's copy (plan of #49).
+    internal const string KeptEmptyText = "Nothing kept yet. Use ★ on a recipe to keep it.";
+    internal const string HistoryEmptyText = "No recipes yet. Paste the link of a Civitai picture into the search box and it lands here.";
+    internal const string NoMatchText = "No recipe matches.";
+    internal const string DownloadAllText = "Downloads the LoRAs these recipes are missing, each once.";
+    internal const string BringingOverText = "Bringing over the recipes of the old DiffusionNexus…";
+
+    private static string UnreadableText(string reason) => $"The recipes could not be read: {reason}";
+
+    private static readonly Func<RecipeItem, string> TitleOf = item => item.State.Info.Title;
+
+    private View? _view;
+    private Func<RecipeItem, string?> _headingOf = _ => null;
+    private Func<RecipeItem, string?> _groupOf = _ => null;
+    private string _filter = "";
+
+    // The path this page was opened on: a search change after a navigation away is the box emptying for the next page,
+    // never the user's (the page goes a moment later).
+    private string _path = "";
+    private IDisposable? _narrowing;
+    private CancellationTokenSource? _wait;
+    private ElementReference _scroll;
+    private RecipesView? _scrollKeptFor;
+    private Question? _question;
+    private string? _problem;
+    private bool _busy;
+    private Toast? _toast;
+    private bool _disposed;
+
+    /// <summary>What the page shows, worked out on the session's, the mode's and the search's events, never per render.</summary>
+    /// <param name="Items">The cards of this view the mode and the search let through, in the order of their day groups.</param>
+    /// <param name="Groups">The day group each group's first card starts: its name, the group's key in the grid ("Today"), and
+    /// its heading ("Today · 3 recipes"). The key holds no count, so a star or a search keeps the group's cards (review round 2).</param>
+    /// <param name="ViewTotal">The cards of this view the mode shows, before the search.</param>
+    /// <param name="Hidden">The cards of this view SFW mode hides (of those the search would show).</param>
+    /// <param name="Clearable">What "Clear history…" would delete: the readable recipes in History, hidden ones too.</param>
+    private sealed record View(
+        IReadOnlyList<RecipeItem> Items,
+        IReadOnlyDictionary<RecipeItem, GroupStart> Groups,
+        int HistoryCount,
+        int KeptCount,
+        string Counter,
+        int ViewTotal,
+        int Hidden,
+        int Clearable,
+        string? Empty);
+
+    /// <summary>Where a day group starts: its name ("Today") and its heading ("Today · 3 recipes").</summary>
+    private readonly record struct GroupStart(string Group, string Heading);
+
+    /// <summary>A delete that waits for the user's answer.</summary>
+    /// <param name="ClearHistory">"Clear history…": each recipe is checked again on disk after the answer.</param>
+    private sealed record Question(string Title, string Text, IReadOnlyList<long> Ids, bool ClearHistory);
+
+    protected override void OnInitialized()
+    {
+        // The static prerender reads nothing: neither the store, nor the library.
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        _headingOf = item => _view is { } view && view.Groups.TryGetValue(item, out var start) ? start.Heading : null;
+        _groupOf = item => _view is { } view && view.Groups.TryGetValue(item, out var start) ? start.Group : null;
+
+        // Before the first render: the box says "Search recipes, or paste a link…". Coming back (another page emptied the
+        // box) puts the text the cards were narrowed by back; a text handed over is this page's.
+        _narrowing = Search.Register(SearchKind.Recipes);
+        _path = Search.Path;
+        if (Search.Text.Length == 0 && Session.SearchText.Length > 0)
+            Search.Restore(Session.SearchText);
+        else if (Search.Text != Session.SearchText)
+            Session.SearchText = Search.Text;
+        _filter = Session.SearchText;
+
+        // The list is in front again: the recipe page it opened is behind.
+        Session.OpenedFromList = null;
+        Search.Changed += OnSearchChanged;
+        Session.Changed += OnSessionChanged;
+        ContentModes.Changed += OnModeChanged;
+
+        Session.CheckDay();
+        _ = Session.StartAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Each view keeps its own place in this window (review round 1): keepScroll's key is the place, so it names the view;
+        // put back when the view is shown again, noted as it scrolls. Each view has a scroll element of its own (@key), so
+        // the other view's shorter content never clamps, and so overwrites, the place being kept.
+        if (!RendererInfo.IsInteractive || !Session.HasList || _disposed || _scrollKeptFor == Session.View)
+            return;
+
+        _scrollKeptFor = Session.View;
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.keepScroll", _scroll, $"recipes-{Session.View}", Session.View.ToString());
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window is closing.
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Search.Changed -= OnSearchChanged;
+        Session.Changed -= OnSessionChanged;
+        ContentModes.Changed -= OnModeChanged;
+        _narrowing?.Dispose();
+        _wait?.Cancel();
+    }
+
+    // ---------- what is shown ----------
+
+    private View Rebuild()
+    {
+        var sfw = ContentModes.Mode == ContentMode.Sfw;
+        var all = Session.Items;
+        var kept = Session.View == RecipesView.Kept;
+
+        bool Shows(RecipeItem item) => !sfw || !item.State.Info.IsNsfw;
+
+        var inView = all.Where(i => i.State.Info.IsKept == kept).ToList();
+        var shown = inView.Where(Shows).ToList();
+        var visible = shown.Where(i => RecipeList.Matches(i.State.Info, _filter)).ToList();
+        var hidden = inView.Count(i => !Shows(i) && RecipeList.Matches(i.State.Info, _filter));
+
+        var items = new List<RecipeItem>(visible.Count);
+        var groups = new Dictionary<RecipeItem, GroupStart>();
+        foreach (var (header, group) in RecipeDateGrouper.Group(visible, i => i.State.Info.PastedAt, Clock.GetLocalNow().LocalDateTime))
+        {
+            groups[group[0]] = new GroupStart(header, $"{header} · {LibraryText.Count(group.Count, "recipe", "recipes")}");
+            items.AddRange(group);
+        }
+
+        // While the old app's recipes come over, History is not empty yet: the notes line says what happens.
+        var empty = visible.Count > 0 ? null
+            : inView.Count == 0 && !kept && Session.IsBringingOldRecipesOver ? null
+            : inView.Count == 0 ? (kept ? KeptEmptyText : HistoryEmptyText)
+            : _filter.Length > 0 ? NoMatchText
+            : null;
+
+        // The counter names every recipe and its size (the disk's truth: "Clear history…" deletes hidden ones too) and, in
+        // SFW mode, how many of them the mode hides in either view: History + Kept + hidden is its number (review round 1).
+        var hiddenAll = all.Count(i => !Shows(i));
+        var counter = $"{RecipeList.Count(all.Count)} · {SizeText.Of(all.Sum(i => i.State.Info.SizeBytes))} on disk"
+            + (hiddenAll > 0 ? $" · {LibraryText.Number(hiddenAll)} hidden by SFW mode" : "");
+
+        return _view = new View(
+            items,
+            groups,
+            all.Count(i => !i.State.Info.IsKept && Shows(i)),
+            all.Count(i => i.State.Info.IsKept && Shows(i)),
+            counter,
+            shown.Count,
+            hidden,
+            all.Count(i => !i.State.Info.IsKept && !i.State.Info.IsBroken),
+            empty);
+    }
+
+    /// <summary>
+    /// What SFW mode hides in this view: the note names its view, because the counter above it names the hidden ones of both
+    /// (review round 2).
+    /// </summary>
+    private static string HiddenText(int count, RecipesView view) =>
+        count == 1 ? $"1 NSFW recipe in {view} hidden by SFW mode" : $"{LibraryText.Number(count)} NSFW recipes in {view} hidden by SFW mode";
+
+    /// <summary>The download button's title: what is left out, else what it does.</summary>
+    private static string DownloadTitle(RecipeMissing? missing)
+    {
+        if (missing is null)
+            return RecipeCard.CheckingText;
+
+        var parts = new List<string>();
+        if (missing.NotOnCivitai > 0) parts.Add($"{LibraryText.Number(missing.NotOnCivitai)} not on Civitai");
+        if (missing.Failed > 0) parts.Add($"{LibraryText.Number(missing.Failed)} could not be loaded");
+        if (missing.EarlyAccessOrPaid > 0) parts.Add($"{LibraryText.Number(missing.EarlyAccessOrPaid)} in early access or paid");
+        return parts.Count > 0 ? string.Join(", ", parts) : DownloadAllText;
+    }
+
+    private void Show(RecipesView view)
+    {
+        if (Session.View == view)
+            return;
+
+        Session.View = view;
+        _problem = null;
+        Rebuild();
+    }
+
+    // ---------- opening ----------
+
+    /// <summary>The recipe's own page; it offers the way back to this view. An unreadable recipe has nothing to open.</summary>
+    private void Open(RecipeItem item)
+    {
+        if (item.State.Info.IsBroken)
+            return;
+
+        Session.OpenedFromList = item.ImageId;
+        Navigation.NavigateTo($"recipe/{item.ImageId.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+    }
+
+    // ---------- keeping ----------
+
+    /// <summary>The star: keeps the one card, or moves it back to History. It never opens or selects.</summary>
+    private Task ToggleKeptAsync(RecipeItem item) => SetKeptAsync([item], !item.State.Info.IsKept);
+
+    private Task KeepSelectedAsync(bool kept) => SetKeptAsync(Session.Selection.SelectedInOrder, kept);
+
+    /// <summary>Only readable recipes are passed: an unreadable one and a newer Studio's are left as they are.</summary>
+    private async Task SetKeptAsync(IReadOnlyList<RecipeItem> items, bool kept)
+    {
+        var ids = items
+            .Where(i => i.State.Info is { IsBroken: false } info && info.IsKept != kept)
+            .Select(i => i.ImageId)
+            .ToList();
+        if (ids.Count == 0 || _busy)
+            return;
+
+        _busy = true;
+        _problem = null;
+        try
+        {
+            _problem = (await Recipes.SetKeptAsync(ids, kept)).Problem;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _problem = $"Could not change the recipe: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---------- downloading ----------
+
+    /// <summary>
+    /// "Download missing LoRAs": each missing version once, however many of the selected recipes need it, one pick per model,
+    /// to the settings' folder, sorted as set there. A version the library got meanwhile is never asked for: nothing is added,
+    /// the sentence says which, and what is installed is read again. The selection stays.
+    /// </summary>
+    private async Task DownloadMissingAsync()
+    {
+        var installed = Session.Installed;
+        if (_busy || installed.Is != InstalledKnowledge.Known)
+            return;
+
+        var missing = RecipeList.Missing([.. Session.Selection.SelectedInOrder.Select(i => i.State.Info)], installed.Loras, Clock.GetUtcNow());
+        if (missing.ToAsk.Count == 0)
+            return;
+
+        _busy = true;
+        _problem = null;
+        try
+        {
+            // One model per pick that lists every version asked of it, whichever recipe's snapshot named which (review round 1).
+            var picks = RecipeList.Picks(missing)
+                .Select(p => new OfferPick(Offers.OfferFor(p.Model, installed.Loras), p.VersionIds))
+                .ToList();
+            var result = await Offers.RequestsAsync(picks, folder: null, sort: true, AskedBy);
+            if (result.AlreadyInstalled.Count > 0 || result.Requests.Count == 0)
+            {
+                _problem = result.AlreadyInstalled.Count > 0 ? string.Join(" ", result.AlreadyInstalled.Select(i => i.Text)) : null;
+                _ = Session.RefreshInstalledAsync();
+                return;
+            }
+
+            await Downloads.AddAsync(result.Requests);
+            var count = result.Requests.Count;
+            _toast?.Show(count == 1 ? "1 download added" : $"{LibraryText.Number(count)} downloads added", "Show", () => Panel.Open());
+        }
+        catch (OfferRefusedException refused)
+        {
+            // The library has it by now, or cannot say what it has: never a download on a guess.
+            _problem = refused.Message;
+            _ = Session.RefreshInstalledAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            // No LoRA folder is set (the offers' sentence).
+            _problem = ex.Message;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _problem = $"The downloads could not be added: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---------- deleting: always a question that names what goes ----------
+
+    private void AskDelete()
+    {
+        var selected = Session.Selection.SelectedInOrder;
+        if (selected.Count == 0 || _busy)
+            return;
+
+        var size = SizeText.Of(selected.Sum(i => i.State.Info.SizeBytes));
+        _problem = null;
+        _question = new Question("Delete recipes",
+            $"Delete {RecipeList.Count(selected.Count)}? This frees {size}. The pictures are removed from disk.",
+            [.. selected.Select(i => i.ImageId)], ClearHistory: false);
+    }
+
+    /// <summary>
+    /// "Clear history…": every readable recipe in History, those SFW mode hides too (and the question names them); unreadable
+    /// ones are not part of it, the user has not seen what is in them.
+    /// </summary>
+    private void AskClearHistory()
+    {
+        var all = Session.Items;
+        var history = all.Where(i => i.State.Info is { IsKept: false, IsBroken: false }).ToList();
+        if (history.Count == 0 || _busy)
+            return;
+
+        var text = $"Delete all {RecipeList.Count(history.Count)} in History? This frees {SizeText.Of(history.Sum(i => i.State.Info.SizeBytes))}. Kept recipes are not touched.";
+        var hidden = ContentModes.Mode == ContentMode.Sfw ? history.Count(i => i.State.Info.IsNsfw) : 0;
+        if (hidden == 1)
+            text += " 1 of them is an NSFW recipe that SFW mode hides.";
+        else if (hidden > 1)
+            text += $" {LibraryText.Number(hidden)} of them are NSFW recipes that SFW mode hides.";
+        var unreadable = all.Count(i => i.State.Info.IsBroken);
+        if (unreadable == 1)
+            text += " 1 unreadable recipe is not touched.";
+        else if (unreadable > 1)
+            text += $" {LibraryText.Number(unreadable)} unreadable recipes are not touched.";
+
+        _problem = null;
+        _question = new Question("Clear history", text, [.. history.Select(i => i.ImageId)], ClearHistory: true);
+    }
+
+    private void AnswerNo() => _question = null;
+
+    private async Task AnswerYesAsync()
+    {
+        if (_question is not { } question || _busy)
+            return;
+
+        _question = null;
+        _busy = true;
+        try
+        {
+            var ids = question.Ids;
+            if (question.ClearHistory)
+            {
+                // A recipe kept while the question was open must survive: each is judged again from the disk.
+                var now = (await Recipes.ListAsync()).Where(r => r.Saved is { Kept: false }).Select(r => r.ImageId).ToHashSet();
+                ids = [.. ids.Where(now.Contains)];
+            }
+
+            if (ids.Count > 0)
+                _problem = (await Recipes.DeleteAsync(ids)).Problem;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Never the error's own text: it may name a path (review round 3 of #49).
+            _problem = $"Could not delete {RecipeList.Count(question.Ids.Count)}: {RecipeStore.NotRemovedReason(question.Ids.Count)}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ReadInstalledAgain() => _ = Session.RefreshInstalledAsync();
+
+    private void ReadListAgain() => _ = Session.RefreshListAsync();
+
+    // ---------- the search box ----------
+
+    /// <summary>The box's text narrows the cards 250 ms after its last change; a newer text drops the wait. Nothing is read.</summary>
+    private void OnSearchChanged()
+    {
+        if (Search.Path != _path)
+            return;
+
+        _wait?.Cancel();
+        _wait = null;
+        var text = Search.Text;
+        if (text == _filter)
+            return;
+
+        var wait = _wait = new CancellationTokenSource();
+        _ = Post(async () =>
+        {
+            try
+            {
+                await Session.SearchWait(SearchPause, wait.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (wait.IsCancellationRequested || _disposed || Search.Path != _path)
+                return;
+
+            _filter = text;
+            Session.SearchText = text;
+            Rebuild();
+            StateHasChanged();
+        });
+    }
+
+    // ---------- events: raised on any thread, worked on the page's dispatcher ----------
+
+    private void OnSessionChanged() => _ = Post(Render);
+
+    private void OnModeChanged() => _ = Post(Render);
+
+    private Task Render()
+    {
+        if (Session.HasList)
+            Rebuild();
+
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Runs the work on the page's dispatcher. An event already on its way when the page went does nothing, and never
+    /// throws into the thread that raised it.
+    /// </summary>
+    private Task Post(Func<Task> work)
+    {
+        if (_disposed)
+            return Task.CompletedTask;
+
+        try
+        {
+            return InvokeAsync(async () =>
+            {
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    // Not lost in a discarded task: the circuit handles it like any other component error.
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+            return Task.CompletedTask;
+        }
+    }
+}

@@ -4,6 +4,7 @@
 @inject IJSRuntime JS
 @using System.Globalization
 @using DiffusionNexus.Studio.Core.Selection
+@using Microsoft.AspNetCore.Components.Rendering
 
 @* The one grid every selectable list in Studio uses. It turns clicks and keys into SelectionModel
    calls, draws the checkbox and outline around the module's tile, and lays the tiles out. A module
@@ -16,18 +17,40 @@
         <div class="sgrid-leading">@Leading</div>
     }
 
-    @foreach (var item in Items)
+    @if (HeadingBefore is null)
     {
-        var selected = Selection.IsSelected(item);
-        var handlers = HandlersOf(item);
-        <div @key="item" class="sgrid-tile @(selected ? "sel" : null)" style="@TileStyle(item)"
-             role="option" aria-selected="@(selected ? "true" : "false")" aria-label="@Title(item)"
-             @onclick="handlers.Click" @ondblclick="handlers.Open">
-            <span class="sgrid-check @(selected ? "on" : null)" aria-hidden="true"
-                  @onclick="handlers.Toggle" @onclick:stopPropagation="true"
-                  @ondblclick:stopPropagation="true"></span>
-            <div class="sgrid-body">@Tile(item)</div>
-        </div>
+        foreach (var item in Items)
+        {
+            RenderTile(__builder, item);
+        }
+    }
+    else
+    {
+        // A heading and the tiles under it are one group labelled by it (review round 1 of #49: role="heading" is not
+        // allowed inside a listbox). The group is display: contents, so the layout is the grid's as before.
+        var groups = Groups();
+        for (var g = 0; g < groups.Count; g++)
+        {
+            var (heading, key, items) = groups[g];
+            if (heading is null)
+            {
+                foreach (var item in items)
+                {
+                    RenderTile(__builder, item);
+                }
+
+                continue;
+            }
+
+            var headingId = $"{_idBase}-h{g.ToString(CultureInfo.InvariantCulture)}";
+            <div @key="new GroupKey(key!)" class="sgrid-group" role="group" aria-labelledby="@headingId">
+                <div id="@headingId" class="sgrid-heading">@heading</div>
+                @foreach (var item in items)
+                {
+                    RenderTile(__builder, item);
+                }
+            </div>
+        }
     }
 </div>
 
@@ -68,6 +91,62 @@
 
     /// <summary>Drawn before the items (e.g. "Add images"); never selectable.</summary>
     [Parameter] public RenderFragment? Leading { get; set; }
+
+    /// <summary>
+    /// A heading drawn before an item, across the whole row (#49: the Recipes page's day groups). Null for an item that
+    /// starts no group. A heading is not an item: never counted, selected or focused, and a range, Ctrl+A and Esc span it.
+    /// The heading and the tiles up to the next one are a <c>role="group"</c> labelled by it (<c>display: contents</c>), so
+    /// the listbox holds only options and groups of options. Without this parameter the grid renders exactly as before.
+    /// </summary>
+    [Parameter] public Func<TItem, string?>? HeadingBefore { get; set; }
+
+    /// <summary>
+    /// The stable key of the group an item starts, beside <see cref="HeadingBefore"/> (review round 2 of #49): the heading's
+    /// text without what changes in it, such as its count ("Today" for "Today · 3 recipes"). A group keeps its element while
+    /// its key stays, so a new count renders the heading, not every tile under it. Null, or without this parameter: the
+    /// heading's text is the key. Keys must differ between the groups of one grid, as the headings' texts must without it.
+    /// </summary>
+    [Parameter] public Func<TItem, string?>? GroupKeyBefore { get; set; }
+
+    // A group's key among the tiles' keys (the items): of its own type, so it never equals an item.
+    private sealed record GroupKey(string Text);
+
+    private static int s_grids;
+
+    // The start of this grid's heading ids: unique in the window, so a group's aria-labelledby names its own heading.
+    private readonly string _idBase = "sgrid-" + Interlocked.Increment(ref s_grids).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The items cut where a heading starts, with the group's key: the items before the first heading have none.</summary>
+    private List<(string? Heading, string? Key, List<TItem> Items)> Groups()
+    {
+        var groups = new List<(string? Heading, string? Key, List<TItem> Items)>();
+        foreach (var item in Items)
+        {
+            if (HeadingBefore!(item) is { } heading)
+                groups.Add((heading, GroupKeyBefore?.Invoke(item) ?? heading, []));
+            else if (groups.Count == 0)
+                groups.Add((null, null, []));
+
+            groups[^1].Items.Add(item);
+        }
+
+        return groups;
+    }
+
+    /// <summary>One tile: the checkbox and outline around the module's tile. Its whitespace is the grid's markup of before.</summary>
+    private void RenderTile(RenderTreeBuilder __builder, TItem item)
+    {
+        var selected = Selection.IsSelected(item);
+        var handlers = HandlersOf(item);
+        <div @key="item" class="sgrid-tile @(selected ? "sel" : null)" style="@TileStyle(item)"
+             role="option" aria-selected="@(selected ? "true" : "false")" aria-label="@Title(item)"
+             @onclick="handlers.Click" @ondblclick="handlers.Open">
+            <span class="sgrid-check @(selected ? "on" : null)" aria-hidden="true"
+                  @onclick="handlers.Toggle" @onclick:stopPropagation="true"
+                  @ondblclick:stopPropagation="true"></span>
+            <div class="sgrid-body">@Tile(item)</div>
+        </div>
+    }
 
     private ElementReference _root;
     private SelectionModel<TItem>? _subscribed;

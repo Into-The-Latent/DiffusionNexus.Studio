@@ -23,6 +23,8 @@
 @inject DownloadsPanelState Panel
 @inject IDesktopShell Shell
 @inject IClipboard Clipboard
+@inject RecipesSession Session
+@inject NavigationManager Navigation
 
 @* A Civitai picture's recipe (#48, mockup "7 Recipe"): its prompt and settings, and the LoRAs and models it used with
    their weights and whether they are installed. The recipe is the old app's (IRecipes, carried over); the rows are judged
@@ -33,6 +35,24 @@
 <PageHeader Title="Recipe" />
 
 <div class="rc-page">
+    @if (RendererInfo.IsInteractive)
+    {
+        @* The way back to the Recipes page (#49): to the view it was opened from, else to the page itself; and the star with
+           the meaning it has on the cards. *@
+        var item = Session.Find(ImageId);
+        <div class="rc-top">
+            <button type="button" class="b rc-back" @onclick="BackToList">@BackText</button>
+            @if (item?.State.Info is { IsBroken: false } info)
+            {
+                <button type="button" class="rc-star @(info.IsKept ? "on" : null)" title="@RecipeCard.StarTitle"
+                        aria-pressed="@(info.IsKept ? "true" : "false")" @onclick="() => ToggleKeptAsync(info.IsKept)">@(info.IsKept ? "★" : "☆")</button>
+            }
+            @if (_keptProblem is { } keptProblem)
+            {
+                <span class="rc-kept-problem" role="alert">@keptProblem</span>
+            }
+        </div>
+    }
     @if (!RendererInfo.IsInteractive)
     {
         <LibraryWaiting Class="rc-asking" Text="Asking Civitai" />
@@ -266,10 +286,14 @@
             return;
 
         ContentModes.Changed += OnModeChanged;
+        Session.Changed += OnSessionChanged;
         Library.CardsChanged += OnLibraryChanged;
         Downloads.Changed += OnDownloadsChanged;
         Database.Changed += OnDatabaseChanged;
         _ = Post(RefreshInstalledAsync);
+
+        // Whether this recipe is kept (the star): the window's list of recipes, read off the page's thread.
+        _ = Session.StartListAsync();
     }
 
     protected override async Task OnParametersSetAsync()
@@ -286,6 +310,7 @@
         _load?.Cancel();
         _life.Cancel();
         ContentModes.Changed -= OnModeChanged;
+        Session.Changed -= OnSessionChanged;
         Library.CardsChanged -= OnLibraryChanged;
         Downloads.Changed -= OnDownloadsChanged;
         Database.Changed -= OnDatabaseChanged;
@@ -558,6 +583,38 @@
                 _retrying = false;
         }
     }
+
+    // ---------- the way back and the star (#49) ----------
+
+    private string? _keptProblem;
+
+    /// <summary>"← Back to History" / "← Back to Kept" when the Recipes page opened this one, else "← Recipes".</summary>
+    private string BackText =>
+        Session.OpenedFromList != ImageId ? "← Recipes"
+        : Session.View == RecipesView.Kept ? "← Back to Kept"
+        : "← Back to History";
+
+    /// <summary>The Recipes page, as it was left: its view, search, selection and place are the window's (RecipesSession).</summary>
+    private void BackToList() => Navigation.NavigateTo("recipes");
+
+    private async Task ToggleKeptAsync(bool kept)
+    {
+        _keptProblem = null;
+        try
+        {
+            _keptProblem = (await Recipes.SetKeptAsync([ImageId], !kept)).Problem;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _keptProblem = $"Could not change the recipe: {ex.Message}";
+        }
+    }
+
+    private void OnSessionChanged() => _ = Post(() =>
+    {
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
 
     // ---------- the texts ----------
 

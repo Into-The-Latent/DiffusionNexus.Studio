@@ -2,7 +2,8 @@ namespace DiffusionNexus.Studio.Electron.Services;
 
 /// <summary>
 /// Where a sidebar entry sits (owner decision for #44). Train comes first: building datasets is what the app is about.
-/// Models holds what is installed and where more comes from; Images the pictures; Create the tools that make something.
+/// Models holds what is installed and where more comes from; Images the pictures; Create the tools that make something,
+/// Recipes first (#49): what was made with a picture, to make it again.
 /// </summary>
 public enum NavGroup
 {
@@ -39,6 +40,7 @@ public static class NavItems
         new("Gallery", "gallery", NavGroup.Images, """<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/>"""),
         new("Image Comparer", "image-comparer", NavGroup.Images, """<path d="M12 3v18M5 7h4v10H5zM15 7h4v10h-4z"/>"""),
 
+        new("Recipes", "recipes", NavGroup.Create, """<path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 14h6M9 18h3"/>"""),
         new("Image Editor", "image-editor", NavGroup.Create, """<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>"""),
         new("Workflows", "workflows", NavGroup.Create, """<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v3a3 3 0 0 0 3 3h6"/>"""),
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DiffusionNexus.Studio.Core.Datasets;
 
 namespace DiffusionNexus.Studio.Downloads.Recipes;
 
@@ -89,6 +90,45 @@ public sealed class RecipeStore
     /// <summary>Test seam: runs at the start of every <see cref="LoadAll"/>.</summary>
     internal Action? LoadingAll { get; set; }
 
+    /// <summary>
+    /// Test seam: runs before each attempt of <see cref="Delete(IEnumerable{long}, out IReadOnlyList{string}, out int)"/> to
+    /// move a folder aside, with the folder's id: once for each folder, then once for each still held folder in each round
+    /// (review round 3, which gave it the id).
+    /// </summary>
+    internal Action<long>? MovingAside { get; set; }
+
+    /// <summary>Test seam: runs before each ask for the lock file of the old app's lists (<see cref="OldAppRecipes.KeepAway"/>).</summary>
+    internal Action? AskingLock { get; set; }
+
+    /// <summary>
+    /// How often a save or a delete asks for the lock file of the old app's lists, 60 ms apart
+    /// (<see cref="OldAppRecipes.KeepAwayLockAttempts"/>). Tests that hold the lock throughout ask fewer times.
+    /// </summary>
+    internal int LockAttempts { get; set; } = OldAppRecipes.KeepAwayLockAttempts;
+
+    /// <summary>
+    /// Why recipes stayed whose folder could not be moved aside because a file in it is open (review round 2 of #49): no path,
+    /// "it" for one, "them" for several.
+    /// </summary>
+    internal static string HeldReason(int count) =>
+        $"a file of {(count == 1 ? "it" : "them")} is open in another program. Try again in a moment.";
+
+    /// <summary>
+    /// Why recipes stayed whose folder could not be moved aside for another reason of the disk (review round 3 of #49): no
+    /// path, no text of the error, "it" for one, "they" for several.
+    /// </summary>
+    public static string NotRemovedReason(int count) =>
+        $"{(count == 1 ? "it" : "they")} could not be removed from disk. Try again in a moment.";
+
+    // A held folder is tried again in rounds, all of them together: wait, then try each still held folder once (review
+    // round 3). About a quarter of a second in all, whatever the number of recipes.
+    private const int MoveRounds = 4;
+    private static readonly TimeSpan MoveRoundWait = TimeSpan.FromMilliseconds(60);
+
+    /// <summary>A sharing or lock violation, or no access: what Windows answers a rename of a folder with an open file in it.</summary>
+    private static bool IsHeld(Exception ex) =>
+        ex is UnauthorizedAccessException || (ex is IOException && (ex.HResult & 0xFFFF) is 5 or 32 or 33);
+
     /// <summary>Every folder under the root whose name is an image id, broken ones included.</summary>
     public IReadOnlyList<StoredRecipe> LoadAll()
     {
@@ -117,6 +157,10 @@ public sealed class RecipeStore
     /// Writes the recipe; an existing entry for the image keeps its Kept flag and is merged by <see cref="RecipeMerge"/>.
     /// A staged original (<see cref="IsStaged"/>) moves into the recipe folder first, replacing an older one; its
     /// staging folder is gone afterwards whether the save succeeded or not.
+    /// A new recipe first keeps its id away from the old app's recipes still to bring over (<see cref="OldAppRecipes.KeepAway"/>,
+    /// review round 2 of #49): Studio's own copy wins, and the import skips the id. A list that cannot be changed does not stop
+    /// the save. A save of a new recipe that fails gives back what it changed (<see cref="OldAppRecipes.PutBack"/>, review
+    /// round 3): the old app's copy comes over at the next start.
     /// </summary>
     public StoredRecipe Save(CivitaiImageRecipe recipe, DateTimeOffset pastedAt)
     {
@@ -126,6 +170,11 @@ public sealed class RecipeStore
         {
             lock (_gate)
             {
+                // Before the look at the folder: an old copy the import moves in before this is found and merged.
+                var keptAway = Directory.Exists(FolderFor(recipe.ImageId))
+                    ? KeptAway.Nothing
+                    : OldAppRecipes.KeepAway(Root, [recipe.ImageId], LockAttempts, AskingLock);
+
                 var current = TryLoad(recipe.ImageId);
                 ThrowIfNewerFormat(current);
                 var existing = current?.Saved;
@@ -142,6 +191,9 @@ public sealed class RecipeStore
                 {
                     // The folder is this save's own: left with only the original it would be a broken card.
                     try { Directory.Delete(folder, recursive: true); } catch { /* best-effort */ }
+
+                    // Studio has no copy after all: the old app's may come over again (after the folder went).
+                    OldAppRecipes.PutBack(Root, keptAway, LockAttempts, AskingLock);
                     throw;
                 }
             }
@@ -196,33 +248,96 @@ public sealed class RecipeStore
     }
 
     /// <summary>Deletes the folders; returns the bytes freed (0 for a folder that is not there).</summary>
-    public long Delete(IEnumerable<long> imageIds) => Delete(imageIds, out _);
+    public long Delete(IEnumerable<long> imageIds) => Delete(imageIds, out _, out _);
 
-    /// <summary>As <see cref="Delete(IEnumerable{long})"/>; <paramref name="failures"/> says why each folder that stayed could not be deleted.</summary>
-    public long Delete(IEnumerable<long> imageIds, out IReadOnlyList<string> failures)
+    /// <summary>As <see cref="Delete(IEnumerable{long}, out IReadOnlyList{string}, out int)"/>.</summary>
+    public long Delete(IEnumerable<long> imageIds, out IReadOnlyList<string> failures) => Delete(imageIds, out failures, out _);
+
+    /// <summary>
+    /// As <see cref="Delete(IEnumerable{long})"/>; <paramref name="failures"/> says why each folder that stayed could not be
+    /// deleted (review round 1 of #49), <paramref name="deleted"/> how many this call deleted:
+    /// <list type="bullet">
+    /// <item>The ids are first kept away from the old app's recipes still to bring over (<see cref="OldAppRecipes.KeepAway"/>:
+    /// off the marker in this root, or without a marker onto its not-wanted list): deleted while a list names them, or
+    /// before the first marker leaves them out, they would come back at the next start. One that cannot be kept away is not
+    /// deleted (<see cref="OldAppRecipes.ListProblemText"/>).</item>
+    /// <item>Each folder is moved aside first, into the staging folder (one rename on the same volume: all of it or nothing),
+    /// then deleted there. Windows renames no folder with an open file in it, also one opened sharing delete (the picture
+    /// served to the page, a preview, a virus scanner): every folder is tried once, then the held ones are tried again
+    /// together, in at most four rounds 60 ms apart (review round 3: the patience is the delete's, not each folder's). A move
+    /// that still fails leaves the recipe whole; for an open file the reason is <see cref="HeldReason"/>, for any other error
+    /// of the disk <see cref="NotRemovedReason"/>, neither with a path. A folder that is not there any more (another Studio
+    /// deleted it) is no failure: it is not counted and frees nothing. A moved-aside folder that cannot be deleted (a file
+    /// another program holds) is gone for the user, deleted and freed all the same; the next start removes it once it is a day
+    /// old.</item>
+    /// </list>
+    /// </summary>
+    public long Delete(IEnumerable<long> imageIds, out IReadOnlyList<string> failures, out int deleted)
     {
         long freed = 0;
-        var count = 0;
+        deleted = 0;
         var failed = new List<string>();
         failures = failed;
         lock (_gate)
         {
-            foreach (var id in imageIds)
+            var there = imageIds.Distinct().Where(id => Directory.Exists(FolderFor(id))).ToList();
+            var (owed, reason) = there.Count == 0 ? KeptAway.Nothing : OldAppRecipes.KeepAway(Root, there, LockAttempts, AskingLock);
+            var pending = new List<long>();
+            foreach (var id in there)
             {
-                var folder = FolderFor(id);
-                if (!Directory.Exists(folder)) continue;
-                var size = SizeOf(folder);
-                try
+                if (owed.Contains(id))
+                    failed.Add(reason!);
+                else
+                    pending.Add(id);
+            }
+
+            for (var round = 0; pending.Count > 0; round++)
+            {
+                if (round > 0)
+                    Thread.Sleep(MoveRoundWait);
+
+                var held = new List<long>();
+                foreach (var id in pending)
                 {
-                    Directory.Delete(folder, recursive: true);
+                    var folder = FolderFor(id);
+                    var aside = NewStagingFolder(Root, id);
+                    try
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
+                        MovingAside?.Invoke(id);
+                        Directory.Move(folder, aside);
+                    }
+                    catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && !Directory.Exists(folder))
+                    {
+                        // Gone meanwhile (another Studio deleted it): nothing to do, nothing freed by this call.
+                        _parsed.TryRemove(folder, out _);
+                        continue;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        if (!IsHeld(ex))
+                            failed.Add(NotRemovedReason(1));
+                        else if (round < MoveRounds)
+                            held.Add(id);
+                        else
+                            failed.Add(HeldReason(1));
+                        continue;
+                    }
+
                     _parsed.TryRemove(folder, out _);
-                    freed += size;
-                    count++;
+                    freed += SizeOf(aside);
+                    deleted++;
+                    try
+                    {
+                        Directory.Delete(aside, recursive: true);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Gone for the user: no card, not counted. RemoveStaleStaging takes it at a later start.
+                    }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    failed.Add(ex.Message);
-                }
+
+                pending = held;
             }
         }
         Changed?.Invoke(this, EventArgs.Empty);

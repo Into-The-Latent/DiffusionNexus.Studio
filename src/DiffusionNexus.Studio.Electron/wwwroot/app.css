@@ -1010,6 +1010,27 @@ html, body {
     height: 180px;
 }
 
+/* A heading and its tiles are a group labelled by it (review round 1 of #49); the group takes no part in the layout. */
+.sgrid-group {
+    display: contents;
+}
+
+/* A heading between the items (HeadingBefore, #49): across the whole row in every layout, never a tile. */
+.sgrid-heading {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 2px 0;
+}
+
+.sgrid-grid .sgrid-heading {
+    grid-column: 1 / -1;
+}
+
+.sgrid-showcase .sgrid-heading {
+    flex-basis: 100%;
+}
+
 .sgrid-tile {
     position: relative;
     border-radius: 6px;
@@ -5592,6 +5613,260 @@ html, body {
         grid-column: 3 / -1;
         text-align: left;
     }
+}
+
+/* ---------- The Recipes page (#49, mockup "8 Recipes"): History and Kept, the day groups, the cards. Values from the
+   mockup's .tools, .day, .cards, .cc, .star and .status. ---------- */
+
+.rp-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    font-size: 12.5px;
+}
+
+.rp-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+}
+
+.rp-counter {
+    color: var(--muted);
+}
+
+.rp-page .b {
+    padding: 4px 11px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.rp-page .b:hover:not(:disabled) {
+    border-color: #777;
+}
+
+.rp-page .b:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.rp-clear {
+    margin-left: auto;
+}
+
+.rp-problem,
+.rp-library,
+.rp-installed-unreadable,
+.rp-unreadable {
+    color: #ffd68a;
+}
+
+.rp-bringing {
+    color: var(--muted);
+}
+
+/* The day groups and their cards scroll together; each view keeps its place in the window. */
+.rp-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.rp-page .sgrid-grid {
+    grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+    gap: 12px;
+    padding-bottom: 24px;
+}
+
+.rp-page .sgrid-grid .sgrid-tile {
+    aspect-ratio: auto;
+    border-radius: 8px;
+}
+
+.rp-page .sgrid-heading {
+    padding: 8px 0 0;
+    color: #cfcfcf;
+}
+
+.rp-empty {
+    margin: 0;
+    padding: 46px 26px;
+    text-align: center;
+    color: var(--muted);
+    line-height: 1.5;
+}
+
+.rp-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #1d1d1e;
+}
+
+.rp-pic {
+    position: relative;
+    aspect-ratio: 1 / 1.12;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #151515;
+}
+
+.rp-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+}
+
+.rp-nopic {
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+.rp-txt {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 10px 9px;
+    min-width: 0;
+}
+
+.rp-title {
+    display: block;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+button.rp-title:hover {
+    text-decoration: underline;
+}
+
+.rp-card.broken .rp-title {
+    cursor: default;
+}
+
+.rp-by {
+    color: var(--muted);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rp-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 10.5px;
+}
+
+.rp-chips .chip {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #333;
+    color: #bbb;
+    white-space: nowrap;
+}
+
+.rp-rating.sfw {
+    color: #9fe3d9;
+}
+
+.rp-rating.nsfw {
+    color: #ffb9b9;
+}
+
+.rp-status {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.rp-status.ok {
+    color: #7fe0a6;
+}
+
+.rp-status.miss {
+    color: #ffd68a;
+}
+
+.rp-status.fail {
+    color: #ff9b9b;
+}
+
+/* The star sits on the picture's top right; it is a tile tool (TileTool), so a click keeps and never selects. */
+.rp-star {
+    position: absolute;
+    top: 6px;
+    right: 7px;
+    z-index: 2;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 17px;
+    line-height: 1;
+    color: #ddd;
+    text-shadow: 0 1px 4px #000;
+    cursor: pointer;
+}
+
+.rp-star.on,
+.rc-star.on {
+    color: #ffd25e;
+}
+
+/* Off while another action of the page runs (review round 1 of #49). */
+.rp-star:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+/* The recipe page's way back and its star (#49). */
+.rc-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 18px 0;
+}
+
+.rc-star {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 18px;
+    line-height: 1;
+    color: #ddd;
+    cursor: pointer;
+}
+
+.rc-kept-problem {
+    color: #ffd68a;
 }
 
 /* ---------------------------------------------------------------------------

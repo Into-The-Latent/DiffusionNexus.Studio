@@ -13,6 +13,7 @@ using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.Recipes;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Downloads;
+using DiffusionNexus.Studio.Electron.Services.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
@@ -65,6 +66,7 @@ public sealed class RecipePageTests : BunitContext
         Services.AddSingleton<ICivitaiOffers>(offers);
         Services.AddScoped<DownloadPrompt>();
         Services.AddScoped<DownloadsPanelState>();
+        Services.AddScoped<RecipesSession>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -920,30 +922,39 @@ public sealed class RecipePageTests : BunitContext
         cut.Find(".crumb").TextContent.Should().Be("Recipe");
         _recipes.Opens.Should().BeEmpty();
         _recipes.SavedReads.Should().BeEmpty();
+        _recipes.ListCalls.Should().Be(0);
         _library.InstalledReads.Should().Be(0);
     }
 
     [Fact]
     public async Task LeavingThePage_LetsGoOfEveryEvent()
     {
+        // The window's RecipesSession (#49) lives as long as the window and keeps its own listeners (the store's Changed,
+        // the library, the queue, the database): counted with it already started, before the page is rendered. Whatever
+        // the page or its components take on top, they give back.
+        var session = Services.GetRequiredService<RecipesSession>();
+        await session.StartAsync();
+        var before = Listeners();
+        before.Recipes.Should().Be(1, "the session listens to the store");
+
         // An early-access LoRA: its row's WaitButton follows the waitlist.
         var cut = Open(Recipe([Uses(Model(1, earlyAccess: true))]));
         cut.WaitForAssertion(() => cut.FindAll(".rc-wait").Should().ContainSingle());
-        _mode.Listeners.Should().BeGreaterThan(0);
-        _library.CardsChangedListeners.Should().BeGreaterThan(0);
-        _downloads.ChangedListeners.Should().BeGreaterThan(0);
-        _database.ChangedSubscribers.Should().BeGreaterThan(0);
-        _waitlist.Listeners.Should().BeGreaterThan(0);
+        var open = Listeners();
+        open.Mode.Should().BeGreaterThan(before.Mode);
+        open.Library.Should().BeGreaterThan(before.Library);
+        open.Downloads.Should().BeGreaterThan(before.Downloads);
+        open.Database.Should().BeGreaterThan(before.Database);
+        open.Waitlist.Should().BeGreaterThan(before.Waitlist);
 
         await DisposeComponentsAsync();
 
-        _mode.Listeners.Should().Be(0);
-        _library.CardsChangedListeners.Should().Be(0);
-        _downloads.ChangedListeners.Should().Be(0);
-        _database.ChangedSubscribers.Should().Be(0);
-        _waitlist.Listeners.Should().Be(0);
-        _recipes.Listeners.Should().Be(0);
+        Listeners().Should().Be(before, "exactly the session's listeners are left, none of the page's");
     }
+
+    private (int Mode, int Library, int Downloads, int Database, int Waitlist, int Recipes) Listeners() =>
+        (_mode.Listeners, _library.CardsChangedListeners, _downloads.ChangedListeners, _database.ChangedSubscribers,
+            _waitlist.Listeners, _recipes.Listeners);
 
     [Fact]
     public void DownloadTheMissing_TwiceQuickly_AddsOnce()
@@ -963,5 +974,44 @@ public sealed class RecipePageTests : BunitContext
         cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
         Thread.Sleep(100);
         _downloads.Added.Should().ContainSingle();
+    }
+
+    // ---------- the way back and the star (#49) ----------
+
+    [Fact]
+    public void OpenedFromTheList_HasBackToThatView_AndTheStar()
+    {
+        var recipe = Recipe();
+        _recipes.Put(new StoredRecipe(Id, @"X:\Recipes\" + Id, new SavedRecipe(SavedRecipe.CurrentFormat, DateTimeOffset.Now, false, recipe), 10, null));
+        var session = Services.GetRequiredService<RecipesSession>();
+        var navigation = Services.GetRequiredService<NavigationManager>();
+        session.View = RecipesView.Kept;
+        session.OpenedFromList = Id;
+
+        var cut = Open(recipe);
+
+        cut.Find(".rc-back").TextContent.Should().Be("← Back to Kept");
+        cut.WaitForAssertion(() => cut.Find(".rc-star").TextContent.Should().Be("☆"));
+        cut.Find(".rc-star").GetAttribute("title").Should().Be("Keep this recipe: clearing the history leaves it alone");
+
+        cut.Find(".rc-star").Click();
+
+        _recipes.KeptCalls.Single().Should().BeEquivalentTo((new long[] { Id }, true));
+        cut.WaitForAssertion(() => cut.Find(".rc-star").TextContent.Should().Be("★"));
+        session.View = RecipesView.History;
+        cut.Render();
+        cut.Find(".rc-back").TextContent.Should().Be("← Back to History");
+
+        cut.Find(".rc-back").Click();
+        navigation.Uri.Should().EndWith("/recipes");
+    }
+
+    [Fact]
+    public void OpenedFromAPastedLink_HasBackToRecipes()
+    {
+        var cut = Open(Recipe());
+
+        cut.Find(".rc-back").TextContent.Should().Be("← Recipes");
+        cut.FindAll(".rc-star").Should().BeEmpty("a recipe that is not saved has nothing to keep");
     }
 }

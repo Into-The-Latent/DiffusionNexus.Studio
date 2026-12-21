@@ -223,6 +223,213 @@ public sealed class RecipeStoreTests : IDisposable
     [Fact]
     public void Delete_MissingFolder_ReturnsZero() => _store.Delete([999]).Should().Be(0);
 
+    // Review round 1 of #49: a delete that half failed left the folder without its recipe.json, an unreadable card.
+    [Fact]
+    public void Delete_AFileAnotherProgramHolds_LeavesTheRecipeWhole_AndSaysWhy()
+    {
+        _store.Save(Recipe(5), PastedAt);
+        var picture = WriteFile(5, "original.png", length: 4096);
+
+        long freed;
+        IReadOnlyList<string> failures;
+        // Held without FileShare.Delete (a viewer, a virus scanner).
+        using (new FileStream(picture, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            freed = _store.Delete([5], out failures);
+        }
+
+        freed.Should().Be(0);
+        failures.Should().ContainSingle().Which.Should().NotBeNullOrWhiteSpace();
+        File.Exists(Path.Combine(_store.FolderFor(5), "recipe.json")).Should().BeTrue("a delete that fails leaves the recipe whole");
+        File.Exists(picture).Should().BeTrue();
+        _store.TryLoad(5)!.IsBroken.Should().BeFalse();
+    }
+
+    // Review round 2 of #49: Windows renames no folder with an open file in it, also one opened sharing delete (the picture
+    // endpoint, a preview being made, a virus scanner). The move is tried again for a moment.
+    [Fact]
+    public void Delete_APictureReadForAMoment_IsStillDeleted()
+    {
+        _store.Save(Recipe(5), PastedAt);
+        var picture = WriteFile(5, "original.png", length: 4096);
+        var reader = new FileStream(picture, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var attempts = 0;
+        // The reader lets go after the first attempt: what "a moment later" is, without a clock.
+        _store.MovingAside = _ =>
+        {
+            if (++attempts == 2) reader.Dispose();
+        };
+
+        try
+        {
+            _store.Delete([5], out var failures);
+
+            failures.Should().BeEmpty();
+            attempts.Should().Be(2, "the first move met the open file");
+        }
+        finally
+        {
+            reader.Dispose();
+        }
+        Directory.Exists(_store.FolderFor(5)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Delete_APictureThatStaysOpen_LeavesTheRecipeWhole_AndSaysSoPlainly()
+    {
+        _store.Save(Recipe(5), PastedAt);
+        var picture = WriteFile(5, "original.png", length: 4096);
+
+        IReadOnlyList<string> failures;
+        using (new FileStream(picture, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            _store.Delete([5], out failures);
+        }
+
+        failures.Should().Equal(RecipeStore.HeldReason(1));
+        RecipeStore.HeldReason(1).Should().Be("a file of it is open in another program. Try again in a moment.");
+        _store.TryLoad(5)!.IsBroken.Should().BeFalse("the recipe is whole");
+        File.Exists(picture).Should().BeTrue();
+    }
+
+    /// <summary>Nothing of the old app's is to bring over (an empty marker): a save or a delete writes no list.</summary>
+    private void NothingToBringOver()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, OldAppRecipes.MarkerName), "");
+    }
+
+    // Review round 3 of #49: another Studio deleted it between the listing and the move. Not a failure, not tried again.
+    [Fact]
+    public void Delete_AFolderThatWentMeanwhile_IsNoFailure_AndIsNotTriedAgain()
+    {
+        NothingToBringOver();
+        _store.Save(Recipe(1), PastedAt);
+        var attempts = 0;
+        _store.MovingAside = _ =>
+        {
+            attempts++;
+            if (Directory.Exists(_store.FolderFor(1))) Directory.Delete(_store.FolderFor(1), recursive: true);
+        };
+
+        var freed = _store.Delete([1], out var failures, out var deleted);
+
+        failures.Should().BeEmpty();
+        freed.Should().Be(0, "this delete freed nothing");
+        deleted.Should().Be(0, "this delete did not delete it");
+        attempts.Should().Be(1);
+    }
+
+    [Fact]
+    public void Delete_AnotherDiskError_SaysSoPlainly_WithoutAPath()
+    {
+        NothingToBringOver();
+        _store.Save(Recipe(1), PastedAt);
+        var attempts = 0;
+        _store.MovingAside = _ =>
+        {
+            attempts++;
+            throw new IOException($"Could not find a part of the path '{_store.FolderFor(1)}'.");
+        };
+
+        _store.Delete([1], out var failures, out var deleted);
+
+        failures.Should().Equal(RecipeStore.NotRemovedReason(1));
+        RecipeStore.NotRemovedReason(1).Should().Be("it could not be removed from disk. Try again in a moment.");
+        RecipeStore.NotRemovedReason(2).Should().Be("they could not be removed from disk. Try again in a moment.");
+        deleted.Should().Be(0);
+        attempts.Should().Be(1, "only a folder with an open file is tried again");
+        _store.TryLoad(1)!.IsBroken.Should().BeFalse();
+    }
+
+    // Review round 3 of #49: the patience is for all held folders together, not for each: twenty cost what one costs.
+    [Fact]
+    public void Delete_TwentyHeldRecipes_AreTriedAgainTogether_InAFewRounds()
+    {
+        NothingToBringOver();
+        var readers = new List<FileStream>();
+        try
+        {
+            for (var id = 1; id <= 20; id++)
+            {
+                readers.Add(new FileStream(WriteFile(id, "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            }
+            var ids = Enumerable.Range(1, 20).Select(i => (long)i).ToList();
+            var attempts = new List<long>();
+            _store.MovingAside = attempts.Add;
+
+            _store.Delete(ids, out var failures, out var deleted);
+
+            attempts.Should().Equal(Enumerable.Repeat(ids, 5).SelectMany(round => round),
+                "each folder once, then four rounds in which each held one is tried once");
+            failures.Should().HaveCount(20).And.OnlyContain(f => f == RecipeStore.HeldReason(1));
+            deleted.Should().Be(0);
+        }
+        finally
+        {
+            foreach (var reader in readers) reader.Dispose();
+        }
+        _store.LoadAll().Should().HaveCount(20);
+    }
+
+    [Fact]
+    public void Delete_OneOfSeveralHeld_WhoseReaderClosesDuringARound_IsDeleted()
+    {
+        NothingToBringOver();
+        var readers = new Dictionary<long, FileStream>();
+        try
+        {
+            foreach (var id in new long[] { 1, 2, 3 })
+            {
+                readers[id] = new FileStream(WriteFile(id, "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            }
+            var attempts = new List<long>();
+            // Recipe 2's reader lets go before its try in the first round.
+            _store.MovingAside = id =>
+            {
+                attempts.Add(id);
+                if (id == 2 && attempts.Count(a => a == 2) == 2) readers[2].Dispose();
+            };
+
+            _store.Delete([1, 2, 3], out var failures, out var deleted);
+
+            deleted.Should().Be(1);
+            failures.Should().Equal(RecipeStore.HeldReason(1), RecipeStore.HeldReason(1));
+            attempts.Should().Equal([1L, 2L, 3L, 1L, 2L, 3L, 1L, 3L, 1L, 3L, 1L, 3L], "recipe 2 left the rounds once it went");
+        }
+        finally
+        {
+            foreach (var reader in readers.Values) reader.Dispose();
+        }
+        Directory.Exists(_store.FolderFor(2)).Should().BeFalse();
+        _store.LoadAll().Select(r => r.ImageId).Should().BeEquivalentTo([1L, 3L]);
+    }
+
+    [Fact]
+    public void Delete_ALeftoverAfterTheMove_IsGoneForTheUser_AndCleanedAtALaterStart()
+    {
+        var stored = _store.Save(Recipe(5), PastedAt);
+        var picture = WriteFile(5, "original.png", length: 4096);
+        stored = _store.TryLoad(5)!;
+        // .NET cannot delete a read-only file: the moved-aside folder stays behind.
+        File.SetAttributes(picture, FileAttributes.ReadOnly);
+
+        var freed = _store.Delete([5], out var failures);
+
+        failures.Should().BeEmpty("the recipe is gone for the user");
+        freed.Should().Be(stored.SizeBytes);
+        Directory.Exists(_store.FolderFor(5)).Should().BeFalse();
+        _store.LoadAll().Should().BeEmpty("a moved-aside folder is never a recipe");
+        var leftover = Directory.GetDirectories(Path.Combine(_root, ".staging")).Should().ContainSingle().Subject;
+
+        // Later the file can go, and the leftover is a day old: the next start removes it.
+        File.SetAttributes(Directory.GetFiles(leftover).Single(), FileAttributes.Normal);
+        Directory.SetLastWriteTimeUtc(leftover, DateTime.UtcNow.AddDays(-2));
+        _ = new RecipeStore(_root);
+
+        Directory.Exists(leftover).Should().BeFalse();
+    }
+
     [Fact]
     public void Save_SameImageTwice_OneFolder()
     {
