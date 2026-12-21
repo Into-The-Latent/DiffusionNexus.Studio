@@ -171,24 +171,185 @@ public sealed class DownloadDialogModelKindTests : BunitContext
         Box(cut, "v1").Change(true);
 
         Kind(cut).Should().BeEmpty("the ticked versions' proposals differ");
-        SaysItCouldNotTell(cut).Should().BeTrue();
+        DifferentKindsLine(cut).Should().Be(DifferentKinds("Checkpoint, Diffusion model"));
+        SaysItCouldNotTell(cut).Should().BeFalse("the line says which kinds differ instead");
         DownloadIsOff(cut).Should().BeTrue();
 
         Box(cut, "v2").Change(false);
 
         Kind(cut).Should().Be("Checkpoint", "the kind follows the ticks while the user has not picked one");
+        DifferentKindsLine(cut).Should().BeNull();
         DownloadIsOff(cut).Should().BeFalse();
 
-        // From the user's pick on, the kind is the user's.
+        // The user's pick holds until a file of another proposal is ticked (review round 1 of #54: it held for good, and the
+        // Flux GGUF went into vae with it). Then the ticks decide again.
         ChooseKind(cut, DownloadKind.Vae);
         Box(cut, "v2").Change(true);
 
+        Kind(cut).Should().BeEmpty("v2's own proposal is a diffusion model, not the VAE chosen for v1");
+        DifferentKindsLine(cut).Should().Be(DifferentKinds("Checkpoint, Diffusion model"));
+        DownloadIsOff(cut).Should().BeTrue();
+
+        // A choice made now is the user's informed one and holds for all ticked files.
+        ChooseKind(cut, DownloadKind.Vae);
+
         Kind(cut).Should().Be("Vae");
+        DifferentKindsLine(cut).Should().BeNull();
         DownloadIsOff(cut).Should().BeFalse();
         cut.Find(".dlg-go").Click();
 
         cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
         _downloads.Added.Single().Should().HaveCount(2).And.OnlyContain(r => r.Kind == DownloadKind.Vae && r.TargetDirectory == Models + @"\vae");
+    }
+
+    // ---- review round 1 of #54 (F4): a kind chosen by hand never applies silently to a file of another kind ----
+
+    private static string DifferentKinds(string kinds) =>
+        $"The ticked files are of different kinds ({kinds}). Tick one kind at a time, or choose one kind for all.";
+
+    private static string? DifferentKindsLine(IRenderedComponent<DownloadDialog> cut) =>
+        cut.FindAll(".dl-kind .why").Select(w => w.TextContent.Trim()).FirstOrDefault(t => t.StartsWith("The ticked files", StringComparison.Ordinal));
+
+    [Fact]
+    public void AKindChosenForAnOlderFluxVersion_IsDropped_WhenTheSdxlVersionIsTicked()
+    {
+        // The reviewer's path: the pasted link of the older Flux version, "Diffusion model" chosen for it, then the SDXL
+        // version ticked too. The SDXL checkpoint went to diffusion_models.
+        Page(SdxlNewestFluxOlder);
+        var cut = Open(new DownloadAsk(OlderLink, null, "a link"));
+
+        ChooseKind(cut, DownloadKind.DiffusionModel);
+        DownloadIsOff(cut).Should().BeFalse();
+        Box(cut, "v2").Change(true);
+
+        Kind(cut).Should().BeEmpty("the SDXL version has its own proposal; the choice was made for the Flux one");
+        SaysItCouldNotTell(cut).Should().BeTrue("the Flux version proposes nothing, so the kinds do not differ: one is not known");
+        DifferentKindsLine(cut).Should().BeNull();
+        DownloadIsOff(cut).Should().BeTrue();
+
+        Box(cut, "v1").Change(false);
+
+        Kind(cut).Should().Be("Checkpoint");
+        cut.Find(".dlg-go").Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        var request = _downloads.Added.Single().Single();
+        (request.FileName, request.TargetDirectory).Should().Be(("newXL.safetensors", Models + @"\checkpoints"));
+    }
+
+    /// <summary>
+    /// An SDXL version with its checkpoint (the primary), its pruned checkpoint, its UNet alone (type Other: no proposal) and
+    /// a GGUF (a diffusion model).
+    /// </summary>
+    private static readonly CivitaiModel FourFiles = JsonSerializer.Deserialize<CivitaiModel>("""
+        {"id":900,"name":"Four Files","type":"Checkpoint","nsfw":false,"creator":{"username":"m"},"tags":[],"modelVersions":[
+          {"id":9002,"name":"v2","baseModel":"SDXL 1.0","publishedAt":"2026-11-01T00:00:00Z","files":[
+            {"id":90021,"sizeKB":6000000,"name":"four.safetensors","type":"Model","primary":true,"downloadUrl":"https://civitai.com/api/download/models/9002"},
+            {"id":90022,"sizeKB":2000000,"name":"four-pruned.safetensors","type":"Pruned Model","downloadUrl":"https://civitai.com/api/download/models/9002?type=Pruned%20Model"},
+            {"id":90023,"sizeKB":5000000,"name":"four_unet.safetensors","type":"Other","downloadUrl":"https://civitai.com/api/download/models/9002?type=Other"},
+            {"id":90024,"sizeKB":3000000,"name":"four-Q8_0.gguf","type":"Diffusion Model","downloadUrl":"https://civitai.com/api/download/models/9002?type=Diffusion%20Model"}],"images":[]}]}
+        """, Json)!;
+
+    [Fact]
+    public void AKindChosenByHand_SurvivesTicksOfFilesWithTheSameOrNoProposal()
+    {
+        Page(FourFiles);
+        var cut = Open(new DownloadAsk(PageLink, null, "a link"));
+        Kind(cut).Should().Be("Checkpoint");
+
+        ChooseKind(cut, DownloadKind.Checkpoint);
+        FileBox(cut, "four-pruned.safetensors").Change(true);
+        FileBox(cut, "four_unet.safetensors").Change(true);
+
+        Kind(cut).Should().Be("Checkpoint", "the pick holds for a file of the same proposal and one without any");
+        DownloadIsOff(cut).Should().BeFalse();
+
+        FileBox(cut, "four-Q8_0.gguf").Change(true);
+
+        Kind(cut).Should().BeEmpty("a diffusion model was ticked after the pick");
+        DifferentKindsLine(cut).Should().Be(DifferentKinds("Checkpoint, Diffusion model"));
+        DownloadIsOff(cut).Should().BeTrue();
+
+        FileBox(cut, "four-Q8_0.gguf").Change(false);
+
+        DifferentKindsLine(cut).Should().BeNull("one kind is left");
+        Kind(cut).Should().BeEmpty("the UNet alone proposes nothing, and the pick was dropped");
+        SaysItCouldNotTell(cut).Should().BeTrue();
+        DownloadIsOff(cut).Should().BeTrue();
+    }
+
+    [Fact]
+    public void WithoutAPick_FilesWithoutAProposal_NeverCountAsDifferent()
+    {
+        Page(FourFiles);
+        var cut = Open(new DownloadAsk(PageLink, null, "a link"));
+
+        FileBox(cut, "four_unet.safetensors").Change(true);
+
+        Kind(cut).Should().BeEmpty();
+        DifferentKindsLine(cut).Should().BeNull();
+        SaysItCouldNotTell(cut).Should().BeTrue();
+
+        FileBox(cut, "four-Q8_0.gguf").Change(true);
+
+        DifferentKindsLine(cut).Should().Be(DifferentKinds("Checkpoint, Diffusion model"));
+        SaysItCouldNotTell(cut).Should().BeFalse();
+    }
+
+    [Fact]
+    public void TheDialog_OpensAtTheLinkedVersionsOwnProposal_WhenNothingCanBeTicked()
+    {
+        // The linked SDXL version's one file is downloaded already: nothing is ticked, and "Kind" shows the version's own
+        // proposal, never the newest version's (a Flux GGUF: Diffusion model).
+        _downloads.Current = DownloadsSnapshot.Empty with
+        {
+            Jobs = [FakeDownloads.Job(FakeDownloads.Request(key: "civitai:file:90011"), DownloadState.Done)],
+        };
+        Page(FluxGgufNewestSdxlOlder);
+
+        var cut = Open(new DownloadAsk(OlderLink, null, "a link"));
+
+        Box(cut, "v1").HasAttribute("checked").Should().BeFalse();
+        Kind(cut).Should().Be("Checkpoint");
+        DownloadIsOff(cut).Should().BeTrue("nothing is ticked");
+    }
+
+    // ---- review round 1 of #54 (F1): a Checkpoint page's UNet alone, typed Other ----
+
+    private static readonly CivitaiModel Unholy = JsonSerializer.Deserialize<CivitaiModel>("""
+        {"id":1307857,"name":"Unholy Desire Mix - Sinister Aesthetic (Illustrious)","type":"Checkpoint","nsfw":false,"creator":{"username":"u"},"tags":[],"modelVersions":[
+          {"id":3345155,"name":"V5","baseModel":"Illustrious","publishedAt":"2026-09-21T14:45:31Z","files":[
+            {"id":3232557,"sizeKB":3469600.17,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_FP8.safetensors","type":"Model","primary":true,"downloadUrl":"https://civitai.com/api/download/models/3345155"},
+            {"id":3232592,"sizeKB":2672294.97,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_Q8.gguf","type":"Diffusion Model","downloadUrl":"https://civitai.com/api/download/models/3345155?type=Diffusion%20Model&format=GGUF"},
+            {"id":3232149,"sizeKB":1597193.78,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_clips.safetensors","type":"Other","downloadUrl":"https://civitai.com/api/download/models/3345155?type=Other&format=SafeTensor&fp=fp16"},
+            {"id":3232128,"sizeKB":163413.54,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_vae.safetensors","type":"VAE","downloadUrl":"https://civitai.com/api/download/models/3345155?type=VAE&format=SafeTensor&fp=fp16"},
+            {"id":3232168,"sizeKB":2507535.93,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_FP8_unet.safetensors","type":"Other","downloadUrl":"https://civitai.com/api/download/models/3345155?type=Other&format=SafeTensor&fp=fp8"},
+            {"id":3232187,"sizeKB":5014818.80,"name":"UnholyDesireMixSinisterAesthetic_V5_Illustrious_unet.safetensors","type":"Other","downloadUrl":"https://civitai.com/api/download/models/3345155?type=Other&format=SafeTensor&fp=fp16"}],"images":[]}]}
+        """, Json)!;
+
+    [Fact]
+    public void TheUnetOfAnIllustriousVersion_TickedAlone_AsksForTheKind()
+    {
+        // Civitai 1307857 / 3345155, the real files: the UNet alone (type Other) was proposed as Checkpoint with Download on.
+        _civitai.Setup(c => c.GetModelAsync(1307857, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Unholy);
+        var cut = Open(new DownloadAsk("https://civitai.com/models/1307857?modelVersionId=3345155", null, "a link"));
+
+        cut.FindAll(".dl-file .vn").Select(f => f.TextContent.Trim()).Should().NotContain(
+            "UnholyDesireMixSinisterAesthetic_V5_Illustrious_vae.safetensors", "a Checkpoint page lists no VAE");
+
+        FileBox(cut, "UnholyDesireMixSinisterAesthetic_V5_Illustrious_unet.safetensors").Change(true);
+        FileBox(cut, "UnholyDesireMixSinisterAesthetic_V5_Illustrious_FP8.safetensors").Change(false);
+
+        Kind(cut).Should().BeEmpty();
+        SaysItCouldNotTell(cut).Should().BeTrue();
+        DownloadIsOff(cut).Should().BeTrue("a UNet alone is no checkpoint; Download waits for a kind");
+
+        ChooseKind(cut, DownloadKind.DiffusionModel);
+        cut.Find(".dlg-go").Click();
+
+        cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
+        var request = _downloads.Added.Single().Single();
+        (request.FileName, request.TargetDirectory).Should().Be(("UnholyDesireMixSinisterAesthetic_V5_Illustrious_unet.safetensors", Models + @"\diffusion_models"));
     }
 
     // ---- point 2: files of two kinds in one version ----
@@ -214,6 +375,7 @@ public sealed class DownloadDialogModelKindTests : BunitContext
         FileBox(cut, "twoFiles-Q8_0.gguf").Change(true);
 
         Kind(cut).Should().BeEmpty("a GGUF beside the checkpoint is a diffusion model");
+        DifferentKindsLine(cut).Should().Be(DifferentKinds("Checkpoint, Diffusion model"));
         DownloadIsOff(cut).Should().BeTrue();
 
         FileBox(cut, "twoFiles.safetensors").Change(false);
