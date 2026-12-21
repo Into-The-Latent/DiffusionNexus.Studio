@@ -7,7 +7,8 @@ namespace DiffusionNexus.Studio.Core.Content;
 /// panel, its footer cell and its questions do not hide an NSFW download or waitlist entry in SFW mode: everything there
 /// is something the user put there himself, and he must be able to watch and steer it. They show it masked instead: the
 /// first two letters of its name, "…", and an "NSFW" badge, and nothing else that names it; no free text either (review
-/// round 2: a masked row shows only Studio's fixed sentences, chosen by the entry's state). Every other page keeps
+/// round 2: a masked row shows only Studio's fixed sentences, chosen by the entry's state). The recipe page masks the
+/// names of a recipe's NSFW models the same way until they are opened (#69). Every other page keeps
 /// <see cref="ContentRules"/>: SFW hides.
 /// </summary>
 public static class NsfwMask

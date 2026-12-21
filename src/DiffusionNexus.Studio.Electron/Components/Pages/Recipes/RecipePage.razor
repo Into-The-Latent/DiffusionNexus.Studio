@@ -31,7 +31,8 @@
    by the offers, and "Download the missing" hands the offers' requests to the one queue. Nothing is asked in the static
    prerender. In SFW mode an NSFW (or unrated) picture's recipe is shown guarded (#66, the owner on 2026-12-21: "Blur,
    prompt on a click"): the picture blurred and never sharp, the prompts closed until "Show the prompt", everything else
-   as in NSFW mode. *@
+   as in NSFW mode. In SFW mode the names of NSFW models (in a guarded recipe also of the rows nobody rated) are masked
+   until "Show the names" or "Show the prompt" (#69, the owner on 2026-12-21: "yes mask the names in the recipe too"). *@
 
 <PageTitle>DiffusionNexus Studio</PageTitle>
 <PageHeader Title="Recipe" />
@@ -79,6 +80,11 @@
     else
     {
         var guarded = Guarded;
+        var anyMasked = AnyMasked;
+        // The settings' Checkpoint and VAE (review round 1 of #69): masked while a row is, and in a guarded recipe until
+        // the names are opened also when no row is: they come from the NSFW picture's own data, as an unrated row's name.
+        var fieldsMasked = anyMasked || (guarded && !_namesOpen);
+        var showNames = anyMasked || (fieldsMasked && HasNameField(recipe.Data));
         var picture = ShowsPicture(recipe) ? RecipePictureEndpoint.Url(recipe.ImageId) : null;
         @if (guarded)
         {
@@ -123,7 +129,14 @@
 
             <div class="rc-right">
                 <section class="rc-resources">
-                    <h6>LoRAs and models used</h6>
+                    @* #69: while a row is masked, one click opens the names (never the prompt). *@
+                    <div class="rc-res-head">
+                        <h6>LoRAs and models used</h6>
+                        @if (showNames)
+                        {
+                            <button type="button" class="b rc-show-names" @onclick="OpenNames">Show the names</button>
+                        }
+                    </div>
                     @if (_rowCount == 0)
                     {
                         <p class="rc-nores">@(recipe.HasApiKey ? NoResourcesText : NoResourcesWithoutKeyText)</p>
@@ -133,15 +146,18 @@
                         <div class="resbox">
                             @foreach (var row in _rows)
                             {
-                                @* Every row, in every mode (#66): an NSFW model's has its "NSFW" badge in SFW mode. *@
+                                @* Every row, in every mode (#66): an NSFW model's has its "NSFW" badge in SFW mode, and is masked until the
+                                   names are opened (#69). *@
                                 <RecipeResourceRow @key="row.Key" Row="row" Ticked="IsTicked(row)" Retrying="_retrying"
-                                                   SafeOnly="ContentModes.Mode == ContentMode.Sfw"
+                                                   SafeOnly="ContentModes.Mode == ContentMode.Sfw" Masked="IsMasked(row)"
                                                    OnTick="value => Tick(row, value)" OnRetry="RetryAsync"
                                                    OnDownloadModel="AskForModel" OnOpenPage="OpenPageAsync" />
                             }
                             @if (_refusal is { } refusal)
                             {
-                                <p class="dl-error rc-refusal" role="alert">@refusal</p>
+                                @* Its sentences name models (the offers' "… is already in your library.") or hold an exception's
+                                   text: beside a masked row the fixed sentence (#69). *@
+                                <p class="dl-error rc-refusal" role="alert">@(anyMasked && _refusalNames ? MaskedRefusalText : refusal)</p>
                             }
                             @{
                                 var ticked = TickedRows();
@@ -201,9 +217,12 @@
                         {
                             <button type="button" class="b rc-show-prompt" @onclick="OpenPrompt">Show the prompt</button>
                         }
-                        @TextField("rc-prompt", "Prompt", data.Prompt is null ? missing : prompt ?? NoneGiven, prompt, closed && prompt is not null)
+                        // While a row is masked (#69, D11) a shown prompt names no LoRA through its tag; "Copy" copies the real text.
+                        var shownPrompt = anyMasked && prompt is not null ? RecipeRows.WithoutTagNames(prompt) : prompt;
+                        var shownNegative = anyMasked && negative is not null ? RecipeRows.WithoutTagNames(negative) : negative;
+                        @TextField("rc-prompt", "Prompt", data.Prompt is null ? missing : shownPrompt ?? NoneGiven, prompt, closed && prompt is not null)
                         @TextField("rc-negative", "Negative prompt",
-                            data.NegativeZeroedOut ? ZeroedNegativeText : data.NegativePrompt is null ? missing : negative ?? NoneGiven, negative,
+                            data.NegativeZeroedOut ? ZeroedNegativeText : data.NegativePrompt is null ? missing : shownNegative ?? NoneGiven, negative,
                             closed && negative is not null)
                         <div class="facts">
                             <div><small>Steps</small>@(data.Steps?.ToString(CultureInfo.InvariantCulture) ?? Unknown)</div>
@@ -212,8 +231,8 @@
                             <div><small>Scheduler</small>@(data.Scheduler ?? Unknown)</div>
                             <div><small>Seed</small>@(data.Seed?.ToString(CultureInfo.InvariantCulture) ?? Unknown)</div>
                             <div><small>Size</small>@(PictureSize(recipe) ?? Unknown)</div>
-                            <div class="wide"><small>Checkpoint</small>@(data.Checkpoint ?? Unknown)</div>
-                            <div class="wide"><small>VAE</small>@(data.Vae ?? Unknown)</div>
+                            <div class="wide"><small>Checkpoint</small>@NameField(data.Checkpoint, fieldsMasked)</div>
+                            <div class="wide"><small>VAE</small>@NameField(data.Vae, fieldsMasked)</div>
                             @if (Number(data.Guidance) is { } guidance)
                             {
                                 <div><small>Flux guidance</small>@guidance</div>
@@ -254,6 +273,9 @@
     private const string ZeroedNegativeText = "none (the workflow zeroes out the negative prompt)";
     private const string ClosedText = "Closed in SFW mode";
 
+    /// <summary>The refusal line beside a masked row (#69): its real sentences name models.</summary>
+    internal const string MaskedRefusalText = "Some of them could not be added. Show the names to read why.";
+
     /// <summary>A prompt longer than this shows its first lines and "Show all".</summary>
     private const int LongText = 300;
 
@@ -277,6 +299,10 @@
     // of the content mode: a switch to NSFW and back must not leave an explicit text open in SFW mode.
     private bool _promptOpen;
 
+    // "Show the names" (or "Show the prompt") was clicked in SFW mode (#69): the masked rows are named. Closed again where
+    // _promptOpen is: another picture, every switch of the content mode.
+    private bool _namesOpen;
+
     // What is installed, as one value: never a made-up "nothing installed" (BrowseSession's rule). One read at a time, with
     // at most one more after it however many events arrive meanwhile. On the page's dispatcher only, so no lock.
     private InstalledAnswer _installed = InstalledAnswer.NotYet;
@@ -291,6 +317,11 @@
     private readonly Dictionary<string, bool> _ticks = new(StringComparer.Ordinal);
     private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
     private string? _refusal;
+
+    // The refusal's text can name a model (review round 1 of #69): the offers' "already in your library" sentences and an
+    // exception's free text. Only then is it replaced beside a masked row; "No LoRA folder is set." and the offers' other
+    // fixed sentences name nothing, and the user must read them to act.
+    private bool _refusalNames;
     private bool _adding;
     private bool _retrying;
     private Toast? _toast;
@@ -349,6 +380,7 @@
         _problem = null;
         _hasPicture = false;
         _promptOpen = false;
+        _namesOpen = false;
         _refusal = null;
         _retrying = false;
         _ticks.Clear();
@@ -424,8 +456,33 @@
     /// <summary>The page paints the picture: a picture post whose file Studio has.</summary>
     private bool ShowsPicture(CivitaiImageRecipe recipe) => recipe.Data.Format != RecipeFileFormat.Video && _hasPicture;
 
-    /// <summary>"Show the prompt" (#66): both prompts at once, until another picture or a switch of the mode.</summary>
-    private void OpenPrompt() => _promptOpen = true;
+    /// <summary>
+    /// "Show the prompt" (#66): both prompts at once, until another picture or a switch of the mode. It opens the names too
+    /// (#69): a prompt is more explicit than a name.
+    /// </summary>
+    private void OpenPrompt()
+    {
+        _promptOpen = true;
+        _namesOpen = true;
+    }
+
+    /// <summary>"Show the names" (#69): the masked rows are named, until another picture or a switch of the mode. Never the prompt.</summary>
+    private void OpenNames() => _namesOpen = true;
+
+    /// <summary>
+    /// Whether a row is shown masked (#69, the one place that decides): SFW mode with the names closed, and an NSFW model's row,
+    /// or, in a guarded recipe, a row without a rating of its own (an unlinked LoRA, a resource that failed to load): its name
+    /// comes from the NSFW picture's own data and nobody rated it. A row of a model Civitai rates safe is never masked.
+    /// </summary>
+    private bool IsMasked(RecipeRow row) =>
+        ContentModes.Mode == ContentMode.Sfw && !_namesOpen && (row.IsNsfw || (Guarded && !row.HasOwnRating));
+
+    /// <summary>A row is masked: "Show the names" is there, and the settings' names and the refusal line are masked too (#69).</summary>
+    private bool AnyMasked => _rows.Any(IsMasked);
+
+    /// <summary>The recipe's settings name a checkpoint or a VAE: what "Show the names" opens when no row is masked.</summary>
+    private static bool HasNameField(ImageRecipeData data) =>
+        data.Source != RecipeDataSource.None && (data.Checkpoint is not null || data.Vae is not null);
 
     /// <summary>"Try again" when nothing could be shown: the picture is asked for once more.</summary>
     private Task TryAgainAsync() => _loading ? Task.CompletedTask : LoadAsync(ImageId);
@@ -547,6 +604,7 @@
             if (result.AlreadyInstalled.Count > 0 || result.Requests.Count == 0)
             {
                 _refusal = result.AlreadyInstalled.Count > 0 ? string.Join(" ", result.AlreadyInstalled.Select(i => i.Text)) : null;
+                _refusalNames = true;
                 await RefreshInstalledAsync();
                 return;
             }
@@ -559,16 +617,19 @@
         {
             // The library has it by now, or cannot say what it has: never a download on a guess.
             _refusal = refused.Message;
+            _refusalNames = refused.Problem == OfferProblem.AlreadyInstalled;
             await RefreshInstalledAsync();
         }
         catch (InvalidOperationException ex)
         {
-            // No LoRA folder is set (the offers' sentence).
+            // No LoRA folder is set (the offers' sentence). Any other text of this kind is not known to name nothing.
             _refusal = ex.Message;
+            _refusalNames = ex.Message is not ("No LoRA folder is set." or "No model folder is set.");
         }
         catch (Exception ex) when (ex is ArgumentException or IOException)
         {
             _refusal = $"The download could not be added: {ex.Message}";
+            _refusalNames = true;
         }
         finally
         {
@@ -725,6 +786,28 @@
         </div>
     };
 
+    /// <summary>
+    /// The settings' "Checkpoint" or "VAE" (#69): they repeat a model's or a file's name, and the page cannot tell which row a
+    /// field's text belongs to, so while a row is masked the value is masked too (no badge), its <c>title</c> as well.
+    /// "unknown" stays "unknown"; unmasked, the value as before.
+    /// </summary>
+    private static RenderFragment NameField(string? value, bool masked) => __builder =>
+    {
+        if (value is null)
+        {
+            @Unknown
+        }
+        else if (masked)
+        {
+            var name = NsfwMask.Name(value);
+            <span class="rc-masked" title="@name">@name</span>
+        }
+        else
+        {
+            @value
+        }
+    };
+
     private void Toggle(string key)
     {
         if (!_expanded.Remove(key))
@@ -738,6 +821,7 @@
     private void OnModeChanged() => _ = Post(() =>
     {
         _promptOpen = false;
+        _namesOpen = false;
         Rebuild();
         StateHasChanged();
         return Task.CompletedTask;
