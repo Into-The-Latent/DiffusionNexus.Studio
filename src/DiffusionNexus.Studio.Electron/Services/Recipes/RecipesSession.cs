@@ -69,9 +69,13 @@ public sealed class RecipesSession(
     private bool _readListAgain;
 
     // The reads of the store begun so far, and while the old recipes' import has just ended, the number of the last read
-    // begun before its end: the session says "bringing over" until a later read has landed (review round 2).
+    // begun before its end: the session says "bringing over" until a later read has landed (review round 2). The page reads
+    // _bringingOver alone, never the store's flag (review round 3): true once the session learns the store brings over,
+    // false only when that read has landed. _importEnded: the end was seen, so a late look at the store's flag sets nothing.
     private int _readsBegun;
     private int? _importEndedAfterRead;
+    private bool _bringingOver;
+    private bool _importEnded;
     private string? _listProblem;
     private bool _readingInstalled;
     private bool _readInstalledAgain;
@@ -104,19 +108,19 @@ public sealed class RecipesSession(
     }
 
     /// <summary>
-    /// The old app's recipes are coming over right now (<see cref="IRecipes.IsBringingOldRecipesOver"/>), and still after the
-    /// import ended, until a read of the store that began after its end has landed (review round 2): the last recipe's read may
-    /// be on its way, and the cards before it would say "No recipes yet". Then <see cref="Changed"/> is raised once.
+    /// The old app's recipes are coming over right now, and still after the import ended, until a read of the store that began
+    /// after its end has landed (review round 2), or failed: the last recipe's read may be on its way, and the cards before it
+    /// would say "No recipes yet". Then <see cref="Changed"/> is raised once. The session's own state (review round 3): true
+    /// from the moment it learns that the store brings over (<see cref="IRecipes.BringingOldRecipesOverChanged"/>, or
+    /// <see cref="IRecipes.IsBringingOldRecipesOver"/> at its start), so there is no moment between the store's flag and the
+    /// session's tail in which the page sees neither. An import with nothing to do never says it.
     /// </summary>
     public bool IsBringingOldRecipesOver
     {
         get
         {
-            if (recipes.IsBringingOldRecipesOver)
-                return true;
-
             lock (_gate)
-                return _importEndedAfterRead is not null;
+                return _bringingOver;
         }
     }
 
@@ -171,6 +175,17 @@ public sealed class RecipesSession(
         // Outside the lock: the read raises Changed, and a listener must never run under it.
         recipes.Changed += OnRecipesChanged;
         recipes.BringingOldRecipesOverChanged += OnBringingOverChanged;
+
+        // Asked after the listener is in place: an end that comes now is heard, and then this look sets nothing.
+        if (recipes.IsBringingOldRecipesOver)
+        {
+            lock (_gate)
+            {
+                if (!_importEnded)
+                    _bringingOver = true;
+            }
+        }
+
         _ = Complete(RefreshListAsync(), started);
         return started.Task;
     }
@@ -284,7 +299,10 @@ public sealed class RecipesSession(
         lock (_gate)
         {
             if (_importEndedAfterRead is { } last && read > last)
+            {
                 _importEndedAfterRead = null;
+                _bringingOver = false;
+            }
         }
     }
 
@@ -490,6 +508,14 @@ public sealed class RecipesSession(
     {
         if (recipes.IsBringingOldRecipesOver)
         {
+            lock (_gate)
+            {
+                if (_disposed || _importEnded)
+                    return;
+
+                _bringingOver = true;
+            }
+
             Raise();
             return;
         }
@@ -499,6 +525,8 @@ public sealed class RecipesSession(
             if (_disposed)
                 return;
 
+            _importEnded = true;
+            _bringingOver = true;
             _importEndedAfterRead = _readsBegun;
         }
 
