@@ -29,11 +29,13 @@ public static class ModelKindGuess
         (["diffusion_model", "diffusion_models", "unet", "transformer"], DownloadKind.DiffusionModel),
     ];
 
-    // Review round 1 of #54: in a file name "clip" names a text encoder only as CLIP-L, CLIP-G or CLIP-H: "clip" as a part of
-    // its own (no letter or digit before it), then one "-", "_", "." or nothing, then "l", "g" or "h" with no letter after
-    // it. So "clip_l", "clip-g", "clipl", "clip_l_fp16", "long_clip_l", "clip_l_hidream" are, "clip_fixed", "clip-fix",
-    // "clip_large", "longclip-L" and "v2clip_l" are not.
-    private static readonly Regex ClipStem = new(@"(?<![a-z0-9])clip[-_.]?[lgh](?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Review round 1 of #54: in a file name "clip" names a text encoder only as CLIP-L or CLIP-G: "clip" as a part of its
+    // own (no letter or digit before it), then one "-", "_", "." or nothing, then "l" or "g" with no letter after it. So
+    // "clip_l", "clip-g", "clipl", "clip_l_fp16", "long_clip_l", "clip_l_hidream" are, "clip_fixed", "clip-fix",
+    // "clip_large", "longclip-L" and "v2clip_l" are not. Review round 2: not "clip_h" either: a loose file of that name is
+    // mostly the CLIP-ViT-H image encoder (IP-Adapter, Wan's image-to-video); SD 2's text encoder comes in its checkpoint or
+    // in a text_encoder folder.
+    private static readonly Regex ClipStem = new(@"(?<![a-z0-9])clip[-_.]?[lg](?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // Review round 1 of #46: what is none of the four kinds (a CLIP vision model, a VAE preview), and a file that bundles
     // several ("…_incl_clips_t5xxl…"). A GGUF with a language model's word is no diffusion model.
@@ -59,9 +61,10 @@ public static class ModelKindGuess
     private static readonly string[] CheckpointFolders = ["checkpoint", "checkpoints"];
 
     /// <summary>
-    /// Above this a file is no VAE whatever its name says (review rounds 3 and 4 of #46, #54): VAEs are a few hundred MB, the
-    /// largest known is Wan 2.2's at 2.82 GB; a whole SD 1.5 checkpoint is 4,265,146,304 bytes ("4.27 GB"), which is under
-    /// 4 GiB, so the limit sits between the two at 3,500,000,000 bytes.
+    /// Above this a file is no VAE whatever its name says (review rounds 3 and 4 of #46, #54): VAEs are a few hundred MB,
+    /// Wan 2.2's is 2.82 GB; a whole SD 1.5 checkpoint is 4,265,146,304 bytes ("4.27 GB"), which is under 4 GiB, so the
+    /// limit sits between the two at 3,500,000,000 bytes. The few VAEs above it (seen on Civitai in review round 2 of #54:
+    /// about 5.2 GB) get no proposal, and the user chooses.
     /// </summary>
     public const long LargestVae = 3_500_000_000L;
 
@@ -159,7 +162,7 @@ public static class ModelKindGuess
     /// proposal for a file known to be above <see cref="LargestVae"/> is dropped. #54: in a checkpoints folder, a file name that
     /// clearly names a text encoder or a VAE (not bundled, a VAE not too large) wins over the folder.
     /// Review round 1 of #54: a file name's rules are narrower than a folder's. <c>clip</c> names a text encoder there only as
-    /// CLIP-L, CLIP-G or CLIP-H (<c>clip_l</c>, <c>clip-g</c>, <c>clipl</c>, …; a folder named with <c>clip</c> still
+    /// CLIP-L or CLIP-G (<c>clip_l</c>, <c>clip-g</c>, <c>clipl</c>, …; not <c>clip_h</c>; a folder named with <c>clip</c> still
     /// decides); <c>checkpoint</c> in a file name proposes nothing; a VAE by its name alone is dropped above
     /// <see cref="LargestVaeByName"/> (in a checkpoints folder the folder decides then); an OpenVINO export is no kind.
     /// </summary>

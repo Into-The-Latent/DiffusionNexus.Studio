@@ -576,10 +576,12 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     clearly names a text encoder or a VAE wins (#54: `checkpoints/t5xxl_fp16`; not a bundled file, by the file name's
     narrower rules below); a GGUF with a language model's word (and no `image`) proposes nothing; and a VAE proposal for a
     file known to be above 3.5 GB is dropped (`ModelKindGuess.LargestVae` = 3,500,000,000 bytes, #54: Wan 2.2's VAE is
-    2.82 GB, a whole SD 1.5 checkpoint 4,265,146,304 bytes, under 4 GiB; the size is the only other input).
+    2.82 GB, a whole SD 1.5 checkpoint 4,265,146,304 bytes, under 4 GiB; the few VAEs above the limit, about 5.2 GB on
+    Civitai, get no proposal; the size is the only other input).
     **A file name's rules are narrower than a folder's** (review round 1 of #54: `A-Zovya_Photoreal-V3-VAE-pruned`, 2.3 GB,
     was a VAE and `Babes_1.1_clip_fixed`, 3.85 GB, a text encoder, also in a checkpoints folder): `clip` names a text encoder
-    only as CLIP-L, CLIP-G or CLIP-H (`clip_l`, `clip-g`, `clipl`, `long_clip_l`; a folder named with `clip` still decides),
+    only as CLIP-L or CLIP-G (`clip_l`, `clip-g`, `clipl`, `long_clip_l`; not `clip_h`, which is mostly the CLIP-ViT-H image
+    encoder, review round 2 of #54; a folder named with `clip` still decides),
     `checkpoint` names nothing (in machine learning it only means saved weights), and a VAE by its name alone is dropped
     above `ModelKindGuess.LargestVaeByName` = 1,500,000,000 bytes (pruned SD 1.5 checkpoints start at about 2 GB; in a
     checkpoints folder the folder decides then; Wan 2.2's 2.82 GB `.pth` at a repository's root gets no proposal).
@@ -595,7 +597,8 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
     not tell what kind of model this is.", when two or more proposals differ "The ticked files are of different kinds
     ({kinds, in the select's order}). Tick one kind at a time, or choose one kind for all." (a file without a proposal never
     counts as different), and Download stays off until a kind is chosen. It follows the ticks until the user picks a kind;
-    the pick holds for every ticked file until a file whose own proposal is another kind is ticked, then the ticks decide
+    the pick holds for every ticked file until a file whose own proposal is another kind, or which has none, is ticked
+    (review round 2 of #54: the pick was made before that file was in view), then the ticks decide
     again (review round 1 of #54: the kind chosen for an older Flux version took the SDXL checkpoint ticked after it into
     `diffusion_models`). From Civitai only Checkpoint and VAE (`CivitaiOffers.IsModelType`).
   - A version's files (`VersionOffer.Files`, `FileOffer` with a label from Civitai's file details): a model lists every

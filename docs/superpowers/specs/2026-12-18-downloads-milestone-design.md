@@ -955,7 +955,7 @@ The fifth and last review of #46 found one big fault and four small ones; all fi
   `ModelKindGuess.LargestVaeByName` = 1,500,000,000 bytes (in a checkpoints folder the folder decides again; a size not
   known is judged by the name as before; `LargestVae` stays the hard limit for every VAE proposal); `clip` names a text
   encoder only as CLIP-L, CLIP-G or CLIP-H (`ClipStem`: `clip` as a part of its own, one `-`, `_`, `.` or nothing, then
-  `l`, `g` or `h` with no letter after it). The checkpoints-folder override uses exactly these two rules. **Acceptance
+  `l`, `g` or `h` with no letter after it; review round 2: `h` no longer). The checkpoints-folder override uses exactly these two rules. **Acceptance
   check:** the 2,298 `Model` / `Pruned Model` file names of the reviewer's Civitai listing, with their sizes, at the root
   and in `checkpoints/`: before 13 were a VAE or a text encoder, now 5, and those five are real VAEs and text encoders
   that Wan Video pages ship as type Model (`Wan2_1_VAE_bf16`, `Wan2_1_VAE_fp32`, `wan_2.1_vae`, `umt5-xxl-enc-bf16`,
@@ -970,7 +970,7 @@ The fifth and last review of #46 found one big fault and four small ones; all fi
 - **OpenVINO:** `openvino` joins the words that are no kind (`vae_decoder/openvino_model.bin` was a VAE).
 - **F4, a kind chosen by hand:** it stuck for good, so the kind chosen for a pasted older Flux version went with the SDXL
   version ticked after it, into `diffusion_models`. `DownloadDialog.DropAChoiceOfAnotherKind`: a tick of a file whose own
-  proposal is another kind drops the choice, and the ticks decide again; a file of the same or no proposal keeps it. While
+  proposal is another kind drops the choice, and the ticks decide again; a file of the same or no proposal keeps it (review round 2: one of no proposal drops it too). While
   two or more of the ticked files' proposals differ (a file without one never counts), the line under "Kind" says "The
   ticked files are of different kinds ({kinds in the select's order and wording}). Tick one kind at a time, or choose one
   kind for all." instead of "Studio could not tell what kind of model this is."; Download stays off, and a kind chosen then
@@ -991,3 +991,31 @@ The fifth and last review of #46 found one big fault and four small ones; all fi
   "clip", 8 real and 3 made up by the reviewer, `AClipStem_NamesATextEncoder_TheWordAloneDoesNot`,
   `TheWordCheckpoint_InAFileName_ProposesNothing`, `AnOpenVinoExport_ProposesNothing`), `DownloadDialogModelKindTests`
   (the reviewer's Flux-then-SDXL path, the line, a pick that survives, the Illustrious UNet ticked alone).
+
+### #54 review round 2 (2026-12-21)
+
+The second review found no big fault and two small ones; with it the review of #54 ended. Both are fixed here.
+
+- **S1, a kind chosen by hand went with a file that has no proposal:** on the Illustrious page (Civitai 1307857, version
+  3345155) the user ticks the UNet alone (type `Other`, no proposal), chooses "Diffusion model", then ticks the CLIPs
+  (type `Other`, no proposal): Kind stayed "Diffusion model" with Download on, and the CLIPs went to `diffusion_models`.
+  Round 1 made every `Other` file proposal-less, and those are exactly the UNets and CLIPs alone, so the path was easy to
+  walk. `DownloadDialog.DropAChoiceOfAnotherKind` now drops the choice for every file ticked after it whose own proposal
+  is not the chosen kind, a file without a proposal included: the choice was made before that file was in view. The ticks
+  decide again ("Studio could not tell…", Download off), and a pick made then holds for all ticked files, also after
+  unticking.
+- **S2, `clip_h` in a file name was a text encoder:** a loose file named so is mostly the CLIP-ViT-H image encoder
+  (IP-Adapter, Wan's image-to-video), not a text encoder. `ClipStem` is `clip` + `l` or `g` now; `clip_h.safetensors`,
+  `sd2_clip_h.safetensors` and `clip_h_ipadapter.safetensors` propose nothing. A `text_encoder` or `clip` folder still
+  decides.
+- **Tests:** `AKindChosenByHand_SurvivesATickOfTheSameProposal_AndIsDroppedByOneWithNone` (it replaces the test that
+  pinned the old rule, and also pins that a pick made for all survives unticking: the reviewer's uncaught mutation D10),
+  `AKindChosenForTheUnet_DoesNotGoWithTheClipsTickedAfterIt`, and five rows in
+  `AClipStem_NamesATextEncoder_TheWordAloneDoesNot` (`clip_h` three times, and `clipxl`, `clip l`: nothing else may
+  stand between `clip` and the letter, the uncaught mutation K20b).
+- **A comment corrected:** Wan 2.2's 2.82 GB VAE is not the largest known; the reviewer found VAEs of about 5.2 GB on
+  Civitai's VAE pages. They are above `LargestVae` and get no proposal: the user chooses. The limit stays.
+- **Confirmed by the reviewer:** 6,059 real file rows of public Civitai pages through the type rule (every file typed
+  Text Encoder, UNet or Diffusion Model gets its type's kind, no primary file is lost); 1,500 random walks of ticks and
+  picks in the dialog found no fault but S1; 45 of 49 mutations caught (the others: K20b and D10 above, one equivalent,
+  one unreachable).

@@ -317,11 +317,16 @@ public sealed class ModelKindGuessTests
     }
 
     [Theory]
-    // In a file name "clip" names a text encoder only as a clear stem: clip, then -, _, . or nothing, then l, g or h as a
-    // whole part.
+    // In a file name "clip" names a text encoder only as a clear stem: clip, then -, _, . or nothing, then l or g as a
+    // whole part. Review round 2 of #54: not h (a loose "clip_h" is mostly the CLIP-ViT-H image encoder of IP-Adapter and
+    // Wan's image-to-video), and nothing else may stand between "clip" and the letter.
     [InlineData("clip_l.safetensors", DownloadKind.TextEncoder)]
     [InlineData("clip_g.safetensors", DownloadKind.TextEncoder)]
-    [InlineData("clip_h.safetensors", DownloadKind.TextEncoder)]
+    [InlineData("clip_h.safetensors", null)]
+    [InlineData("sd2_clip_h.safetensors", null)]
+    [InlineData("clip_h_ipadapter.safetensors", null)]
+    [InlineData("clipxl.safetensors", null)]
+    [InlineData("clip l.safetensors", null)]
     [InlineData("clip-g.safetensors", DownloadKind.TextEncoder)]
     [InlineData("clip.l.safetensors", DownloadKind.TextEncoder)]
     [InlineData("clipl.safetensors", DownloadKind.TextEncoder)]

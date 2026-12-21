@@ -769,13 +769,15 @@ else if (_offer is { } model)
     }
 
     /// <summary>
-    /// A kind the user chose is dropped when a file is ticked afterwards whose own proposal is another kind (review round 1
-    /// of #54: the SDXL checkpoint went to <c>diffusion_models</c> with the kind chosen for an older Flux version). From then
-    /// on the ticks decide again. A file without a proposal keeps the choice.
+    /// A kind the user chose is dropped when a file is ticked afterwards whose own proposal is not that kind: another kind
+    /// (review round 1 of #54: the SDXL checkpoint went to <c>diffusion_models</c> with the kind chosen for an older Flux
+    /// version), or none (review round 2: the CLIPs of a version, which have no proposal, went to <c>diffusion_models</c>
+    /// with the kind chosen for its UNet). The choice was made before that file was in view. From then on the ticks decide
+    /// again. Only a file whose own proposal is the chosen kind keeps the choice.
     /// </summary>
     private void DropAChoiceOfAnotherKind(FileOffer? ticked)
     {
-        if (_kindChosen && ticked?.ProposedKind is { } own && own != _kind)
+        if (_kindChosen && ticked is not null && ticked.ProposedKind != _kind)
             _kindChosen = false;
     }
 
@@ -783,7 +785,7 @@ else if (_offer is { } model)
     /// A model's "Kind" follows the ticks until the user picks a kind (#54): the proposal the ticked files share. When they
     /// differ, or one has none, it is "Choose what it is…" and Download stays off; the line under it names the kinds when two
     /// or more proposals differ (<see cref="DifferentKinds"/>). With nothing ticked it stays as it is. A choice holds for all
-    /// ticked files until a file of another proposal is ticked (<see cref="DropAChoiceOfAnotherKind"/>).
+    /// ticked files until a file of another proposal, or of none, is ticked (<see cref="DropAChoiceOfAnotherKind"/>).
     /// </summary>
     private void FollowTicks()
     {
@@ -797,9 +799,9 @@ else if (_offer is { } model)
 
     private void ChooseKind(ChangeEventArgs e)
     {
-        // From the user's pick on, the kind is the user's: unticking and ticks of files of the same or no proposal no longer
-        // change it (#54); a tick of another proposal drops it (review round 1 of #54). A pick made while the ticked files
-        // differ is the user's informed one and holds for all of them.
+        // From the user's pick on, the kind is the user's: unticking and ticks of files of the same proposal no longer
+        // change it (#54); a tick of a file of another proposal or of none drops it (review rounds 1 and 2 of #54). A pick
+        // made while the ticked files differ is the user's informed one and holds for all of them.
         _kindChosen = true;
         _kind = Enum.TryParse<DownloadKind>(e.Value as string, out var kind) && ModelKinds.IsModel(kind) ? kind : null;
     }

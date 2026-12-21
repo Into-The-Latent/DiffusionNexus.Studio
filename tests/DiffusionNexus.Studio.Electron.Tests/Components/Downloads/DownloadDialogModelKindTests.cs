@@ -251,7 +251,7 @@ public sealed class DownloadDialogModelKindTests : BunitContext
         """, Json)!;
 
     [Fact]
-    public void AKindChosenByHand_SurvivesTicksOfFilesWithTheSameOrNoProposal()
+    public void AKindChosenByHand_SurvivesATickOfTheSameProposal_AndIsDroppedByOneWithNone()
     {
         Page(FourFiles);
         var cut = Open(new DownloadAsk(PageLink, null, "a link"));
@@ -259,9 +259,23 @@ public sealed class DownloadDialogModelKindTests : BunitContext
 
         ChooseKind(cut, DownloadKind.Checkpoint);
         FileBox(cut, "four-pruned.safetensors").Change(true);
+
+        Kind(cut).Should().Be("Checkpoint", "the pick holds for a file of the same proposal");
+        DownloadIsOff(cut).Should().BeFalse();
+
+        // Review round 2 of #54: the pick was made before this file was ticked, and nothing says what it is.
         FileBox(cut, "four_unet.safetensors").Change(true);
 
-        Kind(cut).Should().Be("Checkpoint", "the pick holds for a file of the same proposal and one without any");
+        Kind(cut).Should().BeEmpty("a file without a proposal was ticked after the pick");
+        DifferentKindsLine(cut).Should().BeNull("only one proposal is among the ticked files");
+        SaysItCouldNotTell(cut).Should().BeTrue();
+        DownloadIsOff(cut).Should().BeTrue();
+
+        // A pick made now is for all that is ticked, and unticking does not take it back.
+        ChooseKind(cut, DownloadKind.Checkpoint);
+        FileBox(cut, "four-pruned.safetensors").Change(false);
+
+        Kind(cut).Should().Be("Checkpoint", "the pick was made with the UNet ticked; unticking changes nothing");
         DownloadIsOff(cut).Should().BeFalse();
 
         FileBox(cut, "four-Q8_0.gguf").Change(true);
@@ -350,6 +364,26 @@ public sealed class DownloadDialogModelKindTests : BunitContext
         cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
         var request = _downloads.Added.Single().Single();
         (request.FileName, request.TargetDirectory).Should().Be(("UnholyDesireMixSinisterAesthetic_V5_Illustrious_unet.safetensors", Models + @"\diffusion_models"));
+    }
+
+    [Fact]
+    public void AKindChosenForTheUnet_DoesNotGoWithTheClipsTickedAfterIt()
+    {
+        // Review round 2 of #54, the same real files: "Diffusion model" was chosen for the UNet; the CLIPs (type Other, no
+        // proposal) ticked afterwards went to diffusion_models with it, Download on and no word.
+        _civitai.Setup(c => c.GetModelAsync(1307857, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Unholy);
+        var cut = Open(new DownloadAsk("https://civitai.com/models/1307857?modelVersionId=3345155", null, "a link"));
+        FileBox(cut, "UnholyDesireMixSinisterAesthetic_V5_Illustrious_unet.safetensors").Change(true);
+        FileBox(cut, "UnholyDesireMixSinisterAesthetic_V5_Illustrious_FP8.safetensors").Change(false);
+        ChooseKind(cut, DownloadKind.DiffusionModel);
+        DownloadIsOff(cut).Should().BeFalse();
+
+        FileBox(cut, "UnholyDesireMixSinisterAesthetic_V5_Illustrious_clips.safetensors").Change(true);
+
+        Kind(cut).Should().BeEmpty("the CLIPs were not in view when the kind was chosen");
+        SaysItCouldNotTell(cut).Should().BeTrue();
+        DownloadIsOff(cut).Should().BeTrue();
+        _downloads.Added.Should().BeEmpty();
     }
 
     // ---- point 2: files of two kinds in one version ----
