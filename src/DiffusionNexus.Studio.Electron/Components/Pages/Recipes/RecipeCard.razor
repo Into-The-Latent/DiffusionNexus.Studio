@@ -38,7 +38,7 @@
             <TileTool>
                 <button type="button" class="rp-title text-button" title="@info.Title" @onclick="() => OnOpen.InvokeAsync(Item)">@info.Title</button>
                 <button type="button" class="rp-star @(info.IsKept ? "on" : null)" title="@StarTitle" aria-pressed="@(info.IsKept ? "true" : "false")"
-                        @onclick="() => OnStar.InvokeAsync(Item)">@(info.IsKept ? "★" : "☆")</button>
+                        disabled="@Busy" @onclick="() => OnStar.InvokeAsync(Item)">@(info.IsKept ? "★" : "☆")</button>
             </TileTool>
         }
         <div class="rp-by">@info.Byline</div>
@@ -78,23 +78,29 @@
     /// <summary>What is installed is still being read: the status line says so.</summary>
     [Parameter] public bool Checking { get; set; }
 
+    /// <summary>Another action of the page runs: the star is off, like the page's other buttons (review round 1).</summary>
+    [Parameter] public bool Busy { get; set; }
+
     [Parameter] public EventCallback<RecipeItem> OnOpen { get; set; }
 
     [Parameter] public EventCallback<RecipeItem> OnStar { get; set; }
 
     private RecipeCardState? _shown;
     private bool _shownChecking;
+    private bool _shownBusy;
 
     /// <summary>Green for ready, red when a resource could not be loaded, amber for missing.</summary>
     private static string? StatusClass(RecipeNeeds needs) =>
         needs.IsReady ? "ok" : needs.Failed > 0 ? "fail" : needs.Missing > 0 ? "miss" : null;
 
-    // Only its own values or its status: a keystroke in the box or a selection click must not re-render every card.
-    protected override bool ShouldRender() => !ReferenceEquals(_shown, State) || _shownChecking != Checking;
+    // Only its own values, its status or the page's busy state: a keystroke in the box or a selection click must not
+    // re-render every card.
+    protected override bool ShouldRender() => !ReferenceEquals(_shown, State) || _shownChecking != Checking || _shownBusy != Busy;
 
     protected override void OnAfterRender(bool firstRender)
     {
         _shown = State;
         _shownChecking = Checking;
+        _shownBusy = Busy;
     }
 }

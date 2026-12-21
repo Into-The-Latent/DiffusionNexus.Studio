@@ -398,13 +398,23 @@ public sealed class RecipesPageTests : BunitContext
         Navigation.NavigateTo("recipes");
         var cut = RenderPage();
         cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(2));
+        // The store's read waits, so the card is still in this view when the selection is looked at: a kept card leaves
+        // History, and the selection with it, which would hide a star that selects (review round 1, mutation M16).
+        var read = new TaskCompletionSource();
+        _recipes.ListGate = read;
 
         Card(cut, 1).QuerySelector(".rp-star")!.Click();
 
-        cut.WaitForAssertion(() => Ids(cut).Should().Equal(2));
         _recipes.KeptCalls.Should().ContainSingle().Which.Should().BeEquivalentTo((new long[] { 1 }, true));
+        Ids(cut).Should().Equal([1, 2], "the store has not been read again yet");
         Session.Selection.Count.Should().Be(0, "the star never selects");
+        Tile(cut, 1).ClassList.Should().NotContain("sel");
         Navigation.Uri.Should().EndWith("/recipes", "the star never opens");
+
+        _recipes.ListGate = null;
+        read.SetResult();
+        cut.WaitForAssertion(() => Ids(cut).Should().Equal(2));
+        Session.Selection.Count.Should().Be(0);
         Button(cut, ".rp-kept").TextContent.Should().Be("★ Kept 1");
 
         Button(cut, ".rp-kept").Click();
@@ -412,6 +422,34 @@ public sealed class RecipesPageTests : BunitContext
         Card(cut, 1).QuerySelector(".rp-star")!.Click();
         cut.WaitForAssertion(() => Ids(cut).Should().BeEmpty());
         _recipes.KeptCalls[^1].Kept.Should().BeFalse();
+    }
+
+    // Review round 1: a star click while another action runs is never lost without a word: the star is off meanwhile.
+    [Fact]
+    public void WhileADeleteRuns_TheStarIsOff_AndAfterwardsItWorks()
+    {
+        Add(Recipe(1), Today);
+        Add(Recipe(2), Today, kept: true);
+        Add(Recipe(3), Today);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => Ids(cut).Should().HaveCount(2));
+        Button(cut, ".rp-clear").Click();
+        // "Clear history…" reads the store again after Yes; that read waits.
+        var read = new TaskCompletionSource();
+        _recipes.ListGate = read;
+
+        cut.Find(".dlg-go").Click();
+
+        cut.WaitForAssertion(() => Card(cut, 1).QuerySelector(".rp-star")!.HasAttribute("disabled").Should().BeTrue());
+        Card(cut, 3).QuerySelector(".rp-star")!.HasAttribute("disabled").Should().BeTrue();
+
+        _recipes.ListGate = null;
+        read.SetResult();
+        cut.WaitForAssertion(() => Ids(cut).Should().BeEmpty());
+        Button(cut, ".rp-kept").Click();
+        cut.WaitForAssertion(() => Card(cut, 2).QuerySelector(".rp-star")!.HasAttribute("disabled").Should().BeFalse());
+        Card(cut, 2).QuerySelector(".rp-star")!.Click();
+        cut.WaitForAssertion(() => _recipes.KeptCalls.Should().ContainSingle().Which.Should().BeEquivalentTo((new long[] { 2 }, false)));
     }
 
     [Fact]

@@ -5836,6 +5836,12 @@ button.rp-title:hover {
     color: #ffd25e;
 }
 
+/* Off while another action of the page runs (review round 1 of #49). */
+.rp-star:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
 /* The recipe page's way back and its star (#49). */
 .rc-top {
     display: flex;

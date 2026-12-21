@@ -116,7 +116,7 @@
             <SelectableGrid TItem="RecipeItem" Items="view.Items" Selection="Session.Selection" SelectionChanged="() => { }"
                             OnOpen="Open" Title="TitleOf" HeadingBefore="_headingOf">
                 <Tile Context="item">
-                    <RecipeCard Item="item" State="item.State" Checking="installed.Is == InstalledKnowledge.NotYet" OnOpen="Open" OnStar="ToggleKeptAsync" />
+                    <RecipeCard Item="item" State="item.State" Checking="installed.Is == InstalledKnowledge.NotYet" Busy="_busy" OnOpen="Open" OnStar="ToggleKeptAsync" />
                 </Tile>
             </SelectableGrid>
             @if (view.Empty is { } empty)
