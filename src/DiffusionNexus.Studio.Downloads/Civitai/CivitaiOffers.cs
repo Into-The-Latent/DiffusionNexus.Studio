@@ -38,20 +38,30 @@ public sealed class CivitaiOffers(
             ? query
             : null;
 
-    public async Task<OfferAnswer> FindAsync(string link, CancellationToken ct = default)
-    {
-        if (Parse(link) is not { } query)
-            return new OfferAnswer(null, OfferProblem.NotAModel, NotAModelText);
+    public Task<OfferAnswer> FindAsync(string link, CancellationToken ct = default) =>
+        Parse(link) is { } query
+            ? FindAsync(query.ModelId, query.VersionId, ct)
+            : Task.FromResult(new OfferAnswer(null, OfferProblem.NotAModel, NotAModelText));
 
+    public Task<OfferAnswer> FindAsync(int modelId, CancellationToken ct = default) =>
+        modelId > 0
+            ? FindAsync(modelId, linkedVersionId: null, ct)
+            : Task.FromResult(new OfferAnswer(null, OfferProblem.NotFound, NotFoundText));
+
+    /// <summary>
+    /// The offer for a model, by its id or by a version of it (a link with only a version), with the same catch blocks and
+    /// the same library rule for a link and an id (#45).
+    /// </summary>
+    private async Task<OfferAnswer> FindAsync(int? modelId, int? linkedVersionId, CancellationToken ct)
+    {
         CivitaiModel? model;
         try
         {
             var key = await keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false);
-            var modelId = query.ModelId;
-            if (modelId is null)
+            if (modelId is null && linkedVersionId is { } versionId)
             {
                 // A link with only a version (a download link): the version names its model.
-                var version = await civitai.GetModelVersionAsync(query.VersionId!.Value, key, ct).ConfigureAwait(false);
+                var version = await civitai.GetModelVersionAsync(versionId, key, ct).ConfigureAwait(false);
                 modelId = version is { ModelId: > 0 } ? version.ModelId : null;
             }
 
@@ -80,7 +90,7 @@ public sealed class CivitaiOffers(
             return new OfferAnswer(null, OfferProblem.LibraryNotReady, ex.Message);
         }
 
-        return new OfferAnswer(Offer(model, query.VersionId, installed, Queued()), OfferProblem.None, null);
+        return new OfferAnswer(Offer(model, linkedVersionId, installed, Queued()), OfferProblem.None, null);
     }
 
     public async Task<OfferAnswer> RefreshAsync(ModelOffer offer, CancellationToken ct = default)

@@ -73,6 +73,12 @@ public class LoraViewerPageTests : BunitContext
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
 
+        // The detail panel's block "On Civitai" (#45): the fixture cards have no Civitai page, so it asks nothing.
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(new FakeCivitaiOffers());
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
+
         // The page as the circuit renders it; the static prerender reads nothing (its own test). After the services:
         // this resolves the renderer.
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
@@ -2823,6 +2829,32 @@ public class LoraViewerPageTests : BunitContext
 
         cut.WaitForAssertion(() => cut.Find(".lv-missing-note").TextContent.Should().StartWith("2 files"));
         _library.MissingListReads.Should().Be(2);
+    }
+
+    // ---------- review round 1 of #45: the open panel follows the reloaded card ----------
+
+    [Fact]
+    public void AReload_HandsThePanelTheNewCardInstance()
+    {
+        var first = Card(1, "Neon");
+        _library.Cards = [first, Card(2, "Forest")];
+        _library.Details[first.Key] = LoraFixtures.Detail("Neon", [LoraFixtures.Version(12, "v2")]);
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => TileNames(cut).Should().HaveCount(2));
+        TileOf(cut, "Neon").DoubleClick();
+        cut.WaitForAssertion(() => cut.FindComponent<LoraDetailPanel>().Instance.Card.Should().BeSameAs(first));
+
+        // A reload brings the same card as a new instance, with another model row.
+        var reloaded = LoraFixtures.Card(1, "Neon", modelIds: [1, 5]);
+        _library.Cards = [reloaded, Card(2, "Forest")];
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => cut.FindComponent<LoraDetailPanel>().Instance.Card.Should().BeSameAs(reloaded));
+
+        // A reload without it closes the panel, as before.
+        _library.Cards = [Card(2, "Forest")];
+        _import.RaiseBatchCommitted();
+        cut.WaitForAssertion(() => cut.FindAll(".lv-detail").Should().BeEmpty());
     }
 
     // ---------- the shared card list (#29) ----------

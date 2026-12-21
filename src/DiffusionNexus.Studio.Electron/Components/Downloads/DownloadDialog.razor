@@ -160,7 +160,9 @@ else
                 @* The subfolder the sorting adds is in the accent colour. *@
                 <div class="path">@Root@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
                 <div class="why">
-                    @(_folder is null ? "Your LoRA folder for downloads, sorted as set in Settings." : "The folder you chose, sorted as set in Settings.")
+                    @(IsBeside ? "Beside the version you have."
+                        : _folder is null ? "Your LoRA folder for downloads, sorted as set in Settings."
+                        : "The folder you chose, sorted as set in Settings.")
                     <button type="button" class="text-button" @onclick="ToggleSortAsync">@(_sort ? "Do not sort" : "Sort into subfolders")</button>
                     ·
                     <button type="button" class="text-button" @onclick="() => _choosing = !_choosing">Change folder…</button>
@@ -245,6 +247,12 @@ else
 
     private string? Root => _folder ?? DownloadFolders.ForLoras(_settings);
 
+    /// <summary>
+    /// The dialog still goes where the page asked it to start, unsorted (the LoRA Viewer, #45: beside the version the user
+    /// has). After "Sort into subfolders" or another folder the usual sentences apply.
+    /// </summary>
+    private bool IsBeside => Ask.Folder is { } asked && !_sort && string.Equals(_folder, asked, StringComparison.Ordinal);
+
     private IEnumerable<string> EnabledFolders =>
         (_settings.Imported.LoraFolders ?? []).Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path);
 
@@ -254,9 +262,14 @@ else
             ? target[root.Length..].TrimStart('\\', '/')
             : null;
 
-    /// <summary>The file would go where the LoRA Viewer does not look: no enabled LoRA folder holds it.</summary>
+    /// <summary>
+    /// The file would go where the LoRA Viewer does not look: no enabled LoRA folder holds it. With no LoRA folder in the
+    /// settings at all (none, or an empty list) the library counts every file, so nothing is outside then (review round 1 of
+    /// #45). The rule is <c>LoraFolderMatcher</c>'s: a list whose entries are all off is the user's choice and claims nothing.
+    /// </summary>
     private bool OutsideTheLoraFolders =>
         (_target ?? Root) is { } where
+        && _settings.Imported.LoraFolders is { Count: > 0 }
         && !EnabledFolders.Any(f => FolderPaths.Same(where, f) || FolderPaths.IsInside(where, f));
 
     private long TickedBytes => Ticked.Sum(v => v.SizeBytes ?? 0);
@@ -289,6 +302,14 @@ else
     protected override async Task OnInitializedAsync()
     {
         ContentModes.Changed += OnModeChanged;
+
+        // A page that names a folder (the LoRA Viewer, #45) starts there, unsorted; the user can still change both.
+        if (Ask.Folder is { } folder)
+        {
+            _folder = folder;
+            _sort = false;
+        }
+
         _settings = (await SettingsStore.LoadAsync()).Settings;
 
         if (Ask.Several is { } several)

@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
@@ -33,6 +34,7 @@ public class LoraDetailPanelTests : BunitContext
     private readonly FakeLegacyImportService _import = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeClipboard _clipboard = new();
+    private readonly FakeCivitaiOffers _offers = new();
 
     private readonly LoraCard _neon = Card(1, "Neon", triggerWords: ["neon"]);
     private readonly LoraCard _forest = Card(2, "Forest");
@@ -55,6 +57,12 @@ public class LoraDetailPanelTests : BunitContext
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
+
+        // The block "On Civitai" (#45): the fixture cards have no Civitai page, so it asks nothing.
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers>(_offers);
+        Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
 
         // The page as the circuit renders it (after the services: this resolves the renderer).
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
@@ -441,18 +449,20 @@ public class LoraDetailPanelTests : BunitContext
     }
 
     [Fact]
-    public void AReload_KeepsThePanel_ForAnEqualCard_WithoutReadingAgain_AndClosesItWhenTheCardIsGone()
+    public void AReload_KeepsThePanel_ForAnEqualCard_ReadingAgainOnlyQuietly_AndClosesItWhenTheCardIsGone()
     {
         var cut = OpenNeon();
         cut.Find("select.lv-version").Change("11");
         cut.WaitForAssertion(() => cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors"));
 
-        // New instances, the same keys: the panel keeps its state and reads nothing.
+        // New instances, the same keys: the panel keeps its state; it reads its detail again quietly with the new instance
+        // (review round 1 of #45: its model rows may have changed), never with the waiting line.
         _library.Cards = [Card(1, "Neon", triggerWords: ["neon"]), Card(2, "Forest")];
         _import.RaiseBatchCommitted();
         cut.WaitForAssertion(() => _library.CardReads.Should().Be(2));
+        cut.WaitForAssertion(() => _library.DetailReads.Should().HaveCount(2));
         cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors");
-        _library.DetailReads.Should().ContainSingle();
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
 
         // A reload that no longer returns the card closes the panel.
         _library.Cards = [Card(2, "Forest")];
@@ -755,6 +765,163 @@ public class LoraDetailPanelTests : BunitContext
         cut.FindAll(".lv-detail").Should().BeEmpty();
         cut.Markup.Should().NotContain("Neon Alley");
         cut.Find(".lv-main").ClassList.Should().NotContain("with-detail");
+    }
+
+    // ---------- #45: the block "On Civitai", and the library changing under an open panel ----------
+
+    [Fact]
+    public void TheLibraryChanged_ReadsAgain_KeepsTheSelectedVersion_AndTheFocus()
+    {
+        var cut = OpenNeon();
+        cut.Find("select.lv-version").Change("11");
+        cut.WaitForAssertion(() => cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors"));
+        var strip = cut.FindComponent<LoraPictureStrip>().Instance;
+        var focusCalls = JSInterop.Invocations[FocusIdentifier].Count;
+
+        // A download put v1.0 into the library: the detail now says so.
+        _library.Details[_neon.Key] = NeonDetail() with
+        {
+            Versions = [.. NeonDetail().Versions.Select(v => v.Id == 10 ? v with { IsInstalled = true } : v)],
+        };
+        _library.RaiseCardsChanged();
+
+        cut.WaitForAssertion(() => cut.FindAll("select.lv-version option").Select(o => o.TextContent)
+            .Should().Equal("v2.0 · installed", "v1.5 · installed", "v1.0 · installed"));
+        _library.DetailReads.Should().Equal(_neon.Key, _neon.Key);
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("11", "the version the user was looking at stays");
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors");
+        cut.FindComponent<LoraPictureStrip>().Instance.Should().BeSameAs(strip, "the strip is not rebuilt");
+        JSInterop.Invocations[FocusIdentifier].Should().HaveCount(focusCalls, "the focus does not jump");
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheLibraryChanged_ANewVersionBeforeTheSelectedOne_KeepsTheSelectionAndTheStrip()
+    {
+        // Review Focus 2 with an inserted version. The options' @key is what keeps the browser's selection; bunit's markup
+        // cannot show a DOM selection, so this pins the value, the files and the strip, and the running app pinned the rest.
+        var cut = OpenNeon();
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("12");
+        var strip = cut.FindComponent<LoraPictureStrip>().Instance;
+        var focusCalls = JSInterop.Invocations[FocusIdentifier].Count;
+
+        _library.Details[_neon.Key] = NeonDetail() with
+        {
+            Versions = [Version(13, "v3.0", installed: true, files: [new LoraFileDetail("neon_v3.safetensors", 1, null, null)]), .. NeonDetail().Versions],
+        };
+        _library.RaiseCardsChanged();
+
+        cut.WaitForAssertion(() => cut.FindAll("select.lv-version option").Select(o => o.TextContent)
+            .Should().Equal("v3.0 · installed", "v2.0 · installed", "v1.5 · installed", "v1.0"));
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("12");
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v2.safetensors");
+        cut.FindComponent<LoraPictureStrip>().Instance.Should().BeSameAs(strip);
+        JSInterop.Invocations[FocusIdentifier].Should().HaveCount(focusCalls);
+    }
+
+    [Fact]
+    public void ANewInstanceOfTheSameCard_ReadsAgainQuietly_WithItsModelIds()
+    {
+        // Review round 1: a download made a second model row for the same card (an old app's duplicate rows of one page).
+        var cut = OpenNeon();
+        cut.Find("select.lv-version").Change("11");
+        var focusCalls = JSInterop.Invocations[FocusIdentifier].Count;
+        _library.Details[_neon.Key] = NeonDetail() with
+        {
+            Versions = [.. NeonDetail().Versions.Select(v => v.Id == 10 ? v with { IsInstalled = true } : v)],
+        };
+
+        _library.Cards = [Card(1, "Neon", triggerWords: ["neon"], modelIds: [1, 5]), _forest];
+        _import.RaiseBatchCommitted();
+
+        cut.WaitForAssertion(() => _library.DetailModelIds.Should().HaveCount(2));
+        _library.DetailModelIds[^1].Should().Equal(1, 5);
+        cut.WaitForAssertion(() => cut.FindAll("select.lv-version option").Select(o => o.TextContent)
+            .Should().Equal("v2.0 · installed", "v1.5 · installed", "v1.0 · installed"));
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("11");
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors");
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+        JSInterop.Invocations[FocusIdentifier].Should().HaveCount(focusCalls, "the focus does not move");
+    }
+
+    [Theory]
+    [InlineData(OfferProblem.Failed, "Civitai could not be reached.")]
+    [InlineData(OfferProblem.TryLater, "Civitai asks to wait a moment.")]
+    public void CivitaiFailing_LeavesTheLocalPartWhole(OfferProblem problem, string sentence)
+    {
+        // Review Focus 4: the block says its sentence; name, versions, pictures, trigger words and files are all there.
+        _library.Cards = [Card(1, "Neon", triggerWords: ["neon"], pageId: 77), _forest];
+        _offers.ById[77] = new OfferAnswer(null, problem, sentence);
+
+        var cut = OpenNeon();
+
+        cut.WaitForAssertion(() => cut.Find(".lv-civitai").TextContent.Should().Contain(sentence).And.Contain("Try again"));
+        _offers.IdLookups.Should().Equal(77);
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley");
+        cut.Find(".lv-detail-meta").TextContent.Should().Be("by Fixture Artist · LoCon");
+        cut.FindAll("select.lv-version option").Select(o => o.TextContent).Should().Equal("v2.0 · installed", "v1.5 · installed", "v1.0");
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("12");
+        PictureSources(cut).Should().HaveCount(3);
+        cut.FindAll(".lv-trigger-words .lv-detail-chip").Select(c => c.TextContent).Should().Equal("neon", "glowing eyes");
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v2.safetensors");
+        cut.Find(".lv-file-path").TextContent.Should().Be(@"X:\Fixture\Loras\neon_v2.safetensors");
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+        cut.FindAll(".lv-update").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AQuietReadThatFails_KeepsWhatIsShown()
+    {
+        var cut = OpenNeon();
+        cut.Find("select.lv-version").Change("11");
+
+        _library.DetailErrors[_neon.Key] = new InvalidOperationException("database is locked");
+        _library.RaiseCardsChanged();
+
+        cut.WaitForAssertion(() => _library.DetailReads.Should().HaveCount(2));
+        cut.Find(".lv-detail-name").TextContent.Should().Be("Neon Alley");
+        cut.Find("select.lv-version").GetAttribute("value").Should().Be("11");
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+        cut.Markup.Should().NotContain("database is locked");
+
+        // Nor does one that finds no detail: the card list decides whether the card is gone.
+        _library.DetailErrors.Remove(_neon.Key);
+        _library.Details.Remove(_neon.Key);
+        _library.RaiseCardsChanged();
+        cut.WaitForAssertion(() => _library.DetailReads.Should().HaveCount(3));
+        cut.Find(".lv-file-name").TextContent.Should().Be("neon_v15.safetensors");
+        cut.FindAll(".lv-detail-status").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheBlock_IsNotShown_WhenTheLoraIsGone()
+    {
+        // Shown with the detail, under the base-model chips and above the version select.
+        var cut = OpenNeon();
+        var children = cut.Find(".lv-detail-body").Children.ToList();
+        int IndexOf(string selector) => children.FindIndex(c => c.Matches(selector) || c.QuerySelector(selector) is not null);
+        IndexOf(".lv-civitai").Should().Be(IndexOf(".lv-detail-base") + 1);
+        IndexOf("select.lv-version").Should().Be(IndexOf(".lv-civitai") + 1);
+        cut.Find(".lv-civitai").TextContent.Should().Contain("This LoRA is not on Civitai.");
+
+        // Not while the local detail loads, not for a failed load, not for a LoRA no longer in the library.
+        var gate = Hold(_forest);
+        CardTile(cut, "Forest").DoubleClick();
+        cut.Find(".lv-detail-status").TextContent.Should().Be("Loading");
+        cut.FindAll(".lv-civitai").Should().BeEmpty();
+        cut.InvokeAsync(gate.SetResult);
+
+        _library.DetailGates.Clear();
+        _library.Details.Remove(_neon.Key);
+        CardTile(cut, "Neon").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-status").TextContent.Should().Be("This LoRA is no longer in the library."));
+        cut.FindAll(".lv-civitai").Should().BeEmpty();
+
+        _library.DetailErrors[_forest.Key] = new InvalidOperationException("database is locked");
+        CardTile(cut, "Forest").DoubleClick();
+        cut.WaitForAssertion(() => cut.Find(".lv-detail-status").TextContent.Should().StartWith("The details could not be loaded"));
+        cut.FindAll(".lv-civitai").Should().BeEmpty();
+        _offers.IdLookups.Should().BeEmpty("no fixture card has a Civitai page");
     }
 
     // ---------- LoraPicture ----------

@@ -130,6 +130,41 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
             : new OfferAnswer(null, OfferProblem.NotFound, CivitaiOffers.NotFoundText);
     }
 
+    /// <summary>The answers by model id (the LoRA Viewer, #45); a missing id is not found.</summary>
+    public Dictionary<int, OfferAnswer> ById { get; } = [];
+
+    /// <summary>The model ids asked for, in order.</summary>
+    public List<int> IdLookups { get; } = [];
+
+    /// <summary>The token of each lookup by id, in order.</summary>
+    public List<CancellationToken> IdTokens { get; } = [];
+
+    /// <summary>
+    /// A gate per lookup by id, by its number (0 for the first lookup, 1 for the second, …): that lookup waits for it, so a
+    /// test can let one answer arrive after a later one (review round 1 of #45). The answer is read once the gate opens.
+    /// </summary>
+    public Dictionary<int, TaskCompletionSource> IdGates { get; } = [];
+
+    /// <summary>
+    /// A lookup by id held by <see cref="Gate"/> or its entry in <see cref="IdGates"/> ignores its token on purpose: a test
+    /// can let a lookup the page gave up on answer late, and check that the answer is dropped.
+    /// </summary>
+    public async Task<OfferAnswer> FindAsync(int modelId, CancellationToken ct = default)
+    {
+        var number = IdLookups.Count;
+        IdLookups.Add(modelId);
+        IdTokens.Add(ct);
+        if (IdGates.TryGetValue(number, out var own))
+            await own.Task;
+
+        if (Gate is { } gate)
+            await gate.Task;
+
+        return ById.TryGetValue(modelId, out var answer)
+            ? answer
+            : new OfferAnswer(null, OfferProblem.NotFound, CivitaiOffers.NotFoundText);
+    }
+
     /// <summary>Version ids the library has "now": the requests leave them out (or refuse the one asked for), and a refresh marks them Installed.</summary>
     public HashSet<int> InstalledNow { get; } = [];
 

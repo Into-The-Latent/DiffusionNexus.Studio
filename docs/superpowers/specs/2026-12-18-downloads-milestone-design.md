@@ -428,3 +428,54 @@ The fifth review of #43 found seven small faults and four holes in the guarantee
   `SearchTheBoxText`, which compares with the box as it is (and is skipped for a page that went or a text still in its wait).
   The race the review named (a text handed to a start that had just taken its own, inside `Begin` on the thread pool) has no
   point a test can hold; the test holds the start and changes the text in that gap through the page instead.
+
+### #45 LoRA Viewer versions (2026-12-18)
+
+- **"Newer" is plain code** (`NewerVersion.Of` in `Downloads/Civitai/`, tested without Blazor): Civitai's order (the offers'
+  newest first) within one base model, case ignored; a free or queued version above an installed one of its base model, and
+  no installed one of that base model above it. A base model whose installed version Civitai no longer lists announces
+  nothing; early access, paid and versions without a file or a base model never.
+- `ICivitaiOffers.FindAsync(int modelId)` shares one private method with the link (same catch blocks, same
+  `LibraryNotReady` rule); an id of 0 or less is `NotFound` without a call. No version is linked, so the offer's
+  `LinkedVersionId` is the newest, as for a link without a version.
+- `DownloadAsk.Folder` (init) and `DownloadPrompt.Ask(offer, askedBy, folder)` (blank is none): the dialog starts in that
+  folder with sorting off and says "Beside the version you have." while both are as asked; after "Sort into subfolders" or
+  another folder its usual sentences apply.
+- **`LoraCivitaiVersions`** sits in the panel's detail branch under the base-model chips, above the version select: the
+  banner (`div.lv-update`), a click's failure (`p.dl-error`), and the block "On Civitai" (`section.lv-civitai`, five rows,
+  then "Show all {n}"). It injects `ILoraLibrary` as well, for `CardsChanged`. A new card cancels the question and drops a
+  late answer; a new instance with the same key asks nothing; a refresh that answers a problem keeps the rows. The styles
+  are the mockup's `.upd` and `.ver` as `.lv-update` and `.lv-ver`; the row chips share `.dl-ver .chip`'s rules.
+- **The panel reads its detail again quietly on `CardsChanged`** and keeps the selected version by id. The version select's
+  options are keyed by the version id: without the key Blazor rewrote the options in place when a new version came before the
+  selected one, and the browser showed the new version selected while the panel showed the old one's files (found in the
+  running app; bunit's markup cannot show a DOM selection, so the check in the app is its test).
+- **The check in the running app** (headless, a scratch data folder and LoRA folder, anonymous, SFW mode): `epi_noiseoffset`
+  (SD 1.5; v2-pynoise 19.5 MB, v2 77.7 MB, v1 39.1 MB). Civitai let the anonymous client download. The link of v2 through the
+  search box and the dialog put v2 into the library; its panel showed the local part, then "Asking Civitai", then the three
+  rows and the banner "A newer version is on Civitai: v2-pynoise" with "Download · 19.5 MB". At 1,440 and 1,000 px (sidebar
+  open, panel 351 px) nothing overflowed. The click turned the button to "Downloading…" (which opens the panel), the footer
+  showed the download, and without a reload the banner went, the row said "Installed", the select listed both versions as
+  installed with v2 still selected, and both files lay in the same folder. "Download…" on v1 opened the dialog with v1 ticked,
+  that folder and "Beside the version you have." A LoRA without a Civitai page cannot enter a scratch library without
+  Civitai or the old app's database, so that case is covered by the tests only, as is a failing Civitai.
+
+### #45 review round 1 (2026-12-18)
+
+- **"Try again" could ask Civitai twice** (Blazor Server keeps a removed button's handler until the browser acknowledges the
+  render): it does nothing while a question runs, and each time is a question of its own (a fresh cancellation), so an older
+  answer that arrives late is dropped and never replaces good rows.
+- **The test for Review Focus 1 could not fail** (one gate for both lookups: the first answer always landed first). The fake
+  has a gate per lookup (`FakeCivitaiOffers.IdGates`); the first card's answer now arrives after the second card's rows.
+  With the `IsCurrent` check removed (in a scratch copy) it fails.
+- **Every queue or library event was a full read of the library**, side by side. The block judges again one read at a
+  time, with at most one more after it (`BrowseSession.RefreshInstalledAsync`'s rule); the last event's state still shows.
+- **With no LoRA folder in the settings** the dialog started beside a file said it "will not show in the LoRA Viewer", but
+  then the library counts every file. The note now follows `LoraFolderMatcher`: none for no list or an empty list; a list
+  whose folders are all off claims nothing, so there it stays.
+- **The open panel kept the card instance of the double-click.** After a reload the page hands the panel the reloaded
+  instance (same key); the panel keeps its state and focus and reads its detail again quietly with it, so a model row a
+  download added to the card lists its version. The quiet read always uses the current card.
+- Added tests: Review Focus 2 with a version inserted before the selected one (value, files and strip kept; the options'
+  `@key` itself is seen only in the running app), and Review Focus 4 (with Civitai failing or asking to wait, the local
+  part is whole).

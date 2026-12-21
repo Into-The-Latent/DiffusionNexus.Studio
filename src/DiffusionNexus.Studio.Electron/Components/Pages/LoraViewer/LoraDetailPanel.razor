@@ -41,11 +41,18 @@
                 </div>
             }
 
+            @* What Civitai has of this LoRA (#45): asked beside the local part, which never waits for it. *@
+            <LoraCivitaiVersions Card="Card" />
+
             <section class="lv-detail-section">
                 <select class="lv-version" aria-label="Version" value="@Id(version)" @onchange="SelectVersion">
+                    @* Keyed (#45): a quiet read that puts a new version before the selected one must move the options, not
+                       rewrite them in place, or the browser shows the new one selected while the panel shows the old. bunit's
+                       markup cannot show a DOM selection, so no unit test can see this key; the check in the running app did
+                       (design, "As built" for #45). *@
                     @foreach (var v in detail.Versions)
                     {
-                        <option value="@Id(v)">@(v.IsInstalled ? $"{v.Name} · installed" : v.Name)</option>
+                        <option @key="v.Id" value="@Id(v)">@(v.IsInstalled ? $"{v.Name} · installed" : v.Name)</option>
                     }
                 </select>
             </section>
@@ -163,10 +170,23 @@
     // The card's name until the detail is there.
     private string Name => _detail?.Name ?? Card.Name;
 
+    protected override void OnInitialized() => Library.CardsChanged += OnCardsChanged;
+
     protected override async Task OnParametersSetAsync()
     {
         if (Card.Equals(_loadedCard))
+        {
+            // A new instance of the same card (a reload) keeps the panel as it is: no reset, no focus move. It reads the
+            // detail again quietly with that instance (review round 1 of #45): a download may have added a model row to
+            // the card, and the old instance's model ids would never list the new version.
+            if (!ReferenceEquals(Card, _loadedCard))
+            {
+                _loadedCard = Card;
+                await ReadQuietlyAsync();
+            }
+
             return;
+        }
 
         _loadedCard = Card;
         _focusOwed = true;
@@ -221,6 +241,61 @@
     {
         _disposed = true;
         _load?.Cancel();
+        Library.CardsChanged -= OnCardsChanged;
+    }
+
+    // The library changed (a download arrived, a check or cleanup ran; #45): the shown detail is read again quietly.
+    private void OnCardsChanged()
+    {
+        if (_disposed)
+            return;
+
+        try
+        {
+            _ = InvokeAsync(ReadQuietlyAsync);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+        }
+    }
+
+    /// <summary>
+    /// Reads the shown card's detail again without the waiting line (Review Focus 2 of #45): what is shown stays until the
+    /// new detail is there, then the version with the same id stays selected (else the first). The error, "no longer in
+    /// the library" and the focus are not touched, and a read that fails, finds nothing or is cancelled changes nothing:
+    /// whether the card is gone is the card list's to say. A switch of the card cancels it like any load, and so does a newer
+    /// quiet read. The picture strip keeps its key (the version's id), so it is not rebuilt.
+    /// </summary>
+    private async Task ReadQuietlyAsync()
+    {
+        if (_disposed || _error is not null || _gone || _detail is null || _version is null)
+            return;
+
+        // Always the current instance: the page hands over the reloaded one (review round 1 of #45).
+        var card = Card;
+
+        _load?.Cancel();
+        var load = _load = new CancellationTokenSource();
+
+        LoraDetail? detail;
+        try
+        {
+            detail = await Library.GetDetailAsync(card, load.Token);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        if (!IsCurrent(load) || detail is not { Versions.Count: > 0 })
+            return;
+
+        // The version selected now: the user may have picked another while the read ran.
+        var shown = _version?.Id;
+        _detail = detail;
+        _version = detail.Versions.FirstOrDefault(v => v.Id == shown) ?? detail.Versions[0];
+        StateHasChanged();
     }
 
     // A load is current while the panel lives and no later card replaced it.

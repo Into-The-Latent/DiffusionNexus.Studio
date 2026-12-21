@@ -524,6 +524,15 @@ The Settings page shows and changes the LoRA folders, the model folders, the fol
   after the last different link, one lookup at a time, kept five minutes); it never narrows the page; Enter or a click opens
   the dialog. The LoRA Viewer marks a card whose file arrived in this session "New" (`NewLoraMarks`) until it is opened or
   the viewer is left.
+- **The LoRA Viewer's versions** (#45, `LoraCivitaiVersions` in the detail panel):
+  - The block "On Civitai" asks `ICivitaiOffers.FindAsync(pageId)` only when a card's panel opens (never at start, never for
+    the whole library), and judges again on the queue's and the library's events without a call (`RefreshAsync`). The local
+    part never waits for it; the panel reads its detail again quietly on `CardsChanged` and keeps the selected version.
+  - "Newer" is `NewerVersion.Of` alone: Civitai's own order, per base model, a free or queued version above an installed one
+    of the same base model. Nothing is announced when the installed version is no longer listed: then "newer" cannot be known.
+  - A version from the viewer goes beside the shown file (`Path.GetDirectoryName(Card.FilePath)`, not sorted), so it joins
+    the same card: the banner's one click with `folder` + `sort: false`, a row's "Download…" through
+    `DownloadPrompt.Ask(offer, askedBy, folder)` ("Beside the version you have."). Nothing is deleted or replaced.
 
 ## Browse Civitai
 

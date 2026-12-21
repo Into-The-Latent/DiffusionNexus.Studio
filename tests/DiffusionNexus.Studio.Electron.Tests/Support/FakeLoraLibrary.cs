@@ -60,6 +60,7 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
     public async Task<LoraDetail?> GetDetailAsync(LoraCard card, CancellationToken ct = default)
     {
         DetailReads.Add(card.Key);
+        DetailModelIds.Add(card.ModelIds);
         DetailTokens[card.Key] = ct;
 
         if (DetailGates.TryGetValue(card.Key, out var gate))
@@ -82,6 +83,9 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
 
     /// <summary>The card keys read, in order.</summary>
     public List<string> DetailReads { get; } = [];
+
+    /// <summary>The model rows each detail read was asked with, in order (review round 1 of #45).</summary>
+    public List<IReadOnlyList<int>> DetailModelIds { get; } = [];
 
     /// <summary>The token of each card's last read.</summary>
     public Dictionary<string, CancellationToken> DetailTokens { get; } = new(StringComparer.Ordinal);
