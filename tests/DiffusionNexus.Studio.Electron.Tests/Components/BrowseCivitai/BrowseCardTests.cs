@@ -81,9 +81,21 @@ public sealed class BrowseCardTests
         bool linked, bool nsfw, string? picture, string? safe, ContentMode mode, bool thoughNsfw, bool blurred)
     {
         var offer = Offer(model: false, OfferState.Free) with { IsNsfw = nsfw, PictureUrl = picture, SafePictureUrl = safe };
-        var card = BrowseCard.Of(new BrowseResult(new CivitaiModel { Id = 1, Name = "Model 1" }, nsfw, false, false, false, linked), offer, NothingRunning);
+        var card = BrowseCard.Of(
+            new BrowseResult(new CivitaiModel { Id = 1, Name = "Model 1" }, nsfw, false, false, false, linked) { IsPastedAddress = linked }, offer, NothingRunning);
 
         card.IsShownThoughNsfw(mode).Should().Be(thoughNsfw);
         card.IsBlurredIn(mode).Should().Be(blurred);
+    }
+
+    [Fact]
+    public void ABareNumbersNsfwCard_IsNeverShownThoughNsfw_NorBlurred()
+    {
+        // Review round 2 of #63 (G2): linked by a typed number, not by a pasted address.
+        var offer = Offer(model: false, OfferState.Free) with { IsNsfw = true, PictureUrl = Nsfw, SafePictureUrl = null };
+        var card = BrowseCard.Of(new BrowseResult(new CivitaiModel { Id = 1, Name = "Model 1" }, true, false, false, false, true), offer, NothingRunning);
+
+        card.IsShownThoughNsfw(ContentMode.Sfw).Should().BeFalse();
+        card.IsBlurredIn(ContentMode.Sfw).Should().BeFalse();
     }
 }

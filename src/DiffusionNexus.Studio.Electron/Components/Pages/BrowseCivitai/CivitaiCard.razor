@@ -12,15 +12,20 @@
     var picture = Picture;
     var mode = SafeOnly ? ContentMode.Sfw : ContentMode.Nsfw;
     var thoughNsfw = Card.IsShownThoughNsfw(mode);
+    var blurred = Card.IsBlurredIn(mode);
 }
 <div class="bc-card">
-    @* Keyed by the address: another picture (a mode switch) is a new element, without the "no-pic" a failed load added. *@
-    @* A pasted link's NSFW model in SFW mode (#63) without a safe picture: its picture blurred (bc-blur), never sharp. *@
-    <div @key="picture" class="bc-pic @(picture is null ? "no-pic" : null) @(Card.IsBlurredIn(mode) ? "bc-blur" : null)">
+    @* Keyed by the address and the blur: another picture or a mode switch is a new element, without the "no-pic" a failed
+       load added. A blurred card keeps its address in both modes, so the blur is part of the key (review round 2 of #63,
+       G3: else the rewritten class dropped "no-pic" and left an empty broken picture). *@
+    @* A pasted address's NSFW model in SFW mode (#63) without a safe picture: its picture blurred (bc-blur), never sharp. *@
+    <div @key="(picture, blurred)" class="bc-pic @(picture is null ? "no-pic" : null) @(blurred ? "bc-blur" : null)">
         @if (picture is not null)
         {
-            @* The one allowed inline handler (CLAUDE.md, "The shell"): a picture that fails to load shows the text instead. *@
-            <img loading="lazy" alt="" src="@picture" onerror="this.parentElement.classList.add('no-pic')" />
+            @* The one allowed inline handler (CLAUDE.md, "The shell"): a picture that fails to load shows the text instead.
+               Never draggable (review round 2 of #63, G1): a drag picture is made from the image's own bitmap, without the
+               CSS blur, and a drop outside the window hands over the sharp file. *@
+            <img loading="lazy" alt="" draggable="false" src="@picture" onerror="this.parentElement.classList.add('no-pic')" />
         }
         <span class="bc-nopic">@(Card.Offer.IsVideoOnly ? "Video preview" : "No preview")</span>
 

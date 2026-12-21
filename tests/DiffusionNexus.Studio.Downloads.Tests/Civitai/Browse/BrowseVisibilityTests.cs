@@ -24,8 +24,9 @@ public sealed class BrowseVisibilityTests
         ContentMode mode = ContentMode.Nsfw,
         InstalledLoras? installed = null,
         bool isLink = false,
-        string text = "") =>
-        BrowseVisibility.View(models, filter ?? BrowseFilter.Default, mode, installed ?? InstalledLoras.None, hasMore: false, isLink, unreadable: 0, problem: null, text);
+        string text = "",
+        bool isAddress = false) =>
+        BrowseVisibility.View(models, filter ?? BrowseFilter.Default, mode, installed ?? InstalledLoras.None, hasMore: false, isLink, unreadable: 0, problem: null, text, isAddress: isAddress);
 
     private static int[] Ids(BrowseView view) => [.. view.Visible.Select(r => r.Model.Id)];
 
@@ -158,7 +159,7 @@ public sealed class BrowseVisibilityTests
         var filter = BrowseFilter.Default with { ShowInstalled = false, ShowPaid = false };
         var models = new[] { Model(1, paid: true), Model(2, nsfw: true) };
 
-        var view = View(models, filter, ContentMode.Sfw, Installed(10), isLink: true);
+        var view = View(models, filter, ContentMode.Sfw, Installed(10), isLink: true, isAddress: true);
 
         Ids(view).Should().Equal(1, 2);
         view.Visible.Should().OnlyContain(r => r.IsLinked);
@@ -167,27 +168,48 @@ public sealed class BrowseVisibilityTests
         view.Counts.HiddenBySfw.Should().Be(0, "only what is really hidden is counted");
     }
 
-    // linked, NSFW, mode → shown, shown though NSFW
-    public static TheoryData<bool, bool, ContentMode, bool, bool> LinkRule => new()
+    [Fact]
+    public void View_ABareNumber_IgnoresTheTicks_ButNotTheMode()
     {
-        { true, true, ContentMode.Sfw, true, true },
-        { true, true, ContentMode.Nsfw, true, false },
-        { true, false, ContentMode.Sfw, true, false },
-        { false, true, ContentMode.Sfw, false, false },
-        { false, true, ContentMode.Nsfw, true, false },
-        { false, false, ContentMode.Sfw, true, false },
+        // Review round 2 of #63 (G2): the owner's order was "pastes in a link". A typed number is no address: it can find an
+        // unrelated model (a model with that id and the model owning that version id), so SFW mode hides and counts as before.
+        var filter = BrowseFilter.Default with { ShowInstalled = false, ShowPaid = false };
+        var models = new[] { Model(1, paid: true), Model(2, nsfw: true) };
+
+        var view = View(models, filter, ContentMode.Sfw, Installed(10), isLink: true, isAddress: false);
+
+        Ids(view).Should().Equal(1);
+        view.Visible.Should().OnlyContain(r => r.IsLinked && !r.IsPastedAddress);
+        view.Counts.HiddenByFilter.Should().Be(0, "the ticks still never hide a linked model");
+        view.Counts.HiddenBySfw.Should().Be(1);
+    }
+
+    // linked, an address, NSFW, mode → shown, shown though NSFW
+    public static TheoryData<bool, bool, bool, ContentMode, bool, bool> LinkRule => new()
+    {
+        { true, true, true, ContentMode.Sfw, true, true },
+        { true, true, true, ContentMode.Nsfw, true, false },
+        { true, true, false, ContentMode.Sfw, true, false },
+        { true, false, true, ContentMode.Sfw, false, false },
+        { true, false, true, ContentMode.Nsfw, true, false },
+        { true, false, false, ContentMode.Sfw, true, false },
+        { false, false, true, ContentMode.Sfw, false, false },
+        { false, false, true, ContentMode.Nsfw, true, false },
+        { false, false, false, ContentMode.Sfw, true, false },
     };
 
     [Theory]
     [MemberData(nameof(LinkRule))]
-    public void ALinkedNsfwModel_IsShownInSfwMode_ATextSearchsIsNot(bool linked, bool nsfw, ContentMode mode, bool shown, bool thoughNsfw)
+    public void ALinkedNsfwModel_IsShownInSfwMode_ABareNumbersAndATextSearchsAreNot(
+        bool linked, bool address, bool nsfw, ContentMode mode, bool shown, bool thoughNsfw)
     {
-        var result = BrowseVisibility.Judge(Model(1, nsfw: nsfw), InstalledLoras.None, isLinked: linked)!;
+        var result = BrowseVisibility.Judge(Model(1, nsfw: nsfw), InstalledLoras.None, isLinked: linked, isPastedAddress: address)!;
 
+        result.IsPastedAddress.Should().Be(linked && address);
         BrowseVisibility.IsShown(result, BrowseFilter.Default, mode).Should().Be(shown);
         BrowseVisibility.IsShownThoughNsfw(result, mode).Should().Be(thoughNsfw);
 
-        var view = View([Model(1, nsfw: nsfw)], mode: mode, isLink: linked);
+        var view = View([Model(1, nsfw: nsfw)], mode: mode, isLink: linked, isAddress: address);
         Ids(view).Should().Equal(shown ? [1] : []);
         view.Counts.HiddenBySfw.Should().Be(shown ? 0 : 1);
     }

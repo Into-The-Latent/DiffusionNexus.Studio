@@ -902,22 +902,73 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     }
 
     [Fact]
-    public async Task TwoLinkedNsfwModels_InSfwMode_GetThePluralLine()
+    public async Task ABareNumber_InSfwMode_HidesItsNsfwModel_AndCountsIt()
     {
-        // A bare number that is model 7 and also a version of model 8: two cards from one paste (review round 1, F3).
+        // Review round 2 of #63 (G2): the exception is for a pasted address, never for a typed number. "7" is model 7 and also
+        // a version of model 8 (an unrelated model nobody pasted): the NSFW one is hidden and counted, as before #63.
         _mode.Mode = ContentMode.Sfw;
-        _civitai.Setup(c => c.GetModelAsync(7, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(NsfwModel(7, safe: false));
-        _civitai.Setup(c => c.GetModelAsync(8, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(NsfwModel(8, safe: true));
+        _civitai.Setup(c => c.GetModelAsync(7, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(Model(7));
+        _civitai.Setup(c => c.GetModelAsync(8, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(NsfwModel(8, safe: false));
         _civitai.Setup(c => c.GetModelVersionAsync(7, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CivitaiModelVersion { Id = 7, ModelId = 8, Name = "v7" });
         var cut = RenderWithCards();
 
         await cut.InvokeAsync(() => Search.SetText("7"));
 
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 7"), Patience);
+        cut.WaitForAssertion(() => cut.Find(".bc-hidden-sfw").TextContent.Should().Be("1 hidden by SFW mode"), Patience);
+        Badges(cut).Should().Equal("Your link");
+        cut.FindAll(".bc-link-nsfw").Should().BeEmpty();
+        cut.FindAll(".bc-card img").Should().OnlyContain(i => !i.GetAttribute("src")!.Contains("/8."));
+
+        // "Download 1" of a bare number asks the dialog of several to hide NSFW as usual.
+        CardOf(cut, "Model 7").Click();
+        cut.Find(".bc-download-n").Click();
+        Prompt.Current!.ShowNsfw.Should().BeFalse();
+
+        // In NSFW mode both show, as for any search.
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
         cut.WaitForAssertion(() => CardNames(cut).Should().BeEquivalentTo("Model 7", "Model 8"), Patience);
-        cut.Find(".bc-link-nsfw").TextContent.Should().Be(
-            "These models are marked NSFW on Civitai. They are shown because you pasted their link; in SFW mode their pictures are safe ones or blurred.");
-        cut.FindAll(".bc-hidden-sfw").Should().BeEmpty();
+    }
+
+    // ---------- review round 2: the card's picture is never dragged, and its box follows the blur (G1, G3) ----------
+
+    private IRenderedComponent<CivitaiCard> CardComponent(IRenderedComponent<IComponent> cut, string name) =>
+        cut.FindComponents<CivitaiCard>().Single(c => c.Instance.Card.Name == name);
+
+    [Fact]
+    public async Task ACardsPicture_IsNeverDraggable_BlurredOrNot_InEitherMode()
+    {
+        var cut = await PasteInSfwAsync(NsfwModel(5, safe: false));
+
+        // Blurred in SFW mode: a drag picture is made from the image's own bitmap, without the CSS blur.
+        cut.Find(".bc-pic").ClassList.Should().Contain("bc-blur");
+        cut.Find(".bc-pic img").GetAttribute("draggable").Should().Be("false");
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.Find(".bc-pic").ClassList.Should().NotContain("bc-blur"), Patience);
+        cut.Find(".bc-pic img").GetAttribute("draggable").Should().Be("false");
+
+        // A plain search's cards too.
+        await cut.InvokeAsync(() => Search.Clear());
+        cut.WaitForAssertion(() => CardNames(cut).Should().Equal("Model 1", "Model 2", "Model 3"), Patience);
+        cut.FindAll(".bc-pic img").Should().HaveCount(3).And.OnlyContain(i => i.GetAttribute("draggable") == "false");
+    }
+
+    [Fact]
+    public async Task ABlurredCard_AfterAModeSwitch_GetsANewPictureBox()
+    {
+        // G3: the address is the same in both modes; keyed by it alone the box was rewritten in place and lost the "no-pic"
+        // a failed load had added in the browser.
+        var cut = await PasteInSfwAsync(NsfwModel(5, safe: false));
+        var card = CardComponent(cut, "Model 5");
+        var blurredKey = RenderedKeys.Of(Renderer, card.ComponentId, "div", "bc-pic").Single();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.Find(".bc-pic").ClassList.Should().NotContain("bc-blur"), Patience);
+
+        var sharpKey = RenderedKeys.Of(Renderer, CardComponent(cut, "Model 5").ComponentId, "div", "bc-pic").Single();
+        sharpKey.Should().NotBe(blurredKey, "a new element, without what the browser added to the old one");
     }
 
     /// <summary>

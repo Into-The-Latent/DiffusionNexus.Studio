@@ -52,6 +52,18 @@ public sealed class CivitaiLinkSearchSourceTests
     }
 
     [Fact]
+    public void ABareNumber_IsNoLink_SoNoRowIsAskedByLink()
+    {
+        // Review round 2 of #63 (G2): only an address is "a pasted link". A typed number gets no row of its own here (the
+        // "Civitai" group searches for it), so no NSFW row can ever pass SFW mode because of it, and nothing is looked up.
+        var source = Source();
+
+        source.Find("2833924", ContentMode.Sfw).Should().Be(new SearchAnswer([]));
+        source.Find("2833924", ContentMode.Nsfw).Should().Be(new SearchAnswer([]));
+        _offers.Lookups.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ALink_FirstSaysLookingUp_ThenTheModel()
     {
         var source = Source();

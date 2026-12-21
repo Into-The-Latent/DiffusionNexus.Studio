@@ -70,12 +70,11 @@
                 {
                     <p class="bc-link-note">Showing the model from your link. Filters do not apply. · <button type="button" class="text-button" @onclick="Search.Clear">Back to browsing</button></p>
                 }
-                @if (_shownThoughNsfw > 0)
+                @if (_shownThoughNsfw)
                 {
-                    @* SFW mode shows a pasted link's NSFW model (#63, the owner: "definitely show it"): said, with why. *@
-                    <p class="bc-link-nsfw">@(_shownThoughNsfw == 1
-                        ? "This model is marked NSFW on Civitai. It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred."
-                        : "These models are marked NSFW on Civitai. They are shown because you pasted their link; in SFW mode their pictures are safe ones or blurred.")</p>
+                    @* SFW mode shows a pasted address's NSFW model (#63, the owner: "definitely show it"): said, with why. One
+                       address finds one model at most, so there is no plural (review round 2). *@
+                    <p class="bc-link-nsfw">This model is marked NSFW on Civitai. It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred.</p>
                 }
                 @if (search.Message is { } message)
                 {
@@ -171,8 +170,8 @@
     private InstalledAnswer _installed = InstalledAnswer.NotYet;
     private bool _safeOnly;
 
-    // How many visible cards SFW mode shows though they are NSFW (#63: a pasted link's): the line above the cards.
-    private int _shownThoughNsfw;
+    // SFW mode shows a visible card though it is NSFW (#63: a pasted address's): the line above the cards.
+    private bool _shownThoughNsfw;
     private bool _rebuildFailed;
     private IReadOnlyList<string> _baseModelOptions = [];
 
@@ -274,7 +273,7 @@
             _rebuildFailed = true;
             _cards = [];
             _byId = [];
-            _shownThoughNsfw = 0;
+            _shownThoughNsfw = false;
             _installed = Session.Installed;
             _viewOf = search;
             return _view = new BrowseView([], new BrowseCounts(0, 0, 0, 0), false, search.IsLinkLookup, BrowseSearch.UnreadableAnswerText);
@@ -291,7 +290,8 @@
         // What is installed of a model (#46) is the queue's finished jobs: read once, for the view and the offers alike.
         var finished = CivitaiOffers.FinishedKeys(Downloads.Current);
         var view = BrowseVisibility.View(
-            search.Models, Session.Filter, mode, installed.Loras, search.HasMore, search.IsLinkLookup, search.Unreadable, search.Problem, search.Text, finished);
+            search.Models, Session.Filter, mode, installed.Loras, search.HasMore, search.IsLinkLookup, search.Unreadable, search.Problem, search.Text, finished,
+            isAddress: search.IsAddressLookup);
 
         var running = Downloads.Current.Jobs
             .Where(j => j.State == DownloadState.Running && j.Request.CivitaiModelId is not null)
@@ -312,7 +312,7 @@
 
         _cards = cards;
         _byId = byId;
-        _shownThoughNsfw = view.Visible.Count(r => BrowseVisibility.IsShownThoughNsfw(r, mode));
+        _shownThoughNsfw = view.Visible.Any(r => BrowseVisibility.IsShownThoughNsfw(r, mode));
         _installed = installed;
         _view = view;
         _viewOf = search;
@@ -555,7 +555,7 @@
     private void DownloadSelected(IReadOnlyList<BrowseCard> free)
     {
         if (free.Count > 0)
-            Prompt.Ask([.. free.Select(c => c.Offer)], AskedBy, showNsfw: Session.Search?.IsLinkLookup == true);
+            Prompt.Ask([.. free.Select(c => c.Offer)], AskedBy, showNsfw: Session.Search?.IsAddressLookup == true);
     }
 
     private Task OpenPageAsync(BrowseCard card) => Shell.OpenExternalAsync(card.CivitaiUrl);

@@ -26,6 +26,7 @@ public sealed class ModelHeadTests : BunitContext
         img.GetAttribute("loading").Should().Be("lazy");
         img.GetAttribute("alt").Should().BeEmpty();
         img.GetAttribute("onerror").Should().Be("this.parentElement.classList.add('no-pic')");
+        img.GetAttribute("draggable").Should().Be("false", "a drag picture is the image's own bitmap (review round 2 of #63, G1)");
         box.GetAttribute("style").Should().BeNull("the picture is no background any more");
     }
 

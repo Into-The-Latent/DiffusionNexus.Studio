@@ -8,8 +8,9 @@
     <div @key="Picture" class="dl-pic @(Picture is null ? "no-pic" : null)">
         @if (Picture is not null)
         {
-            @* The one allowed inline handler (CLAUDE.md, "The shell"): a picture that fails to load shows the text instead. *@
-            <img loading="lazy" alt="" src="@Picture" onerror="this.parentElement.classList.add('no-pic')" />
+            @* The one allowed inline handler (CLAUDE.md, "The shell"): a picture that fails to load shows the text instead.
+               Never draggable, as the Browse card's (review round 2 of #63, G1). *@
+            <img loading="lazy" alt="" draggable="false" src="@Picture" onerror="this.parentElement.classList.add('no-pic')" />
         }
         <span class="dl-nopic">@(Offer.IsVideoOnly ? "Video preview" : "No preview")</span>
     </div>

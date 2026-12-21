@@ -1232,7 +1232,7 @@ The owner tried the downloads for the first time and asked for four changes (pla
   first. In NSFW mode nothing changes. The tile's ratio is the blurred picture's own (`PictureRatio`), else the safe one's
   (in the Grid layout the ratio has no visible effect; it is kept for the Showcase layout). The notes say "This model is
   marked NSFW on Civitai. It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred."
-  ("These models are … their pictures are safe ones or blurred." for several). "Download {n}" of a link lookup asks with
+  (review round 2: an address only, and one address finds one model at most, so no plural). "Download {n}" of an address asks with
   `DownloadAsk.ShowNsfw`, so the dialog of several lists and keeps the row; the one click and the one-model dialog need
   nothing new (its head shows the safe picture or "No preview").
 - **D5, the rest of SFW mode is unchanged:** a text search hides and counts NSFW models; the dialog's head, the Downloads
@@ -1276,3 +1276,38 @@ The first review found one big and three small faults, and a screenshot one spac
   lets go of it when it goes.
 - **F5, uneven spacing in the dialog of several:** "Goes to" joined base model and category with " \ "; now with a plain
   backslash (`…\A\base model\category`).
+
+### #63 review round 2 (2026-12-21)
+
+The second review found one big and four small faults; all are fixed here.
+
+- **G1 (big), the blurred picture could be dragged, and the drag picture was the sharp bitmap:** Chromium makes a drag
+  picture from the image's own bitmap, without the CSS blur, and a drop outside the window hands over the file. The card's
+  `img` and the dialog head's `img` carry `draggable="false"` always (as `DatasetThumb` does), and `.bc-pic img` /
+  `.dl-model .dl-pic img` have `-webkit-user-drag: none; user-select: none` as a second guard. Proven in a headless
+  browser (a copy of the Debug build before and after the fix, a scratch data folder, SFW mode, no key; an address of an
+  NSFW model without a safe picture pasted into the box): before, `draggable` true, `-webkit-user-drag: auto` and a
+  `dragstart` with `Files` after a press and an 80 px move; after, `draggable` false, `none` and no `dragstart`. The same
+  run looked for any other element that paints that address (an `src`, a background image, also of `::before` /
+  `::after`) with the drop-down open, on the page, with the tile selected and with the card's dialog open: only the blurred
+  card's own `img`. In the code the drop-down row takes the safe picture or none, the dialog head the safe picture or
+  "No preview", and the Downloads panel's and the waitlist's pictures belong to rows SFW mode hides.
+- **G2, a typed bare number counted as "a pasted link":** a number is looked up as a model id and as a version id, so it can
+  bring a model nobody asked for. The exception now needs an address (`BrowseSearch.IsAddressLookup`:
+  `Link is { IsBareId: false }`, handed to `BrowseVisibility.View` as `isAddress` and kept on `BrowseResult.IsPastedAddress`);
+  `HiddenBySfw`, the card, the page's line and "Download {n}"'s `ShowNsfw` follow that one flag. A bare number's NSFW models
+  are hidden and counted as before #63; "Your link" and the ticks rule for it stay. The search box gives a bare number no
+  row of its own (`CivitaiOffers.IsModelLink` refuses it), so `AskedByLink` is only ever an address's. One address finds one
+  model at most (`CivitaiLinkLookup.ResolveLinkAsync`, and a text with a blank is no link), so the plural line and its test
+  are gone.
+- **G3, "No preview" could be lost on a blurred card after a mode switch:** the picture box was keyed by the address alone,
+  which a blurred card keeps in both modes; the rewritten `class` dropped the `no-pic` the browser's `onerror` had added.
+  It is keyed by the address and the blur now.
+- **G4, the failed-save tests pinned a counter:** the test-only `Redraws` and `SelectKey` are gone. The tests read the real
+  `@key` of the row's elements from the render tree (`Support/RenderedKeys`, through the renderer's own
+  `GetCurrentRenderTreeFrames`): the select's key differs after a failed folder or model save, both ticks' keys differ after
+  a failed tick save, the options are keyed by their place, and a saved change keeps the keys. Taking the generation out of
+  the select's key, the key off the ticks, or the key off the options each fails a test now. The select's `title` is the
+  chosen folder's path (asserted).
+- **G5, one default wait left** in `DownloadDialogTests` (`SfwMode_ShowsNoNsfwPicture`): it has the patience now; no other
+  wait this branch added lacks it.

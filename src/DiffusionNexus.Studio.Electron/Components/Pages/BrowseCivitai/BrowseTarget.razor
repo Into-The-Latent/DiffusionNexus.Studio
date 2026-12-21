@@ -21,7 +21,7 @@
 {
     var options = Options(settings);
     var chosen = Models ? DownloadFolders.ForModelsAt(settings) : DownloadFolders.ForLorasAt(settings);
-    var selectKey = _selectKey = KeyOf(Models, _generation, options);
+    var selectKey = KeyOf(Models, _generation, options);
     <div class="bc-target">
         <span class="bc-target-label">Downloads go to</span>
         @if (options.Count == 0)
@@ -72,15 +72,6 @@
     // was not saved must not stay on screen.
     private int _generation;
     private bool _disposed;
-
-    /// <summary>How often the controls were drawn anew: for the tests that a change which was not saved goes back.</summary>
-    internal int Redraws => _generation;
-
-    // The key the select was last drawn with (see the markup): a new one is a new element.
-    private string? _selectKey;
-
-    /// <summary>The key the select was last drawn with: for the tests that a changed side or list draws a new select.</summary>
-    internal string? SelectKey => _selectKey;
 
     // The phase of the import last seen: a new one may bring the old app's folders, a step inside a phase does not.
     private ImportPhase _phase;

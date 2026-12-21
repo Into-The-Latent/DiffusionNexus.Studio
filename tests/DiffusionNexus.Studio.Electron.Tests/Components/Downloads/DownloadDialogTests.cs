@@ -343,8 +343,9 @@ public sealed class DownloadDialogTests : BunitContext
         cut.Find(".dl-model .dl-pic").ClassList.Should().Contain("no-pic");
 
         _mode.SetModeAsync(ContentMode.Nsfw);
-        cut.WaitForAssertion(() => cut.Find(".dl-model .dl-pic img").GetAttribute("src").Should().Contain("nsfw.jpeg"));
+        cut.WaitForAssertion(() => cut.Find(".dl-model .dl-pic img").GetAttribute("src").Should().Contain("nsfw.jpeg"), Patience);
         cut.Find(".dl-model .dl-pic").ClassList.Should().NotContain("no-pic");
+        cut.Find(".dl-model .dl-pic img").GetAttribute("draggable").Should().Be("false");
     }
 
     [Fact]

@@ -124,8 +124,12 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - **The one exception** (#63, the owner on 2026-12-21: "The user should be in control of the app… definitely show it"): on
     Browse Civitai a model whose link the user pasted is shown in SFW mode though it is NSFW
     (`BrowseVisibility.IsShownThoughNsfw`), with its safe picture, else its picture blurred (`.bc-blur`, no hover or click
-    takes it away), an "NSFW" badge and a line above the cards. An NSFW picture is never sharp in SFW mode. Nothing else
-    blurs: a text search still hides and counts NSFW models. The search box's row of that link is shown too
+    takes it away), an "NSFW" badge and a line above the cards. **A link is a Civitai address, never a typed bare number**
+    (review round 2: a number is looked up as a model id and as a version id and can find a model nobody asked for; its
+    NSFW models are hidden and counted; `BrowseResult.IsPastedAddress`, `BrowseSearch.IsAddressLookup`). An NSFW picture
+    is never sharp in SFW mode, **and never draggable** (review round 2: a drag picture is the image's own bitmap without
+    the CSS blur; `draggable="false"` on the card's and the dialog head's `img`, `-webkit-user-drag: none` as the second
+    guard). Nothing else blurs: a text search still hides and counts NSFW models. The search box's row of that link is shown too
     (`SearchEntry.AskedByLink`): it says "NSFW" after the name and has the safe picture or the grey icon, never a blur.
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
@@ -743,11 +747,14 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   - Installed, early access and paid are the newest version's, by the offers' rule (`CivitaiOffers.StateOf`): a card, a tick
     and the dialog never disagree. Early access and Paid never stack. Each is hidden only by its own tick; "Show them"
     brings back exactly the number it names (what SFW mode hides is counted there only). **A link ignores the ticks and the
-    mode** (#63, the shell's one exception): its NSFW model is shown in SFW mode, never "hidden by SFW mode" (`HiddenBySfw`
-    counts only what is really hidden); the card shows the safe picture, else its picture blurred (`BrowseCard.IsBlurredIn`;
-    the tile takes that picture's ratio), and the badge "NSFW" first; the notes say "This model is marked NSFW on Civitai.
-    It is shown because you pasted its link; in SFW mode its picture is a safe one or blurred." (`.bc-link-nsfw`). The card
-    asks the rule with its `SafeOnly`, so a mode switch renders it as before.
+    mode** (#63, the shell's one exception; the mode only for an address, never a bare number, review round 2): its NSFW
+    model is shown in SFW mode, never "hidden by SFW mode" (`HiddenBySfw` counts only what is really hidden); the card shows
+    the safe picture, else its picture blurred (`BrowseCard.IsBlurredIn`; the tile takes that picture's ratio), and the
+    badge "NSFW" first; the notes say "This model is marked NSFW on Civitai. It is shown because you pasted its link; in SFW
+    mode its picture is a safe one or blurred." (`.bc-link-nsfw`; one address finds one model at most, so there is no
+    plural). The card asks the rule with its `SafeOnly`, so a mode switch renders it as before; its picture box is keyed by
+    the address and the blur, so a switch makes a new box (a "no-pic" the browser added stays true). A bare number's
+    "Download {n}" does not set `ShowNsfw`.
   - **One badge counts the installed versions** (#63, `BrowseCard.InstalledBadge`): "Installed" when the newest is the only
     installed one, else "1 version installed" / "N versions installed" (the versions whose state is Installed, the dialog's
     "Installed" rows). Never "older": the other version is often for another base model (owner).

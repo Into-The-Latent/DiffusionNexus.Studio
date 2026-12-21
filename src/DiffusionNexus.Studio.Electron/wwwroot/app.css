@@ -4217,6 +4217,9 @@ html, body {
     height: 100%;
     object-fit: cover;
     object-position: center 20%;
+    /* Never dragged (review round 2 of #63, G1): the img also carries draggable="false". */
+    -webkit-user-drag: none;
+    user-select: none;
 }
 
 /* "No preview" (or "Video preview"): no picture, or one that failed to load (the img's onerror adds no-pic). */
@@ -5093,6 +5096,10 @@ html, body {
     height: 100%;
     object-fit: cover;
     object-position: center 20%;
+    /* Never dragged (review round 2 of #63, G1): a drag picture is the sharp bitmap, without the blur. The img also carries
+       draggable="false"; this is the second guard. */
+    -webkit-user-drag: none;
+    user-select: none;
 }
 
 .bc-pic::after {

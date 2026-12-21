@@ -68,6 +68,15 @@ public sealed class BrowseTargetTests : BunitContext
 
     private static void Do(IRenderedComponent<BrowseTarget> cut, Action act) => cut.InvokeAsync(act).GetAwaiter().GetResult();
 
+    // The @key of the row's elements as the last render gave them (review round 2 of #63, G4): another key is a new element in
+    // the browser, which drops what was clicked there. bunit's markup cannot show that.
+    private IReadOnlyList<object?> KeysOf(IRenderedComponent<BrowseTarget> cut, string element) =>
+        RenderedKeys.Of(Renderer, cut.ComponentId, element);
+
+    private object? SelectKey(IRenderedComponent<BrowseTarget> cut) => KeysOf(cut, "select").Single();
+
+    private IReadOnlyList<object?> TickKeys(IRenderedComponent<BrowseTarget> cut) => KeysOf(cut, "input");
+
     // ---------- the LoRA side ----------
 
     [Fact]
@@ -81,6 +90,8 @@ public sealed class BrowseTargetTests : BunitContext
         Select(cut).GetAttribute("aria-label").Should().Be("Downloads go to");
         Options(cut).Should().Equal(("0", A), ("3", C));
         Select(cut).GetAttribute("value").Should().Be("3");
+        Select(cut).GetAttribute("title").Should().Be(C, "the chosen folder's whole path, not the first option's");
+        KeysOf(cut, "option").Should().Equal(0, 3);
     }
 
     [Fact]
@@ -110,14 +121,17 @@ public sealed class BrowseTargetTests : BunitContext
     {
         Loras(null, new(A, true), new(C, true));
         var cut = RenderRow();
+        var (select, ticks) = (SelectKey(cut), TickKeys(cut));
 
         Do(cut, () => Select(cut).Change("1"));
 
         cut.WaitForAssertion(() => _settings.Settings.LoraDownloadFolder.Should().Be(C), Patience);
         _settings.SavedKeys.Should().Equal("loraDownloadFolder");
         cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("1"), Patience);
+        Select(cut).GetAttribute("title").Should().Be(C);
         DownloadFolders.ForLoras(_settings.Settings).Should().Be(C);
-        cut.Instance.Redraws.Should().Be(0, "a saved change is what the browser shows");
+        SelectKey(cut).Should().Be(select, "a saved change is what the browser shows");
+        TickKeys(cut).Should().Equal(ticks);
     }
 
     [Fact]
@@ -164,13 +178,14 @@ public sealed class BrowseTargetTests : BunitContext
     {
         Loras(null, new(A, true), new(C, true));
         var cut = RenderRow();
+        var before = SelectKey(cut);
         _settings.SaveError = new InvalidDataException("the file is broken");
 
         Do(cut, () => Select(cut).Change("1"));
 
         cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: the file is broken"), Patience);
         Select(cut).GetAttribute("value").Should().Be("0");
-        cut.Instance.Redraws.Should().Be(1, "the select is drawn anew, or the browser keeps the folder that was not saved");
+        SelectKey(cut).Should().NotBe(before, "the select is a new element, or the browser keeps the folder that was not saved");
         _settings.Settings.LoraDownloadFolder.Should().BeNull();
     }
 
@@ -179,13 +194,18 @@ public sealed class BrowseTargetTests : BunitContext
     {
         Loras(null, new FolderSetting(A, true));
         var cut = RenderRow();
+        var before = TickKeys(cut);
+        before.Should().HaveCount(2).And.OnlyContain(k => k != null, "both ticks are keyed");
         _settings.SaveError = new IOException("the disk is away");
 
         Do(cut, () => cut.Find(".bc-by-category").Change(false));
 
         cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: the disk is away"), Patience);
         cut.Find(".bc-by-category").HasAttribute("checked").Should().BeTrue();
-        cut.Instance.Redraws.Should().Be(1, "the tick is drawn anew, or the browser keeps the tick that was not saved");
+        var after = TickKeys(cut);
+        after.Should().HaveCount(2);
+        after[0].Should().NotBe(before[0], "the ticks are new elements, or the browser keeps the tick that was not saved");
+        after[1].Should().NotBe(before[1]);
         _settings.Settings.LoraSortByCategory.Should().BeTrue();
 
         // The next change that works clears the sentence.
@@ -318,7 +338,7 @@ public sealed class BrowseTargetTests : BunitContext
         _settings.Settings.Imported.BaseModelFolders.Should().Equal(
             new BaseModelFolderSetting(M1, true, true), new BaseModelFolderSetting(M3, true, false), new BaseModelFolderSetting(M2, true, false));
         Select(cut).GetAttribute("value").Should().Be("0");
-        cut.Instance.Redraws.Should().Be(1, "the browser shows the place that was clicked, not the file's mark");
+        Select(cut).GetAttribute("title").Should().Be(M1);
         Volatile.Read(ref _modelRaised).Should().Be(0);
     }
 
@@ -327,13 +347,14 @@ public sealed class BrowseTargetTests : BunitContext
     {
         ModelFolders(new(M1, true, true), new(M2, true, false));
         var cut = RenderRow(models: true);
+        var before = SelectKey(cut);
         _settings.SaveError = new UnauthorizedAccessException("no rights");
 
         Do(cut, () => Select(cut).Change("1"));
 
         cut.WaitForAssertion(() => cut.Find(".bc-target-error").TextContent.Should().Be("The settings could not be saved: no rights"), Patience);
         Select(cut).GetAttribute("value").Should().Be("0");
-        cut.Instance.Redraws.Should().Be(1);
+        SelectKey(cut).Should().NotBe(before, "the select is a new element, or the browser keeps the folder that was not saved");
         _settings.Settings.Imported.BaseModelFolders![0].IsDefault.Should().BeTrue();
     }
 
@@ -366,8 +387,8 @@ public sealed class BrowseTargetTests : BunitContext
     // ---------- review round 1: the select is always made fresh with the options that match its value (F1) ----------
 
     // A browser applies a select's value only until one option matches; options rewritten in place under the same value
-    // leave it on the option it had. bunit reads the value attribute and cannot see that (the browser check of F1 in the
-    // report does), so these pin the key the select is drawn with: a new element whenever its options or the side change.
+    // leave it on the option it had. bunit reads the value attribute and cannot see that (the browser check of F1 does), so
+    // these pin the key the select is drawn with (from the render tree): a new element whenever its options or the side change.
 
     [Fact]
     public void ASideSwitch_UnderTheSameValue_DrawsANewSelect()
@@ -377,13 +398,13 @@ public sealed class BrowseTargetTests : BunitContext
         ModelFolders(new(M3, false, false), new(M2, true, true), new(M1, true, false));
         var cut = RenderRow();
         Select(cut).GetAttribute("value").Should().Be("1");
-        var before = cut.Instance.SelectKey;
+        var before = SelectKey(cut);
 
         cut.Render(p => p.Add(t => t.Models, true));
 
         Select(cut).GetAttribute("value").Should().Be("1");
         Options(cut).Should().Equal(("1", M2), ("2", M1));
-        cut.Instance.SelectKey.Should().NotBe(before);
+        SelectKey(cut).Should().NotBe(before);
     }
 
     [Fact]
@@ -392,14 +413,14 @@ public sealed class BrowseTargetTests : BunitContext
         // A, B, C with B chosen; another window switches A off: the value stays "1", the options move.
         Loras(B, new(A, true), new(B, true), new(C, true));
         var cut = RenderRow();
-        var before = cut.Instance.SelectKey;
+        var before = SelectKey(cut);
 
         Loras(B, new(A, false), new(B, true), new(C, true));
         cut.InvokeAsync(() => Services.GetRequiredService<WindowFocus>().RaiseReturned());
 
         cut.WaitForAssertion(() => Options(cut).Should().Equal(("1", B), ("2", C)), Patience);
         Select(cut).GetAttribute("value").Should().Be("1");
-        cut.Instance.SelectKey.Should().NotBe(before);
+        SelectKey(cut).Should().NotBe(before);
     }
 
     [Fact]
@@ -407,12 +428,12 @@ public sealed class BrowseTargetTests : BunitContext
     {
         Loras(B, new(A, true), new(B, true));
         var cut = RenderRow();
-        var before = cut.Instance.SelectKey;
+        var before = SelectKey(cut);
 
         Do(cut, () => cut.Find(".bc-by-base").Change(false));
 
         cut.WaitForAssertion(() => _settings.Settings.LoraSortByBaseModel.Should().BeFalse(), Patience);
-        cut.Instance.SelectKey.Should().Be(before, "nothing the select shows changed");
+        SelectKey(cut).Should().Be(before, "nothing the select shows changed");
     }
 
     // ---------- review round 1: what the row listens to (F3, F4) ----------
