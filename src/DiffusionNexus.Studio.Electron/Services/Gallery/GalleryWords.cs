@@ -42,6 +42,7 @@ internal static class GalleryWords
                 ? LibraryText.Count(filtered.OfTheOtherKind, "picture", "pictures")
                 : LibraryText.Count(filtered.OfTheOtherKind, "video", "videos")),
             (filtered.Older, $"{LibraryText.Number(filtered.Older)} older than {Dates.First(d => d.Value == choices.Date).Name}"),
+            (filtered.NotFavorites, $"{LibraryText.Number(filtered.NotFavorites)} without a star"),
             (filtered.BySearch, $"{LibraryText.Number(filtered.BySearch)} by the search"),
         ];
         return $"Your filters hide {LibraryText.Number(filtered.Total)}: {string.Join(", ", parts.Where(p => p.Count > 0).OrderByDescending(p => p.Count).Select(p => p.Text))}.";

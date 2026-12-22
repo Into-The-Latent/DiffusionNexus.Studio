@@ -496,7 +496,7 @@ public sealed class GallerySessionTests : IDisposable
 
         Shown.Should().Equal("fox 1.png", "fox 2.png", "fox 4.mp4", "cat 1.png", "cat 2.mp4", "Fox 3.png");
         _session.View!.Groups.Values.Select(g => g.Heading).Should().BeEquivalentTo("gallery · 3", "portraits · 3");
-        _session.View.Filtered.Should().Be(new GalleryFiltered(4, 0, 0, 0));
+        _session.View.Filtered.Should().Be(new GalleryFiltered(4, 0, 0, 0, 0));
     }
 
     [Fact]
@@ -548,13 +548,16 @@ public sealed class GallerySessionTests : IDisposable
         await StartedAsync();
         var nsfw = _session.View!.Items.Where(i => i.Verdict.IsNsfw).ToHashSet();
         nsfw.Should().HaveCount(3);
+        await _session.FavoriteAsync([Item("fox 1.png"), Item("cat 1.png"), Item("dog.mp4"), nsfw.First()], true);
+        var starred = _session.View.Items.Where(i => i.Favorite).ToHashSet();
 
         foreach (var date in Enum.GetValues<GalleryDateRange>())
         foreach (var kinds in Enum.GetValues<GalleryKinds>())
         foreach (var subFolders in new[] { true, false })
+        foreach (var favorites in new[] { true, false })
         foreach (var search in new[] { "", "fox", "png", "zebra" })
         {
-            await _session.ChooseAsync(Default with { Date = date, Kinds = kinds, IncludeSubFolders = subFolders, Group = GalleryGrouping.Month });
+            await _session.ChooseAsync(Default with { Date = date, Kinds = kinds, IncludeSubFolders = subFolders, FavoritesOnly = favorites, Group = GalleryGrouping.Month });
             await _session.SearchAsync(search);
 
             var view = _session.View!;
@@ -562,6 +565,8 @@ public sealed class GallerySessionTests : IDisposable
             view.HiddenBySfw.Should().Be(mode == ContentMode.Sfw ? 3 : 0, "SFW mode's number is of all files, whatever the filters hide");
             (view.Pictures + view.Videos).Should().Be(view.Shown.Count);
             view.Groups.Values.Sum(g => g.Count).Should().Be(view.Shown.Count);
+            view.Favorites.Should().Be(view.Shown.Count(starred.Contains));
+            if (favorites) view.Favorites.Should().Be(view.Shown.Count);
             if (mode == ContentMode.Sfw) view.Shown.Should().NotContain(i => nsfw.Contains(i));
         }
     }
@@ -575,12 +580,12 @@ public sealed class GallerySessionTests : IDisposable
         await StartedAsync();
 
         await _session.ChooseAsync(Default with { Kinds = GalleryKinds.Videos });
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 5, 0, 0), "seven pictures, of which two are NSFW");
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 5, 0, 0, 0), "seven pictures, of which two are NSFW");
         await _session.ChooseAsync(Default with { Date = GalleryDateRange.ThisYear });
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 3, 0), "four, of which one is NSFW");
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 3, 0, 0), "four, of which one is NSFW");
         await _session.ChooseAsync(Default);
         await _session.SearchAsync("dog");
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 6));
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 0, 6));
         Shown.Should().Equal("dog.png");
     }
 
@@ -642,6 +647,199 @@ public sealed class GallerySessionTests : IDisposable
         var view = _session.View!;
         Shown.Should().Equal("Fox 3.png");
         (view.HiddenBySfw, view.Filtered.Total).Should().Be((5, 4));
+    }
+
+    // ---------- the favorites (#77) ----------
+
+    /// <summary>The real list; its saves can be held, or fail.</summary>
+    private sealed class HeldList(IGalleryList inner) : IGalleryList
+    {
+        public TaskCompletionSource? Hold { get; set; }
+
+        public Exception? Error { get; set; }
+
+        public List<string> Asked { get; } = [];
+
+        public GalleryListState Current => inner.Current;
+
+        public bool IsReading => inner.IsReading;
+
+        public event Action? Changed
+        {
+            add => inner.Changed += value;
+            remove => inner.Changed -= value;
+        }
+
+        public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => inner.RefreshAsync(ct);
+
+        public async Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default)
+        {
+            Asked.Add($"{(favorite ? "★" : "☆")} {string.Join(", ", paths.Select(Path.GetFileName))}");
+            if (Hold is { } hold) await hold.Task;
+            if (Error is { } error) throw error;
+
+            await inner.SetFavoritesAsync(paths, favorite, ct);
+        }
+    }
+
+    private static GalleryItem ItemOf(GallerySession session, string title) => session.View!.Items.Single(i => i.Title == title);
+
+    [Fact]
+    public async Task AStar_ShowsWhenItIsSaved_NotBefore()
+    {
+        TenFiles();
+        var list = new HeldList(_list);
+        using var session = NewSession(list);
+        await session.StartAsync();
+        var fox = ItemOf(session, "fox 1.png");
+        list.Hold = new TaskCompletionSource();
+        var drawn = new List<bool>();
+
+        var save = session.FavoriteAsync([fox], true);
+        await Wait.Until(() => list.Asked.Count == 1, "the save");
+        session.Changed += () => drawn.Add(fox.Favorite);
+        (save.IsCompleted, fox.Favorite, session.View!.Favorites).Should().Be((false, false, 0));
+
+        list.Hold.SetResult();
+        (await save).Should().BeNull();
+
+        (fox.Favorite, session.View!.Favorites).Should().Be((true, 1));
+        drawn.Should().Equal(true);
+        session.View.State.Favorites.Should().BeEquivalentTo(fox.Key);
+    }
+
+    [Fact]
+    public async Task Saves_RunInTheOrderAsked_AndTheLastOneCounts()
+    {
+        TenFiles();
+        var list = new HeldList(_list) { Hold = new TaskCompletionSource() };
+        using var session = NewSession(list);
+        await session.StartAsync();
+        var fox = ItemOf(session, "fox 1.png");
+
+        var saves = new[] { session.FavoriteAsync([fox], true), session.FavoriteAsync([ItemOf(session, "dog.png")], true), session.FavoriteAsync([fox], false) };
+        await Wait.Until(() => list.Asked.Count == 1, "the first save");
+        await Task.Delay(30);
+        list.Asked.Should().HaveCount(1, "one after the other");
+        list.Hold.SetResult();
+        await Task.WhenAll(saves);
+
+        list.Asked.Should().Equal("★ fox 1.png", "★ dog.png", "☆ fox 1.png");
+        session.View!.Items.Where(i => i.Favorite).Select(i => i.Title).Should().Equal("dog.png");
+    }
+
+    [Fact]
+    public async Task FavoritesOnly_HidesTheRest_AndCountsThem()
+    {
+        TenFiles();
+        await StartedAsync();
+        await _session.FavoriteAsync([Item("fox 1.png"), Item("cat 1.png"), Item("dog.mp4")], true);
+
+        await _session.ChooseAsync(Default with { FavoritesOnly = true, Sort = GallerySort.NameAToZ });
+
+        Shown.Should().Equal("cat 1.png", "dog.mp4", "fox 1.png");
+        (_session.View!.Filtered, _session.View.Favorites).Should().Be((new GalleryFiltered(0, 0, 0, 7, 0), 3));
+        _settings.SavedGalleryViews.Last().FavoritesOnly.Should().BeTrue();
+
+        await _session.FavoriteAsync([Item("dog.mp4")], false);
+        Shown.Should().Equal("cat 1.png", "fox 1.png");
+        (_session.View!.Filtered.NotFavorites, _session.View.Favorites).Should().Be((8, 2));
+
+        await _session.FavoriteAsync([Item("dog.png")], true);
+        Shown.Should().Equal("cat 1.png", "dog.png", "fox 1.png");
+    }
+
+    // A favorite that SFW mode hides is counted by SFW mode alone, as with every filter.
+    [Fact]
+    public async Task InSfwMode_AFavoriteThatIsNsfw_IsNeitherShownNorNamedByTheFilter()
+    {
+        TenFiles();
+        await StartedAsync();
+        await _session.FavoriteAsync([.. _session.View!.Items], true);
+        await _session.MarkAsync([Item("fox 1.png")], true);
+        await _session.ChooseAsync(Default with { FavoritesOnly = true });
+        _mode.Mode = ContentMode.Sfw;
+
+        var view = _session.View!;
+        Shown.Should().NotContain("fox 1.png");
+        (view.HiddenBySfw + view.Shown.Count, view.Filtered.Total, view.Favorites).Should().Be((10, 0, view.Shown.Count));
+    }
+
+    [Fact]
+    public async Task AStar_ArrangesNothing_UnlessOnlyFavoritesAreShown()
+    {
+        TenFiles();
+        await StartedAsync();
+        await _session.ChooseAsync(Default with { Group = GalleryGrouping.Day });
+        var (view, arrangements) = (_session.View!, _session.Arrangements);
+
+        await _session.FavoriteAsync([Item("fox 1.png"), Item("dog.png")], true);
+
+        _session.Arrangements.Should().Be(arrangements);
+        _session.View!.Should().NotBeSameAs(view);
+        _session.View.Favorites.Should().Be(2);
+        (ReferenceEquals(_session.View.Shown, view.Shown), ReferenceEquals(_session.View.Groups, view.Groups)).Should().Be((true, true));
+
+        await _session.ChooseAsync(Default with { FavoritesOnly = true });
+        _session.Arrangements.Should().Be(arrangements + 1);
+        await _session.FavoriteAsync([Item("fox 1.png")], false);
+        _session.Arrangements.Should().Be(arrangements + 2);
+    }
+
+    [Fact]
+    public async Task AStarThatCannotBeSaved_SaysWhy_AndShowsNone_UntilTheNextCall()
+    {
+        TenFiles();
+        await StartedAsync();
+        var fox = Item("fox 1.png");
+        var file = Path.Combine(_fixture.Root, GalleryFavorites.FileName);
+        File.WriteAllText(file, "[]");
+
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var said = await _session.FavoriteAsync([fox], true);
+            said.Should().StartWith("The favorites could not be saved: ").And.Contain("being used by another process");
+            (_session.FavoriteProblem, fox.Favorite, _session.View!.Favorites).Should().Be((said, false, 0));
+        }
+
+        File.ReadAllText(file).Should().Be("[]");
+        var save = _session.FavoriteAsync([fox], true);
+        _session.FavoriteProblem.Should().BeNull();
+        (await save).Should().BeNull();
+        fox.Favorite.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AnotherWindow_ShowsTheSameStars()
+    {
+        TenFiles();
+        await StartedAsync();
+        using var other = NewSession(_list);
+        await other.StartAsync();
+        await other.ChooseAsync(Default with { FavoritesOnly = true });
+        var changes = 0;
+        other.Changed += () => changes++;
+
+        await _session.FavoriteAsync([Item("dog.png")], true);
+
+        other.View!.Shown.Select(i => (i.Title, i.Favorite)).Should().Equal(("dog.png", true));
+        changes.Should().Be(1);
+    }
+
+    // The old app may have written the list: the star comes with the look, and so it does for a file that comes later.
+    [Fact]
+    public async Task ALook_BringsTheStarsOfTheDisk_AlsoForANewFile()
+    {
+        TenFiles();
+        File.WriteAllText(Path.Combine(_fixture.Root, GalleryFavorites.FileName), """["fox 1.png","new.png"]""");
+        await StartedAsync();
+        _session.View!.Items.Where(i => i.Favorite).Select(i => i.Title).Should().Equal("fox 1.png");
+
+        _fixture.Picture("new.png");
+        await _session.RefreshAsync();
+
+        _session.View!.Items.Where(i => i.Favorite).Select(i => i.Title).Should().BeEquivalentTo("fox 1.png", "new.png");
+        _session.View.Favorites.Should().Be(2);
     }
 
     // ---------- when it is worked out ----------

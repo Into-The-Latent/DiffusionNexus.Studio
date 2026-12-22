@@ -1182,7 +1182,7 @@ public class GalleryPageTests : BunitContext
         _settings.SavedGalleryViews.Should().HaveCount(5, "the slider is still held");
         Choose(cut, "ga-size", "240");
 
-        var all = new GalleryViewSetting(GallerySort.NameZToA, GalleryDateRange.ThisYear, GalleryGrouping.Month, GalleryKinds.Pictures, false, 240);
+        var all = new GalleryViewSetting(GallerySort.NameZToA, GalleryDateRange.ThisYear, GalleryGrouping.Month, GalleryKinds.Pictures, false, false, 240);
         Eventually(cut, () => _settings.SavedGalleryViews.Should().HaveCount(6));
         _settings.Settings.GalleryView.Should().Be(all);
 
@@ -1202,7 +1202,7 @@ public class GalleryPageTests : BunitContext
         EightFiles();
         _settings.Settings = _settings.Settings with
         {
-            GalleryView = new GalleryViewSetting(GallerySort.OldestFirst, GalleryDateRange.Last6Months, GalleryGrouping.Folder, GalleryKinds.All, true, 300)
+            GalleryView = new GalleryViewSetting(GallerySort.OldestFirst, GalleryDateRange.Last6Months, GalleryGrouping.Folder, GalleryKinds.All, true, false, 300)
         };
 
         var cut = RenderWithTiles(5);
@@ -1270,7 +1270,7 @@ public class GalleryPageTests : BunitContext
     [InlineData(0, 2, 0, 0, GalleryKinds.Videos, GalleryDateRange.AllTime, "Your filters hide 2: 2 pictures.")]
     [InlineData(0, 0, 0, 0, GalleryKinds.Videos, GalleryDateRange.ThisYear, null)]
     public void TheFilterLine_NamesEachFilterThatHides(int inSubFolders, int kind, int older, int bySearch, GalleryKinds kinds, GalleryDateRange date, string? text) =>
-        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date })
+        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, 0, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date })
             .Should().Be(text);
 
     [Fact]
@@ -1292,7 +1292,7 @@ public class GalleryPageTests : BunitContext
         cut.FindAll(".ga-filtered, .search-note").Should().BeEmpty();
         Search.Text.Should().BeEmpty();
         Headings(cut).Should().Equal("2024 · 1", "2025 · 1", "2026 · 6");
-        Session.Choices.Should().Be(new GalleryViewSetting(GallerySort.OldestFirst, GalleryDateRange.AllTime, GalleryGrouping.Year, GalleryKinds.All, true, 120));
+        Session.Choices.Should().Be(new GalleryViewSetting(GallerySort.OldestFirst, GalleryDateRange.AllTime, GalleryGrouping.Year, GalleryKinds.All, true, false, 120));
         _settings.Settings.GalleryView.Should().Be(Session.Choices);
         (Value(cut, "ga-date"), Value(cut, "ga-kinds")).Should().Be(("AllTime", "All"));
     }

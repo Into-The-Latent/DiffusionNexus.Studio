@@ -60,10 +60,11 @@ public sealed record GalleryKnowledgeState(GalleryKnowledgeStatus Status, string
 /// <param name="PicturesNotChecked">How many of the shown pictures neither the user nor the tagger has judged; 0 while nothing is known.</param>
 /// <param name="VideosNotChecked">The same of the videos. Apart, because no tagger looks at a video: only a mark makes this number smaller.</param>
 /// <param name="Pictures">How many of the shown ones are pictures; the rest are <paramref name="Videos"/>.</param>
+/// <param name="Favorites">How many of the shown ones have a star (#77).</param>
 public sealed record GalleryView(
     GalleryListState State, IReadOnlyList<GalleryItem> Items, GalleryKnowledgeState Knowledge, ContentMode Mode,
     IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, GalleryFiltered Filtered, GalleryViewSetting Choices, string Search,
-    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos);
+    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites);
 
 /// <summary>
 /// The Gallery page's state in one window (#74, scoped): the layout, the toolbar's choices, the selection, the items and what the
@@ -102,9 +103,10 @@ public sealed class GallerySession(
 
     /// <summary>Everything the shown list follows from, besides the items themselves: the same again is nothing to work out.</summary>
     /// <param name="Verdicts">How often a verdict changed.</param>
+    /// <param name="Favorites">Null unless only favorites are shown: otherwise a star filters, sorts and groups nothing.</param>
     private readonly record struct Basis(
         IReadOnlyList<GalleryFile> Files, GalleryKnowledgeState Knowledge, ContentMode Mode, int Verdicts, GalleryViewSetting Choices, string Search,
-        DateTime Day);
+        DateTime Day, IReadOnlySet<string>? Favorites);
 
     // Under the lock.
     private Basis _basis;
@@ -140,6 +142,10 @@ public sealed class GallerySession(
 
     // The files that sentence is about. Under the lock.
     private readonly HashSet<string> _notSaved = new(StringComparer.OrdinalIgnoreCase);
+
+    // The stars too are saved one call after the other. On the window's own thread.
+    private Task _starring = Task.CompletedTask;
+    private volatile string? _favoriteProblem;
 
     // Eight files at a time, however many calls overlap while the user scrolls: a disk gains nothing from more.
     private const int ReadsAtOnce = 8;
@@ -199,6 +205,9 @@ public sealed class GallerySession(
     /// after all: the save of another picture that was queued already says nothing about them.
     /// </summary>
     public string? MarkProblem => _markProblem;
+
+    /// <summary>Why the favorites asked for last could not be saved, as a sentence; null when they were. It stands until the next call.</summary>
+    public string? FavoriteProblem => _favoriteProblem;
 
     /// <summary><see cref="StartAsync"/> was called.</summary>
     public bool IsStarted => _start is not null;
@@ -325,6 +334,43 @@ public sealed class GallerySession(
         if (problem is null) AskTheLibrary();
         if (isChanged) Raise();
         return problem;
+    }
+
+    /// <summary>
+    /// Makes these files favorites, or takes that back (#77). <b>A star shows when it is saved, not before:</b> a small file takes
+    /// milliseconds, so there is no layer of stars that are asked for, as the marks have one. The answer is a sentence when some could
+    /// not be saved, else null; the view and <see cref="Changed"/> have followed what was. On the window's own thread.
+    /// </summary>
+    public Task<string?> FavoriteAsync(IReadOnlyList<GalleryItem> items, bool favorite)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        if (_favoriteProblem is not null)
+        {
+            _favoriteProblem = null;
+            Raise();
+        }
+
+        var save = SaveFavoritesAsync(_starring, [.. items.Select(i => i.Key)], favorite);
+        _starring = save;
+        return save;
+    }
+
+    private async Task<string?> SaveFavoritesAsync(Task before, string[] paths, bool favorite)
+    {
+        await before;
+        try
+        {
+            // Off the window's thread: it reads and writes files.
+            await Task.Run(() => list.SetFavoritesAsync(paths, favorite));
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _favoriteProblem = ex.Message;
+            Raise();
+            return ex.Message;
+        }
     }
 
     /// <summary>
@@ -559,15 +605,20 @@ public sealed class GallerySession(
             foreach (var item in items) changed |= Judge(item);
         }
 
+        if (_view is null || !ReferenceEquals(_view.State.Files, state.Files) || !ReferenceEquals(_view.State.Favorites, state.Favorites))
+        {
+            foreach (var item in items) changed |= item.SetFavorite(state.Favorites.Contains(item.Key));
+        }
+
         // Another tile size, or a setting that says the same again, is no other arrangement.
         var choices = _view is not null && _choices.ArrangesLike(_view.Choices) ? _view.Choices : _choices;
-        var basis = new Basis(state.Files, _knowledge, mode, _verdicts, choices, _search, now.Date);
+        var basis = new Basis(state.Files, _knowledge, mode, _verdicts, choices, _search, now.Date, choices.FavoritesOnly ? state.Favorites : null);
         if (_view is not null && basis == _basis)
         {
-            // Only something about the look itself may be new, such as why it failed.
+            // Only something about the look itself may be new, such as why it failed, or the stars.
             if (_view.State == state) return changed;
 
-            Volatile.Write(ref _view, _view with { State = state });
+            Volatile.Write(ref _view, _view with { State = state, Favorites = _view.Shown.Count(i => i.Favorite) });
             return true;
         }
 
@@ -578,7 +629,7 @@ public sealed class GallerySession(
         var visible = mode == ContentMode.Sfw && !_knowledge.IsKnown
             ? new VisibleSet<GalleryItem>([], 0)
             : ContentRules.Filter(items, i => i.Verdict.IsNsfw, mode);
-        var arranged = GalleryArrange.Arrange(visible.Items, static i => i.File, choices, basis.Search, now, clock.LocalTimeZone);
+        var arranged = GalleryArrange.Arrange(visible.Items, static i => i.File, static i => i.Favorite, choices, basis.Search, now, clock.LocalTimeZone);
         var shown = _view is { } before && before.Shown.SequenceEqual(arranged.Items) ? before.Shown : arranged.Items;
         IReadOnlyDictionary<GalleryItem, GalleryGroup> groups = arranged.Groups.ToDictionary(g => arranged.Items[g.Start]);
         if (_view is not null && _view.Groups.Count == groups.Count && _view.Groups.All(g => groups.TryGetValue(g.Key, out var group) && group == g.Value))
@@ -595,7 +646,7 @@ public sealed class GallerySession(
 
         var view = new GalleryView(
             state, items, _knowledge, mode, shown, visible.HiddenCount, arranged.Filtered, choices, basis.Search, groups,
-            picturesNotChecked, videosNotChecked, shown.Count - videos, videos);
+            picturesNotChecked, videosNotChecked, shown.Count - videos, videos, shown.Count(i => i.Favorite));
         if (view == _view) return changed;
 
         Volatile.Write(ref _view, view);

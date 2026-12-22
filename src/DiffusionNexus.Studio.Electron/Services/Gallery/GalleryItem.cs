@@ -88,6 +88,20 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
         }
     }
 
+    private volatile bool _favorite;
+
+    /// <summary>It has a star (#77): the list's answer, set by the session with the view that shows it.</summary>
+    public bool Favorite => _favorite;
+
+    /// <summary>Only the session calls it. True: it is different now.</summary>
+    internal bool SetFavorite(bool favorite)
+    {
+        if (_favorite == favorite) return false;
+
+        _favorite = favorite;
+        return true;
+    }
+
     private static double UnknownOf(GalleryFile file) => file.Media.IsVideo ? 16.0 / 9 : 1;
 
     /// <summary>The file changed on the disk: its size is not known any more.</summary>

@@ -44,6 +44,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string GalleryGroupKey = "group";
     private const string GalleryKindsKey = "kinds";
     private const string GallerySubFoldersKey = "includeSubFolders";
+    private const string GalleryFavoritesOnlyKey = "favoritesOnly";
     private const string GalleryTileSizeKey = "tileSize";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
@@ -198,6 +199,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             [GalleryGroupKey] = view.Group.ToString(),
             [GalleryKindsKey] = view.Kinds.ToString(),
             [GallerySubFoldersKey] = view.IncludeSubFolders,
+            [GalleryFavoritesOnlyKey] = view.FavoritesOnly,
             [GalleryTileSizeKey] = view.TileSize,
         }, replaceUnusableFile: false, ct);
     }
@@ -506,6 +508,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
                 ReadEnum(view, GalleryGroupKey, missing: defaults.Group, unusable: defaults.Group),
                 ReadEnum(view, GalleryKindsKey, missing: defaults.Kinds, unusable: defaults.Kinds),
                 ReadFlag(view, GallerySubFoldersKey, unusable: defaults.IncludeSubFolders),
+                ReadFlag(view, GalleryFavoritesOnlyKey, unusable: defaults.FavoritesOnly),
                 // A number that is none of the slider's steps becomes the nearest one.
                 view[GalleryTileSizeKey] is JsonValue size && size.GetValueKind() == JsonValueKind.Number && size.TryGetValue<int>(out var px)
                     ? px

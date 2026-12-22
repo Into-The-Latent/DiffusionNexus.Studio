@@ -40,16 +40,19 @@ public enum GalleryKinds
 }
 
 /// <summary>Everything the Gallery's toolbar holds (#76), as it is saved.</summary>
+/// <param name="FavoritesOnly">Files without a star are hidden (#77).</param>
 /// <param name="TileSize">How high a tile is in Showcase, and how wide one is at least in Grid, in px. Always one of the slider's steps.</param>
 public sealed record GalleryViewSetting(
-    GallerySort Sort, GalleryDateRange Date, GalleryGrouping Group, GalleryKinds Kinds, bool IncludeSubFolders, int TileSize)
+    GallerySort Sort, GalleryDateRange Date, GalleryGrouping Group, GalleryKinds Kinds, bool IncludeSubFolders, bool FavoritesOnly,
+    int TileSize)
 {
     /// <summary>The slider's ends and its steps.</summary>
     public const int MinTileSize = 120, MaxTileSize = 360, TileSizeStep = 20;
 
     /// <summary>The first start: everything, newest first. The old app's "Last 3 months" hid most of a gallery without a word.</summary>
     public static GalleryViewSetting Default { get; } = new(
-        GallerySort.NewestFirst, GalleryDateRange.AllTime, GalleryGrouping.None, GalleryKinds.All, IncludeSubFolders: true, TileSize: 180);
+        GallerySort.NewestFirst, GalleryDateRange.AllTime, GalleryGrouping.None, GalleryKinds.All, IncludeSubFolders: true, FavoritesOnly: false,
+        TileSize: 180);
 
     /// <inheritdoc cref="GalleryViewSetting" path="/param[@name='TileSize']"/>
     public int TileSize { get; init => field = NearestStep(value); } = NearestStep(TileSize);
@@ -67,6 +70,7 @@ public sealed record GalleryViewSetting(
         Group == Default.Group ? saved.Group : Group,
         Kinds == Default.Kinds ? saved.Kinds : Kinds,
         IncludeSubFolders == Default.IncludeSubFolders ? saved.IncludeSubFolders : IncludeSubFolders,
+        FavoritesOnly == Default.FavoritesOnly ? saved.FavoritesOnly : FavoritesOnly,
         TileSize == Default.TileSize ? saved.TileSize : TileSize);
 
     private static int NearestStep(int size) =>
