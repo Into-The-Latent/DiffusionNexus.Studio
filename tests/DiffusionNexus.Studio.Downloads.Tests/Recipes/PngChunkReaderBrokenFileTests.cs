@@ -104,17 +104,67 @@ public sealed class PngChunkReaderBrokenFileTests : IDisposable
         chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = text });
     }
 
-    // Neither inflated nor a text.
-    [Theory]
-    [InlineData(new byte[] { (byte)'a', 1, (byte)'b' })]
-    [InlineData(new byte[] { (byte)'a', 0x7F })]
-    [InlineData(new byte[] { (byte)'a', 0xFF })]
-    public async Task BytesThatAreNoText_AreSkipped(byte[] bytes)
-    {
-        var chunks = await ReadAsync(RecipeTestFiles.PngOfChunks(
-            RecipeTestFiles.Chunk("iTXt", [.. "prompt"u8, 0, 1, 0, 0, 0, .. bytes]), Text("parameters", "a cat")));
+    private static byte[] Flagged(string key, params byte[] body) => RecipeTestFiles.Chunk("iTXt", [.. Encoding.UTF8.GetBytes(key), 0, 1, 0, 0, 0, .. body]);
 
-        chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = "a cat" });
+    // Zeros at the end, and letters in Latin-1. The last two begin like a zlib stream.
+    [Theory]
+    [InlineData("a cat\0", "a cat")]
+    [InlineData("a cat\0\0\0", "a cat")]
+    [InlineData("ein Kätzchen", "ein Kätzchen")]
+    [InlineData("(realistic:1.2), fox\nSteps: 20\0", "(realistic:1.2), fox\nSteps: 20")]
+    [InlineData("80s Kätze\nSteps: 20", "80s Kätze\nSteps: 20")]
+    public async Task AFlaggedTextThatIsNotQuiteClean_IsReadAllTheSame(string latin1, string text)
+    {
+        var chunks = await ReadAsync(RecipeTestFiles.PngOfChunks(Flagged("parameters", Encoding.Latin1.GetBytes(latin1))));
+
+        chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = text });
+    }
+
+    public enum Packing { Gzip, RawDeflate, ControlCharacters, ControlCharactersOfLatin1 }
+
+    // The last round: a prompt of "KT(JMQH˯ .I-(", in the place of the good one before it.
+    [Theory]
+    [InlineData(Packing.Gzip)]
+    [InlineData(Packing.RawDeflate)]
+    [InlineData(Packing.ControlCharacters)]
+    [InlineData(Packing.ControlCharactersOfLatin1)]
+    public async Task WhatIsNeitherATextNorAStream_IsNoPrompt_AndReplacesNone(Packing packing)
+    {
+        var text = "a red fox\nSteps: 20, Sampler: Euler a, CFG scale: 7"u8;
+        using var ms = new MemoryStream();
+        if (packing == Packing.Gzip) using (var gzip = new GZipStream(ms, CompressionLevel.Optimal, leaveOpen: true)) gzip.Write(text);
+        if (packing == Packing.RawDeflate) using (var raw = new DeflateStream(ms, CompressionLevel.Optimal, leaveOpen: true)) raw.Write(text);
+        if (packing == Packing.ControlCharacters) ms.Write([.. "(realistic"u8, 1, .. "fox"u8]);
+        if (packing == Packing.ControlCharactersOfLatin1) ms.Write([0x4B, 0x9C, 0x81, 0x41]);
+
+        var alone = await ReadAsync(RecipeTestFiles.PngOfChunks(Flagged("parameters", ms.ToArray())));
+        PngChunkReader.ReadTextChunks(Path.Combine(_dir, "x.png"), out var leftOut);
+        var behindAGoodOne = await ReadAsync(RecipeTestFiles.PngOfChunks(Text("parameters", "a cat"), Flagged("parameters", ms.ToArray())));
+
+        alone.Should().BeEmpty();
+        leftOut.Should().BeTrue();
+        behindAGoodOne.Should().Equal(new Dictionary<string, string> { ["parameters"] = "a cat" });
+    }
+
+    // Asked whether it is a text before it is inflated, no real stream may be taken for one: every level writes another beginning.
+    [Fact]
+    public void ARealStream_IsAlwaysInflated()
+    {
+        const string letters = "abcdefghij klmnop, (red:1.2) <lora:x:1>\n";
+        var random = new Random(3);
+        var path = Path.Combine(_dir, "real.png");
+        for (var length = 0; length < 200; length++)
+        {
+            for (var level = 0; level <= 9; level++)
+            {
+                var text = string.Concat(Enumerable.Range(0, length).Select(_ => letters[random.Next(letters.Length)]));
+                using var ms = new MemoryStream();
+                using (var zlib = new ZLibStream(ms, new ZLibCompressionOptions { CompressionLevel = level }, leaveOpen: true)) zlib.Write(Encoding.UTF8.GetBytes(text));
+                File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(Flagged("parameters", ms.ToArray())));
+
+                PngChunkReader.ReadTextChunks(path)["parameters"].Should().Be(text, $"level {level}, {length} letters");
+            }
+        }
     }
 
     // ---------- the limits (review round 1: a picture under 1 MB took 5 GB of memory) ----------
@@ -279,6 +329,18 @@ public sealed class PngChunkReaderBrokenFileTests : IDisposable
         File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(many));
         read = Task.Factory.StartNew(() => GenerationDataReader.Read(path), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         (await read.WaitAsync(TimeSpan.FromSeconds(3))).State.Should().Be(GenerationReadState.NoData);
+    }
+
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(3, false)]
+    public void AfterTheMostChunksOfAnyKind_TheLookForTheExifChunkEnds(int most, bool isFound)
+    {
+        var path = Path.Combine(_dir, "exif.png");
+        var other = RecipeTestFiles.Chunk("IDAT", [1, 2, 3]);
+        File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(other, other, other, RecipeTestFiles.Chunk("eXIf", [1, 2, 3])));
+
+        (RecipeFileReader.ReadPngExifChunk(path, most) is not null).Should().Be(isFound);
     }
 
     [Theory]

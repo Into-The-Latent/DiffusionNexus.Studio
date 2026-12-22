@@ -29,7 +29,7 @@ internal static class PngChunkReader
     /// </summary>
     public static Dictionary<string, string> ReadTextChunks(string filePath) => ReadTextChunks(filePath, out _);
 
-    /// <param name="leftOut">A text the recipe's readers use (<c>prompt</c>, <c>parameters</c>) is there and was over a limit.</param>
+    /// <param name="leftOut">A text the recipe's readers use (<c>prompt</c>, <c>parameters</c>) is there and was over a limit, or was no text.</param>
     internal static Dictionary<string, string> ReadTextChunks(string filePath, out bool leftOut, int maxChunks = MaxChunks)
     {
         ArgumentNullException.ThrowIfNull(filePath);
@@ -108,7 +108,7 @@ internal static class PngChunkReader
     /// <summary>Whether a chunk that begins like this holds a text the recipe's readers use.</summary>
     private static bool IsUsed(ReadOnlySpan<byte> start) => start.StartsWith("prompt\0"u8) || start.StartsWith("parameters\0"u8);
 
-    /// <returns>False: a text the recipe's readers use was over a limit.</returns>
+    /// <returns>False: a text the recipe's readers use was over a limit, or was no text.</returns>
     private static bool ParseTextChunk(string type, byte[] data, Dictionary<string, string> result, ref int left)
     {
         if (type == "tEXt")
@@ -144,13 +144,14 @@ internal static class PngChunkReader
             pos = transEnd + 1;
 
             // Only the text is compressed, never the language tag and the translated keyword (#78). Some writer sets the flag before a
-            // plain text. Asked first: "(realistic" and "80s" begin like a zlib stream, and a stream that is cut off is inflated without
-            // an error, so the inflating does not tell. No stream of more than a few bytes looks like a text.
-            var plain = data.AsSpan(pos);
-            if (!isCompressed || IsPlainText(plain)) result[key] = Encoding.UTF8.GetString(plain);
-            else if (data.Length > MaxCompressedBytes) return !IsUsed(data);
-            else if (Inflate(data, pos, ref left, out var isTooLong) is { } text) result[key] = Encoding.UTF8.GetString(text);
-            else if (isTooLong) return !IsUsed(data);
+            // plain text, so that is asked first: "(realistic" and "80s" begin like a zlib stream, and the inflating does not tell, because
+            // a stream that is cut off is inflated without an error. What is neither (gzip, raw deflate) is left out, never shown as a
+            // text, and takes the place of nothing that was read before.
+            var bytes = data.AsSpan(pos);
+            if (!isCompressed) result[key] = Encoding.UTF8.GetString(bytes);
+            else if (AsText(bytes) is { } plain) result[key] = plain;
+            else if (BeginsLikeZlib(bytes) && data.Length <= MaxCompressedBytes && Inflate(data, pos, ref left, out _) is { } text) result[key] = Encoding.UTF8.GetString(text);
+            else return !IsUsed(data);
         }
         else if (type == "zTXt")
         {
@@ -170,9 +171,24 @@ internal static class PngChunkReader
         return true;
     }
 
-    /// <summary>UTF-8 without a control character but tab and line ends.</summary>
-    private static bool IsPlainText(ReadOnlySpan<byte> bytes) =>
-        System.Text.Unicode.Utf8.IsValid(bytes) && !bytes.ContainsAny(ControlCharacters);
+    /// <summary>The two bytes in front of a zlib stream: method 8, a window of at most 32 KB, and a check sum.</summary>
+    private static bool BeginsLikeZlib(ReadOnlySpan<byte> bytes) =>
+        bytes.Length >= 2 && (bytes[0] & 0x0F) == 8 && bytes[0] >> 4 <= 7 && ((bytes[0] << 8) | bytes[1]) % 31 == 0;
+
+    /// <summary>
+    /// The text these bytes are, without the zeros at its end: UTF-8, or else Latin-1, with no control character but tab and line ends.
+    /// Null: they are none.
+    /// </summary>
+    private static string? AsText(ReadOnlySpan<byte> bytes)
+    {
+        bytes = bytes.TrimEnd((byte)0);
+        if (bytes.ContainsAny(ControlCharacters)) return null;
+
+        var text = (System.Text.Unicode.Utf8.IsValid(bytes) ? Encoding.UTF8 : Encoding.Latin1).GetString(bytes);
+
+        // The other control characters, which take a byte of their own in Latin-1 only: every other compressed stream has some.
+        return text.AsSpan().ContainsAnyInRange('\u0080', '\u009F') ? null : text;
+    }
 
     private static readonly System.Buffers.SearchValues<byte> ControlCharacters =
         System.Buffers.SearchValues.Create([.. Enumerable.Range(0, 0x20).Where(c => c is not ('\t' or '\n' or '\r')).Select(c => (byte)c), 0x7F]);

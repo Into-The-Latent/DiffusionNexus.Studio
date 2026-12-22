@@ -23,7 +23,7 @@ internal static class GalleryGeneration
         {
             GenerationReadState.NoData => NoDataNote,
             GenerationReadState.KindNotRead => KindNotReadNote,
-            GenerationReadState.NotReadable when read.IsFileFault => $"The file could not be read: {read.Error}",
+            GenerationReadState.NotReadable or GenerationReadState.TookTooLong when read.IsFileFault => $"The file could not be read: {read.Error}",
             // The readers' own sentence holds the parser's words ("LineNumber: 0 | BytePositionInLine: 46"): nothing for the screen.
             GenerationReadState.NotReadable or GenerationReadState.TookTooLong => NotUnderstoodNote,
             _ => null

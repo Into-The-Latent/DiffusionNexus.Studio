@@ -229,6 +229,34 @@ public sealed class GenerationDataReaderTests : IDisposable
         withGraph.Data.Loras.Should().ContainSingle().Which.Weight.Should().Be(0.8);
     }
 
+    // JSON that is not quite right (review round 3): with a zero at its end, a byte order mark in front, a comma or a comment too many.
+    [Theory]
+    [InlineData(SwarmUi + "\0")]
+    [InlineData("\uFEFF" + SwarmUi)]
+    [InlineData("\u00EF\u00BB\u00BF" + SwarmUi)]
+    [InlineData("\uFEFF\r\n " + SwarmUi + " \n\0\0")]
+    [InlineData("""{"sui_image_params": {"prompt": "a red fox <lora:ink:0.8>", "steps": 20,},}""")]
+    [InlineData("""{/* made by hand */ "sui_image_params": {"prompt": "a red fox <lora:ink:0.8>"}}""")]
+    public void SettingsThatAreNearlyJson_AreNoPromptEither(string json)
+    {
+        var path = Write("x.png", RecipeTestFiles.PngOfChunks(RecipeTestFiles.Chunk("iTXt", [.. "parameters"u8, 0, 0, 0, 0, 0, .. Encoding.UTF8.GetBytes(json)])));
+
+        foreach (var read in new[] { GenerationDataReader.Read(path), ReadJpeg(json.TrimEnd('\0')) })
+        {
+            ShouldBeNotReadable(read, isFileFault: false);
+            read.Data.Prompt.Should().BeNull();
+        }
+    }
+
+    // As the file has it: a tEXt chunk is Latin-1, and the three bytes of the mark are three letters there.
+    [Fact]
+    public void AByteOrderMark_InALatin1Chunk_IsNoPromptEither()
+    {
+        var path = Write("x.png", RecipeTestFiles.PngOfChunks(RecipeTestFiles.Chunk("tEXt", [.. "parameters\0"u8, 0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(SwarmUi), 0])));
+
+        ShouldBeNotReadable(GenerationDataReader.Read(path), isFileFault: false);
+    }
+
     [Fact]
     public void JsonInAComment_IsGenerationData_OnlyWhenItIsSwarmUis()
     {
@@ -237,6 +265,20 @@ public sealed class GenerationDataReaderTests : IDisposable
         // A phone's own.
         ShouldBeEmpty(ReadJpeg("""{"filter":0,"mirror":false,"sensor_type":"rear","Hdr":"auto","AI_Scene":3}"""), GenerationReadState.NoData);
         ReadWithComment(Graph, """{"filter":0}""").Data.Should().BeEquivalentTo(ReadPng(("prompt", Graph)).Data);
+    }
+
+    // There was something under that name, and it is no text: that is not nothing.
+    [Theory]
+    [InlineData("prompt", GenerationReadState.NotReadable)]
+    [InlineData("parameters", GenerationReadState.NotReadable)]
+    [InlineData("workflow", GenerationReadState.NoData)]
+    public void AFlaggedTextThatIsNone_IsNotSaidToBeNoData(string key, GenerationReadState state)
+    {
+        var path = Write("x.png", RecipeTestFiles.PngOfChunks(RecipeTestFiles.Chunk("iTXt", [.. Encoding.UTF8.GetBytes(key), 0, 1, 0, 0, 0, 0x4B, 0x54, 0x28, 0x4A, 0x01, 0x51])));
+
+        var read = GenerationDataReader.Read(path);
+
+        (read.State, read.IsFileFault, read.Data.Prompt).Should().Be((state, false, null));
     }
 
     // Review round 2: "No generation data", and that was kept.

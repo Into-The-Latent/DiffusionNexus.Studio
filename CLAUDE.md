@@ -533,9 +533,15 @@ index file, and reading writes nothing into them.
     stepping over 59 slow files had 58 reads running). The page asks `LoadGenerationAsync` with the question whether the picture is
     still wanted. Nothing waits for it, nor it for anything: the picture's size and tags, its generation data and its neighbours' sizes
     are read apart, and each is drawn when it is there (`GalleryItem.PutTogether`).
-  - **A read has 2 seconds** (`GenerationLimit`, review round 2). One that takes longer answers `TookTooLong`: the panel says that the data
-    could not be read, and the next picture gets its turn, also when a network drive does not answer. That answer is kept as long as
-    the file is the same, because it would take as long again.
+  - **Nobody waits longer than 2 seconds** (`GenerationLimit`, review round 2). A read that takes longer answers `TookTooLong`: the panel
+    says that the data could not be read, and the next picture gets its turn, also when a network drive does not answer. **The read goes
+    on, and its answer comes late** (review round 3: an ordinary picture that a sleeping disk or a busy PC held back was said to be
+    unreadable for good): the item takes it (`TakeLate`) if its file is still the same, the session raises `Changed`, and the panel shows
+    it with nobody touching the page. Until then the file is not read a second time. So no wrong answer is kept; only a drive that never
+    answers leaves the sentence where it is.
+  - A reason that comes late ("The file could not be read: …") stays while the file is tried again, and **the
+    page hears of a late reason once for the file as it is,** whatever the later ones say: who hears of one asks again, and the page and
+    the read would call each other for ever. Late data is always news.
   - `GalleryItem.Info` belongs to one `File`: as soon as the file is another one it is null, and the next look at it reads again.
     Callers that ask at once share one read.
   - **A file that could not be read is said and never kept:** whoever asks next reads again. The item keeps the instance as long as
@@ -1184,19 +1190,23 @@ with their weights and whether they are installed.
   - An EXIF comment that by itself gives not one setting (a camera's, "Screenshot", or the user's own words) is taken out before the
     readers get the texts, whatever workflow is beside it.
   - **A settings text that is a JSON object never reaches the readers** (review round 2: a `<lora:…>` tag in the middle made the whole of
-    it a prompt). In a PNG's `parameters` it is generation data of another program and "could not be read"; in an EXIF comment only
+    it a prompt), also when it is not quite right: zeros and a byte order mark around it, a comma or a comment too many. In a PNG's
+    `parameters` it is generation data of another program and "could not be read"; in an EXIF comment only
     SwarmUI's is (`sui_image_params`), any other is a phone's and counts for nothing.
-  - **The time limit is what keeps a file from costing more than its share, not the limits in front of the readers.** The ported readers
-    walk a text again and again, and a new shape beat every set of limits so far (review rounds 1 and 2). `Read(path, limit)`
-    (`TimedReads`) reads on a thread of its own and gives up when the time is over; the thread ends by itself, and while four such are
-    alive none is started. It has the usual priority as long as somebody waits, and the lowest after that: at the lowest from the start
-    an ordinary picture took more than 2 s on a PC whose cores were all busy.
+  - **The time limit is what keeps anyone from waiting for a file, not the limits in front of the readers.** The ported readers walk a
+    text again and again, and a new shape beat every set of limits so far (review rounds 1 and 2). `Read(path, limit, late)`
+    (`TimedReads`) reads on a thread of its own and stops waiting when the time is over; the thread ends by itself and hands its answer to
+    `late`, and while four such are alive none is started.
+  - **Never give such a thread another priority** (review round 3). The garbage collector stops every thread of the app and waits until
+    each has come to a halt; one of a low priority gets no time while the other cores are busy, and the whole window stood still for
+    6 to 21 s. The four places are what limits the cost.
   - The limits (64,000 characters of settings, 1,000,000 of a graph, 1,000 nodes, 512 properties of a node, 64 characters of an id,
     `MaxGraphWalk`, `MaxHashWalk`) keep the known shapes short, also for whoever reads without a time limit. What else the file holds is
     still read, and a text that was left out is never "no generation data".
 - **Faults of the ported readers that were fixed for the gallery, which holds any file** (#78; they hold for the recipes too): a chunk
-  length that cannot be true ends the reading (it looped for ever); a compressed iTXt chunk is inflated, a plain one with that flag is
-  taken as it is; one text is at most 8 MB, also inflated, a compressed one 2 MB as it stands, all of a file 32 MB in 1,024 chunks
+  length that cannot be true ends the reading (it looped for ever); a compressed iTXt chunk is inflated, a plain one with that flag
+  is taken as it is (`PngChunkReader.AsText`, asked first: UTF-8 or else Latin-1, without control characters, zeros at the end aside),
+  and what is neither a text nor a zlib stream is left out, replaces nothing and is told as "could not be read"; one text is at most 8 MB, also inflated, a compressed one 2 MB as it stands, all of a file 32 MB in 1,024 chunks
   (a picture under 1 MB took 5 GB of memory), and after 1,000,000 chunks of any kind the reading ends; the tracer and the hashes look
   things up instead of walking the list for each LoRA, with the same answers; of a JPEG the first 4 MB are read; "1,5" is no number (it was 15). They open files with `AtomicFile.OpenRead`, which shares
   them: Studio is never why a file cannot be written, renamed or deleted. **Ask such a stream for its `Length` once, never in a loop:** for a

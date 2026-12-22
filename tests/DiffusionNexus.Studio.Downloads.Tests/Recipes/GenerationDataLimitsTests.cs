@@ -174,6 +174,28 @@ public sealed class GenerationDataLimitsTests : IDisposable
         (await ReadAsync(("parameters", settings))).Data.Loras.Select(l => (l.Name, l.Hash)).Should().Equal(("one", "11"), ("TWO", "22"), ("three", "33"), ("four", null));
     }
 
+    // A name that is half a character stops the look at the list, for whoever has to go past it: as before, the data then cannot be read.
+    [Fact]
+    public async Task ABrokenNameInTheHashes_StopsTheLook_ForTheOnesBehindIt()
+    {
+        const string hashes = "Hashes: {\"lora:one\": \"11\", \"\\ud800\": \"22\", \"lora:two\": \"33\"}";
+
+        (await ReadAsync(("parameters", $"a <lora:one:1>\nSteps: 20, {hashes}"))).Data.Loras.Should().ContainSingle().Which.Hash.Should().Be("11");
+        ShouldBeLeftOut(await ReadAsync(("parameters", $"a <lora:two:1>\nSteps: 20, {hashes}")));
+    }
+
+    // Two rows of one name: the last counts, in each place it is named.
+    [Fact]
+    public void TwoRowsOfOneName_AreTheLastOne()
+    {
+        var graph = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>("""
+            {"1":{"class_type":"KSampler","inputs":{"model":["2",0]}},
+             "2":{"class_type":"Lora Loader Stack (rgthree)","inputs":{"lora_01":"first.safetensors","strength_01":0.1,"lora_01":"last.safetensors","strength_01":0.9}}}
+            """)!;
+
+        ComfyUiPromptTracer.Trace(graph, null, 0, 0).Loras.Select(l => (l.Name, l.StrengthModel)).Should().Equal(("last", 0.9), ("last", 0.9));
+    }
+
     [Fact]
     public async Task LongNamesAgainstManyHashes_TakeNoTime()
     {

@@ -2723,7 +2723,7 @@ public class GalleryPageTests : BunitContext
         _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 2);
         _fixture.Picture("c.png", minutes: 1);
         var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        Session.GenerationOf = path =>
+        Session.GenerationOf = (path, _) =>
         {
             reads.Enqueue(Path.GetFileName(path));
             return GenerationDataReader.Read(path);
@@ -2796,7 +2796,7 @@ public class GalleryPageTests : BunitContext
         _marks.Rate(last, "general");
         _marks.Tags[last] = [new GalleryTag("outdoor", 0.9)];
         using var slow = new ManualResetEventSlim();
-        Session.GenerationOf = path =>
+        Session.GenerationOf = (path, _) =>
         {
             if (path == last) slow.Wait(TimeSpan.FromSeconds(20));
             return GenerationDataReader.Read(path);
@@ -2824,7 +2824,7 @@ public class GalleryPageTests : BunitContext
         for (var i = 0; i < 51; i++) _fixture.PictureMadeWith($"{i:00}.png", $"picture {i:00}\nSteps: 20", minutes: 100 - i);
         using var hold = new ManualResetEventSlim();
         var started = 0;
-        Session.GenerationOf = path =>
+        Session.GenerationOf = (path, _) =>
         {
             Interlocked.Increment(ref started);
             hold.Wait(TimeSpan.FromSeconds(20));
@@ -2841,6 +2841,89 @@ public class GalleryPageTests : BunitContext
 
         Eventually(viewer, () => Prompt(viewer).Should().Be("picture 50"));
         started.Should().BeLessThanOrEqualTo(3);
+    }
+
+    // Review round 3: an ordinary picture that a sleeping disk held back for 3 seconds was said to be unreadable for good.
+    [Fact]
+    public async Task APictureThatTakesLongerThanAnyoneWaits_ShowsItsDataWhenItComes_WithNobodyTouchingThePage()
+    {
+        _fixture.PictureMadeWith("a.png", "a red fox\nSteps: 20", minutes: 2);
+        _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 1);
+        using var disk = new ManualResetEventSlim();
+        var timed = new TimedReads(4);
+        var opened = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Session.GenerationOf = (path, late) =>
+        {
+            var isSlow = path.EndsWith("a.png", StringComparison.Ordinal);
+            return timed.Run(() =>
+            {
+                opened.Enqueue(Path.GetFileName(path));
+                if (isSlow) disk.Wait(TimeSpan.FromSeconds(30));
+                return GenerationDataReader.Read(path);
+            }, isSlow ? TimeSpan.FromMilliseconds(200) : TimeSpan.FromSeconds(20), late);
+        };
+        var cut = RenderWithTiles(2);
+        var viewer = OpenViewer(cut, "a.png");
+        Eventually(viewer, () => viewer.Find(".gen-note").TextContent.Should().Be("The generation data in this file could not be read."));
+
+        // Away and back: it is still being read.
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
+        await viewer.InvokeAsync(Docked.Session.Previous);
+        Eventually(viewer, () => viewer.FindAll(".gen-note").Should().HaveCount(1));
+
+        disk.Set();
+
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+        opened.Should().Equal("a.png", "b.png");
+    }
+
+    // The last round: 25 reads and 25 draws in 3 seconds, with nobody touching the page.
+    [Fact]
+    public async Task ReasonsThatTakeTurns_DoNotKeepThePageReading_AndDataIsStillShownByItself()
+    {
+        _fixture.Picture("a.png", minutes: 2);
+        _fixture.Picture("b.png", minutes: 1);
+        var late = new System.Collections.Concurrent.ConcurrentQueue<Action<GenerationRead>>();
+        var reads = 0;
+        Session.GenerationOf = (path, take) =>
+        {
+            if (!path.EndsWith("a.png", StringComparison.Ordinal)) return GenerationDataReader.Read(path);
+
+            Interlocked.Increment(ref reads);
+            late.Enqueue(take);
+            return new GenerationRead(new ImageRecipeData(), null, GenerationReadState.TookTooLong, "It takes long.");
+        };
+        var cut = RenderWithTiles(2);
+        var viewer = OpenViewer(cut, "a.png");
+
+        // Answers every read that starts, with another reason each time, until none starts any more.
+        async Task AnswerAll()
+        {
+            for (var quiet = 0; quiet < 10 && reads < 20; quiet++)
+            {
+                await Task.Delay(30);
+                if (!late.TryDequeue(out var take)) continue;
+                take(new GenerationRead(new ImageRecipeData(), null, GenerationReadState.NotReadable, reads % 2 == 0 ? "B" : "A", IsFileFault: true));
+                quiet = 0;
+            }
+        }
+
+        await AnswerAll();
+        reads.Should().Be(2, "the look, and the one the page asks for when it hears of the first reason; the second reason is no news");
+        Eventually(viewer, () => viewer.Find(".gen-note").TextContent.Should().StartWith("The file could not be read: "));
+
+        // The next look tries once more, and what comes then is shown.
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        Eventually(viewer, () => viewer.Find(".gen-note").TextContent.Should().Be("No generation data in this file"));
+        await viewer.InvokeAsync(Docked.Session.Previous);
+        await Wait.Until(() => !late.IsEmpty, "the third read");
+        await Task.Delay(100);
+        reads.Should().Be(3);
+        late.TryDequeue(out var last).Should().BeTrue();
+        await Task.Run(() => last!(new GenerationRead(new ImageRecipeData { Prompt = "a red fox" }, null, GenerationReadState.Read, null)));
+
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
     }
 
     // Review round 2: a drive that does not answer held up every picture after it.
@@ -2881,7 +2964,7 @@ public class GalleryPageTests : BunitContext
         _fixture.Picture("b.png", minutes: 1);
         using var hold = new ManualResetEventSlim();
         var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        Session.GenerationOf = path =>
+        Session.GenerationOf = (path, _) =>
         {
             reads.Enqueue(Path.GetFileName(path));
             hold.Wait(TimeSpan.FromSeconds(10));
@@ -2927,7 +3010,7 @@ public class GalleryPageTests : BunitContext
         _fixture.PictureMadeWith("c.png", "a white owl\nSteps: 9", minutes: 1);
         _mode.Mode = ContentMode.Sfw;
         var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        Session.GenerationOf = path =>
+        Session.GenerationOf = (path, _) =>
         {
             reads.Enqueue(Path.GetFileName(path));
             return GenerationDataReader.Read(path);
@@ -2978,10 +3061,10 @@ public class GalleryPageTests : BunitContext
         var (cut, _) = RenderThreeUnchecked();
         using var hold = new ManualResetEventSlim();
         var read = Session.GenerationOf;
-        Session.GenerationOf = path =>
+        Session.GenerationOf = (path, late) =>
         {
             hold.Wait(TimeSpan.FromSeconds(10));
-            return read(path);
+            return read(path, late);
         };
         var viewer = OpenViewer(cut, "a.png");
         await Task.Delay(100); // whatever opening it still asks for
@@ -3085,9 +3168,9 @@ public class GalleryPageTests : BunitContext
         await Switch(cut, ContentMode.Nsfw);
         using var hold = new ManualResetEventSlim();
         var read = Session.GenerationOf;
-        Session.GenerationOf = path =>
+        Session.GenerationOf = (path, late) =>
         {
-            var answer = read(path);
+            var answer = read(path, late);
             hold.Wait(TimeSpan.FromSeconds(10));
             return answer;
         };
@@ -3124,7 +3207,7 @@ public class GalleryPageTests : BunitContext
         _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 1);
         var started = 0;
         using var slow = new ManualResetEventSlim();
-        Session.GenerationOf = path =>
+        Session.GenerationOf = (path, _) =>
         {
             Interlocked.Increment(ref started);
             if (path.EndsWith("a.png", StringComparison.Ordinal)) slow.Wait(TimeSpan.FromSeconds(10));

@@ -18,7 +18,7 @@ public enum RecipeFileFormat
 /// for a JPEG, its EXIF UserComment).
 /// </summary>
 /// <param name="ParametersFromExif">The <c>parameters</c> text is an EXIF comment: a camera may have written it (#78).</param>
-/// <param name="IsLeftOut">A text the readers use is in the file and was too long to be read.</param>
+/// <param name="IsLeftOut">A text the readers use is in the file and was too long to be read, or was no text.</param>
 internal sealed record RecipeFileText(
     RecipeFileFormat Format, IReadOnlyDictionary<string, string> Texts, bool ParametersFromExif = false, bool IsLeftOut = false);
 
@@ -78,7 +78,7 @@ internal static class RecipeFileReader
     }
 
     /// <summary>The data of the first <c>eXIf</c> chunk, or null. Image data chunks are skipped, not read.</summary>
-    private static byte[]? ReadPngExifChunk(string filePath)
+    internal static byte[]? ReadPngExifChunk(string filePath, int maxChunks = PngChunkReader.MaxChunks)
     {
         using var stream = AtomicFile.OpenRead(filePath);
         using var reader = new BinaryReader(stream);
@@ -87,7 +87,7 @@ internal static class RecipeFileReader
 
         // Asked once, as in PngChunkReader.
         var end = stream.Length;
-        for (var chunks = 0; chunks < PngChunkReader.MaxChunks && stream.Position + 8 <= end; chunks++)
+        for (var chunks = 0; chunks < maxChunks && stream.Position + 8 <= end; chunks++)
         {
             stream.ReadExactly(header);
             var length = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header);
