@@ -101,6 +101,13 @@ public abstract class SettingsSectionContext : BunitContext
             if (Gate is { } gate) await gate.Task;
             return await _disk.FindUnreachableAsync(paths);
         }
+
+        // Asked together with the look above: not a second look.
+        public async Task<IReadOnlySet<string>> FindGoneAsync(IReadOnlyList<string> paths)
+        {
+            if (Gate is { } gate) await gate.Task;
+            return await _disk.FindGoneAsync(paths);
+        }
     }
 
     /// <summary>Answers <see cref="Answer"/>; while <see cref="Gate"/> is set, only once it is completed.</summary>

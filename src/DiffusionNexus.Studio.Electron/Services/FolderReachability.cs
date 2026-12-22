@@ -8,6 +8,13 @@ public interface IFolderReachability
 {
     /// <summary>The folders that are not there, case ignored. Never on the caller's thread; never throws for a path.</summary>
     Task<IReadOnlySet<string>> FindUnreachableAsync(IReadOnlyList<string> paths);
+
+    /// <summary>
+    /// The folders that no longer exist (#73): not there, while the root of their path is. A folder on a drive or share that
+    /// is away is not among them, nor a path that is blank, not a full path, or cannot be read as one. Case ignored. Never on
+    /// the caller's thread; never throws for a path.
+    /// </summary>
+    Task<IReadOnlySet<string>> FindGoneAsync(IReadOnlyList<string> paths);
 }
 
 /// <inheritdoc />
@@ -16,4 +23,24 @@ public sealed class FolderReachability : IFolderReachability
     // On the thread pool: Directory.Exists blocks until Windows gives up on a dead network path.
     public Task<IReadOnlySet<string>> FindUnreachableAsync(IReadOnlyList<string> paths) =>
         Task.Run<IReadOnlySet<string>>(() => paths.Where(p => !Directory.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+    public Task<IReadOnlySet<string>> FindGoneAsync(IReadOnlyList<string> paths) =>
+        Task.Run<IReadOnlySet<string>>(() => paths.Where(IsGone).ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+    private static bool IsGone(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return false;
+
+        try
+        {
+            // The root of the drive or share: without it, the folder may well be there again tomorrow.
+            var root = Path.GetPathRoot(Path.GetFullPath(path));
+            return !string.IsNullOrEmpty(root) && !Directory.Exists(path) && Directory.Exists(root);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException
+                                      or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
