@@ -3,15 +3,17 @@
 @using DiffusionNexus.Studio.Electron.Services.Gallery
 
 @* One picture or video in the Gallery's grid (#74): the small preview every file gets, its name on hover, a badge when it
-   is NSFW (#75; only NSFW mode shows such a tile at all), and its star (#77), which only asks: the page saves it. *@
+   is NSFW (#75; only NSFW mode shows such a tile at all), and its star (#77), which only asks: the page saves it. In SFW mode a file
+   nobody has checked is blurred (#89), says so, and has a button that asks to show it. *@
 @{
     // What this render shows; ShouldRender compares the next item with it.
     var file = _renderedFile = Item.File;
     var isNsfw = _renderedNsfw = Item.Verdict.IsNsfw;
     var isFavorite = _renderedFavorite = Item.Favorite;
+    var isBlurred = _renderedBlurred = Item.IsBlurred;
     _rendered = Item;
 }
-<div class="ga-tile" title="@Item.Title">
+<div class="@(isBlurred ? "ga-tile ga-blur" : "ga-tile")" title="@Item.Title">
     <DatasetThumb Media="file.Media" />
     @if (isNsfw)
     {
@@ -19,6 +21,15 @@
     }
     <span class="ga-name">@Item.Title</span>
     <TileTool>
+        @if (isBlurred)
+        {
+            @* A click on the words goes to the tile (app.css): only the button is a tool. *@
+            <span class="ga-cover">
+                <span class="ga-not-checked">Not checked</span>
+                <button type="button" class="ga-show" title="@ViewerWords.WhyBlurred(file.Media.IsVideo)" aria-label="Show @Item.Title"
+                        @onclick="() => OnShow.InvokeAsync(Item)">Show</button>
+            </span>
+        }
         <button type="button" class="ga-star" title="@(isFavorite ? "Remove from favorites" : "Favorite")"
                 aria-label="@(isFavorite ? $"Remove {Item.Title} from favorites" : $"Favorite {Item.Title}")" aria-pressed="@(isFavorite ? "true" : "false")"
                 @onclick="() => OnFavorite.InvokeAsync(Item)">@(isFavorite ? "★" : "☆")</button>
@@ -31,15 +42,19 @@
     /// <summary>A click on the star.</summary>
     [Parameter] public EventCallback<GalleryItem> OnFavorite { get; set; }
 
+    /// <summary>A click on "Show": the user wants to see this picture that SFW mode blurs.</summary>
+    [Parameter] public EventCallback<GalleryItem> OnShow { get; set; }
+
     private GalleryItem? _rendered;
     private DiffusionNexus.Studio.Core.Gallery.GalleryFile? _renderedFile;
     private bool _renderedNsfw;
     private bool _renderedFavorite;
+    private bool _renderedBlurred;
 
     /// <summary>
-    /// Another item, or the item's file, badge or star changed. The grid renders every drawn tile on each click; this one then costs nothing.
+    /// Another item, or the item's file, badge, star or blur changed. The grid renders every drawn tile on each click; this one then costs nothing.
     /// </summary>
     protected override bool ShouldRender() =>
         !ReferenceEquals(Item, _rendered) || !ReferenceEquals(Item.File, _renderedFile) || Item.Verdict.IsNsfw != _renderedNsfw
-        || Item.Favorite != _renderedFavorite;
+        || Item.Favorite != _renderedFavorite || Item.IsBlurred != _renderedBlurred;
 }

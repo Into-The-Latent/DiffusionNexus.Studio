@@ -6289,6 +6289,82 @@ button.rp-title:hover {
     top: 25px;
 }
 
+/* In SFW mode, a file nobody has checked (#89): its picture blurred, enlarged so the blur has no soft edge, and clipped by .ds-thumb.
+   The blur grows with the tile size (--tile, on the grid): at 360 px a fixed one would leave the picture readable. No hover, focus or
+   click on the tile takes it away. Never dragged (as the cards since #63): a drag picture is the sharp bitmap, without the blur. The img
+   also carries draggable="false"; this is the second guard. */
+.ga-blur .ds-thumb img,
+.ga-blur .ds-thumb video {
+    filter: blur(calc(var(--tile, 180px) * .16)) saturate(.7);
+    transform: scale(1.25);
+    -webkit-user-drag: none;
+    user-select: none;
+}
+
+/* "MKV" or "No preview" stands above the words, not behind them. */
+.ga-blur .ds-film,
+.ga-blur .ds-thumb .ds-nopic {
+    align-items: flex-start;
+    padding-top: 18%;
+}
+
+/* Only the button takes the mouse: a click on the words is one on the tile. */
+.ga-cover {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    pointer-events: none;
+}
+
+.ga-not-checked {
+    max-width: 100%;
+    color: #fff;
+    font-size: 11px;
+    text-align: center;
+    text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+
+.ga-show {
+    max-width: 100%;
+    padding: 3px 11px;
+    border: 1px solid #777;
+    border-radius: 6px;
+    background: rgba(20, 20, 20, .8);
+    color: #fff;
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.ga-show:hover {
+    background: #444;
+}
+
+/* A real button beside the sentence, not words of it. */
+.ga-unblur-all,
+.ga-blur-again {
+    margin-left: 6px;
+    padding: 2px 9px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #222;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.ga-unblur-all:hover,
+.ga-blur-again:hover {
+    border-color: #6a6a6a;
+}
+
 .ga-count {
     align-self: center;
     margin-left: 10px;

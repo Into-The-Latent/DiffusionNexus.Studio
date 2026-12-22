@@ -268,6 +268,19 @@ public class GalleryPageTests : BunitContext
     [InlineData(0, 0, null)]
     public void WhatIsNotChecked_NamesBothKinds(int pictures, int videos, string? text) => GalleryPage.NotCheckedText(pictures, videos).Should().Be(text);
 
+    // #89. The numbers are those of NSFW mode, also when only some of them are blurred.
+    [Theory]
+    [InlineData(1400, 2, true, "1,400 pictures and 2 videos are not checked for NSFW, so SFW mode blurs them.", "Show them")]
+    [InlineData(1400, 2, false, "1,400 pictures and 2 videos are not checked for NSFW. You chose to see them.", "Blur them again")]
+    [InlineData(1, 0, true, "1 picture is not checked for NSFW, so SFW mode blurs it.", "Show it")]
+    [InlineData(0, 1, false, "1 video is not checked for NSFW. You chose to see it.", "Blur it again")]
+    [InlineData(0, 0, true, null, null)]
+    public void WhatIsNotChecked_SaysInSfwModeWhetherItIsBlurred(int pictures, int videos, bool isBlurring, string? text, string? button)
+    {
+        GalleryPage.NotCheckedText(pictures, videos, isBlurring).Should().Be(text);
+        if (button is not null) GalleryPage.BlurButtonText(pictures + videos, isBlurring).Should().Be(button);
+    }
+
     [Fact]
     public void AMissingFolder_IsNamedAboveTheOthersPictures()
     {
@@ -379,7 +392,7 @@ public class GalleryPageTests : BunitContext
         Note(cut, ".hidden-note").Should().Be("2 hidden by SFW mode");
         Note(cut, ".ga-count").Should().Be("2 pictures · 1 video");
         Note(cut, ".sbar-all").Should().Be("Select all 3");
-        Note(cut, ".ga-unchecked").Should().Be("1 picture and 1 video are not checked for NSFW.");
+        UncheckedLine(cut).Should().Be(("1 picture and 1 video are not checked for NSFW, so SFW mode blurs them.", "ga-unblur-all", "Show them"));
         cut.Markup.Should().NotContain("explicit").And.NotContain("questionable");
         cut.Find(".sbar-all").Click();
         Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("3 selected"));
@@ -397,7 +410,195 @@ public class GalleryPageTests : BunitContext
         Note(cut, ".ga-count").Should().Be("4 pictures · 1 video");
         Note(cut, ".sbar-all").Should().Be("Select all 5");
         Note(cut, ".hidden-note").Should().BeNull();
-        Note(cut, ".ga-unchecked").Should().Be("1 picture and 1 video are not checked for NSFW.", "in both modes");
+        UncheckedLine(cut).Should().Be(("1 picture and 1 video are not checked for NSFW.", null, null), "in both modes");
+    }
+
+    // ---------- blurred in SFW mode, because nobody has checked it (#89) ----------
+
+    /// <summary>The line that counts the unchecked files, and the button in it.</summary>
+    private static (string? Text, string? Button, string? Label) UncheckedLine(IRenderedComponent<IComponent> cut)
+    {
+        if (cut.FindAll(".ga-unchecked").SingleOrDefault() is not { } line) return (null, null, null);
+
+        var button = line.QuerySelectorAll("button").SingleOrDefault();
+        button?.GetAttribute("type").Should().Be("button");
+        return (line.FirstChild!.TextContent.Trim(), button?.ClassName, button?.TextContent);
+    }
+
+    /// <summary>The tiles drawn blurred, each with the words and the button that say so; no other tile has any of the three.</summary>
+    private static IEnumerable<string?> BlurredTiles(IRenderedComponent<IComponent> cut)
+    {
+        var tiles = cut.FindAll(".sgrid-tile").ToList();
+        foreach (var tile in tiles)
+        {
+            var isBlurred = tile.QuerySelector(".ga-tile")!.ClassList.Contains("ga-blur");
+            (tile.QuerySelectorAll(".ga-show").Length, tile.QuerySelectorAll(".ga-not-checked").Length).Should().Be(isBlurred ? (1, 1) : (0, 0));
+        }
+
+        return tiles.Where(t => t.QuerySelector(".ga-blur") is not null).Select(t => t.GetAttribute("aria-label"));
+    }
+
+    private static void ClickShow(IRenderedComponent<IComponent> cut, string title) => cut.InvokeAsync(() =>
+        cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == title).QuerySelector(".ga-show")!.Click()).GetAwaiter().GetResult();
+
+    private IRenderedComponent<IComponent> RenderFiveInSfwMode()
+    {
+        FiveFiles();
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderWithTiles(3);
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+
+        // Nobody clicks a tile in the moment it comes.
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        return cut;
+    }
+
+    [Fact]
+    public void InSfwMode_ATileNobodyHasChecked_IsBlurred_SaysSo_AndHasAButton()
+    {
+        var cut = RenderFiveInSfwMode();
+
+        BlurredTiles(cut).Should().Equal("new.png", "clip.mp4");
+        var tile = cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == "new.png");
+        tile.QuerySelector(".ga-not-checked")!.TextContent.Should().Be("Not checked");
+        var button = tile.QuerySelector(".ga-show")!;
+        (button.TagName, button.GetAttribute("type"), button.TextContent, button.GetAttribute("aria-label"), button.GetAttribute("title"))
+            .Should().Be(("BUTTON", "button", "Show", "Show new.png", "Blurred in SFW mode: nobody has checked this picture for NSFW yet."));
+        button.Closest(".tile-tool").Should().NotBeNull("a double-click on it opens nothing either");
+        tile.QuerySelector(".ga-name")!.TextContent.Should().Be("new.png");
+        tile.QuerySelector(".ga-star").Should().NotBeNull();
+        tile.QuerySelector("img")!.GetAttribute("draggable").Should().Be("false", "a drag picture is the sharp one");
+        cut.FindAll(".ga-show")[1].GetAttribute("title").Should().Be("Blurred in SFW mode: nobody has checked this video for NSFW yet.");
+        cut.FindAll("video[autoplay], video[controls]").Should().BeEmpty();
+    }
+
+    // The markup of a checked picture's tile, as it was before #89.
+    [Fact]
+    public void ATileThatIsNotBlurred_IsAsItWas()
+    {
+        var cut = RenderFiveInSfwMode();
+
+        var tile = cut.Find(".ga-tile");
+        (tile.ClassName, tile.GetAttribute("title")).Should().Be(("ga-tile", "sensitive.png"));
+        tile.Children.Select(c => c.ClassName!.Trim()).Should().Equal("ds-thumb", "ga-name", "tile-tool");
+        tile.QuerySelector(".tile-tool")!.Children.Select(c => c.ClassName).Should().Equal("ga-star");
+    }
+
+    [Fact]
+    public async Task NsfwMode_BlursNothing_AndBackItIsBlurredAgain()
+    {
+        var cut = RenderFiveInSfwMode();
+
+        await Switch(cut, ContentMode.Nsfw);
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(5));
+        BlurredTiles(cut).Should().BeEmpty();
+        UncheckedLine(cut).Should().Be(("1 picture and 1 video are not checked for NSFW.", null, null));
+
+        await Switch(cut, ContentMode.Sfw);
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("new.png", "clip.mp4"));
+    }
+
+    [Fact]
+    public async Task Show_UnblursThatTile_AndNeitherSelectsNorOpensIt_NorDrawsAnother()
+    {
+        var cut = RenderFiveInSfwMode();
+        SelectTile(cut, 0, 1);
+        var others = cut.FindComponents<GalleryTile>().Where(t => t.Instance.Item.Title != "new.png").ToList();
+        var renders = others.Select(t => t.RenderCount).ToList();
+        var arrangements = Session.Arrangements;
+
+        ClickShow(cut, "new.png");
+
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("clip.mp4"));
+        others.Select(t => t.RenderCount).Should().Equal(renders);
+        Session.Arrangements.Should().Be(arrangements);
+        Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("sensitive.png");
+        Docked.Session.Should().BeNull();
+        UncheckedLine(cut).Should().Be(("1 picture and 1 video are not checked for NSFW, so SFW mode blurs them.", "ga-unblur-all", "Show them"), "one is blurred still");
+
+        // The button had the keyboard focus, and is gone.
+        await Wait.Until(() => JSInterop.Invocations["dnShell.focusIfNone"].Count > 0, "the focus");
+
+        ClickShow(cut, "clip.mp4");
+        Eventually(cut, () => BlurredTiles(cut).Should().BeEmpty());
+        UncheckedLine(cut).Should().Be(("1 picture and 1 video are not checked for NSFW. You chose to see them.", "ga-blur-again", "Blur them again"));
+    }
+
+    [Fact]
+    public async Task TheButtonBesideTheNumber_ShowsThemAll_AndBlursThemAgain()
+    {
+        var cut = RenderFiveInSfwMode();
+
+        cut.Find(".ga-unblur-all").Click();
+        Eventually(cut, () => BlurredTiles(cut).Should().BeEmpty());
+        UncheckedLine(cut).Should().Be(("1 picture and 1 video are not checked for NSFW. You chose to see them.", "ga-blur-again", "Blur them again"));
+
+        // The other button stands where this one was: the second click of a double-click.
+        _clock.Advance(TimeSpan.FromMilliseconds(390));
+        cut.Find(".ga-blur-again").Click();
+        await Task.Delay(50);
+        BlurredTiles(cut).Should().BeEmpty();
+
+        _clock.Advance(TimeSpan.FromMilliseconds(20));
+        cut.Find(".ga-blur-again").Click();
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("new.png", "clip.mp4"));
+        UncheckedLine(cut).Button.Should().Be("ga-unblur-all");
+        cut.FindAll(".sgrid-tile").Should().HaveCount(3);
+        Note(cut, ".ga-count").Should().Be("2 pictures · 1 video", "a blurred picture is a shown one");
+    }
+
+    // As the star's (review round 1 of #77): a new picture moved the tiles while the mouse was on its way.
+    [Fact]
+    public async Task Show_RightAfterAnotherTileSlidIn_IsNotTaken()
+    {
+        var cut = RenderFiveInSfwMode();
+        _fixture.Picture("newest.png", minutes: 9);
+        await Refreshed(cut);
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("newest.png", "new.png", "clip.mp4"));
+
+        _clock.Advance(TimeSpan.FromMilliseconds(390));
+        ClickShow(cut, "newest.png");
+        await Task.Delay(50);
+        BlurredTiles(cut).Should().HaveCount(3);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(20));
+        ClickShow(cut, "newest.png");
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("new.png", "clip.mp4"));
+    }
+
+    [Fact]
+    public void ALongGalleryNobodyHasChecked_DrawsOnlyWhatIsNearTheView_AndUnblursAll()
+    {
+        for (var i = 0; i < 300; i++) _fixture.Picture($"p{i:000}.png", minutes: i);
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().NotBeEmpty());
+        var drawn = cut.FindAll(".sgrid-tile").Count;
+        drawn.Should().BeLessThan(300);
+        BlurredTiles(cut).Should().HaveCount(drawn);
+        UncheckedLine(cut).Text.Should().Be("300 pictures are not checked for NSFW, so SFW mode blurs them.");
+
+        cut.Find(".ga-unblur-all").Click();
+
+        Eventually(cut, () => BlurredTiles(cut).Should().BeEmpty());
+        cut.FindAll(".sgrid-tile").Should().HaveCount(drawn);
+        Session.View!.Blurred.Should().Be(0);
+    }
+
+    [Fact]
+    public void SafeFromTheBar_EndsTheBlur_AndNsfwHidesThePicture()
+    {
+        var cut = RenderFiveInSfwMode();
+        SelectTile(cut, 1, 1);
+
+        MarkSelectionAs(cut, "Safe");
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("clip.mp4"));
+        Eventually(cut, () => UncheckedLine(cut).Text.Should().Be("1 video is not checked for NSFW, so SFW mode blurs it."));
+
+        SelectTile(cut, 2, 1);
+        MarkSelectionAs(cut, "NSFW");
+        Eventually(cut, () => Names(cut).Should().Equal("sensitive.png", "new.png"));
+        UncheckedLine(cut).Text.Should().BeNull();
     }
 
     [Fact]
