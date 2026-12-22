@@ -18,7 +18,7 @@ public enum RecipeFileFormat
 /// for a JPEG, its EXIF UserComment).
 /// </summary>
 /// <param name="ParametersFromExif">The <c>parameters</c> text is an EXIF comment: a camera may have written it (#78).</param>
-/// <param name="IsLeftOut">A text the readers use is in the file and was too long to be read.</param>
+/// <param name="IsLeftOut">A text the readers use is in the file and was too long to be read, or was no text.</param>
 internal sealed record RecipeFileText(
     RecipeFileFormat Format, IReadOnlyDictionary<string, string> Texts, bool ParametersFromExif = false, bool IsLeftOut = false);
 

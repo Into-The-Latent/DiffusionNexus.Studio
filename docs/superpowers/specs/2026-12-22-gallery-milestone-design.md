@@ -456,6 +456,14 @@ Review round 3 (2026-12-22):
 - A text flagged as compressed was lost when it was not clean (a zero at its end, Latin-1 letters), and JSON settings with a zero, a byte
   order mark or a comma too many were still a prompt.
 
+Last round (2026-12-22):
+
+- Two reasons that took turns ("the network path was not found", "the network name is no longer available") kept the page reading and drawing.
+  A late reason is told once for the file as it is.
+- Bytes flagged as compressed that are gzip or raw deflate became a prompt of garbage, in the place of a good one. They are left out.
+- Without a test: `GalleryItem.ReadSize` puts size and data together also when the size is known already. The gap it closes lies between two
+  lines of another call, and only a hook made for it could hit it.
+
 ### #79 to #84
 
 Designed when their turn comes; the issues hold scope and rules.

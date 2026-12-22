@@ -173,10 +173,13 @@ key M toggles it; nothing of that is saved. No cache: the file is read each time
 36. **A read that was given up hands in its answer when it ends** (instead of "keeps `TookTooLong` until the file changes" in 27): through a
     callback of `Read(path, limit, late)`, once, never for a read that ended in time. The session takes it if the item still has the same
     file and the window is there, and the panel shows it by itself. While it is awaited the file is not read again.
-37. **A reason that comes late stays while the file is tried again,** and the same reason again raises nothing: a server that is gone is
-    looked for for some 20 s each time, and the page asks again whenever it hears of a change.
-38. **A text flagged as compressed** (instead of 32): what does not begin like a zlib stream is a text as it is, clean or not, as before #78;
-    what begins like one is a text when it is clean UTF-8, else it is inflated, else skipped.
+37. **A reason that comes late stays while the file is tried again, and is told once for the file as it is** (last round: two reasons that
+    took turns kept the page reading and drawing). A server that is gone is looked for for some 20 s each time, and the page asks again
+    whenever it hears of a change. The newest reason is there for the next look; late data is always told.
+38. **A text flagged as compressed** (instead of 32; last round): zeros at the end are trimmed; valid UTF-8, or else Latin-1, without control
+    characters other than tab, line feed and carriage return is the text; else what begins like a zlib stream is inflated; all else is
+    skipped (gzip, raw deflate). A skipped text replaces none that was read before it, and a skipped `prompt` or `parameters` makes the
+    answer "could not be read" when the file gives nothing.
 39. **JSON settings are recognised also when they are not quite right:** zeros, a byte order mark (also as the three letters it is in a
     Latin-1 chunk) and white space around them, trailing commas and comments.
 

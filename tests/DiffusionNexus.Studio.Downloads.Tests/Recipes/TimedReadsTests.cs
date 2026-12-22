@@ -125,6 +125,32 @@ public sealed class TimedReadsTests
         (late.Last().State, late.Last().Error).Should().Be((GenerationReadState.NotReadable, "odd"));
     }
 
+    // Whoever takes the answer may wait for somebody who asks here: under the lock of this class the two would wait for each other.
+    [Fact]
+    public void WhoeverTakesALateAnswer_IsNotUnderTheLock()
+    {
+        var timed = new TimedReads(4);
+        using var end = new ManualResetEventSlim();
+        Thread? thread = null;
+        var isAnswered = false;
+        timed.Run(() =>
+        {
+            thread = Thread.CurrentThread;
+            end.Wait(Long);
+            return Answer;
+        }, Short, _ =>
+        {
+            var other = new Thread(() => timed.Run(() => Answer, Long, NeverLate)) { IsBackground = true };
+            other.Start();
+            isAnswered = other.Join(TimeSpan.FromSeconds(5));
+        });
+
+        end.Set();
+
+        thread!.Join(Long).Should().BeTrue();
+        isAnswered.Should().BeTrue();
+    }
+
     // Review round 3: without the second look each lost race would have taken one of the four places for good.
     [Fact]
     public void AReadThatEnds_WhileItIsBeingGivenUp_IsAnAnswerInTime()

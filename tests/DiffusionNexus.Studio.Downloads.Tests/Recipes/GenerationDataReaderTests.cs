@@ -267,6 +267,20 @@ public sealed class GenerationDataReaderTests : IDisposable
         ReadWithComment(Graph, """{"filter":0}""").Data.Should().BeEquivalentTo(ReadPng(("prompt", Graph)).Data);
     }
 
+    // There was something under that name, and it is no text: that is not nothing.
+    [Theory]
+    [InlineData("prompt", GenerationReadState.NotReadable)]
+    [InlineData("parameters", GenerationReadState.NotReadable)]
+    [InlineData("workflow", GenerationReadState.NoData)]
+    public void AFlaggedTextThatIsNone_IsNotSaidToBeNoData(string key, GenerationReadState state)
+    {
+        var path = Write("x.png", RecipeTestFiles.PngOfChunks(RecipeTestFiles.Chunk("iTXt", [.. Encoding.UTF8.GetBytes(key), 0, 1, 0, 0, 0, 0x4B, 0x54, 0x28, 0x4A, 0x01, 0x51])));
+
+        var read = GenerationDataReader.Read(path);
+
+        (read.State, read.IsFileFault, read.Data.Prompt).Should().Be((state, false, null));
+    }
+
     // Review round 2: "No generation data", and that was kept.
     [Fact]
     public void AWorkflowThatIsTooLong_IsNotSaidToBeNone()

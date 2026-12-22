@@ -570,6 +570,40 @@ public sealed class GallerySessionTests : IDisposable
         (item.Info!.Prompt, changes).Should().Be(("a fox", 2));
     }
 
+    // The last round: with two reasons that take turns each one was news.
+    [Fact]
+    public async Task ReasonsThatComeLate_AreNewsOnce_ForTheFileAsItIs_AndDataAlways()
+    {
+        var item = await OneItemAsync();
+        var reads = EveryReadTakesTooLong();
+        var changes = 0;
+        for (var i = 0; i < 4; i++)
+        {
+            await _session.LoadGenerationAsync(item, OnScreen);
+            _session.Changed += Count;
+            reads[i].Late(Locked with { Error = i % 2 == 0 ? "A" : "B" });
+            _session.Changed -= Count;
+            item.Info!.Note.Should().Be($"The file could not be read: {(i % 2 == 0 ? "A" : "B")}", "the newest reason is there for the next look");
+        }
+
+        changes.Should().Be(1);
+
+        await _session.LoadGenerationAsync(item, OnScreen);
+        _session.Changed += Count;
+        reads[4].Late(Made("a fox"));
+        changes.Should().Be(2);
+
+        // Another file has its own first time.
+        _fixture.Picture("a.png", width: 9, height: 9);
+        await _session.RefreshAsync();
+        await _session.LoadGenerationAsync(item, OnScreen);
+        changes = 0;
+        reads[5].Late(Locked);
+        changes.Should().Be(1);
+
+        void Count() => changes++;
+    }
+
     // The very work of the app: a file that takes for ever costs the next picture the limit, not more.
     [Fact]
     public async Task AFileThatTakesForEver_GivesItsTurnBack()

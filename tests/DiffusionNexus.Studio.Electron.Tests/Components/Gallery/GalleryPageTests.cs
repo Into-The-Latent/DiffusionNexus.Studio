@@ -2538,6 +2538,54 @@ public class GalleryPageTests : BunitContext
         opened.Should().Equal("a.png", "b.png");
     }
 
+    // The last round: 25 reads and 25 draws in 3 seconds, with nobody touching the page.
+    [Fact]
+    public async Task ReasonsThatTakeTurns_DoNotKeepThePageReading_AndDataIsStillShownByItself()
+    {
+        _fixture.Picture("a.png", minutes: 2);
+        _fixture.Picture("b.png", minutes: 1);
+        var late = new System.Collections.Concurrent.ConcurrentQueue<Action<GenerationRead>>();
+        var reads = 0;
+        Session.GenerationOf = (path, take) =>
+        {
+            if (!path.EndsWith("a.png", StringComparison.Ordinal)) return GenerationDataReader.Read(path);
+
+            Interlocked.Increment(ref reads);
+            late.Enqueue(take);
+            return new GenerationRead(new ImageRecipeData(), null, GenerationReadState.TookTooLong, "It takes long.");
+        };
+        var cut = RenderWithTiles(2);
+        var viewer = OpenViewer(cut, "a.png");
+
+        // Answers every read that starts, with another reason each time, until none starts any more.
+        async Task AnswerAll()
+        {
+            for (var quiet = 0; quiet < 10 && reads < 20; quiet++)
+            {
+                await Task.Delay(30);
+                if (!late.TryDequeue(out var take)) continue;
+                take(new GenerationRead(new ImageRecipeData(), null, GenerationReadState.NotReadable, reads % 2 == 0 ? "B" : "A", IsFileFault: true));
+                quiet = 0;
+            }
+        }
+
+        await AnswerAll();
+        reads.Should().Be(2, "the look, and the one the page asks for when it hears of the first reason; the second reason is no news");
+        Eventually(viewer, () => viewer.Find(".gen-note").TextContent.Should().StartWith("The file could not be read: "));
+
+        // The next look tries once more, and what comes then is shown.
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        Eventually(viewer, () => viewer.Find(".gen-note").TextContent.Should().Be("No generation data in this file"));
+        await viewer.InvokeAsync(Docked.Session.Previous);
+        await Wait.Until(() => !late.IsEmpty, "the third read");
+        await Task.Delay(100);
+        reads.Should().Be(3);
+        late.TryDequeue(out var last).Should().BeTrue();
+        await Task.Run(() => last!(new GenerationRead(new ImageRecipeData { Prompt = "a red fox" }, null, GenerationReadState.Read, null)));
+
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+    }
+
     // Review round 2: a drive that does not answer held up every picture after it.
     [Fact]
     public async Task ANeighbourWhoseDriveDoesNotAnswer_HoldsBackNothingOfTheOpenPicture()

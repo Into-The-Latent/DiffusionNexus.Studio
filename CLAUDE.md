@@ -501,8 +501,9 @@ index file, and reading writes nothing into them.
     unreadable for good): the item takes it (`TakeLate`) if its file is still the same, the session raises `Changed`, and the panel shows
     it with nobody touching the page. Until then the file is not read a second time. So no wrong answer is kept; only a drive that never
     answers leaves the sentence where it is.
-  - A reason that comes late ("The file could not be read: …") stays while the file is tried again, and the same one again is no news.
-    Otherwise the page and the read would call each other for ever.
+  - A reason that comes late ("The file could not be read: …") stays while the file is tried again, and **the
+    page hears of a late reason once for the file as it is,** whatever the later ones say: who hears of one asks again, and the page and
+    the read would call each other for ever. Late data is always news.
   - `GalleryItem.Info` belongs to one `File`: as soon as the file is another one it is null, and the next look at it reads again.
     Callers that ask at once share one read.
   - **A file that could not be read is said and never kept:** whoever asks next reads again. The item keeps the instance as long as
@@ -1165,9 +1166,9 @@ with their weights and whether they are installed.
     `MaxGraphWalk`, `MaxHashWalk`) keep the known shapes short, also for whoever reads without a time limit. What else the file holds is
     still read, and a text that was left out is never "no generation data".
 - **Faults of the ported readers that were fixed for the gallery, which holds any file** (#78; they hold for the recipes too): a chunk
-  length that cannot be true ends the reading (it looped for ever); a compressed iTXt chunk is inflated, a plain one with that flag is
-  taken as it is (what does not begin like a zlib stream is a text, clean or not; what does begin like one is a text only when it is
-  clean UTF-8); one text is at most 8 MB, also inflated, a compressed one 2 MB as it stands, all of a file 32 MB in 1,024 chunks
+  length that cannot be true ends the reading (it looped for ever); a compressed iTXt chunk is inflated, a plain one with that flag
+  is taken as it is (`PngChunkReader.AsText`, asked first: UTF-8 or else Latin-1, without control characters, zeros at the end aside),
+  and what is neither a text nor a zlib stream is left out, replaces nothing and is told as "could not be read"; one text is at most 8 MB, also inflated, a compressed one 2 MB as it stands, all of a file 32 MB in 1,024 chunks
   (a picture under 1 MB took 5 GB of memory), and after 1,000,000 chunks of any kind the reading ends; the tracer and the hashes look
   things up instead of walking the list for each LoRA, with the same answers; of a JPEG the first 4 MB are read; "1,5" is no number (it was 15). They open files with `AtomicFile.OpenRead`, which shares
   them: Studio is never why a file cannot be written, renamed or deleted. **Ask such a stream for its `Length` once, never in a loop:** for a

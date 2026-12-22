@@ -64,6 +64,7 @@ public static class GenerationDataReader
     /// <summary>How many reads that took too long may go on at a time.</summary>
     private static readonly TimedReads Timed = new(4);
 
+    private const string LeftOutText = "A text in the file is too large to be read, or is no text.";
     private const string TooLargeText = "The generation data in the file is too large to be read.";
     private const string UnknownJsonText = "The settings text in the file is JSON of a kind that is not known.";
 
@@ -113,7 +114,7 @@ public static class GenerationDataReader
     private static (RecipeFileText Kept, string? Left) LeaveOut(RecipeFileText file)
     {
         var texts = file.Texts.ToDictionary(t => t.Key, t => t.Value);
-        var left = file.IsLeftOut ? TooLargeText : null;
+        var left = file.IsLeftOut ? LeftOutText : null;
 
         if (texts.TryGetValue("parameters", out var settings))
         {

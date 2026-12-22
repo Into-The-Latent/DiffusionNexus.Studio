@@ -154,6 +154,9 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
 
     private Made? _made;
     private int _madeReads;
+
+    // The file whose fault came late and was told. Under the lock of the reads.
+    private GalleryFile? _lateFaultOf;
     private readonly Lock _makingOut = new();
     private readonly Lock _puttingTogether = new();
 
@@ -207,7 +210,11 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// What a read that took too long gave after all. On that read's thread. It may be here before the answer that it takes too long, so it
     /// waits for that one. Nothing for a file that changed since: that one has a read of its own.
     /// </summary>
-    /// <returns>Whether the viewer shows something else now.</returns>
+    /// <returns>
+    /// Whether the viewer has to hear of it: it shows something else now. Of a fault only the first time for this file: whoever hears of
+    /// one asks again, and two reasons that take turns would keep the page reading for ever. The newest reason is there all the same, for
+    /// the next look.
+    /// </returns>
     internal bool TakeLate(GalleryFile file, GenerationRead answer)
     {
         lock (_makingOut)
@@ -215,6 +222,12 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
             if (MadeNow is not { Read.State: GenerationReadState.TookTooLong } before || !ReferenceEquals(before.File, file)) return false;
 
             PutTogether(new Made(file, answer, null!));
+            if (answer.State == GenerationReadState.NotReadable)
+            {
+                if (ReferenceEquals(_lateFaultOf, file)) return false;
+                _lateFaultOf = file;
+            }
+
             return !ReferenceEquals(Info, before.Info);
         }
     }
