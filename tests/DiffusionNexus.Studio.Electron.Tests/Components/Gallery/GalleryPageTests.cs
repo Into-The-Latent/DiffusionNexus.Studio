@@ -1463,7 +1463,7 @@ public class GalleryPageTests : BunitContext
         Choose(cut, "ga-kinds", "Videos");
 
         Eventually(cut, () => Note(cut, ".ga-view-problem").Should().Be("The view could not be saved: The disk is full."));
-        Names(cut).Should().Equal("old video.mp4", "clip.mp4");
+        Eventually(cut, () => Names(cut).Should().Equal("old video.mp4", "clip.mp4"));
         _settings.SaveError = null;
         Choose(cut, "ga-kinds", "All");
         Eventually(cut, () => Note(cut, ".ga-view-problem").Should().BeNull());
