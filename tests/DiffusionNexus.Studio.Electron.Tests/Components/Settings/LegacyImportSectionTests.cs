@@ -381,7 +381,21 @@ public class LegacyImportSectionTests : BunitContext
     {
         var cut = RenderSection();
 
-        Text(cut, ".li-brought-line").Should().Be("No settings have been brought over yet.");
+        Text(cut, ".li-brought-line").Should().Be("None beyond the folders and keys, which are shown in their sections above.");
+    }
+
+    // Review round 1 of #73: the sentence must hold for these too.
+    [Fact]
+    public void ShowsSettingsBroughtOver_OnlyFoldersAndKeys()
+    {
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = new ImportedSettings(Folders(2), Folders(1), BaseModelFolders(1), null, null, "AQAAAN-made-up", null),
+        };
+
+        var cut = RenderSection();
+
+        Text(cut, ".li-brought-line").Should().Be("None beyond the folders and keys, which are shown in their sections above.");
     }
 
     // ---------- import again ----------

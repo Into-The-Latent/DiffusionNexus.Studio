@@ -56,8 +56,11 @@
 
 @if (_cleaning is { } cleaning)
 {
+    @* Open until the clean-up is done: a change clicked while it looks would be queued with a place in the list that the
+       clean-up then shifts, and would be lost (review round 1). *@
     <Dialog Title="@($"Remove {LibraryText.Count(cleaning.Count, "folder", "folders")} from the list?")" ConfirmLabel="Remove" Danger="true"
-            OnConfirm="() => CleanUpAsync(cleaning)" OnCancel="() => _cleaning = null">
+            Busy="@(_cleanUp is null ? null : "Looking at the folders…")"
+            OnConfirm="() => CleanUpAsync(cleaning)" OnCancel="CancelCleanUp">
         <p>@(cleaning.Count == 1 ? "This folder no longer exists:" : "These folders no longer exist:")</p>
         <ul class="gf-gone-list">
             @foreach (var row in cleaning)
@@ -85,6 +88,10 @@
     // The two questions, never both at once: the row to remove, or the rows that were gone when the clean-up was clicked.
     private FolderList.At? _removing;
     private IReadOnlyList<FolderList.At>? _cleaning;
+
+    // The confirmed clean-up while it is at work, for its dialog's Cancel; null otherwise. Leaving the page does not cancel
+    // it. Never disposed: it holds no timer.
+    private CancellationTokenSource? _cleanUp;
 
     protected override async Task OnInitializedAsync()
     {
@@ -172,12 +179,16 @@
 
     private void AskToRemove(FolderList.At row)
     {
+        if (_cleanUp is not null) return;
+
         _cleaning = null;
         _removing = row;
     }
 
     private void AskToCleanUp(IReadOnlyList<FolderList.At> rows)
     {
+        if (_cleanUp is not null) return;
+
         _removing = null;
         _cleaning = rows;
     }
@@ -199,10 +210,16 @@
             _error = FolderListEdit.Text(refusal, other);
     }
 
-    private Task SetEnabledAsync((FolderList.At Row, bool Enabled) change) => EditAsync(current =>
-        change.Row.IsIn(current, f => f.Path) && current[change.Row.Index].Enabled != change.Enabled
-            ? [.. current.Select((f, i) => i == change.Row.Index ? f with { Enabled = change.Enabled } : f)]
-            : null);
+    // When nothing was changed (the row changed meanwhile, or the save failed), the checkboxes are drawn anew: the browser
+    // already flipped the one that was clicked, and what the page draws may be the same as before.
+    private Task SetEnabledAsync((FolderList.At Row, bool Enabled) change) => Queue(async () =>
+    {
+        var changed = await EditNowAsync(current =>
+            change.Row.IsIn(current, f => f.Path) && current[change.Row.Index].Enabled != change.Enabled
+                ? [.. current.Select((f, i) => i == change.Row.Index ? f with { Enabled = change.Enabled } : f)]
+                : null);
+        if (!changed) _generation++;
+    });
 
     private Task RemoveAsync(FolderList.At row)
     {
@@ -214,26 +231,55 @@
     // was open. This one look is awaited by its step, because it decides what the step saves.
     private Task CleanUpAsync(IReadOnlyList<FolderList.At> named)
     {
-        _cleaning = null;
+        var cleanUp = _cleanUp = new CancellationTokenSource();
         return Queue(async () =>
         {
-            var gone = await Reach.FindGoneAsync([.. named.Select(row => row.Path)]);
-            await EditNowAsync(current =>
+            try
             {
-                var leaving = named.Where(row => gone.Contains(row.Path) && row.IsIn(current, f => f.Path))
-                    .Select(row => row.Index).ToHashSet();
-                return leaving.Count > 0 ? [.. current.Where((_, i) => !leaving.Contains(i))] : null;
-            });
+                // A cancel does not wait for the look either, so the steps behind this one go on.
+                var gone = await Reach.FindGoneAsync([.. named.Select(row => row.Path)]).WaitAsync(cleanUp.Token);
+                cleanUp.Token.ThrowIfCancellationRequested();
+                await EditNowAsync(current =>
+                {
+                    // Asked once more: the save may have waited for the file.
+                    if (cleanUp.IsCancellationRequested) return null;
+
+                    var leaving = named.Where(row => gone.Contains(row.Path) && row.IsIn(current, f => f.Path))
+                        .Select(row => row.Index).ToHashSet();
+                    return leaving.Count > 0 ? [.. current.Where((_, i) => !leaving.Contains(i))] : null;
+                });
+            }
+            catch (OperationCanceledException) when (cleanUp.IsCancellationRequested)
+            {
+                // Cancelled while it looked: nothing was changed.
+            }
+            finally
+            {
+                // Not when it was cancelled: another question may be open by now.
+                if (_cleanUp == cleanUp)
+                {
+                    _cleanUp = null;
+                    _cleaning = null;
+                }
+            }
         });
+    }
+
+    private void CancelCleanUp()
+    {
+        _cleanUp?.Cancel();
+        _cleanUp = null;
+        _cleaning = null;
     }
 
     private Task EditAsync(Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit) => Queue(() => EditNowAsync(edit));
 
     /// <summary>
     /// A change of the list as the file holds it now, inside a step; the page then shows the list the file holds afterwards,
-    /// also when the edit changed nothing (another window may have changed it).
+    /// also when the edit changed nothing (another window may have changed it). False when nothing was changed or the save
+    /// failed.
     /// </summary>
-    private async Task EditNowAsync(Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit)
+    private async Task<bool> EditNowAsync(Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit)
     {
         var changed = false;
         IReadOnlyList<FolderSetting> after;
@@ -249,8 +295,7 @@
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             _error = $"The settings could not be saved: {ex.Message}";
-            _generation++;
-            return;
+            return false;
         }
 
         // The other instances of this section (and later the Gallery) follow the folders: told also when the page is gone.
@@ -273,6 +318,7 @@
             _error = null;
 
         StartLook();
+        return changed;
     }
 
     private Task Queue(Func<Task> step)

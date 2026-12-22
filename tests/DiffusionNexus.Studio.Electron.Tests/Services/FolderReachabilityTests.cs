@@ -1,3 +1,6 @@
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using DiffusionNexus.Studio.Electron.Services;
 using FluentAssertions;
 using Xunit;
@@ -8,6 +11,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Services;
 /// Which folders no longer exist (#73), on real folders in the temp folder: a folder is gone only when it is not there and
 /// the root of its path is, so a drive that is away never makes its folders gone.
 /// </summary>
+[SupportedOSPlatform("windows")] // the app and its CI are Windows-only; the access rules are Windows API
 public sealed class FolderReachabilityTests : IDisposable
 {
     private readonly string _temp = Directory.CreateDirectory(
@@ -54,6 +58,49 @@ public sealed class FolderReachabilityTests : IDisposable
     public async Task ABlankPath_OrOneThatIsNotFull_IsNotGone(string path)
     {
         (await _reach.FindGoneAsync([path])).Should().BeEmpty();
+    }
+
+    // Review round 1: Directory.Exists says false for it, but it is there.
+    [Fact]
+    public async Task AFolderThatMayNotBeRead_IsNotGone()
+    {
+        var locked = Directory.CreateDirectory(Path.Combine(_temp, "Locked"));
+        var below = Directory.CreateDirectory(Path.Combine(locked.FullName, "Pictures")).FullName;
+        using var me = WindowsIdentity.GetCurrent();
+        var deny = new FileSystemAccessRule(me.User!, FileSystemRights.Read,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Deny);
+        try
+        {
+            var rules = locked.GetAccessControl();
+            rules.AddAccessRule(deny);
+            locked.SetAccessControl(rules);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or NotSupportedException or InvalidOperationException)
+        {
+            return; // a file system without access rules, or an account that may not set them
+        }
+
+        try
+        {
+            if (Directory.Exists(below)) return; // the rule does not bind this account
+
+            (await _reach.FindGoneAsync([below])).Should().BeEmpty();
+        }
+        finally
+        {
+            var rules = locked.GetAccessControl(AccessControlSections.Access);
+            rules.RemoveAccessRuleSpecific(deny);
+            locked.SetAccessControl(rules);
+        }
+    }
+
+    [Fact]
+    public async Task AFileWhereAFolderWas_IsGone()
+    {
+        var file = Path.Combine(_temp, "Renders");
+        await File.WriteAllTextAsync(file, "");
+
+        (await _reach.FindGoneAsync([file])).Should().Equal(file);
     }
 
     // The good path beside it is still answered.

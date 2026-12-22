@@ -398,10 +398,16 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
 - **The gallery folders** (`GalleryFoldersSection`, #73; plan `docs/superpowers/plans/2026-12-22-settings-gallery-folders.md`) are
   the LoRA folders' section without the downloads, plus "Remove the folders that no longer exist (N)…".
   - **"No longer exists" is not "not reachable":** a folder is gone only when it is not there and the root of its path is
-    (`IFolderReachability.FindGoneAsync`). On a drive or share that is away it is "Not reachable right now", never gone, so the
-    clean-up never offers to drop a folder on a stick that is unplugged.
-  - **The clean-up removes only what its question named, and of that only what is still gone when the answer comes.** Its step
-    awaits that one look, because the look decides what is saved; no other step waits for a look.
+    (`IFolderReachability.FindGoneAsync`). A folder whose drive or share is away is never counted as gone; it is "Not reachable
+    right now". Known limits, which do count as gone: a folder on a drive whose letter another volume has now, and one below a
+    junction or mount point whose target is away. The question names every path, and no file is deleted.
+  - **Gone is decided on the error, never on `Directory.Exists`**, which says false for every error: only "file or directory
+    not found" (or a file at that path) means "not there". A folder that may not be read is not gone.
+  - **The clean-up removes only what its question named** (by place and path), **and of that only what is still gone when the
+    answer comes.** Its step awaits that one look, because the look decides what is saved; no other step waits for a look.
+  - **The clean-up's dialog stays open while it looks** ("Looking at the folders…"): a change clicked meanwhile would be
+    queued with a place the clean-up then shifts, and would be lost. Cancel then removes nothing; leaving the page does not
+    cancel it.
 - **Keys** (`IApiKeys`, the only way to the plain key): DPAPI for the current user in the old app's exact format
   (`DpapiKeyProtector`), so a key either app saved reads in the other. One that cannot be read here is `Unreadable`, never an
   exception.

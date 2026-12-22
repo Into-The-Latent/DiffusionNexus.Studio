@@ -590,6 +590,9 @@
         if (imported.DatasetCategories is { Count: > 0 } categories)
             parts.Add(LibraryText.Count(categories.Count, "dataset category", "dataset categories"));
 
-        return parts.Count == 0 ? "No settings have been brought over yet." : string.Join(", ", parts);
+        // True before any import and after one that brought only what is left out above.
+        return parts.Count == 0
+            ? "None beyond the folders and keys, which are shown in their sections above."
+            : string.Join(", ", parts);
     }
 }
