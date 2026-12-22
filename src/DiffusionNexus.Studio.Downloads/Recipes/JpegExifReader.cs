@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using DiffusionNexus.Studio.Core.Datasets;
 
 namespace DiffusionNexus.Studio.Downloads.Recipes;
 
@@ -13,18 +14,32 @@ internal static class JpegExifReader
     private const ushort ExifIfdPointerTag = 0x8769;
     private const ushort UserCommentTag = 0x9286;
 
+    /// <summary>
+    /// As much of a file as is read for its EXIF block, which stands in the first segments (review round 1 of #78: a picture of 500 MB was
+    /// read whole). Also the most an <c>eXIf</c> chunk may hold.
+    /// </summary>
+    internal const int MostBytes = 4 * 1024 * 1024;
+
     /// <summary>The UserComment text, or null when the file has none or it cannot be read.</summary>
     public static string? ReadUserComment(string filePath)
     {
         try
         {
-            var bytes = File.ReadAllBytes(filePath);
+            var bytes = ReadStart(filePath);
             return FindExifTiff(bytes) is { } tiff ? ReadUserCommentFromTiff(tiff) : null;
         }
         catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or IOException)
         {
             return null;
         }
+    }
+
+    private static byte[] ReadStart(string filePath)
+    {
+        using var stream = AtomicFile.OpenRead(filePath);
+        var bytes = new byte[Math.Min(stream.Length, MostBytes)];
+        var read = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+        return read == bytes.Length ? bytes : bytes[..read];
     }
 
     /// <summary>The TIFF block of the first APP1 segment that starts with <c>Exif\0\0</c>.</summary>

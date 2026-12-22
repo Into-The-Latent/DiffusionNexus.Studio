@@ -12,6 +12,20 @@ internal static class RecipeTestFiles
     /// <summary>A PNG carrying an <c>eXIf</c> chunk (a TIFF block, as some Civitai PNGs do) and no text chunks.</summary>
     public static byte[] PngWithExif(byte[] tiff) => Png(tiff);
 
+    /// <summary>A PNG signature, the chunks as given (<see cref="Chunk"/>) and an IEND (#78).</summary>
+    public static byte[] PngOfChunks(params byte[][] chunks) =>
+        [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. chunks.SelectMany(c => c), .. Chunk("IEND", [])];
+
+    /// <summary>One PNG chunk; <paramref name="saidLength"/> writes a length that is not the data's, as a broken file has.</summary>
+    public static byte[] Chunk(string type, byte[] data, uint? saidLength = null)
+    {
+        using var ms = new MemoryStream();
+        WriteChunk(ms, type, data);
+        var chunk = ms.ToArray();
+        if (saidLength is { } said) BinaryPrimitives.WriteUInt32BigEndian(chunk, said);
+        return chunk;
+    }
+
     private static byte[] Png(byte[]? exif, params (string Key, string Value)[] texts)
     {
         using var ms = new MemoryStream();

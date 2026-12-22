@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
@@ -159,6 +160,16 @@ public sealed class GallerySession(
 
     /// <summary>How a picture's size is read. Tests count the reads, or hold them.</summary>
     internal Func<DatasetMedia, PictureSize> SizeOf { get; set; } = previews.ReadDimensions;
+
+    /// <summary>How a file's generation data is read, and who gets an answer that comes late. Tests count the reads, or hold them.</summary>
+    internal Func<string, Action<GenerationRead>, GenerationRead> GenerationOf { get; set; } =
+        static (path, late) => GenerationDataReader.Read(path, GenerationLimit, late);
+
+    /// <summary>
+    /// How long anyone waits for a file's generation data. An ordinary file takes milliseconds; a sleeping disk or a file in the cloud may
+    /// take longer, and its data is shown when it comes.
+    /// </summary>
+    internal static readonly TimeSpan GenerationLimit = TimeSpan.FromSeconds(2);
 
     /// <summary>The page's selection; it outlives the page, so coming back finds it.</summary>
     public SelectionModel<GalleryItem> Selection { get; } = new();
@@ -452,6 +463,45 @@ public sealed class GallerySession(
             // The viewer shows no tags; nothing else depends on them.
         }
     }
+
+    /// <summary>
+    /// Reads how the picture was made (#78), off the caller's thread, unless that is known of the file as it is now. Only for a
+    /// picture the viewer shows, never for the list. A file that could not be read is read again at the next call, one that takes too
+    /// long is not: its answer comes by itself, with <see cref="Changed"/>. One read after the other: whoever steps over fifty pictures
+    /// on a slow drive waits for the one that is being read, at most <see cref="GenerationLimit"/>, and for the last.
+    /// </summary>
+    /// <param name="isWanted">
+    /// Asked on any thread right before the read starts, which may be long after the call. False: the picture is not on screen any more,
+    /// and nothing is read.
+    /// </param>
+    public Task LoadGenerationAsync(GalleryItem item, Func<bool> isWanted)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(isWanted);
+        if (item.GenerationKnown) return Task.CompletedTask;
+
+        var before = item.GenerationReads;
+        return Task.Run(async () =>
+        {
+            await _generationTurn.WaitAsync();
+            try
+            {
+                if (!_disposed && isWanted()) item.ReadGeneration(GenerationOf, before, OnLate);
+            }
+            finally
+            {
+                _generationTurn.Release();
+            }
+        });
+
+        void OnLate(GalleryFile file, GenerationRead answer)
+        {
+            if (!_disposed && item.TakeLate(file, answer)) Raise();
+        }
+    }
+
+    // Never disposed: it holds nothing, and a read may still give it back.
+    private readonly SemaphoreSlim _generationTurn = new(1);
 
     /// <summary>Whether the file of this item is still in the gallery folders.</summary>
     public bool IsListed(GalleryItem item)

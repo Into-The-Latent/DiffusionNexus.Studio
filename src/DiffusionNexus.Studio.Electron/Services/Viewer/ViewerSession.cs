@@ -166,6 +166,25 @@ public sealed class ViewerSession
         Changed?.Invoke();
     }
 
+    private volatile bool _sideHidden;
+
+    /// <summary>
+    /// The panels beside the picture are out of sight (#78): for as long as this viewer is open, whatever picture it shows and in
+    /// whichever window. Nothing of it is saved (the old app's rule).
+    /// </summary>
+    public bool IsSideHidden => _sideHidden;
+
+    public void ToggleSide()
+    {
+        lock (_gate)
+        {
+            if (_closed) return;
+            _sideHidden = !_sideHidden;
+        }
+
+        Changed?.Invoke();
+    }
+
     /// <summary>Tells the user why something did not happen, e.g. the viewer window could not open.</summary>
     /// <param name="about">
     /// The picture the note is about, or whose folder it names: it goes with that one, and is not shown when it is not listed any more.

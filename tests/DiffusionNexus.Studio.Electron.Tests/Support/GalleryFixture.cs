@@ -29,6 +29,21 @@ internal sealed class GalleryFixture : IDisposable
         return path;
     }
 
+    /// <summary>A real picture with this settings text (A1111's "parameters") in it.</summary>
+    public string PictureMadeWith(string relative, string parameters, int minutes = 0, int width = 4, int height = 4)
+    {
+        var path = Picture(relative, minutes, width, height);
+        var png = File.ReadAllBytes(path);
+        byte[] text = [.. "parameters\0"u8, .. System.Text.Encoding.Latin1.GetBytes(parameters)];
+        var length = new byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(length, text.Length);
+
+        // Behind the signature and the header (8 + 25 bytes). Nobody checks the sum of a text chunk.
+        File.WriteAllBytes(path, [.. png[..33], .. length, .. "tEXt"u8, .. text, 0, 0, 0, 0, .. png[33..]]);
+        File.SetCreationTimeUtc(path, Noon.AddMinutes(minutes));
+        return path;
+    }
+
     /// <summary>A file that only has a video's name.</summary>
     public string Video(string relative, int minutes = 0)
     {

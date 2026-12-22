@@ -1345,6 +1345,11 @@ html, body {
     font-size: 12.5px;
 }
 
+/* Key M. Only out of sight: what is typed in the caption box stays. */
+.viewer.side-hidden .viewer-side {
+    display: none;
+}
+
 .viewer-panel h6 {
     margin: 0 0 4px;
     font-size: 10px;
@@ -1438,6 +1443,22 @@ html, body {
     padding: 5px 7px;
     color: #ddd;
     line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+/* One LoRA per line, a long name's next line set in. */
+.gen-lora {
+    padding-left: 10px;
+    text-indent: -10px;
+}
+
+.gen-lora + .gen-lora {
+    margin-top: 3px;
+}
+
+.gen-note {
+    margin: 0;
+    color: var(--muted);
     overflow-wrap: anywhere;
 }
 

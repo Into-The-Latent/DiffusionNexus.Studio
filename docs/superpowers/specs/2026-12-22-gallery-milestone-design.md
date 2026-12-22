@@ -352,7 +352,119 @@ Review round 3 (2026-12-22):
 - The viewer still said why a picture had left it when that picture was back ("… is hidden by SFW mode" after the switch back).
 - A refresh waited for an arrangement all the same when the library could not be read before.
 
-### #78 to #84
+### #78 How a picture was made
+
+Parts: `GenerationDataReader` (Downloads: the one public door to the Recipes' readers), `GenerationInfo` and `GenerationPanel` (the
+viewer, for every module), `GalleryGeneration` (what the readers gave, in the panel's words), `GallerySession.LoadGenerationAsync`.
+
+As built (2026-12-22): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Reads PNG only | PNG and JPEG (its EXIF comment) | The readers that came over for the Recipes know both |
+| "No generation data found in this image" for every file without a result | Three answers: nothing in it, a kind of file Studio does not read, or why it could not be read | The user can tell a locked file from an empty one |
+| A LoRA without a readable weight shows 1.00 | Its name alone; one that is loaded twice has one line with both weights | Never guess |
+| "Checkpoint" | "Model" | The LoRA Viewer's label; it also stands for a UNET file |
+| Resolution from the PNG's header, else from the settings text | From the file's header alone; none for a video | The text says what was asked for, not what the file is |
+| The copy button shows ✓ for 1.5 s | "Copied" for 1.5 s | |
+| Key M hides the panel | Key M and the button "Hide details" hide everything beside the picture, in every module | One viewer |
+
+- A camera's or a phone's comment in a file ("Screenshot"), or the user's own words there, is no prompt: an EXIF comment that by itself
+  gives not one setting does not count, also beside a workflow. A PNG's own settings text does, also without a setting.
+- The sentence for a file that cannot be opened gives the system's reason and names the file, never its folder. When the readers fail on
+  what is in a file, the panel says only "The generation data in this file could not be read.", without the parser's technical text.
+- A file that cannot be read is tried again each time the viewer shows it or the page hears of a change; the same answer draws nothing.
+- Nobody waits longer than 2 seconds for a file's data. After that the panel says that it could not be read and the next picture gets its
+  turn; when the read ends after all, the panel shows what it gave, by itself.
+
+Measured headless in a debug build, a gallery of 2,262 files:
+
+| | |
+|---|---|
+| From the step to the drawn picture, 40 steps | median 13 ms, slowest 36 ms |
+| From the step to the drawn panel, the same steps | median 14 ms, slowest 60 ms |
+| Files read for the list | 0 |
+| 200 steps with the arrow key held (9.3 s) | 200 files read, each once (a read that has not started when its picture leaves is dropped); the last picture's panel 2 ms after the key went up; 20 steps back read none |
+| A PNG of 925 KB whose text inflates to 950 MB | the process went from 86 to 104 MB; the text behind it is shown |
+| A file that takes 5 s to be read (31 MB of slow compressed text) | the panel says that it could not be read after 2.0 s, the next picture's panel is there after 34 ms; back at the slow one, its data comes by itself 5.0 s after the first step to it, and the process is idle 1.6 s later |
+| A file another program holds, open for 3 s | read twice when it was opened, then not at all; the viewer was not drawn again |
+
+Known limits:
+
+- WebP pictures and videos: their generation data is not read.
+- A ComfyUI graph with a bare `NaN` is no valid JSON for the reader: the settings text fills in when there is one, else the panel says that
+  the generation data could not be read.
+- A graph with a node that is no object makes the whole answer "could not be read", also when the file holds a settings text.
+- Samplers the tracer does not know (custom sampler nodes) give no prompt from the graph; the LoRA scan still finds the LoRAs, except
+  those of "Lora Loader Stack (rgthree)", which are never shown, whatever the sampler.
+- The prompt is shown as the readers give it: `<lora:…>` tags are taken out and line breaks collapsed, as in the old app.
+- Limits, far above any real picture: a text over 8 MB (also inflated) or over 2 MB compressed, more than 32 MB or 1,024 texts in one file, a
+  settings text over 64,000 characters, a workflow over 1,000,000 characters, 1,000 nodes, 512 properties of one node or 64 characters of
+  an id, or one with very many links or LoRAs: "The generation data in this file could not be read." unless the file holds something
+  else. What lies behind 1,000,000 chunks of a PNG or the first 4 MB of a JPEG is not looked at.
+- A workflow of more than 1,000,000 characters (for one, with a picture embedded in it as text) is not read, and then the picture's sampler,
+  seed and model are not shown either.
+- Settings another program writes as JSON (SwarmUI for one) are not read: "could not be read".
+- A drive that does not answer costs each of its pictures 2 seconds, and they say "could not be read" until it does. After four of them no data is read, also not from other drives, until
+  one of those reads ends; a picture that is looked at then gets its data at the next look. The sizes and the small pictures have no
+  such limit.
+- The time limit is the Gallery's. A recipe is read without one: a file made to be slow (32 MB of compressed text that inflates to
+  nothing) takes about 5 s there.
+- A seed above 2^63 − 1 gets no row.
+- A JPEG whose read fails after its first bytes says "No generation data in this file", and that answer is kept until the file changes.
+- A VAE is read and not shown. A file that names nothing else shows its size alone.
+- A file that was locked when it was opened is not read again by itself while it stays on screen and nothing changes in the folders.
+
+Review round 1 (2026-12-22):
+
+- **A picture under 1 MB took about 5 GB of memory** when the viewer opened it: a compressed text was inflated without a limit.
+- **A text of 1 to 2 MB kept a thread busy for a minute or more.** The limits of this round did
+  not hold for every shape: round 2.
+- **The user's own EXIF comment was shown as the prompt** when the PNG also held a workflow, and a workflow's prompt was thrown away when a
+  comment was there too.
+- Files are opened sharing everything: while Studio read one, it could not be deleted, renamed or written.
+- A slow read held back the picture's proportions and tags, and stepping over slow files had all their reads running at once.
+- "CFG scale: 1,5" was read as 15; numbers show the decimals they have; a LoRA row "None" is no LoRA.
+- A clipboard that fails is said on the button and no longer stops the window. Undocking keeps the side hidden.
+
+Review round 2 (2026-12-22):
+
+- **Five new shapes took 4 to 31 s within all limits.** Now every read has a time limit, the two slow spots of the readers are fixed, and
+  more cheap limits were added. In a release build, read without the time limit:
+
+| File | Before | Now | What stopped it |
+|---|---|---|---|
+| One node with 185,000 inputs | 5 to 6 s | 0.06 s | 512 properties |
+| One node with 185,000 properties | 5 to 6 s | 0.04 s | 512 properties |
+| A node id of 900,000 characters | 3.6 s | 0.05 s | 64 characters |
+| A LoRA stack node of 59,000 rows | 31 s | 0.01 s | 512 properties; without that limit 0.2 s |
+| 50 LoRAs with long names against a long list of hashes | 6 s | 0.01 s | the look-up |
+| 2,690 LoRA tags against a long `Hashes` list | 2 to 3 s | 0.06 s | the look-up |
+| The same against `Lora hashes` | 2 to 3 s | 0.06 s | the look-up |
+
+- **A PNG of 200,000 small chunks took 6 s** since the files are shared: 0.05 s now, 800,000 of them 0.2 s.
+- **JSON settings with a LoRA tag in them were still shown as the prompt,** and a phone's JSON comment "could not be read".
+- A text flagged as compressed was lost when it began like a compressed one ("(realistic", "80s"), and a workflow over 8 MB was "no
+  generation data".
+
+Review round 3 (2026-12-22):
+
+- **A read that was given up could freeze the whole app for seconds.** Its thread had the lowest priority, and on a busy PC the garbage
+  collector waited for it (6.5 to 21 s). It keeps the usual one now.
+- **An ordinary picture could be called unreadable for good,** when a sleeping disk, a file in the cloud or a busy PC held it back for more
+  than 2 seconds. Now its data is shown when it comes.
+- A text flagged as compressed was lost when it was not clean (a zero at its end, Latin-1 letters), and JSON settings with a zero, a byte
+  order mark or a comma too many were still a prompt.
+
+Last round (2026-12-22):
+
+- Two reasons that took turns ("the network path was not found", "the network name is no longer available") kept the page reading and drawing.
+  A late reason is told once for the file as it is.
+- Bytes flagged as compressed that are gzip or raw deflate became a prompt of garbage, in the place of a good one. They are left out.
+- Without a test: `GalleryItem.ReadSize` puts size and data together also when the size is known already. The gap it closes lies between two
+  lines of another call, and only a hook made for it could hit it.
+
+### #79 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 

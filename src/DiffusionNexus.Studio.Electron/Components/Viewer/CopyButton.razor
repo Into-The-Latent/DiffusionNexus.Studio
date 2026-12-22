@@ -1,0 +1,61 @@
+@implements IDisposable
+@inject IClipboard Clipboard
+@inject TimeProvider Clock
+
+@* Puts a text on the clipboard and says for a moment whether it is there. *@
+<button type="button" class="copy" title="@Title" @onclick="CopyAsync">@(_said ?? "Copy")</button>
+
+@code {
+    /// <summary>The old app's ✓ stood as long.</summary>
+    internal static readonly TimeSpan Says = TimeSpan.FromSeconds(1.5);
+
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    // What the button says of the text it was clicked for; null: nothing.
+    private string? _said;
+    private string? _about;
+    private ITimer? _timer;
+
+    // Another picture's text on the same button was not copied.
+    protected override void OnParametersSet()
+    {
+        if (_about != Text) (_said, _about) = (null, null);
+    }
+
+    private async Task CopyAsync()
+    {
+        var text = Text;
+        var said = "Copied";
+        try
+        {
+            await Clipboard.SetTextAsync(text);
+        }
+        catch (Exception)
+        {
+            // Nobody else would catch it: the whole window would stop (review round 1 of #78).
+            said = "Not copied";
+        }
+
+        if (text != Text) return;
+
+        (_said, _about) = (said, text);
+        _timer?.Dispose();
+        ITimer? mine = null;
+        mine = _timer = Clock.CreateTimer(_ => InvokeAsync(() =>
+        {
+            // Its end may have been on its way when the button was clicked again.
+            if (!ReferenceEquals(mine, _timer)) return;
+
+            (_said, _about) = (null, null);
+            StateHasChanged();
+        }), null, Says, Timeout.InfiniteTimeSpan);
+    }
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        _timer = null;
+    }
+}

@@ -226,6 +226,15 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     calls `ViewerLink.GiveItemsAgain` after a switch of the content mode that changed no list, as the Gallery does. Whether the viewer
     has the list of a mode is decided by the mode of the view that was drawn, never by the service's: another window may switch it
     while the list is handed over.
+  - **How the picture was made** (#78, `GenerationPanel`) is `GenerationInfo`, which is null as long as it was not read: then there is
+    no panel. A row only for what was read, never an "unknown"; blank text is nothing; `Note` is one sentence in place of all rows.
+    CFG, guidance and denoise have up to three decimals and no zeros nobody wrote; `NaN` and infinities are no value
+    (`GenerationInfo.IsNumber`). `GenerationLora.Weights` comes ready for the screen ("0.80").
+  - `CopyButton` says "Copied", or "Not copied" when the clipboard throws: an error nobody catches in an event handler stops the window.
+  - Key M and "Hide details" hide the side for as long as the viewer is open, in both windows (`ViewerSession.IsSideHidden`); nothing
+    is saved. The side is only out of sight, so
+    what stands in the caption box stays. The viewer hears the keys of everything inside it: **a text box that is added to the
+    viewer has to stop its keys** (as `CaptionBox` does), or an "m" in it hides the side and a "1" rates the picture.
   - Docked by default (`DockedViewerHost`, an overlay in `MainLayout`; only the SFW pill and the Windows
     buttons stay usable). Undocked through `IViewerWindowHost`: its own Electron window on
     `/viewer/{id}` (`ViewerLayout`).
@@ -478,6 +487,29 @@ index file, and reading writes nothing into them.
     Closing Studio in that time loses it.
 - What nobody checked is counted apart for pictures and videos: no tagger looks at a video.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
+- **How a picture was made** (#78, plan `docs/superpowers/plans/2026-12-22-gallery-generation-data.md`) is read from the file when the
+  viewer shows it (`GallerySession.LoadGenerationAsync`), for that picture alone, never for the list or a neighbour, and stored nowhere.
+  `GalleryGeneration.InfoOf` is the one place that turns the readers' answer into the panel's words. A fault of the file is said with
+  the system's reason; one of the readers with a fixed sentence, because theirs hold the parser's words ("BytePositionInLine: 46").
+  - **The reads run one after the other, and one that has not started is dropped when its picture left the screen** (review round 1:
+    stepping over 59 slow files had 58 reads running). The page asks `LoadGenerationAsync` with the question whether the picture is
+    still wanted. Nothing waits for it, nor it for anything: the picture's size and tags, its generation data and its neighbours' sizes
+    are read apart, and each is drawn when it is there (`GalleryItem.PutTogether`).
+  - **Nobody waits longer than 2 seconds** (`GenerationLimit`, review round 2). A read that takes longer answers `TookTooLong`: the panel
+    says that the data could not be read, and the next picture gets its turn, also when a network drive does not answer. **The read goes
+    on, and its answer comes late** (review round 3: an ordinary picture that a sleeping disk or a busy PC held back was said to be
+    unreadable for good): the item takes it (`TakeLate`) if its file is still the same, the session raises `Changed`, and the panel shows
+    it with nobody touching the page. Until then the file is not read a second time. So no wrong answer is kept; only a drive that never
+    answers leaves the sentence where it is.
+  - A reason that comes late ("The file could not be read: …") stays while the file is tried again, and **the
+    page hears of a late reason once for the file as it is,** whatever the later ones say: who hears of one asks again, and the page and
+    the read would call each other for ever. Late data is always news.
+  - `GalleryItem.Info` belongs to one `File`: as soon as the file is another one it is null, and the next look at it reads again.
+    Callers that ask at once share one read.
+  - **A file that could not be read is said and never kept:** whoever asks next reads again. The item keeps the instance as long as
+    the answer says the same (`GenerationInfo.SaysTheSameAs`, LoRA by LoRA; the record itself compares lists by reference), and the
+    page compares instances (`Viewed`). A new instance for the same answer would draw the viewer for ever.
+  - The size is the file's own, from its header. A settings text is never asked for it, and a video has none.
 - **The toolbar** (#76, plan `docs/superpowers/plans/2026-12-22-gallery-toolbar.md`; `GalleryToolbar`, a row between the notes and
   the selection bar): sort, date range, groups, pictures or videos, "Include sub-folders", tile size.
   - **The pipeline, in this order:** all files → the content mode → the user's filters (sub-folders, kind, date, favorites, search) → the sort →
@@ -533,7 +565,7 @@ index file, and reading writes nothing into them.
   - "Favorites only" is a filter like the others: counted ("N without a star"), saved (`galleryView.favoritesOnly`), undone by "Show
     all". Only while it is on do the favorites belong to the `Basis`: otherwise a star arranges nothing anew.
   - The bar's button gives stars to a mixed selection (`FavoriteToggle`); "Select N favorites" selects those that are shown.
-- Not there yet: generation data (#78), deleting and copying (#79), "Add to" (#80).
+- Not there yet: deleting and copying (#79), "Add to" (#80).
 
 ## Settings: folders and keys
 
@@ -1113,6 +1145,34 @@ with their weights and whether they are installed.
   negative). A reader's rule changes only when a ported test demands it. What differs: the log lines are gone (Studio has
   no log), the site data and the picture file come through `ICivitaiSiteClient`, the key from `IApiKeys`, `RecipeStatus`
   judges with `InstalledLoras` and the offers' rule, and the store has no default root.
+- **`GenerationDataReader.Read` is the one public door to the readers** (#78, for the Gallery); they stay internal. It never throws for
+  a file: it says what came of it (`GenerationReadState`), and why without naming a folder. The denoise comes beside `ImageRecipeData`,
+  never in it: that record is `recipe.json`, whose layout both apps share. What a gallery needs and a recipe does not is decided
+  there, not in the readers:
+  - An EXIF comment that by itself gives not one setting (a camera's, "Screenshot", or the user's own words) is taken out before the
+    readers get the texts, whatever workflow is beside it.
+  - **A settings text that is a JSON object never reaches the readers** (review round 2: a `<lora:…>` tag in the middle made the whole of
+    it a prompt), also when it is not quite right: zeros and a byte order mark around it, a comma or a comment too many. In a PNG's
+    `parameters` it is generation data of another program and "could not be read"; in an EXIF comment only
+    SwarmUI's is (`sui_image_params`), any other is a phone's and counts for nothing.
+  - **The time limit is what keeps anyone from waiting for a file, not the limits in front of the readers.** The ported readers walk a
+    text again and again, and a new shape beat every set of limits so far (review rounds 1 and 2). `Read(path, limit, late)`
+    (`TimedReads`) reads on a thread of its own and stops waiting when the time is over; the thread ends by itself and hands its answer to
+    `late`, and while four such are alive none is started.
+  - **Never give such a thread another priority** (review round 3). The garbage collector stops every thread of the app and waits until
+    each has come to a halt; one of a low priority gets no time while the other cores are busy, and the whole window stood still for
+    6 to 21 s. The four places are what limits the cost.
+  - The limits (64,000 characters of settings, 1,000,000 of a graph, 1,000 nodes, 512 properties of a node, 64 characters of an id,
+    `MaxGraphWalk`, `MaxHashWalk`) keep the known shapes short, also for whoever reads without a time limit. What else the file holds is
+    still read, and a text that was left out is never "no generation data".
+- **Faults of the ported readers that were fixed for the gallery, which holds any file** (#78; they hold for the recipes too): a chunk
+  length that cannot be true ends the reading (it looped for ever); a compressed iTXt chunk is inflated, a plain one with that flag
+  is taken as it is (`PngChunkReader.AsText`, asked first: UTF-8 or else Latin-1, without control characters, zeros at the end aside),
+  and what is neither a text nor a zlib stream is left out, replaces nothing and is told as "could not be read"; one text is at most 8 MB, also inflated, a compressed one 2 MB as it stands, all of a file 32 MB in 1,024 chunks
+  (a picture under 1 MB took 5 GB of memory), and after 1,000,000 chunks of any kind the reading ends; the tracer and the hashes look
+  things up instead of walking the list for each LoRA, with the same answers; of a JPEG the first 4 MB are read; "1,5" is no number (it was 15). They open files with `AtomicFile.OpenRead`, which shares
+  them: Studio is never why a file cannot be written, renamed or deleted. **Ask such a stream for its `Length` once, never in a loop:** for a
+  file shared for writing it is a call to Windows each time (200,000 chunks took 6 s).
 - **Never guess:** a value that was not read is null in the data and "unknown" on the page; no default weight, sampler or
   size. A LoRA used twice shows both weights ("weight 1 / 0.8").
 - **The sources, in the old app's order:** the original file (ComfyUI graph or the settings text; PNG, JPEG, a PNG's
