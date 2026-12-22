@@ -77,6 +77,21 @@ public class GalleryPageTests : BunitContext
         return cut;
     }
 
+    /// <summary>
+    /// Clicks and waits for what the click does: the page may still be drawing the end of a look, and the click then runs after it.
+    /// </summary>
+    private static void SelectTile(IRenderedComponent<IComponent> cut, int tile, int selected, bool ctrl = false)
+    {
+        cut.FindAll(".sgrid-tile")[tile].Click(new MouseEventArgs { CtrlKey = ctrl });
+        cut.WaitForAssertion(() => cut.Find(".sbar-count").TextContent.Should().Be($"{selected} selected"));
+    }
+
+    private static void ChooseLayout(IRenderedComponent<IComponent> cut, string label)
+    {
+        LayoutButton(cut, label).Click();
+        cut.WaitForAssertion(() => cut.Find(".sgrid").ClassList.Should().Contain("sgrid-" + label.ToLowerInvariant()));
+    }
+
     private GallerySession Session => Services.GetRequiredService<GallerySession>();
 
     private DockedViewerHost Docked => Services.GetRequiredService<DockedViewerHost>();
@@ -115,7 +130,7 @@ public class GalleryPageTests : BunitContext
         cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().Be("No gallery folder is set. Open Settings"));
         cut.FindAll(".ga-count").Should().BeEmpty();
         cut.Find(".ga-settings").Click();
-        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/settings");
+        cut.WaitForAssertion(() => Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/settings"));
     }
 
     [Fact]
@@ -189,7 +204,7 @@ public class GalleryPageTests : BunitContext
         cut.Find(".ga-refresh").Click();
 
         cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
-        cut.FindAll(".ga-error").Should().BeEmpty();
+        cut.WaitForAssertion(() => cut.FindAll(".ga-error").Should().BeEmpty());
     }
 
     [Fact]
@@ -244,7 +259,9 @@ public class GalleryPageTests : BunitContext
         _fixture.Picture("a.png", minutes: 1);
         _fixture.Picture("b.png", minutes: 2);
         var cut = RenderWithTiles(2);
-        cut.FindAll(".sgrid-tile")[1].Click();
+        SelectTile(cut, 1, 1);
+        await Refreshed(cut);
+        await cut.InvokeAsync(() => { });
         var tiles = cut.FindComponents<GalleryTile>().Select(t => t.Instance).ToList();
         var renders = cut.FindComponents<GalleryTile>().Select(t => t.RenderCount).ToList();
 
@@ -263,15 +280,15 @@ public class GalleryPageTests : BunitContext
         var a = _fixture.Picture("a.png", minutes: 1);
         _fixture.Picture("b.png", minutes: 2);
         var cut = RenderWithTiles(2);
-        cut.FindAll(".sgrid-tile")[0].Click();
-        cut.FindAll(".sgrid-tile")[1].Click(new MouseEventArgs { CtrlKey = true });
+        SelectTile(cut, 0, 1);
+        SelectTile(cut, 1, 2, ctrl: true);
 
         _fixture.Picture("c.png", minutes: 3);
         File.Delete(a);
         cut.Find(".ga-refresh").Click();
 
         cut.WaitForAssertion(() => Names(cut).Should().Equal("c.png", "b.png"));
-        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        cut.WaitForAssertion(() => cut.Find(".sbar-count").TextContent.Should().Be("1 selected"));
     }
 
     [Fact]
@@ -326,7 +343,7 @@ public class GalleryPageTests : BunitContext
     {
         _fixture.Picture("a.png");
         var first = RenderWithTiles(1);
-        first.Find(".sgrid-tile").Click();
+        SelectTile(first, 0, 1);
         await DisposeComponentsAsync();
         _fixture.Picture("b.png", minutes: 1);
         _hold = new ManualResetEventSlim();
@@ -381,11 +398,10 @@ public class GalleryPageTests : BunitContext
         var cut = RenderWithTiles(1);
         cut.Find(".sgrid").ClassList.Should().Contain("sgrid-showcase");
         LayoutButton(cut, "Showcase").ClassList.Should().Contain("on");
-        cut.Find(".sgrid-tile").Click();
+        SelectTile(cut, 0, 1);
 
-        LayoutButton(cut, "Grid").Click();
+        ChooseLayout(cut, "Grid");
 
-        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
         LayoutButton(cut, "Grid").ClassList.Should().Contain("on");
         cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
         _settings.SavedLayouts.Should().Equal(GalleryLayout.Grid);
@@ -401,10 +417,9 @@ public class GalleryPageTests : BunitContext
         var cut = RenderWithTiles(1);
         _settings.SaveError = new IOException("The disk is full.");
 
-        LayoutButton(cut, "Grid").Click();
+        ChooseLayout(cut, "Grid");
 
         cut.WaitForAssertion(() => cut.Find(".ga-layout-problem").TextContent.Should().Be("The layout could not be saved: The disk is full."));
-        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
     }
 
     [Fact]
@@ -413,10 +428,11 @@ public class GalleryPageTests : BunitContext
         _fixture.Picture("a.png");
         var cut = RenderWithTiles(1);
 
-        LayoutButton(cut, "Grid").Click();
-        cut.Find(".sgrid-tile").Click();
+        ChooseLayout(cut, "Grid");
+        SelectTile(cut, 0, 1);
 
-        JSInterop.Invocations["dnShell.keepScroll"].Select(i => (i.Arguments[1], i.Arguments[2])).Should().Equal(("gallery", "Showcase"), ("gallery", "Grid"));
+        cut.WaitForAssertion(() => JSInterop.Invocations["dnShell.keepScroll"].Select(i => (i.Arguments[1], i.Arguments[2]))
+            .Should().Equal(("gallery", "Showcase"), ("gallery", "Grid")));
     }
 
     // ---------- the viewer ----------
