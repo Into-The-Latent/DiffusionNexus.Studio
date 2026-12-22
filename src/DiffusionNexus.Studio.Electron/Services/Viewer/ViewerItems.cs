@@ -110,6 +110,15 @@ public interface INsfwMarkItem
     string? WhyNotKnown { get; }
 }
 
+/// <summary>
+/// May be drawn blurred (#89): the viewer then says why, shows nothing of how it was made, plays and zooms nothing, and has a button that
+/// asks to show it (<see cref="ViewerSession.RequestUnblur"/>). The page that opened the viewer decides, and the flag is its answer.
+/// </summary>
+public interface IBlurredItem
+{
+    bool IsBlurred { get; }
+}
+
 /// <summary>Has content tags: the viewer shows them.</summary>
 public interface IContentTagsItem
 {

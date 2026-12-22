@@ -4,7 +4,13 @@
 @inject IContentModeService ContentModes
 
 @* The one image viewer, docked or undocked. It draws a ViewerSession; what the current picture can do
-   (caption, generation info, rating, favourite) decides the panels and tools, never the module. *@
+   (caption, generation info, rating, favourite) decides the panels and tools, never the module. A blurred picture (#89) is drawn
+   so, says why, and has a button that asks to show it. *@
+@{
+    // Asked once for the whole render: the picture and whether it is blurred belong together.
+    var current = Current;
+    var (isBlurred, isVideo) = (IsBlurredItem(current), current is { Picture.IsVideo: true });
+}
 <div class="viewer @(Session.IsSideHidden ? "side-hidden" : null)" tabindex="0" @ref="_root" @onkeydown="OnKeyAsync">
     <div class="viewer-top">
         <button class="viewer-close" title="Close" @onclick="Session.Close">✕</button>
@@ -34,7 +40,11 @@
     <div class="viewer-main">
         <div class="viewer-stage-wrap">
             <div class="viewer-stage" @onwheel="OnWheel">
-                @if (Current is { Picture: { IsVideo: true } video } clip)
+                @if (isBlurred && isVideo)
+                {
+                    @* No video element: it would show its first frame, and play. *@
+                }
+                else if (current is { Picture: { IsVideo: true } video } clip)
                 {
                     @if (video.Url is { } address)
                     {
@@ -45,15 +55,25 @@
                         <p class="viewer-empty">This kind of video cannot be played here.</p>
                     }
                 }
-                else if (Current is { } item)
+                else if (current is { } item)
                 {
-                    <div class="viewer-pic" style="@PictureStyle(item)" title="@item.Title" @ondblclick="ToggleZoom"></div>
+                    <div class="@(isBlurred ? "viewer-pic viewer-blur" : "viewer-pic")" style="@PictureStyle(item, isBlurred)" title="@item.Title" @ondblclick="ToggleZoom"></div>
                 }
                 else
                 {
                     <p class="viewer-empty">@(Session.EmptyText is { } why ? why : ContentModes.Mode == ContentMode.Sfw ? "Nothing to show in SFW mode" : "There is nothing to show any more.")</p>
                 }
             </div>
+            @if (isBlurred && current is { } blurred)
+            {
+                <div class="viewer-cover">
+                    <div class="viewer-why">
+                        <p>@ViewerWords.WhyBlurred(isVideo)</p>
+                        @* The button goes with the blur, so the viewer takes the keyboard focus again. *@
+                        <button type="button" class="viewer-show" @onclick="() => { _focusPending = true; Session.RequestUnblur(blurred); }">@(isVideo ? "Show video" : "Show picture")</button>
+                    </div>
+                </div>
+            }
             <button class="viewer-prev" title="Previous" disabled="@(Session.Index <= 0)" @onclick="Session.Previous">‹</button>
             <button class="viewer-next" title="Next" disabled="@(Session.Index >= Session.Items.Count - 1)" @onclick="Session.Next">›</button>
         </div>
@@ -70,7 +90,11 @@
                 @* The button that takes the mark back goes with the mark, so the viewer takes the keyboard focus again. *@
                 <ContentPanel Item="shown" OnMark="isNsfw => { _focusPending = true; Session.RequestMark(shown, isNsfw); }" />
             }
-            @if (Current is IGenerationInfoItem { Info: { IsEmpty: false } info })
+            @if (isBlurred && current is IGenerationInfoItem)
+            {
+                <GenerationPanel Info="NotWhileBlurred" />
+            }
+            else if (current is IGenerationInfoItem { Info: { IsEmpty: false } info })
             {
                 <GenerationPanel Info="info" />
             }
@@ -100,6 +124,9 @@
 @code {
     private static readonly double[] ZoomSteps = [1, 1.5, 2, 3, 4];
 
+    // In place of what is known of a blurred picture, or not yet: its prompt would say what the blur hides.
+    private static readonly GenerationInfo NotWhileBlurred = new("", null, null, [], null, null, null, Note: ViewerWords.HiddenWhileBlurred);
+
     [Parameter, EditorRequired] public ViewerSession Session { get; set; } = default!;
 
     /// <summary>Shown in its own window: Esc and "⧉ Dock" bring it back instead of closing it.</summary>
@@ -118,7 +145,10 @@
     private IViewerItem? Current => Session.Current;
 
     /// <summary>The picture has a panel beside it: what the markup asks for each of them.</summary>
-    private bool HasSide => Current is ICaptionedItem or INsfwMarkItem or IContentTagsItem or IGenerationInfoItem { Info.IsEmpty: false };
+    private bool HasSide => Current is ICaptionedItem or INsfwMarkItem or IContentTagsItem or IGenerationInfoItem { Info.IsEmpty: false }
+        || (Current is IGenerationInfoItem && IsBlurredItem(Current));
+
+    private static bool IsBlurredItem(IViewerItem? item) => item is IBlurredItem { IsBlurred: true };
 
     protected override void OnParametersSet()
     {
@@ -156,10 +186,10 @@
         StateHasChanged();
     });
 
-    private string PictureStyle(IViewerItem item)
+    private string PictureStyle(IViewerItem item, bool isBlurred)
     {
-        // A new picture starts at Fit.
-        if (!ReferenceEquals(_zoomedItem, item))
+        // A new picture starts at Fit, and a blurred one stays there.
+        if (isBlurred || !ReferenceEquals(_zoomedItem, item))
         {
             _zoomedItem = item;
             _zoom = 0;
@@ -174,6 +204,7 @@
             $"aspect-ratio:{ratio};width:calc({ZoomSteps[_zoom]} * min(100cqw, 100cqh * {ratio}));{fill}");
     }
 
+    // A blurred picture is not zoomed: PictureStyle puts it back to Fit in the render that follows.
     private void Zoom(int delta) => _zoom = Math.Clamp(_zoom + delta, 0, ZoomSteps.Length - 1);
 
     private void ToggleZoom() => _zoom = _zoom == 0 ? Array.IndexOf(ZoomSteps, 2.0) : 0;

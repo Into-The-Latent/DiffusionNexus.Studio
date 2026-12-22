@@ -144,14 +144,14 @@
     private ViewerSession? _followed;
 
     /// <summary>
-    /// What the viewer drew last. The open item may get another file, its proportions, a verdict, its tags or how it was made after
-    /// that. An item keeps its <see cref="GalleryItem.Info"/> for as long as it says the same, so that is compared as it is.
+    /// What the viewer drew last. The open item may get another file, its proportions, a verdict, its blur, its tags or how it was made
+    /// after that. An item keeps its <see cref="GalleryItem.Info"/> for as long as it says the same, so that is compared as it is.
     /// </summary>
     private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, string? WhyNotKnown, IReadOnlyList<GalleryTag>? Tags,
-                                bool Favorite, GenerationInfo? Info)
+                                bool Favorite, bool IsBlurred, GenerationInfo? Info)
     {
         public static Viewed Of(GalleryItem item) =>
-            new(item, item.File, item.AspectRatio, item.Verdict, item.WhyNotKnown, item.Tags, item.Favorite, item.Info);
+            new(item, item.File, item.AspectRatio, item.Verdict, item.WhyNotKnown, item.Tags, item.Favorite, item.IsBlurred, item.Info);
     }
 
     private Viewed? _viewed;
@@ -309,6 +309,7 @@
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
         _viewer.MarkRequested += OnMarkRequested;
         _viewer.FavoriteRequested += OnFavoriteRequested;
+        _viewer.UnblurRequested += item => Session.Unblur([item]);
         Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
@@ -533,15 +534,17 @@
     {
         if (_followed is not { IsClosed: false, Current: GalleryItem current } followed) return;
 
-        // The verdict and the star wait for no file: the user may have clicked just now.
+        // The verdict, the star and the blur wait for no file: the user may have clicked just now.
         if (_viewed is { } drawn && ReferenceEquals(drawn.Item, current)
-            && (drawn.Verdict, drawn.WhyNotKnown, drawn.Favorite) != (current.Verdict, current.WhyNotKnown, current.Favorite))
+            && (drawn.Verdict, drawn.WhyNotKnown, drawn.Favorite, drawn.IsBlurred) != (current.Verdict, current.WhyNotKnown, current.Favorite, current.IsBlurred))
         {
             followed.Refresh();
         }
 
         // It may take its time (a big file, a slow drive, the files of pictures that were stepped over): nothing else waits for it.
-        var made = Session.LoadGenerationAsync(current, () => !followed.IsClosed && ReferenceEquals(followed.Current, current));
+        // Not of a blurred picture (#89): the viewer says nothing of it, and unblurring it leads here again.
+        var made = current.IsBlurred ? Task.CompletedTask
+            : Session.LoadGenerationAsync(current, () => !followed.IsClosed && ReferenceEquals(followed.Current, current) && !current.IsBlurred);
 
         var (items, index) = (followed.Items, followed.Index);
         await Task.WhenAll(

@@ -2703,7 +2703,7 @@ public class GalleryPageTests : BunitContext
     public async Task InSfwMode_ThePromptOfAHiddenPicture_IsNotOnTheScreen()
     {
         _fixture.PictureMadeWith("a.png", "secret words\nSteps: 20", minutes: 2);
-        _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 1);
+        _marks.Rate(_fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 1), "general");
         var cut = RenderWithTiles(2);
         var viewer = OpenViewer(cut, "a.png");
         Eventually(viewer, () => Prompt(viewer).Should().Be("secret words"));
@@ -2713,6 +2713,156 @@ public class GalleryPageTests : BunitContext
 
         Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
         viewer.Markup.Should().NotContain("secret words");
+    }
+
+    // ---------- a blurred picture in the viewer (#89) ----------
+
+    /// <summary>Three pictures nobody has checked, newest first, with their settings texts, in SFW mode. The files read for those are noted.</summary>
+    private (IRenderedComponent<IComponent> Cut, System.Collections.Concurrent.ConcurrentQueue<string> Reads) RenderThreeUnchecked()
+    {
+        _fixture.PictureMadeWith("a.png", "a red fox\nSteps: 20", minutes: 3);
+        _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 2);
+        _fixture.PictureMadeWith("c.png", "a white owl\nSteps: 9", minutes: 1);
+        _mode.Mode = ContentMode.Sfw;
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Session.GenerationOf = path =>
+        {
+            reads.Enqueue(Path.GetFileName(path));
+            return GenerationDataReader.Read(path);
+        };
+        return (RenderWithTiles(3), reads);
+    }
+
+    private static bool IsBlurredIn(IRenderedComponent<ImageViewer> viewer)
+    {
+        var isBlurred = viewer.FindAll(".viewer-blur").Count == 1;
+        viewer.FindAll(".viewer-show").Should().HaveCount(isBlurred ? 1 : 0);
+        return isBlurred;
+    }
+
+    [Fact]
+    public async Task ABlurredPicture_InTheViewer_IsShownOnAClick_AndOnlyThenIsReadHowItWasMade()
+    {
+        var (cut, reads) = RenderThreeUnchecked();
+        var viewer = OpenViewer(cut, "a.png");
+        await Task.Delay(100); // whatever opening it still asks for
+        IsBlurredIn(viewer).Should().BeTrue();
+        viewer.Find(".gen-note").TextContent.Should().Be("Hidden while the picture is blurred.");
+        viewer.Find(".vc-verdict").TextContent.Should().Be("Not checked");
+        reads.Should().BeEmpty();
+
+        viewer.Find(".viewer-show").Click();
+
+        Eventually(viewer, () => IsBlurredIn(viewer).Should().BeFalse());
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal(["b.png", "c.png"], "that picture alone, and its tile with it"));
+
+        // The next one is another picture.
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("b.png"));
+        IsBlurredIn(viewer).Should().BeTrue();
+        viewer.Markup.Should().NotContain("a red fox").And.NotContain("a grey cat");
+        await Task.Delay(100);
+        reads.Should().Equal("a.png");
+
+        await viewer.InvokeAsync(Docked.Session.Previous);
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+        IsBlurredIn(viewer).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ShowPicture_RightAfterAnotherPictureCame_IsNotTaken()
+    {
+        var (cut, _) = RenderThreeUnchecked();
+        var viewer = OpenViewer(cut, "a.png");
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("b.png"));
+
+        viewer.Find(".viewer-show").Click();
+        await Task.Delay(50);
+        IsBlurredIn(viewer).Should().BeTrue();
+
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+        viewer.Find(".viewer-show").Click();
+        Eventually(viewer, () => IsBlurredIn(viewer).Should().BeFalse());
+    }
+
+    [Fact]
+    public void InTheViewer_SafeEndsTheBlur_AndKeepsThePicture_AndNsfwMovesOn()
+    {
+        var (cut, _) = RenderThreeUnchecked();
+        var viewer = OpenViewer(cut, "a.png");
+
+        viewer.FindAll(".vc-mark button").Single(b => b.TextContent == "Safe").Click();
+        Eventually(viewer, () => IsBlurredIn(viewer).Should().BeFalse());
+        viewer.Find(".viewer-title").TextContent.Should().Be("a.png");
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("b.png", "c.png"));
+
+        viewer.FindAll(".vc-mark button").Single(b => b.TextContent == "NSFW").Click();
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("b.png"));
+        IsBlurredIn(viewer).Should().BeTrue();
+        viewer.Markup.Should().NotContain("a red fox");
+        Eventually(cut, () => Names(cut).Should().Equal("b.png", "c.png"));
+    }
+
+    // What NSFW mode read stays known, and is not drawn.
+    [Fact]
+    public async Task ASwitchToSfwMode_BlursTheOpenPicture_AndHidesHowItWasMade()
+    {
+        var (cut, reads) = RenderThreeUnchecked();
+        await Switch(cut, ContentMode.Nsfw);
+        var viewer = OpenViewer(cut, "a.png");
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+        IsBlurredIn(viewer).Should().BeFalse();
+
+        await Switch(cut, ContentMode.Sfw);
+        Eventually(viewer, () => IsBlurredIn(viewer).Should().BeTrue());
+        viewer.Markup.Should().NotContain("a red fox");
+        viewer.Find(".viewer-title").TextContent.Should().Be("a.png");
+
+        await cut.InvokeAsync(() => cut.Find(".ga-unblur-all").Click());
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+        IsBlurredIn(viewer).Should().BeFalse();
+        reads.Should().Equal("a.png");
+    }
+
+    [Fact]
+    public async Task AReadThatWaits_IsDropped_WhenItsPictureIsBlurredMeanwhile()
+    {
+        var (cut, reads) = RenderThreeUnchecked();
+        await Switch(cut, ContentMode.Nsfw);
+        using var hold = new ManualResetEventSlim();
+        var read = Session.GenerationOf;
+        Session.GenerationOf = path =>
+        {
+            var answer = read(path);
+            hold.Wait(TimeSpan.FromSeconds(10));
+            return answer;
+        };
+        var viewer = OpenViewer(cut, "a.png");
+        await Wait.Until(() => reads.Count == 1, "the first read");
+        await viewer.InvokeAsync(Docked.Session!.Next);
+
+        await Switch(cut, ContentMode.Sfw);
+        Eventually(viewer, () => IsBlurredIn(viewer).Should().BeTrue());
+        hold.Set();
+        await Task.Delay(100);
+
+        reads.Should().Equal(["a.png"], "b.png is blurred by now");
+    }
+
+    [Fact]
+    public void ABlurredVideo_InTheViewer_HasNoVideoUntilItIsAskedFor()
+    {
+        var cut = RenderFiveInSfwMode();
+        var viewer = OpenViewer(cut, "clip.mp4");
+
+        viewer.FindAll("video").Should().BeEmpty();
+        viewer.Find(".viewer-show").TextContent.Should().Be("Show video");
+
+        viewer.Find(".viewer-show").Click();
+        Eventually(viewer, () => viewer.FindAll("video.viewer-video").Should().HaveCount(1));
     }
 
     // What a picture that was stepped over says is not the open picture's.

@@ -1304,6 +1304,58 @@ html, body {
     border-radius: 4px;
 }
 
+/* A picture nobody has checked, in SFW mode (#89): blurred beyond recognition, enlarged so the blur has no soft edge, and clipped by
+   the stage. The blur grows with the stage: a fixed one would leave a picture that fills the window readable. No hover, focus or click
+   on it takes it away. It is a background and not an img, so there is nothing to drag. */
+.viewer-pic.viewer-blur {
+    filter: blur(max(48px, 13cqmin)) saturate(.7);
+    transform: scale(1.2);
+}
+
+.viewer-stage:has(> .viewer-blur) {
+    overflow: hidden;
+}
+
+/* Over the stage, and only its box takes the mouse. */
+.viewer-cover {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 0 60px;
+    pointer-events: none;
+}
+
+.viewer-why {
+    max-width: 420px;
+    padding: 12px 18px 14px;
+    border-radius: 10px;
+    background: rgba(20, 20, 20, .82);
+    color: #eee;
+    font-size: 13px;
+    text-align: center;
+    pointer-events: auto;
+}
+
+.viewer-why p {
+    margin: 0 0 10px;
+}
+
+.viewer-show {
+    padding: 5px 16px;
+    border: 1px solid #777;
+    border-radius: 6px;
+    background: #2b2b2b;
+    color: #fff;
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+.viewer-show:hover {
+    background: #444;
+}
+
 .viewer-empty {
     color: var(--muted);
 }

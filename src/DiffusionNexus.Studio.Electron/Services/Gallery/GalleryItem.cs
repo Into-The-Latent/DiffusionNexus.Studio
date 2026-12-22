@@ -10,7 +10,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 /// One picture or video of the gallery, as the grid and the viewer share it (#74). One instance per path for as long as the file
 /// is listed, also when the file changes: then <see cref="File"/> is another one. So it stays selected and open in the viewer.
 /// </summary>
-public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IViewerItem, IFavoriteItem, INsfwMarkItem, IContentTagsItem, IGenerationInfoItem
+public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IViewerItem, IFavoriteItem, INsfwMarkItem, IContentTagsItem, IGenerationInfoItem, IBlurredItem
 {
     /// <param name="Ratio">Null until some size was read. Of a changed file, the one before until its own is read.</param>
     /// <param name="Size">The picture's own, once it was read. A video has none: its preview picture's is not the video's.</param>

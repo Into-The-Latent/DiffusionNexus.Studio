@@ -20,8 +20,9 @@ public class ViewerSessionTests
     private static readonly Item A = new("a"), B = new("b"), C = new("c"), D = new("d"), E = new("e");
     private static readonly IReadOnlyList<IViewerItem> All = [A, B, C, D, E];
 
-    private sealed class Markable(string key) : IViewerItem, INsfwMarkItem, IFavoriteItem
+    private sealed class Markable(string key) : IViewerItem, INsfwMarkItem, IFavoriteItem, IBlurredItem
     {
+        public bool IsBlurred => true;
         public string Key { get; } = key;
         public string Title => Key;
         public double AspectRatio => 1;
@@ -31,30 +32,38 @@ public class ViewerSessionTests
         public bool Favorite => false;
     }
 
-    /// <summary>Asks for a mark, or for a star: the same rule holds for both.</summary>
-    private static Action<IViewerItem> Asking(ViewerSession session, bool isStar, List<IViewerItem> asked)
+    /// <summary>Asks for a mark, for a star, or to see a blurred picture (#89): the same rule holds for all three.</summary>
+    private static Action<IViewerItem> Asking(ViewerSession session, string what, List<IViewerItem> asked)
     {
         session.MarkRequested += (item, _) => asked.Add(item);
         session.FavoriteRequested += (item, _) => asked.Add(item);
-        return isStar ? item => session.RequestFavorite(item, true) : item => session.RequestMark(item, true);
+        session.UnblurRequested += asked.Add;
+        return what switch
+        {
+            "star" => item => session.RequestFavorite(item, true),
+            "unblur" => session.RequestUnblur,
+            _ => item => session.RequestMark(item, true)
+        };
     }
 
     // The second click of a double-click on "NSFW": in SFW mode the next picture is on screen by then (review round 1 of #75). So it
     // is after "★ Unfavorite" while only favorites are shown (#77).
     [Theory]
-    [InlineData("hidden", false)]
-    [InlineData("next", false)]
-    [InlineData("previous", false)]
-    [InlineData("shown", false)]
-    [InlineData("hidden", true)]
-    [InlineData("next", true)]
-    public void A_mark_or_a_star_right_after_another_picture_came_is_ignored(string how, bool isStar)
+    [InlineData("hidden", "mark")]
+    [InlineData("next", "mark")]
+    [InlineData("previous", "mark")]
+    [InlineData("shown", "mark")]
+    [InlineData("hidden", "star")]
+    [InlineData("next", "star")]
+    [InlineData("hidden", "unblur")]
+    [InlineData("next", "unblur")]
+    public void What_is_asked_right_after_another_picture_came_is_ignored(string how, string what)
     {
         var clock = new DiffusionNexus.Studio.Electron.Tests.Support.ManualClock(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
         Markable a = new("a.png"), b = new("b.png"), c = new("c.png");
         var session = new ViewerSession([a, b, c], b, [], clock);
         var asked = new List<IViewerItem>();
-        var ask = Asking(session, isStar, asked);
+        var ask = Asking(session, what, asked);
         ask(b);
         asked.Should().Equal([b], "the picture it was opened with came after no other");
 
@@ -78,21 +87,37 @@ public class ViewerSessionTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_list_that_keeps_the_picture_on_screen_ignores_no_mark_and_no_star(bool isStar)
+    [InlineData("mark")]
+    [InlineData("star")]
+    [InlineData("unblur")]
+    public void A_list_that_keeps_the_picture_on_screen_ignores_nothing_that_is_asked(string what)
     {
         var clock = new DiffusionNexus.Studio.Electron.Tests.Support.ManualClock(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
         Markable a = new("a.png"), b = new("b.png");
         var session = new ViewerSession([a, b], b, [], clock);
         var asked = new List<IViewerItem>();
-        var ask = Asking(session, isStar, asked);
+        var ask = Asking(session, what, asked);
 
         session.SetItems([b]);
         session.Next();
         ask(b);
 
         asked.Should().Equal(b);
+    }
+
+    [Fact]
+    public void Nobody_can_ask_to_see_what_cannot_be_blurred_or_in_a_viewer_that_is_closed()
+    {
+        Markable a = new("a.png");
+        var session = new ViewerSession([a, B], a, []);
+        var asked = new List<IViewerItem>();
+        session.UnblurRequested += asked.Add;
+
+        session.RequestUnblur(B);
+        session.Close();
+        session.RequestUnblur(a);
+
+        asked.Should().BeEmpty();
     }
 
     // It may name a picture, or its folder, that SFW mode hides (review round 1 of #77). Why nothing is left is said in the middle.

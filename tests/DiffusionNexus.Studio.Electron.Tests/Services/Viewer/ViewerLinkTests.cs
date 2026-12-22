@@ -94,8 +94,9 @@ public class ViewerLinkTests
         _selection.SelectedInOrder.Should().Equal(C);
     }
 
-    private sealed class Markable : IViewerItem, INsfwMarkItem, IFavoriteItem
+    private sealed class Markable : IViewerItem, INsfwMarkItem, IFavoriteItem, IBlurredItem
     {
+        public bool IsBlurred => true;
         public string Key => "m.png";
         public string Title => Key;
         public double AspectRatio => 1;
@@ -150,6 +151,28 @@ public class ViewerLinkTests
         session.FavoriteRequested += (item, favorite) => asked.Add((item, favorite));
         session.Close();
         session.RequestFavorite(first, true);
+        asked.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Show_picture_reaches_the_page_for_the_picture_it_was_asked_for_and_never_after_the_viewer_closed()
+    {
+        Markable first = new(), second = new();
+        var selection = new SelectionModel<IViewerItem>();
+        selection.SetItems([first, second, A]);
+        var link = new ViewerLink<IViewerItem>(selection, _sessions, _docked, _windows, [], Dispatch);
+        var asked = new List<IViewerItem>();
+        link.UnblurRequested += asked.Add;
+        link.Open(second);
+        var session = link.Session!;
+
+        session.RequestUnblur(first);
+        session.RequestUnblur(second);
+        session.RequestUnblur(A);
+        asked.Should().Equal(first, second);
+
+        session.Close();
+        session.RequestUnblur(first);
         asked.Should().HaveCount(2);
     }
 

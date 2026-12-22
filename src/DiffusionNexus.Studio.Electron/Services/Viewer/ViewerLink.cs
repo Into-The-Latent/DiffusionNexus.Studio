@@ -66,6 +66,9 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     /// <summary>The user makes a picture a favorite in the viewer, or takes that back: the page does it.</summary>
     public event Action<TItem, bool>? FavoriteRequested;
 
+    /// <summary>The user wants to see a picture that is blurred: the page does it.</summary>
+    public event Action<TItem>? UnblurRequested;
+
     /// <summary>Opens the viewer at <paramref name="item"/>, docked; with a viewer already open, shows the item there.</summary>
     public void Open(TItem item)
     {
@@ -110,6 +113,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.DeleteRequested += OnDeleteRequested;
         session.MarkRequested += OnMarkRequested;
         session.FavoriteRequested += OnFavoriteRequested;
+        session.UnblurRequested += OnUnblurRequested;
         session.UndockRequested += OnUndockRequested;
         session.DockRequested += OnDockRequested;
         session.Closed += OnClosed;
@@ -125,6 +129,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.DeleteRequested -= OnDeleteRequested;
         session.MarkRequested -= OnMarkRequested;
         session.FavoriteRequested -= OnFavoriteRequested;
+        session.UnblurRequested -= OnUnblurRequested;
         session.UndockRequested -= OnUndockRequested;
         session.DockRequested -= OnDockRequested;
         session.Closed -= OnClosed;
@@ -196,6 +201,12 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private void OnFavoriteRequested(IViewerItem item, bool favorite) => Run(() =>
     {
         if (item is TItem typed) FavoriteRequested?.Invoke(typed, favorite);
+        return Task.CompletedTask;
+    });
+
+    private void OnUnblurRequested(IViewerItem item) => Run(() =>
+    {
+        if (item is TItem typed) UnblurRequested?.Invoke(typed);
         return Task.CompletedTask;
     });
 
