@@ -347,6 +347,26 @@ public class WindowedGridTests : BunitContext
         await back.WaitAsync(Soon);
     }
 
+    // Review round 2: it may run to its end although nobody waits any more, and the list is another one by then.
+    [Fact]
+    public async Task APrepareThatEndsAfterItWasCancelled_MarksNothing()
+    {
+        var preparing = new Preparing { Holds = false };
+        var cut = RenderGrid(Some(600), p => p.Add(g => g.Prepare, preparing.Prepare));
+        preparing.Holds = true;
+        var passed = Near(cut, 3, 3);
+        cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)[.. Some(600)]));
+        preparing.Calls.Should().HaveCount(3);
+
+        await cut.InvokeAsync(() => preparing.Calls[1].Done.SetResult());
+        await passed.WaitAsync(Soon);
+        var again = Near(cut, 3, 3);
+
+        preparing.Calls[3].Items.Should().Equal(Some(480).Skip(360), "what ended late was for the list before");
+        await cut.InvokeAsync(() => preparing.Calls[3].Done.SetResult());
+        await again.WaitAsync(Soon);
+    }
+
     [Fact]
     public async Task AGridThatGoes_CancelsWhatItPrepares_AndHearsOfNoErrorAnyMore()
     {

@@ -47,7 +47,7 @@
                 }
                 else
                 {
-                    <p class="viewer-empty">@(ContentModes.Mode == ContentMode.Sfw ? "Nothing to show in SFW mode" : "There is nothing to show any more.")</p>
+                    <p class="viewer-empty">@(Session.EmptyText is { } why ? why : ContentModes.Mode == ContentMode.Sfw ? "Nothing to show in SFW mode" : "There is nothing to show any more.")</p>
                 }
             </div>
             <button class="viewer-prev" title="Previous" disabled="@(Session.Index <= 0)" @onclick="Session.Previous">‹</button>

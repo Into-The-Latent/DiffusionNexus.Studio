@@ -379,6 +379,10 @@ same format**: both apps work on them side by side. There is no database and no 
 Every picture and video of the switched-on gallery folders, newest first. **The folders are the data:** no database table, no
 index file, and reading writes nothing into them.
 
+- **The page says "Reading your gallery" only while nothing is known.** A known state, an empty one too, keeps its text and its
+  buttons while a further look runs (review round 2): every focus starts one, and a click that also brings the window to the front
+  would find "Open Settings" gone before the mouse is up. A look is started and not awaited by the page, which renders when the
+  look begins and when it ends.
 - **One list** (`IGalleryList`, a singleton, in memory). Nothing reads it at app start: the first visit of the page does. It looks
   again on Refresh, on `WindowFocus.Returned`, whenever the page is opened (what is known shows at once), and on
   `GalleryFolderChanges` once it was read at all.
@@ -402,7 +406,8 @@ index file, and reading writes nothing into them.
   - A picture's size is read by `PrepareAsync` alone (eight at a time, once per file, off the page's thread), in both layouts.
     `GalleryItem.AspectRatio` never reads: a render asks it for hundreds of tiles. What the scroll brings into view is
     drawn when its size is known. Only a file that is new, or changed, among the tiles already drawn is drawn once before: a new one as a
-    square, a changed one with its old proportions.
+    square, a changed one with its old proportions. A file that cannot be read right now (locked) keeps its size unknown, so a
+    new list and the viewer ask again; `DatasetPreviews` keeps only answers that came from the file.
   - The layout (`galleryLayout`) saves itself on change; one that cannot be saved is used all the same, and the page says so.
 - **SFW mode hides nothing here until #75** brings the marks, and the page says so in SFW mode.
 - Not there yet: search, sort, filters (#76), favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).

@@ -14,6 +14,7 @@ public sealed class ViewerSession
     private IReadOnlyList<IViewerItem> _items;
     private int _index;
     private string? _hiddenNote;
+    private string? _emptyText;
     private bool _closed;
 
     public ViewerSession(IReadOnlyList<IViewerItem> items, IViewerItem current, IReadOnlyList<Destination> destinations)
@@ -45,6 +46,9 @@ public sealed class ViewerSession
     /// asked to do did not happen; gone when the picture changes.
     /// </summary>
     public string? HiddenNote { get { lock (_gate) return _hiddenNote; } }
+
+    /// <summary>What to say while there is no picture; null: the viewer's own sentence for the content mode.</summary>
+    public string? EmptyText { get { lock (_gate) return _emptyText; } }
 
     public bool IsClosed { get { lock (_gate) return _closed; } }
 
@@ -99,7 +103,8 @@ public sealed class ViewerSession
     /// visible; otherwise the picture that took its place is shown, and the viewer says why.
     /// </summary>
     /// <param name="whyGone">What to say about the picture that left; null: that SFW mode hides it. Its answer null: nothing.</param>
-    public void SetItems(IReadOnlyList<IViewerItem> items, Func<IViewerItem, string?>? whyGone = null)
+    /// <param name="whyEmpty">What to say when no picture is left; null, or its answer null: the viewer's own sentence.</param>
+    public void SetItems(IReadOnlyList<IViewerItem> items, Func<IViewerItem, string?>? whyGone = null, Func<string?>? whyEmpty = null)
     {
         ArgumentNullException.ThrowIfNull(items);
 
@@ -110,6 +115,7 @@ public sealed class ViewerSession
             var copy = items.ToArray();
             var current = _index >= 0 ? _items[_index] : null;
             _items = copy;
+            _emptyText = copy.Length == 0 ? whyEmpty?.Invoke() : null;
 
             if (copy.Length == 0)
             {

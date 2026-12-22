@@ -33,7 +33,7 @@ public sealed class GallerySession(
     private readonly TaskScheduler _reads = new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, ReadsAtOnce).ConcurrentScheduler;
 
     /// <summary>How a picture's size is read. Tests count the reads, or hold them.</summary>
-    internal Func<DatasetMedia, (int Width, int Height)?> SizeOf { get; set; } = previews.Dimensions;
+    internal Func<DatasetMedia, PictureSize> SizeOf { get; set; } = previews.ReadDimensions;
 
     /// <summary>The page's selection; it outlives the page, so coming back finds it.</summary>
     public SelectionModel<GalleryItem> Selection { get; } = new();

@@ -240,7 +240,8 @@ New in `DiffusionNexus.Studio.Electron`:
     `<button type="button" class="ga-refresh">Refresh</button>` (off while a look runs). Numbers with the current
     culture's thousands separator, as `LibraryText.Number` does it.
   - Body, by state:
-    - not read yet or reading with no files: `LibraryWaiting` with the text "Reading your gallery";
+    - nothing known yet (no look has succeeded, and one runs or none has failed): `LibraryWaiting` with the text "Reading your
+      gallery". A known state keeps its text and its controls while a further look runs (corrected in review round 2);
     - `NoFolders`: "No gallery folder is set." and `<a class="ga-settings" href="settings">Open Settings</a>` styled as the
       other "Open Settings" links or buttons of the app (search for "Open Settings" and use the same element and class);
     - `NoneReachable`: "None of your gallery folders is there right now." with the same link;

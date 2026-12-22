@@ -72,6 +72,35 @@ public sealed class DatasetPreviewsTests : IDisposable
         _previews.Dimensions(Media("photo.jpg")).Should().Be((100, 200));
     }
 
+    // Review round 2 of #74: "could not be read" was kept for good, as if the file were no picture.
+    [Fact]
+    public void TheSizeOfAPictureThatIsLocked_IsReadOnceItIsFree()
+    {
+        var path = _fixture.Picture(@"set\V1\a.png", 30, 10);
+        var media = Media("a.png");
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            _previews.Dimensions(media).Should().BeNull();
+            _previews.ReadDimensions(media).Should().Be(new PictureSize(null, WasRead: false));
+        }
+
+        _previews.Dimensions(media).Should().Be((30, 10));
+        _previews.ReadDimensions(media).Should().Be(new PictureSize((30, 10), WasRead: true));
+    }
+
+    [Fact]
+    public void AFileThatIsNoPicture_IsReadOnce()
+    {
+        var path = _fixture.Write(@"set\V1\words.png", "words");
+        var media = Media("words.png");
+        _previews.ReadDimensions(media).Should().Be(new PictureSize(null, WasRead: true));
+
+        using var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        _previews.ReadDimensions(media).Should().Be(new PictureSize(null, WasRead: true), "the answer is kept");
+    }
+
     [Fact]
     public async Task TransparencyStays()
     {

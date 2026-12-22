@@ -4,6 +4,11 @@ using SkiaSharp;
 
 namespace DiffusionNexus.Studio.Electron.Services.Datasets;
 
+/// <summary>What <see cref="DatasetPreviews.ReadDimensions"/> found out.</summary>
+/// <param name="Size">Null: the file is no picture, or it was not read.</param>
+/// <param name="WasRead">False: the file could not be read right now.</param>
+internal readonly record struct PictureSize((int Width, int Height)? Size, bool WasRead);
+
 /// <summary>
 /// The small previews of dataset pictures, made when a tile first asks and kept as files. The pictures are 2 to 3 MB
 /// each: without previews a version of 160 would read and decode 400 MB.
@@ -56,25 +61,33 @@ public sealed class DatasetPreviews(string folder)
     }
 
     /// <summary>Width and height as the picture is shown; null for a video or a file that is no picture. Reads only its header.</summary>
-    public (int Width, int Height)? Dimensions(DatasetMedia media)
+    public (int Width, int Height)? Dimensions(DatasetMedia media) => ReadDimensions(media).Size;
+
+    /// <summary>
+    /// <see cref="Dimensions"/>, and whether that is known for good. A file that cannot be read right now (another program is
+    /// writing it) is not: the next call reads it again.
+    /// </summary>
+    internal PictureSize ReadDimensions(DatasetMedia media)
     {
         ArgumentNullException.ThrowIfNull(media);
-        if (media.IsVideo) return null;
+        if (media.IsVideo) return new PictureSize(null, WasRead: true);
 
-        return _dimensions.GetOrAdd(DatasetMediaKeys.KeyOf(media), _ =>
+        var key = DatasetMediaKeys.KeyOf(media);
+        if (_dimensions.TryGetValue(key, out var known)) return new PictureSize(known, WasRead: true);
+
+        try
         {
-            try
-            {
-                using var stream = Open(media.Path);
-                using var codec = SKCodec.Create(stream);
-                if (codec is null) return null;
-                return IsTurned(codec.EncodedOrigin) ? (codec.Info.Height, codec.Info.Width) : (codec.Info.Width, codec.Info.Height);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
-        });
+            using var stream = Open(media.Path);
+            using var codec = SKCodec.Create(stream);
+            (int, int)? size = codec is null ? null
+                : IsTurned(codec.EncodedOrigin) ? (codec.Info.Height, codec.Info.Width) : (codec.Info.Width, codec.Info.Height);
+            _dimensions[key] = size;
+            return new PictureSize(size, WasRead: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new PictureSize(null, WasRead: false);
+        }
     }
 
     /// <summary>Deletes the previews nobody asked for in 90 days. Never throws.</summary>

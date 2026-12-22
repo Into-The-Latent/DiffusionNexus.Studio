@@ -32,7 +32,10 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// </summary>
     public double AspectRatio => Volatile.Read(ref _known).Ratio ?? UnknownOf(File);
 
-    /// <summary><see cref="ReadSize"/> was called for the file as it is, whether or not it told its size.</summary>
+    /// <summary>
+    /// <see cref="ReadSize"/> has read the file as it is, whether or not it is a picture that has one. Not true of a file that
+    /// could not be read: whoever needs the size next asks again.
+    /// </summary>
     public bool SizeKnown => Volatile.Read(ref _known).IsRead;
 
     /// <summary>A video the window cannot play has no address: the viewer says so.</summary>
@@ -53,8 +56,8 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// Reads the picture's size from its header; of a video, that of its preview picture. On the caller's thread. At most one read
     /// per file, however many callers ask at once: the others wait for it.
     /// </summary>
-    /// <param name="sizeOf"><see cref="DatasetPreviews.Dimensions"/>.</param>
-    public void ReadSize(Func<DatasetMedia, (int Width, int Height)?> sizeOf)
+    /// <param name="sizeOf"><see cref="DatasetPreviews.ReadDimensions"/>.</param>
+    internal void ReadSize(Func<DatasetMedia, PictureSize> sizeOf)
     {
         ArgumentNullException.ThrowIfNull(sizeOf);
 
@@ -67,7 +70,10 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
             var picture = !media.IsVideo ? media
                 : media.VideoPreviewPath is { } preview ? media with { Path = preview, IsVideo = false, VideoPreviewPath = null }
                 : null;
-            var ratio = picture is not null && sizeOf(picture) is { Width: > 0, Height: > 0 } size ? (double)size.Width / size.Height : UnknownOf(known.File);
+            var answer = picture is null ? new PictureSize(null, WasRead: true) : sizeOf(picture);
+            if (!answer.WasRead) return;
+
+            var ratio = answer.Size is { Width: > 0, Height: > 0 } size ? (double)size.Width / size.Height : UnknownOf(known.File);
 
             // Not when the file changed while it was read: its size is asked for again.
             Interlocked.CompareExchange(ref _known, new Known(known.File, ratio, true), known);

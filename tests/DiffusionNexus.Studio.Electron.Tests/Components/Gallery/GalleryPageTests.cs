@@ -3,6 +3,7 @@ using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Viewer;
@@ -150,6 +151,59 @@ public class GalleryPageTests : BunitContext
 
         Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("None of your gallery folders can be read right now. Open Settings"));
         cut.FindAll(".ga-missing").Should().BeEmpty("the line says it already");
+    }
+
+    // Review round 2: every focus starts a look, and the text and its button left the page for as long as it ran. A click that also
+    // brought the window to the front was lost.
+    [Theory]
+    [InlineData(GalleryStatus.NoFolders, "No gallery folder is set. Open Settings")]
+    [InlineData(GalleryStatus.NoneReachable, "None of your gallery folders can be read right now. Open Settings")]
+    [InlineData(GalleryStatus.Ready, "No pictures or videos in your gallery folders yet.")]
+    public async Task WhatIsKnown_StaysOnThePage_WhileItLooksAgain(GalleryStatus status, string text)
+    {
+        if (status == GalleryStatus.NoFolders) _settings.Settings = GalleryFixture.SettingsWith();
+        if (status == GalleryStatus.NoneReachable) _settings.Settings = GalleryFixture.SettingsWith(_fixture.PathOf("gone"));
+        var cut = RenderPage();
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be(text));
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+
+        _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await cut.InvokeAsync(() => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeTrue("a look runs"));
+
+        cut.FindAll(".ga-waiting").Should().BeEmpty();
+        cut.Find(".ga-empty").TextContent.Should().Be(text);
+        if (status != GalleryStatus.Ready)
+        {
+            cut.Find(".ga-settings").Click();
+            Eventually(cut, () => Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/settings"));
+        }
+
+        _settings.LoadGate.SetResult();
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        cut.Find(".ga-empty").TextContent.Should().Be(text);
+    }
+
+    // Review round 2: "yet" was said under a note that folders could not be read.
+    [Fact]
+    public async Task WithoutAPicture_WhereFoldersCouldNotBeRead_ItSaysWhatItKnows()
+    {
+        var gone = _fixture.PathOf("gone");
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root, gone);
+        var cut = RenderPage();
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("No pictures or videos in the folders that could be read."));
+        cut.Find(".ga-missing").TextContent.Should().EndWith(gone);
+
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
+        await Refreshed(cut);
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("No pictures or videos in your gallery folders yet."));
+
+        _fixture.Picture(@"locked\a.png");
+        using var denied = DeniedFolder.Create(Path.Combine(_fixture.Root, "locked"));
+        if (denied is null) return;
+        await Refreshed(cut);
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("No pictures or videos in the folders that could be read."));
+        cut.FindAll(".ga-not-read").Should().HaveCount(1);
     }
 
     [Fact]
@@ -362,6 +416,28 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
     }
 
+    // Review round 2: three times, for nothing new.
+    [Fact]
+    public async Task BackInTheWindow_WithNothingNew_TheGridIsDrawnTwiceAtMost_AndNoTile()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        await Refreshed(cut);
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        await cut.InvokeAsync(() => { });
+        var (grid, tile) = (cut.FindComponent<SelectableGrid<GalleryItem>>(), cut.FindComponent<GalleryTile>());
+        var (gridRenders, tileRenders, looks) = (grid.RenderCount, tile.RenderCount, _settings.LoadCalls);
+
+        await cut.InvokeAsync(() => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+        await Wait.Until(() => _settings.LoadCalls == looks + 1 && !_list.IsReading, "the look");
+        await Refreshed(cut);
+        await cut.InvokeAsync(() => { });
+
+        // Two looks: the focus's, and one more so that nothing of the first is still on its way.
+        (grid.RenderCount - gridRenders).Should().BeInRange(1, 4);
+        tile.RenderCount.Should().Be(tileRenders);
+    }
+
     [Fact]
     public async Task BackInTheWindow_ItLooksAgain()
     {
@@ -529,6 +605,68 @@ public class GalleryPageTests : BunitContext
 
         Eventually(cut, () => Docked.Session!.Current!.Title.Should().Be("a.png"));
         Docked.Session!.HiddenNote.Should().Be("b.png is no longer in your gallery folders");
+    }
+
+    // Review round 2: nobody knows whether it is gone.
+    [Fact]
+    public async Task APictureWhoseFolderCannotBeRead_IsNotSaidToBeGone()
+    {
+        _fixture.Picture("a.png", minutes: 1);
+        _fixture.Picture(@"away\b.png", minutes: 2);
+        var cut = RenderWithTiles(2);
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        using var denied = DeniedFolder.Create(Path.Combine(_fixture.Root, "away"));
+        if (denied is null) return;
+
+        await Refreshed(cut);
+
+        Eventually(cut, () => Docked.Session!.Current!.Title.Should().Be("a.png"));
+        Docked.Session!.HiddenNote.Should().Be("b.png is not shown any more: some gallery folders could not be read right now.");
+    }
+
+    // Review round 2: SFW mode hides nothing in the Gallery yet, so it is not why the viewer is empty.
+    [Theory]
+    [InlineData(ContentMode.Sfw)]
+    [InlineData(ContentMode.Nsfw)]
+    public async Task AnEmptiedGallery_IsNotBlamedOnSfwMode(ContentMode mode)
+    {
+        _mode.Mode = mode;
+        var path = _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        cut.Find(".sgrid-tile").DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+
+        File.Delete(path);
+        await Refreshed(cut);
+
+        Eventually(viewer, () => viewer.Find(".viewer-empty").TextContent.Should().Be("There is nothing to show any more."));
+    }
+
+    // A picture that cannot be measured is drawn as it is: asking for it forever would draw the viewer forever.
+    [Fact]
+    public async Task APictureThatStaysLocked_DoesNotKeepTheViewerBusy()
+    {
+        var path = _fixture.Picture("a.png", width: 30, height: 10);
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var cut = RenderWithTiles(1);
+            cut.Find(".sgrid-tile").DoubleClick();
+            Eventually(cut, () => Docked.Session.Should().NotBeNull());
+            var draws = 0;
+            Docked.Session!.Changed += () => Interlocked.Increment(ref draws);
+
+            Docked.Session.Refresh();
+            await Task.Delay(200);
+
+            draws.Should().Be(1);
+        }
+
+        // Free again: the next look at it has its proportions.
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+        Docked.Session!.Refresh();
+        Eventually(viewer, () => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:3;"));
     }
 
     // Review round 1: the viewer jumped to another picture, and the selection lost it. The grid may have read the new size before

@@ -160,6 +160,14 @@ Review round 1 (2026-12-22):
   of the viewer and the selection).
 - One press of End reaches the end. In NSFW mode the viewer without a picture says "There is nothing to show any more."
 
+Review round 2 (2026-12-22):
+
+- The page waits only while nothing is known. Before, the known empty states left the page at every focus, and with them the button
+  a click was on.
+- The empty sentence and the viewer's say when folders could not be read, instead of that there is nothing.
+- `ViewerLink` takes `whyEmpty`: the Gallery's viewer never blames SFW mode until #75.
+- A picture that is locked at its first read is asked again.
+
 Measured headless in a debug build with 32,000 pictures in 682 folders on a local disk: the page shown after 1.3 s, a look 0.55 s,
 a click or Ctrl+A 20 to 30 ms, a jump to the middle 0.1 s, 360 tiles in the DOM.
 

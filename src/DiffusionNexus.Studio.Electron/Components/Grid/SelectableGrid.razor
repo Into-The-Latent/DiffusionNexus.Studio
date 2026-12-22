@@ -521,8 +521,9 @@
                 await DispatchExceptionAsync(ex);
             }
 
-            _prepared.UnionWith(items);
+            // Also when it ran to its end all the same: the list may be another one by now, and its items ask anew.
             if (showing.IsCancellationRequested) return;
+            _prepared.UnionWith(items);
 
             // Once more: the list may have changed while it waited.
         }

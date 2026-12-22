@@ -43,7 +43,7 @@
         }
         else if (view.State.Status == GalleryStatus.Ready)
         {
-            <p class="ga-empty">@NoFilesText</p>
+            <p class="ga-empty">@(IsIncomplete(view.State) ? NoFilesWhereReadText : NoFilesText)</p>
         }
     }
     else
@@ -73,6 +73,8 @@
     internal const string NoFoldersText = "No gallery folder is set.";
     internal const string NoneReachableText = "None of your gallery folders can be read right now.";
     internal const string NoFilesText = "No pictures or videos in your gallery folders yet.";
+    internal const string NoFilesWhereReadText = "No pictures or videos in the folders that could be read.";
+    internal const string NothingLeftText = "There is nothing to show any more.";
     internal const string SfwText = "Studio does not know yet which gallery pictures are NSFW, so SFW mode hides none of them here.";
 
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
@@ -83,8 +85,13 @@
     private ViewerLink<GalleryItem>? _viewer;
     private ViewerSession? _followed;
 
-    // The file the viewer drew its picture from: the open item may get another one.
-    private DiffusionNexus.Studio.Core.Gallery.GalleryFile? _viewed;
+    /// <summary>What the viewer drew last. The open item may get another file, or its proportions, after that.</summary>
+    private sealed record Viewed(GalleryItem Item, DiffusionNexus.Studio.Core.Gallery.GalleryFile File, double Ratio)
+    {
+        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio);
+    }
+
+    private Viewed? _viewed;
     private RenderFragment? _header;
     private bool _disposed;
 
@@ -128,9 +135,13 @@
         }
     </text>;
 
-    // Never an endless wait: a first look that failed says why, and "Refresh" tries again.
-    private bool IsWaiting(GalleryListState state) =>
-        state.Files.Count == 0 && (Session.IsReading || state is { Status: GalleryStatus.NotRead, Error: null });
+    // Only while nothing is known. Every focus starts a look: what is known stays on the page meanwhile, or a click that also
+    // brings the window to the front finds its button gone before the mouse is up (review round 2). Never an endless wait: a
+    // first look that failed says why, and "Refresh" tries again.
+    private bool IsWaiting(GalleryListState state) => state.Status == GalleryStatus.NotRead && (Session.IsReading || state.Error is null);
+
+    // Some folder could not be read: what is missing may well be in it.
+    private static bool IsIncomplete(GalleryListState state) => state.NotReachable.Count > 0 || state.FoldersNotRead > 0;
 
     /// <summary>"12,480 pictures · 310 videos". A kind there is none of is left out.</summary>
     internal static string CountText(GalleryListState state) => string.Join(" · ", new[]
@@ -148,13 +159,15 @@
 
         // The real Gallery sends nowhere yet (#80): without a destination the viewer has no "Send To…".
         _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [],
-            work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone);
+            work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone,
+            // In SFW mode too, which hides nothing here yet: until #75 an empty viewer means that the files are gone.
+            whyEmpty: () => NothingLeftText);
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
 
         // Coming back to the page: what it knew shows at once, and the folders are looked at again, because the focus may have
         // come back while another page was open.
-        Post(() => Session.IsStarted ? Session.RefreshAsync() : Session.StartAsync());
+        _ = Session.IsStarted ? Session.RefreshAsync() : Session.StartAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -186,8 +199,9 @@
 
     private void OnModeChanged() => Post(() => Task.CompletedTask);
 
-    // Explorer, ComfyUI or the old app may have changed the folders meanwhile.
-    private void OnReturned() => Post(Session.RefreshAsync);
+    // Explorer, ComfyUI or the old app may have changed the folders meanwhile. Only started: the page renders on the session's
+    // Changed, when the look begins and when it ends.
+    private void OnReturned() => _ = Session.RefreshAsync();
 
     private void OnSessionChanged() => Post(() =>
     {
@@ -206,7 +220,7 @@
         await Session.PrepareAsync([item]);
         if (_disposed || _viewer is not { } viewer) return;
 
-        _viewed = item.File;
+        _viewed = Viewed.Of(item);
         viewer.Open(item);
         if (ReferenceEquals(_followed, viewer.Session)) return;
 
@@ -216,26 +230,30 @@
         await PrepareAroundAsync();
     }
 
-    // Raised by either window's Blazor session.
-    private void OnViewerMoved() => Post(PrepareAroundAsync);
+    // Raised by either window's Blazor session, and the viewer draws for the same event.
+    private void OnViewerMoved()
+    {
+        if (_followed?.Current is GalleryItem current) _viewed = Viewed.Of(current);
+        Post(PrepareAroundAsync);
+    }
 
     /// <summary>The picture in the viewer and its neighbours get their proportions, so the next step already has them.</summary>
     private async Task PrepareAroundAsync()
     {
         if (_followed is not { IsClosed: false, Current: GalleryItem current } followed) return;
 
-        var file = current.File;
-        var isDrawn = current.SizeKnown && ReferenceEquals(file, _viewed);
-        _viewed = file;
         var (items, index) = (followed.Items, followed.Index);
         await Session.PrepareAsync([.. Enumerable.Range(index - 1, 3).Where(i => i >= 0 && i < items.Count).Select(i => items[i]).OfType<GalleryItem>()]);
 
-        // It was drawn without its size (a jump to the end), or from the file as it was before: once more.
-        if (!isDrawn && ReferenceEquals(followed.Current, current)) followed.Refresh();
+        // It was drawn without its size (a jump to the end), or from the file as it was before: once more. Only when there is
+        // something new to draw: the size of a picture that is locked stays unknown however often it is asked for.
+        if (ReferenceEquals(followed.Current, current) && Viewed.Of(current) != _viewed) followed.Refresh();
     }
 
     /// <summary>Why a picture left the viewer. SFW mode hides nothing here yet, so it is never that.</summary>
-    private static string WhyGone(IViewerItem item) => $"{item.Title} is no longer in your gallery folders";
+    private string WhyGone(IViewerItem item) => Session.View is { } view && IsIncomplete(view.State)
+        ? $"{item.Title} is not shown any more: some gallery folders could not be read right now."
+        : $"{item.Title} is no longer in your gallery folders";
 
     /// <summary>
     /// Runs the work on the page's dispatcher and renders it, as LoraFoldersSection does: an event already on its way when the

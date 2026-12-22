@@ -132,6 +132,42 @@ public sealed class GallerySessionTests : IDisposable
         (item.SizeKnown, item.AspectRatio).Should().Be((true, 0.5));
     }
 
+    // Review round 2: it stayed a square until Studio was started again.
+    [Fact]
+    public async Task APictureThatIsLockedAtItsFirstRead_GetsItsSizeOnceItIsFree()
+    {
+        var path = _fixture.Picture("a.png", width: 30, height: 10);
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            await _session.PrepareAsync([item]);
+        (item.SizeKnown, item.AspectRatio).Should().Be((false, 1));
+
+        await _session.PrepareAsync([item]);
+        (item.SizeKnown, item.AspectRatio).Should().Be((true, 3));
+    }
+
+    [Fact]
+    public async Task AFileThatIsNoPicture_IsAskedOnce()
+    {
+        File.WriteAllText(_fixture.Picture("a.png"), "words");
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        var asks = 0;
+        var read = _session.SizeOf;
+        _session.SizeOf = media =>
+        {
+            asks++;
+            return read(media);
+        };
+
+        await _session.PrepareAsync([item]);
+        await _session.PrepareAsync([item]);
+
+        (item.SizeKnown, asks).Should().Be((true, 1));
+    }
+
     [Fact]
     public async Task AFileThatChangesWhileItIsMeasured_IsMeasuredAgain()
     {
@@ -142,7 +178,7 @@ public sealed class GallerySessionTests : IDisposable
         item.ReadSize(_ =>
         {
             item.Change(item.File with { CreatedUtc = DateTime.UtcNow });
-            return (30, 10);
+            return new PictureSize((30, 10), true);
         });
 
         item.SizeKnown.Should().BeFalse("that was the size of the file before");
@@ -200,7 +236,7 @@ public sealed class GallerySessionTests : IDisposable
         {
             Interlocked.Increment(ref reads);
             hold.Wait();
-            return (3, 1);
+            return new PictureSize((3, 1), true);
         };
 
         var prepare = _session.PrepareAsync(_session.View!.Items, cancelled.Token);
@@ -230,7 +266,7 @@ public sealed class GallerySessionTests : IDisposable
             InterlockedMax(ref most, at);
             Thread.Sleep(5);
             Interlocked.Decrement(ref now);
-            return (3, 1);
+            return new PictureSize((3, 1), true);
         };
 
         await Task.WhenAll(_session.PrepareAsync(items), _session.PrepareAsync(items), _session.PrepareAsync([.. items.Reverse()]));
