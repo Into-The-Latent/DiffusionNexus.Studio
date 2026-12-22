@@ -118,6 +118,10 @@ it is done.
 counts an entry only when its folder is not there **and the root of its path is** (`IFolderReachability.FindGoneAsync`):
 a drive that is away is "not reachable", never "gone".
 
+As built (2026-12-22): as planned. The clean-up's step looks at the named folders again and waits for that look before it
+saves, the one exception to "a save never waits for a look at the folders". The import section no longer counts the gallery
+folders; they have their own section now.
+
 ### #74 Gallery: your real pictures and videos
 
 Parts: `GalleryFiles` (Core: reads folders into entries, each file once), `IGalleryList` (one list, states Reading /
