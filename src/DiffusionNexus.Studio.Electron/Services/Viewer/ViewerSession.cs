@@ -14,6 +14,12 @@ public sealed class ViewerSession
     private IReadOnlyList<IViewerItem> _items;
     private int _index;
     private string? _hiddenNote;
+
+    // The picture the note is about; null: about none.
+    private IViewerItem? _noteAbout;
+
+    // The note says why its picture left the list.
+    private bool _saysWhyItLeft;
     private string? _emptyText;
     private bool _closed;
 
@@ -21,7 +27,7 @@ public sealed class ViewerSession
     private readonly TimeProvider _time;
     private long? _movedAt;
 
-    /// <summary>A click this soon after another picture came was meant for the one before (<see cref="RequestMark"/>).</summary>
+    /// <summary>A click this soon after another picture came was meant for the one before (<see cref="RequestMark"/>, <see cref="RequestFavorite"/>).</summary>
     internal static readonly TimeSpan MeantForTheOneBefore = TimeSpan.FromMilliseconds(400);
 
     public ViewerSession(IReadOnlyList<IViewerItem> items, IViewerItem current, IReadOnlyList<Destination> destinations, TimeProvider? time = null)
@@ -51,7 +57,9 @@ public sealed class ViewerSession
 
     /// <summary>
     /// Why the viewer moved on by itself ("img_014.png is hidden by SFW mode"), or why something it was
-    /// asked to do did not happen; gone when the picture changes.
+    /// asked to do did not happen; gone when the picture changes. The first kind also goes with the next list:
+    /// its picture may be back, or be one that SFW mode hides by then. The second kind goes when the picture it
+    /// is about, if any, is not in a list.
     /// </summary>
     public string? HiddenNote { get { lock (_gate) return _hiddenNote; } }
 
@@ -69,7 +77,7 @@ public sealed class ViewerSession
 
     public event Action? UndockRequested;
 
-    /// <summary>A panel changed the picture (caption, rating, favourite): the grid re-renders its badges.</summary>
+    /// <summary>A panel changed the picture (caption, rating): the grid re-renders its badges.</summary>
     public event Action<IViewerItem>? ItemEdited;
 
     public event Action? Closed;
@@ -91,7 +99,7 @@ public sealed class ViewerSession
             {
                 _index = index;
                 _movedAt = _time.GetTimestamp();
-                _hiddenNote = null;
+                SetNote(null);
             }
         }
 
@@ -125,10 +133,13 @@ public sealed class ViewerSession
             var current = _index >= 0 ? _items[_index] : null;
             _items = copy;
             _emptyText = copy.Length == 0 ? whyEmpty?.Invoke() : null;
+            if (_noteAbout is { } about && (_saysWhyItLeft || IndexOf(copy, about) < 0)) SetNote(null);
 
             if (copy.Length == 0)
             {
+                // What it says belongs to a picture that is no longer there, and may name one that SFW mode hides now.
                 _index = -1;
+                SetNote(null);
             }
             else if (current is null)
             {
@@ -144,7 +155,7 @@ public sealed class ViewerSession
                 else
                 {
                     _index = Math.Min(_index, copy.Length - 1);
-                    _hiddenNote = whyGone is null ? $"{current.Title} is hidden by SFW mode" : whyGone(current);
+                    SetNote(whyGone is null ? $"{current.Title} is hidden by SFW mode" : whyGone(current), current, saysWhyItLeft: true);
                 }
             }
 
@@ -156,12 +167,16 @@ public sealed class ViewerSession
     }
 
     /// <summary>Tells the user why something did not happen, e.g. the viewer window could not open.</summary>
-    public void ShowNote(string note)
+    /// <param name="about">
+    /// The picture the note is about, or whose folder it names: it goes with that one, and is not shown when it is not listed any more.
+    /// Null: it is about none.
+    /// </param>
+    public void ShowNote(string note, IViewerItem? about = null)
     {
         lock (_gate)
         {
-            if (_closed) return;
-            _hiddenNote = note;
+            if (_closed || (about is not null && IndexOf(_items, about) < 0)) return;
+            SetNote(note, about);
         }
 
         Changed?.Invoke();
@@ -194,12 +209,25 @@ public sealed class ViewerSession
     /// <param name="item">The picture the click was made on, not the one on screen now: the click may still have been on its way.</param>
     public void RequestMark(IViewerItem item, bool? isNsfw)
     {
-        lock (_gate)
-        {
-            if (_closed || (_movedAt is { } at && _time.GetElapsedTime(at) < MeantForTheOneBefore)) return;
-        }
+        if (item is INsfwMarkItem && IsMeantForWhatIsOnScreen()) MarkRequested?.Invoke(item, isNsfw);
+    }
 
-        if (item is INsfwMarkItem) MarkRequested?.Invoke(item, isNsfw);
+    /// <summary>The user makes a picture a favorite (true), or takes that back (false). The page that opened the viewer does it.</summary>
+    public event Action<IViewerItem, bool>? FavoriteRequested;
+
+    /// <summary>
+    /// Not right after another picture came on screen, as <see cref="RequestMark"/>: while the page shows only favorites, taking a
+    /// star back moves the viewer on at once.
+    /// </summary>
+    /// <param name="item">The picture the click was made on.</param>
+    public void RequestFavorite(IViewerItem item, bool favorite)
+    {
+        if (item is IFavoriteItem && IsMeantForWhatIsOnScreen()) FavoriteRequested?.Invoke(item, favorite);
+    }
+
+    private bool IsMeantForWhatIsOnScreen()
+    {
+        lock (_gate) return !_closed && !(_movedAt is { } at && _time.GetElapsedTime(at) < MeantForTheOneBefore);
     }
 
     /// <summary>Something about the pictures changed that the viewer shows, e.g. that a caption could not be saved.</summary>
@@ -246,11 +274,15 @@ public sealed class ViewerSession
             if (index == _index && _hiddenNote is null) return;
             if (index != _index) _movedAt = _time.GetTimestamp();
             _index = index;
-            _hiddenNote = null;
+            SetNote(null);
         }
 
         Changed?.Invoke();
     }
+
+    // Under the lock.
+    private void SetNote(string? note, IViewerItem? about = null, bool saysWhyItLeft = false) =>
+        (_hiddenNote, _noteAbout, _saysWhyItLeft) = (note, note is null ? null : about, saysWhyItLeft);
 
     private static int IndexOf(IReadOnlyList<IViewerItem> items, IViewerItem? item)
     {

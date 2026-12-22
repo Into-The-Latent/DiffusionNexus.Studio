@@ -6193,7 +6193,7 @@ button.rp-title:hover {
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 12px 6px 3px;
+    padding: 12px 32px 3px 6px;
     border-radius: 0 0 6px 6px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -6208,6 +6208,40 @@ button.rp-title:hover {
 
 .sgrid-tile:hover .ga-name {
     opacity: 1;
+}
+
+/* The star (#77), in the corner nothing else has: always there on a favorite, on the others on hover and on keyboard focus. */
+.ga-star {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    z-index: 2;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: rgba(0, 0, 0, .6);
+    color: #eee;
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity .1s;
+}
+
+.ga-star[aria-pressed="true"] {
+    color: #ffc94d;
+}
+
+.ga-star[aria-pressed="true"],
+.sgrid-tile:hover .ga-star,
+.ga-star:focus-visible {
+    opacity: 1;
+}
+
+.ga-star:hover {
+    background: #444;
 }
 
 /* The checkbox has the left corner. */
@@ -6325,6 +6359,7 @@ button.rp-title:hover {
 .ga-layout-problem,
 .ga-view-problem,
 .ga-mark-problem,
+.ga-favorite-problem,
 .ga-no-marks,
 .ga-missing,
 .ga-not-read {

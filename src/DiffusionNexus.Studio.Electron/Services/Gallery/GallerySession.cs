@@ -60,10 +60,11 @@ public sealed record GalleryKnowledgeState(GalleryKnowledgeStatus Status, string
 /// <param name="PicturesNotChecked">How many of the shown pictures neither the user nor the tagger has judged; 0 while nothing is known.</param>
 /// <param name="VideosNotChecked">The same of the videos. Apart, because no tagger looks at a video: only a mark makes this number smaller.</param>
 /// <param name="Pictures">How many of the shown ones are pictures; the rest are <paramref name="Videos"/>.</param>
+/// <param name="Favorites">How many of the shown ones have a star (#77).</param>
 public sealed record GalleryView(
     GalleryListState State, IReadOnlyList<GalleryItem> Items, GalleryKnowledgeState Knowledge, ContentMode Mode,
     IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, GalleryFiltered Filtered, GalleryViewSetting Choices, string Search,
-    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos);
+    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites);
 
 /// <summary>
 /// The Gallery page's state in one window (#74, scoped): the layout, the toolbar's choices, the selection, the items and what the
@@ -75,6 +76,9 @@ public sealed class GallerySession(
     IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews,
     IGalleryMarks marks, IStudioDatabase database, IContentModeService modes, TimeProvider clock) : IDisposable
 {
+    /// <summary>Why favorites could not be saved, while one of the files is hidden by SFW mode: no name and no path.</summary>
+    internal const string HiddenFavoriteProblemText = "Some favorites could not be saved.";
+
     internal const string SettingsNotReadText = "Studio's settings could not be read.";
 
     /// <summary>The waits before a failed read of an open library is tried again, as Browse Civitai does.</summary>
@@ -102,18 +106,19 @@ public sealed class GallerySession(
 
     /// <summary>Everything the shown list follows from, besides the items themselves: the same again is nothing to work out.</summary>
     /// <param name="Verdicts">How often a verdict changed.</param>
+    /// <param name="Favorites">Null unless only favorites are shown: otherwise a star filters, sorts and groups nothing.</param>
     private readonly record struct Basis(
         IReadOnlyList<GalleryFile> Files, GalleryKnowledgeState Knowledge, ContentMode Mode, int Verdicts, GalleryViewSetting Choices, string Search,
-        DateTime Day);
+        DateTime Day, IReadOnlySet<string>? Favorites);
 
     // Under the lock.
     private Basis _basis;
     private int _verdicts;
     private ITimer? _midnight;
 
-    // What the library said last; null while it cannot be asked. Under the lock.
+    // What the library said last; null while it cannot be asked. Under the lock; only the state is also read without it.
     private GalleryKnowledge? _known;
-    private GalleryKnowledgeState _knowledge = new(GalleryKnowledgeStatus.NotRead);
+    private volatile GalleryKnowledgeState _knowledge = new(GalleryKnowledgeStatus.NotRead);
 
     // One question at a time, and at most one after it, however many changes arrive meanwhile. Under the lock.
     private bool _asking;
@@ -140,6 +145,13 @@ public sealed class GallerySession(
 
     // The files that sentence is about. Under the lock.
     private readonly HashSet<string> _notSaved = new(StringComparer.OrdinalIgnoreCase);
+
+    // The stars too are saved one call after the other. On the window's own thread.
+    private Task _starring = Task.CompletedTask;
+    private volatile string? _favoriteProblem;
+
+    // Why the favorites asked for last could not be saved, in full, and the files that call was about. Under the lock.
+    private (string Sentence, IReadOnlyList<GalleryItem> Items)? _notStarred;
 
     // Eight files at a time, however many calls overlap while the user scrolls: a disk gains nothing from more.
     private const int ReadsAtOnce = 8;
@@ -200,6 +212,21 @@ public sealed class GallerySession(
     /// </summary>
     public string? MarkProblem => _markProblem;
 
+    /// <summary>
+    /// Why the favorites asked for last could not be saved, as a sentence; null when they were. It stands until the next call. The
+    /// sentence may name a file or its folder, so it is <see cref="HiddenFavoriteProblemText"/> as long as SFW mode hides one of the
+    /// files that were asked for, as things are now.
+    /// </summary>
+    public string? FavoriteProblem
+    {
+        get
+        {
+            // After a switch of the mode whoever asks first makes the new view, and with it this sentence.
+            _ = View;
+            return _favoriteProblem;
+        }
+    }
+
     /// <summary><see cref="StartAsync"/> was called.</summary>
     public bool IsStarted => _start is not null;
 
@@ -248,9 +275,9 @@ public sealed class GallerySession(
     /// <summary>Looks at the folders again, and asks an open library again that could not be read.</summary>
     public Task RefreshAsync()
     {
-        bool isUnread;
-        lock (_gate) isUnread = _knowledge.Status == GalleryKnowledgeStatus.Unreadable;
-        if (isUnread && database.Status == DatabaseStatus.Ready) AskTheLibrary();
+        // Never the lock on this thread: the page calls this before its first render, and an arrangement may hold it. Asking the
+        // library takes it.
+        if (_knowledge.Status == GalleryKnowledgeStatus.Unreadable && database.Status == DatabaseStatus.Ready) _ = Task.Run(AskTheLibrary);
 
         return list.RefreshAsync();
     }
@@ -325,6 +352,77 @@ public sealed class GallerySession(
         if (problem is null) AskTheLibrary();
         if (isChanged) Raise();
         return problem;
+    }
+
+    /// <summary>
+    /// Makes these files favorites, or takes that back (#77). <b>A star shows when it is saved, not before:</b> a small file takes
+    /// milliseconds, so there is no layer of stars that are asked for, as the marks have one. The answer is a sentence when some could
+    /// not be saved, else null; the view and <see cref="Changed"/> have followed what was. On the window's own thread.
+    /// </summary>
+    public Task<string?> FavoriteAsync(IReadOnlyList<GalleryItem> items, bool favorite)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        bool wasSaid;
+        lock (_gate)
+        {
+            wasSaid = _favoriteProblem is not null;
+            _notStarred = null;
+            _favoriteProblem = null;
+        }
+
+        if (wasSaid) Raise();
+        var save = SaveFavoritesAsync(_starring, [.. items], favorite);
+        _starring = save;
+        return save;
+    }
+
+    private async Task<string?> SaveFavoritesAsync(Task before, GalleryItem[] items, bool favorite)
+    {
+        await before;
+        string[] paths = [.. items.Select(i => i.Key)];
+        try
+        {
+            // Off the window's thread: it reads and writes files.
+            await Task.Run(() => list.SetFavoritesAsync(paths, favorite));
+            return null;
+        }
+        catch (Exception ex)
+        {
+            string? said;
+            lock (_gate)
+            {
+                _notStarred = (ex.Message, items);
+                if (_view is null) SayFavoriteProblem(modes.Mode);
+                else Rebuild();
+                said = _favoriteProblem;
+            }
+
+            Raise();
+            return said;
+        }
+    }
+
+    /// <summary>
+    /// What may be said of the favorites that could not be saved. Part of every new view, so the sentence follows the mode, the marks
+    /// and the library. Under the lock.
+    /// </summary>
+    private bool SayFavoriteProblem(ContentMode mode)
+    {
+        var problem = _notStarred is not { } failed ? null
+            : mode == ContentMode.Sfw && failed.Items.Any(IsHidden) ? HiddenFavoriteProblemText
+            : failed.Sentence;
+        if (problem == _favoriteProblem) return false;
+
+        _favoriteProblem = problem;
+        return true;
+
+        // A file that is no longer listed counts by what was known of it last; one nobody ever judged is hidden.
+        bool IsHidden(GalleryItem item)
+        {
+            var now = _items.GetValueOrDefault(item.Key) ?? item;
+            return !_knowledge.IsKnown || now.WhyNotKnown is not null || now.Verdict.IsNsfw;
+        }
     }
 
     /// <summary>
@@ -559,15 +657,31 @@ public sealed class GallerySession(
             foreach (var item in items) changed |= Judge(item);
         }
 
+        if (_view is null || !ReferenceEquals(_view.State.Files, state.Files))
+        {
+            foreach (var item in items) changed |= item.SetFavorite(state.Favorites.Contains(item.Key));
+        }
+        else if (!ReferenceEquals(_view.State.Favorites, state.Favorites))
+        {
+            // The same files: only what had a star or has one now can be different. Looking up tens of thousands of paths for one click
+            // took longer than everything else a star needs.
+            foreach (var path in _view.State.Favorites.Concat(state.Favorites))
+            {
+                if (_items.TryGetValue(path, out var item)) changed |= item.SetFavorite(state.Favorites.Contains(path));
+            }
+        }
+
+        changed |= SayFavoriteProblem(mode);
+
         // Another tile size, or a setting that says the same again, is no other arrangement.
         var choices = _view is not null && _choices.ArrangesLike(_view.Choices) ? _view.Choices : _choices;
-        var basis = new Basis(state.Files, _knowledge, mode, _verdicts, choices, _search, now.Date);
+        var basis = new Basis(state.Files, _knowledge, mode, _verdicts, choices, _search, now.Date, choices.FavoritesOnly ? state.Favorites : null);
         if (_view is not null && basis == _basis)
         {
-            // Only something about the look itself may be new, such as why it failed.
+            // Only something about the look itself may be new, such as why it failed, or the stars.
             if (_view.State == state) return changed;
 
-            Volatile.Write(ref _view, _view with { State = state });
+            Volatile.Write(ref _view, _view with { State = state, Favorites = _view.Shown.Count(i => i.Favorite) });
             return true;
         }
 
@@ -578,7 +692,7 @@ public sealed class GallerySession(
         var visible = mode == ContentMode.Sfw && !_knowledge.IsKnown
             ? new VisibleSet<GalleryItem>([], 0)
             : ContentRules.Filter(items, i => i.Verdict.IsNsfw, mode);
-        var arranged = GalleryArrange.Arrange(visible.Items, static i => i.File, choices, basis.Search, now, clock.LocalTimeZone);
+        var arranged = GalleryArrange.Arrange(visible.Items, static i => i.File, static i => i.Favorite, choices, basis.Search, now, clock.LocalTimeZone);
         var shown = _view is { } before && before.Shown.SequenceEqual(arranged.Items) ? before.Shown : arranged.Items;
         IReadOnlyDictionary<GalleryItem, GalleryGroup> groups = arranged.Groups.ToDictionary(g => arranged.Items[g.Start]);
         if (_view is not null && _view.Groups.Count == groups.Count && _view.Groups.All(g => groups.TryGetValue(g.Key, out var group) && group == g.Value))
@@ -595,7 +709,7 @@ public sealed class GallerySession(
 
         var view = new GalleryView(
             state, items, _knowledge, mode, shown, visible.HiddenCount, arranged.Filtered, choices, basis.Search, groups,
-            picturesNotChecked, videosNotChecked, shown.Count - videos, videos);
+            picturesNotChecked, videosNotChecked, shown.Count - videos, videos, shown.Count(i => i.Favorite));
         if (view == _view) return changed;
 
         Volatile.Write(ref _view, view);

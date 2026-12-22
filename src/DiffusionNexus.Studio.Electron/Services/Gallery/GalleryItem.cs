@@ -9,7 +9,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 /// One picture or video of the gallery, as the grid and the viewer share it (#74). One instance per path for as long as the file
 /// is listed, also when the file changes: then <see cref="File"/> is another one. So it stays selected and open in the viewer.
 /// </summary>
-public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IViewerItem, INsfwMarkItem, IContentTagsItem
+public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IViewerItem, IFavoriteItem, INsfwMarkItem, IContentTagsItem
 {
     /// <param name="Ratio">Null until some size was read. Of a changed file, the one before until its own is read.</param>
     private sealed record Known(GalleryFile File, double? Ratio, bool IsRead);
@@ -86,6 +86,20 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
             if (after == before) return false;
             if (ReferenceEquals(Interlocked.CompareExchange(ref _judged, after, before), before)) return true;
         }
+    }
+
+    private volatile bool _favorite;
+
+    /// <summary>It has a star (#77): the list's answer, set by the session with the view that shows it.</summary>
+    public bool Favorite => _favorite;
+
+    /// <summary>Only the session calls it. True: it is different now.</summary>
+    internal bool SetFavorite(bool favorite)
+    {
+        if (_favorite == favorite) return false;
+
+        _favorite = favorite;
+        return true;
     }
 
     private static double UnknownOf(GalleryFile file) => file.Media.IsVideo ? 16.0 / 9 : 1;

@@ -351,6 +351,13 @@ window.dnShell = (() => {
             (field || dialog).focus();
         },
 
+        // What had the focus is gone from the page (the star of a tile that left the Gallery's grid, #77), and the keys would reach
+        // nobody. Nothing happens when the user has gone somewhere else meanwhile.
+        focusIfNone(element) {
+            const focused = document.activeElement;
+            if (element && (!focused || focused === document.body)) element.focus({ preventScroll: true });
+        },
+
         closeDialog(dialog) {
             const before = dialogs.get(dialog);
             dialogs.delete(dialog);

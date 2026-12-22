@@ -11,9 +11,15 @@ namespace DiffusionNexus.Studio.Core.Gallery;
 /// <param name="Root">The innermost gallery folder that holds it, as the settings spell it.</param>
 public sealed record GalleryFile(DatasetMedia Media, DateTime CreatedUtc, string Root);
 
+/// <summary>A <see cref="GalleryFavorites"/> file a look saw, as the folder's listing gave it: whether it has to be read again.</summary>
+/// <param name="Folder">The folder it lies in, by the path its files are shown under.</param>
+public sealed record GalleryFavoriteList(string Folder, long Length, DateTime LastWriteUtc);
+
 /// <summary>What one look at the gallery folders found.</summary>
 /// <param name="Files">Newest first, files of the same moment by path.</param>
 /// <param name="NotReachable">The gallery folders that were not there, or could not be read, as the settings spell them.</param>
 /// <param name="FoldersNotRead">How many folders inside the others could not be read: their pictures are missing in <paramref name="Files"/>.</param>
+/// <param name="FavoriteLists">The favorites files beside them; none is read here.</param>
 public sealed record GalleryRead(
-    IReadOnlyList<GalleryFile> Files, int Pictures, int Videos, IReadOnlyList<string> NotReachable, int FoldersNotRead);
+    IReadOnlyList<GalleryFile> Files, int Pictures, int Videos, IReadOnlyList<string> NotReachable, int FoldersNotRead,
+    IReadOnlyList<GalleryFavoriteList> FavoriteLists);

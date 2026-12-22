@@ -83,6 +83,7 @@ public static class GalleryFiles
     private sealed class Look(IReadOnlyList<Place> roots, CancellationToken ct)
     {
         private readonly List<GalleryFile> _files = [];
+        private readonly List<GalleryFavoriteList> _favorites = [];
         private readonly HashSet<string> _listed = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _previews = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _followed = [];
@@ -129,7 +130,7 @@ public static class GalleryFiles
                 ? newest
                 : string.Compare(a.Media.Path, b.Media.Path, StringComparison.OrdinalIgnoreCase));
             // A gallery folder inside another one is named already.
-            return new GalleryRead(_files, _files.Count - videos, videos, notReachable, _notRead.Count(f => !_rootsNotRead.Contains(f)));
+            return new GalleryRead(_files, _files.Count - videos, videos, notReachable, _notRead.Count(f => !_rootsNotRead.Contains(f)), _favorites);
         }
 
         /// <summary>False: the place itself could not be read. Folders inside it that cannot are counted.</summary>
@@ -163,7 +164,7 @@ public static class GalleryFiles
                     if (DatasetFiles.IsThumbnail(entry.Name)) _previews.Add(path);
                     if (isPreviews) continue;
 
-                    if (!entry.IsFolder) Take(place, root, path, entry);
+                    if (!entry.IsFolder) Take(place, root, folder, path, entry);
                     else if (!IsLeftOut(entry) && IsPlainFolder(place, path, entry, links)) folders.Push(path);
                 }
             }
@@ -179,8 +180,15 @@ public static class GalleryFiles
         private string RootOf(string folder) =>
             roots.Where(r => FolderPaths.Same(r.Shown, folder) || FolderPaths.IsInside(folder, r.Shown)).MaxBy(r => r.Shown.Length)!.Root;
 
-        private void Take(Place place, string root, string path, Entry entry)
+        private void Take(Place place, string root, string folder, string path, Entry entry)
         {
+            if (string.Equals(entry.Name, GalleryFavorites.FileName, StringComparison.OrdinalIgnoreCase))
+            {
+                // Once per folder, and with the files it speaks of, however often the folder is reached.
+                if (_listed.Add(RealPath(place, path))) _favorites.Add(new GalleryFavoriteList(folder, entry.Length, entry.LastWriteUtc));
+                return;
+            }
+
             if (!DatasetFiles.IsMedia(entry.Name) || DatasetFiles.IsMacExtra(entry.Name) || !_listed.Add(RealPath(place, path))) return;
 
             var media = new DatasetMedia(entry.Name, path, DatasetFiles.IsVideo(entry.Name), entry.Length, entry.LastWriteUtc, null);

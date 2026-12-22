@@ -997,7 +997,8 @@ public class JsonStudioSettingsStoreTests : IDisposable
     // ---------- the Gallery's toolbar (#76) ----------
 
     private static readonly GalleryViewSetting SavedView = new(
-        GallerySort.NameZToA, GalleryDateRange.Last6Months, GalleryGrouping.Folder, GalleryKinds.Videos, IncludeSubFolders: false, TileSize: 260);
+        GallerySort.NameZToA, GalleryDateRange.Last6Months, GalleryGrouping.Folder, GalleryKinds.Videos, IncludeSubFolders: false, FavoritesOnly: true,
+        TileSize: 260);
 
     [Fact]
     public async Task GalleryView_round_trips()
@@ -1006,7 +1007,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         (await Store().LoadAsync()).Settings.GalleryView.Should().Be(SavedView);
         JsonNode.Parse(File.ReadAllText(SettingsPath))!["galleryView"]!.ToJsonString().Should().Be(
-            """{"sort":"NameZToA","date":"Last6Months","group":"Folder","kinds":"Videos","includeSubFolders":false,"tileSize":260}""");
+            """{"sort":"NameZToA","date":"Last6Months","group":"Folder","kinds":"Videos","includeSubFolders":false,"favoritesOnly":true,"tileSize":260}""");
     }
 
     [Fact]
@@ -1038,12 +1039,12 @@ public class JsonStudioSettingsStoreTests : IDisposable
         var load = await Store().LoadAsync();
 
         load.Settings.GalleryView.Should().Be(new GalleryViewSetting(
-            GallerySort.NewestFirst, GalleryDateRange.AllTime, GalleryGrouping.None, GalleryKinds.All, IncludeSubFolders: true, TileSize: 180));
+            GallerySort.NewestFirst, GalleryDateRange.AllTime, GalleryGrouping.None, GalleryKinds.All, IncludeSubFolders: true, FavoritesOnly: false, TileSize: 180));
         load.Settings.Channel.Should().Be(UpdateChannel.Preview);
         load.WasReset.Should().BeFalse();
     }
 
-    // One field at a time: what is missing or unknown is its own default, and the other five stay.
+    // One field at a time: what is missing or unknown is its own default, and the others stay.
     [Theory]
     [InlineData("sort", "null")]
     [InlineData("sort", "\"nameZToA\"")]
@@ -1058,6 +1059,8 @@ public class JsonStudioSettingsStoreTests : IDisposable
     [InlineData("kinds", "true")]
     [InlineData("includeSubFolders", "\"no\"")]
     [InlineData("includeSubFolders", "0")]
+    [InlineData("favoritesOnly", "\"yes\"")]
+    [InlineData("favoritesOnly", "1")]
     [InlineData("tileSize", "\"260\"")]
     [InlineData("tileSize", "260.5")]
     [InlineData("tileSize", "null")]
@@ -1081,6 +1084,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
                 "group" => SavedView with { Group = defaults.Group },
                 "kinds" => SavedView with { Kinds = defaults.Kinds },
                 "includeSubFolders" => SavedView with { IncludeSubFolders = defaults.IncludeSubFolders },
+                "favoritesOnly" => SavedView with { FavoritesOnly = defaults.FavoritesOnly },
                 _ => SavedView with { TileSize = defaults.TileSize }
             });
             load.WasReset.Should().BeFalse();

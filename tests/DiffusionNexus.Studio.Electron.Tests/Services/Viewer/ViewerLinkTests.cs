@@ -94,7 +94,7 @@ public class ViewerLinkTests
         _selection.SelectedInOrder.Should().Equal(C);
     }
 
-    private sealed class Markable : IViewerItem, INsfwMarkItem
+    private sealed class Markable : IViewerItem, INsfwMarkItem, IFavoriteItem
     {
         public string Key => "m.png";
         public string Title => Key;
@@ -102,6 +102,7 @@ public class ViewerLinkTests
         public ViewerPicture Picture { get; } = new(null, 1);
         public DiffusionNexus.Studio.Core.Gallery.GalleryVerdict Verdict { get; } = new(false, DiffusionNexus.Studio.Core.Gallery.GalleryVerdictSource.NotChecked, null);
         public string? WhyNotKnown => null;
+        public bool Favorite => false;
     }
 
     // Review round 1 of #75. The item is the one the click was made on: in SFW mode a mark moves the viewer on at once.
@@ -126,6 +127,29 @@ public class ViewerLinkTests
         session.MarkRequested += (item, isNsfw) => asked.Add((item, isNsfw));
         session.Close();
         session.RequestMark(first, false);
+        asked.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void A_star_reaches_the_page_for_the_picture_it_was_asked_for_and_never_after_the_viewer_closed()
+    {
+        Markable first = new(), second = new();
+        var selection = new SelectionModel<IViewerItem>();
+        selection.SetItems([first, second, A]);
+        var link = new ViewerLink<IViewerItem>(selection, _sessions, _docked, _windows, [], Dispatch);
+        var asked = new List<(IViewerItem, bool)>();
+        link.FavoriteRequested += (item, favorite) => asked.Add((item, favorite));
+        link.Open(second);
+        var session = link.Session!;
+
+        session.RequestFavorite(first, true);
+        session.RequestFavorite(second, false);
+        session.RequestFavorite(A, true);
+        asked.Should().Equal((first, true), (second, false));
+
+        session.FavoriteRequested += (item, favorite) => asked.Add((item, favorite));
+        session.Close();
+        session.RequestFavorite(first, true);
         asked.Should().HaveCount(2);
     }
 

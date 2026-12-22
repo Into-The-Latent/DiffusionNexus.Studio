@@ -135,7 +135,7 @@ public sealed class GalleryListTests : IDisposable
     public async Task OnlyTheNumberOfFoldersNotRead_IsANewStateToo()
     {
         var notRead = 0;
-        var list = new GalleryList(_settings, _folders, _ => new GalleryRead([], 0, 0, [], notRead));
+        var list = new GalleryList(_settings, _folders, _ => new GalleryRead([], 0, 0, [], notRead, []));
         await list.RefreshAsync();
 
         notRead = 2;
@@ -335,5 +335,323 @@ public sealed class GalleryListTests : IDisposable
 
         await wait.Should().ThrowAsync<OperationCanceledException>();
         await Wait.Until(() => _list.Current.Files.Count == 1, "the look itself");
+    }
+
+    // ---------- the favorites (#77) ----------
+
+    /// <summary>What another program writes into a folder's list; each time another moment.</summary>
+    private void WriteFavorites(string folder, string json)
+    {
+        var path = Path.Combine(_fixture.Root, folder, GalleryFavorites.FileName);
+        File.WriteAllText(path, json);
+        File.SetLastWriteTimeUtc(path, new DateTime(2026, 1, 1, 0, 0, ++_writes, DateTimeKind.Utc));
+    }
+
+    private int _writes;
+
+    private IReadOnlySet<string> OnTheDisk(string folder = "") => GalleryFavorites.Load(Path.Combine(_fixture.Root, folder)).Names;
+
+    [Fact]
+    public async Task AStar_IsInTheFile_AndInCurrent_AndHeardOf()
+    {
+        var a = _fixture.Picture("a.png");
+        var b = _fixture.Picture(@"sub\b.png");
+        _fixture.Picture(@"sub\c.png");
+        await _list.RefreshAsync();
+        var files = _list.Current.Files;
+        var heard = new List<IEnumerable<string>>();
+        _list.Changed += () => heard.Add(_list.Current.Favorites);
+
+        await _list.SetFavoritesAsync([a, b], true);
+
+        _list.Current.Favorites.Should().BeEquivalentTo(a, b);
+        _list.Current.Favorites.Contains(a.ToUpperInvariant()).Should().BeTrue();
+        _list.Current.Files.Should().BeSameAs(files);
+        heard.Should().ContainSingle().Which.Should().BeEquivalentTo([a, b]);
+        (OnTheDisk().Single(), OnTheDisk("sub").Single()).Should().Be(("a.png", "b.png"));
+
+        await _list.SetFavoritesAsync([b], false);
+        _list.Current.Favorites.Should().BeEquivalentTo(a);
+        (await _list.RefreshAsync()).Favorites.Should().BeEquivalentTo(a);
+    }
+
+    [Fact]
+    public async Task AnotherProgramsStars_ShowAtTheNextLook_AndAnUnchangedFileIsReadOnce()
+    {
+        var a = _fixture.Picture(@"one\a.png");
+        var b = _fixture.Picture(@"two\b.png");
+        WriteFavorites("one", """["a.png"]""");
+        WriteFavorites("two", "damaged");
+        var read = new List<string>();
+        var list = new GalleryList(_settings, _folders, paths => GalleryFiles.Read(paths), folder =>
+        {
+            read.Add(Path.GetFileName(folder));
+            return GalleryFavorites.Load(folder);
+        });
+
+        (await list.RefreshAsync()).Favorites.Should().BeEquivalentTo(a);
+        await list.RefreshAsync();
+        read.Should().BeEquivalentTo("one", "two");
+
+        read.Clear();
+        WriteFavorites("two", """["b.png"]""");
+        (await list.RefreshAsync()).Favorites.Should().BeEquivalentTo(a, b);
+        read.Should().Equal("two");
+
+        read.Clear();
+        File.Delete(Path.Combine(_fixture.Root, "one", GalleryFavorites.FileName));
+        (await list.RefreshAsync()).Favorites.Should().BeEquivalentTo(b);
+        await list.RefreshAsync();
+        read.Should().BeEmpty();
+    }
+
+    // The look listed the folder when its favorites were others: it must not bring them back.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALookThatBeganBeforeAStarWasSaved_TakesNothingBack(bool hadAList)
+    {
+        var a = _fixture.Picture("a.png");
+        var b = _fixture.Picture("b.png");
+        if (hadAList) WriteFavorites("", """["b.png"]""");
+        using var hold = new SemaphoreSlim(0);
+        using var listed = new SemaphoreSlim(0);
+        var list = new GalleryList(_settings, _folders, paths =>
+        {
+            var read = GalleryFiles.Read(paths);
+            listed.Release();
+            hold.Wait();
+            return read;
+        });
+        var first = list.RefreshAsync();
+        await listed.WaitAsync();
+        hold.Release();
+        await first;
+
+        // A star, during a look that has listed the folder already.
+        var look = list.RefreshAsync();
+        await listed.WaitAsync();
+        await list.SetFavoritesAsync([a], true);
+        string[] expected = hadAList ? [a, b] : [a];
+        list.Current.Favorites.Should().BeEquivalentTo(expected);
+        var seen = new List<int>();
+        list.Changed += () => seen.Add(list.Current.Favorites.Count);
+        hold.Release();
+        (await look).Favorites.Should().BeEquivalentTo(expected);
+
+        // The same with stars taken back, down to the file that goes.
+        look = list.RefreshAsync();
+        await listed.WaitAsync();
+        await list.SetFavoritesAsync([a, b], false);
+        list.Current.Favorites.Should().BeEmpty();
+        hold.Release();
+        (await look).Favorites.Should().BeEmpty();
+        seen.Should().NotContain(c => c != expected.Length && c != 0);
+
+        hold.Release();
+        (await list.RefreshAsync()).Favorites.Should().BeEmpty();
+    }
+
+    // Between the save and the end of the look the old app took the star back: the file is right, whoever wrote it.
+    [Fact]
+    public async Task AStarThatAnotherProgramTookBack_IsGoneWithTheNextLook()
+    {
+        var a = _fixture.Picture("a.png");
+        await _list.RefreshAsync();
+        await _list.SetFavoritesAsync([a], true);
+
+        File.Delete(Path.Combine(_fixture.Root, GalleryFavorites.FileName));
+
+        (await _list.RefreshAsync()).Favorites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhenOneFolderFails_TheOthersAreSavedAndShown_AndItIsSaid()
+    {
+        var a = _fixture.Picture(@"held\a.png");
+        var b = _fixture.Picture(@"free\b.png");
+        var c = _fixture.Picture(@"held too\c.png");
+        WriteFavorites("held", "[]");
+        WriteFavorites("held too", "[]");
+        await _list.RefreshAsync();
+        var heard = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        _list.Changed += () => heard.Enqueue(_list.Current.Favorites.Count);
+
+        using (Hold("held"))
+        {
+            var one = () => _list.SetFavoritesAsync([a, b], true);
+            (await one.Should().ThrowAsync<GalleryFileException>()).WithMessage("The favorites could not be saved: *being used by another process*");
+            _list.Current.Favorites.Should().BeEquivalentTo(b);
+            heard.First().Should().Be(1);
+
+            using var second = Hold("held too");
+            var two = () => _list.SetFavoritesAsync([c, a, b], false);
+            (await two.Should().ThrowAsync<GalleryFileException>())
+                .WithMessage("The favorites of 2 folders could not be saved. The first reason: *held too*being used by another process*");
+            _list.Current.Favorites.Should().BeEmpty();
+        }
+
+        (OnTheDisk("held").Count, OnTheDisk("free").Count).Should().Be((0, 0));
+    }
+
+    private FileStream Hold(string folder) =>
+        new(Path.Combine(_fixture.Root, folder, GalleryFavorites.FileName), FileMode.Open, FileAccess.Read, FileShare.None);
+
+    [Fact]
+    public async Task AFileThatIsInUseAtALook_KeepsWhatWasKnown_AndIsReadOnceItIsFree()
+    {
+        var a = _fixture.Picture(@"sub\a.png");
+        var b = _fixture.Picture(@"sub\b.png");
+        WriteFavorites("sub", """["a.png"]""");
+        await _list.RefreshAsync();
+        WriteFavorites("sub", """["b.png"]""");
+
+        using (Hold("sub"))
+        {
+            (await _list.RefreshAsync()).Favorites.Should().BeEquivalentTo(a);
+            (await _list.RefreshAsync()).Favorites.Should().BeEquivalentTo(a);
+        }
+
+        (await _list.RefreshAsync()).Favorites.Should().BeEquivalentTo(b);
+    }
+
+    [Fact]
+    public async Task TheSameStars_AreTheSameState_AnotherOneIsNot()
+    {
+        var a = _fixture.Picture("a.png");
+        var b = _fixture.Picture("b.png");
+        WriteFavorites("", """["a.png"]""");
+        await _list.RefreshAsync();
+        var before = _list.Current;
+        var heard = 0;
+        _list.Changed += () => heard++;
+
+        WriteFavorites("", """["A.PNG", "a.png"]""");
+        (await _list.RefreshAsync()).Should().BeSameAs(before);
+        heard = 0;
+        await _list.SetFavoritesAsync([a], true);
+        await _list.SetFavoritesAsync([b], false);
+        (heard, ReferenceEquals(_list.Current, before)).Should().Be((0, true));
+
+        WriteFavorites("", """["b.png"]""");
+        (await _list.RefreshAsync()).Should().NotBeSameAs(before);
+        _list.Current.Favorites.Should().BeEquivalentTo(b);
+    }
+
+    [Fact]
+    public async Task ALookThatFails_KeepsTheStars_AlsoOneSavedMeanwhile()
+    {
+        var a = _fixture.Picture("a.png");
+        var b = _fixture.Picture("b.png");
+        await _list.RefreshAsync();
+        await _list.SetFavoritesAsync([a], true);
+
+        _settings.LoadError = new IOException("The disk is asleep.");
+        var state = await _list.RefreshAsync();
+        (state.Error, state.Favorites.Single()).Should().Be(("The disk is asleep.", a));
+
+        await _list.SetFavoritesAsync([b], true);
+        (_list.Current.Error, _list.Current.Favorites.Count).Should().Be(("The disk is asleep.", 2));
+    }
+
+    // Review round 1: only the test above failed for it, whose star had just been saved.
+    [Fact]
+    public async Task ALookThatFails_KeepsTheStarsOfTheDisk()
+    {
+        var a = _fixture.Picture("a.png");
+        WriteFavorites("", """["a.png"]""");
+        await _list.RefreshAsync();
+
+        _settings.LoadError = new IOException("The disk is asleep.");
+        var state = await _list.RefreshAsync();
+
+        (state.Error, state.Favorites.Single()).Should().Be(("The disk is asleep.", a));
+    }
+
+    // The look read the old list, and the star is saved before the look is done: whoever is second waits for the first.
+    [Fact]
+    public async Task ASave_WaitsWhileALookReadsTheLists()
+    {
+        var a = _fixture.Picture("a.png");
+        var b = _fixture.Picture("b.png");
+        WriteFavorites("", """["b.png"]""");
+        using var hold = new SemaphoreSlim(0);
+        using var read = new SemaphoreSlim(0);
+        var list = new GalleryList(_settings, _folders, paths => GalleryFiles.Read(paths), folder =>
+        {
+            var loaded = GalleryFavorites.Load(folder);
+            read.Release();
+            hold.Wait();
+            return loaded;
+        });
+
+        var look = list.RefreshAsync();
+        await read.WaitAsync();
+        var save = Task.Run(() => list.SetFavoritesAsync([a], true));
+        await Task.WhenAny(save, Task.Delay(300));
+        save.IsCompleted.Should().BeFalse("the look has not replaced the state yet");
+        hold.Release();
+        await Task.WhenAll(look, save);
+
+        list.Current.Favorites.Should().BeEquivalentTo(a, b);
+    }
+
+    // Review round 1: with another list of files the window filtered, sorted and grouped everything again for one star.
+    [Fact]
+    public async Task AStarOfAnotherProgram_KeepsTheListOfFiles()
+    {
+        var a = _fixture.Picture("a.png");
+        _fixture.Picture("b.png");
+        await _list.RefreshAsync();
+        var files = _list.Current.Files;
+
+        WriteFavorites("", """["a.png"]""");
+        await _list.RefreshAsync();
+
+        _list.Current.Favorites.Should().BeEquivalentTo(a);
+        _list.Current.Files.Should().BeSameAs(files);
+    }
+
+    // Review round 1: a selected file that was deleted meanwhile blocked its folder until somebody pressed Refresh.
+    [Fact]
+    public async Task ASaveThatFails_LooksAtTheFoldersAgain_WithoutWaitingForIt()
+    {
+        var a = _fixture.Picture("a.png");
+        var gone = _fixture.Picture("gone.png");
+        var looks = 0;
+        using var hold = new SemaphoreSlim(1);
+        var list = new GalleryList(_settings, _folders, paths =>
+        {
+            hold.Wait();
+            Interlocked.Increment(ref looks);
+            return GalleryFiles.Read(paths);
+        });
+        await list.RefreshAsync();
+        File.Delete(gone);
+
+        var save = () => list.SetFavoritesAsync([a, gone], true);
+        await save.Should().ThrowAsync<GalleryFileException>();
+
+        Names(list.Current).Should().BeEquivalentTo("a.png", "gone.png");
+        hold.Release();
+        await Wait.Until(() => Names(list.Current).SequenceEqual(["a.png"]) && !list.IsReading, "the look after the failed save");
+        hold.Release();
+        await list.SetFavoritesAsync([a], true);
+        await Task.Delay(50);
+        looks.Should().Be(2, "a save that worked needs none");
+    }
+
+    [Fact]
+    public async Task ACancelledSave_WritesNothing()
+    {
+        var a = _fixture.Picture("a.png");
+        await _list.RefreshAsync();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        var save = () => _list.SetFavoritesAsync([a], true, cancelled.Token);
+
+        await save.Should().ThrowAsync<OperationCanceledException>();
+        (_list.Current.Favorites.Count, OnTheDisk().Count).Should().Be((0, 0));
     }
 }

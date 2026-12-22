@@ -278,7 +278,81 @@ Review round 1 (2026-12-22):
   3. Switch the grouping between Day and None again and again while the list scrolls, and count the tiles in every frame: never more
      than 480, and the view is full of tiles afterwards although nobody scrolls any more.
 
-### #77 to #84
+### #77 Favorites
+
+Parts: `GalleryFavorites` (Core: the file), `GalleryRead.FavoriteLists`, the favorites in `IGalleryList` and its state, "Favorites only"
+in `GalleryViewSetting` and `GalleryArrange`, the star in `GalleryTile`, the bar and the viewer (which asks for it, as for a mark).
+
+As built (2026-12-22): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Keeps each folder's list in memory for as long as it runs | Reads the file again before each change, and at each look when its size or time is another one | The other app writes it too |
+| A file that cannot be read, or is damaged, counts as "no favorites", and the next star overwrites it | One that cannot be read is never replaced, and the user is told why; a damaged one is set aside as `.favorites.json.bad` | A file that was locked for a moment lost its folder's stars |
+| Drops the entries of files that are gone when a folder is loaded | Drops them with the next change of that folder | Reading writes nothing into the folders |
+| A mixed selection is unmarked | A mixed selection gets stars | The shared button's rule in every module |
+| "★ Favorites Only" is not saved | Saved like every choice of the toolbar, and what it hides is said with a number | #76 |
+| "Select All Favorites" | "Select 12 favorites": those that are shown | SFW mode and the filters hold for it too |
+
+- The star sits in the tile's lower right corner: the checkbox has the upper left one, "▶ video" and "NSFW" the upper right.
+- A star looks up only the paths whose star changed. Asking for each of 32,000 files took longer than all the rest of a click.
+- A save that finds a file of a folder gone saves nothing in that folder, as with the ratings of a dataset, and names the file.
+
+Measured headless in a debug build, from the click on a star to the frame that shows it, with the save in between, 80 to 240 clicks each:
+
+| Files | Median of 20 clicks | Slowest |
+|---|---|---|
+| 6,355 in 61 folders | 14 to 25 ms | 69 ms |
+| 32,000 in 660 folders, 3,300 favorites | 26 to 44 ms | 104 ms |
+| 32,000 in one folder, 800 favorites | 64 to 70 ms | 132 ms |
+
+A folder is listed at each click, to drop the entries of files that are gone; that is the third row. 300 selected files in 20 folders: 0.2 to
+0.4 s.
+
+Known limits:
+
+- The old app keeps each folder's list in memory while it runs: a star set in Studio meanwhile does not show there, and the old app's next
+  change in that folder writes its own list over it.
+- A file that is listed under a linked folder's path gets its star in the list of that path's folder.
+- The star of a file that was moved or renamed outside Studio stays behind, and is dropped at the next change in its old folder.
+- A favorites file that cannot be read at a look, and never was before, shows its files without a star until the next look.
+- An entry with a path in it (`sub\pic.png`) shows a star on that file which cannot be taken back there: it goes with the next change in
+  the folder of the list. Neither app writes such an entry.
+- When the last star is taken back with "Favorites only" on, there is no grid left to take the keyboard focus.
+- An entry written by hand that Windows reads as another file's name (`a.png.`, `a.png::$DATA`) stays in the list while that file is there.
+
+Review round 1 (2026-12-22):
+
+- **In SFW mode the sentence about a star that failed named a hidden picture**, or the path of its folder, after a switch from NSFW mode. It
+  now says only "Some favorites could not be saved." while SFW mode hides one of the files that were asked for.
+- **With "Favorites only" on, a double-click took two stars**, and S held in the viewer for a second took four. A star on a tile is not
+  taken within 400 ms after the grid was given another list, also after a filter or a refresh, and S does nothing while it is held.
+- The folder is listed before its favorites file is read, not between the read and the write: with 20,000 files that took long enough to
+  lose what the old app wrote meanwhile. An entry the listing does not hold is looked for once more, because its picture may be new.
+- After a save that failed the folders are looked at again: a selected file that was deleted meanwhile blocked its folder.
+- A star that another program wrote no longer makes the window filter and sort everything anew.
+- The keyboard focus goes to the grid when the tile of the star that was pressed leaves, and the star's name for a screen reader holds
+  the file's name.
+
+Review round 2 (2026-12-22):
+
+- **The viewer's note went on naming a hidden picture, or its folder, after a switch to SFW mode**, when the switch left another picture on
+  screen. A note is now about one picture and goes with it, in the viewer of every module; one about a picture that is no longer listed
+  is not shown. A switch that changes nothing in the list of shown pictures is told to the viewer all the same.
+- The grid took the keyboard focus also when the user had gone to the search box or opened the viewer while the star was saved: what was
+  typed was lost. It takes it only when nothing has it.
+- A favorites file with thousands of entries of gone files was slow between its read and its write again (one question to the disk for
+  each). More than 16 are looked for in one listing.
+- The Gallery's first render could wait for a whole arrangement, because a refresh took the session's lock.
+
+Review round 3 (2026-12-22):
+
+- A switch of the mode from another window, in the moment the viewer got its list, left the note about a hidden picture in place: the page
+  noted the mode of that moment, not the one the list was made for.
+- The viewer still said why a picture had left it when that picture was back ("… is hidden by SFW mode" after the switch back).
+- A refresh waited for an arrangement all the same when the library could not be read before.
+
+### #78 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 

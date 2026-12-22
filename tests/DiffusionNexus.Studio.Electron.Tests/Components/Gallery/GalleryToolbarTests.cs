@@ -32,6 +32,8 @@ public class GalleryToolbarTests : BunitContext
         cut.FindAll("label.ga-tool").Select(l => l.ChildNodes[0].TextContent.Trim()).Where(t => t.Length > 0)
             .Should().Equal("Sort", "Date", "Group by", "Show", "Tile size");
         cut.FindAll("label.ga-tool")[4].TextContent.Trim().Should().Be("Include sub-folders");
+        cut.FindAll("label.ga-tool")[5].TextContent.Trim().Should().Be("Favorites only");
+        (cut.Find(".ga-sub-folders").HasAttribute("checked"), cut.Find(".ga-favorites-only").HasAttribute("checked")).Should().Be((true, false));
         Options(cut, "ga-sort").Should().Equal("Newest first", "Oldest first", "Name A–Z", "Name Z–A");
         Options(cut, "ga-date").Should().Equal("All time", "Last 10 days", "Last 30 days", "Last 3 months", "Last 6 months", "This year");
         Options(cut, "ga-group").Should().Equal("None", "Day", "Week", "Month", "Year", "Folder");
@@ -52,11 +54,12 @@ public class GalleryToolbarTests : BunitContext
         cut.Find(".ga-group").Change("Week");
         cut.Find(".ga-kinds").Change("Videos");
         cut.Find(".ga-sub-folders").Change(false);
+        cut.Find(".ga-favorites-only").Change(true);
 
         // The page did not take any of them, so each is about the choices as they were.
         _changes.Should().Equal(
             Default with { Sort = GallerySort.NameAToZ }, Default with { Date = GalleryDateRange.Last3Months }, Default with { Group = GalleryGrouping.Week },
-            Default with { Kinds = GalleryKinds.Videos }, Default with { IncludeSubFolders = false });
+            Default with { Kinds = GalleryKinds.Videos }, Default with { IncludeSubFolders = false }, Default with { FavoritesOnly = true });
     }
 
     [Fact]
@@ -83,7 +86,7 @@ public class GalleryToolbarTests : BunitContext
             [.. RenderedKeys.Of(Renderer, cut.ComponentId, "select"), .. RenderedKeys.Of(Renderer, cut.ComponentId, "input")];
         var cut = RenderToolbar();
         var keys = Keys(cut);
-        keys.Should().HaveCount(6).And.NotContainNulls();
+        keys.Should().HaveCount(7).And.NotContainNulls();
 
         cut.Find(".ga-date").Change("ThisYear");
         cut.Render(p => p.Add(t => t.Choices, _changes[^1]));

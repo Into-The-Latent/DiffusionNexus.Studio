@@ -16,6 +16,7 @@
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
 @inject IJSRuntime JS
+@inject TimeProvider Clock
 
 @* The Gallery (#74): the pictures and videos of the gallery folders. The folders are the data: the one list
    (IGalleryList) reads them, this window's state is GallerySession, and the shared grid draws only what is near the view.
@@ -59,8 +60,12 @@
         @if (view.Shown.Count > 0)
         {
             var showcase = Session.Layout == GalleryLayout.Showcase;
+            if (_drawn is { } before && !ReferenceEquals(before.Shown, view.Shown)) _othersShownAt = Clock.GetTimestamp();
             _drawn = view;
             <SelectionBar Selection="Session.Selection">
+                <FavoriteToggle AllFavorite="IsAllFavorite" Disabled="Session.Selection.Count == 0" OnToggle="FavoriteSelectionAsync" />
+                <button type="button" class="ga-select-favorites" disabled="@(view.Favorites == 0)"
+                        @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
                 <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
                                  WhyOff="@view.Knowledge.WhyNotKnown" />
             </SelectionBar>
@@ -69,7 +74,7 @@
                             TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
-                    <GalleryTile Item="item" />
+                    <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" />
                 </Tile>
             </SelectableGrid>
         }
@@ -115,6 +120,16 @@
 
     // The view the grid was given last. Its groups are asked for while it takes the list, when the session may have a newer one.
     private GalleryView? _drawn;
+
+    // When the grid was given another list last; null: it still has its first one.
+    private long? _othersShownAt;
+
+    // The tile of the star that was clicked is gone, and the keyboard focus with it.
+    private bool _focusGrid;
+
+    // The content mode of the view whose list the selection, and with it an open viewer, was given last; null: none yet. Never the
+    // service's: another window may switch the mode while the list is handed over (review round 3 of #77).
+    private ContentMode? _listMode;
     private Func<GalleryItem, string?> _headingOf = _ => null;
     private Func<GalleryItem, string?> _groupOf = _ => null;
 
@@ -126,9 +141,10 @@
     private ViewerSession? _followed;
 
     /// <summary>What the viewer drew last. The open item may get another file, its proportions, a verdict or its tags after that.</summary>
-    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, string? WhyNotKnown, IReadOnlyList<GalleryTag>? Tags)
+    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, string? WhyNotKnown, IReadOnlyList<GalleryTag>? Tags,
+                                bool Favorite)
     {
-        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.WhyNotKnown, item.Tags);
+        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.WhyNotKnown, item.Tags, item.Favorite);
     }
 
     private Viewed? _viewed;
@@ -181,6 +197,10 @@
         @if (Session.MarkProblem is { } unsaved)
         {
             <p class="ga-mark-problem" role="alert">@unsaved</p>
+        }
+        @if (Session.FavoriteProblem is { } noStar)
+        {
+            <p class="ga-favorite-problem" role="alert">@noStar</p>
         }
         @if (state.Status == GalleryStatus.Ready && state.NotReachable.Count > 0)
         {
@@ -256,6 +276,8 @@
         _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [],
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
         _viewer.MarkRequested += OnMarkRequested;
+        _viewer.FavoriteRequested += OnFavoriteRequested;
+        Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
         _headingOf = item => _drawn is { } drawn && drawn.Groups.TryGetValue(item, out var group) ? group.Heading : null;
@@ -276,10 +298,23 @@
     {
         if (_disposed || _grid is not { } grid || _drawn is not { } drawn) return;
 
+        if (_focusGrid)
+        {
+            _focusGrid = false;
+            try
+            {
+                await JS.InvokeVoidAsync("dnShell.focusIfNone", grid.Element);
+            }
+            catch (Exception ex) when (ex is JSException or JSDisconnectedException)
+            {
+                // The grid has gone meanwhile too, because nothing is left to show, or the window is closing.
+            }
+        }
+
         // The grid keeps its place in this window: put back when it is shown again, noted as it scrolls. Another layout, order,
         // grouping, filter or search is another list: it starts at its top. The tile size is not: the pictures stay in view.
         var c = drawn.Choices;
-        var identity = $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {drawn.Search}";
+        var identity = $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {c.FavoritesOnly} {drawn.Search}";
         if (_placeKeptFor == (grid, identity)) return;
 
         _placeKeptFor = (grid, identity);
@@ -298,6 +333,7 @@
         _disposed = true;
         ContentModes.Changed -= OnModeChanged;
         Session.Changed -= OnSessionChanged;
+        Session.Selection.ItemsChanged -= OnItemsChanged;
         Focus.Returned -= OnReturned;
         if (_followed is not null) _followed.Changed -= OnViewerMoved;
         _viewer?.Dispose();
@@ -320,7 +356,10 @@
     private Task ShowAllAsync()
     {
         Search.Clear();
-        return Session.ChooseAsync(Session.Choices with { Date = GalleryDateRange.AllTime, Kinds = GalleryKinds.All, IncludeSubFolders = true });
+        return Session.ChooseAsync(Session.Choices with
+        {
+            Date = GalleryDateRange.AllTime, Kinds = GalleryKinds.All, IncludeSubFolders = true, FavoritesOnly = false
+        });
     }
 
     private void OnModeChanged() => OnSessionChanged();
@@ -332,11 +371,28 @@
     private void OnSessionChanged() => Post(() =>
     {
         // Without a file to show there is no grid to tell the selection, and an open viewer, that they are gone.
-        if (Session.View is { Shown.Count: 0 } && Session.Selection.Total > 0) Session.Selection.SetItems([]);
+        var view = Session.View;
+        if (view is { Shown.Count: 0 } && Session.Selection.Total > 0)
+        {
+            Session.Selection.SetItems([]);
+            _listMode = view.Mode;
+        }
+
+        // A switch of the mode that hides nothing of the list changes no list, so nobody has told the viewer. Its note may be about a
+        // picture that had left the list before, and that SFW mode hides now (review round 2 of #77).
+        var mode = view is { Shown.Count: 0 } ? view.Mode : _drawn?.Mode;
+        if (_listMode != mode)
+        {
+            _listMode = mode;
+            _viewer?.GiveItemsAgain();
+        }
 
         // The picture in the viewer may have changed on the disk. The viewer keeps it and has to draw it again.
         return PrepareAroundAsync();
     });
+
+    // While the grid takes the drawn view's list; an empty list is given by the page itself, above.
+    private void OnItemsChanged() => _listMode = _drawn?.Mode;
 
     // ---------- the marks ----------
 
@@ -344,16 +400,39 @@
     private Task MarkSelectionAsync(Destination mark) => Session.MarkAsync(
         Session.Selection.SelectedInOrder, mark == Destinations.MarkNsfw ? true : mark == Destinations.MarkSafe ? false : null);
 
-    private void OnMarkRequested(GalleryItem item, bool? isNsfw)
+    private void OnMarkRequested(GalleryItem item, bool? isNsfw) => SayInTheViewer(item, Session.MarkAsync([item], isNsfw));
+
+    // The save was asked for before the page is: it is done also when the page is just being left.
+    private void SayInTheViewer(GalleryItem item, Task<string?> save) => Post(async () =>
     {
-        // Asked for before the page is: a mark is saved also when the page is just being left.
-        var save = Session.MarkAsync([item], isNsfw);
-        Post(async () =>
-        {
-            // The viewer covers the page's notes, so it says it too.
-            if (await save is { } problem) _followed?.ShowNote(problem);
-        });
+        // The viewer covers the page's notes, so it says it too. About the picture that was asked for: the user may be at another one.
+        if (await save is { } problem) _followed?.ShowNote(problem, item);
+    });
+
+    // ---------- the favorites ----------
+
+    // A mixed selection gets stars: FavoriteToggle's rule for every module.
+    private bool IsAllFavorite => Session.Selection.Count > 0 && Session.Selection.Selected.All(i => i.Favorite);
+
+    private Task FavoriteSelectionAsync() => Session.FavoriteAsync(Session.Selection.SelectedInOrder, !IsAllFavorite);
+
+    /// <summary>
+    /// The star on a tile. It shows once it is saved; one that cannot be saved is said among the notes. Not right after the grid was
+    /// given another list: with "Favorites only" on, the next tile slides under the mouse within milliseconds, and the second click of
+    /// a double-click would take a star nobody meant (as <see cref="ViewerSession.RequestFavorite"/>).
+    /// </summary>
+    private async Task ToggleFavoriteAsync(GalleryItem item)
+    {
+        if (_othersShownAt is { } at && Clock.GetElapsedTime(at) < ViewerSession.MeantForTheOneBefore) return;
+
+        await Session.FavoriteAsync([item], !item.Favorite);
+
+        // The focus was on the star, and is nowhere then: Ctrl+A and Esc have to reach the grid. Drawn, and done, after this, and only
+        // when nothing else has the focus by then: the user may be in the search box, or in the viewer.
+        if (Session.View is { Shown.Count: > 0 } view && !view.Shown.Contains(item)) _focusGrid = true;
     }
+
+    private void OnFavoriteRequested(GalleryItem item, bool favorite) => SayInTheViewer(item, Session.FavoriteAsync([item], favorite));
 
     // ---------- the viewer ----------
 
@@ -391,9 +470,12 @@
     {
         if (_followed is not { IsClosed: false, Current: GalleryItem current } followed) return;
 
-        // The verdict waits for no file: the user may have clicked just now.
-        if (_viewed is { } drawn && ReferenceEquals(drawn.Item, current) && (drawn.Verdict, drawn.WhyNotKnown) != (current.Verdict, current.WhyNotKnown))
+        // The verdict and the star wait for no file: the user may have clicked just now.
+        if (_viewed is { } drawn && ReferenceEquals(drawn.Item, current)
+            && (drawn.Verdict, drawn.WhyNotKnown, drawn.Favorite) != (current.Verdict, current.WhyNotKnown, current.Favorite))
+        {
             followed.Refresh();
+        }
 
         var (items, index) = (followed.Items, followed.Index);
         await Task.WhenAll(

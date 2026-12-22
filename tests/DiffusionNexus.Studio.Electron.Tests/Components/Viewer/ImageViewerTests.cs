@@ -139,16 +139,57 @@ public class ImageViewerTests : BunitContext
         act.Should().NotThrow();
     }
 
+    // Only the page that opened the viewer knows whether a star could be saved (#77).
     [Fact]
-    public void S_toggles_favourite()
+    public void S_and_the_button_ask_for_a_star_and_set_none()
     {
         var item = new GalleryLike("g");
-        var cut = RenderViewer(Session([item]));
+        var session = Session([item]);
+        var asked = new List<(IViewerItem, bool)>();
+        var edits = 0;
+        session.FavoriteRequested += (i, favorite) => asked.Add((i, favorite));
+        session.ItemEdited += _ => edits++;
+        var cut = RenderViewer(session);
 
         Key(cut, "s");
-        item.Favorite.Should().BeTrue();
+        cut.Find(".fav-toggle").Click();
+        asked.Should().Equal((item, true), (item, true));
+        cut.Find(".fav-toggle").TextContent.Should().Be("★ Favorite");
+        (item.Favorite, edits).Should().Be((false, 0));
+
+        item.Favorite = true;
+        session.Refresh();
+        cut.WaitForAssertion(() => cut.Find(".fav-toggle").TextContent.Should().Be("★ Unfavorite"));
         Key(cut, "S");
-        item.Favorite.Should().BeFalse();
+        cut.Find(".fav-toggle").Click();
+        asked.Skip(2).Should().Equal((item, false), (item, false));
+    }
+
+    // Review round 1: with "Favorites only" on, S held for a second took the stars of four pictures.
+    [Fact]
+    public void S_held_asks_once()
+    {
+        var session = Session([new GalleryLike("g")]);
+        var asked = 0;
+        session.FavoriteRequested += (_, _) => asked++;
+        var cut = RenderViewer(session);
+
+        Key(cut, "s");
+        for (var i = 0; i < 5; i++) cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s", Repeat = true });
+
+        asked.Should().Be(1);
+    }
+
+    [Fact]
+    public void S_does_nothing_for_an_item_that_cannot_be_a_favorite()
+    {
+        var session = Session(Datasets(1));
+        var asked = 0;
+        session.FavoriteRequested += (_, _) => asked++;
+
+        Key(RenderViewer(session), "s");
+
+        asked.Should().Be(0);
     }
 
     [Fact]
@@ -314,7 +355,10 @@ public class ImageViewerTests : BunitContext
     public void Modified_keys_are_left_to_the_window()
     {
         var item = new GalleryLike("g");
-        var cut = RenderViewer(Session([item, new GalleryLike("h")]));
+        var session = Session([item, new GalleryLike("h")]);
+        var asked = 0;
+        session.FavoriteRequested += (_, _) => asked++;
+        var cut = RenderViewer(session);
 
         cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "-", CtrlKey = true });
         cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "=", CtrlKey = true });
@@ -322,7 +366,7 @@ public class ImageViewerTests : BunitContext
         cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "ArrowRight", AltKey = true });
 
         PicStyle(cut).Should().Contain("calc(1 *");
-        item.Favorite.Should().BeFalse();
+        asked.Should().Be(0);
         cut.Find(".viewer-count").TextContent.Should().Be("1 / 2");
     }
 }

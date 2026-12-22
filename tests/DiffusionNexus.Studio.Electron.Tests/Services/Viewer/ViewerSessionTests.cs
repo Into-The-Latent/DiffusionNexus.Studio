@@ -20,7 +20,7 @@ public class ViewerSessionTests
     private static readonly Item A = new("a"), B = new("b"), C = new("c"), D = new("d"), E = new("e");
     private static readonly IReadOnlyList<IViewerItem> All = [A, B, C, D, E];
 
-    private sealed class Markable(string key) : IViewerItem, INsfwMarkItem
+    private sealed class Markable(string key) : IViewerItem, INsfwMarkItem, IFavoriteItem
     {
         public string Key { get; } = key;
         public string Title => Key;
@@ -28,22 +28,34 @@ public class ViewerSessionTests
         public ViewerPicture Picture { get; } = new(null, 1);
         public DiffusionNexus.Studio.Core.Gallery.GalleryVerdict Verdict { get; } = new(false, DiffusionNexus.Studio.Core.Gallery.GalleryVerdictSource.NotChecked, null);
         public string? WhyNotKnown => null;
+        public bool Favorite => false;
     }
 
-    // The second click of a double-click on "NSFW": in SFW mode the next picture is on screen by then (review round 1 of #75).
+    /// <summary>Asks for a mark, or for a star: the same rule holds for both.</summary>
+    private static Action<IViewerItem> Asking(ViewerSession session, bool isStar, List<IViewerItem> asked)
+    {
+        session.MarkRequested += (item, _) => asked.Add(item);
+        session.FavoriteRequested += (item, _) => asked.Add(item);
+        return isStar ? item => session.RequestFavorite(item, true) : item => session.RequestMark(item, true);
+    }
+
+    // The second click of a double-click on "NSFW": in SFW mode the next picture is on screen by then (review round 1 of #75). So it
+    // is after "★ Unfavorite" while only favorites are shown (#77).
     [Theory]
-    [InlineData("hidden")]
-    [InlineData("next")]
-    [InlineData("previous")]
-    [InlineData("shown")]
-    public void A_mark_right_after_another_picture_came_is_ignored(string how)
+    [InlineData("hidden", false)]
+    [InlineData("next", false)]
+    [InlineData("previous", false)]
+    [InlineData("shown", false)]
+    [InlineData("hidden", true)]
+    [InlineData("next", true)]
+    public void A_mark_or_a_star_right_after_another_picture_came_is_ignored(string how, bool isStar)
     {
         var clock = new DiffusionNexus.Studio.Electron.Tests.Support.ManualClock(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
         Markable a = new("a.png"), b = new("b.png"), c = new("c.png");
         var session = new ViewerSession([a, b, c], b, [], clock);
         var asked = new List<IViewerItem>();
-        session.MarkRequested += (item, _) => asked.Add(item);
-        session.RequestMark(b, true);
+        var ask = Asking(session, isStar, asked);
+        ask(b);
         asked.Should().Equal([b], "the picture it was opened with came after no other");
 
         if (how == "hidden") session.SetItems([a, c]);
@@ -54,31 +66,130 @@ public class ViewerSessionTests
         now.Should().NotBeSameAs(b);
 
         clock.Advance(TimeSpan.FromMilliseconds(100));
-        session.RequestMark(now, true);
-        session.RequestMark(b, true);
+        ask(now);
+        ask(b);
         clock.Advance(TimeSpan.FromMilliseconds(299));
-        session.RequestMark(now, true);
+        ask(now);
         asked.Should().Equal([b]);
 
         clock.Advance(TimeSpan.FromMilliseconds(101));
-        session.RequestMark(now, true);
+        ask(now);
         asked.Should().Equal(b, now);
     }
 
-    [Fact]
-    public void A_list_that_keeps_the_picture_on_screen_ignores_no_mark()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_list_that_keeps_the_picture_on_screen_ignores_no_mark_and_no_star(bool isStar)
     {
         var clock = new DiffusionNexus.Studio.Electron.Tests.Support.ManualClock(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
         Markable a = new("a.png"), b = new("b.png");
         var session = new ViewerSession([a, b], b, [], clock);
-        var asked = 0;
-        session.MarkRequested += (_, _) => asked++;
+        var asked = new List<IViewerItem>();
+        var ask = Asking(session, isStar, asked);
 
         session.SetItems([b]);
         session.Next();
-        session.RequestMark(b, true);
+        ask(b);
 
-        asked.Should().Be(1);
+        asked.Should().Equal(b);
+    }
+
+    // It may name a picture, or its folder, that SFW mode hides (review round 1 of #77). Why nothing is left is said in the middle.
+    [Fact]
+    public void The_note_goes_with_the_last_picture()
+    {
+        var session = Create(A);
+        session.ShowNote("a.png could not be saved.");
+
+        session.SetItems([]);
+
+        session.HiddenNote.Should().BeNull();
+    }
+
+    // Review round 2 of #77: in SFW mode the note went on naming a picture that is hidden by then.
+    [Fact]
+    public void A_note_about_a_picture_goes_with_it()
+    {
+        var session = Create(A);
+        session.ShowNote("b could not be saved.", B);
+
+        session.SetItems([A, B, C]);
+        session.HiddenNote.Should().Be("b could not be saved.", "it is still listed");
+        session.SetItems([A, C]);
+
+        session.Current.Should().BeSameAs(A);
+        session.HiddenNote.Should().BeNull();
+    }
+
+    [Fact]
+    public void Why_a_picture_left_stands_until_the_next_change_of_the_list()
+    {
+        var session = Create(C);
+        session.SetItems([A, B, D], _ => "c is hidden by your filters.");
+        session.HiddenNote.Should().Be("c is hidden by your filters.");
+
+        session.SetItems([A, B, D], _ => "never asked for");
+
+        session.Current.Should().BeSameAs(D);
+        session.HiddenNote.Should().BeNull();
+    }
+
+    // Review round 3 of #77: "c is hidden by SFW mode" was still said with c on the page.
+    [Fact]
+    public void Why_a_picture_left_goes_when_it_is_back()
+    {
+        var session = Create(C);
+        session.SetItems([A, B, D]);
+        session.HiddenNote.Should().Be("c is hidden by SFW mode");
+
+        session.SetItems([A, B, C, D]);
+
+        session.Current.Should().BeSameAs(D);
+        session.HiddenNote.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_note_about_a_picture_that_stays_is_kept_while_the_list_changes_around_it()
+    {
+        var session = Create(A);
+        session.SetItems([A, B, C]);
+        session.ShowNote("b could not be saved.", B);
+
+        session.SetItems([A, B]);
+        session.SetItems([D, B, A]);
+        session.HiddenNote.Should().Be("b could not be saved.");
+
+        session.SetItems([A, D]);
+        session.SetItems([A, B]);
+        session.HiddenNote.Should().BeNull("it went with its picture, and does not come back with it");
+    }
+
+    [Fact]
+    public void A_note_about_no_picture_stays_while_there_is_one()
+    {
+        var session = Create(A);
+        session.ShowNote("The viewer window could not open.");
+
+        session.SetItems([A, B]);
+
+        session.HiddenNote.Should().Be("The viewer window could not open.");
+    }
+
+    [Fact]
+    public void A_note_about_a_picture_that_is_not_listed_is_not_shown()
+    {
+        var session = Create(A);
+        session.ShowNote("The viewer window could not open.");
+        var changes = 0;
+        session.Changed += () => changes++;
+
+        session.ShowNote("zz could not be saved.", new Item("zz"));
+        (session.HiddenNote, changes).Should().Be(("The viewer window could not open.", 0));
+
+        session.SetItems([]);
+        session.ShowNote("a could not be saved.", A);
+        session.HiddenNote.Should().BeNull();
     }
 
     private static ViewerSession Create(IViewerItem current) => new(All, current, Destinations.SendTo);

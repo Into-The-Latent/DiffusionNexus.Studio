@@ -2,12 +2,13 @@
 @using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
 @using DiffusionNexus.Studio.Electron.Services.Gallery
 
-@* One picture or video in the Gallery's grid (#74): the small preview every file gets, its name on hover, and a badge when it
-   is NSFW (#75; only NSFW mode shows such a tile at all). *@
+@* One picture or video in the Gallery's grid (#74): the small preview every file gets, its name on hover, a badge when it
+   is NSFW (#75; only NSFW mode shows such a tile at all), and its star (#77), which only asks: the page saves it. *@
 @{
     // What this render shows; ShouldRender compares the next item with it.
     var file = _renderedFile = Item.File;
     var isNsfw = _renderedNsfw = Item.Verdict.IsNsfw;
+    var isFavorite = _renderedFavorite = Item.Favorite;
     _rendered = Item;
 }
 <div class="ga-tile" title="@Item.Title">
@@ -17,18 +18,28 @@
         <span class="chip nsfw">@NsfwMask.Badge</span>
     }
     <span class="ga-name">@Item.Title</span>
+    <TileTool>
+        <button type="button" class="ga-star" title="@(isFavorite ? "Remove from favorites" : "Favorite")"
+                aria-label="@(isFavorite ? $"Remove {Item.Title} from favorites" : $"Favorite {Item.Title}")" aria-pressed="@(isFavorite ? "true" : "false")"
+                @onclick="() => OnFavorite.InvokeAsync(Item)">@(isFavorite ? "★" : "☆")</button>
+    </TileTool>
 </div>
 
 @code {
     [Parameter, EditorRequired] public GalleryItem Item { get; set; } = default!;
 
+    /// <summary>A click on the star.</summary>
+    [Parameter] public EventCallback<GalleryItem> OnFavorite { get; set; }
+
     private GalleryItem? _rendered;
     private DiffusionNexus.Studio.Core.Gallery.GalleryFile? _renderedFile;
     private bool _renderedNsfw;
+    private bool _renderedFavorite;
 
     /// <summary>
-    /// Another item, or the item's file or badge changed. The grid renders every drawn tile on each click; this one then costs nothing.
+    /// Another item, or the item's file, badge or star changed. The grid renders every drawn tile on each click; this one then costs nothing.
     /// </summary>
     protected override bool ShouldRender() =>
-        !ReferenceEquals(Item, _rendered) || !ReferenceEquals(Item.File, _renderedFile) || Item.Verdict.IsNsfw != _renderedNsfw;
+        !ReferenceEquals(Item, _rendered) || !ReferenceEquals(Item.File, _renderedFile) || Item.Verdict.IsNsfw != _renderedNsfw
+        || Item.Favorite != _renderedFavorite;
 }
