@@ -1361,17 +1361,58 @@ public class GalleryPageTests : BunitContext
         Names(cut).Should().Equal("old.png", "first.png");
         GalleryFavorites.Load(_fixture.Root).Names.Should().BeEquivalentTo("old.png", "first.png");
 
-        _clock.Advance(TimeSpan.FromMilliseconds(300));
+        _clock.Advance(TimeSpan.FromMilliseconds(190));
+        ClickStar(cut, "old.png");
+        await Task.Delay(50);
+        Names(cut).Should().Equal(["old.png", "first.png"], "390 ms");
+
+        _clock.Advance(TimeSpan.FromMilliseconds(20));
         ClickStar(cut, "old.png");
         Eventually(cut, () => Names(cut).Should().Equal("first.png"));
     }
 
-    // Review round 1: the focus went with the star's button, and Ctrl+A and Esc no longer reached the grid.
+    // The rule is about another list. Stars that change none may be clicked as fast as anybody can.
+    [Fact]
+    public void QuickClicksOnManyStars_AreAllTaken()
+    {
+        for (var i = 0; i < 20; i++) _fixture.Picture($"p{i:00}.png", minutes: i);
+        var cut = RenderWithTiles(20);
+
+        for (var i = 0; i < 20; i++) ClickStar(cut, $"p{i:00}.png");
+
+        Eventually(cut, () => Starred(cut).Should().HaveCount(20));
+    }
+
+    // Review round 2: a viewer that was opened while the star was still being saved lost its keys to the grid behind it.
+    [Fact]
+    public async Task WhenAStarsOwnTileLeaves_TheGridTakesNoFocusFromSomethingElse()
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("today.png"), Item("old.png")], true));
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png"));
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+        using (new FileStream(FavoritesFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) // the save tries again for a moment
+        {
+            ClickStar(cut, "today.png");
+            OpenViewer(cut, "old.png");
+        }
+
+        Eventually(cut, () => Names(cut).Should().Equal("old.png"));
+        await Wait.Until(() => JSInterop.Invocations["dnShell.focusIfNone"].Count == 1, "the question whether anything has the focus");
+        await Task.Delay(50);
+
+        var grid = cut.FindComponent<SelectableGrid<GalleryItem>>().Instance.Element.Id;
+        JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Select(i => ((ElementReference)i.Arguments[0]!).Id).Should().NotContain(grid);
+    }
+
+    // Review round 1: the focus went with the star's button, and Ctrl+A and Esc no longer reached the grid. Round 2: only when
+    // nothing else has it by then, which the script alone can tell.
     [Fact]
     public async Task WhenAStarsOwnTileLeaves_TheGridTakesTheFocus()
     {
         var cut = RenderEight();
-        IEnumerable<string?> Focused() => JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Select(i => ((ElementReference)i.Arguments[0]!).Id);
+        IEnumerable<string?> Focused() => JSInterop.Invocations["dnShell.focusIfNone"].Select(i => ((ElementReference)i.Arguments[0]!).Id);
         ClickStar(cut, "today.png");
         Eventually(cut, () => Starred(cut).Should().Equal("today.png"));
         await cut.InvokeAsync(() => Session.FavoriteAsync([Item("old.png")], true));
@@ -1397,6 +1438,111 @@ public class GalleryPageTests : BunitContext
     }
 
     private static void PressS(IRenderedComponent<ImageViewer> viewer) => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s" });
+
+    // ---------- the viewer's note, and SFW mode (review round 2) ----------
+
+    /// <summary>A switch to SFW mode, and whatever is still on its way after it.</summary>
+    private async Task SwitchToSfw(IRenderedComponent<IComponent> cut)
+    {
+        await Switch(cut, ContentMode.Sfw);
+        await Task.Delay(200);
+        await cut.InvokeAsync(() => { });
+    }
+
+    // The list of shown files is the same before and after the switch: nothing told the viewer.
+    [Fact]
+    public async Task WhyAPictureLeftTheViewer_NamesNoHiddenOne_InSfwMode_AlsoWhenTheListStaysTheSame()
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("today.png"), Item("night.png"), Item("old.png")], true));
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "night.png", "old.png"));
+        var viewer = OpenViewer(cut, "night.png");
+        PressS(viewer);
+        Eventually(viewer, () => Docked.Session!.HiddenNote.Should().Be("night.png is hidden by your filters."));
+        var shown = Session.View!.Shown;
+
+        await SwitchToSfw(cut);
+
+        Session.View!.Shown.Should().BeSameAs(shown);
+        viewer.Find(".viewer-title").TextContent.Should().Be("old.png");
+        viewer.Markup.Should().NotContain("night.png");
+    }
+
+    [Fact]
+    public async Task WhyAStarFailed_LeavesTheViewer_InSfwMode_AlsoWhenTheUserMovedOn()
+    {
+        EightFiles();
+        _marks.Rate(_fixture.Created(_fixture.Picture(@"secret folder\x.png"), "2026-12-21 22:00"), "explicit");
+        var list = Path.Combine(_fixture.Root, "secret folder", GalleryFavorites.FileName);
+        File.WriteAllText(list, """["x.png"]""");
+        var cut = RenderWithTiles(9);
+        Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
+        var viewer = OpenViewer(cut, "x.png");
+        using var held = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); // the failure comes after some tries
+        PressS(viewer);
+        viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
+        Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Contain("secret folder"));
+        viewer.Find(".viewer-title").TextContent.Should().Be("portrait.png");
+
+        await SwitchToSfw(cut);
+
+        viewer.Find(".viewer-title").TextContent.Should().Be("portrait.png");
+        viewer.Markup.Should().NotContain("secret folder");
+    }
+
+    [Fact]
+    public async Task ThatAPictureIsGone_IsNotSaidInSfwMode_OfAHiddenOne()
+    {
+        var cut = RenderEight();
+        var viewer = OpenViewer(cut, "night.png");
+        File.Delete(Item("night.png").Key);
+        PressS(viewer); // it fails, and the look after it finds the file gone
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().NotBe("night.png"));
+
+        await SwitchToSfw(cut);
+
+        viewer.Markup.Should().NotContain("night.png");
+    }
+
+    // The sentence of the failure and the look that empties the viewer: whichever comes first.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public async Task WhyTheStarOfTheOnlyPictureFailed_DoesNotStayInAnEmptyViewer(int run)
+    {
+        _ = run;
+        _marks.Rate(_fixture.Picture("night.png"), "explicit");
+        var cut = RenderWithTiles(1);
+        Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
+        var viewer = OpenViewer(cut, "night.png");
+        File.Delete(Item("night.png").Key);
+        PressS(viewer);
+        Eventually(viewer, () => viewer.FindAll(".viewer-empty").Should().NotBeEmpty());
+        await Task.Delay(100);
+
+        await SwitchToSfw(cut);
+
+        viewer.Markup.Should().NotContain("night.png");
+    }
+
+    // The mark hides the picture at once and brings it back when it fails: it is listed again by the time the sentence comes.
+    [Fact]
+    public void AMarkThatCannotBeSaved_IsSaidInTheViewer_AlsoInSfwMode()
+    {
+        FiveFiles();
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderWithTiles(3);
+        var viewer = OpenViewer(cut, "new.png");
+        _marks.SaveError = new IOException("The disk is full.");
+
+        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+
+        Eventually(viewer, () => Docked.Session!.HiddenNote.Should().Be("The mark could not be saved: The disk is full."));
+    }
 
     [Fact]
     public void TheViewer_StarsAndUnstars_WithItsButtonAndS()

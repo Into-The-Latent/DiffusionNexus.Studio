@@ -319,6 +319,7 @@ Known limits:
 - An entry with a path in it (`sub\pic.png`) shows a star on that file which cannot be taken back there: it goes with the next change in
   the folder of the list. Neither app writes such an entry.
 - When the last star is taken back with "Favorites only" on, there is no grid left to take the keyboard focus.
+- An entry written by hand that Windows reads as another file's name (`a.png.`, `a.png::$DATA`) stays in the list while that file is there.
 
 Review round 1 (2026-12-22):
 
@@ -332,6 +333,17 @@ Review round 1 (2026-12-22):
 - A star that another program wrote no longer makes the window filter and sort everything anew.
 - The keyboard focus goes to the grid when the tile of the star that was pressed leaves, and the star's name for a screen reader holds
   the file's name.
+
+Review round 2 (2026-12-22):
+
+- **The viewer's note went on naming a hidden picture, or its folder, after a switch to SFW mode**, when the switch left another picture on
+  screen. A note is now about one picture and goes with it, in the viewer of every module; one about a picture that is no longer listed
+  is not shown. A switch that changes nothing in the list of shown pictures is told to the viewer all the same.
+- The grid took the keyboard focus also when the user had gone to the search box or opened the viewer while the star was saved: what was
+  typed was lost. It takes it only when nothing has it.
+- A favorites file with thousands of entries of gone files was slow between its read and its write again (one question to the disk for
+  each). More than 16 are looked for in one listing.
+- The Gallery's first render could wait for a whole arrangement, because a refresh took the session's lock.
 
 ### #78 How a picture was made
 

@@ -117,9 +117,9 @@ public sealed class GallerySession(
     private int _verdicts;
     private ITimer? _midnight;
 
-    // What the library said last; null while it cannot be asked. Under the lock.
+    // What the library said last; null while it cannot be asked. Under the lock; only the state is also read without it.
     private GalleryKnowledge? _known;
-    private GalleryKnowledgeState _knowledge = new(GalleryKnowledgeStatus.NotRead);
+    private volatile GalleryKnowledgeState _knowledge = new(GalleryKnowledgeStatus.NotRead);
 
     // One question at a time, and at most one after it, however many changes arrive meanwhile. Under the lock.
     private bool _asking;
@@ -279,9 +279,8 @@ public sealed class GallerySession(
     /// <summary>Looks at the folders again, and asks an open library again that could not be read.</summary>
     public Task RefreshAsync()
     {
-        bool isUnread;
-        lock (_gate) isUnread = _knowledge.Status == GalleryKnowledgeStatus.Unreadable;
-        if (isUnread && database.Status == DatabaseStatus.Ready) AskTheLibrary();
+        // Without the lock: the page calls this before its first render, and an arrangement may hold it.
+        if (_knowledge.Status == GalleryKnowledgeStatus.Unreadable && database.Status == DatabaseStatus.Ready) AskTheLibrary();
 
         return list.RefreshAsync();
     }

@@ -160,6 +160,31 @@ public sealed class GalleryFavoritesTests : IDisposable
         Load(_folder.Root).Names.Should().BeEquivalentTo("a.png", "b.png", "c.png", "new.png");
     }
 
+    // Review round 2: looking for 20,000 entries of gone files one by one took more than a second, between the read and the write.
+    [Theory]
+    [InlineData(16, 1)]
+    [InlineData(17, 2)]
+    public void ManyEntriesTheListingDoesNotHold_AreLookedForInASecondListing(int count, int listings)
+    {
+        string[] gone = [.. Enumerable.Range(0, count - 1).Select(i => $"gone {i}.png")];
+        var listed = 0;
+
+        var stars = Set(_folder.Root, ["c.png"], true, _ =>
+        {
+            var names = _folder.Names();
+            if (listed++ == 0)
+            {
+                _folder.Write("new.png");
+                Written(System.Text.Json.JsonSerializer.Serialize(gone.Append("a.png").Append("new.png")));
+            }
+
+            return names;
+        });
+
+        stars.Should().BeEquivalentTo("a.png", "c.png", "new.png");
+        listed.Should().Be(listings);
+    }
+
     // Written by hand: neither app writes one. It is no file of this folder, so it goes like that of a file that is gone.
     [Fact]
     public void AnEntryWithAPath_IsDroppedAtTheNextChange()

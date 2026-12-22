@@ -16,6 +16,9 @@ public static class GalleryFavorites
 {
     public const string FileName = ".favorites.json";
 
+    // Entries the listing does not hold are looked for one by one up to here; for more, another listing is quicker.
+    private const int LookedForSingly = 16;
+
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     public enum FileState
@@ -68,7 +71,7 @@ public static class GalleryFavorites
     public static IReadOnlySet<string> Set(string folder, IReadOnlyCollection<string> names, bool favorite) =>
         Set(folder, names, favorite, static f => Directory.EnumerateFiles(f).Select(p => Path.GetFileName(p)));
 
-    /// <param name="namesIn">Lists the names of a folder's files. Tests write into the folder meanwhile.</param>
+    /// <param name="namesIn">Lists the names of a folder's files. Tests write into the folder meanwhile, and count the listings.</param>
     internal static IReadOnlySet<string> Set(string folder, IReadOnlyCollection<string> names, bool favorite, Func<string, IEnumerable<string>> namesIn)
     {
         ArgumentNullException.ThrowIfNull(folder);
@@ -77,7 +80,8 @@ public static class GalleryFavorites
         try
         {
             // First of all. A folder that cannot be listed (its drive was unplugged) would lose every entry, and with thousands of
-            // files this takes long enough for the old app to write its list meanwhile: nothing slow is between the read and the write.
+            // files this takes long enough for the old app to write its list meanwhile. Between the read and the write only a few files
+            // are asked for, or, in a list with many entries of gone files, the folder is listed once more; the next change finds none.
             var present = namesIn(folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (favorite && names.FirstOrDefault(n => !present.Contains(n)) is { } missing)
                 throw new GalleryFileException($"{missing} is no longer there, so it was not made a favorite.");
@@ -88,7 +92,19 @@ public static class GalleryFavorites
             var entries = new HashSet<string>(loaded.Names, StringComparer.OrdinalIgnoreCase);
             var isChanged = false;
             foreach (var name in names) isChanged |= favorite ? entries.Add(name) : entries.Remove(name);
-            isChanged |= entries.RemoveWhere(IsGone) > 0;
+
+            // Asked for again: a picture that came after the listing may have got its star from the old app already. An entry with a
+            // path in it is no file of this folder.
+            var unlisted = entries.Where(n => !present.Contains(n)).ToList();
+            var now = unlisted.Count > LookedForSingly ? namesIn(folder).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
+            foreach (var name in unlisted)
+            {
+                if (now?.Contains(name) ?? (Path.GetFileName(name) == name && File.Exists(Path.Join(folder, name)))) continue;
+
+                entries.Remove(name);
+                isChanged = true;
+            }
+
             if (!isChanged) return entries;
 
             var path = Path.Join(folder, FileName);
@@ -103,11 +119,6 @@ public static class GalleryFavorites
             if (loaded.State == FileState.Damaged) File.Move(path, path + ".bad", overwrite: true);
             AtomicFile.WriteAllText(path, text);
             return entries;
-
-            // Asked for again: a picture that came after the listing may have got its star from the old app already. An entry with a
-            // path in it is no file of this folder.
-            bool IsGone(string name) =>
-                !present.Contains(name) && (Path.GetFileName(name) != name || !File.Exists(Path.Join(folder, name)));
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {

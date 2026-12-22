@@ -107,6 +107,61 @@ public class ViewerSessionTests
         session.HiddenNote.Should().BeNull();
     }
 
+    // Review round 2 of #77: in SFW mode the note went on naming a picture that is hidden by then.
+    [Fact]
+    public void A_note_about_a_picture_goes_with_it()
+    {
+        var session = Create(A);
+        session.ShowNote("b could not be saved.", B);
+
+        session.SetItems([A, B, C]);
+        session.HiddenNote.Should().Be("b could not be saved.", "it is still listed");
+        session.SetItems([A, C]);
+
+        session.Current.Should().BeSameAs(A);
+        session.HiddenNote.Should().BeNull();
+    }
+
+    [Fact]
+    public void Why_a_picture_left_stands_until_the_next_change_of_the_list()
+    {
+        var session = Create(C);
+        session.SetItems([A, B, D], _ => "c is hidden by your filters.");
+        session.HiddenNote.Should().Be("c is hidden by your filters.");
+
+        session.SetItems([A, B, D], _ => "never asked for");
+
+        session.Current.Should().BeSameAs(D);
+        session.HiddenNote.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_note_about_no_picture_stays_while_there_is_one()
+    {
+        var session = Create(A);
+        session.ShowNote("The viewer window could not open.");
+
+        session.SetItems([A, B]);
+
+        session.HiddenNote.Should().Be("The viewer window could not open.");
+    }
+
+    [Fact]
+    public void A_note_about_a_picture_that_is_not_listed_is_not_shown()
+    {
+        var session = Create(A);
+        session.ShowNote("The viewer window could not open.");
+        var changes = 0;
+        session.Changed += () => changes++;
+
+        session.ShowNote("zz could not be saved.", new Item("zz"));
+        (session.HiddenNote, changes).Should().Be(("The viewer window could not open.", 0));
+
+        session.SetItems([]);
+        session.ShowNote("a could not be saved.", A);
+        session.HiddenNote.Should().BeNull();
+    }
+
     private static ViewerSession Create(IViewerItem current) => new(All, current, Destinations.SendTo);
 
     [Fact]
