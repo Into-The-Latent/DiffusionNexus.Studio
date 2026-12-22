@@ -38,7 +38,8 @@ public static class DatasetFiles
     /// <summary>Two files belong together (picture, caption, rating) when this is equal, ignoring case.</summary>
     public static string BaseName(string path) => Path.GetFileNameWithoutExtension(path);
 
-    private static bool IsThumbnail(string path) =>
+    /// <summary>One of the old app's preview pictures of a video.</summary>
+    internal static bool IsThumbnail(string path) =>
         BaseName(path).EndsWith(ThumbnailSuffix, StringComparison.OrdinalIgnoreCase)
         && Path.GetExtension(path).ToLowerInvariant() is (".webp" or ".jpg" or ".png");
 
@@ -51,7 +52,8 @@ public static class DatasetFiles
         foreach (var preview in VideoPreviews(videoPath)) AtomicFile.TryDelete(preview);
     }
 
-    private static string[] VideoPreviews(string videoPath)
+    /// <summary>The places a video's preview picture may be in, the current one first.</summary>
+    internal static string[] VideoPreviews(string videoPath)
     {
         var folder = Path.GetDirectoryName(videoPath)!;
         var name = BaseName(videoPath) + ThumbnailSuffix + ".webp";
