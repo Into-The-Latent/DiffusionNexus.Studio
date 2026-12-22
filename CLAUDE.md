@@ -197,7 +197,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   itself on the queue's events; it counts every job and every waitlist entry, #65) opens `DownloadsPanel`, a column right of `<main>` in `.body` (390 px, 340 px under
   1,100 px), per window through `DownloadsPanelState`. `MainLayout` renders the one `DownloadDialog` while `DownloadPrompt`
   has one, and the toast "N downloads added" with "Show". The docked viewer covers the panel as it covers the page.
-- **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it),
+- **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
+  that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
   `DropArea` (files from Explorer), `CaptionBox`, `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
   `WindowFocus.Returned`.

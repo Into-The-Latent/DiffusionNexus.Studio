@@ -90,7 +90,8 @@
     private IReadOnlyList<FolderList.At>? _cleaning;
 
     // The confirmed clean-up while it is at work, for its dialog's Cancel; null otherwise. Leaving the page does not cancel
-    // it. Never disposed: it holds no timer.
+    // it. While it is there, nothing else is taken: its dialog covers the page, and this is the second guard. Never disposed:
+    // it holds no timer.
     private CancellationTokenSource? _cleanUp;
 
     protected override async Task OnInitializedAsync()
@@ -196,6 +197,8 @@
     // The refusal is decided inside the edit, against the list the file holds.
     private async Task AddAsync()
     {
+        if (_cleanUp is not null) return;
+
         if (await Desktop.PickFolderAsync("Add a gallery folder") is not { } picked) return;
 
         var refusal = FolderRefusal.None;
@@ -212,14 +215,23 @@
 
     // When nothing was changed (the row changed meanwhile, or the save failed), the checkboxes are drawn anew: the browser
     // already flipped the one that was clicked, and what the page draws may be the same as before.
-    private Task SetEnabledAsync((FolderList.At Row, bool Enabled) change) => Queue(async () =>
+    private Task SetEnabledAsync((FolderList.At Row, bool Enabled) change)
     {
-        var changed = await EditNowAsync(current =>
-            change.Row.IsIn(current, f => f.Path) && current[change.Row.Index].Enabled != change.Enabled
-                ? [.. current.Select((f, i) => i == change.Row.Index ? f with { Enabled = change.Enabled } : f)]
-                : null);
-        if (!changed) _generation++;
-    });
+        if (_cleanUp is not null)
+        {
+            _generation++;
+            return Task.CompletedTask;
+        }
+
+        return Queue(async () =>
+        {
+            var changed = await EditNowAsync(current =>
+                change.Row.IsIn(current, f => f.Path) && current[change.Row.Index].Enabled != change.Enabled
+                    ? [.. current.Select((f, i) => i == change.Row.Index ? f with { Enabled = change.Enabled } : f)]
+                    : null);
+            if (!changed) _generation++;
+        });
+    }
 
     private Task RemoveAsync(FolderList.At row)
     {
@@ -238,16 +250,12 @@
             {
                 // A cancel does not wait for the look either, so the steps behind this one go on.
                 var gone = await Reach.FindGoneAsync([.. named.Select(row => row.Path)]).WaitAsync(cleanUp.Token);
-                cleanUp.Token.ThrowIfCancellationRequested();
                 await EditNowAsync(current =>
                 {
-                    // Asked once more: the save may have waited for the file.
-                    if (cleanUp.IsCancellationRequested) return null;
-
                     var leaving = named.Where(row => gone.Contains(row.Path) && row.IsIn(current, f => f.Path))
                         .Select(row => row.Index).ToHashSet();
                     return leaving.Count > 0 ? [.. current.Where((_, i) => !leaving.Contains(i))] : null;
-                });
+                }, cleanUp.Token);
             }
             catch (OperationCanceledException) when (cleanUp.IsCancellationRequested)
             {
@@ -276,10 +284,11 @@
 
     /// <summary>
     /// A change of the list as the file holds it now, inside a step; the page then shows the list the file holds afterwards,
-    /// also when the edit changed nothing (another window may have changed it). False when nothing was changed or the save
-    /// failed.
+    /// also when the edit changed nothing (another window may have changed it). False when nothing was changed, the save
+    /// failed or <paramref name="ct"/> cancelled it.
     /// </summary>
-    private async Task<bool> EditNowAsync(Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit)
+    private async Task<bool> EditNowAsync(
+        Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default)
     {
         var changed = false;
         IReadOnlyList<FolderSetting> after;
@@ -290,7 +299,13 @@
                 var next = edit(current);
                 changed = next is not null;
                 return next;
-            });
+            }, ct);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // Cancelled, whatever the store threw: a retry of its move that is cancelled ends in the move's own IO error.
+            // Only a cancel in the very instant of the final move comes too late; the entries are then gone, and shown so.
+            return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {

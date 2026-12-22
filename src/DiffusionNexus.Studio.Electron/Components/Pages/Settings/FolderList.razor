@@ -10,8 +10,9 @@
         var at = new FolderList.At(i, row.Path);
         var empty = string.IsNullOrWhiteSpace(row.Path);
         <li class="fl-row @(row.Enabled ? null : "off")">
-            @* Keyed by the generation: after a save that failed, the page draws the old state, and a checkbox the browser
-               already flipped would otherwise keep its new look (the render tree did not change). *@
+            @* Keyed by the generation: after a save that failed or a switch that changed nothing, the page draws the state the
+               file holds, and a checkbox the browser already flipped would otherwise keep its new look (the render tree did
+               not change). *@
             <input type="checkbox" class="fl-on" @key="Generation" checked="@row.Enabled" aria-label="@($"Use {Shown(row.Path)}")"
                    @onchange="e => OnEnabled.InvokeAsync((at, e.Value is true))" />
             <div class="fl-where">
@@ -56,7 +57,10 @@
 
     [Parameter, EditorRequired] public IReadOnlyList<Row> Rows { get; set; } = [];
 
-    /// <summary>Raised with a new number after a save failed, so the checkboxes are drawn again from the list.</summary>
+    /// <summary>
+    /// Raised with a new number after a save failed or a switch changed nothing, so the checkboxes are drawn again from the
+    /// list.
+    /// </summary>
     [Parameter] public int Generation { get; set; }
 
     /// <summary>A checkbox was changed: the row and its new state as the browser shows it.</summary>

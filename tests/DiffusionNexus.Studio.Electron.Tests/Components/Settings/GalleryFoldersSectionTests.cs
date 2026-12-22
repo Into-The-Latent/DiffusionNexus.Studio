@@ -414,6 +414,82 @@ public class GalleryFoldersSectionTests : SettingsSectionContext
         Raised.Should().Be(1, "only the switch changed something");
     }
 
+    // The look is done and the save waits for the file, which another process holds. The real store then ends in a cancel or,
+    // when it was trying its move again, in the move's own error: neither is a failure to tell.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CleanUp_CancelledDuringItsSave_RemovesNothing_AndSaysNothing(bool theStoreThrowsItsOwnError)
+    {
+        Listed(new(Missing, true), new(Existing, true));
+        var cut = RenderSection();
+        Settings.CancelledSaveError = theStoreThrowsItsOwnError ? new IOException("the file is in use") : null;
+        Settings.SaveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        OpenCleanUp(cut);
+        Do(cut, () => cut.Find(".dlg-go").Click());
+        Until(() => Settings.SavesAtTheGate == 1);
+
+        Do(cut, () => cut.Find(".dlg-cancel").Click());
+        Settings.SaveGate.SetResult();
+        Thread.Sleep(200);
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+        cut.FindAll(".li-error").Should().BeEmpty();
+        Paths(cut).Should().Equal(Missing, Existing);
+        Saved.Should().Equal(new FolderSetting(Missing, true), new FolderSetting(Existing, true));
+        Settings.SavedKeys.Should().BeEmpty();
+        Raised.Should().Be(0);
+    }
+
+    // The page is covered by the dialog. Should a click get through all the same, it is not queued behind the clean-up.
+    [Fact]
+    public void CleanUp_WhileItLooks_TakesNoOtherChange()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(new(Missing, true), new(Existing, true));
+        var cut = RenderSection();
+        ConfirmCleanUpWhileTheLookIsHeld(cut);
+        var generation = cut.FindComponent<FolderList>().Instance.Generation;
+        Shell.PickedFolder = Second;
+
+        Do(cut, () => Row(cut, Existing).QuerySelector(".fl-on")!.Change(false));
+        Do(cut, () => cut.Find(".gf-add").Click());
+
+        cut.FindComponent<FolderList>().Instance.Generation.Should().NotBe(generation, "the browser flipped the checkbox");
+        Shell.FolderPickCalls.Should().Be(0);
+
+        Reachability.Gate!.SetResult();
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), Patience);
+        Thread.Sleep(200);
+
+        Saved.Should().Equal(new FolderSetting(Existing, true));
+        Settings.SavedKeys.Should().Equal("galleryFolders");
+    }
+
+    // Another folder went while the question was open, so the button behind it counts two. The dialog goes on naming the one
+    // that was confirmed.
+    [Fact]
+    public void CleanUp_WhileItLooks_IsNotAskedAgain()
+    {
+        Directory.CreateDirectory(Second);
+        Listed(new(Missing, true), new(Second, true));
+        var cut = RenderSection();
+        OpenCleanUp(cut);
+        Directory.Delete(Second);
+        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+        cut.WaitForAssertion(() => cut.Find(".gf-clean").TextContent.Should().EndWith("(2)…"), Patience);
+        Reachability.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Do(cut, () => cut.Find(".dlg-go").Click());
+
+        Do(cut, () => cut.Find(".gf-clean").Click());
+
+        cut.Find(".dlg-busy").TextContent.Should().Be(Looking);
+        cut.FindAll(".gf-gone-list li").Select(li => li.TextContent).Should().Equal(Missing);
+        Reachability.Gate.SetResult();
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), Patience);
+        Saved.Should().Equal(new FolderSetting(Second, true));
+    }
+
     // The cancelled clean-up still waits behind a slow save. When its turn comes, it must not close the question that was
     // opened after it.
     [Fact]

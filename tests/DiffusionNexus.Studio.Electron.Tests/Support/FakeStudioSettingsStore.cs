@@ -217,6 +217,17 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     /// <summary>The keys the saves of #42 and #43 wrote, in order, one entry per save.</summary>
     public List<string> SavedKeys { get; } = [];
 
+    private int _savesAtTheGate;
+
+    /// <summary>How many saves of #42, #43 and #73 have come to <see cref="SaveGate"/>.</summary>
+    public int SavesAtTheGate => Volatile.Read(ref _savesAtTheGate);
+
+    /// <summary>
+    /// When set, one of these saves that is cancelled at <see cref="SaveGate"/> throws it instead of the cancel, as the real
+    /// store does when a retry of its move is cancelled.
+    /// </summary>
+    public Exception? CancelledSaveError { get; set; }
+
     // The change is applied to the settings as they are when the write happens, after the gate, as the real store reads
     // the file again under its lock: two saves that overlap both land.
     // A change that answers null writes nothing and is not counted.
@@ -226,7 +237,17 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
             throw SaveError;
 
         if (SaveGate is { } gate)
-            await gate.Task.WaitAsync(ct);
+        {
+            Interlocked.Increment(ref _savesAtTheGate);
+            try
+            {
+                await gate.Task.WaitAsync(ct);
+            }
+            catch (OperationCanceledException) when (CancelledSaveError is not null)
+            {
+                throw CancelledSaveError;
+            }
+        }
 
         if (change(Settings) is not { } changed) return;
 
