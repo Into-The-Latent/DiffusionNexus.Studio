@@ -208,7 +208,7 @@ public sealed class DownloadDialogTests : BunitContext
 
         // The owner's point (#71): no clickable words, and no sentence that explains what the controls show.
         cut.FindAll(".dest .text-button").Should().BeEmpty();
-        cut.FindAll(".dl-folders").Should().BeEmpty();
+        cut.FindAll(".dest [role=menu]").Should().BeEmpty("the home-made list of folders is gone");
         cut.FindAll(".dest .why").Should().BeEmpty();
     }
 
@@ -955,12 +955,17 @@ public sealed class DownloadDialogTests : BunitContext
 
     private const string ModelLink = "https://civitai.com/models/500";
     private const string Models = @"X:\Fixture\Models";
+    private const string OtherModels = @"Y:\OtherModels";
+
+    // The default, another the user has, and one that is switched off.
+    private static readonly IReadOnlyList<BaseModelFolderSetting> ModelFolders =
+        [new(Models, true, true), new(OtherModels, true, false), new(@"Z:\OffModels", false, false)];
 
     private IRenderedComponent<DownloadDialog> OpenModel(ModelOffer? offer = null, bool withModelFolder = true)
     {
         _settings.Settings = _settings.Settings with
         {
-            Imported = _settings.Settings.Imported with { BaseModelFolders = withModelFolder ? [new(Models, true, true)] : [] },
+            Imported = _settings.Settings.Imported with { BaseModelFolders = withModelFolder ? ModelFolders : [] },
         };
         if (!withModelFolder)
             _offers.ModelRoot = null;
@@ -991,8 +996,8 @@ public sealed class DownloadDialogTests : BunitContext
 
         cut.Find(".dest .path").TextContent.Should().Be(Models + @"\checkpoints");
         cut.Find(".dest .path em").TextContent.Should().Be("checkpoints");
-        cut.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Checkpoints have their own subfolder.");
-        cut.FindAll(".dest .text-button").Select(b => b.TextContent).Should().Equal("Change folder…");
+        cut.FindAll(".dest .why").Should().BeEmpty("the path shows the kind's subfolder");
+        cut.FindAll(".dest .text-button").Should().BeEmpty();
         Foot(cut).Should().Be("1 file · 12.0 GB · 1000.0 GB free on X:");
         Go(cut).TextContent.Should().Be("Download");
     }
@@ -1046,7 +1051,7 @@ public sealed class DownloadDialogTests : BunitContext
 
         cut.Find(".dest .path").TextContent.Should().Be(Models + @"\vae");
         cut.Find(".dest .path em").TextContent.Should().Be("vae");
-        cut.Find(".dest .why").TextContent.Should().Contain("VAEs have their own subfolder.");
+        cut.FindAll(".dest .why").Should().BeEmpty();
     }
 
     [Fact]
@@ -1066,32 +1071,166 @@ public sealed class DownloadDialogTests : BunitContext
     }
 
     [Fact]
-    public void NoModelFolder_Explains()
+    public void NoModelFolder_OffersTwoButtons()
     {
         var cut = OpenModel(withModelFolder: false);
 
-        cut.Find(".dest").TextContent.Should().Contain("No model folder is set.");
-        cut.FindAll(".dest .text-button").Select(b => b.TextContent).Should().Equal("Open Settings", "Choose a folder…");
+        cut.Find(".dest .why").TextContent.Trim().Should().Be("No model folder is set.");
+        cut.FindAll(".dest-actions button").Select(b => b.TextContent).Should().Equal("Open Settings", "Choose a folder…");
+        cut.FindAll(".dest select").Should().BeEmpty();
+        cut.FindAll(".dest input").Should().BeEmpty();
+        cut.FindAll(".dest .text-button").Should().BeEmpty();
         Go(cut).HasAttribute("disabled").Should().BeTrue();
 
         _shell.PickedFolder = @"W:\Picked";
-        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Choose a folder…").Click();
+        cut.FindAll(".dest-actions button")[1].Click();
 
-        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Picked"));
+        cut.WaitForAssertion(() => PathShown(cut).Should().Be(@"W:\Picked"), Patience);
+        Entries(cut).Should().Equal(@"W:\Picked", AnotherFolder);
+        cut.FindAll(".dest-actions").Should().BeEmpty();
         Go(cut).HasAttribute("disabled").Should().BeFalse();
     }
 
+    // ---------- #71: a model's folder is a dropdown too ----------
+
     [Fact]
-    public void APickedFolder_IsShownAsItIs()
+    public void AModelsGoesTo_ShowsTheModelFolders()
+    {
+        var cut = OpenModel();
+
+        Entries(cut).Should().Equal(Models, OtherModels, AnotherFolder);
+        Select(cut).GetAttribute("value").Should().Be("0");
+        Select(cut).GetAttribute("title").Should().Be(Models);
+        cut.FindAll(".dest-tick").Should().BeEmpty("a model is not sorted");
+        PathShown(cut).Should().Be(Models + @"\checkpoints");
+        Added(cut).Should().Be("checkpoints");
+        cut.FindAll(".dest .why").Should().BeEmpty();
+        cut.FindAll(".dest .text-button").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AModel_ToAnotherListedModelFolder_GoesToItsKindsSubfolder()
+    {
+        var cut = OpenModel();
+
+        Select(cut).Change("1");
+
+        cut.WaitForAssertion(() => PathShown(cut).Should().Be(OtherModels + @"\checkpoints"), Patience);
+        Added(cut).Should().Be("checkpoints");
+        Select(cut).GetAttribute("value").Should().Be("1");
+        _space.Asked.Should().Be(OtherModels + @"\checkpoints", "the drive's room is asked for the folder the file goes to");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1), Patience);
+        _offers.RequestCalls.Should().ContainSingle().Which.Target.Should().Be(TargetChoice.Below(OtherModels, false, false));
+        _downloads.Added.Single().Single().TargetDirectory.Should().Be(OtherModels + @"\checkpoints");
+        _settings.SavedKeys.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AModel_ToAPickedFolder_IsTakenAsItIs()
     {
         _shell.PickedFolder = @"W:\Picked";
         var cut = OpenModel();
 
-        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+        Select(cut).Change("other");
 
-        cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Picked"));
-        cut.FindAll(".dest .path em").Should().BeEmpty("a picked folder is taken as it is, without a subfolder");
-        cut.Find(".dest .why").TextContent.Should().Contain("The folder you chose.");
+        cut.WaitForAssertion(() => PathShown(cut).Should().Be(@"W:\Picked"), Patience);
+        Added(cut).Should().BeEmpty("a picked folder is taken as it is, without a subfolder");
+        Entries(cut).Should().Equal(Models, OtherModels, @"W:\Picked", AnotherFolder);
+        Select(cut).GetAttribute("value").Should().Be("2");
+        cut.FindAll(".dest .why").Should().BeEmpty();
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1), Patience);
+        _offers.RequestCalls.Should().ContainSingle().Which.Target.Should().Be(TargetChoice.Exactly(@"W:\Picked"));
+    }
+
+    // Review focus 3 of #71: a pick that is one of the user's model folders is that folder, never "as it is".
+    [Fact]
+    public void AModel_APickedFolderThatIsAModelFolder_CountsAsIt()
+    {
+        _shell.PickedFolder = OtherModels + @"\";
+        var cut = OpenModel();
+
+        Select(cut).Change("other");
+
+        cut.WaitForAssertion(() => Select(cut).GetAttribute("value").Should().Be("1"), Patience);
+        Entries(cut).Should().Equal(Models, OtherModels, AnotherFolder);
+        PathShown(cut).Should().Be(OtherModels + @"\checkpoints");
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1), Patience);
+        _offers.RequestCalls.Should().ContainSingle().Which.Target.Should().Be(TargetChoice.Below(OtherModels, false, false));
+    }
+
+    [Fact]
+    public void AModel_AClosedPicker_PutsTheDropdownBack()
+    {
+        var cut = OpenModel();
+        var before = SelectKey(cut);
+
+        Select(cut).Change("other");
+
+        cut.WaitForAssertion(() => SelectKey(cut).Should().NotBe(before), Patience);
+        Select(cut).GetAttribute("value").Should().Be("0");
+        PathShown(cut).Should().Be(Models + @"\checkpoints");
+    }
+
+    [Fact]
+    public void AModel_Untouched_AsksAsSet()
+    {
+        var cut = OpenModel();
+
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1), Patience);
+        _offers.RequestCalls.Should().ContainSingle().Which.Target.Should().Be(TargetChoice.AsSet);
+    }
+
+    [Fact]
+    public void SeveralModels_SayEachKindHasItsSubfolder()
+    {
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { BaseModelFolders = ModelFolders } };
+        var cut = OpenSeveral(OneFileModel(1, "Big Checkpoint", DownloadKind.Checkpoint), OneFileModel(2, "Flux VAE", DownloadKind.Vae, "VAE", 300 * MB));
+
+        PathShown(cut).Should().Be(Models + @"\kind");
+        Why(cut).Trim().Should().Be("Each kind has its own subfolder.");
+
+        // Another model folder keeps the kinds' subfolders; a picked folder takes every file as it is.
+        Select(cut).Change("1");
+        cut.WaitForAssertion(() => PathShown(cut).Should().Be(OtherModels + @"\kind"), Patience);
+        Why(cut).Trim().Should().Be("Each kind has its own subfolder.");
+
+        _shell.PickedFolder = @"W:\Picked";
+        Select(cut).Change("other");
+        cut.WaitForAssertion(() => PathShown(cut).Should().Be(@"W:\Picked"), Patience);
+        cut.FindAll(".dest .why").Should().BeEmpty();
+
+        Go(cut).Click();
+        cut.WaitForAssertion(() => _added.Should().Be(2), Patience);
+        _offers.RequestCalls.Should().HaveCount(2).And.OnlyContain(c => c.Target == TargetChoice.Exactly(@"W:\Picked"));
+    }
+
+    [Fact]
+    public void AHuggingFaceFile_HasTheSameDropdown()
+    {
+        var cut = OpenHuggingFace(HfFile());
+
+        Entries(cut).Should().Equal(Models, OtherModels, AnotherFolder);
+        Select(cut).GetAttribute("value").Should().Be("0");
+        cut.FindAll(".dest-tick").Should().BeEmpty();
+
+        Select(cut).Change("1");
+        cut.WaitForAssertion(() => PathShown(cut).Should().Be(OtherModels + @"\text_encoders"), Patience);
+        Go(cut).Click();
+
+        cut.WaitForAssertion(() => _added.Should().Be(1), Patience);
+        _hf.RequestCalls.Should().ContainSingle().Which.Target.Should().Be(TargetChoice.Below(OtherModels, false, false));
+        _downloads.Added.Single().Single().TargetDirectory.Should().Be(OtherModels + @"\text_encoders");
     }
 
     [Fact]
@@ -1155,7 +1294,7 @@ public sealed class DownloadDialogTests : BunitContext
         cut.FindAll(".dl-ver input").Should().OnlyContain(i => i.HasAttribute("checked"));
         cut.Find(".dest .path").TextContent.Should().Be(Models + @"\kind");
         cut.Find(".dest .path em").TextContent.Should().Be("kind");
-        cut.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Each kind has its own subfolder.");
+        Why(cut).Trim().Should().Be("Each kind has its own subfolder.");
         cut.FindAll(".dl-outside").Should().BeEmpty();
         Foot(cut).Should().Be("2 files · 2.3 GB · 1000.0 GB free on X:");
         Go(cut).TextContent.Should().Be("Download 2");
@@ -1197,7 +1336,7 @@ public sealed class DownloadDialogTests : BunitContext
     {
         _settings.Settings = _settings.Settings with
         {
-            Imported = _settings.Settings.Imported with { BaseModelFolders = withModelFolder ? [new(Models, true, true)] : [] },
+            Imported = _settings.Settings.Imported with { BaseModelFolders = withModelFolder ? ModelFolders : [] },
         };
         _hf.Answers[HfLink] = answer;
         var cut = Render<DownloadDialog>(p => p
@@ -1228,7 +1367,9 @@ public sealed class DownloadDialogTests : BunitContext
         dialog.FindAll("h4").Select(h => h.TextContent).Should().Equal("Kind", "Goes to");
         dialog.Find(".dl-kind select").GetAttribute("value").Should().Be("TextEncoder");
         dialog.Find(".dest .path").TextContent.Should().Be(Models + @"\text_encoders");
-        dialog.Find(".dest .why").TextContent.Should().Contain("Your folder for models. Text encoders have their own subfolder.");
+        dialog.Find(".dest .path em").TextContent.Should().Be("text_encoders");
+        dialog.FindAll(".dest .why").Should().BeEmpty();
+        dialog.FindAll(".dest .text-button").Should().BeEmpty();
         Foot(dialog).Should().Be("1 file · 8.0 GB · 1000.0 GB free on X:");
         Go(dialog).TextContent.Should().Be("Download");
         dialog.FindAll(".dl-outside").Should().BeEmpty();
@@ -1289,7 +1430,8 @@ public sealed class DownloadDialogTests : BunitContext
         _hf.ModelRoot = null;
         var cut = OpenHuggingFace(HfFile(), withModelFolder: false);
 
-        cut.Find(".dest").TextContent.Should().Contain("No model folder is set.");
+        cut.Find(".dest .why").TextContent.Trim().Should().Be("No model folder is set.");
+        cut.FindAll(".dest-actions button").Select(b => b.TextContent).Should().Equal("Open Settings", "Choose a folder…");
         Go(cut).HasAttribute("disabled").Should().BeTrue();
     }
 
@@ -1404,7 +1546,7 @@ public sealed class DownloadDialogTests : BunitContext
         var cut = OpenModel();
         cut.FindAll(".dl-outside").Should().BeEmpty("the model folder is no LoRA folder");
 
-        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+        Select(cut).Change("other");
 
         cut.WaitForAssertion(() => cut.Find(".dest .dl-outside").TextContent.Should().Be(LoraFolderNote));
         Go(cut).HasAttribute("disabled").Should().BeFalse("it is allowed");
@@ -1416,7 +1558,7 @@ public sealed class DownloadDialogTests : BunitContext
         _shell.PickedFolder = @"W:\Elsewhere";
         var cut = OpenModel();
 
-        cut.FindAll(".dest .text-button").Single(b => b.TextContent == "Change folder…").Click();
+        Select(cut).Change("other");
 
         cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"W:\Elsewhere"));
         cut.FindAll(".dl-outside").Should().BeEmpty();
@@ -1518,6 +1660,13 @@ public sealed class DownloadDialogTests : BunitContext
     {
         public long? Free { get; set; } = 1000L * 1024 * MB;
 
-        public long? FreeBytes(string folder) => Free;
+        /// <summary>The folder last asked for.</summary>
+        public string? Asked { get; private set; }
+
+        public long? FreeBytes(string folder)
+        {
+            Asked = folder;
+            return Free;
+        }
     }
 }

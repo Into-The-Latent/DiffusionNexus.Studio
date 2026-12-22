@@ -341,7 +341,7 @@ else if (_offer is { } model)
     private RenderFragment FolderSelect(bool models) => __builder =>
     {
         var folders = Folders(models);
-        var shown = models ? _folder ?? DownloadFolders.ForModels(_settings) : Root;
+        var shown = models ? ModelRoot : Root;
         var at = shown is null ? -1 : folders.TakeWhile(f => !FolderPaths.Same(f, shown)).Count();
         var key = string.Create(CultureInfo.InvariantCulture, $"{(models ? "models" : "loras")}|{_generation}|{string.Join("|", folders)}");
         <select @key="key" class="dest-folder" aria-label="Goes to" title="@folders.ElementAtOrDefault(at)" value="@Place(at)" @onchange="e => ChooseFolderAsync(models, e)">
@@ -364,38 +364,27 @@ else if (_offer is { } model)
     };
 
     /// <summary>
-    /// Where a model's files go (#46): the model folder with the kind's subfolder in the accent colour ("kind" for several,
-    /// each taking its own), or the folder the user picked, as it is. A target inside an enabled LoRA folder is allowed and
-    /// gets a note (review round 1 of #46); never the LoRA dialog's note.
+    /// Where a model's files go (#46): the model folder as a dropdown (#71), and the path with the kind's subfolder in the
+    /// accent colour ("kind" for several, each taking its own); a folder picked by hand that is none of the model folders is
+    /// taken as it is. A target inside an enabled LoRA folder is allowed and gets a note (review round 1 of #46); never the
+    /// LoRA dialog's note.
     /// </summary>
     private RenderFragment ModelDestination(DownloadKind? kind) => @<div class="dest">
-            @if (_folder is { } picked)
+            @if (ModelRoot is not { } root)
             {
-                <div class="path">@picked</div>
-                <div class="why">
-                    The folder you chose.
-                    <button type="button" class="text-button" @onclick="() => PickFolderAsync(true)">Change folder…</button>
-                </div>
-            }
-            else if (DownloadFolders.ForModels(_settings) is { } root)
-            {
-                var subfolder = Ask.Several is not null ? "kind" : kind is { } k ? ModelKinds.Subfolder(k) : null;
-                <div class="path">@ShownRoot(root, subfolder)@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
-                <div class="why">
-                    @(Ask.Several is null && kind is { } named
-                        ? $"Your folder for models. {ModelKinds.Plural(named)} have their own subfolder."
-                        : "Your folder for models. Each kind has its own subfolder.")
-                    <button type="button" class="text-button" @onclick="() => PickFolderAsync(true)">Change folder…</button>
-                </div>
+                @NoFolder(true)
             }
             else
             {
-                <div class="why">
-                    No model folder is set.
-                    <button type="button" class="text-button" @onclick="OpenSettings">Open Settings</button>
-                    ·
-                    <button type="button" class="text-button" @onclick="() => PickFolderAsync(true)">Choose a folder…</button>
-                </div>
+                var several = Ask.Several is not null;
+                var subfolder = IsTakenAsItIs ? null : several ? "kind" : kind is { } k ? ModelKinds.Subfolder(k) : null;
+                @FolderSelect(true)
+                <div class="path">@ShownRoot(root, subfolder)@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
+                @if (several && !IsTakenAsItIs)
+                {
+                    @* The path can only say "kind" for several. *@
+                    <div class="why">Each kind has its own subfolder.</div>
+                }
             }
             @if (InsideALoraFolder)
             {
@@ -518,18 +507,29 @@ else if (_offer is { } model)
 
     private string? Root => _folder ?? DownloadFolders.ForLoras(_settings);
 
+    /// <summary>The model folder the dropdown shows (#71): the chosen one, else the settings'; null when none is set.</summary>
+    private string? ModelRoot => _folder ?? DownloadFolders.ForModels(_settings);
+
     /// <summary>
-    /// Where a model's files go (#46): the picked folder as it is, else the model folder (with the kind's subfolder for one
-    /// model with a kind); null when no model folder is set.
+    /// The folder was picked by hand and is none of the user's model folders: files go into it as it is (#46). One that is
+    /// listed is a model folder like the others, with the kinds' subfolders (#71).
     /// </summary>
-    private string? ModelTarget =>
-        _folder ?? (HasKind && _kind is { } kind ? ModelKinds.TargetDirectory(_settings, kind, TargetChoice.AsSet) : DownloadFolders.ForModels(_settings));
+    private bool IsTakenAsItIs => _folder is { } chosen && !EnabledModelFolders.Any(f => FolderPaths.Same(f, chosen));
+
+    /// <summary>
+    /// Where a model's files go (#46), by <see cref="ModelChoice"/>: with the kind's subfolder for one model with a kind,
+    /// unless the folder is taken as it is; null when no model folder is set.
+    /// </summary>
+    private string? ModelTarget => HasKind && _kind is { } kind ? ModelKinds.TargetDirectory(_settings, kind, ModelChoice) : ModelRoot;
 
     /// <summary>Where the ticked LoRAs go, as the offers take it (#71).</summary>
     private TargetChoice LoraChoice => TargetChoice.Below(_folder, _byBaseModel, _byCategory);
 
     /// <summary>Where a model's or a Hugging Face file goes, as the offers take it (#71).</summary>
-    private TargetChoice ModelChoice => _folder is null ? TargetChoice.AsSet : TargetChoice.Exactly(_folder);
+    private TargetChoice ModelChoice =>
+        _folder is not { } chosen ? TargetChoice.AsSet
+        : IsTakenAsItIs ? TargetChoice.Exactly(chosen)
+        : TargetChoice.Below(chosen, false, false);
 
     /// <summary>The folder the drive's room is asked for, and the files go to; null when there is none.</summary>
     private string? Where =>
@@ -954,7 +954,7 @@ else if (_offer is { } model)
         {
             if (IsModel)
             {
-                // The ticked files of the ticked versions, as the kind chosen; to the folder picked, else the model folder.
+                // The ticked files of the ticked versions, as the kind chosen; to where the dropdown says.
                 var files = TickedFiles;
                 var pick = new OfferPick(offer, [.. files.Select(f => f.Version.VersionId).Distinct()])
                 {
@@ -1005,7 +1005,7 @@ else if (_offer is { } model)
 
         try
         {
-            // Models (#46) each take their proposed kind and their primary file, into the model folder: never sorted.
+            // Models (#46) each take their proposed kind and their primary file, into the model folder: they have no ticks.
             var models = SeveralAreModels;
             var ticked = SeveralRows().Where(r => IsTickable(r.Offer, r.Version, models) && _tickedModels.Contains(r.Offer.ModelId)).ToList();
             await AddAsync(
