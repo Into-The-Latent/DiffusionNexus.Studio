@@ -73,9 +73,14 @@ public class GalleryPageTests : BunitContext
     private IRenderedComponent<IComponent> RenderWithTiles(int tiles)
     {
         var cut = RenderPage();
-        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(tiles));
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(tiles));
         return cut;
     }
+
+    // A look reads the disk on the thread pool, which other test projects keep busy at the same time: bunit's own second was too
+    // short for it.
+    private static void Eventually<T>(IRenderedComponent<T> cut, Action assertion) where T : IComponent =>
+        cut.WaitForAssertion(assertion, TimeSpan.FromSeconds(10));
 
     /// <summary>
     /// Clicks and waits for what the click does: the page may still be drawing the end of a look, and the click then runs after it.
@@ -83,13 +88,13 @@ public class GalleryPageTests : BunitContext
     private static void SelectTile(IRenderedComponent<IComponent> cut, int tile, int selected, bool ctrl = false)
     {
         cut.FindAll(".sgrid-tile")[tile].Click(new MouseEventArgs { CtrlKey = ctrl });
-        cut.WaitForAssertion(() => cut.Find(".sbar-count").TextContent.Should().Be($"{selected} selected"));
+        Eventually(cut, () => cut.Find(".sbar-count").TextContent.Should().Be($"{selected} selected"));
     }
 
     private static void ChooseLayout(IRenderedComponent<IComponent> cut, string label)
     {
         LayoutButton(cut, label).Click();
-        cut.WaitForAssertion(() => cut.Find(".sgrid").ClassList.Should().Contain("sgrid-" + label.ToLowerInvariant()));
+        Eventually(cut, () => cut.Find(".sgrid").ClassList.Should().Contain("sgrid-" + label.ToLowerInvariant()));
     }
 
     private GallerySession Session => Services.GetRequiredService<GallerySession>();
@@ -116,8 +121,8 @@ public class GalleryPageTests : BunitContext
         cut.Find(".ga-waiting").TextContent.Should().Be("Reading your gallery");
         cut.FindAll(".ga-count").Should().BeEmpty();
         _hold.Set();
-        cut.WaitForAssertion(() => cut.FindAll(".ga-waiting").Should().BeEmpty());
-        cut.WaitForAssertion(() => cut.Find(".ga-count").TextContent.Should().Be("1 picture"));
+        Eventually(cut, () => cut.FindAll(".ga-waiting").Should().BeEmpty());
+        Eventually(cut, () => cut.Find(".ga-count").TextContent.Should().Be("1 picture"));
     }
 
     [Fact]
@@ -127,10 +132,10 @@ public class GalleryPageTests : BunitContext
 
         var cut = RenderPage();
 
-        cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().Be("No gallery folder is set. Open Settings"));
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("No gallery folder is set. Open Settings"));
         cut.FindAll(".ga-count").Should().BeEmpty();
         cut.Find(".ga-settings").Click();
-        cut.WaitForAssertion(() => Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/settings"));
+        Eventually(cut, () => Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/settings"));
     }
 
     [Fact]
@@ -140,7 +145,7 @@ public class GalleryPageTests : BunitContext
 
         var cut = RenderPage();
 
-        cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().Be("None of your gallery folders is there right now. Open Settings"));
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("None of your gallery folders is there right now. Open Settings"));
         cut.FindAll(".ga-missing").Should().BeEmpty("the line says it already");
     }
 
@@ -149,7 +154,7 @@ public class GalleryPageTests : BunitContext
     {
         var cut = RenderPage();
 
-        cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().Be("No pictures or videos in your gallery folders yet."));
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("No pictures or videos in your gallery folders yet."));
         cut.FindAll(".sbar").Should().BeEmpty();
     }
 
@@ -174,7 +179,7 @@ public class GalleryPageTests : BunitContext
         _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root, two);
         cut.Find(".ga-refresh").Click();
 
-        cut.WaitForAssertion(() => cut.Find(".ga-missing").TextContent.Should().Be($"2 of your gallery folders are not there right now: {one}, {two}"));
+        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be($"2 of your gallery folders are not there right now: {one}, {two}"));
     }
 
     [Fact]
@@ -186,7 +191,7 @@ public class GalleryPageTests : BunitContext
         _settings.LoadError = new IOException("The disk is asleep.");
         await Refreshed(cut);
 
-        cut.WaitForAssertion(() => cut.Find(".ga-error").TextContent.Should().Be("The disk is asleep."));
+        Eventually(cut, () => cut.Find(".ga-error").TextContent.Should().Be("The disk is asleep."));
         cut.Find(".ga-error").GetAttribute("role").Should().Be("alert");
         cut.FindAll(".sgrid-tile").Should().HaveCount(1);
     }
@@ -196,15 +201,15 @@ public class GalleryPageTests : BunitContext
     {
         _settings.LoadError = new IOException("The disk is asleep.");
         var cut = RenderPage();
-        cut.WaitForAssertion(() => cut.Find(".ga-error").TextContent.Should().Be("The disk is asleep."));
+        Eventually(cut, () => cut.Find(".ga-error").TextContent.Should().Be("The disk is asleep."));
         cut.FindAll(".ga-waiting").Should().BeEmpty();
 
         _fixture.Picture("a.png");
         _settings.LoadError = null;
         cut.Find(".ga-refresh").Click();
 
-        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
-        cut.WaitForAssertion(() => cut.FindAll(".ga-error").Should().BeEmpty());
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
+        Eventually(cut, () => cut.FindAll(".ga-error").Should().BeEmpty());
     }
 
     [Fact]
@@ -216,11 +221,11 @@ public class GalleryPageTests : BunitContext
 
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
 
-        cut.WaitForAssertion(() => cut.Find(".ga-sfw-note").TextContent.Should().Be(
+        Eventually(cut, () => cut.Find(".ga-sfw-note").TextContent.Should().Be(
             "Studio does not know yet which gallery pictures are NSFW, so SFW mode hides none of them here."));
         cut.FindAll(".sgrid-tile").Should().HaveCount(1);
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
-        cut.WaitForAssertion(() => cut.FindAll(".ga-sfw-note").Should().BeEmpty());
+        Eventually(cut, () => cut.FindAll(".ga-sfw-note").Should().BeEmpty());
     }
 
     // ---------- the tiles ----------
@@ -287,8 +292,8 @@ public class GalleryPageTests : BunitContext
         File.Delete(a);
         cut.Find(".ga-refresh").Click();
 
-        cut.WaitForAssertion(() => Names(cut).Should().Equal("c.png", "b.png"));
-        cut.WaitForAssertion(() => cut.Find(".sbar-count").TextContent.Should().Be("1 selected"));
+        Eventually(cut, () => Names(cut).Should().Equal("c.png", "b.png"));
+        Eventually(cut, () => cut.Find(".sbar-count").TextContent.Should().Be("1 selected"));
     }
 
     [Fact]
@@ -297,13 +302,13 @@ public class GalleryPageTests : BunitContext
         var path = _fixture.Picture("a.png");
         var cut = RenderWithTiles(1);
         cut.Find(".sgrid-tile").DoubleClick();
-        cut.WaitForAssertion(() => Docked.Session.Should().NotBeNull());
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
 
         File.Delete(path);
         await Refreshed(cut);
 
-        cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().StartWith("No pictures or videos"));
-        cut.WaitForAssertion(() => (Session.Selection.Count, Session.Selection.Total, Docked.Session!.Current).Should().Be((0, 0, null)));
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().StartWith("No pictures or videos"));
+        Eventually(cut, () => (Session.Selection.Count, Session.Selection.Total, Docked.Session!.Current).Should().Be((0, 0, null)));
     }
 
     // ---------- looking again ----------
@@ -313,17 +318,17 @@ public class GalleryPageTests : BunitContext
     {
         _fixture.Picture("a.png");
         var cut = RenderWithTiles(1);
-        cut.WaitForAssertion(() => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
 
         _hold = new ManualResetEventSlim();
         _fixture.Picture("b.png", minutes: 1);
         cut.Find(".ga-refresh").Click();
 
-        cut.WaitForAssertion(() => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeTrue());
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeTrue());
         cut.FindAll(".sgrid-tile").Should().HaveCount(1, "what it knows stays");
         _hold.Set();
-        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
-        cut.WaitForAssertion(() => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
     }
 
     [Fact]
@@ -335,7 +340,7 @@ public class GalleryPageTests : BunitContext
         _fixture.Picture("b.png", minutes: 1);
         await cut.InvokeAsync(() => Services.GetRequiredService<WindowFocus>().RaiseReturned());
 
-        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
     }
 
     [Fact]
@@ -351,10 +356,10 @@ public class GalleryPageTests : BunitContext
         var cut = RenderPage();
 
         cut.FindAll(".ga-waiting").Should().BeEmpty();
-        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
         cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
         _hold.Set();
-        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
     }
 
     [Fact]
@@ -419,7 +424,7 @@ public class GalleryPageTests : BunitContext
 
         ChooseLayout(cut, "Grid");
 
-        cut.WaitForAssertion(() => cut.Find(".ga-layout-problem").TextContent.Should().Be("The layout could not be saved: The disk is full."));
+        Eventually(cut, () => cut.Find(".ga-layout-problem").TextContent.Should().Be("The layout could not be saved: The disk is full."));
     }
 
     [Fact]
@@ -431,7 +436,7 @@ public class GalleryPageTests : BunitContext
         ChooseLayout(cut, "Grid");
         SelectTile(cut, 0, 1);
 
-        cut.WaitForAssertion(() => JSInterop.Invocations["dnShell.keepScroll"].Select(i => (i.Arguments[1], i.Arguments[2]))
+        Eventually(cut, () => JSInterop.Invocations["dnShell.keepScroll"].Select(i => (i.Arguments[1], i.Arguments[2]))
             .Should().Equal(("gallery", "Showcase"), ("gallery", "Grid")));
     }
 
@@ -446,7 +451,7 @@ public class GalleryPageTests : BunitContext
         var cut = RenderWithTiles(2);
 
         cut.FindAll(".sgrid-tile")[0].DoubleClick();
-        cut.WaitForAssertion(() => Docked.Session.Should().NotBeNull());
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
 
         var session = Docked.Session!;
         session.Current!.Title.Should().Be("b.png");
@@ -458,8 +463,8 @@ public class GalleryPageTests : BunitContext
 
         // The neighbour's proportions are there for the next step, and the grid follows.
         await viewer.InvokeAsync(session.Next);
-        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile")[1].ClassList.Should().Contain("sel"));
-        viewer.WaitForAssertion(() => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:0.5;"));
+        Eventually(cut, () => cut.FindAll(".sgrid-tile")[1].ClassList.Should().Contain("sel"));
+        Eventually(viewer, () => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:0.5;"));
     }
 
     // SFW mode hides nothing here, so a picture that left the viewer is never "hidden by SFW mode".
@@ -470,12 +475,12 @@ public class GalleryPageTests : BunitContext
         var path = _fixture.Picture("b.png", minutes: 2);
         var cut = RenderWithTiles(2);
         cut.FindAll(".sgrid-tile")[0].DoubleClick();
-        cut.WaitForAssertion(() => Docked.Session.Should().NotBeNull());
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
 
         File.Delete(path);
         await Refreshed(cut);
 
-        cut.WaitForAssertion(() => Docked.Session!.Current!.Title.Should().Be("a.png"));
+        Eventually(cut, () => Docked.Session!.Current!.Title.Should().Be("a.png"));
         Docked.Session!.HiddenNote.Should().Be("b.png is no longer in your gallery folders");
     }
 }
