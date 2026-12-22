@@ -858,6 +858,45 @@ public sealed class GallerySessionTests : IDisposable
         _session.FavoriteProblem.Should().Be("Some favorites could not be saved.");
     }
 
+    // Review round 2: nobody could say what it was while it was listed, and "not checked" counts as safe.
+    [Fact]
+    public async Task WhyAStarFailed_NamesNoFileThatLeftBeforeTheLibraryWasKnown()
+    {
+        TenFiles();
+        _database.Status = DatabaseStatus.Opening;
+        await _session.StartAsync();
+        var fox = Item("fox 1.png");
+        File.Delete(fox.Key);
+        (await _session.FavoriteAsync([fox], true)).Should().Contain("fox 1.png");
+        await _session.RefreshAsync();
+
+        _database.SetStatus(DatabaseStatus.Ready);
+        await Wait.Until(() => _session.View!.Knowledge.IsKnown, "what the library knows");
+
+        (_session.IsListed(fox), fox.WhyNotKnown).Should().Be((false, "Studio's library is still opening."));
+        _session.FavoriteProblem.Should().Contain("fox 1.png");
+        _mode.Mode = ContentMode.Sfw;
+        _session.FavoriteProblem.Should().Be("Some favorites could not be saved.");
+    }
+
+    // Review round 2: the page's first render waited for a whole arrangement.
+    [Fact]
+    public async Task ARefresh_DoesNotWaitForAnArrangement()
+    {
+        TenFiles();
+        await StartedAsync();
+        using var hold = new ManualResetEventSlim();
+        _clock.Hold = hold;
+        var search = _session.SearchAsync("fox");
+        await Task.Delay(100); // it holds the lock by then
+
+        var refresh = Task.Run(() => { _ = _session.RefreshAsync(); });
+
+        (await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(3)))).Should().BeSameAs(refresh);
+        hold.Set();
+        await search;
+    }
+
     [Fact]
     public async Task ASaveThatFails_AfterTheSwitchToSfwMode_NamesNothing()
     {

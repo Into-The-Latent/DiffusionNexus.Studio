@@ -126,6 +126,9 @@
 
     // The tile of the star that was clicked is gone, and the keyboard focus with it.
     private bool _focusGrid;
+
+    // The content mode the selection, and with it an open viewer, was given its list in last.
+    private ContentMode _listMode;
     private Func<GalleryItem, string?> _headingOf = _ => null;
     private Func<GalleryItem, string?> _groupOf = _ => null;
 
@@ -273,6 +276,8 @@
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
         _viewer.MarkRequested += OnMarkRequested;
         _viewer.FavoriteRequested += OnFavoriteRequested;
+        _listMode = ContentModes.Mode;
+        Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
         _headingOf = item => _drawn is { } drawn && drawn.Groups.TryGetValue(item, out var group) ? group.Heading : null;
@@ -298,7 +303,7 @@
             _focusGrid = false;
             try
             {
-                await grid.FocusAsync();
+                await JS.InvokeVoidAsync("dnShell.focusIfNone", grid.Element);
             }
             catch (Exception ex) when (ex is JSException or JSDisconnectedException)
             {
@@ -328,6 +333,7 @@
         _disposed = true;
         ContentModes.Changed -= OnModeChanged;
         Session.Changed -= OnSessionChanged;
+        Session.Selection.ItemsChanged -= OnItemsChanged;
         Focus.Returned -= OnReturned;
         if (_followed is not null) _followed.Changed -= OnViewerMoved;
         _viewer?.Dispose();
@@ -367,9 +373,19 @@
         // Without a file to show there is no grid to tell the selection, and an open viewer, that they are gone.
         if (Session.View is { Shown.Count: 0 } && Session.Selection.Total > 0) Session.Selection.SetItems([]);
 
+        // A switch of the mode that hides nothing of the list changes no list, so nobody has told the viewer. Its note may be about a
+        // picture that had left the list before, and that SFW mode hides now (review round 2 of #77).
+        if (_listMode != ContentModes.Mode)
+        {
+            _listMode = ContentModes.Mode;
+            _viewer?.GiveItemsAgain();
+        }
+
         // The picture in the viewer may have changed on the disk. The viewer keeps it and has to draw it again.
         return PrepareAroundAsync();
     });
+
+    private void OnItemsChanged() => _listMode = ContentModes.Mode;
 
     // ---------- the marks ----------
 
@@ -377,13 +393,13 @@
     private Task MarkSelectionAsync(Destination mark) => Session.MarkAsync(
         Session.Selection.SelectedInOrder, mark == Destinations.MarkNsfw ? true : mark == Destinations.MarkSafe ? false : null);
 
-    private void OnMarkRequested(GalleryItem item, bool? isNsfw) => SayInTheViewer(Session.MarkAsync([item], isNsfw));
+    private void OnMarkRequested(GalleryItem item, bool? isNsfw) => SayInTheViewer(item, Session.MarkAsync([item], isNsfw));
 
     // The save was asked for before the page is: it is done also when the page is just being left.
-    private void SayInTheViewer(Task<string?> save) => Post(async () =>
+    private void SayInTheViewer(GalleryItem item, Task<string?> save) => Post(async () =>
     {
-        // The viewer covers the page's notes, so it says it too.
-        if (await save is { } problem) _followed?.ShowNote(problem);
+        // The viewer covers the page's notes, so it says it too. About the picture that was asked for: the user may be at another one.
+        if (await save is { } problem) _followed?.ShowNote(problem, item);
     });
 
     // ---------- the favorites ----------
@@ -404,11 +420,12 @@
 
         await Session.FavoriteAsync([item], !item.Favorite);
 
-        // The focus was on the star, or is nowhere then: Ctrl+A and Esc have to reach the grid. Drawn, and done, after this.
+        // The focus was on the star, and is nowhere then: Ctrl+A and Esc have to reach the grid. Drawn, and done, after this, and only
+        // when nothing else has the focus by then: the user may be in the search box, or in the viewer.
         if (Session.View is { Shown.Count: > 0 } view && !view.Shown.Contains(item)) _focusGrid = true;
     }
 
-    private void OnFavoriteRequested(GalleryItem item, bool favorite) => SayInTheViewer(Session.FavoriteAsync([item], favorite));
+    private void OnFavoriteRequested(GalleryItem item, bool favorite) => SayInTheViewer(item, Session.FavoriteAsync([item], favorite));
 
     // ---------- the viewer ----------
 

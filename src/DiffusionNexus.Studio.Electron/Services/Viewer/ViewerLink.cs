@@ -142,6 +142,12 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.Show(_selection.SelectedInOrder[0]);
     }
 
+    /// <summary>
+    /// Gives the viewer the list it has once more, for a switch of the content mode that hides none of the pictures in it: a note may
+    /// be about one that had left it before, and is hidden now.
+    /// </summary>
+    public void GiveItemsAgain() => OnItemsChanged();
+
     private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList(), _whyGone, _whyEmpty);
 
     // Every handler of a viewer event runs on the page (the viewer may live in another Blazor session),

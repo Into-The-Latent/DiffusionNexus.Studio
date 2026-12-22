@@ -14,6 +14,9 @@ public sealed class ViewerSession
     private IReadOnlyList<IViewerItem> _items;
     private int _index;
     private string? _hiddenNote;
+
+    // The picture the note is about; null: about none.
+    private IViewerItem? _noteAbout;
     private string? _emptyText;
     private bool _closed;
 
@@ -51,7 +54,8 @@ public sealed class ViewerSession
 
     /// <summary>
     /// Why the viewer moved on by itself ("img_014.png is hidden by SFW mode"), or why something it was
-    /// asked to do did not happen; gone when the picture changes.
+    /// asked to do did not happen; gone when the picture changes. One about a picture also goes when that
+    /// picture is not in the next list: it may name one that SFW mode hides by then.
     /// </summary>
     public string? HiddenNote { get { lock (_gate) return _hiddenNote; } }
 
@@ -91,7 +95,7 @@ public sealed class ViewerSession
             {
                 _index = index;
                 _movedAt = _time.GetTimestamp();
-                _hiddenNote = null;
+                SetNote(null);
             }
         }
 
@@ -125,12 +129,13 @@ public sealed class ViewerSession
             var current = _index >= 0 ? _items[_index] : null;
             _items = copy;
             _emptyText = copy.Length == 0 ? whyEmpty?.Invoke() : null;
+            if (_noteAbout is { } about && IndexOf(copy, about) < 0) SetNote(null);
 
             if (copy.Length == 0)
             {
                 // What it says belongs to a picture that is no longer there, and may name one that SFW mode hides now.
                 _index = -1;
-                _hiddenNote = null;
+                SetNote(null);
             }
             else if (current is null)
             {
@@ -146,7 +151,7 @@ public sealed class ViewerSession
                 else
                 {
                     _index = Math.Min(_index, copy.Length - 1);
-                    _hiddenNote = whyGone is null ? $"{current.Title} is hidden by SFW mode" : whyGone(current);
+                    SetNote(whyGone is null ? $"{current.Title} is hidden by SFW mode" : whyGone(current), current);
                 }
             }
 
@@ -158,12 +163,16 @@ public sealed class ViewerSession
     }
 
     /// <summary>Tells the user why something did not happen, e.g. the viewer window could not open.</summary>
-    public void ShowNote(string note)
+    /// <param name="about">
+    /// The picture the note is about, or whose folder it names: it goes with that one, and is not shown when it is not listed any more.
+    /// Null: it is about none.
+    /// </param>
+    public void ShowNote(string note, IViewerItem? about = null)
     {
         lock (_gate)
         {
-            if (_closed) return;
-            _hiddenNote = note;
+            if (_closed || (about is not null && IndexOf(_items, about) < 0)) return;
+            SetNote(note, about);
         }
 
         Changed?.Invoke();
@@ -261,11 +270,14 @@ public sealed class ViewerSession
             if (index == _index && _hiddenNote is null) return;
             if (index != _index) _movedAt = _time.GetTimestamp();
             _index = index;
-            _hiddenNote = null;
+            SetNote(null);
         }
 
         Changed?.Invoke();
     }
+
+    // Under the lock.
+    private void SetNote(string? note, IViewerItem? about = null) => (_hiddenNote, _noteAbout) = (note, note is null ? null : about);
 
     private static int IndexOf(IReadOnlyList<IViewerItem> items, IViewerItem? item)
     {
