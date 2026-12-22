@@ -4,6 +4,11 @@ using SkiaSharp;
 
 namespace DiffusionNexus.Studio.Electron.Services.Datasets;
 
+/// <summary>What <see cref="DatasetPreviews.ReadDimensions"/> found out.</summary>
+/// <param name="Size">Null: the file is no picture, or it was not read.</param>
+/// <param name="WasRead">False: the file could not be read right now.</param>
+internal readonly record struct PictureSize((int Width, int Height)? Size, bool WasRead);
+
 /// <summary>
 /// The small previews of dataset pictures, made when a tile first asks and kept as files. The pictures are 2 to 3 MB
 /// each: without previews a version of 160 would read and decode 400 MB.
@@ -18,7 +23,7 @@ public sealed class DatasetPreviews(string folder)
     // Each decode needs the whole picture in memory: a few at a time, however many tiles ask.
     private readonly SemaphoreSlim _decodes = new(4, 4);
     private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _running = new();
-    private readonly ConcurrentDictionary<string, (int Width, int Height)?> _dimensions = new();
+    private readonly ConcurrentDictionary<string, PictureSize> _dimensions = new();
     private int _made;
 
     /// <summary>For the tests: how many previews were made.</summary>
@@ -56,25 +61,46 @@ public sealed class DatasetPreviews(string folder)
     }
 
     /// <summary>Width and height as the picture is shown; null for a video or a file that is no picture. Reads only its header.</summary>
+    /// <remarks>One try per file, whatever it brought: the dataset viewer asks on every render, on the window's thread.</remarks>
     public (int Width, int Height)? Dimensions(DatasetMedia media)
     {
         ArgumentNullException.ThrowIfNull(media);
         if (media.IsVideo) return null;
 
-        return _dimensions.GetOrAdd(DatasetMediaKeys.KeyOf(media), _ =>
+        return _dimensions.GetOrAdd(DatasetMediaKeys.KeyOf(media), _ => Measure(media)).Size;
+    }
+
+    /// <summary>
+    /// <see cref="Dimensions"/> for a caller that may wait (the Gallery reads off the window's thread): a file that could not be
+    /// read, because another program is writing it, is read again.
+    /// </summary>
+    internal PictureSize ReadDimensions(DatasetMedia media)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+        if (media.IsVideo) return new PictureSize(null, WasRead: true);
+
+        var key = DatasetMediaKeys.KeyOf(media);
+        if (_dimensions.TryGetValue(key, out var known) && known.WasRead) return known;
+
+        var answer = Measure(media);
+        if (answer.WasRead) _dimensions[key] = answer;
+        return answer;
+    }
+
+    private static PictureSize Measure(DatasetMedia media)
+    {
+        try
         {
-            try
-            {
-                using var stream = Open(media.Path);
-                using var codec = SKCodec.Create(stream);
-                if (codec is null) return null;
-                return IsTurned(codec.EncodedOrigin) ? (codec.Info.Height, codec.Info.Width) : (codec.Info.Width, codec.Info.Height);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
-        });
+            using var stream = Open(media.Path);
+            using var codec = SKCodec.Create(stream);
+            if (codec is null) return new PictureSize(null, WasRead: true);
+            return new PictureSize(
+                IsTurned(codec.EncodedOrigin) ? (codec.Info.Height, codec.Info.Width) : (codec.Info.Width, codec.Info.Height), WasRead: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new PictureSize(null, WasRead: false);
+        }
     }
 
     /// <summary>Deletes the previews nobody asked for in 90 days. Never throws.</summary>

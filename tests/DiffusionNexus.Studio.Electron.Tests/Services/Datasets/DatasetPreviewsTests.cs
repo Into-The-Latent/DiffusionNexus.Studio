@@ -72,6 +72,36 @@ public sealed class DatasetPreviewsTests : IDisposable
         _previews.Dimensions(Media("photo.jpg")).Should().Be((100, 200));
     }
 
+    // Rounds 2 and 3 of #74: Dimensions tries once, because the dataset viewer asks on every render; the Gallery's asks again.
+    [Fact]
+    public void AFailedRead_IsKeptForDimensions_AndTriedAgainByReadDimensions()
+    {
+        var path = _fixture.Picture(@"set\V1\a.png", 30, 10);
+        var media = Media("a.png");
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            _previews.Dimensions(media).Should().BeNull();
+            _previews.ReadDimensions(media).Should().Be(new PictureSize(null, WasRead: false));
+        }
+
+        _previews.Dimensions(media).Should().BeNull("one try per file");
+        _previews.ReadDimensions(media).Should().Be(new PictureSize((30, 10), WasRead: true));
+        _previews.Dimensions(media).Should().Be((30, 10), "an answer that came from the file is shared");
+    }
+
+    [Fact]
+    public void AFileThatIsNoPicture_IsReadOnce()
+    {
+        var path = _fixture.Write(@"set\V1\words.png", "words");
+        var media = Media("words.png");
+        _previews.ReadDimensions(media).Should().Be(new PictureSize(null, WasRead: true));
+
+        using var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        _previews.ReadDimensions(media).Should().Be(new PictureSize(null, WasRead: true), "the answer is kept");
+    }
+
     [Fact]
     public async Task TransparencyStays()
     {

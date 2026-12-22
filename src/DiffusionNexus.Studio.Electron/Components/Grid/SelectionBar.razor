@@ -1,10 +1,11 @@
 @implements IDisposable
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 
 @* The selection bar: a fixed frame that is always visible (so "Select all" is never hidden), then the
    module's own tools. It reads the selection model itself, so its numbers are always the grid's. *@
 <div class="sbar">
-    <span class="sbar-count @(Count == 0 ? "muted" : null)">@(Count == 0 ? "Nothing selected" : $"{Count} selected")</span>
-    <button class="sbar-all" disabled="@(Total == 0 || Count == Total)" @onclick="Selection.SelectAll">Select all @Total</button>
+    <span class="sbar-count @(Count == 0 ? "muted" : null)">@(Count == 0 ? "Nothing selected" : $"{LibraryText.Number(Count)} selected")</span>
+    <button class="sbar-all" disabled="@(Total == 0 || Count == Total)" @onclick="Selection.SelectAll">Select all @LibraryText.Number(Total)</button>
     <button class="sbar-clear" disabled="@(Count == 0)" @onclick="Selection.Clear">Clear</button>
     <span class="sbar-sep"></span>
     <div class="sbar-tools">@ChildContent</div>

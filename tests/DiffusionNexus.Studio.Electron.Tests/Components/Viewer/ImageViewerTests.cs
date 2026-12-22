@@ -1,8 +1,10 @@
 using Bunit;
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Viewer;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,11 +48,13 @@ public class ImageViewerTests : BunitContext
     }
 
     private readonly FakeClipboard _clipboard = new();
+    private readonly FakeContentModeService _mode = new();
 
     public ImageViewerTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IClipboard>(_clipboard);
+        Services.AddSingleton<IContentModeService>(_mode);
     }
 
     private static ViewerSession Session(IReadOnlyList<IViewerItem> items, int current = 0) =>
@@ -216,15 +220,40 @@ public class ImageViewerTests : BunitContext
         undocked.Find(".viewer-dock").TextContent.Should().Be("⧉ Dock");
     }
 
-    [Fact]
-    public void Empty_session_says_nothing_to_show()
+    private sealed class Asked : IViewerItem
     {
+        public int Asks { get; private set; }
+        public string Key => "a";
+        public string Title => "a";
+        public double AspectRatio { get { Asks++; return 1.5; } }
+        public ViewerPicture Picture { get; } = new(null, 40);
+    }
+
+    // Review round 3 of #74: an item may read its file for the answer.
+    [Fact]
+    public void A_render_asks_for_the_proportions_once()
+    {
+        var item = new Asked();
+
+        var cut = RenderViewer(Session([item]));
+
+        item.Asks.Should().Be(1);
+        PicStyle(cut).Should().Contain("aspect-ratio:1.5;");
+    }
+
+    // Review round 1 of #74: in NSFW mode nothing is hidden, so the pictures are gone.
+    [Theory]
+    [InlineData(ContentMode.Sfw, "Nothing to show in SFW mode")]
+    [InlineData(ContentMode.Nsfw, "There is nothing to show any more.")]
+    public void Empty_session_says_nothing_to_show(ContentMode mode, string text)
+    {
+        _mode.Mode = mode;
         var session = Session(Datasets(2));
         var cut = RenderViewer(session);
 
         cut.InvokeAsync(() => session.SetItems([]));
 
-        cut.WaitForAssertion(() => cut.Find(".viewer-empty").TextContent.Should().Be("Nothing to show in SFW mode"));
+        cut.WaitForAssertion(() => cut.Find(".viewer-empty").TextContent.Should().Be(text));
         cut.FindAll(".viewer-pic").Should().BeEmpty();
     }
 

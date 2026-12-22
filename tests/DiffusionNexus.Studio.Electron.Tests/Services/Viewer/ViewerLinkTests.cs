@@ -60,6 +60,26 @@ public class ViewerLinkTests
         while (_queued.Count > 0) await _queued.Dequeue()();
     }
 
+    // Review round 2 of #74: only the opener knows whether SFW mode is why its list is empty.
+    [Fact]
+    public void An_emptied_list_says_what_the_opener_says_and_nothing_without_one()
+    {
+        var link = Link();
+        link.Open(A);
+        _selection.SetItems([]);
+        link.Session!.EmptyText.Should().BeNull("the viewer has a sentence of its own");
+        link.Dispose();
+
+        _selection.SetItems([A, B]);
+        var telling = new ViewerLink<Item>(_selection, _sessions, _docked, _windows, [], Dispatch, whyEmpty: () => "They went.");
+        telling.Open(A);
+        telling.Session!.EmptyText.Should().BeNull();
+        _selection.SetItems([]);
+        telling.Session.EmptyText.Should().Be("They went.");
+        _selection.SetItems([A]);
+        telling.Session.EmptyText.Should().BeNull();
+    }
+
     private ViewerLink<Item> Link() => new(_selection, _sessions, _docked, _windows, Destinations.SendTo, Dispatch);
 
     [Fact]

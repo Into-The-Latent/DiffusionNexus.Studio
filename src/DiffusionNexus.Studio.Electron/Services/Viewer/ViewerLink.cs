@@ -24,12 +24,16 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private readonly Func<Func<Task>, Task> _dispatch;
     private readonly Func<Exception, Task>? _onError;
     private readonly Func<IViewerItem, string?>? _whyGone;
+    private readonly Func<string?>? _whyEmpty;
     private ViewerSession? _undocking;
     private IViewerItem? _lastShown;
 
+    /// <param name="whyGone">See <see cref="ViewerSession.SetItems"/>.</param>
+    /// <param name="whyEmpty">See <see cref="ViewerSession.SetItems"/>.</param>
     public ViewerLink(SelectionModel<TItem> selection, ViewerSessions sessions, DockedViewerHost docked,
                       IViewerWindowHost windows, IReadOnlyList<Destination> destinations, Func<Func<Task>, Task> dispatch,
-                      Func<Exception, Task>? onError = null, Func<IViewerItem, string?>? whyGone = null)
+                      Func<Exception, Task>? onError = null, Func<IViewerItem, string?>? whyGone = null,
+                      Func<string?>? whyEmpty = null)
     {
         _selection = selection;
         _sessions = sessions;
@@ -39,6 +43,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         _dispatch = dispatch;
         _onError = onError;
         _whyGone = whyGone;
+        _whyEmpty = whyEmpty;
 
         _selection.Changed += OnSelectionChanged;
         _selection.ItemsChanged += OnItemsChanged;
@@ -127,7 +132,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.Show(_selection.SelectedInOrder[0]);
     }
 
-    private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList(), _whyGone);
+    private void OnItemsChanged() => Session?.SetItems(_selection.Items.Cast<IViewerItem>().ToList(), _whyGone, _whyEmpty);
 
     // Every handler of a viewer event runs on the page (the viewer may live in another Blazor session),
     // and an exception there reaches the page instead of vanishing in a discarded task.

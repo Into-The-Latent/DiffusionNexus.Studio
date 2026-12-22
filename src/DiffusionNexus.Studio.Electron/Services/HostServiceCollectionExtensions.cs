@@ -2,6 +2,7 @@ using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services.Accounts;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Gallery;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -37,7 +38,7 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<LoraFolderChanges>();
         // The Settings page's model folder section raises it, so another instance of it reads the file again (#42).
         services.AddSingleton<ModelFolderChanges>();
-        // The same for the gallery folder section; the Gallery's list (#74) will listen too (#73).
+        // The same for the gallery folder section; the Gallery's list listens too (#73, #74).
         services.AddSingleton<GalleryFolderChanges>();
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
@@ -50,6 +51,10 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<IDatasetList, DatasetList>();
         services.AddSingleton<DatasetMediaKeys>();
         services.AddSingleton(_ => new DatasetPreviews(StudioPaths.DatasetPreviewFolder));
+
+        // The gallery's files (#74): the folders themselves are the data, read into memory at the first visit of the page. Their
+        // pictures go through the datasets' three media parts above, which only know "a file".
+        services.AddSingleton<IGalleryList, GalleryList>();
 
         // The Civitai and Hugging Face keys (#42): DPAPI in the old app's format. The check has its own HttpClient with a
         // 15 s timeout until the downloads (#43) bring the shared gateway. Studio runs on Windows only; the check is for the
@@ -88,6 +93,10 @@ public static class HostServiceCollectionExtensions
         services.AddScoped<Recipes.RecipesSession>();
         services.AddSingleton(sp => new Recipes.RecipePreviews(
             sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder));
+
+        // The Gallery (#74): this window's layout, selection and items. The files are the one list's.
+        services.AddScoped<GallerySession>();
+
         services.AddSingleton<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog>(_ =>
             new DiffusionNexus.Studio.Civitai.CivitaiBaseModelCatalog(httpClient: null, cacheDirectory: StudioPaths.CivitaiCacheFolder));
 

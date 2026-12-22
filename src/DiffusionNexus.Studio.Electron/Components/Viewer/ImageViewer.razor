@@ -1,5 +1,7 @@
 @implements IDisposable
 @using System.Globalization
+@using DiffusionNexus.Studio.Core.Content
+@inject IContentModeService ContentModes
 
 @* The one image viewer, docked or undocked. It draws a ViewerSession; what the current picture can do
    (caption, generation info, rating, favourite) decides the panels and tools, never the module. *@
@@ -45,7 +47,7 @@
                 }
                 else
                 {
-                    <p class="viewer-empty">Nothing to show in SFW mode</p>
+                    <p class="viewer-empty">@(Session.EmptyText is { } why ? why : ContentModes.Mode == ContentMode.Sfw ? "Nothing to show in SFW mode" : "There is nothing to show any more.")</p>
                 }
             </div>
             <button class="viewer-prev" title="Previous" disabled="@(Session.Index <= 0)" @onclick="Session.Previous">‹</button>
@@ -151,7 +153,8 @@
             _zoom = 0;
         }
 
-        var ratio = item.AspectRatio > 0 ? item.AspectRatio : 1.0;
+        // Asked once: an item may read its file for the answer.
+        var ratio = item.AspectRatio is > 0 and var known ? known : 1.0;
         var fill = item.Picture.Url is { } url
             ? $"background:url('{url}') center/contain no-repeat"
             : $"background:linear-gradient(135deg, hsl({item.Picture.PlaceholderHue ?? 0} 32% 40%), hsl({item.Picture.PlaceholderHue ?? 0} 24% 18%))";

@@ -21,7 +21,6 @@ public class MockPagesTests : BunitContext
     public MockPagesTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
-        Services.AddSingleton(new MockGalleryStore());
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddScoped<PageSearch>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>();
@@ -71,7 +70,7 @@ public class MockPagesTests : BunitContext
     {
         MockPageTypes().Should().Contain(
         [
-            typeof(GalleryPage), typeof(ImageComparerPage), typeof(ImageEditorPage),
+            typeof(ImageComparerPage), typeof(ImageEditorPage),
             typeof(WorkflowsPage), typeof(InstallerManagerPage), typeof(SettingsPage),
         ]);
     }
@@ -106,14 +105,14 @@ public class MockPagesTests : BunitContext
         cut.Markup.Should().Contain("Comes in a later slice.");
     }
 
-    // Slice 6: the LoRA Viewer is a real module now; its route must not be served by a mock page.
+    // Slice 6 and #74: the LoRA Viewer and the Gallery are real modules now; their routes must not be served by a mock page.
     [Fact]
-    public void No_mock_page_serves_the_lora_viewer()
+    public void No_mock_page_serves_a_real_modules_route()
     {
         MockPageTypes()
             .SelectMany(t => t.GetCustomAttributes(typeof(RouteAttribute), false).Cast<RouteAttribute>())
             .Select(r => r.Template)
-            .Should().NotContain("/lora-viewer");
+            .Should().NotContain(["/lora-viewer", "/gallery"]);
     }
 
     [Fact]

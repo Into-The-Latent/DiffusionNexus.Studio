@@ -47,6 +47,16 @@ public class SelectionBarTests : BunitContext
         cut.Find("button.sbar-clear").HasAttribute("disabled").Should().BeFalse();
     }
 
+    // As the page's header writes its counts (#74), whatever the PC's locale.
+    [Fact]
+    public void Bar_writes_thousands_with_a_separator()
+    {
+        var cut = RenderBar(6002, total: 32300);
+
+        cut.Find(".sbar-count").TextContent.Should().Be("6,002 selected");
+        cut.Find("button.sbar-all").TextContent.Should().Be("Select all 32,300");
+    }
+
     [Fact]
     public void Select_all_disabled_when_everything_is_selected()
     {

@@ -16,7 +16,7 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 
 | Project | Role |
 |---|---|
-| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`) |
+| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`), reading the gallery folders (`Gallery/`) |
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
 | `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`, the base-model catalog; a port of the old app's |
 | `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler, `Browse/`: the searching of Browse Civitai) |
@@ -99,7 +99,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     disabled: the circuit's first render replaces it, and what was typed into it would be lost.
 - **`wwwroot/shell.js` is the only JavaScript file:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
-  a tile into view, keeping a list's scroll place per window (`keepScroll`, Browse Civitai), dropped files, a dialog's
+  a tile into view, keeping a list's scroll place per window (`keepScroll`: Browse Civitai, Recipes, Gallery), measuring a windowed
+  grid (#74), dropped files, a dialog's
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
@@ -179,6 +180,21 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     **A group's `@key` is its heading's text unless `GroupKeyBefore` gives a stable one** (review round 2): a heading that
     holds a count ("Today · 3 recipes") passes the group's name ("Today"), or every change of the count rebuilds the group
     and every tile in it.
+  - **Windowed** (`Windowed`, #74: the Gallery's tens of thousands): the items are cut into blocks of 120 (never across a
+    heading). Near blocks hold their tiles and have no box (`display: contents`); a far block is one empty element of about its
+    height, so the scroll bar covers the whole list. **C# decides what is drawn, `shell.js` measures** (`windowGrid`,
+    `NearAsync`): drawn from two screens away, dropped from three, and it calls only when something is different.
+    - The selection still holds every item: Ctrl+A, "Select all N", ranges and the viewer work on tiles that are not drawn.
+    - `Prepare` gets the items of blocks that are about to be drawn for the first time; they are drawn when it is done. **Its token is
+      cancelled when other blocks are wanted meanwhile**, and a cancel is no error (review round 1: a fast scroll read nearly
+      every picture it passed, and the view stayed blank until the last). A new `Items` instance hands the drawn ones over again.
+    - One press of End reaches the last tile: the script jumps there itself (the browser glides to where the end was at the press) and
+      keeps a grid at its end there after each swap, because the far blocks' heights are estimates.
+    - **Swapping a block must not move the tiles in view:** a near block after a far one starts where its first tile belongs in
+      its row (`--place` in columns, the measured `--lead` in Showcase, `--break` after a jump; app.css says how). bunit does not
+      see any of it: check a change of it in a real browser, headless (the plan of #74, task 6).
+    - `keepScroll` keeps a windowed grid's place by its first visible tile, not by the scroll offset.
+    - A grid without `Windowed` renders exactly as before.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`), `RatingBar`, `FavoriteToggle`.
 - **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every
@@ -204,6 +220,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   `WindowFocus.Returned`.
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
   "Mockup: sample data", and every mock button says "Mockup: this would …".
+  - The Gallery is real since #74; its sample store went with its page, so `AddStudioMockups()` registers nothing right now.
   - Nothing outside those folders may use them, except the `AddStudioMockups()` call in
     `Program.cs` and `DependencyInjectionTests`.
   - A real module replaces its mock page; when none are left, delete both folders, that call, and
@@ -356,6 +373,47 @@ same format**: both apps work on them side by side. There is no database and no 
 - `VersionView` owns the open version's pictures for all steps, so a selection, the undo steps and an unsaved text survive a
   change of the step. Its reads are thrown away when they overlap with a write.
 
+## Gallery
+
+#74 (plan `docs/superpowers/plans/2026-12-22-gallery-page.md`, design `docs/superpowers/specs/2026-12-22-gallery-milestone-design.md`).
+Every picture and video of the switched-on gallery folders, newest first. **The folders are the data:** no database table, no
+index file, and reading writes nothing into them.
+
+- **The page says "Reading your gallery" only while nothing is known** of the folders that are set: a look over other folders than the
+  one before starts from `NotRead` when the list holds no files (review round 3), or "No gallery folder is set." would stand there while the
+  first folder is read. Otherwise a known state, an empty one too, keeps its text and its
+  buttons while a further look runs (review round 2): every focus starts one, and a click that also brings the window to the front
+  would find "Open Settings" gone before the mouse is up. A look is started and not awaited by the page, which renders when the
+  look begins and when it ends.
+- **One list** (`IGalleryList`, a singleton, in memory). Nothing reads it at app start: the first visit of the page does. It looks
+  again on Refresh, on `WindowFocus.Returned`, whenever the page is opened (what is known shows at once), and on
+  `GalleryFolderChanges` once it was read at all.
+  - A look that finds nothing new keeps `Current` the same instance. A look that fails as a whole keeps the files and sets `Error`;
+    a settings file that cannot be read is such a failure, never "no folder is set".
+- **Reading** is `GalleryFiles.Read` (Core): which file is what is `DatasetFiles`' answer (the old app's lists), size and times come
+  with the folder's listing, never from a `FileInfo` per file. `.thumbnails` is not searched; it gives a video its preview picture.
+  - **A file is listed once,** also when gallery folders overlap, are spelled differently, or are links themselves. Known limit: only
+    a gallery folder itself and the links below it are resolved. A link **above** a gallery folder is not seen, so `link\sub` and
+    `real\sub` (`link` leads to `real`) list a file twice.
+  - **A folder that cannot be read is never "empty"** (review round 1): a gallery folder goes into `NotReachable`, a folder inside one is
+    counted in `FoldersNotRead`, and the page says both. A folder is read whole or not at all.
+  - A link (junction, symbolic link) is followed once, and never back into a gallery folder or above one, so nothing is read in
+    circles. A folder Windows hides as its own (hidden and system: the Recycle Bin of a drive) is left out.
+- **The datasets' media parts are reused as they are:** a file is handed on as a `DatasetMedia`, and `DatasetMediaKeys`,
+  `DatasetPreviews`, `DatasetMediaEndpoint` and `DatasetThumb` serve and draw it. They only ever knew "a file"; "Dataset" in their
+  names is history. No copy of them, no second cache folder.
+- **`GallerySession`** (scoped) holds the window's layout, selection and items. **One `GalleryItem` per path for as long as the file
+  is listed; a changed file changes its item in place** (`File` is another instance then, and the tile draws again for that). So a
+  picture that is changed on the disk stays selected and open in the viewer.
+  - A picture's size is read by `PrepareAsync` alone (eight at a time, once per file, off the page's thread), in both layouts.
+    `GalleryItem.AspectRatio` never reads: a render asks it for hundreds of tiles. What the scroll brings into view is
+    drawn when its size is known. Only a file that is new, or changed, among the tiles already drawn is drawn once before: a new one as a
+    square, a changed one with its old proportions. A file that cannot be read right now (locked) keeps its size unknown, so a
+    new list and the viewer ask again; `DatasetPreviews` keeps only answers that came from the file.
+  - The layout (`galleryLayout`) saves itself on change; one that cannot be saved is used all the same, and the page says so.
+- **SFW mode hides nothing here until #75** brings the marks, and the page says so in SFW mode.
+- Not there yet: search, sort, filters (#76), favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).
+
 ## Settings: folders and keys
 
 #42 (plan `docs/superpowers/plans/2026-12-18-settings-folders-and-keys.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).
@@ -395,7 +453,7 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   (singletons, raised also after the page was left): the card list treats the first like `CardsChanged`, because the folders
   decide which cards there are, and an instance of a section opened again meanwhile reads the file again. A section ignores
   its own raise. Whoever changes the gallery folder list raises `GalleryFolderChanges` in the same way (#73; the Gallery's
-  list, #74, will listen).
+  list looks again, #74).
 - **The gallery folders** (`GalleryFoldersSection`, #73; plan `docs/superpowers/plans/2026-12-22-settings-gallery-folders.md`) are
   the LoRA folders' section without the downloads, plus "Remove the folders that no longer exist (N)…".
   - **"No longer exists" is not "not reachable":** a folder is gone only when it is not there and the root of its path is

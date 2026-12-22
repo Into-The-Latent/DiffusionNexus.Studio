@@ -89,10 +89,10 @@ marking a picture the tagger never saw; marking videos.
    bar covers the whole list. The selection model still holds every visible item, so "Select all N", ranges and Ctrl+A
    work on tiles that are not drawn. Not chosen: Blazor's `Virtualize` (one fixed item height and no flowing rows: it fits
    neither Showcase nor masonry), and the old app's "add 50 more" (a page that only grows).
-3. **Previews as files**, made on first use, as for datasets. The dataset classes (`DatasetMediaKeys`, `DatasetPreviews`,
-   `DatasetMediaEndpoint`) are built on `DatasetMedia`; the Gallery gets the same three parts for its own entries rather
-   than a rewrite of the datasets' (their tests pin their behaviour, and a shared base can follow when a third user
-   comes).
+3. **Previews as files**, made on first use, as for datasets, and by the datasets' own classes: a gallery file is handed on as
+   a `DatasetMedia`, and `DatasetMediaKeys`, `DatasetPreviews`, `DatasetMediaEndpoint` and the component `DatasetThumb` are
+   reused as they are. They only ever knew "a file"; their names say "Dataset" for history. Not chosen: the same three parts
+   again for the Gallery (a copy to keep in step), and renaming them (its own change).
 4. **NSFW for gallery files** (#75): the tagger's rating through the old `ContentRatingPolicy` ("general", "sensitive"
    safe; "questionable", "explicit" NSFW), the user's mark above it. **A file nobody rated is safe** (the content-mode
    design of 2026-12-07: "an unrated local or user item is safe"; the old gallery's "Hide NSFW must not hide unindexed
@@ -127,10 +127,53 @@ folders; they have their own section now.
 
 ### #74 Gallery: your real pictures and videos
 
-Parts: `GalleryFiles` (Core: reads folders into entries, each file once), `IGalleryList` (one list, states Reading /
-Ready / NoFolders / NoneReachable), the three media parts of decision 3, `GalleryItem` (viewer interfaces),
+Parts: `GalleryFiles` (Core: reads folders into entries, each file once), `IGalleryList` (one list, states NotRead /
+Ready / NoFolders / NoneReachable), the datasets' media parts (decision 3), `GalleryItem` (viewer interfaces),
 `GallerySession` (scoped: layout, selection, place), `GalleryPage` (replaces `Mockups/GalleryPage.razor` and
 `MockGalleryStore`), the grid's windowing, the setting `galleryLayout`.
+
+As built (2026-12-22): as planned, with these additions.
+
+- **The tiles in view stay where they are when a block above is swapped.** The plan's near blocks flow on from the block before
+  them, so a block whose predecessor was no longer drawn started a new row, and every tile in view changed its column (seen in the
+  headless browser: at each swap in Grid with 7 columns, at some in Showcase). A drawn block now says how many tiles its group has
+  before it, and the style sheet puts its first tile into the right column; in Showcase the script measures each block's indent
+  while the block before it is there. After a jump into the middle of Showcase nobody knows that indent: the block then goes on
+  starting a row, so a row above a jump may be short.
+- **`keepScroll` keeps a windowed grid's place by its first visible tile.** The far blocks' heights are estimates, so the same scroll
+  offset is another picture the next time.
+- **"Once" also holds for a gallery folder that is a link to another one**, and for links below them. Known limit: a link above a
+  gallery folder is not resolved (.NET tells the final path of a link only, and a call into Windows for it is not worth this
+  case), so `link\sub` and `real\sub` list a file twice. Folders that are hidden and system (a drive's Recycle Bin) are left out.
+- **The page looks at the folders again when it is opened again**, because the focus may have come back on another page.
+- **The viewer gets a picture's size before it shows it**, and that of its neighbours.
+- A settings file that cannot be read is an error of the list, never "No gallery folder is set."
+- The selection bar writes thousands with a separator ("6,002 selected"), in every module, as the page's header does.
+
+Review round 1 (2026-12-22):
+
+- `Prepare` got a token, cancelled when other blocks are wanted. A drag from top to end in 3 s, each header read slowed to 15 ms,
+  6,000 pictures: 7,529 reads and 24.7 s of blank view before, 1,127 reads and 0.5 s after.
+- The sizes are read in both layouts, so a switch to Showcase draws no squares first.
+- A folder that cannot be read is said: a gallery folder as one that could not be read, one inside it in a count.
+- One item per path while the file is listed; a changed file changes it in place (the plan said a new item, which threw the picture out
+  of the viewer and the selection).
+- One press of End reaches the end. In NSFW mode the viewer without a picture says "There is nothing to show any more."
+
+Review round 2 (2026-12-22):
+
+- The page waits only while nothing is known. Before, the known empty states left the page at every focus, and with them the button
+  a click was on.
+- The page's empty sentence, and the viewer's (for a picture that left and for an empty list, round 3), say when folders could not be
+  read, instead of that there is nothing.
+- `ViewerLink` takes `whyEmpty`: the Gallery's viewer never blames SFW mode until #75.
+- A picture that is locked at its first read is asked again. Only by the Gallery, which reads off the window's thread: `Dimensions`,
+  which the dataset viewer asks on every render, keeps to one try per file (round 3).
+- Round 3: a look over other folders starts from "not read" when the list is empty, so the first folder is never read under "No gallery
+  folder is set."
+
+Measured headless in a debug build with 32,000 pictures in 682 folders on a local disk: the page shown after 1.3 s, a look 0.55 s,
+a click or Ctrl+A 20 to 30 ms, a jump to the middle 0.1 s, 360 tiles in the DOM.
 
 ### #75 to #84
 

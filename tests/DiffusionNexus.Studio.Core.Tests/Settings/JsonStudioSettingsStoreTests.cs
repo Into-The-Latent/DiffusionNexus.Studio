@@ -924,6 +924,75 @@ public class JsonStudioSettingsStoreTests : IDisposable
         File.ReadAllText(SettingsPath).Should().Be(content);
     }
 
+    // ---------- the Gallery's layout (#74) ----------
+
+    [Theory]
+    [InlineData(GalleryLayout.Showcase)]
+    [InlineData(GalleryLayout.Grid)]
+    public async Task GalleryLayout_round_trips(GalleryLayout layout)
+    {
+        await Store().SaveGalleryLayoutAsync(layout);
+
+        (await Store().LoadAsync()).Settings.GalleryLayout.Should().Be(layout);
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["galleryLayout"]!.GetValue<string>().Should().Be(layout.ToString());
+    }
+
+    [Fact]
+    public async Task GalleryLayout_missing_loads_showcase()
+    {
+        WriteFile("{\"channel\":\"Preview\"}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.GalleryLayout.Should().Be(GalleryLayout.Showcase);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("\"Masonry\"")]
+    [InlineData("\"grid\"")]
+    [InlineData("\"1\"")]
+    [InlineData("1")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task GalleryLayout_unusable_loads_showcase_without_reset(string value)
+    {
+        WriteFile("{\"channel\":\"Preview\",\"galleryLayout\":" + value + "}");
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.GalleryLayout.Should().Be(GalleryLayout.Showcase);
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveGalleryLayout_keeps_every_other_key_as_it_was()
+    {
+        WriteFile("""{"channel":"Nope","galleryFolders":[{"path":"E:\\a","enabled":true}],"futureKey":{"a":[1,2]}}""");
+
+        await Store().SaveGalleryLayoutAsync(GalleryLayout.Grid);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+        saved["galleryFolders"]![0]!["path"]!.GetValue<string>().Should().Be(@"E:\a");
+        saved["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
+        saved["galleryLayout"]!.GetValue<string>().Should().Be("Grid");
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    public async Task SaveGalleryLayout_never_replaces_an_unusable_file(string content)
+    {
+        WriteFile(content);
+
+        var save = () => Store().SaveGalleryLayoutAsync(GalleryLayout.Grid);
+
+        await save.Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
     // ---------- Browse Civitai's saved filter (#44) ----------
 
     private static readonly BrowseFilterSetting SavedFilter = new("LoCon", ["Pony", "SDXL 1.0"], "MostDownloaded", "Month", false, true, false);
