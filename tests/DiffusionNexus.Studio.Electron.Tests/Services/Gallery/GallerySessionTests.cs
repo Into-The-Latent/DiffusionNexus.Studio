@@ -2014,6 +2014,162 @@ public sealed class GallerySessionTests : IDisposable
         _database.EverSubscribed.Should().ContainSingle().Which.Should().NotThrow("an event may be on its way already");
     }
 
+    // ---------- blurred, because nobody has checked it (#89) ----------
+
+    private IEnumerable<string> Blurred => _session.View!.Items.Where(i => i.IsBlurred).Select(i => i.Title);
+
+    /// <summary>In SFW mode: two pictures and a video nobody has checked, one rated safe, one rated explicit, one marked safe.</summary>
+    private async Task SfwWithUncheckedAsync()
+    {
+        FourFiles();
+        _fixture.Picture("other.png", minutes: 0);
+        _marks.Mark(_fixture.Picture("marked.png", minutes: 5), false);
+        _mode.Mode = ContentMode.Sfw;
+        await StartedAsync();
+    }
+
+    [Theory]
+    [InlineData(ContentMode.Sfw, 3)]
+    [InlineData(ContentMode.Nsfw, 0)]
+    public async Task InSfwMode_WhatNobodyHasChecked_IsBlurred_AndNothingElse(ContentMode mode, int blurred)
+    {
+        await SfwWithUncheckedAsync();
+        _mode.Mode = mode;
+
+        _session.View!.Blurred.Should().Be(blurred);
+        Blurred.Should().Equal(blurred == 0 ? [] : ["new.png", "clip.mp4", "other.png"]);
+        (_session.View.PicturesNotChecked, _session.View.VideosNotChecked).Should().Be((2, 1));
+        if (mode == ContentMode.Sfw) Shown.Should().Equal("marked.png", "sensitive.png", "new.png", "clip.mp4", "other.png");
+    }
+
+    // SFW mode shows nothing then, and the viewer may still hold a picture: nobody can say that it is only not checked.
+    [Fact]
+    public async Task WhileTheLibraryCannotBeAsked_NothingIsBlurred_AndThenAtOnce()
+    {
+        FourFiles();
+        _database.Status = DatabaseStatus.Opening;
+        _mode.Mode = ContentMode.Sfw;
+        await _session.StartAsync();
+        (_session.View!.Shown.Count, _session.View.Blurred).Should().Be((0, 0));
+        Blurred.Should().BeEmpty();
+
+        _database.SetStatus(DatabaseStatus.Ready);
+        await Wait.Until(() => _session.View!.Shown.Count == 3, "the library's answer");
+
+        Blurred.Should().Equal("new.png", "clip.mp4");
+    }
+
+    [Fact]
+    public async Task Unblur_ShowsThatOne_AndArrangesNothing_AndAsksNobody()
+    {
+        await SfwWithUncheckedAsync();
+        var (arrangements, reads, settings, shown, heard) = (_session.Arrangements, _marks.Reads, _settings.Settings, _session.View!.Shown, 0);
+        _session.Changed += () => heard++;
+
+        _session.Unblur([Item("new.png")]);
+
+        Blurred.Should().Equal("clip.mp4", "other.png");
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, _session.IsUnblurredAll, heard).Should().Be((2, 2, false, 1));
+
+        _session.Unblur([Item("new.png"), Item("sensitive.png")]);
+        heard.Should().Be(1, "nothing is different");
+
+        _session.UnblurAll();
+        Blurred.Should().BeEmpty();
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, _session.IsUnblurredAll, heard).Should().Be((0, 2, true, 2));
+
+        _session.BlurAgain();
+        Blurred.Should().Equal(["new.png", "clip.mp4", "other.png"], "it takes the single one back too");
+        (_session.View!.Blurred, _session.IsUnblurredAll, heard).Should().Be((3, false, 3));
+
+        _session.View.Shown.Should().BeSameAs(shown);
+        await Task.Delay(30);
+        (_session.Arrangements, _marks.Reads).Should().Be((arrangements, reads));
+        _settings.Settings.Should().BeSameAs(settings, "it is not saved");
+    }
+
+    [Fact]
+    public async Task ANewUncheckedFile_IsBlurred_UnlessTheUserWantedToSeeAll()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("new.png"), Item("clip.mp4"), Item("other.png")]);
+        _session.View!.Blurred.Should().Be(0);
+
+        _fixture.Picture("later.png", minutes: 9);
+        await _list.RefreshAsync();
+        Blurred.Should().Equal("later.png");
+
+        _session.UnblurAll();
+        _fixture.Picture("last.png", minutes: 10);
+        await _list.RefreshAsync();
+        _session.View!.Shown.Should().Contain(i => i.Title == "last.png");
+        Blurred.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AMark_EndsTheBlur_SafeShowsIt_AndNsfwHidesIt()
+    {
+        await SfwWithUncheckedAsync();
+
+        await _session.MarkAsync([Item("new.png")], false);
+        (Item("new.png").IsBlurred, _session.View!.Blurred, _session.View.PicturesNotChecked).Should().Be((false, 2, 1));
+
+        await _session.MarkAsync([Item("other.png")], true);
+        Shown.Should().NotContain("other.png");
+        (Item("other.png").IsBlurred, _session.View!.Blurred).Should().Be((false, 1));
+
+        await _session.MarkAsync([Item("new.png")], null);
+        Item("new.png").IsBlurred.Should().BeTrue("without the mark nobody has checked it");
+    }
+
+    [Fact]
+    public async Task NsfwModeAndBack_KeepsWhatWasUnblurred()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("new.png")]);
+
+        _mode.Mode = ContentMode.Nsfw;
+        _session.View!.Blurred.Should().Be(0);
+        _mode.Mode = ContentMode.Sfw;
+
+        _session.View!.Blurred.Should().Be(2);
+        Blurred.Should().Equal("clip.mp4", "other.png");
+    }
+
+    [Fact]
+    public async Task Unblurring_IsOfThisWindow_AndNotSaved()
+    {
+        await SfwWithUncheckedAsync();
+        using var other = NewSession(_list);
+        await other.StartAsync();
+        await Wait.Until(() => other.View!.Knowledge.IsKnown, "what the library knows");
+
+        _session.UnblurAll();
+        _session.Unblur([Item("new.png")]);
+        await _list.RefreshAsync();
+        other.View!.Blurred.Should().Be(3, "another window decides for itself");
+
+        // As after a restart: a new session on the same settings and the same library.
+        using var later = NewSession(_list);
+        await later.StartAsync();
+        await Wait.Until(() => later.View!.Knowledge.IsKnown, "what the library knows");
+        later.View!.Blurred.Should().Be(3);
+        _marks.Saved.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APictureThatLosesItsRating_BecomesBlurred()
+    {
+        await SfwWithUncheckedAsync();
+        Item("sensitive.png").IsBlurred.Should().BeFalse();
+
+        _fixture.Picture("sensitive.png", minutes: 3, width: 40, height: 30);
+        await _list.RefreshAsync();
+
+        Item("sensitive.png").IsBlurred.Should().BeTrue("it was saved over, and nobody has looked at it since");
+        _session.View!.Blurred.Should().Be(4);
+    }
+
     [Fact]
     public async Task ASessionWhoseWindowWent_IsSilent()
     {

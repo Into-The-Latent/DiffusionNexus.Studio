@@ -104,6 +104,23 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
         return true;
     }
 
+    private volatile bool _blurred;
+
+    /// <summary>
+    /// SFW mode shows it blurred, because nobody has checked it (#89): the session's answer, set with the view it belongs to. It is
+    /// shown, selected and counted as any other file; only how it is drawn is different.
+    /// </summary>
+    public bool IsBlurred => _blurred;
+
+    /// <summary>Only the session calls it. True: it is different now.</summary>
+    internal bool SetBlurred(bool blurred)
+    {
+        if (_blurred == blurred) return false;
+
+        _blurred = blurred;
+        return true;
+    }
+
     private static double UnknownOf(GalleryFile file) => file.Media.IsVideo ? 16.0 / 9 : 1;
 
     /// <summary>The file changed on the disk: its size is not known any more.</summary>

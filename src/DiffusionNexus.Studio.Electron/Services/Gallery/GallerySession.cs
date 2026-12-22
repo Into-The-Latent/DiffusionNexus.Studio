@@ -62,10 +62,11 @@ public sealed record GalleryKnowledgeState(GalleryKnowledgeStatus Status, string
 /// <param name="VideosNotChecked">The same of the videos. Apart, because no tagger looks at a video: only a mark makes this number smaller.</param>
 /// <param name="Pictures">How many of the shown ones are pictures; the rest are <paramref name="Videos"/>.</param>
 /// <param name="Favorites">How many of the shown ones have a star (#77).</param>
+/// <param name="Blurred">How many of the shown ones are drawn blurred (#89): in SFW mode those that are not checked, less what the user unblurred.</param>
 public sealed record GalleryView(
     GalleryListState State, IReadOnlyList<GalleryItem> Items, GalleryKnowledgeState Knowledge, ContentMode Mode,
     IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, GalleryFiltered Filtered, GalleryViewSetting Choices, string Search,
-    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites);
+    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites, int Blurred);
 
 /// <summary>
 /// The Gallery page's state in one window (#74, scoped): the layout, the toolbar's choices, the selection, the items and what the
@@ -153,6 +154,10 @@ public sealed class GallerySession(
 
     // Why the favorites asked for last could not be saved, in full, and the files that call was about. Under the lock.
     private (string Sentence, IReadOnlyList<GalleryItem> Items)? _notStarred;
+
+    // What the user chose to see in SFW mode though nobody has checked it (#89): this window's, never saved. By path. Under the lock.
+    private readonly HashSet<string> _unblurred = new(StringComparer.OrdinalIgnoreCase);
+    private bool _unblurredAll;
 
     // Eight files at a time, however many calls overlap while the user scrolls: a disk gains nothing from more.
     private const int ReadsAtOnce = 8;
@@ -428,6 +433,53 @@ public sealed class GallerySession(
             return !_knowledge.IsKnown || now.WhyNotKnown is not null || now.Verdict.IsNsfw;
         }
     }
+
+    /// <summary>The user wants to see these files that SFW mode blurs. Nothing for one that is not blurred.</summary>
+    public void Unblur(IReadOnlyList<GalleryItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        ChangeBlur(items, () => _unblurred.UnionWith(items.Where(i => i.IsBlurred).Select(i => i.Key)));
+    }
+
+    /// <summary>He wants to see every file that SFW mode blurs, also one that is new later.</summary>
+    public void UnblurAll() => ChangeBlur(null, () => _unblurredAll = true);
+
+    /// <summary>Takes <see cref="UnblurAll"/> and every <see cref="Unblur"/> back.</summary>
+    public void BlurAgain() => ChangeBlur(null, () =>
+    {
+        _unblurredAll = false;
+        _unblurred.Clear();
+    });
+
+    /// <summary><see cref="UnblurAll"/> was called, and not <see cref="BlurAgain"/> since.</summary>
+    public bool IsUnblurredAll
+    {
+        get { lock (_gate) return _unblurredAll; }
+    }
+
+    // How files are drawn is no other arrangement: the lists stay as they are, and nobody is asked for anything.
+    private void ChangeBlur(IReadOnlyList<GalleryItem>? items, Action change)
+    {
+        lock (_gate)
+        {
+            change();
+            if (_view is not { } view) return;
+
+            var isChanged = false;
+            foreach (var item in items ?? view.Items) isChanged |= Blur(item, view.Mode);
+            if (!isChanged) return;
+
+            Volatile.Write(ref _view, view with { Blurred = view.Shown.Count(i => i.IsBlurred) });
+        }
+
+        Raise();
+    }
+
+    /// <summary>The one place that decides who is blurred (#89). It follows a new verdict, so it comes after <see cref="Judge"/>. Under the lock.</summary>
+    private bool Blur(GalleryItem item, ContentMode mode) => item.SetBlurred(
+        mode == ContentMode.Sfw && _knowledge.IsKnown && item.Verdict.Source == GalleryVerdictSource.NotChecked
+        && !_unblurredAll && !_unblurred.Contains(item.Key));
 
     /// <summary>
     /// The one place that decides which mark counts: the one asked for in this window, else the library's. Under the lock.
@@ -725,6 +777,9 @@ public sealed class GallerySession(
         _basis = basis;
         _arrangements++;
 
+        // Who is blurred follows from the same things, and from what the user unblurred.
+        foreach (var item in items) changed |= Blur(item, mode);
+
         // Without the library nobody can tell which files are NSFW: then SFW mode shows none.
         var visible = mode == ContentMode.Sfw && !_knowledge.IsKnown
             ? new VisibleSet<GalleryItem>([], 0)
@@ -734,9 +789,10 @@ public sealed class GallerySession(
         IReadOnlyDictionary<GalleryItem, GalleryGroup> groups = arranged.Groups.ToDictionary(g => arranged.Items[g.Start]);
         if (_view is not null && _view.Groups.Count == groups.Count && _view.Groups.All(g => groups.TryGetValue(g.Key, out var group) && group == g.Value))
             groups = _view.Groups;
-        var (videos, videosNotChecked, picturesNotChecked) = (0, 0, 0);
+        var (videos, videosNotChecked, picturesNotChecked, blurred) = (0, 0, 0, 0);
         foreach (var item in shown)
         {
+            if (item.IsBlurred) blurred++;
             var isVideo = item.File.Media.IsVideo;
             if (isVideo) videos++;
             if (!_knowledge.IsKnown || item.Verdict.Source != GalleryVerdictSource.NotChecked) continue;
@@ -746,7 +802,7 @@ public sealed class GallerySession(
 
         var view = new GalleryView(
             state, items, _knowledge, mode, shown, visible.HiddenCount, arranged.Filtered, choices, basis.Search, groups,
-            picturesNotChecked, videosNotChecked, shown.Count - videos, videos, shown.Count(i => i.Favorite));
+            picturesNotChecked, videosNotChecked, shown.Count - videos, videos, shown.Count(i => i.Favorite), blurred);
         if (view == _view) return changed;
 
         Volatile.Write(ref _view, view);
