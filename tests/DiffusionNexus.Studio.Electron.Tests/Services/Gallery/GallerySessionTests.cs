@@ -816,6 +816,7 @@ public sealed class GallerySessionTests : IDisposable
         await StartedAsync();
         using var other = NewSession(_list);
         await other.StartAsync();
+        await Wait.Until(() => other.View!.Knowledge.IsKnown, "what the library knows");
         await other.ChooseAsync(Default with { FavoritesOnly = true });
         var changes = 0;
         other.Changed += () => changes++;

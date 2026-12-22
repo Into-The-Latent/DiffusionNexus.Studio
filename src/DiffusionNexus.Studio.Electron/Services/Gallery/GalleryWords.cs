@@ -27,6 +27,10 @@ internal static class GalleryWords
     public static IReadOnlyList<(GalleryKinds Value, string Name)> Kinds { get; } =
         [(GalleryKinds.All, "All"), (GalleryKinds.Pictures, "Pictures"), (GalleryKinds.Videos, "Videos")];
 
+    /// <summary>"Select 12 favorites": the selection bar's button (#77), by how many of the shown files have a star.</summary>
+    public static string SelectFavoritesText(int favorites) =>
+        favorites == 0 ? "Select favorites" : $"Select {LibraryText.Count(favorites, "favorite", "favorites")}";
+
     /// <summary>
     /// "Your filters hide 29,208: 29,000 older than Last 30 days, 208 videos." The one that hides most comes first, and the numbers
     /// add up to the first one. Null when they hide nothing.

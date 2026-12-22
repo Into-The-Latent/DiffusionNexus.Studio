@@ -1103,7 +1103,248 @@ public class GalleryPageTests : BunitContext
         SelectTile(cut, 0, 1);
 
         Eventually(cut, () => JSInterop.Invocations["dnShell.keepScroll"].Select(i => (i.Arguments[1], i.Arguments[2]))
-            .Should().Equal(("gallery", "Showcase NewestFirst AllTime None All True "), ("gallery", "Grid NewestFirst AllTime None All True ")));
+            .Should().Equal(("gallery", "Showcase NewestFirst AllTime None All True False "), ("gallery", "Grid NewestFirst AllTime None All True False ")));
+    }
+
+    // ---------- the favorites (#77) ----------
+
+    private GalleryItem Item(string title) => Session.View!.Items.Single(i => i.Title == title);
+
+    private static IEnumerable<string?> Starred(IRenderedComponent<IComponent> cut) =>
+        cut.FindAll(".sgrid-tile").Where(t => t.QuerySelector(".ga-star")!.TextContent == "★").Select(t => t.GetAttribute("aria-label"));
+
+    private static void ClickStar(IRenderedComponent<IComponent> cut, string title) => cut.InvokeAsync(() =>
+        cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == title).QuerySelector(".ga-star")!.Click()).GetAwaiter().GetResult();
+
+    private string FavoritesFile => Path.Combine(_fixture.Root, GalleryFavorites.FileName);
+
+    [Fact]
+    public void AClickOnATilesStar_SavesIt_AndNeitherSelectsNorOpensTheTile()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        SelectTile(cut, 4, 1);
+        Starred(cut).Should().BeEmpty();
+        var star = cut.Find(".ga-star");
+        (star.TagName, star.GetAttribute("type"), star.TextContent, star.GetAttribute("title"), star.GetAttribute("aria-pressed"))
+            .Should().Be(("BUTTON", "button", "☆", "Favorite", "false"));
+
+        ClickStar(cut, "new.png");
+
+        Eventually(cut, () => Starred(cut).Should().Equal("new.png"));
+        star = cut.FindAll(".ga-star").Single(s => s.TextContent == "★");
+        (star.GetAttribute("title"), star.GetAttribute("aria-pressed")).Should().Be(("Remove from favorites", "true"));
+        GalleryFavorites.Load(_fixture.Root).Names.Should().Equal("new.png");
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        cut.FindAll(".sgrid-tile")[4].ClassList.Should().Contain("sel");
+        star.ParentElement!.ClassList.Should().Contain("tile-tool", "a double-click on it opens nothing either");
+        Docked.Session.Should().BeNull();
+
+        ClickStar(cut, "new.png");
+        Eventually(cut, () => Starred(cut).Should().BeEmpty());
+        File.Exists(FavoritesFile).Should().BeFalse();
+    }
+
+    [Fact]
+    public void AStar_DrawsNoOtherTile()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        var others = cut.FindComponents<GalleryTile>().Where(t => t.Instance.Item.Title != "new.png").ToList();
+        var renders = others.Select(t => t.RenderCount).ToList();
+
+        ClickStar(cut, "new.png");
+
+        Eventually(cut, () => Starred(cut).Should().Equal("new.png"));
+        others.Select(t => t.RenderCount).Should().Equal(renders);
+    }
+
+    // "★ Favorite" unless every selected one has a star.
+    [Fact]
+    public void TheBarsButton_StarsAMixedSelection_AndUnstarsOneThatIsAllStarred()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        cut.Find(".sbar .fav-toggle").HasAttribute("disabled").Should().BeTrue();
+        Note(cut, ".sbar .fav-toggle").Should().Be("★ Favorite");
+        ClickStar(cut, "new.png");
+        Eventually(cut, () => Starred(cut).Should().Equal("new.png"));
+        SelectTile(cut, 0, 1);
+        SelectTile(cut, Names(cut).ToList().IndexOf("new.png"), 2, ctrl: true);
+        Note(cut, ".sbar .fav-toggle").Should().Be("★ Favorite");
+
+        Press(cut, ".sbar .fav-toggle");
+        Eventually(cut, () => Starred(cut).Should().Equal(Names(cut).First(), "new.png"));
+        Eventually(cut, () => Note(cut, ".sbar .fav-toggle").Should().Be("★ Unfavorite"));
+
+        Press(cut, ".sbar .fav-toggle");
+        Eventually(cut, () => Starred(cut).Should().BeEmpty());
+        Eventually(cut, () => Note(cut, ".sbar .fav-toggle").Should().Be("★ Favorite"));
+        cut.Find(".sbar-count").TextContent.Should().Be("2 selected");
+    }
+
+    [Fact]
+    public async Task SelectFavorites_ReplacesTheSelection_WithTheShownOnes()
+    {
+        var cut = RenderEight();
+        Note(cut, ".ga-select-favorites").Should().Be("Select favorites");
+        cut.Find(".ga-select-favorites").HasAttribute("disabled").Should().BeTrue();
+        SelectTile(cut, 0, 1);
+
+        ClickStar(cut, "old.png");
+        Eventually(cut, () => Note(cut, ".ga-select-favorites").Should().Be("Select 1 favorite"));
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("night.png"), Item("clip.mp4")], true));
+        Eventually(cut, () => Note(cut, ".ga-select-favorites").Should().Be("Select 3 favorites"));
+        Press(cut, ".ga-select-favorites");
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("3 selected"));
+        Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("night.png", "old.png", "clip.mp4");
+
+        // It follows SFW mode and the filters.
+        await Switch(cut, ContentMode.Sfw);
+        Eventually(cut, () => Note(cut, ".ga-select-favorites").Should().Be("Select 2 favorites"));
+        Choose(cut, "ga-kinds", "Videos");
+        Eventually(cut, () => Note(cut, ".ga-select-favorites").Should().Be("Select 1 favorite"));
+        GalleryWords.SelectFavoritesText(12345).Should().Be("Select 12,345 favorites");
+    }
+
+    [Theory]
+    [InlineData(ContentMode.Nsfw, 3, 5, null)]
+    [InlineData(ContentMode.Sfw, 2, 4, "2 hidden by SFW mode")]
+    public async Task FavoritesOnly_EveryNumberAgrees(ContentMode mode, int shown, int hidden, string? bySfw)
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("today.png"), Item("night.png"), Item("clip.mp4")], true));
+        await Switch(cut, mode);
+
+        Choose(cut, "ga-favorites-only", true);
+
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(shown));
+        Note(cut, ".ga-filtered").Should().Be($"Your filters hide {hidden}: {hidden} without a star. Show all");
+        Note(cut, ".hidden-note").Should().Be(bySfw);
+        Note(cut, ".sbar-all").Should().Be($"Select all {shown}");
+        Note(cut, ".ga-select-favorites").Should().Be($"Select {shown} favorites");
+        NumbersIn(Note(cut, ".ga-count")).Sum().Should().Be(shown);
+    }
+
+    [Fact]
+    public void FavoritesOnly_WithNone_SaysSo_AndShowAllTakesItBack()
+    {
+        var cut = RenderEight();
+
+        Choose(cut, "ga-favorites-only", true);
+
+        Eventually(cut, () => Note(cut, ".ga-no-match").Should().Be("Nothing matches your filters."));
+        Note(cut, ".ga-filtered").Should().Be("Your filters hide 8: 8 without a star. Show all");
+        Press(cut, ".ga-show-all");
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(8));
+        cut.Find(".ga-favorites-only").HasAttribute("checked").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WithFavoritesOnly_AFileThatIsUnstarred_LeavesTheTilesAndTheSelection()
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("today.png"), Item("old.png"), Item("clip.mp4")], true));
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png", "clip.mp4"));
+        SelectTile(cut, 0, 1);
+        SelectTile(cut, 1, 2, ctrl: true);
+
+        ClickStar(cut, "old.png");
+
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "clip.mp4"));
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("1 selected"));
+        Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("today.png");
+        Eventually(cut, () => Note(cut, ".ga-filtered").Should().Be("Your filters hide 6: 6 without a star. Show all"));
+    }
+
+    [Fact]
+    public void AStarThatCannotBeSaved_IsSaid_AndShowsNone()
+    {
+        FiveFiles();
+        File.WriteAllText(FavoritesFile, """["other.png"]""");
+        var cut = RenderWithTiles(5);
+        using (new FileStream(FavoritesFile, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            ClickStar(cut, "new.png");
+            Eventually(cut, () => Note(cut, ".ga-favorite-problem").Should().StartWith("The favorites could not be saved: ").And.Contain("another process"));
+        }
+
+        cut.Find(".ga-favorite-problem").GetAttribute("role").Should().Be("alert");
+        Starred(cut).Should().BeEmpty();
+        File.ReadAllText(FavoritesFile).Should().Be("""["other.png"]""");
+        ClickStar(cut, "new.png");
+        Eventually(cut, () => Starred(cut).Should().Equal("new.png"));
+        cut.FindAll(".ga-favorite-problem").Should().BeEmpty();
+    }
+
+    private IRenderedComponent<ImageViewer> OpenViewer(IRenderedComponent<IComponent> cut, string title)
+    {
+        cut.InvokeAsync(() => cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == title).DoubleClick()).GetAwaiter().GetResult();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        return Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+    }
+
+    private static void PressS(IRenderedComponent<ImageViewer> viewer) => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s" });
+
+    [Fact]
+    public void TheViewer_StarsAndUnstars_WithItsButtonAndS()
+    {
+        var cut = RenderEight();
+        var viewer = OpenViewer(cut, "today.png");
+        viewer.Find(".fav-toggle").TextContent.Should().Be("★ Favorite");
+
+        PressS(viewer);
+        Eventually(viewer, () => viewer.Find(".fav-toggle").TextContent.Should().Be("★ Unfavorite"));
+        Eventually(cut, () => Starred(cut).Should().Equal("today.png"));
+        GalleryFavorites.Load(_fixture.Root).Names.Should().Equal("today.png");
+
+        viewer.Find(".fav-toggle").Click();
+        Eventually(viewer, () => viewer.Find(".fav-toggle").TextContent.Should().Be("★ Favorite"));
+        Eventually(cut, () => Starred(cut).Should().BeEmpty());
+    }
+
+    [Fact]
+    public async Task WithFavoritesOnly_TheViewerMovesOn_AndASecondPressRightAfterItIsNotForTheNextOne()
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("today.png"), Item("old.png"), Item("first.png")], true));
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png", "first.png"));
+        var viewer = OpenViewer(cut, "today.png");
+
+        PressS(viewer);
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("old.png"));
+        viewer.Find(".viewer-note").TextContent.Should().Be("today.png is hidden by your filters.");
+        _clock.Advance(TimeSpan.FromMilliseconds(100));
+        PressS(viewer);
+        await Task.Delay(50);
+        Names(cut).Should().Equal("old.png", "first.png");
+
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+        PressS(viewer);
+        Eventually(cut, () => Names(cut).Should().Equal("first.png"));
+        _clock.Advance(TimeSpan.FromMilliseconds(500));
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("first.png"));
+        PressS(viewer);
+        Eventually(viewer, () => viewer.Find(".viewer-empty").TextContent.Should().Be("Nothing matches your filters."));
+    }
+
+    [Fact]
+    public void AStarOfTheViewer_ThatCannotBeSaved_IsSaidThere()
+    {
+        EightFiles();
+        File.WriteAllText(FavoritesFile, "[]");
+        var cut = RenderWithTiles(8);
+        var viewer = OpenViewer(cut, "today.png");
+        using var held = new FileStream(FavoritesFile, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        PressS(viewer);
+
+        Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().StartWith("The favorites could not be saved: "));
+        viewer.Find(".fav-toggle").TextContent.Should().Be("★ Favorite");
     }
 
     // ---------- the toolbar and the search (#76) ----------
@@ -1265,12 +1506,15 @@ public class GalleryPageTests : BunitContext
 
     // The plan's example, and one of each.
     [Theory]
-    [InlineData(0, 208, 29000, 0, GalleryKinds.Pictures, GalleryDateRange.Last30Days, "Your filters hide 29,208: 29,000 older than Last 30 days, 208 videos.")]
-    [InlineData(1, 1, 1, 1, GalleryKinds.Videos, GalleryDateRange.Last10Days, "Your filters hide 4: 1 in sub-folders, 1 picture, 1 older than Last 10 days, 1 by the search.")]
-    [InlineData(0, 2, 0, 0, GalleryKinds.Videos, GalleryDateRange.AllTime, "Your filters hide 2: 2 pictures.")]
-    [InlineData(0, 0, 0, 0, GalleryKinds.Videos, GalleryDateRange.ThisYear, null)]
-    public void TheFilterLine_NamesEachFilterThatHides(int inSubFolders, int kind, int older, int bySearch, GalleryKinds kinds, GalleryDateRange date, string? text) =>
-        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, 0, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date })
+    [InlineData(0, 208, 29000, 0, 0, GalleryKinds.Pictures, GalleryDateRange.Last30Days, "Your filters hide 29,208: 29,000 older than Last 30 days, 208 videos.")]
+    [InlineData(1, 1, 1, 1, 1, GalleryKinds.Videos, GalleryDateRange.Last10Days,
+        "Your filters hide 5: 1 in sub-folders, 1 picture, 1 older than Last 10 days, 1 without a star, 1 by the search.")]
+    [InlineData(0, 0, 2, 5988, 1, GalleryKinds.All, GalleryDateRange.ThisYear, "Your filters hide 5,991: 5,988 without a star, 2 older than This year, 1 by the search.")]
+    [InlineData(0, 2, 0, 0, 0, GalleryKinds.Videos, GalleryDateRange.AllTime, "Your filters hide 2: 2 pictures.")]
+    [InlineData(0, 0, 0, 0, 0, GalleryKinds.Videos, GalleryDateRange.ThisYear, null)]
+    public void TheFilterLine_NamesEachFilterThatHides(
+        int inSubFolders, int kind, int older, int notFavorites, int bySearch, GalleryKinds kinds, GalleryDateRange date, string? text) =>
+        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, notFavorites, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date })
             .Should().Be(text);
 
     [Fact]
@@ -1282,6 +1526,8 @@ public class GalleryPageTests : BunitContext
         Choose(cut, "ga-date", "Last30Days");
         Choose(cut, "ga-kinds", "Pictures");
         Choose(cut, "ga-sub-folders", false);
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("today.png")], true));
+        Choose(cut, "ga-favorites-only", true);
         Slide(cut, 120);
         await Type(cut, "o");
         Eventually(cut, () => Names(cut).Should().Equal("today.png"));
@@ -1294,7 +1540,7 @@ public class GalleryPageTests : BunitContext
         Headings(cut).Should().Equal("2024 · 1", "2025 · 1", "2026 · 6");
         Session.Choices.Should().Be(new GalleryViewSetting(GallerySort.OldestFirst, GalleryDateRange.AllTime, GalleryGrouping.Year, GalleryKinds.All, true, false, 120));
         _settings.Settings.GalleryView.Should().Be(Session.Choices);
-        (Value(cut, "ga-date"), Value(cut, "ga-kinds")).Should().Be(("AllTime", "All"));
+        (Value(cut, "ga-date"), Value(cut, "ga-kinds"), cut.Find(".ga-favorites-only").HasAttribute("checked")).Should().Be(("AllTime", "All", false));
     }
 
     [Theory]
@@ -1549,6 +1795,9 @@ public class GalleryPageTests : BunitContext
         await Wait.Until(() => Places().Count() == 6, "the 6. place");
         Choose(cut, "ga-sub-folders", false);
         await Wait.Until(() => Places().Count() == 7, "the 7. place");
+        await cut.InvokeAsync(() => Session.FavoriteAsync([.. Session.View!.Shown], true));
+        Choose(cut, "ga-favorites-only", true);
+        await Wait.Until(() => Places().Count() == 8, "the 8. place");
         Places().Should().OnlyHaveUniqueItems();
         JSInterop.Invocations["dnShell.keepScroll"].Should().OnlyContain(i => Equals(i.Arguments[1], "gallery"));
     }
@@ -1668,7 +1917,7 @@ public class GalleryPageTests : BunitContext
         var style = viewer.Find(".viewer-pic").GetAttribute("style");
         style.Should().Contain("aspect-ratio:3;", "its proportions were read before the viewer opened").And.Contain("?size=full");
         viewer.FindAll(".dest-btn").Should().BeEmpty();
-        viewer.FindAll(".viewer-delete, .fav-toggle").Should().BeEmpty();
+        viewer.FindAll(".viewer-delete").Should().BeEmpty();
 
         // The neighbour's proportions are there for the next step, and the grid follows.
         await viewer.InvokeAsync(session.Next);

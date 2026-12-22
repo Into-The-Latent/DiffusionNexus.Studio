@@ -47,6 +47,11 @@
         Include sub-folders
     </label>
     <label class="ga-tool">
+        <input @key="_generation" type="checkbox" class="ga-favorites-only" checked="@Choices.FavoritesOnly"
+               @onchange="e => ChangeAsync(Choices with { FavoritesOnly = e.Value is true })" />
+        Favorites only
+    </label>
+    <label class="ga-tool">
         Tile size
         @* bind, as in the search box: an answer that arrives late never puts the thumb back under the mouse. *@
         <input @key="_generation" type="range" class="ga-size" min="@GalleryViewSetting.MinTileSize" max="@GalleryViewSetting.MaxTileSize" step="@GalleryViewSetting.TileSizeStep"

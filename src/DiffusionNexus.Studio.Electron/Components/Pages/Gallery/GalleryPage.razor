@@ -61,6 +61,9 @@
             var showcase = Session.Layout == GalleryLayout.Showcase;
             _drawn = view;
             <SelectionBar Selection="Session.Selection">
+                <FavoriteToggle AllFavorite="IsAllFavorite" Disabled="Session.Selection.Count == 0" OnToggle="FavoriteSelectionAsync" />
+                <button type="button" class="ga-select-favorites" disabled="@(view.Favorites == 0)"
+                        @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
                 <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
                                  WhyOff="@view.Knowledge.WhyNotKnown" />
             </SelectionBar>
@@ -69,7 +72,7 @@
                             TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
-                    <GalleryTile Item="item" />
+                    <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" />
                 </Tile>
             </SelectableGrid>
         }
@@ -126,9 +129,10 @@
     private ViewerSession? _followed;
 
     /// <summary>What the viewer drew last. The open item may get another file, its proportions, a verdict or its tags after that.</summary>
-    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, string? WhyNotKnown, IReadOnlyList<GalleryTag>? Tags)
+    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, string? WhyNotKnown, IReadOnlyList<GalleryTag>? Tags,
+                                bool Favorite)
     {
-        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.WhyNotKnown, item.Tags);
+        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.WhyNotKnown, item.Tags, item.Favorite);
     }
 
     private Viewed? _viewed;
@@ -181,6 +185,10 @@
         @if (Session.MarkProblem is { } unsaved)
         {
             <p class="ga-mark-problem" role="alert">@unsaved</p>
+        }
+        @if (Session.FavoriteProblem is { } noStar)
+        {
+            <p class="ga-favorite-problem" role="alert">@noStar</p>
         }
         @if (state.Status == GalleryStatus.Ready && state.NotReachable.Count > 0)
         {
@@ -256,6 +264,7 @@
         _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [],
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
         _viewer.MarkRequested += OnMarkRequested;
+        _viewer.FavoriteRequested += OnFavoriteRequested;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
         _headingOf = item => _drawn is { } drawn && drawn.Groups.TryGetValue(item, out var group) ? group.Heading : null;
@@ -279,7 +288,7 @@
         // The grid keeps its place in this window: put back when it is shown again, noted as it scrolls. Another layout, order,
         // grouping, filter or search is another list: it starts at its top. The tile size is not: the pictures stay in view.
         var c = drawn.Choices;
-        var identity = $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {drawn.Search}";
+        var identity = $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {c.FavoritesOnly} {drawn.Search}";
         if (_placeKeptFor == (grid, identity)) return;
 
         _placeKeptFor = (grid, identity);
@@ -320,7 +329,10 @@
     private Task ShowAllAsync()
     {
         Search.Clear();
-        return Session.ChooseAsync(Session.Choices with { Date = GalleryDateRange.AllTime, Kinds = GalleryKinds.All, IncludeSubFolders = true });
+        return Session.ChooseAsync(Session.Choices with
+        {
+            Date = GalleryDateRange.AllTime, Kinds = GalleryKinds.All, IncludeSubFolders = true, FavoritesOnly = false
+        });
     }
 
     private void OnModeChanged() => OnSessionChanged();
@@ -344,16 +356,26 @@
     private Task MarkSelectionAsync(Destination mark) => Session.MarkAsync(
         Session.Selection.SelectedInOrder, mark == Destinations.MarkNsfw ? true : mark == Destinations.MarkSafe ? false : null);
 
-    private void OnMarkRequested(GalleryItem item, bool? isNsfw)
+    private void OnMarkRequested(GalleryItem item, bool? isNsfw) => SayInTheViewer(Session.MarkAsync([item], isNsfw));
+
+    // The save was asked for before the page is: it is done also when the page is just being left.
+    private void SayInTheViewer(Task<string?> save) => Post(async () =>
     {
-        // Asked for before the page is: a mark is saved also when the page is just being left.
-        var save = Session.MarkAsync([item], isNsfw);
-        Post(async () =>
-        {
-            // The viewer covers the page's notes, so it says it too.
-            if (await save is { } problem) _followed?.ShowNote(problem);
-        });
-    }
+        // The viewer covers the page's notes, so it says it too.
+        if (await save is { } problem) _followed?.ShowNote(problem);
+    });
+
+    // ---------- the favorites ----------
+
+    // A mixed selection gets stars: FavoriteToggle's rule for every module.
+    private bool IsAllFavorite => Session.Selection.Count > 0 && Session.Selection.Selected.All(i => i.Favorite);
+
+    private Task FavoriteSelectionAsync() => Session.FavoriteAsync(Session.Selection.SelectedInOrder, !IsAllFavorite);
+
+    /// <summary>The star on a tile. It shows once it is saved; one that cannot be saved is said among the notes.</summary>
+    private Task ToggleFavoriteAsync(GalleryItem item) => Session.FavoriteAsync([item], !item.Favorite);
+
+    private void OnFavoriteRequested(GalleryItem item, bool favorite) => SayInTheViewer(Session.FavoriteAsync([item], favorite));
 
     // ---------- the viewer ----------
 
@@ -391,9 +413,12 @@
     {
         if (_followed is not { IsClosed: false, Current: GalleryItem current } followed) return;
 
-        // The verdict waits for no file: the user may have clicked just now.
-        if (_viewed is { } drawn && ReferenceEquals(drawn.Item, current) && (drawn.Verdict, drawn.WhyNotKnown) != (current.Verdict, current.WhyNotKnown))
+        // The verdict and the star wait for no file: the user may have clicked just now.
+        if (_viewed is { } drawn && ReferenceEquals(drawn.Item, current)
+            && (drawn.Verdict, drawn.WhyNotKnown, drawn.Favorite) != (current.Verdict, current.WhyNotKnown, current.Favorite))
+        {
             followed.Refresh();
+        }
 
         var (items, index) = (followed.Items, followed.Index);
         await Task.WhenAll(
