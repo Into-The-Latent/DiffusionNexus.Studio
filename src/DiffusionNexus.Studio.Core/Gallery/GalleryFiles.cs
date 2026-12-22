@@ -156,13 +156,14 @@ public static class GalleryFiles
                     continue;
                 }
 
+                var root = isPreviews ? place.Root : RootOf(folder);
                 foreach (var entry in entries)
                 {
                     var path = Path.Join(folder, entry.Name);
                     if (DatasetFiles.IsThumbnail(entry.Name)) _previews.Add(path);
                     if (isPreviews) continue;
 
-                    if (!entry.IsFolder) Take(place, path, entry);
+                    if (!entry.IsFolder) Take(place, root, path, entry);
                     else if (!IsLeftOut(entry) && IsPlainFolder(place, path, entry, links)) folders.Push(path);
                 }
             }
@@ -170,12 +171,20 @@ public static class GalleryFiles
             return true;
         }
 
-        private void Take(Place place, string path, Entry entry)
+        /// <summary>
+        /// The innermost gallery folder that holds a folder, whatever the order they are read in (review round 1 of #76): a file that
+        /// lies directly in one of them must not count as in a sub-folder of another. A link is asked for by its own path, like
+        /// everything else that is shown.
+        /// </summary>
+        private string RootOf(string folder) =>
+            roots.Where(r => FolderPaths.Same(r.Shown, folder) || FolderPaths.IsInside(folder, r.Shown)).MaxBy(r => r.Shown.Length)!.Root;
+
+        private void Take(Place place, string root, string path, Entry entry)
         {
             if (!DatasetFiles.IsMedia(entry.Name) || DatasetFiles.IsMacExtra(entry.Name) || !_listed.Add(RealPath(place, path))) return;
 
             var media = new DatasetMedia(entry.Name, path, DatasetFiles.IsVideo(entry.Name), entry.Length, entry.LastWriteUtc, null);
-            _files.Add(new GalleryFile(media, entry.CreatedUtc, place.Root));
+            _files.Add(new GalleryFile(media, entry.CreatedUtc, root));
         }
 
         private static string RealPath(Place place, string path) =>

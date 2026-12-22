@@ -7,8 +7,12 @@ internal sealed class ManualClock(DateTimeOffset now) : TimeProvider
     private readonly List<ManualTimer> _timers = [];
     private DateTimeOffset _now = now;
 
+    /// <summary>When set, whoever asks for the time waits for it: what works something out by the time can be held in the middle.</summary>
+    public ManualResetEventSlim? Hold { get; set; }
+
     public override DateTimeOffset GetUtcNow()
     {
+        Hold?.Wait(TimeSpan.FromSeconds(10));
         lock (_gate) return _now.ToUniversalTime();
     }
 

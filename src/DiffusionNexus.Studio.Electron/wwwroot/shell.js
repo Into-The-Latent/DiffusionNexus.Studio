@@ -74,8 +74,14 @@ window.dnShell = (() => {
         const place = grid.dnRestore;
         const tile = grid.querySelector(`.sgrid-tile[data-i="${place.tile}"]`);
         const block = grid.querySelector(`.sgrid-block.far[data-b="${place.block}"]`);
-        if (tile) scroller.scrollTop += tile.getBoundingClientRect().top - view.top - place.offset;
-        else if (block) scroller.scrollTop += block.getBoundingClientRect().top - view.top;
+        if (tile) {
+            // One that was cut off by the view's edge is cut off by the same part of it, also at another tile size. Not moved by
+            // less than a pixel: the browser rounds it away, and the scroll would ask for the next check for ever.
+            const { top, height } = tile.getBoundingClientRect();
+            const by = top - view.top - (place.offset < 0 ? place.offset * height / place.height : place.offset);
+            if (Math.abs(by) >= 1) scroller.scrollTop += by;
+        }
+        if (!tile && block) scroller.scrollTop += block.getBoundingClientRect().top - view.top;
         // Done, or the list is shorter now.
         if (tile || !block) grid.dnRestore = null;
     };
@@ -91,11 +97,13 @@ window.dnShell = (() => {
         }
         const first = tiles[from];
         if (!first) return;
+        const { top, height } = first.getBoundingClientRect();
         places.set(grid.dnKeep.key, {
             identity: grid.dnKeep.identity,
             tile: Number(first.dataset.i),
             block: Number(first.parentElement.dataset.b),
-            offset: first.getBoundingClientRect().top - view.top
+            offset: top - view.top,
+            height
         });
     };
 
@@ -104,21 +112,25 @@ window.dnShell = (() => {
     const followEnd = state => {
         const { grid, scroller } = state;
         const end = scroller.scrollHeight - scroller.clientHeight;
-        const moves = end !== state.end && state.atEnd && scroller.scrollTop > 0 && !grid.dnRestore;
+        const moves = end !== state.end && state.atEnd && scroller.scrollTop > 0 && !grid.dnRestore && !state.held;
         if (moves) scroller.scrollTop = end;
         state.end = end;
         state.atEnd = scroller.scrollTop > 0 && scroller.scrollTop >= end - 1;
         return moves;
     };
 
+    // The grid's TileSize (#76); empty without one.
+    const tileSizeOf = grid => grid.style.getPropertyValue('--tile');
+
     // How many columns there are, and in Showcase where each drawn block's first tile lies in its row: app.css keeps it there
     // when the block before it is no longer drawn. A block that came after a far one without that being known started a row,
-    // and is told to go on doing so. All of it is only true of one width and one list.
+    // and is told to go on doing so. All of it is only true of one width, one tile size and one list: another order of the same
+    // number of items is another list (keepScroll's identity).
     const noteRows = state => {
         const { grid, rows } = state;
         const style = getComputedStyle(grid);
         const total = grid.querySelector('.sgrid-tile')?.getAttribute('aria-setsize');
-        const kind = `${style.display} ${grid.clientWidth} ${total}`;
+        const kind = `${style.display} ${grid.clientWidth} ${tileSizeOf(grid)} ${total} ${grid.dnKeep ? grid.dnKeep.identity : ''}`;
         if (kind !== state.kind) {
             for (const name of rows) grid.style.removeProperty(name);
             rows.clear();
@@ -153,6 +165,17 @@ window.dnShell = (() => {
         const height = view.bottom - view.top;
         if (!windowedGrids.has(grid) || height <= 0 || grid.offsetWidth === 0) return;
 
+        // Bigger or smaller tiles put other pictures at the same scroll offset: the first one in the view stays there, for as long as
+        // the size slider moves and nobody scrolls. Its place is the last check's, from before the first change; noted anew at each
+        // step, it would be the first tile of its row by then, a few pictures earlier. A grid at its end follows the end instead.
+        const size = tileSizeOf(grid);
+        if (size !== state.size && state.size !== undefined && grid.dnKeep && !grid.dnRestore && !state.held && !state.atEnd && scroller.scrollTop > 0) {
+            const place = places.get(grid.dnKeep.key);
+            if (place && place.identity === grid.dnKeep.identity) state.held = place;
+        }
+        state.size = size;
+        if (state.held) grid.dnRestore = state.held;
+
         if (grid.dnRestore) putPlaceBack(state, view);
         followEnd(state);
 
@@ -183,7 +206,7 @@ window.dnShell = (() => {
         noteRows(state);
         // The rows may have moved the end once more: the next check looks at what is near it.
         if (followEnd(state)) askCheck(state);
-        if (grid.dnKeep && !grid.dnRestore) notePlace(grid, view);
+        if (grid.dnKeep && !grid.dnRestore && !state.held) notePlace(grid, view);
 
         const gap = parseFloat(getComputedStyle(grid).rowGap) || 0;
         const perItem = tiles === 0 ? 0
@@ -196,8 +219,9 @@ window.dnShell = (() => {
 
         state.sent = { first, last };
         state.perItem = perItem;
-        // Refused when the grid went meanwhile: nothing is left to draw then.
-        state.dotNetRef.invokeMethodAsync('NearAsync', first, last, perItem).catch(() => { });
+        // With the number of the cut the blocks are of: by the time this arrives the list may be cut elsewhere, and then nobody takes
+        // it; windowGridRendered asks for the next look. Refused when the grid went meanwhile: nothing is left to draw then.
+        state.dotNetRef.invokeMethodAsync('NearAsync', Number(grid.dataset.cut), first, last, perItem).catch(() => { });
     };
 
     const dropAreas = new Map();
@@ -348,7 +372,7 @@ window.dnShell = (() => {
         windowGrid(grid, dotNetRef) {
             if (!grid || windowedGrids.has(grid)) return;
             const scroller = scrollerOf(grid);
-            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0, rows: new Set(), kind: '', atEnd: false, end: 0 };
+            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0, rows: new Set(), kind: '', atEnd: false, end: 0, held: null };
             state.ask = () => askCheck(state);
             state.source = scroller === document.scrollingElement ? document : scroller;
             state.source.addEventListener('scroll', state.ask, { passive: true });
@@ -363,6 +387,10 @@ window.dnShell = (() => {
                 state.atEnd = scroller.scrollTop > 0;
             };
             grid.addEventListener('keydown', state.toEnd);
+
+            // The user scrolls, or is about to: no tile is held any more.
+            state.letGo = () => { state.held = null; };
+            for (const name of ['wheel', 'pointerdown', 'keydown']) state.source.addEventListener(name, state.letGo, { passive: true });
             state.sizes = new ResizeObserver(() => {
                 // At once, before the new width is painted.
                 noteRows(state);
@@ -388,6 +416,7 @@ window.dnShell = (() => {
             windowedGrids.delete(grid);
             state.source.removeEventListener('scroll', state.ask);
             grid.removeEventListener('keydown', state.toEnd);
+            for (const name of ['wheel', 'pointerdown', 'keydown']) state.source.removeEventListener(name, state.letGo);
             state.sizes.disconnect();
             if (state.frame) cancelAnimationFrame(state.frame);
         },
@@ -397,7 +426,10 @@ window.dnShell = (() => {
             const tile = grid && grid.querySelector(`.sgrid-tile[data-i="${index}"]`);
             if (!tile) return;
             const state = windowedGrids.get(grid);
-            if (state) state.atEnd = false;
+            if (state) {
+                state.atEnd = false;
+                state.held = null;
+            }
             tile.scrollIntoView({ block: 'center' });
         },
 
@@ -417,6 +449,7 @@ window.dnShell = (() => {
                 const state = windowedGrids.get(element);
                 if (state) {
                     state.atEnd = false;
+                    state.held = null;
                     state.ask();
                 }
                 return;

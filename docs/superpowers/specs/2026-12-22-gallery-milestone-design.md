@@ -228,7 +228,57 @@ Review round 2 (2026-12-22):
 - Known limit: when a mark fails to be saved right after an earlier one of the same picture was, the picture shows the library's
   older answer until the read of the earlier one lands.
 
-### #76 to #84
+### #76 Sort, date range, groups, pictures or videos, tile size, search
+
+Parts: `GalleryViewSetting` and `GalleryArrange` (Core: the choices, and the filtering, sorting and grouping), the setting
+`galleryView`, `TileSize` of the shared grid, the pipeline in `GallerySession`, `GalleryToolbar`, `GallerySearchSource`.
+
+As built (2026-12-22): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Opens with "Last 3 months", newest first, and says nothing of what that hides | All time; whatever hides files is said with numbers, and "Show all" undoes it | Anti-goal: a filter that hides without a word |
+| Ranges count from the very minute, in UTC; "This Year" starts at 1 January in UTC | From local midnight, whole days | The first day of a range lost pictures by the hour |
+| Day headings are always dates ("Dec 22, 2026", in the PC's language) | "Today", "Yesterday", then "Dec 20", with the year when it is another one | The Recipes page's words |
+| "Week 51 (2026)", "output/portraits" | "Week 51, 2026", `output\portraits` | One way to write a heading; Windows paths |
+| Group by day to year only with a sort by date, by folder only with a sort by name | Every grouping with every sort | A grouping that vanishes with another choice surprises |
+| Date groups always newest first | They follow "Oldest first" | The sort is what the user asked for |
+| Nothing is remembered | Every choice is | |
+
+- Names are compared as text ("pic_10" before "pic_2"): no page of Studio compares the numbers in a name as numbers.
+- A picture hidden by a filter and by SFW mode counts as hidden by SFW mode alone.
+- The windowed grid needed three things the plan did not expect, the last two seen in the headless browser: the rows of Showcase are
+  measured anew for another tile size and for another order of the same number of files; the first visible picture is held in view while the
+  tile size changes (each step moved the list on by a row or more); and another grouping keeps what is drawn by its place in the
+  list and not by its block numbers, or switching the days off drew one block of 120 for each day near the view.
+- "Search your gallery for …" stands before the Civitai row, so on a page without a list Enter opens the Gallery when nothing else
+  matches; before #76 it opened Browse Civitai.
+
+Measured headless in a debug build, from the change of a control to the frame that shows it, with a full view: 27 to 123 ms with 6,050
+files, 43 to 176 ms with 32,000 in 660 folders; a step of the slider 6 to 25 ms; a picture marked NSFW in SFW mode is gone after 73 to
+130 ms with 32,000. Never more than 480 tiles were drawn in any frame, also with the grouping switched 40 times while the list scrolled.
+
+Review round 1 (2026-12-22):
+
+- The script's report of a scroll could arrive after the list was cut elsewhere, and its block numbers were then taken for the new
+  blocks: up to 2,400 tiles for a moment. A report now carries the number of the cut it is about. So do blocks that are still being
+  prepared: they are asked for again by their places.
+- A gallery folder inside another one lost its own files with "Include sub-folders" off, depending on the order of the two in the
+  settings. A file's root is now the innermost gallery folder that holds it. Known limit: by the path a file is shown under, so of a
+  gallery folder that is itself a link into another one, the files still belong to whichever is read first.
+- One failed read of the settings when the window opened, and the next change saved the first start's choices over the user's.
+- The viewer named the filters when SFW mode had taken the last picture.
+- A text handed over to a Gallery that had been open before drew the whole gallery first.
+- Known gap: nothing in the repository's tests runs `shell.js`, as with the rest of the windowed grid (#74). What #76 added there was
+  seen in a headless browser, with scripts that are not kept. To check after a change, with some 6,000 pictures in Showcase and in Grid:
+  1. Scroll to the middle and move the size slider from one end to the other: the picture that was first in view stays in the first row
+     in view, and one press of End then reaches the last tile.
+  2. Scroll to the middle, open another page and come back: the picture that was first in view is in the first row again. Choose
+     another sort: the list starts at its top.
+  3. Switch the grouping between Day and None again and again while the list scrolls, and count the tiles in every frame: never more
+     than 480, and the view is full of tiles afterwards although nobody scrolls any more.
+
+### #77 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using FluentAssertions;
@@ -53,7 +54,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         var load = await Store().LoadAsync();
 
-        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true));
     }
 
     [Fact]
@@ -63,7 +64,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         var load = await Store().LoadAsync();
 
-        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true));
     }
 
     [Fact]
@@ -84,7 +85,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         var load = await Store().LoadAsync();
 
-        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true));
     }
 
     [Fact]
@@ -135,7 +136,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         var load = await Store().LoadAsync();
 
-        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true));
     }
 
     [Fact]
@@ -988,6 +989,137 @@ public class JsonStudioSettingsStoreTests : IDisposable
         WriteFile(content);
 
         var save = () => Store().SaveGalleryLayoutAsync(GalleryLayout.Grid);
+
+        await save.Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
+    // ---------- the Gallery's toolbar (#76) ----------
+
+    private static readonly GalleryViewSetting SavedView = new(
+        GallerySort.NameZToA, GalleryDateRange.Last6Months, GalleryGrouping.Folder, GalleryKinds.Videos, IncludeSubFolders: false, TileSize: 260);
+
+    [Fact]
+    public async Task GalleryView_round_trips()
+    {
+        await Store().SaveGalleryViewAsync(SavedView);
+
+        (await Store().LoadAsync()).Settings.GalleryView.Should().Be(SavedView);
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["galleryView"]!.ToJsonString().Should().Be(
+            """{"sort":"NameZToA","date":"Last6Months","group":"Folder","kinds":"Videos","includeSubFolders":false,"tileSize":260}""");
+    }
+
+    [Fact]
+    public async Task GalleryView_every_word_round_trips()
+    {
+        foreach (var sort in Enum.GetValues<GallerySort>()) await RoundTrips(SavedView with { Sort = sort });
+        foreach (var date in Enum.GetValues<GalleryDateRange>()) await RoundTrips(SavedView with { Date = date });
+        foreach (var group in Enum.GetValues<GalleryGrouping>()) await RoundTrips(SavedView with { Group = group });
+        foreach (var kinds in Enum.GetValues<GalleryKinds>()) await RoundTrips(SavedView with { Kinds = kinds });
+
+        async Task RoundTrips(GalleryViewSetting view)
+        {
+            await Store().SaveGalleryViewAsync(view);
+            (await Store().LoadAsync()).Settings.GalleryView.Should().Be(view);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"channel":"Preview"}""")]
+    [InlineData("""{"channel":"Preview","galleryView":null}""")]
+    [InlineData("""{"channel":"Preview","galleryView":"NewestFirst"}""")]
+    [InlineData("""{"channel":"Preview","galleryView":[]}""")]
+    [InlineData("""{"channel":"Preview","galleryView":{}}""")]
+    [InlineData("""{"channel":"Preview","galleryView":{"sort":"NameAToZ","sort":"NameZToA"}}""")]
+    public async Task GalleryView_missing_or_unusable_is_the_first_starts_without_a_reset(string content)
+    {
+        WriteFile(content);
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.GalleryView.Should().Be(new GalleryViewSetting(
+            GallerySort.NewestFirst, GalleryDateRange.AllTime, GalleryGrouping.None, GalleryKinds.All, IncludeSubFolders: true, TileSize: 180));
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.WasReset.Should().BeFalse();
+    }
+
+    // One field at a time: what is missing or unknown is its own default, and the other five stay.
+    [Theory]
+    [InlineData("sort", "null")]
+    [InlineData("sort", "\"nameZToA\"")]
+    [InlineData("sort", "\"BySize\"")]
+    [InlineData("sort", "\"3\"")]
+    [InlineData("sort", "3")]
+    [InlineData("date", "\"LastWeek\"")]
+    [InlineData("date", "{}")]
+    [InlineData("group", "\"Tag\"")]
+    [InlineData("group", "[]")]
+    [InlineData("kinds", "\"Sounds\"")]
+    [InlineData("kinds", "true")]
+    [InlineData("includeSubFolders", "\"no\"")]
+    [InlineData("includeSubFolders", "0")]
+    [InlineData("tileSize", "\"260\"")]
+    [InlineData("tileSize", "260.5")]
+    [InlineData("tileSize", "null")]
+    public async Task GalleryView_a_field_that_is_unknown_falls_back_alone(string field, string value)
+    {
+        await Store().SaveGalleryViewAsync(SavedView);
+        var document = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        foreach (var isMissing in new[] { false, true })
+        {
+            if (isMissing) document["galleryView"]!.AsObject().Remove(field);
+            else document["galleryView"]![field] = JsonNode.Parse(value);
+            WriteFile(document.ToJsonString());
+
+            var load = await Store().LoadAsync();
+
+            var defaults = GalleryViewSetting.Default;
+            load.Settings.GalleryView.Should().Be(field switch
+            {
+                "sort" => SavedView with { Sort = defaults.Sort },
+                "date" => SavedView with { Date = defaults.Date },
+                "group" => SavedView with { Group = defaults.Group },
+                "kinds" => SavedView with { Kinds = defaults.Kinds },
+                "includeSubFolders" => SavedView with { IncludeSubFolders = defaults.IncludeSubFolders },
+                _ => SavedView with { TileSize = defaults.TileSize }
+            });
+            load.WasReset.Should().BeFalse();
+        }
+    }
+
+    [Theory]
+    [InlineData(9999, 360)]
+    [InlineData(-1, 120)]
+    [InlineData(205, 200)]
+    public async Task GalleryView_a_tile_size_the_slider_does_not_have_is_the_nearest(int written, int read)
+    {
+        WriteFile("{\"galleryView\":{\"tileSize\":" + written + "}}");
+
+        (await Store().LoadAsync()).Settings.GalleryView.TileSize.Should().Be(read);
+    }
+
+    [Fact]
+    public async Task SaveGalleryView_keeps_every_other_key_as_it_was()
+    {
+        WriteFile("""{"channel":"Nope","galleryLayout":"Grid","galleryView":{"sort":"NameAToZ","later":1},"futureKey":{"a":[1,2]}}""");
+
+        await Store().SaveGalleryViewAsync(SavedView);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+        saved["galleryLayout"]!.GetValue<string>().Should().Be("Grid");
+        saved["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
+        saved["galleryView"]!["sort"]!.GetValue<string>().Should().Be("NameZToA");
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":")]
+    [InlineData("[]")]
+    public async Task SaveGalleryView_never_replaces_an_unusable_file(string content)
+    {
+        WriteFile(content);
+
+        var save = () => Store().SaveGalleryViewAsync(SavedView);
 
         await save.Should().ThrowAsync<InvalidDataException>();
         File.ReadAllText(SettingsPath).Should().Be(content);

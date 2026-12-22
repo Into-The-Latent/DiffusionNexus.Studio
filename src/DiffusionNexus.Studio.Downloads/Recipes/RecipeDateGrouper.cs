@@ -1,4 +1,5 @@
 using System.Globalization;
+using DiffusionNexus.Studio.Core;
 
 namespace DiffusionNexus.Studio.Downloads.Recipes;
 
@@ -9,7 +10,7 @@ namespace DiffusionNexus.Studio.Downloads.Recipes;
 public static class RecipeDateGrouper
 {
     /// <summary>Header of the group of recipes pasted since local midnight.</summary>
-    public const string TodayHeader = "Today";
+    public const string TodayHeader = DayText.Today;
 
     /// <summary>Header of the group since Monday of the current ISO week, excluding today.</summary>
     public const string ThisWeekHeader = "This week";
@@ -40,9 +41,7 @@ public static class RecipeDateGrouper
 
         if (local >= today) return local.ToString("HH:mm", inv);
         if (local >= WeekStart(today)) return local.ToString("ddd", inv);
-        return local.Year == nowLocal.Year
-            ? local.ToString("MMM d", inv)
-            : local.ToString("MMM d, yyyy", inv);
+        return DayText.Of(local, nowLocal.Year);
     }
 
     private static string HeaderFor(DateTime local, DateTime today, DateTime weekStart, int currentYear)

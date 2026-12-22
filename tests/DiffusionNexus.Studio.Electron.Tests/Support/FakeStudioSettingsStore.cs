@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 
@@ -20,6 +21,9 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
     /// <summary>When set, <see cref="LoadAsync"/> throws it.</summary>
     public Exception? LoadError { get; set; }
+
+    /// <summary>A load answers defaults and that nothing could be read, as the real store does for a file another program holds.</summary>
+    public bool IsUnread { get; set; }
 
     public int LoadCalls { get; private set; }
 
@@ -56,7 +60,8 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     }
 
     private Task<SettingsLoad> Load() =>
-        LoadError is null
+        IsUnread ? Task.FromResult(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true))
+        : LoadError is null
             ? Task.FromResult(new SettingsLoad(Settings, WasReset: false))
             : Task.FromException<SettingsLoad>(LoadError);
 
@@ -127,6 +132,21 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
         SavedLayouts.Add(layout);
         Settings = Settings with { GalleryLayout = layout };
+    }
+
+    /// <summary>What the Gallery's toolbar held at each save, in order.</summary>
+    public List<GalleryViewSetting> SavedGalleryViews { get; } = [];
+
+    public async Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            throw SaveError;
+
+        if (SaveGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        SavedGalleryViews.Add(view);
+        Settings = Settings with { GalleryView = view };
     }
 
     /// <summary>Every Browse Civitai filter saved, in order.</summary>

@@ -10,7 +10,7 @@
    calls, draws the checkbox and outline around the module's tile, and lays the tiles out. A module
    never handles selection clicks or keys itself. *@
 <div class="sgrid @LayoutClass @(Selection.Count > 0 ? "has-selection" : null)"
-     role="listbox" aria-multiselectable="true" tabindex="0"
+     role="listbox" aria-multiselectable="true" tabindex="0" style="@GridStyle" data-cut="@(_windowed ? Cut : null)"
      @ref="_root" @onkeydown="OnKeyDownAsync">
     @if (Leading is not null)
     {
@@ -73,7 +73,8 @@
 </div>
 
 @code {
-    private const int ShowcaseRowHeight = 180;
+    // Showcase's row height without a TileSize.
+    private const int DefaultTileSize = 180;
 
     /// <summary>How many items one block of a windowed grid holds.</summary>
     internal const int BlockSize = 120;
@@ -96,6 +97,12 @@
 
     /// <summary>Width / height, for Showcase. Null: square.</summary>
     [Parameter] public Func<TItem, double>? AspectRatio { get; set; }
+
+    /// <summary>
+    /// How big the tiles are, in px (#76: the Gallery's slider): the height of a row in Showcase, the least width of a column in
+    /// Grid. Null: 180 in Showcase, in Grid what the page's style sheet says; the grid then renders exactly as before.
+    /// </summary>
+    [Parameter] public int? TileSize { get; set; }
 
     /// <summary>A double-click on a tile.</summary>
     [Parameter] public EventCallback<TItem> OnOpen { get; set; }
@@ -201,6 +208,10 @@
 
     /// <summary>For the tests: how many items' handlers are kept.</summary>
     internal int CachedHandlerCount => _handlers.Count;
+
+    // Read by app.css. In both layouts: shell.js sees by it that the tiles have another size. Setting the attribute drops what the
+    // script noted in it for the old size (--columns, --lead-…); it measures again.
+    private string? GridStyle => TileSize is { } size ? string.Create(CultureInfo.InvariantCulture, $"--tile:{size}px") : null;
 
     private string LayoutClass => Layout == GridLayout.Showcase ? "sgrid-showcase" : "sgrid-grid";
 
@@ -346,6 +357,12 @@
     private IReadOnlyList<Section> _sections = [];
     private List<Block> _blocks = [];
 
+    /// <summary>
+    /// How often the list was cut into blocks. The script reads it from the grid's element with the blocks and sends it back with what
+    /// it measured: a block's number means another block once the list is cut elsewhere (review round 1 of #76).
+    /// </summary>
+    internal int Cut { get; private set; }
+
     // The blocks that hold tiles, first to last, and the height the others take per item.
     private int _first;
     private int _last = 1;
@@ -353,7 +370,7 @@
 
     // The same as it was asked for last: another one than what is drawn while that is being prepared.
     private (int First, int Last, double PerItem) _wanted = (0, 1, FirstPerItem);
-    private GridLayout? _layout;
+    private (GridLayout Layout, int? TileSize)? _laidOutFor;
 
     // The items Prepare was done for. Until that is true of the first blocks, none is drawn.
     private readonly HashSet<TItem> _prepared = new(ItemComparer());
@@ -408,23 +425,28 @@
         var sections = new List<Section>();
         if (HeadingBefore is null)
         {
-            sections.Add(new Section(0, null, null, Cut(0, Items.Count, blocks, Leading is null ? 0 : 1)));
+            sections.Add(new Section(0, null, null, BlocksOf(0, Items.Count, blocks, Leading is null ? 0 : 1)));
         }
         else
         {
             var start = 0;
             foreach (var (heading, key, items) in Groups())
             {
-                sections.Add(new Section(sections.Count, heading, key, Cut(start, items.Count, blocks, heading is null && Leading is not null ? 1 : 0)));
+                sections.Add(new Section(sections.Count, heading, key, BlocksOf(start, items.Count, blocks, heading is null && Leading is not null ? 1 : 0)));
                 start += items.Count;
             }
         }
 
-        _tellScript |= !blocks.SequenceEqual(_blocks) || _layout != Layout;
-        _layout = Layout;
+        var isCut = !blocks.SequenceEqual(_blocks);
+        if (isCut) Cut++;
+        _tellScript |= isCut || _laidOutFor != (Layout, TileSize);
+        _laidOutFor = (Layout, TileSize);
+        var before = _blocks;
         _blocks = blocks;
         _sections = sections;
-        (_first, _last) = Clamp(_first, _last);
+        (_first, _last) = SamePlaces(before, _first, _last);
+        var (first, last) = SamePlaces(before, _wanted.First, _wanted.Last);
+        _wanted = (first, last, _wanted.PerItem);
 
         if (!ReferenceEquals(_preparedFor, Items))
         {
@@ -441,11 +463,14 @@
         else
         {
             _hasDrawn |= _blocks.Count > 0;
+
+            // Blocks that are still being prepared are wanted by their old numbers: asked for again by the new ones.
+            if (isCut && before.Count > 0) _ = ShowAsync(_wanted.First, _wanted.Last, _wanted.PerItem);
         }
     }
 
     /// <param name="before">1 when the leading tile stands before the items.</param>
-    private static List<Block> Cut(int start, int count, List<Block> all, int before)
+    private static List<Block> BlocksOf(int start, int count, List<Block> all, int before)
     {
         var blocks = new List<Block>();
         for (var at = 0; at < count; at += BlockSize)
@@ -463,6 +488,33 @@
         var end = Math.Max(0, _blocks.Count - 1);
         first = Math.Clamp(first, 0, end);
         return (first, Math.Clamp(last, first, end));
+    }
+
+    /// <summary>
+    /// The blocks that hold the places in the list these blocks held. Another grouping cuts the list elsewhere (#76): the blocks
+    /// of twenty days, drawn as the first twenty of an ungrouped list, would be thousands of tiles.
+    /// </summary>
+    private (int First, int Last) SamePlaces(List<Block> before, int first, int last)
+    {
+        if (before.Count == 0 || _blocks.Count == 0) return Clamp(first, last);
+
+        first = Math.Clamp(first, 0, before.Count - 1);
+        var end = before[Math.Clamp(last, first, before.Count - 1)];
+        return Clamp(BlockAt(before[first].Start), BlockAt(end.Start + end.Count - 1));
+    }
+
+    /// <summary>The block a place in the list is in; the last one for a place the list does not have.</summary>
+    private int BlockAt(int place)
+    {
+        var (from, to) = (0, _blocks.Count - 1);
+        while (from < to)
+        {
+            var middle = (from + to) / 2;
+            if (place < _blocks[middle].Start + _blocks[middle].Count) to = middle;
+            else from = middle + 1;
+        }
+
+        return from;
     }
 
     private List<TItem> ToPrepare(int first, int last)
@@ -485,9 +537,13 @@
     /// Called by shell.js: which blocks are near the view, and how high a tile is with its share of its row. It measures on every
     /// scroll and change of size, and calls only when one of them is different.
     /// </summary>
+    /// <param name="cut">
+    /// The <see cref="Cut"/> it measured. Of an older one nothing is taken: twenty days' numbers were twenty blocks of 120 when the
+    /// report of a scroll arrived after the grouping was switched off. The script is told of every cut and measures again.
+    /// </param>
     [JSInvokable]
-    public Task NearAsync(int first, int last, double perItem) =>
-        ShowAsync(first, last, double.IsFinite(perItem) && perItem > 0 ? perItem : _perItem);
+    public Task NearAsync(int cut, int first, int last, double perItem) =>
+        cut != Cut ? Task.CompletedTask : ShowAsync(first, last, double.IsFinite(perItem) && perItem > 0 ? perItem : _perItem);
 
     /// <summary>Prepares the blocks that are not drawn yet, then draws these and no others, unless something newer was asked for meanwhile.</summary>
     private async Task ShowAsync(int first, int last, double perItem)
@@ -601,8 +657,9 @@
         if (Layout != GridLayout.Showcase) return null;
 
         var ratio = AspectRatio?.Invoke(item) ?? 1.0;
-        var width = (int)Math.Round(ShowcaseRowHeight * (ratio > 0 ? ratio : 1.0));
-        return string.Create(CultureInfo.InvariantCulture, $"width:{width}px;height:{ShowcaseRowHeight}px");
+        var height = TileSize ?? DefaultTileSize;
+        var width = (int)Math.Round(height * (ratio > 0 ? ratio : 1.0));
+        return string.Create(CultureInfo.InvariantCulture, $"width:{width}px;height:{height}px");
     }
 
     private async Task OnTileClickAsync(TItem item, MouseEventArgs e)

@@ -1,0 +1,96 @@
+@using DiffusionNexus.Studio.Core.Gallery
+@using DiffusionNexus.Studio.Electron.Services.Gallery
+
+@* How the Gallery is shown (#76): a row of its own above the selection bar. Every change is reported at once and saves itself; the
+   page owns the choices, this only draws them. The app's one search box narrows the page, so there is none here, and SFW mode is
+   the app's one switch. *@
+<div class="ga-tools" role="group" aria-label="How the gallery is shown">
+    <label class="ga-tool">
+        Sort
+        <select @key="_generation" class="ga-sort" value="@Choices.Sort" @onchange="e => ChangeAsync(Choices with { Sort = Parse<GallerySort>(e) })">
+            @foreach (var (value, name) in GalleryWords.Sorts)
+            {
+                <option value="@value">@name</option>
+            }
+        </select>
+    </label>
+    <label class="ga-tool">
+        Date
+        <select @key="_generation" class="ga-date" value="@Choices.Date" @onchange="e => ChangeAsync(Choices with { Date = Parse<GalleryDateRange>(e) })">
+            @foreach (var (value, name) in GalleryWords.Dates)
+            {
+                <option value="@value">@name</option>
+            }
+        </select>
+    </label>
+    <label class="ga-tool">
+        Group by
+        <select @key="_generation" class="ga-group" value="@Choices.Group" @onchange="e => ChangeAsync(Choices with { Group = Parse<GalleryGrouping>(e) })">
+            @foreach (var (value, name) in GalleryWords.Groupings)
+            {
+                <option value="@value">@name</option>
+            }
+        </select>
+    </label>
+    <label class="ga-tool">
+        Show
+        <select @key="_generation" class="ga-kinds" value="@Choices.Kinds" @onchange="e => ChangeAsync(Choices with { Kinds = Parse<GalleryKinds>(e) })">
+            @foreach (var (value, name) in GalleryWords.Kinds)
+            {
+                <option value="@value">@name</option>
+            }
+        </select>
+    </label>
+    <label class="ga-tool">
+        <input @key="_generation" type="checkbox" class="ga-sub-folders" checked="@Choices.IncludeSubFolders"
+               @onchange="e => ChangeAsync(Choices with { IncludeSubFolders = e.Value is true })" />
+        Include sub-folders
+    </label>
+    <label class="ga-tool">
+        Tile size
+        @* bind, as in the search box: an answer that arrives late never puts the thumb back under the mouse. *@
+        <input @key="_generation" type="range" class="ga-size" min="@GalleryViewSetting.MinTileSize" max="@GalleryViewSetting.MaxTileSize" step="@GalleryViewSetting.TileSizeStep"
+               @bind:get="Choices.TileSize" @bind:set="SizeAsync" @bind:event="oninput" @onchange="OnTileSizeChosen" />
+        <span class="ga-size-text">@Choices.TileSize px</span>
+    </label>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GalleryViewSetting Choices { get; set; } = GalleryViewSetting.Default;
+
+    /// <summary>What the toolbar holds after a change.</summary>
+    [Parameter, EditorRequired] public EventCallback<GalleryViewSetting> OnChange { get; set; }
+
+    /// <summary>The slider moves. Often: nothing is to be saved yet.</summary>
+    [Parameter, EditorRequired] public EventCallback<int> OnTileSize { get; set; }
+
+    /// <summary>The slider was let go.</summary>
+    [Parameter, EditorRequired] public EventCallback OnTileSizeChosen { get; set; }
+
+    // The controls' key. A browser keeps what the user picked, so a value that comes from elsewhere ("Show all") is drawn as a new
+    // element, which always shows it (CLAUDE.md, "Downloads go to"). A control's own change keeps its element, and with it the
+    // keyboard focus: with the arrow keys every step is a change.
+    private int _generation;
+    private GalleryViewSetting? _shown;
+
+    protected override void OnParametersSet()
+    {
+        if (_shown is not null && _shown != Choices) _generation++;
+        _shown = Choices;
+    }
+
+    private Task ChangeAsync(GalleryViewSetting choices)
+    {
+        _shown = choices;
+        return OnChange.InvokeAsync(choices);
+    }
+
+    private Task SizeAsync(int size)
+    {
+        _shown = Choices with { TileSize = size };
+        return OnTileSize.InvokeAsync(size);
+    }
+
+    // Exact names only: the options' values are the enums' names.
+    private static T Parse<T>(ChangeEventArgs e) where T : struct, Enum => Enum.Parse<T>(e.Value as string ?? "", ignoreCase: false);
+}

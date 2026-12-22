@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using FluentAssertions;
@@ -182,6 +183,7 @@ public class ContentModeServiceTests : IDisposable
         public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveBrowseCivitaiFilterAsync(BrowseFilterSetting filter, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) => Task.CompletedTask;

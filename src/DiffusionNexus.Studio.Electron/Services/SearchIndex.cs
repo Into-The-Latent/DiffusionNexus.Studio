@@ -18,6 +18,9 @@ public enum SearchKind
     /// <summary>The saved recipes (#49): only the Recipes page narrows them; no source lists them in the box.</summary>
     Recipes,
 
+    /// <summary>The gallery's files (#76): on the Gallery page by name; elsewhere one row that opens the Gallery with the text.</summary>
+    Gallery,
+
     /// <summary>Civitai itself (#44): Browse Civitai searches it; last, because it asks the internet, not the library.</summary>
     Civitai
 }
@@ -34,6 +37,7 @@ public static class SearchKinds
         SearchKind.Datasets => "Datasets",
         SearchKind.Civitai => "Civitai",
         SearchKind.Recipes => "Recipes",
+        SearchKind.Gallery => "Gallery",
         _ => "LoRAs",
     };
 
@@ -45,6 +49,8 @@ public static class SearchKinds
         SearchKind.Datasets => "datasets",
         SearchKind.Civitai => "Civitai",
         SearchKind.Recipes => "recipes",
+        // Pictures and videos.
+        SearchKind.Gallery => "files",
         _ => "LoRAs",
     };
 
@@ -54,6 +60,7 @@ public static class SearchKinds
         {
             SearchKind.Civitai => "Search Civitai, or paste a link…",
             SearchKind.Recipes => "Search recipes, or paste a link…",
+            SearchKind.Gallery => "Search your gallery…",
             _ => $"Search {Noun(kind)}…",
         };
 }
