@@ -9,6 +9,7 @@
 @using Microsoft.AspNetCore.Components.Sections
 @inject GallerySession Session
 @inject IContentModeService ContentModes
+@inject PageSearch Search
 @inject WindowFocus Focus
 @inject NavigationManager Navigation
 @inject ViewerSessions ViewerSessions
@@ -16,10 +17,10 @@
 @inject IViewerWindowHost ViewerWindows
 @inject IJSRuntime JS
 
-@* The Gallery (#74): every picture and video of the gallery folders, newest first. The folders are the data: the one list
+@* The Gallery (#74): the pictures and videos of the gallery folders. The folders are the data: the one list
    (IGalleryList) reads them, this window's state is GallerySession, and the shared grid draws only what is near the view.
-   Nothing is read in the static prerender. What is NSFW is the session's answer (#75): the page only ever draws, selects and
-   opens view.Shown. *@
+   Nothing is read in the static prerender. What is NSFW is the session's answer (#75), and so is what the toolbar and the search
+   box leave, in which order and under which headings (#76): the page only ever draws, selects and opens view.Shown. *@
 
 <PageTitle>DiffusionNexus Studio</PageTitle>
 
@@ -48,42 +49,47 @@
             <p class="ga-empty">@(IsIncomplete(view.State) ? NoFilesWhereReadText : NoFilesText)</p>
         }
     }
-    else if (view.Shown.Count == 0)
+    else
     {
-        @* Only SFW mode hides files. It hides all of them while nobody can tell which are NSFW. *@
+        @* One toolbar whatever is shown: made anew when the last file goes, it would drop the keyboard focus in the middle of a choice. *@
         <div class="lv-notes ga-notes">
             @Notes(view)
         </div>
-        @if (NoAnswerText(view.Knowledge, "SFW mode cannot tell which pictures are NSFW") is { } why)
+        <GalleryToolbar Choices="Session.Choices" OnChange="Session.ChooseAsync" OnTileSize="Session.SetTileSize" OnTileSizeChosen="Session.SaveChoicesAsync" />
+        @if (view.Shown.Count > 0)
+        {
+            var showcase = Session.Layout == GalleryLayout.Showcase;
+            _drawn = view;
+            <SelectionBar Selection="Session.Selection">
+                <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
+                                 WhyOff="@view.Knowledge.WhyNotKnown" />
+            </SelectionBar>
+            <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
+                            Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
+                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync"
+                            HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
+                <Tile Context="item">
+                    <GalleryTile Item="item" />
+                </Tile>
+            </SelectableGrid>
+        }
+        @* SFW mode or the user's filters hide them all. SFW mode does so too while nobody can tell which are NSFW. *@
+        else if (IsBlind(view) && NoAnswerText(view.Knowledge, "SFW mode cannot tell which pictures are NSFW") is { } why)
         {
             <p class="ga-empty ga-no-library">@why</p>
         }
-        else if (!view.Knowledge.IsKnown)
+        else if (IsBlind(view))
         {
             <LibraryWaiting Class="ga-waiting ga-opening" Text="@LibraryWaiting.OpeningText" />
+        }
+        else if (view.Filtered.Total > 0)
+        {
+            <p class="ga-empty ga-no-match">@NoMatchText</p>
         }
         else
         {
             <p class="ga-empty ga-all-hidden">@AllHiddenText</p>
         }
-    }
-    else
-    {
-        var showcase = Session.Layout == GalleryLayout.Showcase;
-        <div class="lv-notes ga-notes">
-            @Notes(view)
-        </div>
-        <SelectionBar Selection="Session.Selection">
-            <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
-                             WhyOff="@view.Knowledge.WhyNotKnown" />
-        </SelectionBar>
-        <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
-                        Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
-                        Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync">
-            <Tile Context="item">
-                <GalleryTile Item="item" />
-            </Tile>
-        </SelectableGrid>
     }
 </div>
 
@@ -97,13 +103,24 @@
     internal const string NothingLeftText = "There is nothing to show any more.";
     internal const string NothingReadText = "There is nothing to show right now: some gallery folders could not be read.";
     internal const string AllHiddenText = "Nothing else to show in SFW mode.";
+    internal const string NoMatchText = "Nothing matches your filters.";
     internal const string OpeningText = "Studio's library is still opening: NSFW marks are not shown yet.";
 
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
     private static readonly Func<GalleryItem, double> RatioOf = item => item.AspectRatio;
 
     private SelectableGrid<GalleryItem>? _grid;
-    private (SelectableGrid<GalleryItem> Grid, GalleryLayout Layout)? _placeKeptFor;
+    private (SelectableGrid<GalleryItem> Grid, string Identity)? _placeKeptFor;
+
+    // The view the grid was given last. Its groups are asked for while it takes the list, when the session may have a newer one.
+    private GalleryView? _drawn;
+    private Func<GalleryItem, string?> _headingOf = _ => null;
+    private Func<GalleryItem, string?> _groupOf = _ => null;
+
+    // The path this page was opened on: a search change after a navigation away is the box emptying for the next page, never the
+    // user's (the page goes a moment later).
+    private string _path = "";
+    private IDisposable? _narrowing;
     private ViewerLink<GalleryItem>? _viewer;
     private ViewerSession? _followed;
 
@@ -137,10 +154,15 @@
     private RenderFragment SettingsButton =>
         @<button type="button" class="text-button ga-settings" @onclick="@(() => Navigation.NavigateTo("settings"))">Open Settings</button>;
 
-    // What went wrong, what is missing although other folders are shown, what SFW mode hides, and what nobody has checked.
+    // What the search found, what went wrong, what is missing although other folders are shown, what SFW mode hides, what the user's
+    // filters hide, and what nobody has checked.
     private RenderFragment Notes(GalleryView view) => @<text>
         @{
             var state = view.State;
+        }
+        @if (view.Search.Length > 0 && view.Items.Count > 0 && !IsBlind(view))
+        {
+            <SearchNote Text="@view.Search" Matches="view.Shown.Count" Total="view.Shown.Count + view.Filtered.BySearch" Kind="SearchKind.Gallery" />
         }
         @if (state.Error is { } error)
         {
@@ -149,6 +171,10 @@
         @if (Session.LayoutProblem is { } problem)
         {
             <p class="ga-layout-problem" role="alert">The layout could not be saved: @problem</p>
+        }
+        @if (Session.ChoicesProblem is { } notSaved)
+        {
+            <p class="ga-view-problem" role="alert">The view could not be saved: @notSaved</p>
         }
         @if (Session.MarkProblem is { } unsaved)
         {
@@ -165,6 +191,10 @@
         @if (view.HiddenBySfw > 0)
         {
             <p class="hidden-note">@LibraryText.Number(view.HiddenBySfw) hidden by SFW mode</p>
+        }
+        @if (GalleryWords.FilteredText(view.Filtered, view.Choices) is { } filtered)
+        {
+            <p class="ga-filtered">@filtered <button type="button" class="text-button ga-show-all" @onclick="ShowAllAsync">Show all</button></p>
         }
         @if (NotCheckedText(view.PicturesNotChecked, view.VideosNotChecked) is { } notChecked)
         {
@@ -195,6 +225,9 @@
     // first look that failed says why, and "Refresh" tries again.
     private bool IsWaiting(GalleryListState state) => state.Status == GalleryStatus.NotRead && (Session.IsReading || state.Error is null);
 
+    // SFW mode while nobody can tell which files are NSFW: it shows none, whatever the filters say.
+    private static bool IsBlind(GalleryView view) => view.Mode == ContentMode.Sfw && !view.Knowledge.IsKnown;
+
     // Some folder could not be read: what is missing may well be in it.
     private static bool IsIncomplete(GalleryListState state) => state.NotReachable.Count > 0 || state.FoldersNotRead > 0;
 
@@ -218,6 +251,14 @@
         _viewer.MarkRequested += OnMarkRequested;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
+        _headingOf = item => _drawn is { } drawn && drawn.Groups.TryGetValue(item, out var group) ? group.Heading : null;
+        _groupOf = item => _drawn is { } drawn && drawn.Groups.TryGetValue(item, out var group) ? group.Label : null;
+
+        // Before the first render: the box says "Search your gallery…". A text another page handed over narrows from the start.
+        _narrowing = Search.Register(SearchKind.Gallery);
+        _path = Search.Path;
+        Search.Changed += OnSearchChanged;
+        _ = Session.SearchAsync(Search.Text);
 
         // Coming back to the page: what it knew shows at once, and the folders are looked at again, because the focus may have
         // come back while another page was open.
@@ -226,14 +267,18 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_disposed || _grid is not { } grid || _placeKeptFor == (grid, Session.Layout)) return;
+        if (_disposed || _grid is not { } grid || _drawn is not { } drawn) return;
 
-        // The grid keeps its place in this window: put back when it is shown again, noted as it scrolls. Another layout is
-        // another list: it starts at its top.
-        _placeKeptFor = (grid, Session.Layout);
+        // The grid keeps its place in this window: put back when it is shown again, noted as it scrolls. Another layout, order,
+        // grouping, filter or search is another list: it starts at its top. The tile size is not: the pictures stay in view.
+        var c = drawn.Choices;
+        var identity = $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {drawn.Search}";
+        if (_placeKeptFor == (grid, identity)) return;
+
+        _placeKeptFor = (grid, identity);
         try
         {
-            await JS.InvokeVoidAsync("dnShell.keepScroll", grid.Element, "gallery", Session.Layout.ToString());
+            await JS.InvokeVoidAsync("dnShell.keepScroll", grid.Element, "gallery", identity);
         }
         catch (JSDisconnectedException)
         {
@@ -249,6 +294,26 @@
         Focus.Returned -= OnReturned;
         if (_followed is not null) _followed.Changed -= OnViewerMoved;
         _viewer?.Dispose();
+        if (_narrowing is null) return;
+
+        // The box is empty when the page is opened again, and the page shows then what the box says.
+        Search.Changed -= OnSearchChanged;
+        _narrowing.Dispose();
+        _ = Session.SearchAsync("");
+    }
+
+    // ---------- the toolbar and the search ----------
+
+    private void OnSearchChanged()
+    {
+        if (Search.Path == _path) Post(() => Session.SearchAsync(Search.Text));
+    }
+
+    /// <summary>Everything that hides files goes; the order, the groups and the tile size stay.</summary>
+    private Task ShowAllAsync()
+    {
+        Search.Clear();
+        return Session.ChooseAsync(Session.Choices with { Date = GalleryDateRange.AllTime, Kinds = GalleryKinds.All, IncludeSubFolders = true });
     }
 
     private void OnModeChanged() => OnSessionChanged();
@@ -333,15 +398,18 @@
         if (ReferenceEquals(followed.Current, current) && Viewed.Of(current) != _viewed) followed.Refresh();
     }
 
-    /// <summary>Why a picture left the viewer: SFW mode hides it, or the look at the folders did not find it.</summary>
+    /// <summary>Why a picture left the viewer: SFW mode hides it, the user's filters do, or the look at the folders did not find it.</summary>
     private string WhyGone(IViewerItem item) =>
-        item is GalleryItem file && Session.IsListed(file) ? $"{item.Title} is hidden by SFW mode"
+        item is GalleryItem file && Session.IsListed(file)
+            ? ContentModes.Mode == ContentMode.Sfw && (file.Verdict.IsNsfw || Session.View is not { Knowledge.IsKnown: true })
+                ? $"{item.Title} is hidden by SFW mode"
+                : $"{item.Title} is hidden by your filters."
         : Session.View is { } view && IsIncomplete(view.State) ? $"{item.Title} is not shown any more: some gallery folders could not be read right now."
         : $"{item.Title} is no longer in your gallery folders";
 
-    /// <summary>Why the viewer has no picture left. Null while there are files: then SFW mode hides them, and the viewer says so itself.</summary>
+    /// <summary>Why the viewer has no picture left. Null while SFW mode hides them all: the viewer says so itself.</summary>
     private string? WhyEmpty() => Session.View is not { } view ? null
-        : view.Items.Count > 0 ? null
+        : view.Items.Count > 0 ? (view.Filtered.Total > 0 ? NoMatchText : null)
         : IsIncomplete(view.State) ? NothingReadText : NothingLeftText;
 
     /// <summary>

@@ -6269,8 +6269,61 @@ button.rp-title:hover {
     display: none;
 }
 
+/* The toolbar (#76): a row of its own, so the header still fits 1,000 px. It wraps between the controls, never inside one. */
+.ga-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.ga-tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.ga-tool select {
+    height: 26px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: #1f1f1f;
+    border: 1px solid #3a3a3a;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.ga-tool select:hover {
+    border-color: #4a4a4a;
+}
+
+.ga-tool input {
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.ga-tool .ga-size {
+    width: 120px;
+}
+
+/* As wide for every size: the slider must not move while it is dragged. */
+.ga-size-text {
+    min-width: 42px;
+    color: var(--text);
+}
+
 .ga-error,
 .ga-layout-problem,
+.ga-view-problem,
 .ga-mark-problem,
 .ga-no-marks,
 .ga-missing,

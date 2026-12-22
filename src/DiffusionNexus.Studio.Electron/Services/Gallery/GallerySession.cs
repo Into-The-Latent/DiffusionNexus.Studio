@@ -47,24 +47,33 @@ public sealed record GalleryKnowledgeState(GalleryKnowledgeStatus Status, string
 /// <summary>What the Gallery shows, worked out once per change and replaced as one value.</summary>
 /// <param name="Items">One item per file of the list, in its order, also those the content mode hides. Never for the screen: that is <paramref name="Shown"/>.</param>
 /// <param name="Mode">The content mode this was worked out for.</param>
-/// <param name="Shown">What the grid, the selection and the viewer get. Nothing in SFW mode while <paramref name="Knowledge"/> is not known.</param>
-/// <param name="HiddenBySfw">How many SFW mode hides because they are NSFW.</param>
+/// <param name="Shown">
+/// What the grid, the selection and the viewer get, in their order: what the content mode and the user's filters leave. Nothing in
+/// SFW mode while <paramref name="Knowledge"/> is not known. The numbers add up: <paramref name="Items"/> are
+/// <paramref name="HiddenBySfw"/>, <paramref name="Filtered"/> and these.
+/// </param>
+/// <param name="HiddenBySfw">How many SFW mode hides because they are NSFW. No other number holds them.</param>
+/// <param name="Filtered">How many of the others the toolbar and the search hide (#76).</param>
+/// <param name="Choices">The toolbar this was worked out for; its tile size says nothing.</param>
+/// <param name="Search">The search text this was worked out for; empty for none.</param>
+/// <param name="Groups">The items that start a group, with their heading; empty while nothing is grouped.</param>
 /// <param name="PicturesNotChecked">How many of the shown pictures neither the user nor the tagger has judged; 0 while nothing is known.</param>
 /// <param name="VideosNotChecked">The same of the videos. Apart, because no tagger looks at a video: only a mark makes this number smaller.</param>
 /// <param name="Pictures">How many of the shown ones are pictures; the rest are <paramref name="Videos"/>.</param>
 public sealed record GalleryView(
     GalleryListState State, IReadOnlyList<GalleryItem> Items, GalleryKnowledgeState Knowledge, ContentMode Mode,
-    IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos);
+    IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, GalleryFiltered Filtered, GalleryViewSetting Choices, string Search,
+    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos);
 
 /// <summary>
-/// The Gallery page's state in one window (#74, scoped): the layout, the selection, the items and what the content mode shows of
-/// them (#75). It lives as long as the window, so leaving the page and coming back finds everything as it was. The files come
-/// from the one <see cref="IGalleryList"/>; a file keeps its item for as long as it is listed. What is known about them comes
-/// from <see cref="IGalleryMarks"/>.
+/// The Gallery page's state in one window (#74, scoped): the layout, the toolbar's choices, the selection, the items and what the
+/// content mode (#75), the filters and the search (#76) leave of them, in order. It lives as long as the window, so leaving the
+/// page and coming back finds everything as it was. The files come from the one <see cref="IGalleryList"/>; a file keeps its
+/// item for as long as it is listed. What is known about them comes from <see cref="IGalleryMarks"/>.
 /// </summary>
 public sealed class GallerySession(
     IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews,
-    IGalleryMarks marks, IStudioDatabase database, IContentModeService modes) : IDisposable
+    IGalleryMarks marks, IStudioDatabase database, IContentModeService modes, TimeProvider clock) : IDisposable
 {
     /// <summary>The waits before a failed read of an open library is tried again, as Browse Civitai does.</summary>
     internal static readonly TimeSpan[] RetryWaits = [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
@@ -79,6 +88,24 @@ public sealed class GallerySession(
     private volatile string? _layoutProblem;
     private bool _layoutChosen;
     private int _layoutSaves;
+
+    // Set on the window's own thread, read by whoever makes the view.
+    private volatile GalleryViewSetting _choices = GalleryViewSetting.Default;
+    private volatile string _search = "";
+    private volatile string? _choicesProblem;
+    private bool _choicesMade;
+    private int _choicesSaves;
+
+    /// <summary>Everything the shown list follows from, besides the items themselves: the same again is nothing to work out.</summary>
+    /// <param name="Verdicts">How often a verdict changed.</param>
+    private readonly record struct Basis(
+        IReadOnlyList<GalleryFile> Files, GalleryKnowledgeState Knowledge, ContentMode Mode, int Verdicts, GalleryViewSetting Choices, string Search,
+        DateTime Day);
+
+    // Under the lock.
+    private Basis _basis;
+    private int _verdicts;
+    private ITimer? _midnight;
 
     // What the library said last; null while it cannot be asked. Under the lock.
     private GalleryKnowledge? _known;
@@ -146,6 +173,17 @@ public sealed class GallerySession(
 
     public GalleryLayout Layout { get; private set; }
 
+    /// <summary>What the toolbar holds. The view follows a moment later: <see cref="GalleryView.Choices"/> says for what it was made.</summary>
+    public GalleryViewSetting Choices => _choices;
+
+    /// <summary>Why the choices made last could not be saved; null when they were.</summary>
+    public string? ChoicesProblem => _choicesProblem;
+
+    /// <summary>For the tests: how many times the files were filtered, sorted and grouped.</summary>
+    internal int Arrangements => Volatile.Read(ref _arrangements);
+
+    private int _arrangements;
+
     /// <summary>Why the layout chosen last could not be saved; null when it was.</summary>
     public string? LayoutProblem => _layoutProblem;
 
@@ -162,7 +200,7 @@ public sealed class GallerySession(
     public event Action? Changed;
 
     /// <summary>
-    /// The first visit in this window: the layout is read, what the list knows already shows at once, and the folders are looked
+    /// The first visit in this window: the layout and the choices are read, what the list knows already shows at once, and the folders are looked
     /// at. Later calls get the first call's task. On the window's own thread, as <see cref="SetLayoutAsync"/>.
     /// </summary>
     public Task StartAsync() => _start ??= RunStartAsync();
@@ -171,12 +209,13 @@ public sealed class GallerySession(
     {
         try
         {
-            var layout = (await settings.LoadAsync()).Settings.GalleryLayout;
-            if (!_layoutChosen) Layout = layout;
+            var saved = (await settings.LoadAsync()).Settings;
+            if (!_layoutChosen) Layout = saved.GalleryLayout;
+            if (!_choicesMade) _choices = saved.GalleryView;
         }
         catch (Exception)
         {
-            // The default layout. That the settings cannot be read is said by the list, which needs the folders from them.
+            // The defaults. That the settings cannot be read is said by the list, which needs the folders from them.
         }
 
         if (_disposed) return;
@@ -184,8 +223,15 @@ public sealed class GallerySession(
         list.Changed += OnListChanged;
         marks.Changed += AskTheLibrary;
         database.Changed += AskTheLibrary;
-        lock (_gate) _knowledge = KnowledgeWithoutAnAnswer();
-        OnListChanged();
+        lock (_gate)
+        {
+            _knowledge = KnowledgeWithoutAnAnswer();
+            if (!_disposed) _midnight = clock.CreateTimer(_ => OnMidnight(), null, LocalMidnight.In(clock), Timeout.InfiniteTimeSpan);
+        }
+
+        await Task.Run(OnListChanged);
+        if (_disposed) return;
+
         AskTheLibrary();
         await RefreshAsync();
     }
@@ -275,9 +321,14 @@ public sealed class GallerySession(
     /// <summary>
     /// The one place that decides which mark counts: the one asked for in this window, else the library's. Under the lock.
     /// </summary>
-    private bool Judge(GalleryItem item) => item.Judge(_known, _knowledge.WhyNotKnown,
-        _asked.TryGetValue(item.Key, out var asked) ? asked.IsNsfw
-        : _known is not null && _known.Marks.TryGetValue(item.Key, out var isNsfw) ? isNsfw : null);
+    private bool Judge(GalleryItem item)
+    {
+        var isChanged = item.Judge(_known, _knowledge.WhyNotKnown,
+            _asked.TryGetValue(item.Key, out var asked) ? asked.IsNsfw
+            : _known is not null && _known.Marks.TryGetValue(item.Key, out var isNsfw) ? isNsfw : null);
+        if (isChanged) _verdicts++;
+        return isChanged;
+    }
 
     /// <summary>Reads the tags of the picture's rating, unless they are known. A read that fails is tried at the next call.</summary>
     public async Task LoadTagsAsync(GalleryItem item)
@@ -327,6 +378,92 @@ public sealed class GallerySession(
         Raise();
     }
 
+    /// <summary>
+    /// The toolbar's choices: they count at once and for this session, also when they cannot be saved (<see cref="ChoicesProblem"/>
+    /// then says why). The view is worked out on the thread pool. The task ends when both is done. On the window's own thread.
+    /// </summary>
+    public Task ChooseAsync(GalleryViewSetting choices)
+    {
+        ArgumentNullException.ThrowIfNull(choices);
+        if (choices == _choices) return Task.CompletedTask;
+
+        var arranges = !choices.ArrangesLike(_choices);
+        (_choices, _choicesMade) = (choices, true);
+        if (!arranges) Raise();
+        return Task.WhenAll(arranges ? ArrangeAsync() : Task.CompletedTask, SaveChoicesAsync());
+    }
+
+    /// <summary>The slider moves: the tiles follow, and nothing is saved before <see cref="SaveChoicesAsync"/>. On the window's own thread.</summary>
+    public void SetTileSize(int size)
+    {
+        var choices = _choices with { TileSize = size };
+        if (choices == _choices) return;
+
+        (_choices, _choicesMade) = (choices, true);
+        Raise();
+    }
+
+    /// <summary>Saves the choices as they are now. On the window's own thread.</summary>
+    public async Task SaveChoicesAsync()
+    {
+        var save = ++_choicesSaves;
+        string? problem = null;
+        try
+        {
+            await settings.SaveGalleryViewAsync(_choices, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            problem = ex.Message;
+        }
+
+        // The last save is the one that counts: it wrote every choice.
+        if (save != _choicesSaves || problem == _choicesProblem) return;
+
+        _choicesProblem = problem;
+        Raise();
+    }
+
+    /// <summary>What the search box narrows the page by; empty for nothing. Never saved. On the window's own thread.</summary>
+    public Task SearchAsync(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (text == _search) return Task.CompletedTask;
+
+        _search = text;
+        return ArrangeAsync();
+    }
+
+    // Two changes in a row: whoever comes second finds the view made of both.
+    private Task ArrangeAsync() => Task.Run(() =>
+    {
+        bool isChanged;
+        lock (_gate)
+        {
+            // Before the start there is nothing to arrange; the first view is made of these choices.
+            if (_disposed || _view is null) return;
+
+            isChanged = Rebuild();
+        }
+
+        if (isChanged) Raise();
+    });
+
+    // "Today" is another day, and so is the first one of a date range.
+    private void OnMidnight()
+    {
+        bool isChanged;
+        lock (_gate)
+        {
+            if (_disposed) return;
+
+            isChanged = _view is not null && Rebuild();
+            _midnight?.Change(LocalMidnight.In(clock), Timeout.InfiniteTimeSpan);
+        }
+
+        if (isChanged) Raise();
+    }
+
     /// <summary>Reads the sizes of the pictures whose size is not known yet, off the caller's thread.</summary>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/>: the tiles are not wanted any more. What was read stays known.</exception>
     public async Task PrepareAsync(IReadOnlyList<GalleryItem> items, CancellationToken ct = default)
@@ -361,13 +498,14 @@ public sealed class GallerySession(
 
     /// <summary>
     /// Makes the view new from what is known: once per change and never in a render, because it goes over every file. Under the
-    /// lock. What is the same stays the same instance, so an import batch that says nothing new draws nothing.
+    /// lock. The files, less what the content mode hides, less what the user's filters hide, sorted and grouped. What is the same
+    /// stays the same instance, so an import batch that says nothing new draws nothing.
     /// </summary>
     /// <param name="judge">What is known about the files changed. Other files than before are always judged.</param>
     /// <returns>Whether anything is different.</returns>
     private bool Rebuild(bool judge = false)
     {
-        var (state, mode) = (list.Current, modes.Mode);
+        var (state, mode, now) = (list.Current, modes.Mode, clock.GetLocalNow().DateTime);
         var items = ItemsOf(state);
         var changed = false;
 
@@ -378,11 +516,30 @@ public sealed class GallerySession(
             foreach (var item in items) changed |= Judge(item);
         }
 
+        // Another tile size, or a setting that says the same again, is no other arrangement.
+        var choices = _view is not null && _choices.ArrangesLike(_view.Choices) ? _view.Choices : _choices;
+        var basis = new Basis(state.Files, _knowledge, mode, _verdicts, choices, _search, now.Date);
+        if (_view is not null && basis == _basis)
+        {
+            // Only something about the look itself may be new, such as why it failed.
+            if (_view.State == state) return changed;
+
+            Volatile.Write(ref _view, _view with { State = state });
+            return true;
+        }
+
+        _basis = basis;
+        _arrangements++;
+
         // Without the library nobody can tell which files are NSFW: then SFW mode shows none.
         var visible = mode == ContentMode.Sfw && !_knowledge.IsKnown
             ? new VisibleSet<GalleryItem>([], 0)
             : ContentRules.Filter(items, i => i.Verdict.IsNsfw, mode);
-        var shown = _view is { } before && before.Shown.SequenceEqual(visible.Items) ? before.Shown : visible.Items;
+        var arranged = GalleryArrange.Arrange(visible.Items, static i => i.File, choices, basis.Search, now, clock.LocalTimeZone);
+        var shown = _view is { } before && before.Shown.SequenceEqual(arranged.Items) ? before.Shown : arranged.Items;
+        IReadOnlyDictionary<GalleryItem, GalleryGroup> groups = arranged.Groups.ToDictionary(g => arranged.Items[g.Start]);
+        if (_view is not null && _view.Groups.Count == groups.Count && _view.Groups.All(g => groups.TryGetValue(g.Key, out var group) && group == g.Value))
+            groups = _view.Groups;
         var (videos, videosNotChecked, picturesNotChecked) = (0, 0, 0);
         foreach (var item in shown)
         {
@@ -394,7 +551,8 @@ public sealed class GallerySession(
         }
 
         var view = new GalleryView(
-            state, items, _knowledge, mode, shown, visible.HiddenCount, picturesNotChecked, videosNotChecked, shown.Count - videos, videos);
+            state, items, _knowledge, mode, shown, visible.HiddenCount, arranged.Filtered, choices, basis.Search, groups,
+            picturesNotChecked, videosNotChecked, shown.Count - videos, videos);
         if (view == _view) return changed;
 
         Volatile.Write(ref _view, view);
@@ -517,7 +675,12 @@ public sealed class GallerySession(
 
     public void Dispose()
     {
-        lock (_gate) _disposed = true;
+        lock (_gate)
+        {
+            _disposed = true;
+            _midnight?.Dispose();
+        }
+
         _life.Cancel();
         list.Changed -= OnListChanged;
         marks.Changed -= AskTheLibrary;

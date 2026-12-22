@@ -18,8 +18,12 @@ public sealed class GallerySessionTests : IDisposable
     private readonly FakeGalleryMarks _marks = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
+    private readonly ManualClock _clock = new(LocalNoon);
     private readonly GalleryList _list;
     private readonly GallerySession _session;
+
+    // 22 December 2026, noon, wherever the tests run.
+    private static DateTimeOffset LocalNoon => new(new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Local));
 
     public GallerySessionTests()
     {
@@ -35,7 +39,7 @@ public sealed class GallerySessionTests : IDisposable
     }
 
     private GallerySession NewSession(IGalleryList list) =>
-        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode);
+        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, _clock);
 
     private IEnumerable<string> Titles => _session.View!.Items.Select(i => i.Title);
 
@@ -342,6 +346,296 @@ public sealed class GallerySessionTests : IDisposable
         await start;
 
         _session.Layout.Should().Be(GalleryLayout.Grid);
+    }
+
+    // ---------- the toolbar and the search (#76) ----------
+
+    /// <summary>Ten files over four folders and two years; three of them NSFW. Today is 22 December 2026.</summary>
+    private void TenFiles()
+    {
+        _marks.Rate(_fixture.Created(_fixture.Picture("fox 1.png"), "2026-12-22 08:00"), "explicit");
+        _fixture.Created(_fixture.Picture("fox 2.png"), "2026-12-22 09:00");
+        _fixture.Created(_fixture.Picture(@"portraits\Fox 3.png"), "2026-12-21 23:59");
+        _fixture.Created(_fixture.Picture(@"portraits\cat 1.png"), "2026-12-01 10:00");
+        _fixture.Created(_fixture.Video(@"portraits\cat 2.mp4"), "2026-12-01 11:00");
+        _marks.Rate(_fixture.Created(_fixture.Picture(@"portraits\old\cat 3.png"), "2026-05-01 10:00"), "questionable");
+        _fixture.Created(_fixture.Picture(@"portraits\old\png.png"), "2025-05-01 10:00");
+        _fixture.Created(_fixture.Video("fox 4.mp4"), "2025-05-02 10:00");
+        _marks.Mark(_fixture.Created(_fixture.Video(@"clips\dog.mp4"), "2025-05-03 10:00"), true);
+        _fixture.Created(_fixture.Picture(@"clips\dog.png"), "2024-12-31 23:59");
+    }
+
+    private static readonly GalleryViewSetting Default = GalleryViewSetting.Default;
+
+    [Fact]
+    public async Task TheChoices_AreReadAtTheStart_AndSavedOnEachChange()
+    {
+        TenFiles();
+        _settings.Settings = _settings.Settings with { GalleryView = Default with { Sort = GallerySort.NameAToZ, Kinds = GalleryKinds.Videos, TileSize = 240 } };
+        await StartedAsync();
+
+        _session.Choices.TileSize.Should().Be(240);
+        Shown.Should().Equal("cat 2.mp4", "dog.mp4", "fox 4.mp4");
+
+        await _session.ChooseAsync(_session.Choices with { Sort = GallerySort.NameZToA });
+        await _session.ChooseAsync(_session.Choices with { Sort = GallerySort.NameZToA });
+
+        Shown.Should().Equal("fox 4.mp4", "dog.mp4", "cat 2.mp4");
+        _settings.SavedGalleryViews.Should().Equal(Default with { Sort = GallerySort.NameZToA, Kinds = GalleryKinds.Videos, TileSize = 240 });
+        _settings.SavedLayouts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ChoicesMadeBeforeTheSettingsWereRead_Count()
+    {
+        TenFiles();
+        _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var start = _session.StartAsync();
+
+        await _session.ChooseAsync(Default with { Group = GalleryGrouping.Year });
+        _settings.Settings = _settings.Settings with { GalleryView = Default };
+        _settings.LoadGate.SetResult();
+        await start;
+
+        _session.View!.Choices.Group.Should().Be(GalleryGrouping.Year);
+    }
+
+    [Fact]
+    public async Task ChoicesThatCannotBeSaved_AreUsedAllTheSame_AndItIsSaid()
+    {
+        TenFiles();
+        await StartedAsync();
+        var changes = 0;
+        _session.Changed += () => Interlocked.Increment(ref changes);
+
+        _settings.SaveError = new IOException("The disk is full.");
+        await _session.ChooseAsync(Default with { Kinds = GalleryKinds.Videos });
+        _session.ChoicesProblem.Should().Be("The disk is full.");
+        Shown.Should().HaveCount(3);
+        changes.Should().Be(2, "the list, and the sentence");
+
+        _settings.SaveError = null;
+        await _session.ChooseAsync(Default);
+        _session.ChoicesProblem.Should().BeNull();
+        _session.LayoutProblem.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TheSlider_ChangesTheSizeAtOnce_AndSavesWhenItIsLetGo()
+    {
+        TenFiles();
+        await StartedAsync();
+        var (view, arrangements, changes) = (_session.View, _session.Arrangements, 0);
+        _session.Changed += () => Interlocked.Increment(ref changes);
+
+        foreach (var size in new[] { 200, 220, 220, 240 }) _session.SetTileSize(size);
+        (_session.Choices.TileSize, changes).Should().Be((240, 3));
+        _settings.SavedGalleryViews.Should().BeEmpty();
+        await _session.SaveChoicesAsync();
+
+        _settings.SavedGalleryViews.Should().Equal(Default with { TileSize = 240 });
+        _session.View.Should().BeSameAs(view, "the same files in the same order");
+        _session.Arrangements.Should().Be(arrangements);
+    }
+
+    // Every number the page shows comes from the view: all files are what SFW mode hides, what the filters hide and what is shown.
+    [Theory]
+    [InlineData(ContentMode.Nsfw)]
+    [InlineData(ContentMode.Sfw)]
+    public async Task TheNumbersAddUp_WhateverIsChosen(ContentMode mode)
+    {
+        TenFiles();
+        _mode.Mode = mode;
+        await StartedAsync();
+        var nsfw = _session.View!.Items.Where(i => i.Verdict.IsNsfw).ToHashSet();
+        nsfw.Should().HaveCount(3);
+
+        foreach (var date in Enum.GetValues<GalleryDateRange>())
+        foreach (var kinds in Enum.GetValues<GalleryKinds>())
+        foreach (var subFolders in new[] { true, false })
+        foreach (var search in new[] { "", "fox", "png", "zebra" })
+        {
+            await _session.ChooseAsync(Default with { Date = date, Kinds = kinds, IncludeSubFolders = subFolders, Group = GalleryGrouping.Month });
+            await _session.SearchAsync(search);
+
+            var view = _session.View!;
+            (view.HiddenBySfw + view.Filtered.Total + view.Shown.Count).Should().Be(10);
+            view.HiddenBySfw.Should().Be(mode == ContentMode.Sfw ? 3 : 0, "SFW mode's number is of all files, whatever the filters hide");
+            (view.Pictures + view.Videos).Should().Be(view.Shown.Count);
+            view.Groups.Values.Sum(g => g.Count).Should().Be(view.Shown.Count);
+            if (mode == ContentMode.Sfw) view.Shown.Should().NotContain(i => nsfw.Contains(i));
+        }
+    }
+
+    // The old number told nobody that some of the hidden ones are NSFW, and this one must not either.
+    [Fact]
+    public async Task InSfwMode_AFilterCountsNothingThatSfwModeHides()
+    {
+        TenFiles();
+        _mode.Mode = ContentMode.Sfw;
+        await StartedAsync();
+
+        await _session.ChooseAsync(Default with { Kinds = GalleryKinds.Videos });
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 5, 0, 0), "seven pictures, of which two are NSFW");
+        await _session.ChooseAsync(Default with { Date = GalleryDateRange.ThisYear });
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 3, 0), "four, of which one is NSFW");
+        await _session.ChooseAsync(Default);
+        await _session.SearchAsync("dog");
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 6));
+        Shown.Should().Equal("dog.png");
+    }
+
+    [Fact]
+    public async Task AGroup_HasItsHeadingAtItsFirstItem()
+    {
+        TenFiles();
+        await StartedAsync();
+
+        await _session.ChooseAsync(Default with { Group = GalleryGrouping.Folder, Sort = GallerySort.NameAToZ });
+
+        var view = _session.View!;
+        view.Shown.Where(view.Groups.ContainsKey).Select(i => (i.Title, view.Groups[i].Heading)).Should().Equal(
+            ("fox 1.png", "gallery · 3"), ("dog.mp4", @"gallery\clips · 2"), ("cat 1.png", @"gallery\portraits · 3"), ("cat 3.png", @"gallery\portraits\old · 2"));
+    }
+
+    // The name without its extension, as the old app: "png" is no search for every picture.
+    [Fact]
+    public async Task TheSearch_ReadsNothing_AndIsNotSaved()
+    {
+        TenFiles();
+        await StartedAsync();
+        var (reads, loads) = (_marks.Reads, _settings.LoadCalls);
+
+        await _session.SearchAsync("png");
+        Shown.Should().Equal("png.png");
+        await _session.SearchAsync("FOX");
+        Shown.Should().Equal("fox 2.png", "fox 1.png", "Fox 3.png", "fox 4.mp4");
+        _session.View!.Search.Should().Be("FOX");
+        await _session.SearchAsync("");
+        Shown.Should().HaveCount(10);
+
+        (_marks.Reads, _settings.LoadCalls, _settings.SavedGalleryViews.Count).Should().Be((reads, loads, 0));
+    }
+
+    [Fact]
+    public async Task ASearchFromBeforeTheStart_NarrowsTheFirstView()
+    {
+        TenFiles();
+        await _session.SearchAsync("cat");
+        _session.View.Should().BeNull();
+
+        await _session.StartAsync();
+
+        Shown.Should().Equal("cat 2.mp4", "cat 1.png", "cat 3.png");
+    }
+
+    [Fact]
+    public async Task AMark_IsCountedBySfwMode_NotByTheFilters()
+    {
+        TenFiles();
+        _mode.Mode = ContentMode.Sfw;
+        await StartedAsync();
+        await _session.ChooseAsync(Default with { Date = GalleryDateRange.Last10Days });
+        Shown.Should().Equal("fox 2.png", "Fox 3.png");
+
+        await _session.MarkAsync([Item("fox 2.png"), Item("cat 1.png")], true);
+
+        var view = _session.View!;
+        Shown.Should().Equal("Fox 3.png");
+        (view.HiddenBySfw, view.Filtered.Total).Should().Be((5, 4));
+    }
+
+    // ---------- when it is worked out ----------
+
+    /// <summary>A clock whose reader waits: the arranging asks for the time, so it can be held in the middle.</summary>
+    private sealed class HeldClock : TimeProvider
+    {
+        public ManualResetEventSlim? Hold { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Hold?.Wait(TimeSpan.FromSeconds(10));
+            return LocalNoon.ToUniversalTime();
+        }
+    }
+
+    [Fact]
+    public async Task AChange_IsWorkedOutOffTheCallersThread()
+    {
+        TenFiles();
+        var clock = new HeldClock();
+        using var session = new GallerySession(
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, clock);
+        await session.StartAsync();
+        await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
+        var before = session.View;
+        using var hold = new ManualResetEventSlim();
+        clock.Hold = hold;
+
+        var choose = session.ChooseAsync(Default with { Kinds = GalleryKinds.Videos });
+        var search = session.SearchAsync("fox");
+
+        (choose.IsCompleted, search.IsCompleted).Should().Be((false, false), "the window goes on meanwhile");
+        session.Choices.Kinds.Should().Be(GalleryKinds.Videos, "the toolbar shows it at once");
+        session.View.Should().BeSameAs(before);
+        hold.Set();
+        await Task.WhenAll(choose, search);
+        session.View!.Shown.Select(i => i.Title).Should().Equal("fox 4.mp4");
+    }
+
+    [Fact]
+    public async Task NothingNew_IsNotWorkedOutAgain()
+    {
+        TenFiles();
+        await StartedAsync();
+        await _session.ChooseAsync(Default with { Group = GalleryGrouping.Day });
+        var (view, arrangements) = (_session.View, _session.Arrangements);
+
+        await _session.RefreshAsync();
+        await _session.SearchAsync("");
+        await _session.ChooseAsync(_session.Choices with { TileSize = 300 });
+        await _session.MarkAsync([Item("fox 1.png")], null);
+        _ = _session.View;
+
+        _session.Arrangements.Should().Be(arrangements);
+        _session.View.Should().BeSameAs(view);
+
+        // The same files in the same groups: the grid is given the lists it has.
+        _marks.Rate(Path.Combine(_fixture.Root, "fox 2.png"), "general");
+        _marks.RaiseChanged();
+        await Wait.Until(() => !ReferenceEquals(_session.View, view), "the new rating");
+        _session.View!.Shown.Should().BeSameAs(view!.Shown);
+        _session.View.Groups.Should().BeSameAs(view.Groups);
+        _session.View.PicturesNotChecked.Should().Be(view.PicturesNotChecked - 1);
+    }
+
+    [Fact]
+    public async Task ANewDay_RegroupsAndMovesTheDateRange()
+    {
+        TenFiles();
+        await StartedAsync();
+        await _session.ChooseAsync(Default with { Group = GalleryGrouping.Day, Date = GalleryDateRange.Last10Days, Sort = GallerySort.OldestFirst });
+        IEnumerable<string> Headings() => _session.View!.Shown.Where(_session.View.Groups.ContainsKey).Select(i => _session.View.Groups[i].Heading);
+        Headings().Should().Equal("Yesterday · 1", "Today · 2");
+        var changes = 0;
+        _session.Changed += () => Interlocked.Increment(ref changes);
+
+        _clock.Advance(TimeSpan.FromHours(11.9));
+        changes.Should().Be(0);
+        _clock.Advance(TimeSpan.FromHours(0.2));
+        changes.Should().Be(1);
+        Headings().Should().Equal("Dec 21 · 1", "Yesterday · 2");
+
+        // And the day after, and so on: on 1 January the range starts at 22 December, on 2 January after it.
+        for (var day = 0; day < 9; day++) _clock.Advance(TimeSpan.FromDays(1));
+        Headings().Should().Equal("Dec 22, 2026 · 2");
+        _session.View!.Filtered.Older.Should().Be(8);
+        _clock.Advance(TimeSpan.FromDays(1));
+        Shown.Should().BeEmpty();
+        _clock.Timers.Should().Be(1);
+
+        _session.Dispose();
+        _clock.Timers.Should().Be(0);
     }
 
     // ---------- what is NSFW (#75) ----------

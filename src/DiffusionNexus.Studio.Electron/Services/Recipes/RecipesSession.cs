@@ -169,7 +169,7 @@ public sealed class RecipesSession(
             started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _listStart = started.Task;
             _day = clock.GetLocalNow().Date;
-            _midnight = clock.CreateTimer(_ => OnMidnight(), null, UntilMidnight(), Timeout.InfiniteTimeSpan);
+            _midnight = clock.CreateTimer(_ => OnMidnight(), null, LocalMidnight.In(clock), Timeout.InfiniteTimeSpan);
         }
 
         // Outside the lock: the read raises Changed, and a listener must never run under it.
@@ -394,18 +394,8 @@ public sealed class RecipesSession(
         lock (_gate)
         {
             if (!_disposed)
-                _midnight?.Change(UntilMidnight(), Timeout.InfiniteTimeSpan);
+                _midnight?.Change(LocalMidnight.In(clock), Timeout.InfiniteTimeSpan);
         }
-    }
-
-    /// <summary>From now to the next local midnight; at least a moment, so a timer that fires early simply fires again.</summary>
-    private TimeSpan UntilMidnight()
-    {
-        var now = clock.GetLocalNow();
-        var midnight = now.Date.AddDays(1);
-        var next = new DateTimeOffset(midnight, clock.LocalTimeZone.GetUtcOffset(midnight));
-        var due = next - now;
-        return due > TimeSpan.FromMilliseconds(1) ? due : TimeSpan.FromMilliseconds(1);
     }
 
     // ---------- what is installed ----------

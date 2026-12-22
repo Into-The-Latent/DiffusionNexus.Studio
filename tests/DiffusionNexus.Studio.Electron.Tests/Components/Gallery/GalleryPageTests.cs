@@ -33,7 +33,9 @@ public class GalleryPageTests : BunitContext
     private readonly FakeGalleryMarks _marks = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly GalleryList _list;
-    private readonly ManualClock _clock = new(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+
+    // 22 December 2026, noon, wherever the tests run.
+    private readonly ManualClock _clock = new(new DateTimeOffset(new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Local)));
 
     // When set, a look at the folders waits for it.
     private ManualResetEventSlim? _hold;
@@ -55,7 +57,9 @@ public class GalleryPageTests : BunitContext
         Services.AddSingleton<IStudioDatabase>(_database);
         Services.AddSingleton(new DatasetMediaKeys());
         Services.AddSingleton(new DatasetPreviews(_fixture.Previews));
+        Services.AddSingleton<TimeProvider>(_clock);
         Services.AddScoped<GallerySession>();
+        Services.AddScoped<PageSearch>();
         Services.AddScoped<WindowFocus>();
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions(_clock));
@@ -1099,7 +1103,430 @@ public class GalleryPageTests : BunitContext
         SelectTile(cut, 0, 1);
 
         Eventually(cut, () => JSInterop.Invocations["dnShell.keepScroll"].Select(i => (i.Arguments[1], i.Arguments[2]))
-            .Should().Equal(("gallery", "Showcase"), ("gallery", "Grid")));
+            .Should().Equal(("gallery", "Showcase NewestFirst AllTime None All True "), ("gallery", "Grid NewestFirst AllTime None All True ")));
+    }
+
+    // ---------- the toolbar and the search (#76) ----------
+
+    /// <summary>Eight files; today is 22 December 2026. Newest first: today, night (NSFW), portrait, old video, old, older, clip, first.</summary>
+    private void EightFiles()
+    {
+        _fixture.Created(_fixture.Picture("today.png"), "2026-12-22 08:00");
+        _marks.Rate(_fixture.Created(_fixture.Picture("night.png"), "2026-12-21 23:00"), "explicit");
+        _fixture.Created(_fixture.Picture(@"portraits\portrait.png"), "2026-12-21 10:00");
+        _fixture.Created(_fixture.Video("old video.mp4"), "2026-11-01 10:00");
+        _fixture.Created(_fixture.Picture("old.png"), "2026-10-31 10:00");
+        _marks.Rate(_fixture.Created(_fixture.Picture(@"portraits\older.png"), "2026-01-01 00:00"), "questionable");
+        _fixture.Created(_fixture.Video(@"portraits\clip.mp4"), "2025-06-01 10:00");
+        _fixture.Created(_fixture.Picture("first.png"), "2024-06-01 10:00");
+    }
+
+    private IRenderedComponent<IComponent> RenderEight(ContentMode mode = ContentMode.Nsfw)
+    {
+        EightFiles();
+        _mode.Mode = mode;
+        var cut = RenderWithTiles(mode == ContentMode.Sfw ? 6 : 8);
+        Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
+        return cut;
+    }
+
+    // On the page's dispatcher: it is drawn again from other threads, and an element found before that has no handler any more.
+    private static void Choose(IRenderedComponent<IComponent> cut, string control, object value) =>
+        cut.InvokeAsync(() => cut.Find($".ga-tools .{control}").Change(value)).GetAwaiter().GetResult();
+
+    private static void Press(IRenderedComponent<IComponent> cut, string button) =>
+        cut.InvokeAsync(() => cut.Find(button).Click()).GetAwaiter().GetResult();
+
+    private static void Slide(IRenderedComponent<IComponent> cut, int size) =>
+        cut.InvokeAsync(() => cut.Find(".ga-tools .ga-size").Input(size.ToString())).GetAwaiter().GetResult();
+
+    /// <summary>What shell.js does in the browser: it finds every group near the view. A group is a block of its own.</summary>
+    private static Task DrawAll(IRenderedComponent<IComponent> cut) =>
+        cut.InvokeAsync(() => cut.FindComponent<SelectableGrid<GalleryItem>>().Instance.NearAsync(0, 99, 20));
+
+    private PageSearch Search => Services.GetRequiredService<PageSearch>();
+
+    private Task Type(IRenderedComponent<IComponent> cut, string text) => cut.InvokeAsync(() => Search.SetText(text));
+
+    private static IEnumerable<string> Headings(IRenderedComponent<IComponent> cut) => cut.FindAll(".sgrid-heading").Select(h => h.TextContent);
+
+    private static string? Value(IRenderedComponent<IComponent> cut, string control) => cut.Find($".ga-tools .{control}").GetAttribute("value");
+
+    [Fact]
+    public async Task EachControl_ChangesTheGrid_AndSaves_AndIsBackInANewWindow()
+    {
+        var cut = RenderEight();
+        (Value(cut, "ga-sort"), Value(cut, "ga-date"), Value(cut, "ga-group"), Value(cut, "ga-kinds"), Value(cut, "ga-size"))
+            .Should().Be(("NewestFirst", "AllTime", "None", "All", "180"));
+        cut.Find(".ga-sub-folders").HasAttribute("checked").Should().BeTrue();
+        cut.FindAll(".ga-filtered, .sgrid-heading").Should().BeEmpty();
+
+        Choose(cut, "ga-sort", "NameZToA");
+        Eventually(cut, () => Names(cut).First().Should().Be("today.png"));
+        Eventually(cut, () => Names(cut).Last().Should().Be("clip.mp4"));
+        Choose(cut, "ga-date", "ThisYear");
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "portrait.png", "older.png", "old.png", "old video.mp4", "night.png"));
+        Choose(cut, "ga-kinds", "Pictures");
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "portrait.png", "older.png", "old.png", "night.png"));
+        Choose(cut, "ga-sub-folders", false);
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png", "night.png"));
+        Choose(cut, "ga-group", "Month");
+        Eventually(cut, () => Headings(cut).Should().Equal("December 2026 · 2", "October 2026 · 1"));
+        Slide(cut, 240);
+        Eventually(cut, () => cut.Find(".sgrid-tile").GetAttribute("style").Should().Contain("height:240px"));
+        cut.Find(".ga-size-text").TextContent.Should().Be("240 px");
+        _settings.SavedGalleryViews.Should().HaveCount(5, "the slider is still held");
+        Choose(cut, "ga-size", "240");
+
+        var all = new GalleryViewSetting(GallerySort.NameZToA, GalleryDateRange.ThisYear, GalleryGrouping.Month, GalleryKinds.Pictures, false, 240);
+        Eventually(cut, () => _settings.SavedGalleryViews.Should().HaveCount(6));
+        _settings.Settings.GalleryView.Should().Be(all);
+
+        // The page opened again, and then another window: a session of its own.
+        await DisposeComponentsAsync();
+        Eventually(RenderWithTiles(3), () => Session.Choices.Should().Be(all));
+        using var other = new GallerySession(
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, _clock);
+        await other.StartAsync();
+        other.Choices.Should().Be(all);
+        other.View!.Shown.Select(i => i.Title).Should().Equal("today.png", "night.png", "old.png");
+    }
+
+    [Fact]
+    public void TheSavedChoices_AreWhatTheToolbarShows_FromTheFirstTileOn()
+    {
+        EightFiles();
+        _settings.Settings = _settings.Settings with
+        {
+            GalleryView = new GalleryViewSetting(GallerySort.OldestFirst, GalleryDateRange.Last6Months, GalleryGrouping.Folder, GalleryKinds.All, true, 300)
+        };
+
+        var cut = RenderWithTiles(5);
+
+        (Value(cut, "ga-sort"), Value(cut, "ga-date"), Value(cut, "ga-group"), Value(cut, "ga-size")).Should().Be(("OldestFirst", "Last6Months", "Folder", "300"));
+        Names(cut).Should().Equal("old.png", "old video.mp4", "night.png", "today.png", "portrait.png");
+        Headings(cut).Should().Equal("gallery · 4", @"gallery\portraits · 1");
+    }
+
+    [Fact]
+    public void AChoiceThatCannotBeSaved_IsUsedAllTheSame_AndSaid()
+    {
+        var cut = RenderEight();
+        _settings.SaveError = new IOException("The disk is full.");
+
+        Choose(cut, "ga-kinds", "Videos");
+
+        Eventually(cut, () => Note(cut, ".ga-view-problem").Should().Be("The view could not be saved: The disk is full."));
+        Names(cut).Should().Equal("old video.mp4", "clip.mp4");
+        _settings.SaveError = null;
+        Choose(cut, "ga-kinds", "All");
+        Eventually(cut, () => Note(cut, ".ga-view-problem").Should().BeNull());
+    }
+
+    // What the user can read on the page: header, "Select all N", the SFW note and the filter line are all eight files, always.
+    [Theory]
+    [InlineData(ContentMode.Nsfw, "AllTime", "All", true, "", 8, null)]
+    [InlineData(ContentMode.Sfw, "AllTime", "All", true, "", 6, null)]
+    [InlineData(ContentMode.Nsfw, "Last30Days", "All", true, "", 3, "Your filters hide 5: 5 older than Last 30 days.")]
+    [InlineData(ContentMode.Sfw, "Last30Days", "All", true, "", 2, "Your filters hide 4: 4 older than Last 30 days.")]
+    [InlineData(ContentMode.Nsfw, "Last30Days", "Pictures", true, "", 3, "Your filters hide 5: 3 older than Last 30 days, 2 videos.")]
+    [InlineData(ContentMode.Nsfw, "ThisYear", "Videos", true, "", 1, "Your filters hide 7: 6 pictures, 1 older than This year.")]
+    [InlineData(ContentMode.Nsfw, "AllTime", "All", false, "", 5, "Your filters hide 3: 3 in sub-folders.")]
+    [InlineData(ContentMode.Sfw, "ThisYear", "Pictures", false, "", 2, "Your filters hide 4: 2 in sub-folders, 1 video, 1 older than This year.")]
+    [InlineData(ContentMode.Nsfw, "AllTime", "All", true, "old", 3, "Your filters hide 5: 5 by the search.")]
+    [InlineData(ContentMode.Sfw, "AllTime", "All", true, "old", 2, "Your filters hide 4: 4 by the search.")]
+    [InlineData(ContentMode.Sfw, "Last6Months", "Pictures", true, "t", 2, "Your filters hide 4: 2 videos, 1 older than Last 6 months, 1 by the search.")]
+    public async Task EveryNumberAgrees(ContentMode mode, string date, string kinds, bool subFolders, string search, int shown, string? filters)
+    {
+        var cut = RenderEight(mode);
+
+        Choose(cut, "ga-date", date);
+        Choose(cut, "ga-kinds", kinds);
+        Choose(cut, "ga-sub-folders", subFolders);
+        await Type(cut, search);
+
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(shown));
+        Eventually(cut, () => Note(cut, ".ga-filtered").Should().Be(filters is null ? null : filters + " Show all"));
+        Note(cut, ".sbar-all").Should().Be($"Select all {shown}");
+        NumbersIn(Note(cut, ".ga-count")).Sum().Should().Be(shown);
+        Note(cut, ".hidden-note").Should().Be(mode == ContentMode.Sfw ? "2 hidden by SFW mode" : null);
+        (shown + NumbersIn(Note(cut, ".hidden-note")).Sum() + NumbersIn(filters).FirstOrDefault()).Should().Be(8);
+        NumbersIn(System.Text.RegularExpressions.Regex.Replace(filters ?? "", "Last [0-9]+", "")).Skip(1).Sum().Should().Be(NumbersIn(filters).FirstOrDefault());
+        if (mode == ContentMode.Sfw) cut.Markup.Should().NotContain("night").And.NotContain("older.png");
+        if (search.Length > 0) Note(cut, ".search-note").Should().Contain($"{shown} of ").And.Contain($"match \"{search}\"");
+    }
+
+    private static IEnumerable<int> NumbersIn(string? text) =>
+        System.Text.RegularExpressions.Regex.Matches(text ?? "", "[0-9]+").Select(m => int.Parse(m.Value));
+
+    // The plan's example, and one of each.
+    [Theory]
+    [InlineData(0, 208, 29000, 0, GalleryKinds.Pictures, GalleryDateRange.Last30Days, "Your filters hide 29,208: 29,000 older than Last 30 days, 208 videos.")]
+    [InlineData(1, 1, 1, 1, GalleryKinds.Videos, GalleryDateRange.Last10Days, "Your filters hide 4: 1 in sub-folders, 1 picture, 1 older than Last 10 days, 1 by the search.")]
+    [InlineData(0, 2, 0, 0, GalleryKinds.Videos, GalleryDateRange.AllTime, "Your filters hide 2: 2 pictures.")]
+    [InlineData(0, 0, 0, 0, GalleryKinds.Videos, GalleryDateRange.ThisYear, null)]
+    public void TheFilterLine_NamesEachFilterThatHides(int inSubFolders, int kind, int older, int bySearch, GalleryKinds kinds, GalleryDateRange date, string? text) =>
+        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date })
+            .Should().Be(text);
+
+    [Fact]
+    public async Task ShowAll_ShowsEverything_AndKeepsTheOrderTheGroupsAndTheSize()
+    {
+        var cut = RenderEight();
+        Choose(cut, "ga-sort", "OldestFirst");
+        Choose(cut, "ga-group", "Year");
+        Choose(cut, "ga-date", "Last30Days");
+        Choose(cut, "ga-kinds", "Pictures");
+        Choose(cut, "ga-sub-folders", false);
+        Slide(cut, 120);
+        await Type(cut, "o");
+        Eventually(cut, () => Names(cut).Should().Equal("today.png"));
+
+        Press(cut, ".ga-show-all");
+
+        Eventually(cut, () => Note(cut, ".sbar-all").Should().Be("Select all 8"));
+        cut.FindAll(".ga-filtered, .search-note").Should().BeEmpty();
+        Search.Text.Should().BeEmpty();
+        Headings(cut).Should().Equal("2024 · 1", "2025 · 1", "2026 · 6");
+        Session.Choices.Should().Be(new GalleryViewSetting(GallerySort.OldestFirst, GalleryDateRange.AllTime, GalleryGrouping.Year, GalleryKinds.All, true, 120));
+        _settings.Settings.GalleryView.Should().Be(Session.Choices);
+        (Value(cut, "ga-date"), Value(cut, "ga-kinds")).Should().Be(("AllTime", "All"));
+    }
+
+    [Theory]
+    [InlineData(ContentMode.Nsfw)]
+    [InlineData(ContentMode.Sfw)]
+    public async Task WhenTheFiltersHideEverything_ItSaysSo_AndTheToolbarStays(ContentMode mode)
+    {
+        var cut = RenderEight(mode);
+        SelectTile(cut, 0, 1);
+        var toolbar = cut.FindComponent<GalleryToolbar>().Instance;
+
+        await Type(cut, "zebra");
+
+        Eventually(cut, () => Note(cut, ".ga-no-match").Should().Be("Nothing matches your filters."));
+        cut.FindAll(".sgrid, .sbar, .ga-all-hidden").Should().BeEmpty();
+        Note(cut, ".search-note").Should().StartWith($"None of the {(mode == ContentMode.Sfw ? 6 : 8)} files matches \"zebra\"");
+        Note(cut, ".ga-filtered").Should().StartWith($"Your filters hide {(mode == ContentMode.Sfw ? 6 : 8)}: ");
+        Eventually(cut, () => Session.Selection.Count.Should().Be(0));
+        cut.FindComponent<GalleryToolbar>().Instance.Should().BeSameAs(toolbar, "a new one would lose the keyboard focus");
+        Press(cut, ".ga-show-all");
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(mode == ContentMode.Sfw ? 6 : 8));
+        cut.FindComponent<GalleryToolbar>().Instance.Should().BeSameAs(toolbar);
+    }
+
+    // Without the library NSFW mode shows the files: when none is left, the filters did it, not SFW mode.
+    [Fact]
+    public async Task WithoutTheLibrary_NsfwModeBlamesTheFilters_AndSfwModeNamesNoNumber()
+    {
+        EightFiles();
+        _database.Status = DatabaseStatus.Unavailable;
+        _database.Error = "The disk is asleep.";
+        var cut = RenderWithTiles(8);
+
+        await Type(cut, "zebra");
+        Eventually(cut, () => Note(cut, ".ga-no-match").Should().NotBeNull());
+        cut.FindAll(".ga-no-library").Should().BeEmpty();
+
+        await Switch(cut, ContentMode.Sfw);
+        Eventually(cut, () => Note(cut, ".ga-no-library").Should().StartWith("Studio's library could not be opened, so SFW mode cannot tell"));
+        cut.FindAll(".ga-no-match, .ga-filtered, .search-note, .hidden-note").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Day", new[] { "Today · 1", "Yesterday · 2", "Nov 1 · 1", "Oct 31 · 1", "Jan 1 · 1", "Jun 1, 2025 · 1", "Jun 1, 2024 · 1" })]
+    [InlineData("Week", new[] { "Week 52, 2026 · 3", "Week 44, 2026 · 2", "Week 1, 2026 · 1", "Week 22, 2025 · 1", "Week 22, 2024 · 1" })]
+    [InlineData("Month", new[] { "December 2026 · 3", "November 2026 · 1", "October 2026 · 1", "January 2026 · 1", "June 2025 · 1", "June 2024 · 1" })]
+    [InlineData("Year", new[] { "2026 · 6", "2025 · 1", "2024 · 1" })]
+    [InlineData("Folder", new[] { "gallery · 5", @"gallery\portraits · 3" })]
+    public async Task Groups_HaveAHeadingWithTheirNumber(string group, string[] headings)
+    {
+        var cut = RenderEight();
+
+        Choose(cut, "ga-group", group);
+
+        Eventually(cut, () => Headings(cut).Should().Equal(headings));
+        await DrawAll(cut);
+        cut.FindAll(".sgrid-group").Select(g => $"{g.QuerySelectorAll(".sgrid-tile").Length}").Should().Equal(headings.Select(h => h[(h.LastIndexOf(' ') + 1)..]));
+        Choose(cut, "ga-group", "None");
+        Eventually(cut, () => Headings(cut).Should().BeEmpty());
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(8));
+    }
+
+    // The group's key holds no count: a new picture draws itself and the heading, not every tile of the day.
+    [Fact]
+    public async Task ANewPicture_InADay_DrawsNoOtherTileOfIt()
+    {
+        var cut = RenderEight();
+        Choose(cut, "ga-group", "Day");
+        Eventually(cut, () => Headings(cut).Should().HaveCount(7));
+        var tile = cut.FindComponents<GalleryTile>().Single(t => t.Instance.Item.Title == "today.png");
+        var renders = tile.RenderCount;
+
+        _fixture.Created(_fixture.Picture("new.png"), "2026-12-22 09:00");
+        await Refreshed(cut);
+
+        Eventually(cut, () => Headings(cut).First().Should().Be("Today · 2"));
+        cut.FindComponents<GalleryTile>().Single(t => t.Instance.Item.Title == "today.png").Instance.Should().BeSameAs(tile.Instance);
+        tile.RenderCount.Should().Be(renders);
+    }
+
+    [Fact]
+    public async Task ANewDay_RegroupsThePage()
+    {
+        var cut = RenderEight();
+        Choose(cut, "ga-group", "Day");
+        Eventually(cut, () => Headings(cut).First().Should().Be("Today · 1"));
+
+        await cut.InvokeAsync(() => _clock.Advance(TimeSpan.FromHours(12)));
+
+        Eventually(cut, () => Headings(cut).Take(2).Should().Equal("Yesterday · 1", "Dec 21 · 2"));
+    }
+
+    [Fact]
+    public void WhatAFilterHides_LeavesTheSelection()
+    {
+        var cut = RenderEight();
+        SelectTile(cut, 0, 1);
+        SelectTile(cut, 3, 2, ctrl: true);
+        Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("today.png", "old video.mp4");
+
+        Choose(cut, "ga-kinds", "Pictures");
+
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("1 selected"));
+        Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("today.png");
+        Choose(cut, "ga-kinds", "All");
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(8));
+        Session.Selection.Count.Should().Be(1);
+        Press(cut, ".sbar-all");
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("8 selected"));
+    }
+
+    [Fact]
+    public async Task APictureInTheViewer_ThatAFilterHides_IsNotBlamedOnSfwMode()
+    {
+        var cut = RenderEight(ContentMode.Sfw);
+        cut.FindAll(".sgrid-tile")[2].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        Docked.Session!.Current!.Title.Should().Be("old video.mp4");
+
+        await cut.InvokeAsync(() => Session.ChooseAsync(Session.Choices with { Kinds = GalleryKinds.Pictures }));
+        Eventually(cut, () => Docked.Session!.HiddenNote.Should().Be("old video.mp4 is hidden by your filters."));
+        Docked.Session!.Current!.Title.Should().Be("old.png");
+
+        await cut.InvokeAsync(() => Session.MarkAsync([Session.View!.Items.Single(i => i.Title == "old.png")], true));
+        Eventually(cut, () => Docked.Session!.HiddenNote.Should().Be("old.png is hidden by SFW mode"));
+
+        await Type(cut, "zebra");
+        Eventually(cut, () => Docked.Session!.Items.Should().BeEmpty());
+        Docked.Session!.EmptyText.Should().Be("Nothing matches your filters.");
+    }
+
+    [Fact]
+    public async Task NothingIsArrangedInARender()
+    {
+        var cut = RenderEight();
+        Choose(cut, "ga-group", "Day");
+        Eventually(cut, () => Headings(cut).Should().HaveCount(7));
+        await DrawAll(cut);
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        var arrangements = Session.Arrangements;
+        var page = cut.FindComponent<GalleryPage>();
+        var renders = page.RenderCount;
+
+        SelectTile(cut, 1, 1);
+        SelectTile(cut, 2, 2, ctrl: true);
+        ChooseLayout(cut, "Grid");
+        Slide(cut, 300);
+        await Refreshed(cut);
+        page.Render();
+
+        page.RenderCount.Should().BeGreaterThan(renders + 4);
+        Session.Arrangements.Should().Be(arrangements);
+    }
+
+    [Fact]
+    public async Task ThePlace_BelongsToOneArrangement_ButNotToATileSize()
+    {
+        var cut = RenderEight();
+        IEnumerable<object?> Places() => JSInterop.Invocations["dnShell.keepScroll"].Select(i => i.Arguments[2]);
+        await Wait.Until(() => Places().Count() == 1, "the 1. place");
+
+        Slide(cut, 300);
+        SelectTile(cut, 0, 1);
+        Places().Should().HaveCount(1, "the same pictures stay in view");
+
+        Choose(cut, "ga-sort", "NameAToZ");
+        await Wait.Until(() => Places().Count() == 2, "the 2. place");
+        Choose(cut, "ga-group", "Year");
+        await Wait.Until(() => Places().Count() == 3, "the 3. place");
+        await Type(cut, "o");
+        await Wait.Until(() => Places().Count() == 4, "the 4. place");
+        Choose(cut, "ga-kinds", "Pictures");
+        await Wait.Until(() => Places().Count() == 5, "the 5. place");
+        Choose(cut, "ga-date", "ThisYear");
+        await Wait.Until(() => Places().Count() == 6, "the 6. place");
+        Choose(cut, "ga-sub-folders", false);
+        await Wait.Until(() => Places().Count() == 7, "the 7. place");
+        Places().Should().OnlyHaveUniqueItems();
+        JSInterop.Invocations["dnShell.keepScroll"].Should().OnlyContain(i => Equals(i.Arguments[1], "gallery"));
+    }
+
+    // ---------- the box ----------
+
+    [Fact]
+    public async Task ThePage_RegistersForTheBox_ReadsNothingForAText_AndForgetsIt()
+    {
+        var cut = RenderEight();
+        Search.Narrows.Should().Be(SearchKind.Gallery);
+        SearchKinds.Placeholder(SearchKind.Gallery).Should().Be("Search your gallery…");
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        var (loads, reads) = (_settings.LoadCalls, _marks.Reads);
+
+        await Type(cut, "OLD");
+        Eventually(cut, () => Names(cut).Should().Equal("old video.mp4", "old.png", "older.png"));
+        Note(cut, ".search-note").Should().Be("3 of 8 files match \"OLD\" · Clear search");
+        (_settings.LoadCalls, _marks.Reads, _settings.SavedGalleryViews.Count).Should().Be((loads, reads, 0));
+        Press(cut, ".search-note button");
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(8));
+
+        await Type(cut, "old");
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(3));
+        await DisposeComponentsAsync();
+        Search.Narrows.Should().BeNull();
+        Services.GetRequiredService<NavigationManager>().NavigateTo("lora-viewer");
+        Search.Text.Should().BeEmpty();
+        RenderWithTiles(8).FindAll(".search-note").Should().BeEmpty();
+    }
+
+    // The box empties for the next page before this one goes: that is no search of the user's.
+    [Fact]
+    public async Task ANavigationAway_DoesNotShowEverythingOnce()
+    {
+        var cut = RenderEight();
+        await Type(cut, "old");
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(3));
+        var arrangements = Session.Arrangements;
+
+        await cut.InvokeAsync(() => Services.GetRequiredService<NavigationManager>().NavigateTo("lora-viewer"));
+
+        Search.Text.Should().BeEmpty();
+        await cut.InvokeAsync(() => { });
+        Session.Arrangements.Should().Be(arrangements);
+    }
+
+    [Fact]
+    public void ATextFromAnotherPage_NarrowsTheFirstView()
+    {
+        EightFiles();
+        Services.GetRequiredService<NavigationManager>().NavigateTo("lora-viewer");
+        _ = Search.Path;
+        Search.Open("gallery", "old");
+
+        var cut = RenderWithTiles(3);
+
+        Names(cut).Should().Equal("old video.mp4", "old.png", "older.png");
+        Session.Arrangements.Should().BeLessThan(4);
     }
 
     // ---------- the viewer ----------

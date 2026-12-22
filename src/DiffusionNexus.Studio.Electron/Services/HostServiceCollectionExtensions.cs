@@ -73,6 +73,7 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<ISearchSource, Downloads.CivitaiLinkSearchSource>();
         services.AddSingleton<ISearchSource, Downloads.HuggingFaceLinkSearchSource>();
         services.AddSingleton<ISearchSource, Downloads.CivitaiSearchSource>();
+        services.AddSingleton<ISearchSource, GallerySearchSource>();
         services.AddSingleton<SearchIndex>();
 
         // Scoped: one per window.
@@ -94,7 +95,7 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton(sp => new Recipes.RecipePreviews(
             sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder));
 
-        // The Gallery (#74): this window's layout, selection and items. The files are the one list's.
+        // The Gallery (#74): this window's layout, toolbar, selection and items. The files are the one list's.
         services.AddScoped<GallerySession>();
 
         services.AddSingleton<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog>(_ =>

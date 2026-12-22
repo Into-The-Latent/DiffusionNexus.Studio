@@ -39,6 +39,13 @@ internal sealed class GalleryFixture : IDisposable
         return path;
     }
 
+    /// <summary>The file was created at this moment of the PC's local time ("2026-12-21 23:59").</summary>
+    public string Created(string path, string local)
+    {
+        File.SetCreationTimeUtc(path, DateTime.SpecifyKind(DateTime.Parse(local, System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Local).ToUniversalTime());
+        return path;
+    }
+
     /// <summary>Settings with these gallery folders, all switched on.</summary>
     public static StudioSettings SettingsWith(params string[] folders) => SettingsWith([.. folders.Select(f => new FolderSetting(f, true))]);
 
