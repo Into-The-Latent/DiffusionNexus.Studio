@@ -34,6 +34,7 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string LoraSortByCategoryKey = "loraSortByCategory";
     private const string DownloadsAtOnceKey = "downloadsAtOnce";
     private const string BrowseCivitaiFilterKey = "browseCivitaiFilter";
+    private const string GalleryLayoutKey = "galleryLayout";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -122,7 +123,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadFlag(settingsObject, LoraSortByBaseModelKey, unusable: true),
             ReadFlag(settingsObject, LoraSortByCategoryKey, unusable: true),
             ReadDownloadsAtOnce(settingsObject),
-            ReadBrowseFilter(settingsObject));
+            ReadBrowseFilter(settingsObject),
+            ReadEnum(settingsObject, GalleryLayoutKey, missing: GalleryLayout.Showcase, unusable: GalleryLayout.Showcase));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -171,6 +173,9 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
         SaveKeyAsync(LoraViewerSortKey, sort.ToString(), replaceUnusableFile: false, ct);
+
+    public Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default) =>
+        SaveKeyAsync(GalleryLayoutKey, layout.ToString(), replaceUnusableFile: false, ct);
 
     // Refused before anything is written when a load could not read it back: ReadBrowseFilter drops the whole filter for an
     // empty word or name.

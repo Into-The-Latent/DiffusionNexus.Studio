@@ -114,6 +114,21 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         Settings = Settings with { LoraViewerSort = sort };
     }
 
+    /// <summary>Every layout of the Gallery saved, in order.</summary>
+    public List<GalleryLayout> SavedLayouts { get; } = [];
+
+    public async Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            throw SaveError;
+
+        if (SaveGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        SavedLayouts.Add(layout);
+        Settings = Settings with { GalleryLayout = layout };
+    }
+
     /// <summary>Every Browse Civitai filter saved, in order.</summary>
     public List<BrowseFilterSetting> SavedBrowseFilters { get; } = [];
 

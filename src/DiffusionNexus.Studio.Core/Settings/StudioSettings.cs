@@ -20,6 +20,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="LoraSortByCategory">Whether a downloaded LoRA goes into a subfolder named after its category (#42). Missing or unusable: on.</param>
 /// <param name="DownloadsAtOnce">How many downloads run at the same time, 1 to 4 (#43). Missing or unusable: 2.</param>
 /// <param name="BrowseCivitaiFilter">Browse Civitai's saved filter (#44). Missing or unusable: null, no saved filter.</param>
+/// <param name="GalleryLayout">How the Gallery lays its tiles out (#74). Missing or unusable: Showcase.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -35,7 +36,8 @@ public sealed record StudioSettings(
     bool LoraSortByBaseModel = true,
     bool LoraSortByCategory = true,
     int DownloadsAtOnce = StudioSettings.DefaultDownloadsAtOnce,
-    BrowseFilterSetting? BrowseCivitaiFilter = null)
+    BrowseFilterSetting? BrowseCivitaiFilter = null,
+    GalleryLayout GalleryLayout = GalleryLayout.Showcase)
 {
     /// <summary>Two downloads at a time unless the user picks another number (owner decision, 2026-12-18).</summary>
     public const int DefaultDownloadsAtOnce = 2;
@@ -45,6 +47,16 @@ public sealed record StudioSettings(
 
     /// <summary>Never null, so readers need no check: a file without these keys gives a record of nulls.</summary>
     public ImportedSettings Imported { get; init; } = Imported ?? ImportedSettings.None;
+}
+
+/// <summary>How the Gallery lays its tiles out (#74).</summary>
+public enum GalleryLayout
+{
+    /// <summary>Rows of one height, each picture in its own proportions.</summary>
+    Showcase,
+
+    /// <summary>Squares in columns.</summary>
+    Grid,
 }
 
 /// <summary>
@@ -147,6 +159,9 @@ public interface IStudioSettingsStore
 
     /// <summary>Sets the LoRA Viewer's sort order. Throws InvalidDataException for a file that is there but unusable.</summary>
     Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default);
+
+    /// <summary>Sets the Gallery's layout (#74). Throws InvalidDataException for a file that is there but unusable.</summary>
+    Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default);
 
     /// <summary>
     /// Sets Browse Civitai's saved filter (#44). Throws InvalidDataException for a file that is there but unusable, and
