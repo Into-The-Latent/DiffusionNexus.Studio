@@ -258,11 +258,16 @@
         Session.Selection.SelectedInOrder, mark == Destinations.MarkNsfw ? true : mark == Destinations.MarkSafe ? false : null);
 
     // The viewer has set the mark on the item already. The value now, not the one of the click: a second click may have come.
-    private void OnMarkedInViewer(GalleryItem item) => Post(async () =>
+    private void OnMarkedInViewer(GalleryItem item)
     {
-        // The viewer covers the page's notes, so it says it too.
-        if (await Session.MarkAsync([item], item.Mark) is { } problem) _followed?.ShowNote(problem);
-    });
+        // Asked for before the page is: a mark is saved also when the page is just being left.
+        var save = Session.MarkAsync([item], item.Mark);
+        Post(async () =>
+        {
+            // The viewer covers the page's notes, so it says it too.
+            if (await save is { } problem) _followed?.ShowNote(problem);
+        });
+    }
 
     // ---------- the viewer ----------
 
