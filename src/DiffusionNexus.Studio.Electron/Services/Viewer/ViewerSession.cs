@@ -17,6 +17,9 @@ public sealed class ViewerSession
 
     // The picture the note is about; null: about none.
     private IViewerItem? _noteAbout;
+
+    // The note says why its picture left the list.
+    private bool _saysWhyItLeft;
     private string? _emptyText;
     private bool _closed;
 
@@ -54,8 +57,9 @@ public sealed class ViewerSession
 
     /// <summary>
     /// Why the viewer moved on by itself ("img_014.png is hidden by SFW mode"), or why something it was
-    /// asked to do did not happen; gone when the picture changes. One about a picture also goes when that
-    /// picture is not in the next list: it may name one that SFW mode hides by then.
+    /// asked to do did not happen; gone when the picture changes. The first kind also goes with the next list:
+    /// its picture may be back, or be one that SFW mode hides by then. The second kind goes when the picture it
+    /// is about, if any, is not in a list.
     /// </summary>
     public string? HiddenNote { get { lock (_gate) return _hiddenNote; } }
 
@@ -129,7 +133,7 @@ public sealed class ViewerSession
             var current = _index >= 0 ? _items[_index] : null;
             _items = copy;
             _emptyText = copy.Length == 0 ? whyEmpty?.Invoke() : null;
-            if (_noteAbout is { } about && IndexOf(copy, about) < 0) SetNote(null);
+            if (_noteAbout is { } about && (_saysWhyItLeft || IndexOf(copy, about) < 0)) SetNote(null);
 
             if (copy.Length == 0)
             {
@@ -151,7 +155,7 @@ public sealed class ViewerSession
                 else
                 {
                     _index = Math.Min(_index, copy.Length - 1);
-                    SetNote(whyGone is null ? $"{current.Title} is hidden by SFW mode" : whyGone(current), current);
+                    SetNote(whyGone is null ? $"{current.Title} is hidden by SFW mode" : whyGone(current), current, saysWhyItLeft: true);
                 }
             }
 
@@ -277,7 +281,8 @@ public sealed class ViewerSession
     }
 
     // Under the lock.
-    private void SetNote(string? note, IViewerItem? about = null) => (_hiddenNote, _noteAbout) = (note, note is null ? null : about);
+    private void SetNote(string? note, IViewerItem? about = null, bool saysWhyItLeft = false) =>
+        (_hiddenNote, _noteAbout, _saysWhyItLeft) = (note, note is null ? null : about, saysWhyItLeft);
 
     private static int IndexOf(IReadOnlyList<IViewerItem> items, IViewerItem? item)
     {

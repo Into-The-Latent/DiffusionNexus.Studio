@@ -175,13 +175,13 @@ public sealed class GalleryFavoritesTests : IDisposable
             if (listed++ == 0)
             {
                 _folder.Write("new.png");
-                Written(System.Text.Json.JsonSerializer.Serialize(gone.Append("a.png").Append("new.png")));
+                Written(System.Text.Json.JsonSerializer.Serialize(gone.Append("a.png").Append("NEW.PNG")));
             }
 
             return names;
         });
 
-        stars.Should().BeEquivalentTo("a.png", "c.png", "new.png");
+        stars.Should().BeEquivalentTo("a.png", "c.png", "NEW.PNG");
         listed.Should().Be(listings);
     }
 

@@ -220,9 +220,12 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     the second click of a double-click. S does nothing while it is held.
   - **A note of the viewer is about one picture, or about none** (review round 2 of #77; `ViewerSession.ShowNote(note, about)`): one about a
     picture goes with the first list that does not hold that picture, and is not shown at all when it is not listed any more. Why a
-    picture left ("… is hidden by SFW mode") stands until the next change of the list. So in SFW mode no note names what a filter or a
+    picture left ("… is hidden by SFW mode"), which `SetItems` writes itself, goes with the very next list, also when the picture is
+    back in it (review round 3). So in SFW mode no note names what a filter or a
     deletion took away before. Pass the item with every note that names a file or a folder. A page whose `whyGone` names pictures also
-    calls `ViewerLink.GiveItemsAgain` after a switch of the content mode that changed no list, as the Gallery does.
+    calls `ViewerLink.GiveItemsAgain` after a switch of the content mode that changed no list, as the Gallery does. Whether the viewer
+    has the list of a mode is decided by the mode of the view that was drawn, never by the service's: another window may switch it
+    while the list is handed over.
   - **How the picture was made** (#78, `GenerationPanel`) is `GenerationInfo`, which is null as long as it was not read: then there is
     no panel. A row only for what was read, never an "unknown"; blank text is nothing; `Note` is one sentence in place of all rows.
     The numbers and the LoRA weights are written the old app's way (`GenerationLora.Weights` comes ready for the screen).
@@ -541,7 +544,8 @@ index file, and reading writes nothing into them.
     with "Favorites only" on the next tile slides under the mouse, and a double-click took two stars. The bar's buttons are not under
     this rule. When the star's own tile leaves, the grid takes the keyboard focus, or Ctrl+A and Esc would not reach it, but only
     when nothing has it by then (`dnShell.focusIfNone`): the user may be in the search box or in the viewer.
-  - `GallerySession.RefreshAsync` takes no lock: the page calls it before its first render, and an arrangement may hold it.
+  - `GallerySession.RefreshAsync` never takes the lock on the caller's thread, also not to ask an unreadable library again: the page calls
+    it before its first render, and an arrangement may hold it.
   - "Favorites only" is a filter like the others: counted ("N without a star"), saved (`galleryView.favoritesOnly`), undone by "Show
     all". Only while it is on do the favorites belong to the `Basis`: otherwise a star arranges nothing anew.
   - The bar's button gives stars to a mixed selection (`FavoriteToggle`); "Select N favorites" selects those that are shown.

@@ -135,6 +135,36 @@ public class ViewerSessionTests
         session.HiddenNote.Should().BeNull();
     }
 
+    // Review round 3 of #77: "c is hidden by SFW mode" was still said with c on the page.
+    [Fact]
+    public void Why_a_picture_left_goes_when_it_is_back()
+    {
+        var session = Create(C);
+        session.SetItems([A, B, D]);
+        session.HiddenNote.Should().Be("c is hidden by SFW mode");
+
+        session.SetItems([A, B, C, D]);
+
+        session.Current.Should().BeSameAs(D);
+        session.HiddenNote.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_note_about_a_picture_that_stays_is_kept_while_the_list_changes_around_it()
+    {
+        var session = Create(A);
+        session.SetItems([A, B, C]);
+        session.ShowNote("b could not be saved.", B);
+
+        session.SetItems([A, B]);
+        session.SetItems([D, B, A]);
+        session.HiddenNote.Should().Be("b could not be saved.");
+
+        session.SetItems([A, D]);
+        session.SetItems([A, B]);
+        session.HiddenNote.Should().BeNull("it went with its picture, and does not come back with it");
+    }
+
     [Fact]
     public void A_note_about_no_picture_stays_while_there_is_one()
     {

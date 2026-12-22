@@ -345,6 +345,13 @@ Review round 2 (2026-12-22):
   each). More than 16 are looked for in one listing.
 - The Gallery's first render could wait for a whole arrangement, because a refresh took the session's lock.
 
+Review round 3 (2026-12-22):
+
+- A switch of the mode from another window, in the moment the viewer got its list, left the note about a hidden picture in place: the page
+  noted the mode of that moment, not the one the list was made for.
+- The viewer still said why a picture had left it when that picture was back ("… is hidden by SFW mode" after the switch back).
+- A refresh waited for an arrangement all the same when the library could not be read before.
+
 ### #78 How a picture was made
 
 Parts: `GenerationDataReader` (Downloads: the one public door to the Recipes' readers), `GenerationInfo` and `GenerationPanel` (the

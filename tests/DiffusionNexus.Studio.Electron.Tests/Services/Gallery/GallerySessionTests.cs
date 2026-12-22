@@ -1080,6 +1080,31 @@ public sealed class GallerySessionTests : IDisposable
         await search;
     }
 
+    // Review round 3: it asks the library again too, and that took the lock.
+    [Fact]
+    public async Task ARefreshOfAnUnreadableLibrary_DoesNotWaitForAnArrangement()
+    {
+        TenFiles();
+        _session.RetryWait = (_, _) => Task.CompletedTask;
+        _marks.ReadError = new IOException("The disk is asleep.");
+        await _session.StartAsync();
+        await Wait.Until(() => _session.View!.Knowledge.Status == GalleryKnowledgeStatus.Unreadable, "the last try");
+        await Task.Delay(100);
+        _marks.ReadError = null;
+        using var hold = new ManualResetEventSlim();
+        _clock.Hold = hold;
+        var search = _session.SearchAsync("fox");
+        await Task.Delay(100); // it holds the lock by then
+
+        var refresh = Task.Run(() => { _ = _session.RefreshAsync(); });
+        var first = await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(3)));
+        hold.Set();
+        await search;
+
+        first.Should().BeSameAs(refresh);
+        await Wait.Until(() => _session.View!.Knowledge.IsKnown, "the library that was asked again");
+    }
+
     [Fact]
     public async Task ASaveThatFails_AfterTheSwitchToSfwMode_NamesNothing()
     {
