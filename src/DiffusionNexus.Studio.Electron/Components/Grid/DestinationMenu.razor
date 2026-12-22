@@ -1,9 +1,9 @@
 @* "Add To…" / "Send To…": one button with a menu of destinations. A destination the selection does
    not fit is shown disabled, with the reason as its tooltip. *@
 <div class="dest-wrap">
-    <button class="dest-btn" disabled="@(Count == 0)" aria-haspopup="menu" @onclick="() => _open = !_open">@Label ▾</button>
+    <button class="dest-btn" disabled="@IsOff" title="@WhyOff" aria-haspopup="menu" @onclick="() => _open = !_open">@Label ▾</button>
 
-    @if (_open && Count > 0)
+    @if (_open && !IsOff)
     {
         <div class="dest-backdrop" @onclick="() => _open = false"></div>
         <div class="dest-menu" role="menu">
@@ -30,12 +30,17 @@
 
     [Parameter] public EventCallback<Destination> OnPick { get; set; }
 
+    /// <summary>Why nothing can be picked whatever is selected: the button is off and says it on hover. Null: it can.</summary>
+    [Parameter] public string? WhyOff { get; set; }
+
     private bool _open;
+
+    private bool IsOff => Count == 0 || WhyOff is not null;
 
     // An emptied selection closes the menu, so it never reopens by itself on the next pick.
     protected override void OnParametersSet()
     {
-        if (Count == 0) _open = false;
+        if (IsOff) _open = false;
     }
 
     private async Task PickAsync(Destination destination)

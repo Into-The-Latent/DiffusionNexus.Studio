@@ -35,7 +35,7 @@ public interface IGalleryMarks
 }
 
 /// <inheritdoc />
-internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, IStudioDatabase database) : IGalleryMarks
+internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, IStudioDatabase database, UserWrites userWrites) : IGalleryMarks
 {
     // Per question to the database: far below the number of values SQLite takes in one statement.
     private const int PathsAtOnce = 500;
@@ -78,6 +78,8 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
         var asked = new Dictionary<string, string>(paths.Count, StringComparer.Ordinal);
         foreach (var path in paths) asked.TryAdd(GalleryPathKey.Of(path), path);
 
+        // An import that runs lets this write go before its next batch.
+        using (userWrites.Begin())
         await using (var context = await factory.CreateDbContextAsync(ct))
         // Takes the write lock at once, so what is read below is still true when it is written.
         await using (var transaction = await context.Database.BeginTransactionAsync(ct))

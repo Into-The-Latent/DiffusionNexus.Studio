@@ -21,6 +21,9 @@ public static class DataServiceCollectionExtensions
         services.AddDbContextFactory<StudioDbContext>(o => o.UseSqlite(StudioDatabase.ConnectionString(options.DatabaseFile)));
         services.AddSingleton<IStudioDatabase, StudioDatabase>();
 
+        // Shared by the marks, which say that they wait, and the import, which lets them go first.
+        services.AddSingleton<UserWrites>();
+
         // One import state for the whole app. Built by hand: its constructor names the internal context factory.
         // IStudioSettingsStore comes from AddStudioCore.
         services.AddSingleton<ILegacyImportService>(sp => new LegacyImportService(
@@ -28,7 +31,8 @@ public static class DataServiceCollectionExtensions
             options,
             sp.GetRequiredService<IStudioSettingsStore>(),
             sp.GetRequiredService<IStudioDatabase>(),
-            galleryChanged: sp.GetRequiredService<GalleryMarks>().RaiseChanged));
+            galleryChanged: sp.GetRequiredService<GalleryMarks>().RaiseChanged,
+            userWrites: sp.GetRequiredService<UserWrites>()));
 
         // Stateless: every query makes its own context. Built by hand for the same reason as the import service.
         services.AddSingleton<ILoraLibrary>(sp => new LoraLibrary(
@@ -39,7 +43,7 @@ public static class DataServiceCollectionExtensions
 
         // The gallery's ratings and marks (#75). One instance under both types: the import raises its event.
         services.AddSingleton(sp => new GalleryMarks(
-            sp.GetRequiredService<IDbContextFactory<StudioDbContext>>(), sp.GetRequiredService<IStudioDatabase>()));
+            sp.GetRequiredService<IDbContextFactory<StudioDbContext>>(), sp.GetRequiredService<IStudioDatabase>(), sp.GetRequiredService<UserWrites>()));
         services.AddSingleton<IGalleryMarks>(sp => sp.GetRequiredService<GalleryMarks>());
 
         return services;

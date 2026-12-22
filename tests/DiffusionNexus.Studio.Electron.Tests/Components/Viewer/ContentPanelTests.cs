@@ -166,7 +166,8 @@ public class ContentPanelTests : BunitContext
         Services.AddSingleton<IClipboard>(new NullClipboard());
         Services.AddSingleton<DiffusionNexus.Studio.Core.Content.IContentModeService>(new FakeContentModeService());
         IViewerItem[] items = [new Plain(), new Markable(), new Tagged([])];
-        var session = new ViewerSession(items, items[0], []);
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+        var session = new ViewerSession(items, items[0], [], clock);
         var asked = new List<IViewerItem>();
         session.MarkRequested += (item, isNsfw) =>
         {
@@ -178,6 +179,7 @@ public class ContentPanelTests : BunitContext
         cut.FindAll(".viewer-content").Should().BeEmpty();
 
         session.Next();
+        clock.Advance(TimeSpan.FromSeconds(1));
         cut.WaitForAssertion(() => cut.Find(".vc-verdict").TextContent.Should().Be("Not checked yet"));
         cut.FindAll(".seg button")[1].Click();
         asked.Should().Equal(items[1]);

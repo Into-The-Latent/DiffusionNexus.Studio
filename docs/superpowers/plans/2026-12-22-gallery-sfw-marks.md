@@ -108,7 +108,7 @@ Each task ends with `dotnet build DiffusionNexus.Studio.slnx` (0 warnings) and i
   **These tables are not added to `LegacyDbContext.RequiredColumns`.**
 - `LegacyImporter.RunAsync`: after the models, a new phase `ImportPhase.ImportingGalleryRatings` (append it to the enum
   before the end states, check every `switch` over the enum and the import section's texts). It adds, in batches of
-  1,000 pictures (250 since review round 1; each batch its own context and transaction): every old rating whose path Studio has no rating for,
+  1,000 pictures (each batch its own context and transaction): every old rating whose path Studio has no rating for,
   with its tags (tag names are created once); then the old marks for paths Studio has no mark for. Progress is reported
   as done of total pictures. A cancelled or failed step keeps the batches saved by then and ends the run as cancelled or
   failed, as the models do. An old database without the tables: the step does nothing and the run completes.

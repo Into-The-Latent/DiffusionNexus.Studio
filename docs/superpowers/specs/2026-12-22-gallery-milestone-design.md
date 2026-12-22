@@ -199,10 +199,20 @@ Review round 1 (2026-12-22):
   a read that had begun before the save put the old answer back. An entry goes when its save fails, or with a read that started
   after its save had ended; a click number keeps an older save from speaking for a newer click.
 - The viewer asks for a mark instead of setting one, for the picture the click was made on.
-- The import's gallery batches hold 250 pictures instead of 1,000. Measured with 30,600 ratings and 750,000 tags, that alone does not
-  make a mark's save quick: the slowest of ten took 7.5 to 10.8 s (13.6 s before), because the next batch takes the write lock
-  at once and SQLite asks for it only every 150 ms. The screen does not wait for it any more: 6 to 95 ms after the click. The whole
-  import takes about a quarter longer (129 s instead of 103 s).
+- **The import lets a waiting mark go first** (`UserWrites`): before each batch it waits until no write of the user does, 5 s at most.
+  Smaller batches alone did not help, because the next one takes the write lock at once and SQLite asks for it only every 150 ms.
+  Measured headless in one hour, 30,600 ratings with 750,000 tags, ten marks set during the import:
+
+  | Import | Slowest save of the ten | Whole import |
+  |---|---|---|
+  | 1,000 per batch, as before | 6.1 s | 62 s |
+  | 250 per batch | 5.9 s | 95 s |
+  | 1,000 per batch, a mark goes first (two runs) | 3.3 s and 2.3 s | 53 s and 68 s |
+
+  An hour earlier, with the PC slower, the first two took 13.6 s / 103 s and 7.5 to 10.8 s / 129 s. What is left is the batch that
+  runs when the mark is set. The screen waits for none of it: the picture is gone within 4 to 29 ms (third row).
+- **A second click within 400 ms after another picture came is ignored** in the viewer: a double-click on "NSFW" in SFW mode marked the
+  next picture too. "Mark as…" in the bar is off, like the viewer's buttons, while the library cannot be asked.
 - What nobody checked is said for pictures and videos apart, without "yet". An open library that cannot be read is not said to be
   closed, and the viewer says that nothing is known instead of "Not checked yet".
 - Known limit: when a mark fails to be saved right after an earlier one of the same picture was, the picture shows the library's

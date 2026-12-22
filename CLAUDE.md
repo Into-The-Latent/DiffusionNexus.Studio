@@ -205,7 +205,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - Panels come from what an item implements: `ICaptionedItem`, `IGenerationInfoItem`, `IRateableItem`,
     `IFavoriteItem`, and for `ContentPanel` (#75) `INsfwMarkItem` and `IContentTagsItem` (with `IViewerItem` as the base). A caption, a
     rating and a star are set on the item, and the page that opened the viewer saves them (`ViewerLink.Edited`). **A mark is only
-    asked for** (`ViewerLink.MarkRequested`), for the picture the click was made on: the page decides what the item says.
+    asked for** (`ViewerLink.MarkRequested`), for the picture the click was made on: the page decides what the item says. One within
+    400 ms after another picture came on screen is ignored (`ViewerSession.RequestMark`): the second click of a double-click.
   - Docked by default (`DockedViewerHost`, an overlay in `MainLayout`; only the SFW pill and the Windows
     buttons stay usable). Undocked through `IViewerWindowHost`: its own Electron window on
     `/viewer/{id}` (`ViewerLayout`).
@@ -298,10 +299,14 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   - Every run writes a `LegacyImports` row, also one that ends before the importer starts (except one
     started while the library still opens: it touches no file); its outcome
     is one of `ImportOutcomes`. A run whose row cannot be written ends `Failed`.
-  - **After the models come the gallery's ratings, tags and marks** (#75, `LegacyGalleryReader`, the phase
-    `ImportingGalleryRatings`; 250 pictures per batch, because a batch holds the write lock and a mark waits for it). **The old app's tables for them are optional:** they are read by hand and never added to
+  - **After the models come the gallery's ratings, tags and marks** (#75, `LegacyGalleryReader`, 1,000 pictures per batch, the phase
+    `ImportingGalleryRatings`). **The old app's tables for them are optional:** they are read by hand and never added to
     `LegacyDbContext`, whose columns decide what is "too old". A path Studio has a rating for is skipped; **a mark is taken only
     where Studio has none**, asked in the transaction that writes. `IGalleryMarks.Changed` is raised after each batch.
+  - **The user's own write goes before the import's next batch** (`UserWrites`, one for the app): `GalleryMarks.SetMarkAsync` says that
+    it waits, and before every batch (models, ratings, marks) the importer waits until nobody does, 5 s at most. Without it an
+    import takes the write lock again before SQLite, which asks every 150 ms, finds the gap. A new write of the user that may meet
+    an import does the same.
   - A page learns that a run ended from `ImportRunWatcher` (a new end state of the service), never
     from having seen it running: a short run, or one started from another window, would be missed.
 - **What is known about gallery files** (#75) is in four tables behind `IGalleryMarks`: `GalleryChecks` (a tagger's word and score for

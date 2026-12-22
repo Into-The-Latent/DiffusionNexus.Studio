@@ -21,6 +21,7 @@ public class GalleryMarksTests : IAsyncLifetime
     private readonly TempDir _dir = new();
     private StudioTestDb _studio = null!;
     private DatabaseStatus _status = DatabaseStatus.Ready;
+    private readonly UserWrites _writes = new();
     private GalleryMarks _marks = null!;
     private int _raised;
 
@@ -30,7 +31,7 @@ public class GalleryMarksTests : IAsyncLifetime
         var database = new Mock<IStudioDatabase>();
         database.SetupGet(d => d.Status).Returns(() => _status);
         database.SetupGet(d => d.Error).Returns("the file is locked");
-        _marks = new GalleryMarks(_studio, database.Object);
+        _marks = new GalleryMarks(_studio, database.Object, _writes);
         _marks.Changed += () => _raised++;
     }
 
@@ -193,6 +194,39 @@ public class GalleryMarksTests : IAsyncLifetime
         await mark.Should().ThrowAsync<OperationCanceledException>();
         (await MarksAsync()).Should().BeEmpty();
         _raised.Should().Be(0);
+    }
+
+    // An import waits while this is above zero: one that stayed up would hold up every batch from then on.
+    [Fact]
+    public async Task AMark_SaysThatItWaits_UntilItEnded_AlsoWhenItFailed()
+    {
+        var seen = new List<int>();
+        var breaking = new StudioTestDb(_studio.File, new OnSave(() =>
+        {
+            seen.Add(_writes.Waiting);
+            throw new IOException("Fixture: the disk is full.");
+        }));
+        var database = new Mock<IStudioDatabase>();
+        database.SetupGet(d => d.Status).Returns(DatabaseStatus.Ready);
+        var marks = new GalleryMarks(breaking, database.Object, _writes);
+
+        await ((Func<Task>)(() => marks.SetMarkAsync([A], true))).Should().ThrowAsync<IOException>();
+        (seen.Single(), _writes.Waiting).Should().Be((1, 0));
+
+        await _marks.SetMarkAsync([A], true);
+        await _marks.SetMarkAsync([A], true);
+        _writes.Waiting.Should().Be(0, "nor after one that changed nothing");
+    }
+
+    private sealed class OnSave(Action action) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            action();
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
     }
 
     // ---------- the library is not open ----------

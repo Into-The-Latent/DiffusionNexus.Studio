@@ -54,7 +54,7 @@ public class LegacyGalleryImportTests : IDisposable
     {
         var database = new Mock<IStudioDatabase>();
         database.SetupGet(d => d.Status).Returns(DatabaseStatus.Ready);
-        return new GalleryMarks(studio, database.Object);
+        return new GalleryMarks(studio, database.Object, new UserWrites());
     }
 
     [Fact]

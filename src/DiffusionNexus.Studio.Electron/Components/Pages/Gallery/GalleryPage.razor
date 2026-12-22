@@ -74,7 +74,8 @@
             @Notes(view)
         </div>
         <SelectionBar Selection="Session.Selection">
-            <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync" />
+            <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
+                             WhyOff="@(view.Knowledge.IsKnown ? null : NotOpenText)" />
         </SelectionBar>
         <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
                         Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
@@ -96,6 +97,7 @@
     internal const string NothingLeftText = "There is nothing to show any more.";
     internal const string NothingReadText = "There is nothing to show right now: some gallery folders could not be read.";
     internal const string AllHiddenText = "Nothing else to show in SFW mode.";
+    internal const string NotOpenText = "Studio's library is not open right now.";
     internal const string OpeningText = "Studio's library is still opening: NSFW marks are not shown yet.";
 
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;

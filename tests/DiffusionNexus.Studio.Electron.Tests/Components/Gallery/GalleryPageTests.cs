@@ -33,6 +33,7 @@ public class GalleryPageTests : BunitContext
     private readonly FakeGalleryMarks _marks = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly GalleryList _list;
+    private readonly ManualClock _clock = new(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
 
     // When set, a look at the folders waits for it.
     private ManualResetEventSlim? _hold;
@@ -57,7 +58,7 @@ public class GalleryPageTests : BunitContext
         Services.AddScoped<GallerySession>();
         Services.AddScoped<WindowFocus>();
         Services.AddScoped<DockedViewerHost>();
-        Services.AddSingleton(new ViewerSessions());
+        Services.AddSingleton(new ViewerSessions(_clock));
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
         Services.AddSingleton<IClipboard>(new NullClipboard());
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
@@ -524,6 +525,8 @@ public class GalleryPageTests : BunitContext
         Session.RetryWait = (_, _) => Task.CompletedTask;
         var cut = RenderWithTiles(5);
         Eventually(cut, () => Note(cut, ".ga-no-marks").Should().Be("Studio's library could not be read, so NSFW marks are not shown: The disk is asleep."));
+        SelectTile(cut, 0, 1);
+        cut.Find(".sbar .dest-btn").HasAttribute("disabled").Should().BeTrue();
 
         await Switch(cut, ContentMode.Sfw);
         Eventually(cut, () => Note(cut, ".ga-no-library").Should().Be(
@@ -616,6 +619,23 @@ public class GalleryPageTests : BunitContext
         SelectTile(cut, 0, 1);
 
         cut.Find(".sbar .dest-btn").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    // Nothing could be saved: the viewer's buttons are off then too.
+    [Fact]
+    public async Task MarkAs_IsOffWhileTheLibraryIsNotOpen_AndSaysWhy()
+    {
+        FiveFiles();
+        _database.Status = DatabaseStatus.Opening;
+        var cut = RenderWithTiles(5);
+        SelectTile(cut, 0, 1);
+        cut.Find(".sbar .dest-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".sbar .dest-btn").GetAttribute("title").Should().Be("Studio's library is not open right now.");
+
+        await Task.Run(() => _database.SetStatus(DatabaseStatus.Ready));
+
+        Eventually(cut, () => cut.Find(".sbar .dest-btn").HasAttribute("disabled").Should().BeFalse());
+        cut.Find(".sbar .dest-btn").HasAttribute("title").Should().BeFalse();
     }
 
     [Fact]
@@ -720,6 +740,15 @@ public class GalleryPageTests : BunitContext
         Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("new.png"));
         viewer.Find(".viewer-note").TextContent.Should().Be("sensitive.png is hidden by SFW mode");
         Eventually(cut, () => Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("new.png"));
+
+        // The second click of a double-click: it lands on the next picture, which nobody has looked at yet.
+        _clock.Advance(TimeSpan.FromMilliseconds(100));
+        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+        (Docked.Session!.Current!.Title, Names(cut).Count(), _marks.SavesStarted).Should().Be(("new.png", 2, 1));
+
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+        Eventually(cut, () => Names(cut).Should().Equal("clip.mp4"));
     }
 
     // Review round 1: a read that knew nothing of the mark put the old line back, and the picture's size was waited for.
