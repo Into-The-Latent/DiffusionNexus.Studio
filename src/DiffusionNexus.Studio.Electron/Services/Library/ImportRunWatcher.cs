@@ -32,7 +32,8 @@ public sealed class ImportRunWatcher
     public bool IsRunning => IsRunningPhase(_import.Current.Phase);
 
     public static bool IsRunningPhase(ImportPhase phase) =>
-        phase is ImportPhase.CopyingDatabase or ImportPhase.ImportingLoras or ImportPhase.ImportingSettings;
+        phase is ImportPhase.CopyingDatabase or ImportPhase.ImportingLoras or ImportPhase.ImportingSettings
+            or ImportPhase.ImportingGalleryRatings;
 
     private static bool IsEnd(ImportPhase phase) =>
         phase is ImportPhase.Completed or ImportPhase.Failed or ImportPhase.Cancelled;

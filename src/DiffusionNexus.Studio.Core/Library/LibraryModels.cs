@@ -45,6 +45,9 @@ public enum ImportPhase
     /// <summary>The old models are being brought over, a batch at a time.</summary>
     ImportingLoras,
 
+    /// <summary>What the old app knows about the gallery's pictures is being brought over (#75), a batch at a time.</summary>
+    ImportingGalleryRatings,
+
     Completed,
 
     /// <summary>The run stopped on an error; the batches saved before it stay.</summary>
@@ -56,8 +59,10 @@ public enum ImportPhase
 
 /// <summary>The state of the import that the pages show.</summary>
 /// <param name="Phase">Where the run stands.</param>
-/// <param name="Done">Old models processed so far: added plus skipped.</param>
-/// <param name="Total">The old database's models (every type); 0 until the copy is read.</param>
+/// <param name="Done">
+/// Old models processed so far: added plus skipped. While <see cref="ImportPhase.ImportingGalleryRatings"/>, rated pictures.
+/// </param>
+/// <param name="Total">The old database's models (every type), or its rated pictures; 0 until the copy is read.</param>
 /// <param name="Message">The error of a <see cref="ImportPhase.Failed"/> run; null otherwise.</param>
 public sealed record ImportProgress(ImportPhase Phase, int Done, int Total, string? Message);
 
@@ -72,6 +77,7 @@ public sealed record ImportProgress(ImportPhase Phase, int Done, int Total, stri
 /// <param name="Outcome">One of <see cref="ImportOutcomes"/>.</param>
 /// <param name="Error">Why a run failed; null otherwise.</param>
 /// <param name="SettingsWritten">The settings keys the run wrote; empty when it wrote none.</param>
+/// <param name="GalleryRatings">Ratings of gallery pictures added (#75).</param>
 public sealed record ImportRunSummary(
     DateTimeOffset StartedAt,
     DateTimeOffset? FinishedAt,
@@ -82,7 +88,8 @@ public sealed record ImportRunSummary(
     int Thumbnails,
     string Outcome,
     string? Error,
-    IReadOnlyList<string> SettingsWritten);
+    IReadOnlyList<string> SettingsWritten,
+    int GalleryRatings = 0);
 
 /// <summary>The words <see cref="ImportRunSummary.Outcome"/> holds: how a run ended. Stored as they are in the import log.</summary>
 public static class ImportOutcomes

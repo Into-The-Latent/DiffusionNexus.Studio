@@ -27,7 +27,8 @@ public static class DataServiceCollectionExtensions
             sp.GetRequiredService<IDbContextFactory<StudioDbContext>>(),
             options,
             sp.GetRequiredService<IStudioSettingsStore>(),
-            sp.GetRequiredService<IStudioDatabase>()));
+            sp.GetRequiredService<IStudioDatabase>(),
+            galleryChanged: sp.GetRequiredService<GalleryMarks>().RaiseChanged));
 
         // Stateless: every query makes its own context. Built by hand for the same reason as the import service.
         services.AddSingleton<ILoraLibrary>(sp => new LoraLibrary(

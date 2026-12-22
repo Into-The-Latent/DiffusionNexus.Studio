@@ -346,6 +346,49 @@ internal sealed class LegacyFixtureBuilder(SqliteConnection connection)
         return modelId;
     }
 
+    /// <summary>A word of the old tagger's vocabulary (not <see cref="AddTag"/>, which is a model's).</summary>
+    public int AddGalleryTag(string? name = null)
+        => Insert("ImageTags", ("CreatedAt", DefaultDate), ("Name", name ?? $"fixture_tag_{Next()}"));
+
+    /// <summary>
+    /// A gallery picture the old tagger rated. <paramref name="lastWriteUtc"/> must be UTC: the old app wrote no offset. The
+    /// table's own <c>IsNsfw</c> says the opposite of the label: neither app may read it.
+    /// </summary>
+    public int AddGalleryRating(
+        string? filePath = null,
+        string ratingLabel = "general",
+        double ratingScore = 0.9,
+        long fileSizeBytes = 1000,
+        DateTime? lastWriteUtc = null,
+        DateTimeOffset? indexedAt = null,
+        params (int TagId, double Confidence)[] tags)
+    {
+        var id = Insert("ImageMediaTagIndexes",
+            ("CreatedAt", DefaultDate),
+            ("FileLastWriteTimeUtc", lastWriteUtc ?? DefaultDate.UtcDateTime),
+            ("FilePath", filePath ?? $@"X:\Fixture\Gallery\picture{Next()}.png"),
+            ("FileSizeBytes", fileSizeBytes),
+            ("IndexedAtUtc", indexedAt ?? DefaultDate),
+            ("IsNsfw", ratingLabel is "general" or "sensitive"),
+            ("RatingLabel", ratingLabel),
+            ("RatingScore", ratingScore));
+        foreach (var (tagId, confidence) in tags)
+            Insert("ImageMediaTagAssignments", ("ImageMediaTagIndexId", id), ("ImageTagId", tagId), ("Confidence", confidence));
+
+        return id;
+    }
+
+    /// <summary>The old user's own word on a gallery file.</summary>
+    public int AddGalleryOverride(string filePath, bool isNsfw)
+        => Insert("ImageRatingOverrides", ("CreatedAt", DefaultDate), ("FilePath", filePath), ("IsNsfw", isNsfw));
+
+    /// <summary>An old app from before it had a tagger, or from before the user could overrule it.</summary>
+    public void DropGalleryTables(bool onlyOverrides = false)
+    {
+        Execute("DROP TABLE \"ImageRatingOverrides\";");
+        if (!onlyOverrides) Execute("DROP TABLE \"ImageMediaTagAssignments\"; DROP TABLE \"ImageTags\"; DROP TABLE \"ImageMediaTagIndexes\";");
+    }
+
     /// <summary>Runs any SQL on the fixture, for values the methods above do not write (odd texts, dropped columns).</summary>
     public void Execute(string sql) => LegacyFixture.Execute(connection, sql);
 

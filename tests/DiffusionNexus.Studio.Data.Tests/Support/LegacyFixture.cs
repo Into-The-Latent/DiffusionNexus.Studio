@@ -174,6 +174,44 @@ internal static class LegacyFixture
             "UpdatedAt" TEXT NULL
         );
 
+        CREATE TABLE "ImageMediaTagAssignments" (
+            "ImageMediaTagIndexId" INTEGER NOT NULL,
+            "ImageTagId" INTEGER NOT NULL,
+            "Confidence" REAL NOT NULL,
+            CONSTRAINT "PK_ImageMediaTagAssignments" PRIMARY KEY ("ImageMediaTagIndexId", "ImageTagId")
+        );
+
+        CREATE TABLE "ImageMediaTagIndexes" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_ImageMediaTagIndexes" PRIMARY KEY AUTOINCREMENT,
+            "CreatedAt" TEXT NOT NULL,
+            "FileLastWriteTimeUtc" TEXT NOT NULL,
+            "FilePath" TEXT COLLATE NOCASE NOT NULL,
+            "FileSizeBytes" INTEGER NOT NULL,
+            "IndexedAtUtc" TEXT NOT NULL,
+            "IsNsfw" INTEGER NOT NULL,
+            "RatingLabel" TEXT NOT NULL,
+            "RatingScore" REAL NOT NULL,
+            "UpdatedAt" TEXT NULL
+        );
+        CREATE UNIQUE INDEX "IX_ImageMediaTagIndexes_FilePath" ON "ImageMediaTagIndexes" ("FilePath");
+
+        CREATE TABLE "ImageRatingOverrides" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_ImageRatingOverrides" PRIMARY KEY AUTOINCREMENT,
+            "CreatedAt" TEXT NOT NULL,
+            "FilePath" TEXT COLLATE NOCASE NOT NULL,
+            "IsNsfw" INTEGER NOT NULL,
+            "UpdatedAt" TEXT NULL
+        );
+        CREATE UNIQUE INDEX "IX_ImageRatingOverrides_FilePath" ON "ImageRatingOverrides" ("FilePath");
+
+        CREATE TABLE "ImageTags" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_ImageTags" PRIMARY KEY AUTOINCREMENT,
+            "CreatedAt" TEXT NOT NULL,
+            "Name" TEXT COLLATE NOCASE NOT NULL,
+            "UpdatedAt" TEXT NULL
+        );
+        CREATE UNIQUE INDEX "IX_ImageTags_Name" ON "ImageTags" ("Name");
+
         CREATE TABLE "LoraSources" (
             "Id" INTEGER NOT NULL CONSTRAINT "PK_LoraSources" PRIMARY KEY AUTOINCREMENT,
             "AppSettingsId" INTEGER NOT NULL,

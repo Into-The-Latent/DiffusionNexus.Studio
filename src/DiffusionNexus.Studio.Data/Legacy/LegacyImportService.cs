@@ -59,24 +59,28 @@ public sealed class LegacyImportService : ILegacyImportService
     private readonly IStudioSettingsStore _settings;
     private readonly IStudioDatabase _database;
     private readonly int _batchSize;
+    private readonly Action _galleryChanged;
 
     // Guards the start of a run and its end: _run is set while a run is active, so only one starts.
     private readonly Lock _gate = new();
     private CancellationTokenSource? _run;
     private ImportProgress _current = Idle;
 
+    /// <param name="galleryChanged">Called when gallery ratings or marks were saved: <see cref="Library.IGalleryMarks.Changed"/>.</param>
     internal LegacyImportService(
         IDbContextFactory<StudioDbContext> factory,
         StudioDataOptions options,
         IStudioSettingsStore settings,
         IStudioDatabase database,
-        int batchSize = 100)
+        int batchSize = 100,
+        Action? galleryChanged = null)
     {
         _factory = factory;
         _options = options;
         _settings = settings;
         _database = database;
         _batchSize = batchSize;
+        _galleryChanged = galleryChanged ?? (() => { });
     }
 
     public ImportProgress Current => Volatile.Read(ref _current);
@@ -149,7 +153,8 @@ public sealed class LegacyImportService : ILegacyImportService
                 row.Thumbnails,
                 row.Outcome,
                 row.Error,
-                row.SettingsWritten?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? []);
+                row.SettingsWritten?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [],
+                row.GalleryChecks);
     }
 
     /// <summary>The background run. Catches everything: nothing may escape a fire-and-forget task.</summary>
@@ -216,7 +221,7 @@ public sealed class LegacyImportService : ILegacyImportService
         }
 
         var importer = new LegacyImporter(_factory, _options, _settings, _batchSize);
-        var summary = await importer.RunAsync(source, new Reporter(this), () => Raise(BatchCommitted), ct);
+        var summary = await importer.RunAsync(source, new Reporter(this), () => Raise(BatchCommitted), _galleryChanged, ct);
 
         return summary.Outcome switch
         {

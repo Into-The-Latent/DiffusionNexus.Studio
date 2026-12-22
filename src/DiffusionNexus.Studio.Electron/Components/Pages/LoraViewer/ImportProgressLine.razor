@@ -15,7 +15,7 @@
 
     // The total is unknown until the copy is read; "0 of 0" would say nothing.
     private string CountText => Progress.Total > 0
-        ? $"Importing… {LibraryText.Number(Progress.Done)} of {LibraryText.Number(Progress.Total)}"
+        ? $"{(Progress.Phase == ImportPhase.ImportingGalleryRatings ? "Bringing over the gallery's ratings ·" : "Importing…")} {LibraryText.Number(Progress.Done)} of {LibraryText.Number(Progress.Total)}"
         : "Importing…";
 
     private string PhaseText => Progress.Phase switch
@@ -23,6 +23,7 @@
         ImportPhase.CopyingDatabase => "copying the database",
         ImportPhase.ImportingLoras => "LoRAs",
         ImportPhase.ImportingSettings => "settings",
+        // The gallery's ratings: the line itself names them.
         _ => "",
     };
 }
