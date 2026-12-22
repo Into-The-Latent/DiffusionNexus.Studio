@@ -605,9 +605,18 @@ public sealed class GallerySession(
             foreach (var item in items) changed |= Judge(item);
         }
 
-        if (_view is null || !ReferenceEquals(_view.State.Files, state.Files) || !ReferenceEquals(_view.State.Favorites, state.Favorites))
+        if (_view is null || !ReferenceEquals(_view.State.Files, state.Files))
         {
             foreach (var item in items) changed |= item.SetFavorite(state.Favorites.Contains(item.Key));
+        }
+        else if (!ReferenceEquals(_view.State.Favorites, state.Favorites))
+        {
+            // The same files: only what had a star or has one now can be different. Looking up tens of thousands of paths for one click
+            // took longer than everything else a star needs.
+            foreach (var path in _view.State.Favorites.Concat(state.Favorites))
+            {
+                if (_items.TryGetValue(path, out var item)) changed |= item.SetFavorite(state.Favorites.Contains(path));
+            }
         }
 
         // Another tile size, or a setting that says the same again, is no other arrangement.
