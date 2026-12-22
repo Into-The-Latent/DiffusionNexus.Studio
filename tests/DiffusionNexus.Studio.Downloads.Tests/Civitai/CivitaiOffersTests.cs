@@ -201,7 +201,7 @@ public sealed class CivitaiOffersTests
     [Fact]
     public async Task States_InQueue()
     {
-        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Requests.Single();
+        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], TargetChoice.AsSet, "a link")).Requests.Single();
         _downloads.SetupGet(d => d.Current).Returns(new DownloadsSnapshot(
             [new DownloadJob(Guid.NewGuid(), request, DownloadState.Running, 0, null, 0, DownloadFailureKind.None, null, null, DateTimeOffset.UtcNow, null)], false));
 
@@ -214,7 +214,7 @@ public sealed class CivitaiOffersTests
     public async Task States_AFailedOrDoneJob_IsNotInQueue(DownloadState state)
     {
         // Found in the running app: a version whose download had failed showed "Downloading" and could not be ticked again.
-        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], null, true, "a link")).Requests.Single();
+        var request = (await Offers().RequestsAsync(await OfferAsync(), [V2], TargetChoice.AsSet, "a link")).Requests.Single();
         _downloads.SetupGet(d => d.Current).Returns(new DownloadsSnapshot(
             [new DownloadJob(Guid.NewGuid(), request, state, 0, null, 0, DownloadFailureKind.NeedsKey, "x", null, DateTimeOffset.UtcNow, null)], false));
 
@@ -308,7 +308,7 @@ public sealed class CivitaiOffersTests
     {
         var offer = await OfferAsync();
 
-        var request = (await Offers().RequestsAsync(offer, [V1], null, true, "a link")).Requests.Single();
+        var request = (await Offers().RequestsAsync(offer, [V1], TargetChoice.AsSet, "a link")).Requests.Single();
 
         request.Key.Should().Be($"civitai:file:{V1File}");
         request.Title.Should().Be("Mihaila Krea");
@@ -339,7 +339,7 @@ public sealed class CivitaiOffersTests
     {
         var offer = await OfferAsync();
 
-        var requests = (await Offers().RequestsAsync(offer, [V1, NoFile, V2], null, true, "a link")).Requests;
+        var requests = (await Offers().RequestsAsync(offer, [V1, NoFile, V2], TargetChoice.AsSet, "a link")).Requests;
 
         requests.Select(r => r.CollisionSuffix).Should().Equal(V2.ToString(), V1.ToString());
     }
@@ -351,7 +351,7 @@ public sealed class CivitaiOffersTests
         _keys.Civitai = key;
         var offer = await OfferAsync();
 
-        var requests = (await Offers().RequestsAsync(offer, [V1, V2], null, true, "a link")).Requests;
+        var requests = (await Offers().RequestsAsync(offer, [V1, V2], TargetChoice.AsSet, "a link")).Requests;
 
         JsonSerializer.Serialize(requests).Should().NotContain(key);
         requests.Select(r => r.ToString()).Should().NotContain(t => t.Contains(key));
@@ -364,18 +364,59 @@ public sealed class CivitaiOffersTests
         var v1 = offer.Versions.Single(v => v.VersionId == V1);
         var offers = Offers();
 
-        (await offers.TargetDirectoryAsync(offer, v1, null, true)).Should().Be(Path.Combine(Root, "Krea 2", "Character"));
-        (await offers.TargetDirectoryAsync(offer, v1, null, false)).Should().Be(Root, "\"Do not sort\" puts it in the folder itself");
-        (await offers.TargetDirectoryAsync(offer, v1, @"Y:\Other", true)).Should().Be(Path.Combine(@"Y:\Other", "Krea 2", "Character"));
+        (await offers.TargetDirectoryAsync(offer, v1, TargetChoice.AsSet)).Should().Be(Path.Combine(Root, "Krea 2", "Character"));
+        (await offers.TargetDirectoryAsync(offer, v1, TargetChoice.Below(null, false, false))).Should().Be(Root, "both ticks off puts it in the folder itself");
+        (await offers.TargetDirectoryAsync(offer, v1, TargetChoice.Below(@"Y:\Other", true, true))).Should().Be(Path.Combine(@"Y:\Other", "Krea 2", "Character"));
 
         _settings = _settings with { LoraSortByCategory = false };
-        (await offers.TargetDirectoryAsync(offer, v1, null, true)).Should().Be(Path.Combine(Root, "Krea 2"));
+        (await offers.TargetDirectoryAsync(offer, v1, TargetChoice.AsSet)).Should().Be(Path.Combine(Root, "Krea 2"));
 
         _settings = _settings with { LoraSortByBaseModel = false };
-        (await offers.TargetDirectoryAsync(offer, v1, null, true)).Should().Be(Root);
+        (await offers.TargetDirectoryAsync(offer, v1, TargetChoice.AsSet)).Should().Be(Root);
 
         _settings = _settings with { Imported = ImportedSettings.None };
-        (await offers.TargetDirectoryAsync(offer, v1, null, true)).Should().BeNull("no LoRA folder is set");
+        (await offers.TargetDirectoryAsync(offer, v1, TargetChoice.AsSet)).Should().BeNull("no LoRA folder is set");
+    }
+
+    // ---- #71: below a folder with the choice's own ticks ----
+
+    [Fact]
+    public async Task TargetDirectory_Below_UsesTheChoicesTicks_NotTheSettings()
+    {
+        var offer = await OfferAsync();
+        var v1 = offer.Versions.Single(v => v.VersionId == V1);
+
+        // The settings have both ticks on.
+        (await Offers().TargetDirectoryAsync(offer, v1, TargetChoice.Below(null, true, false))).Should().Be(Path.Combine(Root, "Krea 2"));
+        (await Offers().TargetDirectoryAsync(offer, v1, TargetChoice.Below(null, false, true))).Should().Be(Path.Combine(Root, "Character"));
+        (await Offers().TargetDirectoryAsync(offer, v1, TargetChoice.Below(null, false, false))).Should().Be(Root);
+
+        _settings = _settings with { LoraSortByBaseModel = false, LoraSortByCategory = false };
+        (await Offers().TargetDirectoryAsync(offer, v1, TargetChoice.Below(null, true, true))).Should().Be(Path.Combine(Root, "Krea 2", "Character"));
+    }
+
+    [Fact]
+    public async Task TargetDirectory_Below_AFolder_IsItsRoot()
+    {
+        var offer = await OfferAsync();
+        var v1 = offer.Versions.Single(v => v.VersionId == V1);
+
+        (await Offers().TargetDirectoryAsync(offer, v1, TargetChoice.Below(@"Y:\Second", true, true))).Should().Be(@"Y:\Second\Krea 2\Character");
+        (await Offers().TargetDirectoryAsync(offer, v1, TargetChoice.Exactly(@"Y:\Second"))).Should().Be(@"Y:\Second", "nothing is added to an exact folder");
+    }
+
+    [Fact]
+    public async Task Requests_Below_GoWhereTargetDirectorySays()
+    {
+        var offer = await OfferAsync();
+        var v1 = offer.Versions.Single(v => v.VersionId == V1);
+        var choice = TargetChoice.Below(null, false, true);
+
+        var request = (await Offers().RequestsAsync(offer, [V1], choice, "a link")).Requests.Single();
+
+        request.TargetDirectory.Should().Be(Path.Combine(Root, "Character"));
+        request.TargetDirectory.Should().Be(await Offers().TargetDirectoryAsync(offer, v1, choice));
+        (await Offers().RequestsAsync(offer, [V1], TargetChoice.Exactly(@"Y:\Second"), "a link")).Requests.Single().TargetDirectory.Should().Be(@"Y:\Second");
     }
 
     [Fact]
@@ -388,7 +429,7 @@ public sealed class CivitaiOffersTests
         };
         var offer = await OfferAsync();
 
-        (await Offers().TargetDirectoryAsync(offer, offer.Versions.Single(v => v.VersionId == V1), null, false)).Should().Be(@"Y:\Second");
+        (await Offers().TargetDirectoryAsync(offer, offer.Versions.Single(v => v.VersionId == V1), TargetChoice.Below(null, false, false))).Should().Be(@"Y:\Second");
     }
 
     // ---- An offer for a model a search has (Browse Civitai, #44) ----
@@ -423,7 +464,7 @@ public sealed class CivitaiOffersTests
     {
         var offer = Offers().OfferFor(Model(), InstalledLoras.None);
 
-        var requests = (await Offers().RequestsAsync(offer, [V2], null, sort: false, "Browse")).Requests;
+        var requests = (await Offers().RequestsAsync(offer, [V2], TargetChoice.Below(null, false, false), "Browse")).Requests;
 
         requests.Should().ContainSingle().Which.AskedBy.Should().Be("Browse");
         _civitai.Invocations.Should().BeEmpty();
@@ -439,7 +480,7 @@ public sealed class CivitaiOffersTests
     {
         var offer = Offers().OfferFor(Model(type), InstalledLoras.None);
 
-        var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
+        var act = () => Offers().RequestsAsync(offer, [V2], TargetChoice.AsSet, "Browse");
 
         var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
         refused.Problem.Should().Be(OfferProblem.NotALora);
@@ -453,7 +494,7 @@ public sealed class CivitaiOffersTests
         var offer = Offers().OfferFor(Model(), InstalledLoras.None);
         _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new LibraryNotOpenException("Studio's library is still opening."));
 
-        var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
+        var act = () => Offers().RequestsAsync(offer, [V2], TargetChoice.AsSet, "Browse");
 
         var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
         refused.Problem.Should().Be(OfferProblem.LibraryNotReady);
@@ -501,7 +542,7 @@ public sealed class CivitaiOffersTests
 
         if (!several)
         {
-            var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
+            var act = () => Offers().RequestsAsync(offer, [V2], TargetChoice.AsSet, "Browse");
 
             var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
             refused.Problem.Should().Be(OfferProblem.AlreadyInstalled);
@@ -509,16 +550,16 @@ public sealed class CivitaiOffersTests
             return;
         }
 
-        var made = await Offers().RequestsAsync(offer, [V1, V2], null, sort: true, "Browse");
+        var made = await Offers().RequestsAsync(offer, [V1, V2], TargetChoice.AsSet, "Browse");
         made.Requests.Select(r => r.CollisionSuffix).Should().Equal(V1.ToString());
         made.AlreadyInstalled.Should().Equal(new InstalledVersion(ModelId, V2, "Mihaila Krea V2 is already in your library."));
 
         // The same through the plural form, for the dialog of several.
-        var picks = await Offers().RequestsAsync([new OfferPick(offer, [V2]), new OfferPick(offer with { Name = "Second" }, [V1])], null, true, "Browse");
+        var picks = await Offers().RequestsAsync([new OfferPick(offer, [V2]), new OfferPick(offer with { Name = "Second" }, [V1])], TargetChoice.AsSet, "Browse");
         picks.Requests.Select(r => r.CollisionSuffix).Should().Equal(V1.ToString());
         picks.AlreadyInstalled.Select(i => i.Text).Should().Equal("Mihaila Krea V2 is already in your library.");
 
-        var onePick = () => Offers().RequestsAsync([new OfferPick(offer, [V2])], null, true, "Browse");
+        var onePick = () => Offers().RequestsAsync([new OfferPick(offer, [V2])], TargetChoice.AsSet, "Browse");
         (await onePick.Should().ThrowAsync<OfferRefusedException>()).Which.Problem.Should().Be(OfferProblem.AlreadyInstalled);
     }
 
@@ -532,7 +573,7 @@ public sealed class CivitaiOffersTests
         answers.Should().HaveCount(5).And.OnlyContain(a => a.Problem == OfferProblem.None);
         _library.Verify(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()), Times.Once());
 
-        var made = await offers.RequestsAsync([.. many.Select(o => new OfferPick(o, [V1]))], null, true, "Browse");
+        var made = await offers.RequestsAsync([.. many.Select(o => new OfferPick(o, [V1]))], TargetChoice.AsSet, "Browse");
         made.Requests.Should().HaveCount(5);
         _library.Verify(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
         _civitai.Invocations.Should().BeEmpty();
@@ -547,7 +588,7 @@ public sealed class CivitaiOffersTests
         var answers = await offers.RefreshAsync([offers.OfferFor(Model(), InstalledLoras.None), offers.OfferFor(Model(), InstalledLoras.None)]);
 
         answers.Should().HaveCount(2).And.OnlyContain(a => a.Problem == OfferProblem.LibraryNotReady && a.Offer == null);
-        var act = () => offers.RequestsAsync([new OfferPick(offers.OfferFor(Model(), InstalledLoras.None), [V1])], null, true, "Browse");
+        var act = () => offers.RequestsAsync([new OfferPick(offers.OfferFor(Model(), InstalledLoras.None), [V1])], TargetChoice.AsSet, "Browse");
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Problem.Should().Be(OfferProblem.LibraryNotReady);
     }
 
@@ -586,15 +627,15 @@ public sealed class CivitaiOffersTests
         var offer = offers.OfferFor(WithSecondFile("https://civitai.com/api/download/models/3300000?fileId=3200009"), InstalledLoras.None);
 
         // The hash names the second file (any case): its key, name, address, size and hash, and the payload's file.
-        var ours = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha.ToLowerInvariant() }], null, true, "Waitlist")).Requests.Single();
+        var ours = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha.ToLowerInvariant() }], TargetChoice.AsSet, "Waitlist")).Requests.Single();
         (ours.Key, ours.FileName, ours.Url, ours.SizeBytes, ours.Sha256).Should().Be(
             ("civitai:file:3200009", "Ours.safetensors", "https://civitai.com/api/download/models/3300000?fileId=3200009", 2048L * 1024, OursSha));
         JsonSerializer.Deserialize<LoraToAdd>(ours.Payload!)!.File.Name.Should().Be("Ours.safetensors");
 
         // A hash the version does not have, or none: the primary.
-        var other = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = "DDDD" }], null, true, "Waitlist")).Requests.Single();
+        var other = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = "DDDD" }], TargetChoice.AsSet, "Waitlist")).Requests.Single();
         other.FileName.Should().Be("Mihaila Krea V2.safetensors");
-        (await offers.RequestsAsync([new OfferPick(offer, [V2])], null, true, "Waitlist")).Requests.Single().FileName.Should().Be("Mihaila Krea V2.safetensors");
+        (await offers.RequestsAsync([new OfferPick(offer, [V2])], TargetChoice.AsSet, "Waitlist")).Requests.Single().FileName.Should().Be("Mihaila Krea V2.safetensors");
     }
 
     [Fact]
@@ -603,7 +644,7 @@ public sealed class CivitaiOffersTests
         var offers = Offers();
         var offer = offers.OfferFor(WithSecondFile(secondUrl: null), InstalledLoras.None);
 
-        var request = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha }], null, true, "Waitlist")).Requests.Single();
+        var request = (await offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha }], TargetChoice.AsSet, "Waitlist")).Requests.Single();
 
         // The version's own address downloads its primary file: never the second file's name over the primary's bytes.
         request.FileName.Should().Be("Mihaila Krea V2.safetensors");
@@ -617,7 +658,7 @@ public sealed class CivitaiOffersTests
         var offers = Offers();
         var offer = offers.OfferFor(WithSecondFile("https://civitai.com/x"), InstalledLoras.None);
 
-        var act = () => offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha }], null, true, "Waitlist");
+        var act = () => offers.RequestsAsync([new OfferPick(offer, [V2]) { Sha256 = OursSha }], TargetChoice.AsSet, "Waitlist");
 
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Problem.Should().Be(OfferProblem.AlreadyInstalled);
     }

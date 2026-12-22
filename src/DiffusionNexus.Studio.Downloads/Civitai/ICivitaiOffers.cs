@@ -123,7 +123,7 @@ public enum OfferProblem
 }
 
 /// <summary>
-/// <see cref="ICivitaiOffers.RequestsAsync(ModelOffer, IReadOnlyCollection{int}, string?, bool, string, CancellationToken)"/>
+/// <see cref="ICivitaiOffers.RequestsAsync(ModelOffer, IReadOnlyCollection{int}, TargetChoice, string, CancellationToken)"/>
 /// refused to make requests (review round 1 of #44): the model is not a LoRA, what is installed is not known, or the one
 /// version asked for is installed. The message is the sentence for the user.
 /// </summary>
@@ -189,28 +189,29 @@ public interface ICivitaiOffers
     Task<OfferAnswer> FindAsync(int modelId, CancellationToken ct = default);
 
     /// <summary>
-    /// The requests for the chosen versions, in the offer's order, to the folder the settings name (or
-    /// <paramref name="folder"/>, another the user picked), sorted into subfolders unless <paramref name="sort"/> is false.
-    /// A version without a file is left out. Throws <see cref="InvalidOperationException"/> when no LoRA folder is set.
-    /// A model's pick (#46) goes, file by file, to its kind's subfolder of the model folder
-    /// (<see cref="Models.ModelKinds.TargetDirectory"/>), or exactly to <paramref name="folder"/>; the kind is the pick's, else
-    /// the file's own proposal (#54). <paramref name="sort"/> is ignored, and a file whose download the queue holds finished
+    /// The requests for the chosen versions, in the offer's order, to where <paramref name="target"/> says (#71): as the
+    /// settings have it, exactly into a folder, or below one with the choice's own two subfolder ticks.
+    /// A version without a file is left out. Throws <see cref="InvalidOperationException"/> when no LoRA folder is set and
+    /// the choice names none.
+    /// A model's pick (#46) goes, file by file, to its kind's subfolder of the model folder or of the folder the choice is
+    /// below, or exactly into the choice's folder (<see cref="Models.ModelKinds.TargetDirectory"/>); the kind is the pick's,
+    /// else the file's own proposal (#54). The ticks are ignored for it, and a file whose download the queue holds finished
     /// counts as installed. Without a model folder it throws "No model folder is set.".
     /// What is installed is read here, fresh (review round 2 of #44): a version the library has is never asked for. For
     /// the one version asked for that is <see cref="OfferRefusedException"/> with <see cref="OfferProblem.AlreadyInstalled"/>;
     /// of several, the installed ones are left out and listed in <see cref="OfferRequests.AlreadyInstalled"/>.
     /// </summary>
     Task<OfferRequests> RequestsAsync(
-        ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default);
+        ModelOffer offer, IReadOnlyCollection<int> versionIds, TargetChoice target, string askedBy, CancellationToken ct = default);
 
     /// <summary>
     /// The requests of several models with one read of the library (review round 2 of #44): the same rules as for one
     /// model, the picks in their order. One version asked for in all is refused as for one model.
     /// </summary>
-    Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy, CancellationToken ct = default);
+    Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, TargetChoice target, string askedBy, CancellationToken ct = default);
 
-    /// <summary>Where a version would go by the settings; null when no LoRA folder is set.</summary>
-    Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default);
+    /// <summary>Where a LoRA's version would go; null when no LoRA folder is set and <paramref name="target"/> names none.</summary>
+    Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, TargetChoice target, CancellationToken ct = default);
 
     /// <summary>
     /// The offer for a model a search already has (Browse Civitai, #44): no call to Civitai. What is installed is the

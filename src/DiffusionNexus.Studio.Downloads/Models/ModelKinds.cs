@@ -36,9 +36,6 @@ public static class ModelKinds
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a kind this build knows."),
     };
 
-    /// <summary>"Checkpoints", "Diffusion models", "VAEs", "Text encoders"; "LoRAs".</summary>
-    public static string Plural(DownloadKind kind) => Name(kind) + "s";
-
     /// <summary>The kind's subfolder of the model folder; a LoRA has none (it goes to a LoRA folder).</summary>
     public static string Subfolder(DownloadKind kind) => kind switch
     {
@@ -50,18 +47,19 @@ public static class ModelKinds
     };
 
     /// <summary>
-    /// Where a file of the kind goes: <paramref name="pickedFolder"/> as it is when the user picked one (no subfolder, as for
-    /// LoRAs); else <c>{model folder}\{subfolder}</c>; null when no model folder is set. Throws for a LoRA: a LoRA never goes
-    /// into the model folder.
+    /// Where a file of the kind goes (#71): exactly into the choice's folder, else into the kind's subfolder below the choice's
+    /// folder or the settings' model folder; the choice's two ticks are a LoRA's and ignored here. Null when a model folder is
+    /// needed and none is set. Throws for a LoRA: a LoRA never goes into the model folder.
     /// </summary>
-    public static string? TargetDirectory(StudioSettings settings, DownloadKind kind, string? pickedFolder)
+    public static string? TargetDirectory(StudioSettings settings, DownloadKind kind, TargetChoice target)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(target);
         var subfolder = Subfolder(kind);
 
-        if (!string.IsNullOrWhiteSpace(pickedFolder))
-            return pickedFolder;
+        if (target.Rule == TargetRule.Exactly)
+            return target.Folder;
 
-        return DownloadFolders.ForModels(settings) is { } root ? Path.Combine(root, subfolder) : null;
+        return (target.Folder ?? DownloadFolders.ForModels(settings)) is { } root ? Path.Combine(root, subfolder) : null;
     }
 }

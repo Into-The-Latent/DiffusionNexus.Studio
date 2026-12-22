@@ -50,7 +50,7 @@ public sealed class WaitlistDownloadTests : IDisposable
         result.Should().Be(new WaitlistDownload(WaitlistDownloadResult.Queued, "Test LoRA v600 is downloading.", 600));
         var request = _f.Added.Single().Single();
         (request.Key, request.FileName, request.AskedBy, request.Kind).Should().Be(("civitai:file:6000", "f600.safetensors", "Waitlist", DownloadKind.Lora));
-        request.TargetDirectory.Should().StartWith(Root, "the settings' folder, sorted as set");
+        request.TargetDirectory.Should().Be(Root + @"\Krea 2\Style", "the settings' folder, sorted as set: both ticks are on");
         list.Current.Entries.Should().BeEmpty();
         (await _f.StartedAsync()).Current.Entries.Should().BeEmpty("the removal was saved");
         _f.Cache.Verify(c => c.InvalidateVersion(600), Times.Once);

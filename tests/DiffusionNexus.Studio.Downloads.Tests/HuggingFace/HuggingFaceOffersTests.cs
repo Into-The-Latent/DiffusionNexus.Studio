@@ -194,7 +194,7 @@ public sealed class HuggingFaceOffersTests
         _http.Answer = _ => Redirect();
         var offer = (await Offers().FindAsync(Link)).Offer!;
 
-        var request = await Offers().RequestAsync(offer, DownloadKind.TextEncoder, null, "a link");
+        var request = await Offers().RequestAsync(offer, DownloadKind.TextEncoder, TargetChoice.AsSet, "a link");
 
         request.Should().BeEquivalentTo(new DownloadRequest
         {
@@ -211,7 +211,19 @@ public sealed class HuggingFaceOffersTests
             AskedBy = "a link",
         });
 
-        (await Offers().RequestAsync(offer, DownloadKind.Vae, @"Y:\Picked", "a link")).TargetDirectory.Should().Be(@"Y:\Picked");
+        (await Offers().RequestAsync(offer, DownloadKind.Vae, TargetChoice.Exactly(@"Y:\Picked"), "a link")).TargetDirectory.Should().Be(@"Y:\Picked");
+    }
+
+    // #71: another of the user's model folders, chosen in the dialog.
+    [Fact]
+    public async Task Request_BelowAFolder_GoesToTheKindsSubfolder()
+    {
+        _http.Answer = _ => Redirect();
+        var offer = (await Offers().FindAsync(Link)).Offer!;
+
+        var request = await Offers().RequestAsync(offer, DownloadKind.TextEncoder, TargetChoice.Below(@"Y:\OtherModels", false, false), "a link");
+
+        request.TargetDirectory.Should().Be(@"Y:\OtherModels\text_encoders");
     }
 
     [Fact]
@@ -221,10 +233,10 @@ public sealed class HuggingFaceOffersTests
         var offer = (await Offers().FindAsync(Link)).Offer!;
         _settings = new StudioSettings(UpdateChannel.Stable);
 
-        var noFolder = () => Offers().RequestAsync(offer, DownloadKind.TextEncoder, null, "a link");
+        var noFolder = () => Offers().RequestAsync(offer, DownloadKind.TextEncoder, TargetChoice.AsSet, "a link");
         (await noFolder.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("No model folder is set.");
 
-        var lora = () => Offers().RequestAsync(offer, DownloadKind.Lora, @"Y:\Picked", "a link");
+        var lora = () => Offers().RequestAsync(offer, DownloadKind.Lora, TargetChoice.Exactly(@"Y:\Picked"), "a link");
         await lora.Should().ThrowAsync<ArgumentException>();
     }
 
@@ -235,7 +247,7 @@ public sealed class HuggingFaceOffersTests
         _http.Answer = _ => Redirect();
         var offer = (await Offers().FindAsync(Link)).Offer!;
 
-        var request = await Offers().RequestAsync(offer, DownloadKind.TextEncoder, null, "a link");
+        var request = await Offers().RequestAsync(offer, DownloadKind.TextEncoder, TargetChoice.AsSet, "a link");
 
         JsonSerializer.Serialize(request).Should().NotContain(Key);
         request.ToString().Should().NotContain(Key);

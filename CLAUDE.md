@@ -561,6 +561,30 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   - **One library read per dialog step** (review round 2): the plural forms `RefreshAsync(offers)` and
     `RequestsAsync(picks)` read the library once for all models; the dialog of several uses them (opening, adding). Its
     waiting line says "Asking Civitai" only for a link; a handed-over offer and several say "Checking your library".
+- **Where a download goes is one value, `TargetChoice`** (#71), taken by `ICivitaiOffers.RequestsAsync` /
+  `TargetDirectoryAsync`, `IHuggingFaceOffers.RequestAsync` and `ModelKinds.TargetDirectory`; there is no other way to say it:
+  `AsSet` (the settings' folder; a LoRA with the settings' two ticks, a model in its kind's subfolder), `Exactly(folder)` (the
+  folder itself, nothing below it) and `Below(folder, byBaseModel, byCategory)` (below that folder, null for the settings'
+  one: a LoRA with these two ticks, whatever the settings' are; a model in its kind's subfolder, the ticks ignored). Every
+  caller but the dialog passes `AsSet`, or `Exactly` for the LoRA Viewer's banner.
+- **The dialog's "Goes to"** (#71, design `docs/superpowers/specs/2026-12-22-download-dialog-folder-controls-design.md`; the
+  owner on 2026-12-22: "Clickable texts? Why not use proper UI elements"): real controls, and **no text button in the block**.
+  - A dropdown (`select.dest-folder`, in the dialog's own select look): the side's enabled folders with a path in the settings'
+    order, each once (`FolderPaths.Same`), then the chosen folder when it is none of them (beside a version, or picked by
+    hand), last "Another folder…", which opens the folder picker. A picked folder that is listed is that entry.
+  - For LoRAs two ticks, "Base model folder" and "Category folder" (Browse Civitai's words). They start as the settings have
+    them, both off when the page named a folder (`DownloadAsk.Folder`), and hold for whatever folder is shown. Models have
+    none: a listed model folder keeps the kinds' subfolders, any other picked one is taken as it is.
+  - **All of it counts for this download only: the dialog writes nothing to the settings**, which is why it does not use
+    `BrowseTarget`.
+  - The select's `@key` is its side, the generation and every entry, its options are keyed by their value ("Downloads go to"
+    under "Browse Civitai" says why). **Every return from the picker raises the generation**, whatever was picked: the browser
+    shows "Another folder…" by then, and a closed picker changes nothing in the markup, so only a new select shows the folder.
+    **A select drawn anew gets the keyboard focus** (review round 1; `_focusFolder`, after the picker and after a choice
+    that drops the extra entry): the old element took the focus with it, and `Dialog` hears Esc only inside itself.
+  - Sentences only where the controls cannot say it: "Beside the version you have." (that folder, both ticks off), "Each kind
+    has its own subfolder." (several models), the two warnings, and "No LoRA folder is set." / "No model folder is set." with
+    the buttons "Open Settings" and "Choose a folder…".
 - **Texts** of failures are in `DownloadFailure`, of the footer and panel in `DownloadText`. Content mode: the dialog goes
   through `ContentRules`; in SFW mode no NSFW picture anywhere in the downloads (the one exception of the downloads is
   Browse's blurred card of a pasted link, never sharp).
@@ -599,11 +623,12 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
 - **Models** (#46, plan `docs/superpowers/plans/2026-12-18-models-and-hugging-face.md`): checkpoints, diffusion models, VAEs and
   text encoders go through the same offers, dialog, queue and panel as LoRAs. `DownloadKind` has the four appended (the list
   stores the names).
-  - **`ModelKinds` (`Downloads/Models/`) is the one place for the kinds:** names, plurals and ComfyUI's subfolders
+  - **`ModelKinds` (`Downloads/Models/`) is the one place for the kinds:** names and ComfyUI's subfolders
     (`checkpoints`, `diffusion_models`, `vae`, `text_encoders`, as the Installer SDK's `ExtraModelPathsConfig`), and the
-    target: `{DownloadFolders.ForModels}\{subfolder}`, or a folder the user picked taken as it is. A LoRA never goes into the
+    target: `{DownloadFolders.ForModels}\{subfolder}`, the same below another of the user's model folders chosen in the dialog
+    (#71), or a folder picked by hand that is none of them, taken as it is. A LoRA never goes into the
     model folder (the guard is in `RequestsAsync`: a LoRA pick ignores `FileIds` and `Kind`). By the settings a model never
-    goes into a LoRA folder; a folder the user picks is taken as it is, and the dialog says when it is inside a LoRA folder
+    goes into a LoRA folder; one the user picks by hand is allowed, and the dialog says when it is inside a LoRA folder
     ("This folder is inside one of your LoRA folders. Programs that read it may list the file as a LoRA.", review round 1).
     The LoRA Viewer opens a model's dialog without its "beside" folder.
   - **A model has no library entry.** It is never handed to the LoRA library. A model's file is "installed" when the queue
@@ -689,7 +714,8 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     redirects**, so the key goes to huggingface.co only; size from `X-Linked-Size` (else a 200's `Content-Length`), hash from
     `X-Linked-ETag` when it is a SHA-256. 401/403 is "needs an account that accepted its terms" with "Open on Hugging Face".
     The search box's `HuggingFaceLinkSearchSource` (group "Hugging Face link", beside the Civitai link) offers "Download
-    {file} from Hugging Face"; an HF link never narrows a page. A refusal in the transfer has Hugging Face's own sentence.
+    {file} from Hugging Face"; an HF link never narrows a page. Its dialog has the models'
+    "Goes to" (#71). A refusal in the transfer has Hugging Face's own sentence.
     Review round 1: `hf.co` links count (requests still go to huggingface.co); a pull request's revision `refs/pr/{n}` is
     kept encoded in the resolve address; a dataset's or a space's link gets "This link is to a dataset or a space. Studio
     downloads model files."; the dialog finds the file in the queue by `IHuggingFaceOffers.KeyOf` and says "This file is
@@ -702,7 +728,7 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   - "Newer" is `NewerVersion.Of` alone: Civitai's own order, per base model, a free or queued version above an installed one
     of the same base model. Nothing is announced when the installed version is no longer listed: then "newer" cannot be known.
   - A version from the viewer goes beside the shown file (`Path.GetDirectoryName(Card.FilePath)`, not sorted), so it joins
-    the same card: the banner's one click with `folder` + `sort: false`, a row's "Download…" through
+    the same card: the banner's one click with `TargetChoice.Exactly(folder)`, a row's "Download…" through
     `DownloadPrompt.Ask(offer, askedBy, folder)` ("Beside the version you have."). Nothing is deleted or replaced.
 - **The waitlist** (#47, plan `docs/superpowers/plans/2026-12-18-waitlist.md`): early-access LoRAs the user waits for. **One
   service for the whole app**, `IWaitlist` (`CivitaiWaitlist` in `Downloads/Waitlist/`, a port of the old `CivitaiWaitlist`

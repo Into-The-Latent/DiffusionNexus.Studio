@@ -488,7 +488,8 @@ public sealed class RecipePageTests : BunitContext
 
         cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
         _downloads.Added[0].Select(r => r.Key).Should().Equal("civitai:file:100", "civitai:file:300");
-        _downloads.Added[0].Should().OnlyContain(r => r.AskedBy == "Recipe" && r.TargetDirectory.StartsWith(Root));
+        // As the settings say (#71, review round 1): the LoRA folder with the base model's subfolder, the category tick being off here.
+        _downloads.Added[0].Should().OnlyContain(r => r.AskedBy == "Recipe" && r.TargetDirectory == Root + @"\Krea 2");
         cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("2 downloads added"));
         cut.Find(".toast .text-button").Click();
         Services.GetRequiredService<DownloadsPanelState>().IsOpen.Should().BeTrue();

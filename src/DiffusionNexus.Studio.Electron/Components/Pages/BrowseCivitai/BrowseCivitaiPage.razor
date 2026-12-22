@@ -461,7 +461,7 @@
 
         try
         {
-            var requests = (await Offers.RequestsAsync(card.Offer, [newest.VersionId], folder: null, sort: true, AskedBy)).Requests;
+            var requests = (await Offers.RequestsAsync(card.Offer, [newest.VersionId], TargetChoice.AsSet, AskedBy)).Requests;
             if (requests.Count == 0)
             {
                 Prompt.Ask(card.Offer, AskedBy);
@@ -512,7 +512,7 @@
 
         try
         {
-            var requests = (await Offers.RequestsAsync([new OfferPick(card.Offer, [newest.VersionId])], folder: null, sort: false, AskedBy)).Requests;
+            var requests = (await Offers.RequestsAsync([new OfferPick(card.Offer, [newest.VersionId])], TargetChoice.AsSet, AskedBy)).Requests;
             if (requests.Count == 0)
             {
                 Prompt.Ask(card.Offer, AskedBy);

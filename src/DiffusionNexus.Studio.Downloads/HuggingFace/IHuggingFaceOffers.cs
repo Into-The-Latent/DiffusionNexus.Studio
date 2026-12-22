@@ -47,9 +47,9 @@ public interface IHuggingFaceOffers
     Task<HuggingFaceAnswer> FindAsync(string link, CancellationToken ct = default);
 
     /// <summary>
-    /// The request for the file as the kind chosen, to its subfolder of the model folder or exactly to
-    /// <paramref name="folder"/>. Throws InvalidOperationException("No model folder is set.") without one and no folder
-    /// picked, and ArgumentException for a kind that is not a model.
+    /// The request for the file as the kind chosen, to where <paramref name="target"/> says for a model
+    /// (<see cref="Models.ModelKinds.TargetDirectory"/>). Throws InvalidOperationException("No model folder is set.") when
+    /// none is set and the choice names none, and ArgumentException for a kind that is not a model.
     /// </summary>
-    Task<DownloadRequest> RequestAsync(HuggingFaceOffer offer, DownloadKind kind, string? folder, string askedBy, CancellationToken ct = default);
+    Task<DownloadRequest> RequestAsync(HuggingFaceOffer offer, DownloadKind kind, TargetChoice target, string askedBy, CancellationToken ct = default);
 }

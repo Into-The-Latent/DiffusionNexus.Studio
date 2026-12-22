@@ -69,7 +69,7 @@ public sealed class CivitaiOffersModelRound2Tests
             DateTimeOffset.UtcNow, state == DownloadState.Done ? DateTimeOffset.UtcNow : null);
 
     private async Task<DownloadRequest> RequestFor(ModelOffer offer, int fileId) =>
-        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { FileIds = [fileId] }], null, false, "x")).Requests.Single();
+        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { FileIds = [fileId] }], TargetChoice.AsSet, "x")).Requests.Single();
 
     public static TheoryData<string> ReadErrors => ["sqlite", "io"];
 
@@ -91,7 +91,7 @@ public sealed class CivitaiOffersModelRound2Tests
         found.Offer!.Versions.Single(v => v.VersionId == CkV2).State.Should().Be(OfferState.Free);
 
         (await Offers().RefreshAsync(offer)).Problem.Should().Be(OfferProblem.None);
-        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "x")).Requests.Should().ContainSingle();
+        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "x")).Requests.Should().ContainSingle();
     }
 
     [Theory]
@@ -102,11 +102,11 @@ public sealed class CivitaiOffersModelRound2Tests
         var model = Offers().OfferFor(Checkpoint(), InstalledLoras.None);
         _installed = () => throw ReadError(error);
 
-        var requests = () => Offers().RequestsAsync([new OfferPick(lora, [V1])], null, true, "x");
+        var requests = () => Offers().RequestsAsync([new OfferPick(lora, [V1])], TargetChoice.AsSet, "x");
         var refused = (await requests.Should().ThrowAsync<OfferRefusedException>()).Which;
         (refused.Problem, refused.Message).Should().Be((OfferProblem.LibraryNotReady, CouldNotRead));
 
-        var mixed = () => Offers().RequestsAsync([new OfferPick(lora, [V1]), new OfferPick(model, [CkV2])], null, true, "x");
+        var mixed = () => Offers().RequestsAsync([new OfferPick(lora, [V1]), new OfferPick(model, [CkV2])], TargetChoice.AsSet, "x");
         (await mixed.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be(CouldNotRead, "a LoRA is never asked for on a guess");
 
         (await Offers().FindAsync(LoraLink)).Should().Be(new OfferAnswer(null, OfferProblem.LibraryNotReady, CouldNotRead));
@@ -119,7 +119,7 @@ public sealed class CivitaiOffersModelRound2Tests
         var lora = Offers().OfferFor(Model(), InstalledLoras.None);
         _installed = () => throw new LibraryNotOpenException("Studio's library is still opening.");
 
-        var requests = () => Offers().RequestsAsync([new OfferPick(lora, [V1])], null, true, "x");
+        var requests = () => Offers().RequestsAsync([new OfferPick(lora, [V1])], TargetChoice.AsSet, "x");
         (await requests.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Studio's library is still opening.");
     }
 
@@ -131,7 +131,7 @@ public sealed class CivitaiOffersModelRound2Tests
         _library.Setup(l => l.GetInstalledAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException(cts.Token));
         var model = Offers().OfferFor(Checkpoint(), InstalledLoras.None);
 
-        var act = () => Offers().RequestsAsync([new OfferPick(model, [CkV2])], null, false, "x", cts.Token);
+        var act = () => Offers().RequestsAsync([new OfferPick(model, [CkV2])], TargetChoice.AsSet, "x", cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
@@ -149,7 +149,7 @@ public sealed class CivitaiOffersModelRound2Tests
         v2.Files.Single(f => f.FileId == CkPrimary).State.Should().Be(OfferState.Installed);
         v2.Files.Single(f => f.FileId == CkFp8).State.Should().Be(OfferState.Free, "the library holds the fp16 (its own file), not the fp8");
 
-        var made = await Offers().RequestsAsync([new OfferPick(Offers().OfferFor(Checkpoint(), InstalledLoras.None), [CkV2]) { FileIds = [CkFp8] }], null, false, "x");
+        var made = await Offers().RequestsAsync([new OfferPick(Offers().OfferFor(Checkpoint(), InstalledLoras.None), [CkV2]) { FileIds = [CkFp8] }], TargetChoice.AsSet, "x");
         made.Requests.Should().ContainSingle("the fp8 was never downloaded");
     }
 
@@ -188,7 +188,7 @@ public sealed class CivitaiOffersModelRound2Tests
         var offer = await OfferAsync();
         _queue = new DownloadsSnapshot([Job(await RequestFor(offer, CkPrimary)), Job(await RequestFor(offer, CkFp8))], false);
 
-        var made = await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { FileIds = [CkPrimary, CkFp8, CkGguf] }], null, false, "x");
+        var made = await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { FileIds = [CkPrimary, CkFp8, CkGguf] }], TargetChoice.AsSet, "x");
 
         made.AlreadyInstalled.Should().Equal(
             new InstalledVersion(CheckpointId, CkV2, "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.") { FileId = CkPrimary },
@@ -200,9 +200,9 @@ public sealed class CivitaiOffersModelRound2Tests
     public async Task AVersionWithOneModelFile_KeepsTheShortSentence()
     {
         var offer = await OfferAsync();
-        _queue = new DownloadsSnapshot([Job((await Offers().RequestsAsync([new OfferPick(offer, [CkV1])], null, false, "x")).Requests.Single())], false);
+        _queue = new DownloadsSnapshot([Job((await Offers().RequestsAsync([new OfferPick(offer, [CkV1])], TargetChoice.AsSet, "x")).Requests.Single())], false);
 
-        var again = () => Offers().RequestsAsync([new OfferPick(offer, [CkV1])], null, false, "x");
+        var again = () => Offers().RequestsAsync([new OfferPick(offer, [CkV1])], TargetChoice.AsSet, "x");
 
         (await again.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("ZImage Turbo v1 is already downloaded.");
     }

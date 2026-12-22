@@ -116,10 +116,13 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
 
     public List<string> Lookups { get; } = [];
 
-    public List<(ModelOffer Offer, IReadOnlyCollection<int> Versions, string? Folder, bool Sort, string AskedBy)> RequestCalls { get; } = [];
+    public List<(ModelOffer Offer, IReadOnlyCollection<int> Versions, TargetChoice Target, string AskedBy)> RequestCalls { get; } = [];
 
     /// <summary>The LoRA folder the settings would name; null for none.</summary>
     public string? Root { get; set; } = @"X:\Fixture\Loras";
+
+    /// <summary>The settings' two subfolder ticks, for <see cref="TargetChoice.AsSet"/>.</summary>
+    public (bool ByBaseModel, bool ByCategory) Ticks { get; set; } = (true, true);
 
     public bool IsModelLink(string text) => CivitaiOffers.IsModelLinkText(text);
 
@@ -182,13 +185,13 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     public int SeveralRequestCalls { get; private set; }
 
     public Task<OfferRequests> RequestsAsync(
-        ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default) =>
-        Task.FromResult(Make([new OfferPick(offer, versionIds)], folder, sort, askedBy));
+        ModelOffer offer, IReadOnlyCollection<int> versionIds, TargetChoice target, string askedBy, CancellationToken ct = default) =>
+        Task.FromResult(Make([new OfferPick(offer, versionIds)], target, askedBy));
 
-    public Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy, CancellationToken ct = default)
+    public Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, TargetChoice target, string askedBy, CancellationToken ct = default)
     {
         SeveralRequestCalls++;
-        return Task.FromResult(Make(picks, folder, sort, askedBy));
+        return Task.FromResult(Make(picks, target, askedBy));
     }
 
     /// <summary>The model folder the settings would name (#46); null for none.</summary>
@@ -198,7 +201,7 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     public List<OfferPick> Picks { get; } = [];
 
     // As the real offers: never a request for a page that is neither a LoRA nor a model, nor for a version the library has.
-    private OfferRequests Make(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy)
+    private OfferRequests Make(IReadOnlyList<OfferPick> picks, TargetChoice target, string askedBy)
     {
         if (RequestError is { } error)
             throw error;
@@ -215,10 +218,10 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
         {
             Picks.Add(pick);
             var (offer, versionIds) = pick;
-            RequestCalls.Add((offer, versionIds, folder, sort, askedBy));
+            RequestCalls.Add((offer, versionIds, target, askedBy));
             if (!offer.IsLora)
             {
-                requests.AddRange(ModelRequests(pick, folder, asked, installed));
+                requests.AddRange(ModelRequests(pick, target, asked, installed));
                 continue;
             }
 
@@ -236,7 +239,7 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
 
                 requests.Add(FakeDownloads.Request(
                     title: offer.Name, key: $"civitai:file:{v.VersionId}", size: v.SizeBytes, nsfw: offer.IsNsfw,
-                    folder: Target(offer, v, folder, sort) ?? folder ?? ""));
+                    folder: Target(offer, v, target) ?? ""));
             }
         }
 
@@ -244,10 +247,10 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     }
 
     // A model's pick as the real offers make it: the files chosen, else each version's primary; each file as the chosen kind,
-    // else its own proposal (#54), into that kind's subfolder of the model folder, or the picked folder. A file without
-    // either refuses the call. A file in RefusedFileIds is refused by file, with the file named when its version has more
+    // else its own proposal (#54), into that kind's subfolder of the model folder or of the folder the choice is below, or
+    // exactly into the choice's folder. A file without either refuses the call. A file in RefusedFileIds is refused by file, with the file named when its version has more
     // than one.
-    private List<DownloadRequest> ModelRequests(OfferPick pick, string? folder, int asked, List<InstalledVersion> installed)
+    private List<DownloadRequest> ModelRequests(OfferPick pick, TargetChoice target, int asked, List<InstalledVersion> installed)
     {
         var made = new List<DownloadRequest>();
         var chosen = pick.Offer.Versions.Where(v => pick.VersionIds.Contains(v.VersionId))
@@ -261,8 +264,7 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
             foreach (var file in files)
             {
                 var kind = (pick.Kind ?? file.ProposedKind)!.Value;
-                var target = folder ?? (ModelRoot is { } root ? Path.Combine(root, DiffusionNexus.Studio.Downloads.Models.ModelKinds.Subfolder(kind)) : null)
-                    ?? throw new InvalidOperationException("No model folder is set.");
+                var directory = ModelTarget(ModelRoot, kind, target);
                 if (RefusedFileIds.Contains(file.FileId))
                 {
                     var text = CivitaiOffers.AlreadyDownloadedText(pick.Offer.Name, v.Name, v.Files.Count > 1 ? file.Name : null);
@@ -273,7 +275,7 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
                     continue;
                 }
 
-                made.Add(FakeDownloads.Request(title: pick.Offer.Name, key: $"civitai:file:{file.FileId}", size: file.SizeBytes, nsfw: pick.Offer.IsNsfw, folder: target)
+                made.Add(FakeDownloads.Request(title: pick.Offer.Name, key: $"civitai:file:{file.FileId}", size: file.SizeBytes, nsfw: pick.Offer.IsNsfw, folder: directory)
                     with { Kind = kind, FileName = file.Name });
             }
         }
@@ -281,8 +283,14 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
         return made;
     }
 
-    public Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default) =>
-        Task.FromResult(Target(offer, version, folder, sort));
+    /// <summary>A model's folder by the choice (#71), as <c>ModelKinds.TargetDirectory</c> makes it.</summary>
+    public static string ModelTarget(string? modelRoot, DownloadKind kind, TargetChoice target) =>
+        target.Rule == TargetRule.Exactly ? target.Folder!
+        : (target.Folder ?? modelRoot) is { } root ? Path.Combine(root, DiffusionNexus.Studio.Downloads.Models.ModelKinds.Subfolder(kind))
+        : throw new InvalidOperationException("No model folder is set.");
+
+    public Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, TargetChoice target, CancellationToken ct = default) =>
+        Task.FromResult(Target(offer, version, target));
 
     /// <summary>What <see cref="RefreshAsync"/> answers; null: the offer as it was handed in.</summary>
     public OfferAnswer? RefreshAnswer { get; set; }
@@ -312,10 +320,17 @@ internal sealed class FakeCivitaiOffers : ICivitaiOffers
     public ModelOffer OfferFor(DiffusionNexus.Studio.Civitai.Models.CivitaiModel model, DiffusionNexus.Studio.Core.Library.InstalledLoras installed, int? linkedVersionId = null) =>
         throw new NotSupportedException("The Browse page's tests use the real offers.");
 
-    private string? Target(ModelOffer offer, VersionOffer version, string? folder, bool sort) =>
-        (folder ?? Root) is not { } root ? null
-        : sort ? Path.Combine(root, version.BaseModel ?? "Unknown", offer.Category ?? "") .TrimEnd('\\')
-        : root;
+    private string? Target(ModelOffer offer, VersionOffer version, TargetChoice target)
+    {
+        if ((target.Folder ?? Root) is not { } root)
+            return null;
+
+        var (byBaseModel, byCategory) = target.Rule == TargetRule.AsSet ? Ticks : (target.ByBaseModel, target.ByCategory);
+        if (byBaseModel)
+            root = Path.Combine(root, version.BaseModel ?? "Unknown");
+
+        return byCategory && offer.Category is { Length: > 0 } category ? Path.Combine(root, category) : root;
+    }
 
     /// <summary>A LoRA page with one version of each state, newest first.</summary>
     public static ModelOffer Sample(bool nsfw = false, string type = "LORA", int? linked = 101) => new(
@@ -388,7 +403,7 @@ internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.Hu
     /// <summary>The model folder the settings would name; null for none.</summary>
     public string? ModelRoot { get; set; } = @"X:\Fixture\Models";
 
-    public List<(DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffer Offer, DownloadKind Kind, string? Folder, string AskedBy)> RequestCalls { get; } = [];
+    public List<(DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffer Offer, DownloadKind Kind, TargetChoice Target, string AskedBy)> RequestCalls { get; } = [];
 
     public bool IsLink(string text) =>
         DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLink.KindOf(text) != DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceLinkKind.None;
@@ -407,11 +422,10 @@ internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.Hu
     }
 
     public Task<DownloadRequest> RequestAsync(
-        DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffer offer, DownloadKind kind, string? folder, string askedBy, CancellationToken ct = default)
+        DiffusionNexus.Studio.Downloads.HuggingFace.HuggingFaceOffer offer, DownloadKind kind, TargetChoice target, string askedBy, CancellationToken ct = default)
     {
-        RequestCalls.Add((offer, kind, folder, askedBy));
-        var target = folder ?? (ModelRoot is { } root ? Path.Combine(root, DiffusionNexus.Studio.Downloads.Models.ModelKinds.Subfolder(kind)) : null)
-            ?? throw new InvalidOperationException("No model folder is set.");
+        RequestCalls.Add((offer, kind, target, askedBy));
+        var directory = FakeCivitaiOffers.ModelTarget(ModelRoot, kind, target);
         return Task.FromResult(new DownloadRequest
         {
             Key = KeyOf(offer.File),
@@ -421,7 +435,7 @@ internal sealed class FakeHuggingFaceOffers : DiffusionNexus.Studio.Downloads.Hu
             Url = offer.File.ResolveUrl + "?download=true",
             Auth = DownloadAuth.HuggingFace,
             FileName = offer.File.FileName,
-            TargetDirectory = target,
+            TargetDirectory = directory,
             SizeBytes = offer.SizeBytes,
             Sha256 = offer.Sha256,
             AskedBy = askedBy,

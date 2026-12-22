@@ -216,7 +216,7 @@ public sealed class LoraCivitaiVersionsTests : BunitContext
         cut.WaitForAssertion(() => _downloads.Added.Should().ContainSingle());
         var call = _offers.RequestCalls.Single();
         call.Versions.Should().Equal(103);
-        (call.Folder, call.Sort, call.AskedBy).Should().Be((Beside, false, "LoRA Viewer"));
+        (call.Target, call.AskedBy).Should().Be((TargetChoice.Exactly(Beside), "LoRA Viewer"));
         _downloads.Added.Single().Should().ContainSingle().Which.TargetDirectory.Should().Be(Beside);
         Prompt.Current.Should().BeNull("one click, no dialog");
         Panel.IsOpen.Should().BeFalse("no toast and no panel: the footer shows the download");
