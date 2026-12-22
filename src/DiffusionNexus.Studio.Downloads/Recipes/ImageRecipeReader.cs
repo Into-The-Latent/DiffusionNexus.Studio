@@ -85,9 +85,10 @@ internal static class ImageRecipeReader
 
         var civitai = CivitaiResources(settings);
         var graphLoras = facts.Loras.Count > 0;
-        var loras = graphLoras ? facts.Loras.Select(l => l with { Hash = HashFor(l.Name, settings) }).ToList()
+        var hashes = new LoraHashes(settings);
+        var loras = graphLoras ? facts.Loras.Select(l => l with { Hash = hashes.Of(l.Name) }).ToList()
             : civitai.Loras.Count > 0 ? civitai.Loras
-            : TagLoras(parameters).Select(l => l with { Hash = HashFor(l.Name, settings) }).ToList();
+            : TagLoras(parameters).Select(l => l with { Hash = hashes.Of(l.Name) }).ToList();
 
         file.Texts.TryGetValue("Software", out var savedBy);
         var data = new ImageRecipeData
@@ -222,35 +223,56 @@ internal static class ImageRecipeReader
             obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
 
-    /// <summary><c>Lora hashes: "name: hash, name: hash"</c> first, then the <c>Hashes</c> JSON's <c>lora:name</c>.</summary>
-    private static string? HashFor(string name, IReadOnlyDictionary<string, string> settings)
+    /// <summary>
+    /// <c>Lora hashes: "name: hash, name: hash"</c> first, then the <c>Hashes</c> JSON's <c>lora:name</c>. Each list is gone through once,
+    /// at the first name that needs it (#78: once for each LoRA took seconds and gigabytes). The first entry of a name counts.
+    /// </summary>
+    private sealed class LoraHashes(IReadOnlyDictionary<string, string> settings)
     {
-        if (settings.TryGetValue("Lora hashes", out var list))
+        private readonly Lazy<Dictionary<string, string>> _list = new(() => ReadList(settings));
+        private readonly Lazy<(Dictionary<string, JsonElement> Hashes, Exception? Broken)> _json = new(() => ReadJson(settings));
+
+        public string? Of(string name)
         {
+            if (_list.Value.TryGetValue(name, out var hash)) return hash;
+            if (_json.Value.Hashes.TryGetValue(name, out var value)) return value.GetString();
+
+            // A name in the list that is no text: whoever goes past it cannot go on.
+            return _json.Value.Broken is { } broken ? throw broken : null;
+        }
+
+        private static Dictionary<string, string> ReadList(IReadOnlyDictionary<string, string> settings)
+        {
+            var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!settings.TryGetValue("Lora hashes", out var list)) return hashes;
+
             foreach (var pair in list.Split(','))
             {
                 var colon = pair.LastIndexOf(':');
                 if (colon <= 0) continue;
-                if (pair[..colon].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
-                {
-                    var hash = pair[(colon + 1)..].Trim();
-                    if (hash.Length > 0) return hash;
-                }
+                var hash = pair[(colon + 1)..].Trim();
+                if (hash.Length > 0) hashes.TryAdd(pair[..colon].Trim(), hash);
             }
+
+            return hashes;
         }
 
-        if (settings.TryGetValue("Hashes", out var json))
+        private static (Dictionary<string, JsonElement> Hashes, Exception? Broken) ReadJson(IReadOnlyDictionary<string, string> settings)
         {
+            const string prefix = "lora:";
+            var hashes = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+            if (!settings.TryGetValue("Hashes", out var json)) return (hashes, null);
+
             try
             {
-                using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-                foreach (var property in doc.RootElement.EnumerateObject())
+                var root = JsonSerializer.Deserialize<JsonElement>(json);
+                if (root.ValueKind != JsonValueKind.Object) return (hashes, null);
+                foreach (var property in root.EnumerateObject())
                 {
-                    if (property.Name.Equals($"lora:{name}", StringComparison.OrdinalIgnoreCase)
-                        && property.Value.ValueKind == JsonValueKind.String)
+                    var key = property.Name;
+                    if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind == JsonValueKind.String)
                     {
-                        return property.Value.GetString();
+                        hashes.TryAdd(key[prefix.Length..], property.Value);
                     }
                 }
             }
@@ -258,8 +280,12 @@ internal static class ImageRecipeReader
             {
                 // A Hashes value that is not JSON gives no hash; the name match still applies.
             }
-        }
+            catch (InvalidOperationException ex)
+            {
+                return (hashes, ex);
+            }
 
-        return null;
+            return (hashes, null);
+        }
     }
 }

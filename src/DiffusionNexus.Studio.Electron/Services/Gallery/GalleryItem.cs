@@ -140,16 +140,20 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
             // Not when the file changed while it was read: its size is asked for again.
             Interlocked.CompareExchange(ref _known, new Known(known.File, ratio, true, media.IsVideo ? null : answer.Size), known);
         }
+
+        // Whichever of the two is read last puts them together.
+        PutTogether();
     }
 
     /// <summary>How the file was made (#78).</summary>
     /// <param name="File">The file it was read from: of a file that changed since, it says nothing.</param>
-    /// <param name="IsFinal">False: something could not be read right now, so whoever asks next reads again.</param>
-    private sealed record Made(GalleryFile File, GenerationInfo Info, bool IsFinal);
+    /// <param name="Info">What the viewer shows of it, with the size when that is known.</param>
+    private sealed record Made(GalleryFile File, GenerationRead Read, GenerationInfo Info);
 
     private Made? _made;
     private int _madeReads;
     private readonly Lock _makingOut = new();
+    private readonly Lock _puttingTogether = new();
 
     // Null as soon as the file changed.
     private Made? MadeNow => Volatile.Read(ref _made) is { } made && ReferenceEquals(made.File, File) ? made : null;
@@ -157,37 +161,49 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// <summary>How the picture was made; null until <see cref="ReadGeneration"/> has read the file as it is now.</summary>
     public GenerationInfo? Info => MadeNow?.Info;
 
-    /// <summary>The file as it is was read, whatever was in it. Not true of one that could not be read.</summary>
-    internal bool GenerationKnown => MadeNow is { IsFinal: true };
+    /// <summary>
+    /// The file as it is was read, whatever was in it. Not true of one that could not be read, but true of one that took too long: it
+    /// would take as long again.
+    /// </summary>
+    internal bool GenerationKnown => MadeNow is { Read.State: not GenerationReadState.NotReadable };
 
     /// <summary>How often the file was read for it. Whoever has to wait for its turn notes the number before.</summary>
     internal int GenerationReads => Volatile.Read(ref _madeReads);
 
     /// <summary>
-    /// Reads how the picture was made, and its size when that is not known. On the caller's thread. Callers that ask at once share
-    /// one read. The same answer again keeps the instance, so a file that stays locked draws nothing however often it is asked for.
+    /// Reads how the picture was made. Never its size: that read has no time limit, and may wait for a drive that does not answer. On the
+    /// caller's thread. Callers that ask at once share one read. The same answer again keeps the instance, so a file that stays locked draws nothing however often it is asked for.
     /// </summary>
     /// <param name="read"><see cref="GenerationDataReader.Read"/>.</param>
-    /// <param name="sizeOf"><see cref="DatasetPreviews.ReadDimensions"/>.</param>
     /// <param name="readsBefore"><see cref="GenerationReads"/> when it was asked for: an answer that came since is enough.</param>
-    internal void ReadGeneration(Func<string, GenerationRead> read, Func<DatasetMedia, PictureSize> sizeOf, int readsBefore)
+    internal void ReadGeneration(Func<string, GenerationRead> read, int readsBefore)
     {
         ArgumentNullException.ThrowIfNull(read);
 
         lock (_makingOut)
         {
             // Read while this call waited, or known since.
-            if (MadeNow is { } before && (before.IsFinal || readsBefore != _madeReads)) return;
-
-            ReadSize(sizeOf);
-            var known = Volatile.Read(ref _known);
-            var answer = read(known.File.Media.Path);
-            var info = GalleryGeneration.InfoOf(answer, known.Size);
-            if (_made is { } last && last.Info.SaysTheSameAs(info)) info = last.Info;
+            if (GenerationKnown || (MadeNow is not null && readsBefore != _madeReads)) return;
 
             // Of the file as it was before the read: one that changed meanwhile is read again.
-            Volatile.Write(ref _made, new Made(known.File, info, known.IsRead && answer.State != GenerationReadState.NotReadable));
+            var file = File;
+            PutTogether(new Made(file, read(file.Media.Path), null!));
             Volatile.Write(ref _madeReads, _madeReads + 1);
+        }
+    }
+
+    /// <summary>The size and how it was made are read apart, by whoever comes first.</summary>
+    /// <param name="read">A new answer; null: there is a new size.</param>
+    private void PutTogether(Made? read = null)
+    {
+        lock (_puttingTogether)
+        {
+            var known = Volatile.Read(ref _known);
+            if ((read ?? _made) is not { } made) return;
+
+            var info = GalleryGeneration.InfoOf(made.Read, ReferenceEquals(made.File, known.File) ? known.Size : null);
+            if (_made is { } last && last.Info.SaysTheSameAs(info)) info = last.Info;
+            if (read is not null || !ReferenceEquals(info, made.Info)) Volatile.Write(ref _made, made with { Info = info });
         }
     }
 }

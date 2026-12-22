@@ -205,28 +205,59 @@ public sealed class GenerationDataReaderTests : IDisposable
         (read.State, read.Data.Prompt).Should().Be((GenerationReadState.Read, "a red fox"));
     }
 
-    // Another program's own format: there is data, and Studio cannot read it. It is neither a prompt nor nothing.
-    [Theory]
-    [InlineData("""{"sui_image_params": {"prompt": "a red fox", "seed": 42, "steps": 20, "cfgscale": 7.0}}""")]
-    [InlineData("\n {\n  \"prompt\": \"a red fox\", \"steps\": 30,\n  \"sampler\": \"Euler a\"\n}\n")]
-    public void SettingsThatAreJson_AreNoPrompt(string json)
-    {
-        var comment = GenerationDataReader.Read(Write("x.jpg", RecipeTestFiles.JpegWithUserComment(false, "UNICODE\0"u8.ToArray(), Encoding.BigEndianUnicode.GetBytes(json))));
+    private const string SwarmUi = """{"sui_image_params": {"prompt": "a red fox <lora:ink:0.8>", "seed": 42, "steps": 20, "cfgscale": 7.0}}""";
 
-        foreach (var read in new[] { ReadPng(("parameters", json)), comment })
-        {
-            ShouldBeNotReadable(read, isFileFault: false);
-            read.Data.Prompt.Should().BeNull();
-        }
+    private GenerationRead ReadJpeg(string comment) => GenerationDataReader.Read(Write("x.jpg",
+        RecipeTestFiles.JpegWithUserComment(false, "UNICODE\0"u8.ToArray(), Encoding.BigEndianUnicode.GetBytes(comment))));
+
+    // Another program's own format: there is data, and Studio cannot read it. Review round 2: the LoRA tag in the middle made the whole of
+    // it a settings text again, shown under "Prompt".
+    [Theory]
+    [InlineData(SwarmUi)]
+    [InlineData("""{"sui_image_params": {"prompt": "a red fox", "seed": 42, "steps": 20}, "sui_extra_data": {"original_prompt": "a red fox <lora:ink:0.8>"}}""")]
+    [InlineData("\n {\n  \"prompt\": \"a red fox\", \"steps\": 30,\n  \"note\": \"Steps: 20, Sampler: Euler a\"\n}\n")]
+    public void SettingsThatAreJson_AreNeverAPrompt(string json)
+    {
+        var read = ReadPng(("parameters", json));
+
+        ShouldBeNotReadable(read, isFileFault: false);
+        read.Data.Prompt.Should().BeNull();
+        read.Data.Loras.Should().BeEmpty();
 
         var withGraph = ReadPng(("parameters", json), ("prompt", Graph));
         (withGraph.State, withGraph.Data.Prompt).Should().Be((GenerationReadState.Read, "a red fox"));
+        withGraph.Data.Loras.Should().ContainSingle().Which.Weight.Should().Be(0.8);
+    }
+
+    [Fact]
+    public void JsonInAComment_IsGenerationData_OnlyWhenItIsSwarmUis()
+    {
+        ShouldBeNotReadable(ReadJpeg(SwarmUi), isFileFault: false);
+
+        // A phone's own.
+        ShouldBeEmpty(ReadJpeg("""{"filter":0,"mirror":false,"sensor_type":"rear","Hdr":"auto","AI_Scene":3}"""), GenerationReadState.NoData);
+        ReadWithComment(Graph, """{"filter":0}""").Data.Should().BeEquivalentTo(ReadPng(("prompt", Graph)).Data);
+    }
+
+    // Review round 2: "No generation data", and that was kept.
+    [Fact]
+    public void AWorkflowThatIsTooLong_IsNotSaidToBeNone()
+    {
+        var path = Write("x.png", RecipeTestFiles.PngOfChunks(
+            RecipeTestFiles.Chunk("tEXt", [.. "prompt\0"u8, .. new byte[PngChunkReader.MaxTextBytes]])));
+        ShouldBeNotReadable(GenerationDataReader.Read(path), isFileFault: false);
+
+        path = Write("y.png", RecipeTestFiles.PngOfChunks(
+            RecipeTestFiles.Chunk("tEXt", [.. "prompt\0"u8, .. new byte[PngChunkReader.MaxTextBytes]]),
+            RecipeTestFiles.Chunk("tEXt", [.. "parameters\0"u8, .. Encoding.Latin1.GetBytes(SettingsText)])));
+        GenerationDataReader.Read(path).State.Should().Be(GenerationReadState.Read);
     }
 
     [Fact]
     public void APromptThatOnlyLooksLikeJson_IsAPrompt()
     {
         ReadPng(("parameters", "{red|blue} fox")).Data.Prompt.Should().Be("{red|blue} fox");
+        ReadPng(("parameters", "{red|blue} fox\nSteps: 20, Seed: 5")).Data.Steps.Should().Be(20);
         ReadPng(("parameters", "[1, 2]")).Data.Prompt.Should().Be("[1, 2]");
     }
 
@@ -313,6 +344,14 @@ public sealed class GenerationDataReaderTests : IDisposable
         read.Error.Should().BeNull();
         read.Data.Prompt.Should().Be("a cat, studio");
         read.Data.ReadError.Should().NotBeNullOrEmpty();
+    }
+
+    // Half of a character that takes two: it is JSON, and .NET cannot make a text of it.
+    [Fact]
+    public void ANameThatIsNoText_IsAFaultOfTheData_NotOfTheFile()
+    {
+        ShouldBeNotReadable(ReadPng(("prompt", "{\"\\ud800\":{\"class_type\":\"KSampler\",\"inputs\":{}}}")), isFileFault: false);
+        ShouldBeNotReadable(ReadPng(("parameters", "{\"\\ud800\":1}")), isFileFault: false);
     }
 
     [Fact]

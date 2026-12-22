@@ -145,6 +145,27 @@ key M toggles it; nothing of that is saved. No cache: the file is read each time
 25. **A copy that fails** is said on the button: "Not copied".
 26. **A plain iTXt text with the compression flag set** is taken as it is; one that begins as a zlib stream and is corrupt is skipped.
 
+### Decided after review round 2 (they change the decisions above where they differ)
+
+27. **A time limit is the backstop for every shape** (17 held for the shapes it knew; five others took 4 to 31 s): `Read(path, limit)` reads
+    on a background thread of its own and answers `TookTooLong` when the time is over; at most four reads that were given up may be
+    alive, else none is started (`NotReadable`, not kept). The Gallery gives 2 seconds and keeps `TookTooLong` until the file changes.
+    The thread has the usual priority until it is given up, then the lowest. (Decided was the lowest from the start: with every core
+    busy, a thread of the lowest priority needed 2.7 to 14 s for a few milliseconds of work, and each ordinary picture would have been
+    said to be unreadable, for good.)
+28. **The two quadratic spots are fixed where they are,** with the same answers: the rows of "Lora Loader Stack (rgthree)", and the hash of
+    each LoRA.
+29. **More cheap limits:** 512 properties of a node (its own and its inputs together), 64 characters of a node id or a link target, 2 MB for a
+    compressed text as it stands in the file, 1,000,000 chunks of any kind.
+30. **The file's length is asked for once** in both walks through a PNG.
+31. **A settings text that is a JSON object is never given to the readers** (instead of 19). From a PNG's `parameters`: "could not be read",
+    unless the workflow gives values. From an EXIF comment: only when it has the key `sui_image_params`; any other is left out like
+    "Screenshot".
+32. **A text flagged as compressed that is a text as it stands** (UTF-8 without control characters but tab and line ends) is taken as it
+    is (instead of 26). That is asked before the inflating: a stream that is cut off is inflated without an error.
+33. **A `prompt` or `parameters` text that was over a limit** makes the answer "could not be read" when the file gives nothing else.
+34. **Size and generation data are read apart,** so neither waits for the other, and the open picture waits for no neighbour.
+
 ## Tasks
 
 Each task: `dotnet build DiffusionNexus.Studio.slnx` (0 warnings, 0 errors), the tests named, commit, push.

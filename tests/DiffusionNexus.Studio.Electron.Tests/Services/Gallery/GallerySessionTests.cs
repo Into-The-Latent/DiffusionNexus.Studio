@@ -377,7 +377,10 @@ public sealed class GallerySessionTests : IDisposable
         await _session.LoadGenerationAsync(item, OnScreen);
 
         reads.Should().HaveCount(1);
-        (item.Info!.Width, item.Info.Height).Should().Be((30, 10), "the size is the file's own");
+        item.Info!.Width.Should().BeNull("the size is read apart");
+        await _session.PrepareAsync([item]);
+        (item.Info!.Width, item.Info.Height).Should().Be((30, 10), "and it is the file's own");
+        reads.Should().HaveCount(1);
     }
 
     // Five wait for a file that is locked: one answer is enough for all of them.
@@ -438,6 +441,87 @@ public sealed class GallerySessionTests : IDisposable
         items[19].Info!.Prompt.Should().Be("a fox");
     }
 
+    // Review round 2: it would take as long again.
+    [Fact]
+    public async Task AnAnswerThatTookTooLong_IsKept_UntilTheFileIsAnother()
+    {
+        _fixture.Picture("a.png");
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        var reads = CountGenerationReads(() => new GenerationRead(new ImageRecipeData(), null, GenerationReadState.TookTooLong, "It took too long."));
+        await _session.LoadGenerationAsync(item, OnScreen);
+        await _session.LoadGenerationAsync(item, OnScreen);
+        await _session.RefreshAsync();
+        await _session.LoadGenerationAsync(item, OnScreen);
+        (reads.Count, item.Info!.Note).Should().Be((1, "The generation data in this file could not be read."));
+
+        _fixture.Picture("a.png", width: 9, height: 9);
+        await _session.RefreshAsync();
+        CountGenerationReads(() => Made("a fox"));
+        await _session.LoadGenerationAsync(item, OnScreen);
+
+        item.Info!.Prompt.Should().Be("a fox");
+    }
+
+    // The very work of the app: a file that takes for ever costs the next picture the limit, not more.
+    [Fact]
+    public async Task AFileThatTakesForEver_GivesItsTurnBack()
+    {
+        _fixture.Picture("a.png", minutes: 2);
+        _fixture.Picture("b.png", minutes: 1);
+        await _session.StartAsync();
+        var items = _session.View!.Items;
+        var timed = new TimedReads(4);
+        using var never = new ManualResetEventSlim();
+        _session.GenerationOf = path => timed.Run(() =>
+        {
+            if (path.EndsWith("a.png", StringComparison.Ordinal)) never.Wait(TimeSpan.FromSeconds(30));
+            return Made("a fox");
+        }, TimeSpan.FromMilliseconds(path.EndsWith("a.png", StringComparison.Ordinal) ? 200 : 10_000));
+
+        await Task.WhenAll(_session.LoadGenerationAsync(items[0], OnScreen), _session.LoadGenerationAsync(items[1], OnScreen)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        items[0].Info!.Note.Should().Be("The generation data in this file could not be read.");
+        items[1].Info!.Prompt.Should().Be("a fox");
+        timed.GivenUp.Should().Be(1);
+        never.Set();
+    }
+
+    // What the window uses without a word from anyone: a pipe nobody writes to answers as little as a drive that is gone.
+    [Fact]
+    public async Task TheSessionsOwnRead_HasATimeLimit()
+    {
+        var name = $"dn-studio-{Guid.NewGuid():N}";
+        using var pipe = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut, 1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+
+        var read = await Task.Factory.StartNew(() => _session.GenerationOf($"//./pipe/{name}"), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+            .WaitAsync(GallerySession.GenerationLimit + TimeSpan.FromSeconds(8));
+
+        read.State.Should().Be(GenerationReadState.TookTooLong);
+    }
+
+    [Fact]
+    public async Task ASessionWhoseWindowWent_ReadsNoGenerationData_AndLeavesNobodyWaiting()
+    {
+        for (var i = 0; i < 5; i++) _fixture.Picture($"{i}.png", minutes: 9 - i);
+        await _session.StartAsync();
+        var items = _session.View!.Items;
+        using var hold = new ManualResetEventSlim();
+        var reads = CountGenerationReads(() =>
+        {
+            hold.Wait(TimeSpan.FromSeconds(10));
+            return Made("a fox");
+        });
+        var asked = items.Select(i => _session.LoadGenerationAsync(i, OnScreen)).ToArray();
+        await Wait.Until(() => reads.Count == 1, "the first read");
+
+        _session.Dispose();
+        hold.Set();
+        await Task.WhenAll(asked).WaitAsync(TimeSpan.FromSeconds(10));
+
+        reads.Should().HaveCount(1);
+    }
+
     // The size row must not show the file before.
     [Fact]
     public async Task AChangedFile_WhoseSizeCannotBeRead_ShowsNoSize()
@@ -446,12 +530,14 @@ public sealed class GallerySessionTests : IDisposable
         await _session.StartAsync();
         var item = _session.View!.Items[0];
         CountGenerationReads(() => Made("a fox"));
+        await _session.PrepareAsync([item]);
         await _session.LoadGenerationAsync(item, OnScreen);
         item.Info!.Width.Should().Be(30);
 
         _fixture.Picture("a.png", width: 10, height: 20);
         _session.SizeOf = _ => new PictureSize(null, false);
         await _session.RefreshAsync();
+        await _session.PrepareAsync([item]);
         await _session.LoadGenerationAsync(item, OnScreen);
 
         (item.Info!.Prompt, item.Info.Width, item.Info.Height).Should().Be(("a fox", null, null));
@@ -464,6 +550,7 @@ public sealed class GallerySessionTests : IDisposable
         _fixture.PictureMadeWith("a.png", "a fox\nSteps: 20", width: 30, height: 10);
         await _session.StartAsync();
         var item = _session.View!.Items[0];
+        await _session.PrepareAsync([item]);
         await _session.LoadGenerationAsync(item, OnScreen);
         (item.Info!.Prompt, item.Info.Steps, item.Info.Width).Should().Be(("a fox", 20, 30));
 
@@ -472,6 +559,7 @@ public sealed class GallerySessionTests : IDisposable
 
         item.Info.Should().BeNull();
         await _session.LoadGenerationAsync(item, OnScreen);
+        await _session.PrepareAsync([item]);
         (item.Info!.Prompt, item.Info.Steps, item.Info.Width).Should().Be(("a grey cat", 8, 10));
     }
 
@@ -517,25 +605,25 @@ public sealed class GallerySessionTests : IDisposable
         (item.Info!.Prompt, item.Info.Note).Should().Be(("a fox", null));
     }
 
-    // Read, but its size could not be: the row would be missing for good.
+    // The row would be missing for good.
     [Fact]
-    public async Task ASizeThatCouldNotBeRead_IsAskedForAgain_AndTheSameLorasKeepTheInstance()
+    public async Task ASizeThatCouldNotBeRead_ComesLater_AndTheSameLorasKeepTheInstance()
     {
         _fixture.Picture("a.png");
         await _session.StartAsync();
         var item = _session.View!.Items[0];
-        CountGenerationReads(() => Made("a fox"));
+        var reads = CountGenerationReads(() => Made("a fox"));
         _session.SizeOf = _ => new PictureSize(null, false);
         await _session.LoadGenerationAsync(item, OnScreen);
         var before = item.Info!;
-        before.Width.Should().BeNull();
-        await _session.LoadGenerationAsync(item, OnScreen);
+        await _session.PrepareAsync([item]);
         item.Info.Should().BeSameAs(before);
+        before.Width.Should().BeNull();
 
         _session.SizeOf = _ => new PictureSize((30, 10), true);
-        await _session.LoadGenerationAsync(item, OnScreen);
+        await _session.PrepareAsync([item]);
 
-        item.Info!.Width.Should().Be(30);
+        (item.Info!.Prompt, item.Info.Width, reads.Count).Should().Be(("a fox", 30, 1));
     }
 
     [Fact]
@@ -547,6 +635,7 @@ public sealed class GallerySessionTests : IDisposable
         var item = _session.View!.Items[0];
         CountGenerationReads(() => Made("a fox"));
 
+        await _session.PrepareAsync([item]);
         await _session.LoadGenerationAsync(item, OnScreen);
 
         item.AspectRatio.Should().Be(4);

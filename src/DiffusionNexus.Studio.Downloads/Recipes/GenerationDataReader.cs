@@ -16,6 +16,9 @@ public enum GenerationReadState
 
     /// <summary>A kind of file no reader is for: a WebP, a video, anything that is no PNG or JPEG.</summary>
     KindNotRead,
+
+    /// <summary>The time was over before there was an answer. The same file would take as long again.</summary>
+    TookTooLong,
 }
 
 /// <summary>How a picture was made, as its file says.</summary>
@@ -23,7 +26,7 @@ public enum GenerationReadState
 /// <param name="Denoise">Beside the data, not in it: <see cref="ImageRecipeData"/> is saved in <c>recipe.json</c>, whose layout both apps share.</param>
 /// <param name="State">What came of the reading.</param>
 /// <param name="Error">
-/// The reason of a <see cref="GenerationReadState.NotReadable"/>, else null; it never names a folder. A file whose graph is
+/// The reason of a <see cref="GenerationReadState.NotReadable"/> or a <see cref="GenerationReadState.TookTooLong"/>, else null; it never names a folder. A file whose graph is
 /// broken but whose settings text was read is <see cref="GenerationReadState.Read"/>; its
 /// <see cref="ImageRecipeData.ReadError"/> still tells.
 /// </param>
@@ -39,9 +42,9 @@ public sealed record GenerationRead(ImageRecipeData Data, double? Denoise, Gener
 /// </summary>
 public static class GenerationDataReader
 {
-    // Safety limits (review round 1 of #78): the ported readers walk a text again and again, so one of a megabyte kept a thread busy for
-    // minutes. Far above any real text or workflow; what is over them is not given to the readers. At the limits the worst texts known
-    // take under a second each.
+    // Safety limits (review rounds 1 and 2 of #78): the ported readers walk a text again and again, so one of a megabyte kept a thread busy
+    // for minutes. Far above any real text or workflow; what is over them is not given to the readers. They keep the shapes that are known
+    // short, and there will be others: the time limit is what holds for every shape.
     internal const int MaxSettingsLength = 64_000;
     internal const int MaxGraphLength = 1_000_000;
     internal const int MaxGraphNodes = 1_000;
@@ -52,10 +55,28 @@ public static class GenerationDataReader
     /// <summary>The LoRAs of the graph, times the length of the settings text: for each of them the text's list of hashes is gone through.</summary>
     internal const long MaxHashWalk = 50_000_000;
 
+    /// <summary>Of one node, its own and its inputs' together. A real one has a few dozen.</summary>
+    internal const int MaxNodeProperties = 512;
+
+    /// <summary>The id of a node, also where a link names it.</summary>
+    internal const int MaxIdLength = 64;
+
+    /// <summary>How many reads that took too long may go on at a time.</summary>
+    private static readonly TimedReads Timed = new(4);
+
     private const string TooLargeText = "The generation data in the file is too large to be read.";
     private const string UnknownJsonText = "The settings text in the file is JSON of a kind that is not known.";
 
-    /// <summary>Never throws for a file: whatever a reader throws becomes <see cref="GenerationReadState.NotReadable"/>.</summary>
+    /// <summary>
+    /// <see cref="Read(string)"/> for whoever has something else to do: after <paramref name="limit"/> the answer is
+    /// <see cref="GenerationReadState.TookTooLong"/>, whatever is in the file and also when its drive does not answer. While four such reads
+    /// are still running none is started, and the answer is <see cref="GenerationReadState.NotReadable"/>. The caller's thread waits.
+    /// </summary>
+    public static GenerationRead Read(string path, TimeSpan limit) => Timed.Run(() => Read(path), limit);
+
+    /// <summary>
+    /// Never throws for a file: whatever a reader throws becomes <see cref="GenerationReadState.NotReadable"/>. Takes as long as it takes.
+    /// </summary>
     public static GenerationRead Read(string path)
     {
         try
@@ -88,7 +109,7 @@ public static class GenerationDataReader
     private static (RecipeFileText Kept, string? Left) LeaveOut(RecipeFileText file)
     {
         var texts = file.Texts.ToDictionary(t => t.Key, t => t.Value);
-        string? left = null;
+        var left = file.IsLeftOut ? TooLargeText : null;
 
         if (texts.TryGetValue("parameters", out var settings))
         {
@@ -97,10 +118,11 @@ public static class GenerationDataReader
                 left = TooLargeText;
                 texts.Remove("parameters");
             }
-            else if (IsJsonObject(settings) && !HasSettingAlone(settings))
+            else if (IsJsonObject(settings, out var isSwarmUi))
             {
-                // Another program's own format, SwarmUI's for one: the readers would take the whole of it for a prompt.
-                left = UnknownJsonText;
+                // Another program's own format: the readers would take the whole of it for a prompt, and find a LoRA in the middle. In a
+                // settings chunk it is generation data that Studio cannot read; in an EXIF comment phones write JSON of their own.
+                if (!file.ParametersFromExif || isSwarmUi) left = UnknownJsonText;
                 texts.Remove("parameters");
             }
             else if (file.ParametersFromExif && !HasSettingAlone(settings))
@@ -126,19 +148,26 @@ public static class GenerationDataReader
         }
     }
 
-    private static bool IsJsonObject(string text)
+    private static bool IsJsonObject(string text, out bool isSwarmUi)
     {
+        isSwarmUi = false;
         if (!text.AsSpan().TrimStart().StartsWith("{")) return false;
 
         try
         {
             using var json = JsonDocument.Parse(text);
+            isSwarmUi = json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("sui_image_params", out _);
             return json.RootElement.ValueKind == JsonValueKind.Object;
         }
         catch (JsonException)
         {
             // "{red|blue} fox": a prompt.
             return false;
+        }
+        catch (InvalidOperationException)
+        {
+            // A name in it that is half a character.
+            return true;
         }
     }
 
@@ -154,14 +183,26 @@ public static class GenerationDataReader
             long nodes = 0, links = 0, takePictures = 0, loras = 0;
             foreach (var node in json.RootElement.EnumerateObject())
             {
-                if (++nodes > MaxGraphNodes) return true;
-                if (node.Value.ValueKind != JsonValueKind.Object || !node.Value.TryGetProperty("inputs", out var inputs) || inputs.ValueKind != JsonValueKind.Object) continue;
+                if (++nodes > MaxGraphNodes || node.Name.Length > MaxIdLength) return true;
+                if (node.Value.ValueKind != JsonValueKind.Object) continue;
+
+                var properties = 0;
+                foreach (var _ in node.Value.EnumerateObject())
+                {
+                    if (++properties > MaxNodeProperties) return true;
+                }
+
+                if (!node.Value.TryGetProperty("inputs", out var inputs) || inputs.ValueKind != JsonValueKind.Object) continue;
 
                 foreach (var input in inputs.EnumerateObject())
                 {
+                    if (++properties > MaxNodeProperties) return true;
                     if (input.Value.ValueKind == JsonValueKind.Array)
                     {
                         links++;
+
+                        // As it stands in the file, a text with its two quotation marks.
+                        if (input.Value.GetArrayLength() == 2 && input.Value[0].GetRawText().Length > MaxIdLength + 2) return true;
                         if (input.NameEquals("images")) takePictures++;
                     }
                     else if (input.Value.ValueKind == JsonValueKind.Object || input.NameEquals("lora_name"))
@@ -173,9 +214,9 @@ public static class GenerationDataReader
 
             return takePictures * (nodes + links) > MaxGraphWalk || loras * settingsLength > MaxHashWalk;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            // The reader says what is wrong with it.
+            // The reader says what is wrong with it, also with a name that is half a character.
             return false;
         }
     }

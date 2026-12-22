@@ -100,20 +100,93 @@ public sealed class GenerationDataLimitsTests : IDisposable
         else ShouldBeLeftOut(read);
     }
 
-    // For each LoRA of the workflow the text's hashes are gone through.
-    [Fact]
-    public async Task ThousandsOfLorasAgainstALongListOfHashes_AreNotLookedUp()
+    // Loader nodes with rows, or one node for each LoRA.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThousandsOfLorasAgainstALongListOfHashes_AreNotLookedUp(bool inRows)
     {
-        string Loras(int count) => """{"1":{"class_type":"Power Lora Loader (rgthree)","inputs":{""" + string.Join(",", Enumerable.Range(0, count)
-            .Select(i => $$"""{{'"'}}l{{i}}":{"on":true,"lora":"n{{i}}.safetensors","strength":1}""")) + "}}}";
+        string Loras(int count) => "{" + string.Join(",", Enumerable.Range(0, count).Chunk(inRows ? 200 : 1).Select((some, node) => $"\"{node}\":" + (inRows
+            ? "{\"class_type\":\"Power Lora Loader (rgthree)\",\"inputs\":{"
+                + string.Join(",", some.Select(i => $"\"l{i}\":{{\"on\":true,\"lora\":\"n{i}.safetensors\",\"strength\":1}}")) + "}}"
+            : $"{{\"class_type\":\"LoraLoader\",\"inputs\":{{\"lora_name\":\"n{some[0]}.safetensors\",\"strength_model\":1}}}}"))) + "}";
         var settings = "a cat\nSteps: 20, Lora hashes: \"" + Repeat("b: c, ", 60_000) + "\"";
 
-        var many = await ReadAsync(("prompt", Loras(10_000)), ("parameters", settings));
+        var many = await ReadAsync(("prompt", Loras(900)), ("parameters", settings));
         many.Data.Steps.Should().Be(20, "the text is read all the same");
         many.Data.Loras.Should().BeEmpty();
         many.Data.ReadError.Should().NotBeNullOrEmpty();
 
         (await ReadAsync(("prompt", Loras(50)), ("parameters", settings))).Data.Loras.Should().HaveCount(50);
+    }
+
+    // ---------- the shapes of review round 2 ----------
+
+    private static string Node(string inputs, string own = "") => $$$"""{"1":{"class_type":"KSampler","inputs":{"seed":7,"sampler_name":"euler"{{{inputs}}}}{{{own}}}}}""";
+
+    private static string Literals(int count) => string.Concat(Enumerable.Range(0, count).Select(i => $",\"w{i}\":0"));
+
+    [Fact]
+    public async Task ANodeOfTooManyProperties_IsNotRead()
+    {
+        // class_type, inputs, seed and sampler_name are four of them.
+        (await ReadAsync(("prompt", Node(Literals(508))))).Data.Seed.Should().Be(7);
+        ShouldBeLeftOut(await ReadAsync(("prompt", Node(Literals(509)))));
+        (await ReadAsync(("prompt", Node("", Literals(508))))).Data.Seed.Should().Be(7);
+        ShouldBeLeftOut(await ReadAsync(("prompt", Node("", Literals(509)))));
+        ShouldBeLeftOut(await ReadAsync(("prompt", Node(Literals(300), Literals(300)))));
+    }
+
+    [Fact]
+    public async Task ANodeWithALongId_IsNotRead_NorOneThatNamesIt()
+    {
+        string id = new('q', GenerationDataReader.MaxIdLength), more = id + "q";
+        const string Other = "{\"class_type\":\"X\",\"inputs\":{}}";
+        string Graph(string node, string target) => $$$"""{"1":{"class_type":"KSampler","inputs":{"seed":7,"sampler_name":"euler","model":["{{{target}}}",0]}},"{{{node}}}":{{{Other}}}}""";
+
+        (await ReadAsync(("prompt", Graph(id, id)), ("parameters", "a cat\nSteps: 20"))).Data.Seed.Should().Be(7);
+        (await ReadAsync(("prompt", Graph(more, "2")), ("parameters", "a cat\nSteps: 20"))).Data.ReadError.Should().NotBeNull();
+        (await ReadAsync(("prompt", Graph("2", more)), ("parameters", "a cat\nSteps: 20"))).Data.ReadError.Should().NotBeNull();
+    }
+
+    /// <summary>Not through the limits: the tracer itself is quick about it (59,000 rows took half a minute).</summary>
+    [Fact]
+    public async Task ALoaderOfManyRows_IsTracedAtOnce_WithTheSameAnswer()
+    {
+        var rows = string.Concat(Enumerable.Range(0, 40_000).Select(i => $",\"lora_{i}\":\"n{i}.safetensors\",\"strength_{i}\":0.5"));
+        var graph = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(
+            """{"1":{"class_type":"KSampler","inputs":{"model":["2",0]}},"2":{"class_type":"Lora Loader Stack (rgthree)","inputs":{"x":0""" + rows + "}}}")!;
+
+        var traced = await Task.Factory.StartNew(() => ComfyUiPromptTracer.Trace(graph, null, 0, 0), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        traced.Loras.Should().HaveCount(40_000);
+        (traced.Loras[7].Name, traced.Loras[7].StrengthModel).Should().Be(("n7", 0.5));
+    }
+
+    /// <summary>Whose hash is whose, with everything the old lookup did: the first entry counts, the list comes before the JSON, case says nothing.</summary>
+    [Fact]
+    public async Task TheHashes_AreFoundAsBefore()
+    {
+        var settings = "a <lora:one:1> <lora:TWO:1> <lora:three:1> <lora:four:1>\nSteps: 20, "
+            + "Lora hashes: \"one: , ONE: 11, one: 12, two:22\", Hashes: {\"lora:two\": \"no\", \"LORA:Three\": 5, \"lora:three\": \"33\", \"lora:three\": \"34\"}";
+
+        (await ReadAsync(("parameters", settings))).Data.Loras.Select(l => (l.Name, l.Hash)).Should().Equal(("one", "11"), ("TWO", "22"), ("three", "33"), ("four", null));
+    }
+
+    [Fact]
+    public async Task LongNamesAgainstManyHashes_TakeNoTime()
+    {
+        string Name(int i) => i.ToString("0000", System.Globalization.CultureInfo.InvariantCulture) + new string('n', 19_000);
+        var graph = "{\"1\":{\"class_type\":\"Power Lora Loader (rgthree)\",\"inputs\":{"
+            + string.Join(",", Enumerable.Range(0, 50).Select(i => $"\"l{i}\":{{\"on\":true,\"lora\":\"{Name(i)}\",\"strength\":1}}")) + "}}}";
+        var settings = "a\nSteps: 20, Hashes: {" + Repeat("\"\":\"\",", 63_000 / 6 * 6) + "\"a\":\"\"}";
+        var before = GC.GetTotalAllocatedBytes();
+
+        var read = await ReadAsync(("prompt", graph), ("parameters", settings));
+
+        read.Data.Loras.Should().HaveCount(50);
+        (GC.GetTotalAllocatedBytes() - before).Should().BeLessThan(200_000_000, "it was 21 GB");
     }
 
     [Fact]

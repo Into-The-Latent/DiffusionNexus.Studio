@@ -467,19 +467,25 @@ internal static class ComfyUiPromptTracer
 
     private static List<LoraInfo> LoraStackEntries(JsonElement ins)
     {
+        // Looked up here and not in the element, which goes through all its rows for each (#78: 59,000 rows took half a minute).
+        // Of two properties of one name the last counts, as there.
+        var byName = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var nums = new List<string>();
         foreach (var prop in ins.EnumerateObject())
+        {
+            byName[prop.Name] = prop.Value;
             if (prop.Name.StartsWith("lora_", StringComparison.OrdinalIgnoreCase)
                 && prop.Name.Length > 5 && prop.Name[5..].All(char.IsDigit))
                 nums.Add(prop.Name[5..]);
+        }
 
         var list = new List<LoraInfo>();
         foreach (var num in nums.OrderBy(int.Parse))
         {
-            var name = ReadString(ins, "lora_" + num);
+            var name = byName.TryGetValue("lora_" + num, out var file) && file.ValueKind == JsonValueKind.String ? file.GetString() : null;
             if (string.IsNullOrEmpty(name) || name == "None") continue;
 
-            double? str = ReadDouble(ins, "strength_" + num);
+            double? str = byName.TryGetValue("strength_" + num, out var strength) && strength.ValueKind == JsonValueKind.Number && strength.TryGetDouble(out var d) ? d : null;
             if (str is 0) continue; // zero strength: rgthree won't load it
 
             list.Add(new LoraInfo { Name = Stem(name), StrengthModel = str ?? 1.0, StrengthClip = str ?? 1.0, Source = "Lora Stack" });

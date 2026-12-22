@@ -663,7 +663,7 @@ public class GalleryPageTests : BunitContext
         MarkSelectionAs(cut, "NSFW");
 
         Eventually(cut, () => Names(cut).Should().Equal("new.png"));
-        _marks.Saved.Should().ContainSingle();
+        await Wait.Until(() => _marks.Saved.Count == 1, "the save: the tiles do not wait for it");
         _marks.Saved[0].Paths.Select(Path.GetFileName).Should().Equal("sensitive.png", "clip.mp4");
         Note(cut, ".hidden-note").Should().Be("4 hidden by SFW mode");
         Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("Nothing selected"));
@@ -724,7 +724,7 @@ public class GalleryPageTests : BunitContext
         viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · the tagger says explicit");
         Eventually(viewer, () => viewer.FindAll(".vc-tags .chip").Select(c => c.TextContent).Should().Equal("outdoor", "dog"));
 
-        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "Safe").Click();
+        Do(viewer, () => viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "Safe").Click());
         Eventually(viewer, () => viewer.Find(".vc-verdict").TextContent.Should().Be("Safe · your mark"));
         Eventually(cut, () => Badged(cut).Should().Equal("questionable.png"));
         _marks.Saved.Should().ContainSingle().Which.IsNsfw.Should().BeFalse();
@@ -747,7 +747,7 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => Docked.Session.Should().NotBeNull());
         var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
 
-        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+        Do(viewer, () => viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click());
 
         Eventually(cut, () => Names(cut).Should().Equal("new.png", "clip.mp4"));
         Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("new.png"));
@@ -756,11 +756,11 @@ public class GalleryPageTests : BunitContext
 
         // The second click of a double-click: it lands on the next picture, which nobody has looked at yet.
         _clock.Advance(TimeSpan.FromMilliseconds(100));
-        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+        Do(viewer, () => viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click());
         (Docked.Session!.Current!.Title, Names(cut).Count(), _marks.SavesStarted).Should().Be(("new.png", 2, 1));
 
         _clock.Advance(TimeSpan.FromMilliseconds(400));
-        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+        Do(viewer, () => viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click());
         Eventually(cut, () => Names(cut).Should().Equal("clip.mp4"));
     }
 
@@ -782,7 +782,7 @@ public class GalleryPageTests : BunitContext
         var lines = new List<string>();
         viewer.OnMarkupUpdated += (_, _) => lines.Add(viewer.Find(".vc-verdict").TextContent);
 
-        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+        Do(viewer, () => viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click());
 
         viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark");
         Eventually(cut, () => Badged(cut).Should().HaveCount(3));
@@ -852,7 +852,7 @@ public class GalleryPageTests : BunitContext
         var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
         _marks.SaveError = new IOException("The disk is full.");
 
-        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+        Do(viewer, () => viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click());
 
         Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Be("The mark could not be saved: The disk is full."));
         Eventually(viewer, () => viewer.Find(".vc-verdict").TextContent.Should().Be("Safe · the tagger says sensitive"));
@@ -1439,7 +1439,13 @@ public class GalleryPageTests : BunitContext
         return Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
     }
 
-    private static void PressS(IRenderedComponent<ImageViewer> viewer) => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s" });
+    /// <summary>
+    /// Finds and clicks in one go. The viewer is drawn again when a picture's tags or generation data arrive: between a Find and its
+    /// Click that takes the button away (review round 2 of #78: 9 of 80 runs under load).
+    /// </summary>
+    private static void Do(IRenderedComponent<ImageViewer> viewer, Action act) => viewer.InvokeAsync(act).GetAwaiter().GetResult();
+
+    private static void PressS(IRenderedComponent<ImageViewer> viewer) => Do(viewer, () => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s" }));
 
     // ---------- the viewer's note, and SFW mode (review round 2) ----------
 
@@ -1483,7 +1489,7 @@ public class GalleryPageTests : BunitContext
         var viewer = OpenViewer(cut, "x.png");
         using var held = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); // the failure comes after some tries
         PressS(viewer);
-        viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
+        Do(viewer, () => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" }));
         Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Contain("secret folder"));
         viewer.Find(".viewer-title").TextContent.Should().Be("portrait.png");
 
@@ -1632,7 +1638,7 @@ public class GalleryPageTests : BunitContext
         var viewer = OpenViewer(cut, "new.png");
         _marks.SaveError = new IOException("The disk is full.");
 
-        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+        Do(viewer, () => viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click());
 
         Eventually(viewer, () => Docked.Session!.HiddenNote.Should().Be("The mark could not be saved: The disk is full."));
     }
@@ -1649,7 +1655,7 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => Starred(cut).Should().Equal("today.png"));
         GalleryFavorites.Load(_fixture.Root).Names.Should().Equal("today.png");
 
-        viewer.Find(".fav-toggle").Click();
+        Do(viewer, () => viewer.Find(".fav-toggle").Click());
         Eventually(viewer, () => viewer.Find(".fav-toggle").TextContent.Should().Be("★ Favorite"));
         Eventually(cut, () => Starred(cut).Should().BeEmpty());
     }
@@ -1695,7 +1701,7 @@ public class GalleryPageTests : BunitContext
         for (var i = 0; i < 20; i++)
         {
             _clock.Advance(TimeSpan.FromMilliseconds(33));
-            viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s", Repeat = true });
+            Do(viewer, () => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s", Repeat = true }));
             await Task.Delay(10);
         }
 
@@ -2495,6 +2501,63 @@ public class GalleryPageTests : BunitContext
 
         Eventually(viewer, () => Prompt(viewer).Should().Be("picture 50"));
         started.Should().BeLessThanOrEqualTo(3);
+    }
+
+    // Review round 2: a drive that does not answer held up every picture after it.
+    [Fact]
+    public async Task ANeighbourWhoseDriveDoesNotAnswer_HoldsBackNothingOfTheOpenPicture()
+    {
+        _fixture.Picture("a.png", minutes: 3, width: 30, height: 10);
+        var middle = _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 2, width: 30, height: 10);
+        var dead = _fixture.Picture("c.png", minutes: 1);
+        using var never = new ManualResetEventSlim();
+        using var measured = new ManualResetEventSlim();
+        var (sizeOf, isOpen) = (Session.SizeOf, false);
+        Session.SizeOf = media =>
+        {
+            if (Volatile.Read(ref isOpen) && media.Path == dead) never.Wait(TimeSpan.FromSeconds(30));
+            if (Volatile.Read(ref isOpen) && media.Path == middle) measured.Wait(TimeSpan.FromSeconds(10));
+            return Volatile.Read(ref isOpen) || media.Path == Path.Combine(_fixture.Root, "a.png") ? sizeOf(media) : new PictureSize(null, false);
+        };
+        var cut = RenderWithTiles(3);
+        var viewer = OpenViewer(cut, "a.png");
+        await Task.Delay(100); // whatever opening it still asks for
+        Volatile.Write(ref isOpen, true);
+
+        await viewer.InvokeAsync(Docked.Session!.Next);
+
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
+        viewer.FindAll("[data-gen='size']").Should().BeEmpty("its size takes longer, and that is not waited for");
+        measured.Set();
+        Eventually(viewer, () => viewer.Find("[data-gen='size'] .gen-value").TextContent.Should().Be("30 × 10"));
+        never.Set();
+    }
+
+    // The question the page asks right before a read: a viewer that was closed meanwhile wants nothing.
+    [Fact]
+    public async Task AfterTheViewerWasClosed_NothingIsReadForIt()
+    {
+        _fixture.Picture("a.png", minutes: 2);
+        _fixture.Picture("b.png", minutes: 1);
+        using var hold = new ManualResetEventSlim();
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Session.GenerationOf = path =>
+        {
+            reads.Enqueue(Path.GetFileName(path));
+            hold.Wait(TimeSpan.FromSeconds(10));
+            return GenerationDataReader.Read(path);
+        };
+        var cut = RenderWithTiles(2);
+        var viewer = OpenViewer(cut, "a.png");
+        await Wait.Until(() => reads.Count == 1, "the first read");
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        await Task.Delay(100); // the read of the second waits
+
+        await viewer.InvokeAsync(Docked.Session!.Close);
+        hold.Set();
+        await Task.Delay(200);
+
+        reads.Should().Equal("a.png");
     }
 
     // What the user marks NSFW is gone with everything that was said of it.

@@ -91,7 +91,10 @@ public sealed class PngChunkReaderBrokenFileTests : IDisposable
     // It was read before compressed texts were inflated, and so was the recipe of such a picture (review round 1).
     [Theory]
     [InlineData("a cat\nSteps: 20")]
+    [InlineData("(realistic:1.2), a cat\nSteps: 20")] // these two begin like a zlib stream (review round 2)
+    [InlineData("80s photo, Kätzchen 猫\tand\r\nSteps: 20")]
     [InlineData("x")]
+    [InlineData("x^")]
     [InlineData("")]
     public async Task APlainTextThatIsSaidToBeCompressed_IsReadAsItIs(string text)
     {
@@ -99,6 +102,19 @@ public sealed class PngChunkReaderBrokenFileTests : IDisposable
             RecipeTestFiles.Chunk("iTXt", [.. "parameters"u8, 0, 1, 0, 0, 0, .. Encoding.UTF8.GetBytes(text)])));
 
         chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = text });
+    }
+
+    // Neither inflated nor a text.
+    [Theory]
+    [InlineData(new byte[] { (byte)'a', 1, (byte)'b' })]
+    [InlineData(new byte[] { (byte)'a', 0x7F })]
+    [InlineData(new byte[] { (byte)'a', 0xFF })]
+    public async Task BytesThatAreNoText_AreSkipped(byte[] bytes)
+    {
+        var chunks = await ReadAsync(RecipeTestFiles.PngOfChunks(
+            RecipeTestFiles.Chunk("iTXt", [.. "prompt"u8, 0, 1, 0, 0, 0, .. bytes]), Text("parameters", "a cat")));
+
+        chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = "a cat" });
     }
 
     // ---------- the limits (review round 1: a picture under 1 MB took 5 GB of memory) ----------
@@ -188,6 +204,96 @@ public sealed class PngChunkReaderBrokenFileTests : IDisposable
 
         chunks.ContainsKey("parameters").Should().Be(isRead);
         chunks.Should().HaveCount(1024);
+    }
+
+    // Review round 2: a stream of empty blocks takes seconds for its size alone.
+    [Theory]
+    [InlineData("zTXt")]
+    [InlineData("iTXt")]
+    public void ACompressedTextOfMoreThan2Megabytes_IsNotInflated(string type)
+    {
+        var noise = new byte[3 * Mb];
+        new Random(1).NextBytes(noise);
+
+        var (chunks, _) = Measure(RecipeTestFiles.PngOfChunks(Compressed(type, "Comment", noise), Text("parameters", "a cat")));
+
+        chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = "a cat" });
+    }
+
+    // What is read counts as well as what it inflates to: each of these is 7 MB as it stands.
+    [Fact]
+    public void TextsAsTheyStand_CountTowardsTheLimitOfAFile()
+    {
+        var (chunks, _) = Measure(RecipeTestFiles.PngOfChunks(
+            [.. "abcde".Select(key => RecipeTestFiles.Chunk("tEXt", [(byte)key, 0, .. Letters(7 * Mb)])), Text("parameters", "a cat")]));
+
+        chunks.Keys.Should().Equal("a", "b", "c", "d");
+    }
+
+    // Review round 2: with nothing said about it the answer was "no generation data", and it was kept.
+    [Theory]
+    [InlineData("tEXt", "prompt", 9 * Mb, true)]
+    [InlineData("zTXt", "prompt", 9 * Mb, true)]
+    [InlineData("iTXt", "parameters", 9 * Mb, true)]
+    [InlineData("tEXt", "workflow", 9 * Mb, false)]
+    [InlineData("zTXt", "promptly", 9 * Mb, false)]
+    [InlineData("tEXt", "prompt", 9, false)]
+    public void ATextTheReadersUse_ThatWasTooLong_IsTold(string type, string key, int length, bool isTold)
+    {
+        var path = Path.Combine(_dir, "told.png");
+        File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(type == "tEXt"
+            ? RecipeTestFiles.Chunk(type, [.. Encoding.Latin1.GetBytes(key), 0, .. Letters(length)])
+            : Compressed(type, key, Letters(length))));
+
+        PngChunkReader.ReadTextChunks(path, out var leftOut);
+
+        leftOut.Should().Be(isTold);
+    }
+
+    [Fact]
+    public void ATextTheReadersUse_BehindTheMostTexts_IsToldToo()
+    {
+        var path = Path.Combine(_dir, "behind.png");
+        File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks([.. Enumerable.Range(0, 1100).Select(i => Text($"k{i}", "x")), Text("prompt", "{}")]));
+
+        PngChunkReader.ReadTextChunks(path, out var leftOut).Should().HaveCount(1024);
+
+        leftOut.Should().BeTrue();
+    }
+
+    // ---------- many chunks (review round 2: 200,000 took 6 s, because the file's length was asked for with each) ----------
+
+    [Fact]
+    public async Task APngOfManyChunks_IsReadAtOnce()
+    {
+        byte[] empty = [0, 0, 0, 0, .. "IDAT"u8, 0, 0, 0, 0];
+        var many = new byte[200_000 * empty.Length];
+        for (var at = 0; at < many.Length; at += empty.Length) empty.CopyTo(many, at);
+        var path = Path.Combine(_dir, "many.png");
+        File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(many, Text("parameters", "a cat\nSteps: 20")));
+
+        // Both walks: without a settings text the EXIF chunk is looked for as well.
+        var read = Task.Factory.StartNew(() => GenerationDataReader.Read(path), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        (await read.WaitAsync(TimeSpan.FromSeconds(3))).Data.Steps.Should().Be(20);
+        File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(many));
+        read = Task.Factory.StartNew(() => GenerationDataReader.Read(path), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        (await read.WaitAsync(TimeSpan.FromSeconds(3))).State.Should().Be(GenerationReadState.NoData);
+    }
+
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(3, false)]
+    public void AfterTheMostChunksOfAnyKind_TheReadingEnds(int most, bool isRead)
+    {
+        var path = Path.Combine(_dir, "most.png");
+        var other = RecipeTestFiles.Chunk("IDAT", [1, 2, 3]);
+        File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(Text("Software", "Studio"), other, other, Text("parameters", "a cat")));
+
+        var chunks = PngChunkReader.ReadTextChunks(path, out _, most);
+
+        chunks.Should().ContainKey("Software", "what was read before counts");
+        chunks.ContainsKey("parameters").Should().Be(isRead);
     }
 
     private static byte[] Compress(byte[] text)

@@ -162,7 +162,10 @@ public sealed class GallerySession(
     internal Func<DatasetMedia, PictureSize> SizeOf { get; set; } = previews.ReadDimensions;
 
     /// <summary>How a file's generation data is read. Tests count the reads, or hold them.</summary>
-    internal Func<string, GenerationRead> GenerationOf { get; set; } = GenerationDataReader.Read;
+    internal Func<string, GenerationRead> GenerationOf { get; set; } = static path => GenerationDataReader.Read(path, GenerationLimit);
+
+    /// <summary>How long a file's generation data may take. An ordinary file takes milliseconds.</summary>
+    internal static readonly TimeSpan GenerationLimit = TimeSpan.FromSeconds(2);
 
     /// <summary>The page's selection; it outlives the page, so coming back finds it.</summary>
     public SelectionModel<GalleryItem> Selection { get; } = new();
@@ -459,8 +462,9 @@ public sealed class GallerySession(
 
     /// <summary>
     /// Reads how the picture was made (#78), off the caller's thread, unless that is known of the file as it is now. Only for a
-    /// picture the viewer shows, never for the list. A file that could not be read is read again at the next call. One read after the
-    /// other: whoever steps over fifty pictures on a slow drive waits for the one that is being read and for the last, not for all.
+    /// picture the viewer shows, never for the list. A file that could not be read is read again at the next call, one that took too
+    /// long only when it has changed. One read after the other: whoever steps over fifty pictures on a slow drive waits for the one that
+    /// is being read, at most <see cref="GenerationLimit"/>, and for the last.
     /// </summary>
     /// <param name="isWanted">
     /// Asked on any thread right before the read starts, which may be long after the call. False: the picture is not on screen any more,
@@ -478,7 +482,7 @@ public sealed class GallerySession(
             await _generationTurn.WaitAsync();
             try
             {
-                if (!_disposed && isWanted()) item.ReadGeneration(GenerationOf, SizeOf, before);
+                if (!_disposed && isWanted()) item.ReadGeneration(GenerationOf, before);
             }
             finally
             {
