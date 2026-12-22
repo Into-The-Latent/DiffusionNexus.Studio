@@ -2982,6 +2982,7 @@ html, body {
 }
 
 .dlg-foot button,
+.dest-actions button,
 .ds-page button.ds-again,
 .ds-page button.ds-choose,
 .ds-surface .ds-new,
@@ -2997,6 +2998,7 @@ html, body {
 }
 
 .dlg-foot button:hover:not(:disabled),
+.dest-actions button:hover,
 .ds-page button.ds-again:hover,
 .ds-page button.ds-choose:hover,
 .add-choose button:hover {
@@ -4353,31 +4355,42 @@ html, body {
     font-size: 12px;
 }
 
-.dl-folders {
-    display: flex;
-    flex-direction: column;
-    margin-top: 8px;
-    padding: 4px;
-    border: 1px solid #3d3d3d;
-    border-radius: 7px;
-    background: #262626;
-}
-
-.dl-folders button {
-    padding: 6px 9px;
-    border: 0;
-    border-radius: 5px;
-    background: none;
-    color: var(--text);
-    font: inherit;
-    font-size: 12.5px;
-    text-align: left;
-    overflow-wrap: anywhere;
+/* "Goes to" (#71): the folder as a dropdown in the dialog's own select look, which cuts a long path (its title holds the
+   whole one), and the two subfolder ticks laid out as Browse Civitai's row has them. */
+.dest-folder {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     cursor: pointer;
 }
 
-.dl-folders button:hover {
-    background: #333;
+.dest-ticks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-top: 8px;
+    font-size: 12.5px;
+}
+
+.dest-tick {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.dest-folder ~ .path {
+    margin-top: 8px;
+}
+
+.dest-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
 }
 
 .dlg-body p.dl-note {

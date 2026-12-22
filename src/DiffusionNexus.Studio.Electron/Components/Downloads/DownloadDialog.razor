@@ -299,47 +299,69 @@ else if (_offer is { } model)
     };
 
     /// <summary>
-    /// Where the ticked files go: the folder, the part the sorting adds in the accent colour, and the ways to change both.
-    /// One for the dialog of one model and the dialog of several.
+    /// Where the ticked LoRAs go (#71): the folder as a dropdown, the two subfolder ticks, and the path they make, with what
+    /// the ticks add in the accent colour. One for the dialog of one model and the dialog of several. It counts for this
+    /// download only: nothing here is saved (Browse Civitai's row and the Settings page change the settings).
     /// </summary>
     private RenderFragment Destination(string? subfolder) => @<div class="dest">
             @if (Root is null)
             {
-                <div class="why">
-                    No LoRA folder is set.
-                    <button type="button" class="text-button" @onclick="OpenSettings">Open Settings</button>
-                    ·
-                    <button type="button" class="text-button" @onclick="PickFolderAsync">Choose a folder…</button>
-                </div>
+                @NoFolder(false)
             }
             else
             {
-                @* The subfolder the sorting adds is in the accent colour. *@
-                <div class="path">@ShownRoot(Root, subfolder)@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
-                <div class="why">
-                    @(IsBeside ? "Beside the version you have."
-                        : _folder is null ? "Your LoRA folder for downloads, sorted as set in Settings."
-                        : "The folder you chose, sorted as set in Settings.")
-                    <button type="button" class="text-button" @onclick="ToggleSortAsync">@(_sort ? "Do not sort" : "Sort into subfolders")</button>
-                    ·
-                    <button type="button" class="text-button" @onclick="() => _choosing = !_choosing">Change folder…</button>
+                @FolderSelect(false)
+                @* The same two ticks as Browse Civitai's row and the Settings page, with their wording (#63). *@
+                <div class="dest-ticks">
+                    <label class="dest-tick" title="A subfolder named after the LoRA's base model"><input type="checkbox" class="dest-by-base"
+                           checked="@_byBaseModel" @onchange="e => SetTicksAsync(e.Value is true, _byCategory)" /> Base model folder</label>
+                    <label class="dest-tick" title="A subfolder named after the LoRA's category"><input type="checkbox" class="dest-by-category"
+                           checked="@_byCategory" @onchange="e => SetTicksAsync(_byBaseModel, e.Value is true)" /> Category folder</label>
                 </div>
+                @* What the ticks add is in the accent colour. *@
+                <div class="path">@ShownRoot(Root, subfolder)@(subfolder is { Length: > 0 } ? Separator : null)<em>@subfolder</em></div>
+                @if (IsBeside)
+                {
+                    <div class="why">Beside the version you have.</div>
+                }
                 @if (OutsideTheLoraFolders)
                 {
                     <div class="dl-outside">This folder is not one of your LoRA folders, so the LoRA will not show in the LoRA Viewer.</div>
                 }
-                @if (_choosing)
-                {
-                    <div class="dl-folders" role="menu">
-                        @foreach (var folder in EnabledFolders)
-                        {
-                            <button type="button" role="menuitem" @onclick="() => ChooseAsync(folder)">@folder</button>
-                        }
-                        <button type="button" role="menuitem" @onclick="PickFolderAsync">Another folder…</button>
-                    </div>
-                }
             }
         </div>;
+
+    /// <summary>
+    /// The folder as a dropdown (#71), for LoRAs or for models: the side's folders (<see cref="Folders"/>), then "Another
+    /// folder…", which opens the folder picker. An entry's value is its place. The select is a new element whenever its
+    /// entries or the generation change, and its options are keyed by their value, as Browse Civitai's row has it (review
+    /// round 1 of #63): a browser applies a select's value only when it changes in the markup, so after "Another folder…"
+    /// the same element would stay on that entry. The title holds the whole path: a long one is cut in the dropdown.
+    /// </summary>
+    private RenderFragment FolderSelect(bool models) => __builder =>
+    {
+        var folders = Folders(models);
+        var shown = models ? _folder ?? DownloadFolders.ForModels(_settings) : Root;
+        var at = shown is null ? -1 : folders.TakeWhile(f => !FolderPaths.Same(f, shown)).Count();
+        var key = string.Create(CultureInfo.InvariantCulture, $"{(models ? "models" : "loras")}|{_generation}|{string.Join("|", folders)}");
+        <select @key="key" class="dest-folder" aria-label="Goes to" title="@folders.ElementAtOrDefault(at)" value="@Place(at)" @onchange="e => ChooseFolderAsync(models, e)">
+            @for (var i = 0; i < folders.Count; i++)
+            {
+                <option @key="Place(i)" value="@Place(i)">@folders[i]</option>
+            }
+            <option @key="OtherValue" value="@OtherValue">Another folder…</option>
+        </select>
+    };
+
+    /// <summary>No folder of this side is set (#71): what is missing, and the two ways out as buttons.</summary>
+    private RenderFragment NoFolder(bool models) => __builder =>
+    {
+        <div class="why">@(models ? "No model folder is set." : "No LoRA folder is set.")</div>
+        <div class="dest-actions">
+            <button type="button" @onclick="OpenSettings">Open Settings</button>
+            <button type="button" @onclick="() => PickFolderAsync(models)">Choose a folder…</button>
+        </div>
+    };
 
     /// <summary>
     /// Where a model's files go (#46): the model folder with the kind's subfolder in the accent colour ("kind" for several,
@@ -352,7 +374,7 @@ else if (_offer is { } model)
                 <div class="path">@picked</div>
                 <div class="why">
                     The folder you chose.
-                    <button type="button" class="text-button" @onclick="PickFolderAsync">Change folder…</button>
+                    <button type="button" class="text-button" @onclick="() => PickFolderAsync(true)">Change folder…</button>
                 </div>
             }
             else if (DownloadFolders.ForModels(_settings) is { } root)
@@ -363,7 +385,7 @@ else if (_offer is { } model)
                     @(Ask.Several is null && kind is { } named
                         ? $"Your folder for models. {ModelKinds.Plural(named)} have their own subfolder."
                         : "Your folder for models. Each kind has its own subfolder.")
-                    <button type="button" class="text-button" @onclick="PickFolderAsync">Change folder…</button>
+                    <button type="button" class="text-button" @onclick="() => PickFolderAsync(true)">Change folder…</button>
                 </div>
             }
             else
@@ -372,7 +394,7 @@ else if (_offer is { } model)
                     No model folder is set.
                     <button type="button" class="text-button" @onclick="OpenSettings">Open Settings</button>
                     ·
-                    <button type="button" class="text-button" @onclick="PickFolderAsync">Choose a folder…</button>
+                    <button type="button" class="text-button" @onclick="() => PickFolderAsync(true)">Choose a folder…</button>
                 </div>
             }
             @if (InsideALoraFolder)
@@ -415,10 +437,18 @@ else if (_offer is { } model)
     private HuggingFaceAnswer? _hfAnswer;
     private HuggingFaceOffer? _hf;
 
-    // Another folder than the settings' (one of the LoRA folders, or any the user picked); null: the settings decide.
+    // The folder chosen here (one of the side's folders, or any the user picked); null: the settings decide.
     private string? _folder;
-    private bool _sort = true;
-    private bool _choosing;
+
+    // The LoRA side's two subfolder ticks (#71): they start as the settings have them and count for this download only.
+    private bool _byBaseModel;
+    private bool _byCategory;
+
+    // A new number draws the dropdown anew (its @key): the browser stays on "Another folder…" once that was chosen.
+    private int _generation;
+
+    // The value of the entry "Another folder…"; every other entry's value is its place.
+    private const string OtherValue = "other";
     private string? _target;
     private string? _error;
     private bool _disposed;
@@ -472,19 +502,16 @@ else if (_offer is { } model)
         ];
 
     /// <summary>
-    /// What the sorting adds for several models, by name: each one's own base model and category, joined with a plain
+    /// What the ticks add for several models, by name: each one's own base model and category, joined with a plain
     /// separator as a real path is ("…\A\base model\category"; review round 1 of #63: " \ " read unevenly).
     /// </summary>
     private string? SeveralSubfolder
     {
         get
         {
-            if (!_sort)
-                return null;
-
             List<string> parts = [];
-            if (_settings.LoraSortByBaseModel) parts.Add("base model");
-            if (_settings.LoraSortByCategory) parts.Add("category");
+            if (_byBaseModel) parts.Add("base model");
+            if (_byCategory) parts.Add("category");
             return parts.Count == 0 ? null : string.Join(Separator, parts);
         }
     }
@@ -499,9 +526,7 @@ else if (_offer is { } model)
         _folder ?? (HasKind && _kind is { } kind ? ModelKinds.TargetDirectory(_settings, kind, TargetChoice.AsSet) : DownloadFolders.ForModels(_settings));
 
     /// <summary>Where the ticked LoRAs go, as the offers take it (#71).</summary>
-    private TargetChoice LoraChoice => _sort
-        ? TargetChoice.Below(_folder, _settings.LoraSortByBaseModel, _settings.LoraSortByCategory)
-        : TargetChoice.Below(_folder, false, false);
+    private TargetChoice LoraChoice => TargetChoice.Below(_folder, _byBaseModel, _byCategory);
 
     /// <summary>Where a model's or a Hugging Face file goes, as the offers take it (#71).</summary>
     private TargetChoice ModelChoice => _folder is null ? TargetChoice.AsSet : TargetChoice.Exactly(_folder);
@@ -513,15 +538,40 @@ else if (_offer is { } model)
         : _target ?? Root;
 
     /// <summary>
-    /// The dialog still goes where the page asked it to start, unsorted (the LoRA Viewer, #45: beside the version the user
-    /// has). After "Sort into subfolders" or another folder the usual sentences apply.
+    /// The dialog still goes where the page asked it to start, both ticks off (the LoRA Viewer, #45: beside the version the
+    /// user has). With a tick on or another folder it is no longer beside it.
     /// </summary>
-    private bool IsBeside => Ask.Folder is { } asked && !_sort && string.Equals(_folder, asked, StringComparison.Ordinal);
+    private bool IsBeside =>
+        Ask.Folder is { } asked && !_byBaseModel && !_byCategory && _folder is { } folder && FolderPaths.Same(folder, asked);
 
     private IEnumerable<string> EnabledFolders =>
         (_settings.Imported.LoraFolders ?? []).Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path);
 
-    /// <summary>The part below the folder, shown in the accent colour: what the sorting adds.</summary>
+    private IEnumerable<string> EnabledModelFolders =>
+        (_settings.Imported.BaseModelFolders ?? []).Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path);
+
+    /// <summary>
+    /// The dropdown's folders (#71): the side's enabled ones with a path in the settings' order, each once (a list may hold
+    /// one folder twice, also in another spelling: the first wins), then the chosen one when it is none of them.
+    /// </summary>
+    private IReadOnlyList<string> Folders(bool models)
+    {
+        List<string> folders = [];
+        foreach (var path in models ? EnabledModelFolders : EnabledFolders)
+        {
+            if (!folders.Any(f => FolderPaths.Same(f, path)))
+                folders.Add(path);
+        }
+
+        if (_folder is { } chosen && !folders.Any(f => FolderPaths.Same(f, chosen)))
+            folders.Add(chosen);
+        return folders;
+    }
+
+    /// <summary>An entry's value: its place.</summary>
+    private static string Place(int at) => at.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The part below the folder, shown in the accent colour: what the ticks add.</summary>
     private string? Subfolder =>
         Root is { } root && _target is { } target && target.Length > root.Length && target.StartsWith(root, StringComparison.OrdinalIgnoreCase)
             ? target[root.Length..].TrimStart('\\', '/')
@@ -608,14 +658,13 @@ else if (_offer is { } model)
         ContentModes.Changed += OnModeChanged;
         Downloads.Changed += OnDownloadsChanged;
 
-        // A page that names a folder (the LoRA Viewer, #45) starts there, unsorted; the user can still change both.
-        if (Ask.Folder is { } folder)
-        {
-            _folder = folder;
-            _sort = false;
-        }
-
         _settings = (await SettingsStore.LoadAsync()).Settings;
+
+        // A page that names a folder (the LoRA Viewer, #45) starts there, both ticks off; else the ticks start as the
+        // settings have them (#71). The user can still change all of it.
+        _folder = Ask.Folder;
+        _byBaseModel = Ask.Folder is null && _settings.LoraSortByBaseModel;
+        _byCategory = Ask.Folder is null && _settings.LoraSortByCategory;
 
         if (IsHuggingFaceLink)
         {
@@ -829,27 +878,45 @@ else if (_offer is { } model)
         _kind = Enum.TryParse<DownloadKind>(e.Value as string, out var kind) && ModelKinds.IsModel(kind) ? kind : null;
     }
 
-    private async Task ToggleSortAsync()
+    private async Task SetTicksAsync(bool byBaseModel, bool byCategory)
     {
-        _sort = !_sort;
+        _byBaseModel = byBaseModel;
+        _byCategory = byCategory;
         await TargetAsync();
     }
 
-    private async Task ChooseAsync(string folder)
+    /// <summary>The dropdown (#71): "Another folder…" opens the picker, any other entry is the folder.</summary>
+    private async Task ChooseFolderAsync(bool models, ChangeEventArgs e)
     {
-        _choosing = false;
-        _folder = folder;
-        await TargetAsync();
-    }
-
-    private async Task PickFolderAsync()
-    {
-        _choosing = false;
-        var start = HasKind || (Ask.Several is not null && SeveralAreModels) ? ModelTarget : Root;
-        if (await Shell.PickFolderAsync("Choose a folder for the download", start) is { } picked)
+        if (e.Value as string == OtherValue)
         {
-            _folder = picked;
-            await TargetAsync();
+            await PickFolderAsync(models);
+            return;
+        }
+
+        var folders = Folders(models);
+        if (!int.TryParse(e.Value as string, NumberStyles.None, CultureInfo.InvariantCulture, out var at) || at >= folders.Count)
+            return;
+
+        _folder = folders[at];
+        await TargetAsync();
+    }
+
+    private async Task PickFolderAsync(bool models)
+    {
+        try
+        {
+            if (await Shell.PickFolderAsync("Choose a folder for the download", models ? ModelTarget : Root) is { } picked)
+            {
+                // A picked folder that is one of the list is that entry (#71), as the list spells it.
+                _folder = Folders(models).FirstOrDefault(f => FolderPaths.Same(f, picked)) ?? picked;
+                await TargetAsync();
+            }
+        }
+        finally
+        {
+            // Whatever was picked or not: the browser shows "Another folder…" now, and only a new select shows the folder.
+            _generation++;
         }
     }
 
