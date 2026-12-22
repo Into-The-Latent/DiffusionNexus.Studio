@@ -97,6 +97,29 @@ key M toggles it; nothing of that is saved. No cache: the file is read each time
    keeps its own keys (`CaptionBox` already stops them). A viewer without any side panel shows no button.
 9. **SFW mode:** no rule of its own. The panel belongs to a picture that is shown; a picture SFW mode hides is not in the viewer.
 
+### Decided after task 1 (they change the decisions above where they differ)
+
+10. **A camera's comment is no prompt.** Any EXIF UserComment is taken as settings text by the readers, so a phone's or a
+    camera's comment ("Screenshot") would show as the prompt. Rule, in `GenerationDataReader` only (the readers and the Recipes
+    stay as they are): text that came from an EXIF comment and gave a prompt but not one setting (no steps, sampler, scheduler,
+    seed, CFG, guidance, model, LoRA) is `NoData`. Test with a JPEG whose comment is "Screenshot", and one with a real
+    A1111 text.
+11. **A LoRA that is loaded twice shows all its weights:** `GenerationLora(string Name, string? Weights)`, the text ready for
+    the panel ("0.80", "0.80, 0.50", null when none was read), from `RecipeLoraUse.AllWeights`. Shown as "name (0.80, 0.50)".
+12. **Blank is nothing:** a prompt or negative prompt that is empty or only spaces is no value: no row, and it does not make a
+    read count as data.
+13. **The sentences of a file that could not be read name no folder:**
+    - the file itself could not be opened or read: "The file could not be read: {reason}", with the file's full path in the
+      system's message replaced by its name;
+    - the readers failed on what is in it: the reader's own sentence as it is ("The ComfyUI workflow in the file could not be
+      read (…)"), not wrapped in a second "could not be read". The door may get a field to tell the two apart.
+14. **One info per answer, compared by value once.** `GalleryItem` replaces its `GenerationInfo` only when the new answer
+    differs in value (the LoRAs compared one by one); else it keeps the instance. `Viewed` then compares the instance. So
+    reading a locked file again and again draws nothing, and a picture with LoRAs is not drawn twice.
+15. **More known limits for the design:** a graph with a node that is no object makes the whole answer "could not be read",
+    also when the file holds a settings text; a JPEG whose read fails after its first bytes says "No generation data in this
+    file" and that answer is kept until the file changes.
+
 ## Tasks
 
 Each task: `dotnet build DiffusionNexus.Studio.slnx` (0 warnings, 0 errors), the tests named, commit, push.
