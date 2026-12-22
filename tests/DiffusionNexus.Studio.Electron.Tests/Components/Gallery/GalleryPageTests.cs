@@ -323,6 +323,365 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => cut.FindAll(".ga-error").Should().BeEmpty());
     }
 
+    // ---------- SFW mode and the marks (#75) ----------
+
+    /// <summary>Five files, newest first: explicit, questionable, sensitive, a picture nobody rated, a video.</summary>
+    private void FiveFiles()
+    {
+        _marks.Rate(_fixture.Picture("explicit.png", minutes: 5), "explicit");
+        _marks.Rate(_fixture.Picture("questionable.png", minutes: 4), "questionable");
+        _marks.Rate(_fixture.Picture("sensitive.png", minutes: 3), "sensitive");
+        _fixture.Picture("new.png", minutes: 2);
+        _fixture.Video("clip.mp4", minutes: 1);
+    }
+
+    private static IEnumerable<string?> Badged(IRenderedComponent<IComponent> cut) =>
+        cut.FindAll(".sgrid-tile").Where(t => t.QuerySelector(".chip.nsfw") is not null).Select(t => t.GetAttribute("aria-label"));
+
+    private static string? Note(IRenderedComponent<IComponent> cut, string selector) => cut.FindAll(selector).SingleOrDefault()?.TextContent;
+
+    private Task Switch(IRenderedComponent<IComponent> cut, ContentMode mode) => cut.InvokeAsync(() => _mode.SetModeAsync(mode));
+
+    private void MarkSelectionAs(IRenderedComponent<IComponent> cut, string label)
+    {
+        cut.Find(".sbar .dest-btn").Click();
+        Eventually(cut, () => cut.FindAll(".dest-item").Should().HaveCount(3));
+        cut.FindAll(".dest-item").Single(b => b.TextContent == label).Click();
+    }
+
+    [Fact]
+    public void SfwMode_HidesTheNsfwOnes_AndEveryNumberAgrees()
+    {
+        FiveFiles();
+        _mode.Mode = ContentMode.Sfw;
+
+        var cut = RenderWithTiles(3);
+
+        Names(cut).Should().Equal("sensitive.png", "new.png", "clip.mp4");
+        Note(cut, ".hidden-note").Should().Be("2 hidden by SFW mode");
+        Note(cut, ".ga-count").Should().Be("2 pictures · 1 video");
+        Note(cut, ".sbar-all").Should().Be("Select all 3");
+        Note(cut, ".ga-unchecked").Should().Be("2 not checked for NSFW yet");
+        cut.Markup.Should().NotContain("explicit").And.NotContain("questionable");
+        cut.Find(".sbar-all").Click();
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("3 selected"));
+    }
+
+    [Fact]
+    public void NsfwMode_ShowsThem_WithABadge()
+    {
+        FiveFiles();
+
+        var cut = RenderWithTiles(5);
+
+        Eventually(cut, () => Badged(cut).Should().Equal("explicit.png", "questionable.png"));
+        cut.Find(".chip.nsfw").TextContent.Should().Be("NSFW");
+        Note(cut, ".ga-count").Should().Be("4 pictures · 1 video");
+        Note(cut, ".sbar-all").Should().Be("Select all 5");
+        Note(cut, ".hidden-note").Should().BeNull();
+        Note(cut, ".ga-unchecked").Should().Be("2 not checked for NSFW yet", "in both modes");
+    }
+
+    [Fact]
+    public async Task ASwitchOfTheMode_ReadsNothing_AndWhatItHidesLeavesTheSelection()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        SelectTile(cut, 0, 1);
+        SelectTile(cut, 2, 2, ctrl: true);
+        var (reads, loads) = (_marks.Reads, _settings.LoadCalls);
+
+        await Switch(cut, ContentMode.Sfw);
+
+        Eventually(cut, () => Names(cut).Should().Equal("sensitive.png", "new.png", "clip.mp4"));
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("1 selected"));
+        Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("sensitive.png");
+        await Switch(cut, ContentMode.Nsfw);
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(5));
+        Session.Selection.Count.Should().Be(1, "what was hidden does not come back selected");
+        (_marks.Reads, _settings.LoadCalls).Should().Be((reads, loads));
+    }
+
+    [Fact]
+    public async Task ASwitchOfTheMode_MovesTheViewerOn_AndSaysWhy()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        cut.FindAll(".sgrid-tile")[1].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+
+        await Switch(cut, ContentMode.Sfw);
+
+        Eventually(cut, () => Docked.Session!.HiddenNote.Should().Be("questionable.png is hidden by SFW mode"));
+        Docked.Session!.Items.Select(i => i.Title).Should().Equal("sensitive.png", "new.png", "clip.mp4");
+        Docked.Session.Current!.Title.Should().Be("new.png", "what has its place now");
+    }
+
+    [Fact]
+    public async Task WhenSfwModeHidesEverything_ItSaysSo_WithoutAGrid()
+    {
+        _marks.Rate(_fixture.Picture("a.png"), "explicit");
+        var cut = RenderWithTiles(1);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(1));
+        SelectTile(cut, 0, 1);
+        cut.Find(".sgrid-tile").DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+
+        await Switch(cut, ContentMode.Sfw);
+
+        Eventually(cut, () => Note(cut, ".ga-empty").Should().Be("Nothing else to show in SFW mode."));
+        Note(cut, ".hidden-note").Should().Be("1 hidden by SFW mode");
+        cut.FindAll(".sgrid, .sbar, .ga-count, .ga-unchecked").Should().BeEmpty();
+        Eventually(cut, () => (Session.Selection.Count, Session.Selection.Total).Should().Be((0, 0)));
+        Eventually(viewer, () => viewer.Find(".viewer-empty").TextContent.Should().Be("Nothing to show in SFW mode"));
+
+        await Switch(cut, ContentMode.Nsfw);
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
+    }
+
+    [Fact]
+    public async Task WhileTheLibraryOpens_SfwModeWaits_AndThenFollowsByItself()
+    {
+        FiveFiles();
+        _database.Status = DatabaseStatus.Opening;
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+
+        Eventually(cut, () => Note(cut, ".ga-opening").Should().Be("Opening your library"));
+        cut.FindAll(".sgrid, .sbar, .ga-count, .hidden-note, .ga-unchecked, .ga-no-marks").Should().BeEmpty();
+        cut.Markup.Should().NotContain("datasets-media");
+
+        // On the opening's own thread.
+        await Task.Run(() => _database.SetStatus(DatabaseStatus.Ready));
+
+        Eventually(cut, () => Names(cut).Should().Equal("sensitive.png", "new.png", "clip.mp4"));
+        Note(cut, ".hidden-note").Should().Be("2 hidden by SFW mode");
+        cut.FindAll(".ga-opening").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhileTheLibraryOpens_NsfwModeShowsTheFiles_AndSaysWhatIsMissing()
+    {
+        FiveFiles();
+        _database.Status = DatabaseStatus.Opening;
+        var cut = RenderWithTiles(5);
+        Note(cut, ".ga-no-marks").Should().Be("Studio's library is not open: NSFW marks are not shown.");
+        Badged(cut).Should().BeEmpty();
+        cut.FindAll(".ga-unchecked").Should().BeEmpty("nobody knows how many");
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+
+        await Switch(cut, ContentMode.Sfw);
+        Eventually(cut, () => cut.FindAll(".ga-opening").Should().HaveCount(1));
+        Eventually(cut, () => Docked.Session!.Current.Should().BeNull());
+        Docked.Session!.EmptyText.Should().BeNull("the viewer's own sentence for SFW mode is right");
+        await Switch(cut, ContentMode.Nsfw);
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(5));
+
+        await Task.Run(() => _database.SetStatus(DatabaseStatus.Ready));
+        Eventually(cut, () => Badged(cut).Should().Equal("explicit.png", "questionable.png"));
+        cut.FindAll(".ga-no-marks").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WithoutTheLibrary_SfwModeShowsNoPicture_AndSaysWhy()
+    {
+        FiveFiles();
+        (_database.Status, _database.Error) = (DatabaseStatus.Unavailable, "the file is locked");
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderPage();
+
+        Eventually(cut, () => Note(cut, ".ga-no-library").Should().Be(
+            "Studio's library could not be opened, so SFW mode cannot tell which pictures are NSFW: the file is locked"));
+        cut.FindAll(".sgrid, .sbar, .ga-count, .ga-waiting").Should().BeEmpty();
+        cut.Markup.Should().NotContain("datasets-media");
+
+        await Switch(cut, ContentMode.Nsfw);
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(5));
+        Note(cut, ".ga-no-marks").Should().Be("Studio's library is not open: NSFW marks are not shown.");
+    }
+
+    [Fact]
+    public async Task AnImportBatch_IsFollowed_WithoutALookAtTheFolders_AndDrawsOnlyWhatIsNew()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        await cut.InvokeAsync(() => { });
+        var tiles = cut.FindComponents<GalleryTile>();
+        var renders = tiles.Select(t => t.RenderCount).ToList();
+        var (loads, reads) = (_settings.LoadCalls, _marks.Reads);
+
+        // Nothing new.
+        await Task.Run(_marks.RaiseChanged);
+        await Wait.Until(() => _marks.Reads == reads + 1, "the read");
+        await Task.Delay(50);
+        await cut.InvokeAsync(() => { });
+        tiles.Select(t => t.RenderCount).Should().Equal(renders);
+
+        _marks.Rate(Path.Combine(_fixture.Root, "new.png"), "explicit");
+        await Task.Run(_marks.RaiseChanged);
+
+        Eventually(cut, () => Badged(cut).Should().Equal("explicit.png", "questionable.png", "new.png"));
+        Note(cut, ".ga-unchecked").Should().Be("1 not checked for NSFW yet");
+        tiles.Select(t => t.RenderCount).Should().Equal(renders[0], renders[1], renders[2], renders[3] + 1, renders[4]);
+        _settings.LoadCalls.Should().Be(loads, "no look at the folders");
+    }
+
+    [Fact]
+    public async Task APictureThatWasSavedOver_IsNotCheckedAnyMore()
+    {
+        var path = _fixture.Picture("a.png");
+        _marks.Rate(path, "explicit");
+        var cut = RenderWithTiles(1);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(1));
+        cut.FindAll(".ga-unchecked").Should().BeEmpty();
+
+        _fixture.Picture("a.png", width: 30, height: 10);
+        await Refreshed(cut);
+
+        Eventually(cut, () => Badged(cut).Should().BeEmpty());
+        Note(cut, ".ga-unchecked").Should().Be("1 not checked for NSFW yet");
+    }
+
+    [Fact]
+    public void MarkAs_IsOffWhileNothingIsSelected()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        cut.Find(".sbar .dest-btn").TextContent.Should().Be("Mark as… ▾");
+        cut.Find(".sbar .dest-btn").HasAttribute("disabled").Should().BeTrue();
+
+        SelectTile(cut, 0, 1);
+
+        cut.Find(".sbar .dest-btn").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task InSfwMode_WhatIsMarkedNsfw_Goes()
+    {
+        FiveFiles();
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderWithTiles(3);
+        SelectTile(cut, 0, 1);
+        SelectTile(cut, 2, 2, ctrl: true);
+
+        MarkSelectionAs(cut, "NSFW");
+
+        Eventually(cut, () => Names(cut).Should().Equal("new.png"));
+        _marks.Saved.Should().ContainSingle();
+        _marks.Saved[0].Paths.Select(Path.GetFileName).Should().Equal("sensitive.png", "clip.mp4");
+        Note(cut, ".hidden-note").Should().Be("4 hidden by SFW mode");
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("Nothing selected"));
+
+        await Switch(cut, ContentMode.Nsfw);
+        Eventually(cut, () => Badged(cut).Should().Equal("explicit.png", "questionable.png", "sensitive.png", "clip.mp4"));
+    }
+
+    [Fact]
+    public void SafeAndAsTheTaggerSays_FromTheBar()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        SelectTile(cut, 0, 1);
+
+        MarkSelectionAs(cut, "Safe");
+        Eventually(cut, () => Badged(cut).Should().Equal("questionable.png"));
+        Note(cut, ".sbar-count").Should().Be("1 selected", "NSFW mode shows it all the same");
+
+        MarkSelectionAs(cut, "As the tagger says");
+        Eventually(cut, () => Badged(cut).Should().Equal("explicit.png", "questionable.png"));
+        _marks.Saved.Select(s => s.IsNsfw).Should().Equal(false, null);
+    }
+
+    [Fact]
+    public void AMarkThatCannotBeSaved_IsSaid_AndChangesNothing()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        SelectTile(cut, 2, 1);
+        _marks.SaveError = new IOException("The disk is full.");
+
+        MarkSelectionAs(cut, "NSFW");
+
+        Eventually(cut, () => Note(cut, ".ga-mark-problem").Should().Be("The mark could not be saved: The disk is full."));
+        cut.Find(".ga-mark-problem").GetAttribute("role").Should().Be("alert");
+        Badged(cut).Should().Equal("explicit.png", "questionable.png");
+
+        _marks.SaveError = null;
+        MarkSelectionAs(cut, "NSFW");
+        Eventually(cut, () => cut.FindAll(".ga-mark-problem").Should().BeEmpty());
+        Eventually(cut, () => Badged(cut).Should().HaveCount(3));
+    }
+
+    [Fact]
+    public async Task TheViewer_SaysWhatCounts_ShowsTheTags_AndMarks()
+    {
+        FiveFiles();
+        _marks.Tags[Path.Combine(_fixture.Root, "explicit.png")] = [new GalleryTag("outdoor", 0.9), new GalleryTag("dog", 0.4)];
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+
+        viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · the tagger says explicit");
+        Eventually(viewer, () => viewer.FindAll(".vc-tags .chip").Select(c => c.TextContent).Should().Equal("outdoor", "dog"));
+
+        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "Safe").Click();
+        Eventually(viewer, () => viewer.Find(".vc-verdict").TextContent.Should().Be("Safe · your mark"));
+        Eventually(cut, () => Badged(cut).Should().Equal("questionable.png"));
+        _marks.Saved.Should().ContainSingle().Which.IsNsfw.Should().BeFalse();
+
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        Eventually(viewer, () => viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · the tagger says questionable"));
+        Eventually(viewer, () => viewer.FindAll(".vc-no-tags").Should().HaveCount(1));
+    }
+
+    [Fact]
+    public void InSfwMode_APictureMarkedNsfwInTheViewer_IsHiddenAtOnce()
+    {
+        FiveFiles();
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderWithTiles(3);
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+
+        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+
+        Eventually(cut, () => Names(cut).Should().Equal("new.png", "clip.mp4"));
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("new.png"));
+        viewer.Find(".viewer-note").TextContent.Should().Be("sensitive.png is hidden by SFW mode");
+        Eventually(cut, () => Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("new.png"));
+    }
+
+    [Fact]
+    public void AMarkOfTheViewer_ThatCannotBeSaved_IsSaidThere_AndTakenBack()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        cut.FindAll(".sgrid-tile")[2].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+        _marks.SaveError = new IOException("The disk is full.");
+
+        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+
+        Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Be("The mark could not be saved: The disk is full."));
+        Eventually(viewer, () => viewer.Find(".vc-verdict").TextContent.Should().Be("Safe · the tagger says sensitive"));
+        viewer.FindAll(".vc-take-back").Should().BeEmpty();
+        Eventually(cut, () => Badged(cut).Should().Equal("explicit.png", "questionable.png"));
+    }
+
     // ---------- the tiles ----------
 
     [Fact]

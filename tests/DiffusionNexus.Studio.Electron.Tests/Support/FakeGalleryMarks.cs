@@ -37,6 +37,11 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
 
     private int _tagReads;
 
+    /// <summary>How many calls asked for a mark, also those that still wait or failed.</summary>
+    public int SavesStarted => Volatile.Read(ref _savesStarted);
+
+    private int _savesStarted;
+
     /// <summary>Every call that asked for a mark, in the order they were saved.</summary>
     public List<(string[] Paths, bool? IsNsfw)> Saved { get; } = [];
 
@@ -71,6 +76,7 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
 
     public async Task SetMarkAsync(IReadOnlyCollection<string> paths, bool? isNsfw, CancellationToken ct = default)
     {
+        Interlocked.Increment(ref _savesStarted);
         if (SaveGate is { } gate) await gate;
         if (SaveError is { } error) throw error;
 
