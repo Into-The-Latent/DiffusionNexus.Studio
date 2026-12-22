@@ -271,15 +271,17 @@ public class GalleryPageTests : BunitContext
 
     // #89. The numbers are those of NSFW mode, also when only some of them are blurred.
     [Theory]
-    [InlineData(1400, 2, true, "1,400 pictures and 2 videos are not checked for NSFW, so SFW mode blurs them.", "Show them")]
-    [InlineData(1400, 2, false, "1,400 pictures and 2 videos are not checked for NSFW. You chose to see them.", "Blur them again")]
-    [InlineData(1, 0, true, "1 picture is not checked for NSFW, so SFW mode blurs it.", "Show it")]
-    [InlineData(0, 1, false, "1 video is not checked for NSFW. You chose to see it.", "Blur it again")]
-    [InlineData(0, 0, true, null, null)]
-    public void WhatIsNotChecked_SaysInSfwModeWhetherItIsBlurred(int pictures, int videos, bool isBlurring, string? text, string? button)
+    [InlineData(1400, 2, 1402, "1,400 pictures and 2 videos are not checked for NSFW, so SFW mode blurs them.", "Show them")]
+    [InlineData(1400, 2, 1401, "1,400 pictures and 2 videos are not checked for NSFW. SFW mode blurs 1,401 of them.", "Show them")]
+    [InlineData(1, 1, 1, "1 picture and 1 video are not checked for NSFW. SFW mode blurs 1 of them.", "Show them")]
+    [InlineData(1400, 2, 0, "1,400 pictures and 2 videos are not checked for NSFW. You chose to see them.", "Blur them again")]
+    [InlineData(1, 0, 1, "1 picture is not checked for NSFW, so SFW mode blurs it.", "Show it")]
+    [InlineData(0, 1, 0, "1 video is not checked for NSFW. You chose to see it.", "Blur it again")]
+    [InlineData(0, 0, 0, null, null)]
+    public void WhatIsNotChecked_SaysInSfwModeHowManyAreBlurred(int pictures, int videos, int blurred, string? text, string? button)
     {
-        GalleryPage.NotCheckedText(pictures, videos, isBlurring).Should().Be(text);
-        if (button is not null) GalleryPage.BlurButtonText(pictures + videos, isBlurring).Should().Be(button);
+        GalleryPage.NotCheckedText(pictures, videos, blurred).Should().Be(text);
+        if (button is not null) GalleryPage.BlurButtonText(pictures + videos, blurred > 0).Should().Be(button);
     }
 
     [Fact]
@@ -485,7 +487,91 @@ public class GalleryPageTests : BunitContext
         tile.QuerySelector(".tile-tool")!.Children.Select(c => c.ClassName).Should().Equal("ga-star");
     }
 
-    // The classes blur nothing by themselves. The tiles' blur follows the tile size, the viewer's its stage: a fixed one leaves a big
+    // Review round 1 of #89: the button switched the whole gallery, and its sentence counts the shown files.
+    [Theory]
+    [InlineData("search", 1)]
+    [InlineData("favorites", 1)]
+    [InlineData("videos", 1)]
+    [InlineData("days", 2)]
+    public async Task TheButtonBesideTheNumber_IsAboutTheShownFiles_AndNoOthers(string narrowedBy, int unchecked_)
+    {
+        _marks.Rate(_fixture.Created(_fixture.Picture("safe.png"), "2026-12-22 08:00"), "general");
+        _fixture.Created(_fixture.Picture("today1.png"), "2026-12-22 10:00");
+        _fixture.Created(_fixture.Picture("today2.png"), "2026-12-22 09:00");
+        _fixture.Created(_fixture.Picture("old.png"), "2026-12-01 09:00");
+        _fixture.Created(_fixture.Video("clip.mp4"), "2026-12-02 09:00");
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderWithTiles(5);
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("old.png")], true));
+        var all = Session.Choices;
+
+        await cut.InvokeAsync(() => narrowedBy switch
+        {
+            "search" => Session.SearchAsync("today2"),
+            "favorites" => Session.ChooseAsync(all with { FavoritesOnly = true }),
+            "videos" => Session.ChooseAsync(all with { Kinds = GalleryKinds.Videos }),
+            _ => Session.ChooseAsync(all with { Date = GalleryDateRange.Last10Days })
+        });
+        Eventually(cut, () => BlurredTiles(cut).Should().HaveCount(unchecked_));
+        var shown = BlurredTiles(cut).ToList();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        cut.Find(".ga-unblur-all").Click();
+        Eventually(cut, () => BlurredTiles(cut).Should().BeEmpty());
+        UncheckedLine(cut).Label.Should().Be(unchecked_ == 1 ? "Blur it again" : "Blur them again");
+
+        async Task ShowEverything()
+        {
+            await cut.InvokeAsync(() => Task.WhenAll(Session.SearchAsync(""), Session.ChooseAsync(all)));
+            Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(5));
+        }
+
+        await ShowEverything();
+        BlurredTiles(cut).Should().BeEquivalentTo(((string?[])["today1.png", "today2.png", "old.png", "clip.mp4"]).Except(shown));
+        UncheckedLine(cut).Text.Should().Be($"3 pictures and 1 video are not checked for NSFW. SFW mode blurs {4 - unchecked_} of them.");
+
+        // The rest too, and then the narrowed ones alone are blurred again.
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        cut.Find(".ga-unblur-all").Click();
+        Eventually(cut, () => BlurredTiles(cut).Should().BeEmpty());
+        await cut.InvokeAsync(() => Session.SearchAsync("today1"));
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        cut.Find(".ga-blur-again").Click();
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("today1.png"));
+        await ShowEverything();
+        BlurredTiles(cut).Should().Equal("today1.png");
+        UncheckedLine(cut).Text.Should().Be("3 pictures and 1 video are not checked for NSFW. SFW mode blurs 1 of them.");
+    }
+
+    [Fact]
+    public async Task AFileThatComesAfterShowThem_IsBlurred()
+    {
+        var cut = RenderFiveInSfwMode();
+        cut.Find(".ga-unblur-all").Click();
+        Eventually(cut, () => BlurredTiles(cut).Should().BeEmpty());
+
+        _fixture.Picture("newest.png", minutes: 9);
+        await Refreshed(cut);
+
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("newest.png"));
+        UncheckedLine(cut).Should().Be(("2 pictures and 1 video are not checked for NSFW. SFW mode blurs 1 of them.", "ga-unblur-all", "Show them"));
+    }
+
+    // A star changes nothing about the line: a mutation that lost the number said "You chose to see them".
+    [Fact]
+    public void AStar_LeavesTheLineAsItIs()
+    {
+        var cut = RenderFiveInSfwMode();
+        var line = UncheckedLine(cut);
+
+        ClickStar(cut, "new.png");
+
+        Eventually(cut, () => Starred(cut).Should().Equal("new.png"));
+        UncheckedLine(cut).Should().Be(line);
+        BlurredTiles(cut).Should().Equal("new.png", "clip.mp4");
+    }
+
+    // The classes blur nothing by themselves. The tiles' blur follows the drawn tile, the viewer's its stage: a fixed one leaves a big
     // picture readable.
     [Fact]
     public void TheBlur_IsInTheStyleSheet_AndNothingTakesItAway()
@@ -499,9 +585,13 @@ public class GalleryPageTests : BunitContext
 
         foreach (var picture in new[] { ".ga-blur .ds-thumb img", ".ga-blur .ds-thumb video" })
         {
-            Rule(picture).Should().Contain("filter: blur(calc(var(--tile, 180px) * .16))").And.Contain("transform: scale(1.25)").And.Contain("-webkit-user-drag: none");
+            Rule(picture).Should().Contain("filter: blur(16cqh)").And.Contain("transform: scale(1.25)").And.Contain("-webkit-user-drag: none");
         }
 
+        Rule(".ga-blur").Should().Contain("container-type: size", "cqh is of the tile");
+        Rule(".ga-cover").Should().Contain("inset: 0").And.Contain("pointer-events: none", "a click on the words is one on the tile");
+        Rule(".ga-not-checked").Should().NotContain("pointer-events");
+        Rule(".ga-show").Should().Contain("pointer-events: auto");
         Rule(".ds-thumb").Should().Contain("overflow: hidden", "it clips the enlarged picture");
         Rule(".viewer-pic.viewer-blur").Should().Contain("filter: blur(max(48px, 13cqmin))");
         Rule(".viewer-stage:has(> .viewer-blur)").Should().Contain("overflow: hidden");
@@ -539,7 +629,7 @@ public class GalleryPageTests : BunitContext
         Session.Arrangements.Should().Be(arrangements);
         Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("sensitive.png");
         Docked.Session.Should().BeNull();
-        UncheckedLine(cut).Should().Be(("1 picture and 1 video are not checked for NSFW, so SFW mode blurs them.", "ga-unblur-all", "Show them"), "one is blurred still");
+        UncheckedLine(cut).Should().Be(("1 picture and 1 video are not checked for NSFW. SFW mode blurs 1 of them.", "ga-unblur-all", "Show them"));
 
         // The button had the keyboard focus, and is gone.
         await Wait.Until(() => JSInterop.Invocations["dnShell.focusIfNone"].Count > 0, "the focus");
@@ -570,6 +660,30 @@ public class GalleryPageTests : BunitContext
         UncheckedLine(cut).Button.Should().Be("ga-unblur-all");
         cut.FindAll(".sgrid-tile").Should().HaveCount(3);
         Note(cut, ".ga-count").Should().Be("2 pictures · 1 video", "a blurred picture is a shown one");
+    }
+
+    // Review round 1 of #89: the button is gone by the second click of a double-click, which selected the tile and opened it.
+    [Fact]
+    public async Task ADoubleClickOnShow_NeitherSelectsNorOpensTheTile()
+    {
+        var cut = RenderFiveInSfwMode();
+        var tile = () => cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == "new.png");
+        ClickShow(cut, "new.png");
+        Eventually(cut, () => BlurredTiles(cut).Should().Equal("clip.mp4"));
+
+        _clock.Advance(TimeSpan.FromMilliseconds(390));
+        await cut.InvokeAsync(() => tile().Click());
+        await cut.InvokeAsync(() => tile().DoubleClick());
+        await Task.Delay(50);
+        (Session.Selection.Count, Docked.Session).Should().Be((0, null));
+
+        // Another tile may be clicked at once, and this one a moment later.
+        SelectTile(cut, 0, 1);
+        Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("sensitive.png");
+        _clock.Advance(TimeSpan.FromMilliseconds(20));
+        await cut.InvokeAsync(() => tile().DoubleClick());
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        Docked.Session!.Current!.Title.Should().Be("new.png");
     }
 
     // As the star's (review round 1 of #77): a new picture moved the tiles while the mouse was on its way.
@@ -2959,6 +3073,7 @@ public class GalleryPageTests : BunitContext
 
         await cut.InvokeAsync(() => cut.Find(".ga-unblur-all").Click());
         Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+        Eventually(cut, () => BlurredTiles(cut).Should().BeEmpty());
         IsBlurredIn(viewer).Should().BeFalse();
         reads.Should().Equal("a.png");
     }

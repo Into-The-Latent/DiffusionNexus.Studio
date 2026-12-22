@@ -41,10 +41,13 @@ Everything below that goes beyond this sentence is the plan's call, and is liste
    user has not unblurred it. The session decides and sets `GalleryItem.IsBlurred` (read by any thread, set by the session
    alone, as the favorite flag). The one constant `GalleryNsfwRules.UncheckedIsNsfw` stays `false`: such a picture is shown,
    selected and counted as before; only how it is drawn changes.
-2. **Unblurring is this window's, for this session, and not saved.** `GallerySession` keeps the paths the user unblurred and
-   whether he unblurred all. `Unblur(IReadOnlyList<GalleryItem>)`, `UnblurAll()`, `BlurAgain()` (takes both back),
-   `IsUnblurredAll`. They change flags and raise `Changed`; **they arrange nothing** (the test counter `Arrangements` stays),
-   and they never touch the library. A switch to NSFW mode and back keeps what was unblurred. A restart blurs again.
+2. **Unblurring is this window's, for this session, and not saved.** `GallerySession` keeps the files the user chose to see, each as
+   the file it was (path, size and last-write time): another file under the same path is blurred. A file that leaves the list, or
+   is marked NSFW, is forgotten. `Unblur(IReadOnlyList<GalleryItem>)` and `BlurAgain(IReadOnlyList<GalleryItem>)` are about the
+   files they are given; **there is no "all"** (changed in review round 1: "Show them" under a search also showed everything the
+   search hid, and everything that came later). They change flags and raise `Changed`; **they arrange nothing** (the test counter
+   `Arrangements` stays), and they never touch the library. A switch to NSFW mode and back keeps what was unblurred. A restart
+   blurs again.
 3. **A mark ends it by itself:** Safe makes the verdict a mark (not blurred), NSFW hides the file in SFW mode. No code beyond
    decision 1.
 4. **The tile** (`GalleryTile.razor`): a blurred tile draws its preview with a class `ga-blur` (CSS as `.bc-blur`; strong enough
@@ -54,10 +57,11 @@ Everything below that goes beyond this sentence is the plan's call, and is liste
    name on hover stays. The star stays. A blurred video tile shows no moving picture and starts no playback. `ShouldRender`
    looks at the flag.
 5. **The line on the page** (`ga-unchecked`), in SFW mode only:
-   - some are blurred: "{n pictures and m videos} are not checked for NSFW, so SFW mode blurs them." + button
+   - all of them are blurred: "{n pictures and m videos} are not checked for NSFW, so SFW mode blurs them." + button
      `ga-unblur-all` "Show them";
-   - the user unblurred all, or every single one: "{…} are not checked for NSFW. You chose to see them." + button
-     `ga-blur-again` "Blur them again";
+   - b of them are: "{…} are not checked for NSFW. SFW mode blurs {b} of them." + "Show them" (review round 1);
+   - none is: "{…} are not checked for NSFW. You chose to see them." + button `ga-blur-again` "Blur them again";
+   - the button is about the files the line counts, those that are shown, and no others (review round 1);
    - in NSFW mode the sentence and the page are as today.
    The numbers are the ones the line has today. Real buttons, no words that are links.
 6. **The viewer** (one viewer for all modules, so through an optional interface, as every panel):
@@ -77,6 +81,9 @@ Everything below that goes beyond this sentence is the plan's call, and is liste
 7. **Nothing else reveals a blurred picture:** no bigger preview on hover, no tags (a file without a rating has none), no
    generation data, no title change. Its file name is shown, as for every shown file.
 8. **Selection, favorites, filters, counts, search:** unchanged. A blurred picture is a shown picture.
+9. **A picture's address is for the file as it was listed** (review round 1). `DatasetMediaEndpoint` answers "not found" when the file on
+   the disk no longer has the size and time the address was made for, for the small picture too, in every module. Otherwise a safe
+   picture that is saved over shows the new one sharp under the old one's rating until the next look at the folders.
 
 ## Tasks
 
@@ -137,7 +144,7 @@ Each task: `dotnet build DiffusionNexus.Studio.slnx` (0 warnings, 0 errors), the
 
 - The blur is drawn by the window; the picture's own address still gives the sharp file to anything that asks for it.
 - Unblurring is not remembered across a restart, and not shared between two windows.
-- A picture that was unblurred and then changes on disk stays unblurred in this session.
+- With 32,000 files, pictures that were sharp in NSFW mode stay so for 2 to 5 frames (16 to 67 ms) after the switch to SFW mode.
 
 ## Out of scope
 

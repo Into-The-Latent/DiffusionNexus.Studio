@@ -71,7 +71,7 @@
             </SelectionBar>
             <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
                             Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
-                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync"
+                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
                     <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" OnShow="ShowOne" />
@@ -126,6 +126,9 @@
 
     // When the button of the line that counts the unchecked files was clicked last; null: not yet.
     private long? _blurSwitchedAt;
+
+    // The tile whose "Show" was taken last, and when.
+    private (GalleryItem Item, long At)? _shownLast;
 
     // The tile of the star that was clicked, or the "Show" of a blurred one, is gone, and the keyboard focus with it.
     private bool _focusGrid;
@@ -226,16 +229,16 @@
             <p class="ga-filtered">@filtered <button type="button" class="text-button ga-show-all" @onclick="ShowAllAsync">Show all</button></p>
         }
         @{
-            bool? isBlurring = view.Mode == ContentMode.Sfw ? view.Blurred > 0 : null;
+            int? blurred = view.Mode == ContentMode.Sfw ? view.Blurred : null;
         }
-        @if (NotCheckedText(view.PicturesNotChecked, view.VideosNotChecked, isBlurring) is { } notChecked)
+        @if (NotCheckedText(view.PicturesNotChecked, view.VideosNotChecked, blurred) is { } notChecked)
         {
             <p class="ga-unchecked">
                 @notChecked
-                @if (isBlurring is { } blurs)
+                @if (blurred is { } count)
                 {
-                    @* One button that changes, so the keyboard focus stays on it. *@
-                    <button type="button" class="@(blurs ? "ga-unblur-all" : "ga-blur-again")" @onclick="() => SwitchBlur(blurs)">@BlurButtonText(view.PicturesNotChecked + view.VideosNotChecked, blurs)</button>
+                    @* One button that changes, so the keyboard focus stays on it. It is about the files this line counts. *@
+                    <button type="button" class="@(count > 0 ? "ga-unblur-all" : "ga-blur-again")" @onclick="() => SwitchBlur(view.Shown, count > 0)">@BlurButtonText(view.PicturesNotChecked + view.VideosNotChecked, count > 0)</button>
                 }
             </p>
         }
@@ -246,17 +249,19 @@
     </text>;
 
     /// <summary>"1,400 pictures and 2 videos are not checked for NSFW." A kind there is none of is left out; null for none at all.</summary>
-    /// <param name="isBlurring">In SFW mode: whether some of them are blurred (#89), or the user chose to see them all. Null in NSFW mode, which blurs nothing.</param>
-    internal static string? NotCheckedText(int pictures, int videos, bool? isBlurring = null)
+    /// <param name="blurred">In SFW mode: how many of them are blurred (#89); the user chose to see the others. Null in NSFW mode, which blurs nothing.</param>
+    internal static string? NotCheckedText(int pictures, int videos, int? blurred = null)
     {
-        if (pictures + videos == 0) return null;
+        var all = pictures + videos;
+        if (all == 0) return null;
 
-        var (are, them) = pictures + videos == 1 ? ("is", "it") : ("are", "them");
-        return $"{CountText(pictures, videos, " and ")} {are} not checked for NSFW" + isBlurring switch
+        var (are, them) = all == 1 ? ("is", "it") : ("are", "them");
+        return $"{CountText(pictures, videos, " and ")} {are} not checked for NSFW" + blurred switch
         {
-            true => $", so SFW mode blurs {them}.",
-            false => $". You chose to see {them}.",
-            null => "."
+            null => ".",
+            0 => $". You chose to see {them}.",
+            { } some when some < all => $". SFW mode blurs {LibraryText.Number(some)} of them.",
+            _ => $", so SFW mode blurs {them}."
         };
     }
 
@@ -481,20 +486,25 @@
 
         // The button that has the focus goes: Ctrl+A and Esc have to reach the grid.
         _focusGrid = true;
+        _shownLast = (item, Clock.GetTimestamp());
         Session.Unblur([item]);
     }
 
+    /// <summary>The second click of a double-click on "Show" lands on the tile, because the button is gone by then: it selects and opens nothing.</summary>
+    private bool WasJustShown(GalleryItem item) => _shownLast is { } last && ReferenceEquals(last.Item, item) && IsRightAfter(last.At);
+
     /// <summary>
-    /// The button beside the line that counts the unchecked files. It changes where it stands, so the second click of a double-click would
-    /// take the first one back.
+    /// The button beside the line that counts the unchecked files. It does what the line counts: nothing about a file that a filter or the
+    /// search hides, or that comes later. It changes where it stands, so the second click of a double-click would take the first one back.
     /// </summary>
-    private void SwitchBlur(bool blurs)
+    /// <param name="counted">The files that line was about, not those that are shown by now.</param>
+    private void SwitchBlur(IReadOnlyList<GalleryItem> counted, bool shows)
     {
         if (IsRightAfter(_blurSwitchedAt)) return;
 
         _blurSwitchedAt = Clock.GetTimestamp();
-        if (blurs) Session.UnblurAll();
-        else Session.BlurAgain();
+        if (shows) Session.Unblur(counted);
+        else Session.BlurAgain(counted);
     }
 
     // ---------- the viewer ----------

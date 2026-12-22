@@ -40,6 +40,23 @@ public sealed class DatasetMediaKeys
     /// <summary>The file behind a key; null for one that was never given out.</summary>
     public DatasetMedia? Find(string key) => _media.GetValueOrDefault(key);
 
+    /// <summary>
+    /// Whether the file on the disk is still the one the address was made for: the same size and time as when it was listed. False too when
+    /// it is gone. Asked for the path's own attributes, as a folder's listing gives them, so also of a file another program holds.
+    /// </summary>
+    internal static bool IsAsListed(DatasetMedia media)
+    {
+        try
+        {
+            var now = new FileInfo(media.Path);
+            return now.Exists && now.Length == media.Length && now.LastWriteTimeUtc == media.LastWriteUtc;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     internal static string KeyOf(DatasetMedia media)
     {
         var identity = string.Create(CultureInfo.InvariantCulture,

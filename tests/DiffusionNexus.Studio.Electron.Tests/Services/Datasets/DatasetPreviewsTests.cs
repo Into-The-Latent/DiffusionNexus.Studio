@@ -150,6 +150,20 @@ public sealed class DatasetPreviewsTests : IDisposable
         (await _previews.GetAsync(Media("a.png"))).Should().NotBe(paths[0]);
     }
 
+    // It would be kept for good under the address of the file before it.
+    [Fact]
+    public async Task NoPreviewIsMade_OfAFileThatIsAnotherOneByNow()
+    {
+        _fixture.Picture(@"set\V1\a.png", 20, 20);
+        var media = Media("a.png");
+        _fixture.Picture(@"set\V1\a.png", 40, 40);
+
+        (await _previews.GetAsync(media)).Should().BeNull();
+
+        _previews.Made.Should().Be(0);
+        (await _previews.GetAsync(Media("a.png"))).Should().NotBeNull();
+    }
+
     [Fact]
     public async Task AVideo_ShowsTheOldAppsPreview()
     {

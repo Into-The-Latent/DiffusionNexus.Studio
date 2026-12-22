@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -2158,18 +2159,20 @@ public sealed class GallerySessionTests : IDisposable
         _session.Unblur([Item("new.png")]);
 
         Blurred.Should().Equal("clip.mp4", "other.png");
-        (_session.View!.Blurred, _session.View.PicturesNotChecked, _session.IsUnblurredAll, heard).Should().Be((2, 2, false, 1));
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, heard).Should().Be((2, 2, 1));
 
         _session.Unblur([Item("new.png"), Item("sensitive.png")]);
         heard.Should().Be(1, "nothing is different");
 
-        _session.UnblurAll();
+        _session.Unblur(_session.View!.Shown);
         Blurred.Should().BeEmpty();
-        (_session.View!.Blurred, _session.View.PicturesNotChecked, _session.IsUnblurredAll, heard).Should().Be((0, 2, true, 2));
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, heard).Should().Be((0, 2, 2));
 
-        _session.BlurAgain();
-        Blurred.Should().Equal(["new.png", "clip.mp4", "other.png"], "it takes the single one back too");
-        (_session.View!.Blurred, _session.IsUnblurredAll, heard).Should().Be((3, false, 3));
+        _session.BlurAgain([Item("clip.mp4"), Item("sensitive.png")]);
+        Blurred.Should().Equal("clip.mp4");
+        _session.BlurAgain(_session.View!.Shown);
+        Blurred.Should().Equal("new.png", "clip.mp4", "other.png");
+        (_session.View!.Blurred, heard).Should().Be((3, 4));
 
         _session.View.Shown.Should().BeSameAs(shown);
         await Task.Delay(30);
@@ -2178,21 +2181,35 @@ public sealed class GallerySessionTests : IDisposable
     }
 
     [Fact]
-    public async Task ANewUncheckedFile_IsBlurred_UnlessTheUserWantedToSeeAll()
+    public async Task ANewUncheckedFile_IsBlurred_WhateverWasChosenBefore()
     {
         await SfwWithUncheckedAsync();
-        _session.Unblur([Item("new.png"), Item("clip.mp4"), Item("other.png")]);
+        _session.Unblur(_session.View!.Shown);
         _session.View!.Blurred.Should().Be(0);
 
         _fixture.Picture("later.png", minutes: 9);
         await _list.RefreshAsync();
-        Blurred.Should().Equal("later.png");
 
-        _session.UnblurAll();
-        _fixture.Picture("last.png", minutes: 10);
-        await _list.RefreshAsync();
-        _session.View!.Shown.Should().Contain(i => i.Title == "last.png");
-        Blurred.Should().BeEmpty();
+        Blurred.Should().Equal("later.png");
+        _session.View!.Blurred.Should().Be(1);
+    }
+
+    // Review round 1 of #89: one file was found by the search, "Show it" was clicked, and with the search gone all of them were sharp.
+    [Fact]
+    public async Task WhatTheSearchHides_IsNotShownWithTheOthers()
+    {
+        for (var i = 0; i < 50; i++) _fixture.Picture($"p{i:00}.png", minutes: i);
+        _mode.Mode = ContentMode.Sfw;
+        await StartedAsync();
+        await _session.SearchAsync("p07");
+        (_session.View!.PicturesNotChecked, _session.View.Blurred).Should().Be((1, 1));
+
+        _session.Unblur(_session.View.Shown);
+        _session.View!.Blurred.Should().Be(0);
+        await _session.SearchAsync("");
+
+        (_session.View!.PicturesNotChecked, _session.View.Blurred).Should().Be((50, 49));
+        Item("p07.png").IsBlurred.Should().BeFalse();
     }
 
     [Fact]
@@ -2244,7 +2261,7 @@ public sealed class GallerySessionTests : IDisposable
         other.View!.Items.Should().HaveCount(7);
         other.View.Items.Single(i => i.Title == "new.png").IsBlurred.Should().BeTrue("another window decides for itself");
 
-        _session.UnblurAll();
+        _session.Unblur(_session.View!.Shown);
         _fixture.Picture("last.png", minutes: 10);
         await _list.RefreshAsync();
         other.View!.Items.Should().HaveCount(8);
@@ -2269,6 +2286,207 @@ public sealed class GallerySessionTests : IDisposable
 
         Item("sensitive.png").IsBlurred.Should().BeTrue("it was saved over, and nobody has looked at it since");
         _session.View!.Blurred.Should().Be(4);
+    }
+
+    // Review round 1 of #89: ComfyUI gives the number of a deleted picture again, and the new one was sharp.
+    [Fact]
+    public async Task AnotherPictureUnderTheNameOfADeletedOne_IsBlurred()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("new.png")]);
+        File.Delete(Item("new.png").Key);
+        await _list.RefreshAsync();
+        _session.View!.Items.Should().HaveCount(5);
+
+        _fixture.Picture("new.png", minutes: 9, width: 50, height: 60);
+        await _list.RefreshAsync();
+
+        Item("new.png").IsBlurred.Should().BeTrue();
+        _session.View!.Blurred.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task AShownPictureThatChangesOnTheDisk_IsBlurredAgain()
+    {
+        await SfwWithUncheckedAsync();
+        var item = Item("new.png");
+        _session.Unblur([item, Item("other.png")]);
+
+        _fixture.Picture("new.png", minutes: 2, width: 50, height: 60);
+        await _list.RefreshAsync();
+
+        Item("new.png").Should().BeSameAs(item);
+        Blurred.Should().Equal("new.png", "clip.mp4");
+    }
+
+    // What he chose to see goes with the list. A folder that was away for a moment is asked for once more: nobody can say what
+    // happened to its files meanwhile.
+    [Fact]
+    public async Task AShownPictureThatLeavesTheList_AndComesBackUnchanged_IsBlurredAgain()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("new.png")]);
+        var (path, away) = (Item("new.png").Key, _fixture.PathOf("away.png"));
+        File.Move(path, away);
+        await _list.RefreshAsync();
+
+        File.Move(away, path);
+        await _list.RefreshAsync();
+
+        Item("new.png").IsBlurred.Should().BeTrue();
+    }
+
+    // Review round 1 of #89: the pictures are on screen until the grid and the viewer have the empty list.
+    [Fact]
+    public async Task WhenTheLibraryCannotBeReadAnyMore_WhatIsBlurredStaysSo()
+    {
+        await SfwWithUncheckedAsync();
+        _session.RetryWait = (_, _) => Task.CompletedTask;
+        var items = _session.View!.Shown;
+        string[]? sharp = null;
+        _session.Changed += () => sharp ??= [.. items.Where(i => !i.IsBlurred).Select(i => i.Title)];
+
+        _marks.ReadError = new IOException("The database is locked.");
+        _marks.RaiseChanged();
+        await Wait.Until(() => _session.View!.Knowledge.Status == GalleryKnowledgeStatus.Unreadable, "the last try");
+
+        _session.View!.Shown.Should().BeEmpty();
+        sharp.Should().Equal("marked.png", "sensitive.png");
+        _marks.ReadError = null;
+        _marks.RaiseChanged();
+        await Wait.Until(() => _session.View!.Knowledge.IsKnown, "the library's answer");
+        Blurred.Should().Equal("new.png", "clip.mp4", "other.png");
+    }
+
+    // Review round 1 of #89: shown, marked NSFW, the mark taken back; and "Show" that arrives when it is marked already.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMarkNsfw_ForgetsThatTheUserChoseToSeeIt(bool shownBefore)
+    {
+        await SfwWithUncheckedAsync();
+        var item = Item("new.png");
+        if (shownBefore) _session.Unblur([item]);
+        await _session.MarkAsync([item], true);
+        if (!shownBefore) _session.Unblur([item]);
+
+        await _session.MarkAsync([item], null);
+
+        item.Verdict.Source.Should().Be(GalleryVerdictSource.NotChecked);
+        item.IsBlurred.Should().BeTrue();
+    }
+
+    // The same rule for the tagger's word, which an import may bring while the picture is open.
+    [Fact]
+    public async Task ABlurredPictureThatIsRatedNsfw_StaysBlurredUntilItIsGone()
+    {
+        await SfwWithUncheckedAsync();
+        var item = Item("new.png");
+
+        _marks.Rate(item.Key, "explicit");
+        _marks.RaiseChanged();
+        await Wait.Until(() => _session.View!.Shown.Count == 4, "the rating");
+
+        item.Verdict.Should().Be(new GalleryVerdict(true, GalleryVerdictSource.Tagger, "explicit"));
+        item.IsBlurred.Should().BeTrue("the grid and the viewer draw it until they have the new list");
+    }
+
+    // "Show" for a file that is not blurred says nothing about later.
+    [Fact]
+    public async Task ShowingWhatIsNotBlurred_IsNotRemembered()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("marked.png")]);
+
+        await _session.MarkAsync([Item("marked.png")], null);
+
+        Item("marked.png").IsBlurred.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task UnderAFilter_TheNumberOfBlurredOnes_IsOfTheShownFiles()
+    {
+        await SfwWithUncheckedAsync();
+        await _session.ChooseAsync(_session.Choices with { Kinds = GalleryKinds.Pictures });
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, _session.View.VideosNotChecked).Should().Be((2, 2, 0));
+
+        _session.Unblur([Item("new.png")]);
+
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, _session.View.VideosNotChecked).Should().Be((1, 2, 0));
+    }
+
+    [Fact]
+    public async Task AStar_LeavesTheNumberOfBlurredOnes()
+    {
+        await SfwWithUncheckedAsync();
+
+        await _session.FavoriteAsync([Item("sensitive.png")], true);
+
+        (_session.View!.Favorites, _session.View.Blurred).Should().Be((1, 3));
+    }
+
+    // Review round 1 of #89: a safe picture was saved over, and the new one was there without its blur for up to 22 ms.
+    [Fact]
+    public async Task ASafePictureThatIsSavedOver_IsNeverTheNewFileWithoutItsBlur()
+    {
+        _marks.Rate(_fixture.Picture("a.png"), "general");
+        _mode.Mode = ContentMode.Sfw;
+        var marks = new WatchedMarks(_marks);
+        using var session = new GallerySession(
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _database, _mode, _clock);
+        await session.StartAsync();
+        await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
+        var item = session.View!.Items.Single();
+        item.IsBlurred.Should().BeFalse();
+        var (before, looks, sharp) = (item.File, 0, 0);
+
+        // Asked for each file while it is judged: whoever draws the item at this moment sees the same.
+        marks.Asked = () =>
+        {
+            if (ReferenceEquals(item.File, before)) return;
+            looks++;
+            if (!item.IsBlurred) sharp++;
+        };
+        _fixture.Picture("a.png", width: 40, height: 30);
+        await _list.RefreshAsync();
+
+        (looks > 0, sharp, item.IsBlurred).Should().Be((true, 0, true));
+    }
+
+    /// <summary>The marks as they are, and a word each time somebody looks up a file's rating.</summary>
+    private sealed class WatchedMarks(IGalleryMarks inner) : IGalleryMarks
+    {
+        public Action? Asked { get; set; }
+
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+
+        public async Task<GalleryKnowledge> GetAsync(CancellationToken ct = default)
+        {
+            var known = await inner.GetAsync(ct);
+            return known with { Checks = new Watched(known.Checks, () => Asked?.Invoke()) };
+        }
+
+        public Task SetMarkAsync(IReadOnlyCollection<string> paths, bool? isNsfw, CancellationToken ct = default) => inner.SetMarkAsync(paths, isNsfw, ct);
+
+        public Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default) => inner.GetTagsAsync(path, ct);
+
+        private sealed class Watched(IReadOnlyDictionary<string, GalleryCheck> inner, Action asked) : IReadOnlyDictionary<string, GalleryCheck>
+        {
+            public GalleryCheck this[string key] => inner[key];
+            public IEnumerable<string> Keys => inner.Keys;
+            public IEnumerable<GalleryCheck> Values => inner.Values;
+            public int Count => inner.Count;
+            public bool ContainsKey(string key) => inner.ContainsKey(key);
+
+            public bool TryGetValue(string key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out GalleryCheck value)
+            {
+                asked();
+                return inner.TryGetValue(key, out value);
+            }
+
+            public IEnumerator<KeyValuePair<string, GalleryCheck>> GetEnumerator() => inner.GetEnumerator();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => inner.GetEnumerator();
+        }
     }
 
     [Fact]

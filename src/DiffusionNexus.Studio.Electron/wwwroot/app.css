@@ -6342,12 +6342,16 @@ button.rp-title:hover {
 }
 
 /* In SFW mode, a file nobody has checked (#89): its picture blurred, enlarged so the blur has no soft edge, and clipped by .ds-thumb.
-   The blur grows with the tile size (--tile, on the grid): at 360 px a fixed one would leave the picture readable. No hover, focus or
-   click on the tile takes it away. Never dragged (as the cards since #63): a drag picture is the sharp bitmap, without the blur. The img
+   The blur grows with the tile as it is drawn (cqh, 1 % of its height), not with the size the slider says: in a narrow window one column
+   is twice as wide, and a fixed blur would leave the picture readable. No hover, focus or click on the tile takes it away. Never dragged (as the cards since #63): a drag picture is the sharp bitmap, without the blur. The img
    also carries draggable="false"; this is the second guard. */
+.ga-blur {
+    container-type: size;
+}
+
 .ga-blur .ds-thumb img,
 .ga-blur .ds-thumb video {
-    filter: blur(calc(var(--tile, 180px) * .16)) saturate(.7);
+    filter: blur(16cqh) saturate(.7);
     transform: scale(1.25);
     -webkit-user-drag: none;
     user-select: none;

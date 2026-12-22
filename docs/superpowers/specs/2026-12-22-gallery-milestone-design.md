@@ -452,7 +452,7 @@ Review round 2 (2026-12-22):
 
 The owner on 2026-12-22: "In SFW Mode blurr unrated Images with the options to unblur and a hint why they are blurred."
 
-Parts: `GallerySession.Blur` / `Unblur` / `UnblurAll` / `BlurAgain` and `GalleryItem.IsBlurred` (who is blurred), the tile's words and its
+Parts: `GallerySession.Blur` / `Unblur` / `BlurAgain` and `GalleryItem.IsBlurred` (who is blurred), the tile's words and its
 button "Show", the line of the page with its button, `IBlurredItem` and `ViewerSession.RequestUnblur` (the viewer, for every module).
 
 As built (2026-12-22): as planned, with these additions.
@@ -465,7 +465,8 @@ As built (2026-12-22): as planned, with these additions.
 - For one file the line and its button say "it" ("1 picture is not checked for NSFW, so SFW mode blurs it.", "Show it", "Blur it again"),
   and for a video the sentence says "this video".
 - After "Show" the grid takes the keyboard focus when nothing else has it: the button that had it is gone.
-- The blur grows with the tile (16 % of the tile size) and in the viewer with the stage (13 % of its shorter side, at least 48 px).
+- The blur grows with the tile (16 % of its height as it is drawn) and in the viewer with the stage (13 % of its shorter side, at least
+  48 px).
 
 Measured headless in a debug build on generated pictures with a big number on each. "Steepest change" is the largest difference of
 brightness (0 to 255) between two neighbouring pixels of a tile, and across 6 % of the tile, about a stroke of the number:
@@ -473,7 +474,8 @@ brightness (0 to 255) between two neighbouring pixels of a tile, and across 6 % 
 | | Blurred | Sharp |
 |---|---|---|
 | Tiles of 120, 180 and 360 px, both layouts, 122 blurred and 51 sharp ones: neighbours | 1 to 3 | 94 to 220 |
-| The same tiles: across a stroke | 5 to 21 | 127 to 231 |
+| The same tiles: across a stroke | 5 to 15 | 127 to 231 |
+| One column of 722 px (slider at 360 px, the Downloads panel open): neighbours / across a stroke | 1 / 15 | |
 | The picture in the viewer: neighbours / across a stroke | 1 / 17 | 155 / 157 |
 
 | | 6,000 files | 32,000 files |
@@ -486,9 +488,30 @@ Known limits:
 
 - The blur is drawn by the window; the picture's own address still gives the sharp file to anything that asks for it.
 - Unblurring is not remembered across a restart, and not shared between two windows.
-- A picture that was unblurred and then changes on the disk stays unblurred in this session.
+- With 32,000 files, what is on screen in NSFW mode (tiles and the open viewer) stays sharp for 2 to 5 frames, 16 to 67 ms, after the switch
+  to SFW mode, because the page works out the new view first; with 306 files for none. The same has held for NSFW-rated tiles since #75.
+  Not changed: until that click the user had them sharp on screen himself.
+- Until the next look at the folders a tile whose picture was saved over keeps the old picture, or says "No preview" when it was not drawn
+  before, and the viewer's stage is empty. The verdict beside it is about the file before, and the generation data may already be the new
+  file's.
+- A preview picture that the old app makes anew beside an unchanged video keeps its address, so the one before it is shown.
 - Without a graphics card, scrolling over blurred tiles is slower: a frame took 50 to 67 ms instead of 17 ms in the headless browser, which has
   none. Not measured in Studio's own window.
+
+Review round 1 (2026-12-22):
+
+- **"Show them" did more than its sentence said:** it switched the whole gallery, also what the search or a filter hid and what came later.
+  Now there is no "all"; the button is about the files the line counts. The line says how many are blurred when it is not all of them.
+- **A new picture under the name of a deleted one was sharp,** because the paths were remembered. Now the file as it was is (path, size,
+  time). A file that leaves the list and comes back unchanged is blurred again: nobody can say what happened to it meanwhile, and one
+  more click is all it costs.
+- **A safe picture that was saved over was shown with its new content,** sharp, under the old one's rating, until the next look. The address
+  of a picture is now for the file as it was listed, in every module that shows files.
+- When the library could not be read any more, the blur was taken away while the pictures were still on screen.
+- A changed file was without its blur for 3 to 22 ms. It gets it before it is published now.
+- A double-click on "Show" opened the viewer; the tile takes no click within 400 ms after its "Show".
+- The blur followed the slider, and one wide column was drawn with half the blur it needs.
+- A picture that was shown, marked NSFW and unmarked again was sharp: the mark now takes back that he chose to see it.
 
 ### #79 to #84
 

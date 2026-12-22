@@ -155,9 +155,9 @@ public sealed class GallerySession(
     // Why the favorites asked for last could not be saved, in full, and the files that call was about. Under the lock.
     private (string Sentence, IReadOnlyList<GalleryItem> Items)? _notStarred;
 
-    // What the user chose to see in SFW mode though nobody has checked it (#89): this window's, never saved. By path. Under the lock.
-    private readonly HashSet<string> _unblurred = new(StringComparer.OrdinalIgnoreCase);
-    private bool _unblurredAll;
+    // What the user chose to see in SFW mode though nobody has checked it (#89): this window's, never saved. By path, as the file it was:
+    // another file under the same name is another picture. Under the lock.
+    private readonly Dictionary<string, (long Length, DateTime LastWriteUtc)> _chosen = new(StringComparer.OrdinalIgnoreCase);
 
     // Eight files at a time, however many calls overlap while the user scrolls: a disk gains nothing from more.
     private const int ReadsAtOnce = 8;
@@ -311,6 +311,9 @@ public sealed class GallerySession(
             click = ++_clicks;
             _notSaved.Clear();
             _markProblem = null;
+
+            // "NSFW" takes back that he wants to see it, also when the mark itself is taken back later.
+            if (isNsfw == true) Forget(paths);
             foreach (var path in paths) _asked[path] = new Asked(isNsfw, click, null);
             foreach (var item in items) Judge(item);
             if (_view is not null) Rebuild();
@@ -437,32 +440,38 @@ public sealed class GallerySession(
         }
     }
 
-    /// <summary>The user wants to see these files that SFW mode blurs. Nothing for one that is not blurred.</summary>
+    /// <summary>
+    /// The user wants to see these files that SFW mode blurs, and no others: there is no "all", because he only ever decides about what he
+    /// is shown. Nothing for one that is not blurred, or not for that reason.
+    /// </summary>
     public void Unblur(IReadOnlyList<GalleryItem> items)
     {
         ArgumentNullException.ThrowIfNull(items);
 
-        ChangeBlur(items, () => _unblurred.UnionWith(items.Where(i => i.IsBlurred).Select(i => i.Key)));
+        ChangeBlur(items, () =>
+        {
+            foreach (var item in items.Where(i => i.IsBlurred && i.Verdict.Source == GalleryVerdictSource.NotChecked)) _chosen[item.Key] = Stamp(item.File);
+        });
     }
 
-    /// <summary>He wants to see every file that SFW mode blurs, also one that is new later.</summary>
-    public void UnblurAll() => ChangeBlur(null, () => _unblurredAll = true);
-
-    /// <summary>Takes <see cref="UnblurAll"/> and every <see cref="Unblur"/> back.</summary>
-    public void BlurAgain() => ChangeBlur(null, () =>
+    /// <summary>Takes <see cref="Unblur"/> back for these files.</summary>
+    public void BlurAgain(IReadOnlyList<GalleryItem> items)
     {
-        _unblurredAll = false;
-        _unblurred.Clear();
-    });
+        ArgumentNullException.ThrowIfNull(items);
 
-    /// <summary><see cref="UnblurAll"/> was called, and not <see cref="BlurAgain"/> since.</summary>
-    public bool IsUnblurredAll
-    {
-        get { lock (_gate) return _unblurredAll; }
+        ChangeBlur(items, () => Forget(items.Select(i => i.Key)));
     }
+
+    private void Forget(IEnumerable<string> paths)
+    {
+        foreach (var path in paths) _chosen.Remove(path);
+    }
+
+    /// <summary>What makes a file under one path another one. The same for the address of its picture (<see cref="DatasetMediaKeys"/>).</summary>
+    private static (long Length, DateTime LastWriteUtc) Stamp(GalleryFile file) => (file.Media.Length, file.Media.LastWriteUtc);
 
     // How files are drawn is no other arrangement: the lists stay as they are, and nobody is asked for anything.
-    private void ChangeBlur(IReadOnlyList<GalleryItem>? items, Action change)
+    private void ChangeBlur(IReadOnlyList<GalleryItem> items, Action change)
     {
         lock (_gate)
         {
@@ -470,7 +479,7 @@ public sealed class GallerySession(
             if (_view is not { } view) return;
 
             var isChanged = false;
-            foreach (var item in items ?? view.Items) isChanged |= Blur(item, view.Mode);
+            foreach (var item in items) isChanged |= Blur(item, view.Mode);
             if (!isChanged) return;
 
             Volatile.Write(ref _view, view with { Blurred = view.Shown.Count(i => i.IsBlurred) });
@@ -480,13 +489,18 @@ public sealed class GallerySession(
     }
 
     /// <summary>
-    /// The one place that decides who is blurred (#89). It follows a new verdict, so it comes after <see cref="Judge"/>. One that SFW mode
-    /// hides stays as it was: it is on screen until the grid and the viewer have the new list, and "NSFW" is no reason to show it. Under
-    /// the lock.
+    /// The one place that decides who is blurred (#89). It follows a new verdict, so it comes after <see cref="Judge"/>. What SFW mode
+    /// hides stays as it was: one that is NSFW, and every file while the library cannot be asked. It is on screen until the grid and the
+    /// viewer have the new list, and neither is a reason to show it. Under the lock.
     /// </summary>
-    private bool Blur(GalleryItem item, ContentMode mode) => !(mode == ContentMode.Sfw && item.Verdict.IsNsfw) && item.SetBlurred(
-        mode == ContentMode.Sfw && _knowledge.IsKnown && item.Verdict.Source == GalleryVerdictSource.NotChecked
-        && !_unblurredAll && !_unblurred.Contains(item.Key));
+    private bool Blur(GalleryItem item, ContentMode mode)
+    {
+        if (mode != ContentMode.Sfw) return item.SetBlurred(false);
+        if (!_knowledge.IsKnown || item.Verdict.IsNsfw) return false;
+
+        return item.SetBlurred(item.Verdict.Source == GalleryVerdictSource.NotChecked
+            && !(_chosen.TryGetValue(item.Key, out var chosen) && chosen == Stamp(item.File)));
+    }
 
     /// <summary>
     /// The one place that decides which mark counts: the one asked for in this window, else the library's. Under the lock.
@@ -744,7 +758,7 @@ public sealed class GallerySession(
     private bool Rebuild(bool judge = false)
     {
         var (state, mode, now) = (list.Current, modes.Mode, clock.GetLocalNow().DateTime);
-        var items = ItemsOf(state);
+        var items = ItemsOf(state, mode);
         var changed = false;
 
         // Decided on the very state that is shown: the list may have moved on since its event, and an item nobody judged yet
@@ -909,7 +923,7 @@ public sealed class GallerySession(
         }
     }
 
-    private IReadOnlyList<GalleryItem> ItemsOf(GalleryListState state)
+    private IReadOnlyList<GalleryItem> ItemsOf(GalleryListState state, ContentMode mode)
     {
         if (_view is { } before && ReferenceEquals(before.State.Files, state.Files)) return before.Items;
 
@@ -918,9 +932,19 @@ public sealed class GallerySession(
         foreach (var file in state.Files)
         {
             if (!_items.TryGetValue(file.Media.Path, out var item)) item = new GalleryItem(file, keys);
-            else if (item.File != file) item.Change(file);
+            else if (item.File != file)
+            {
+                // Another file: nobody has checked it as far as anyone knows by now. Whoever draws the item before it is judged, a moment
+                // later, must not find the new picture without its blur.
+                if (mode == ContentMode.Sfw && Stamp(item.File) != Stamp(file)) item.SetBlurred(true);
+                item.Change(file);
+            }
+
             if (byPath.TryAdd(file.Media.Path, item)) items.Add(item);
         }
+
+        // What he chose to see is remembered as long as that very file is listed.
+        Forget([.. _chosen.Where(c => !byPath.TryGetValue(c.Key, out var item) || Stamp(item.File) != c.Value).Select(c => c.Key)]);
 
         Volatile.Write(ref _items, byPath);
         return items;
