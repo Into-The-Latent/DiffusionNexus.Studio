@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Selection;
 
 namespace DiffusionNexus.Studio.Electron.Services.Viewer;
@@ -62,6 +63,25 @@ public interface IRateableItem
 public interface IFavoriteItem
 {
     bool Favorite { get; set; }
+}
+
+/// <summary>
+/// Can be marked NSFW or safe: the viewer says what counts and shows the control. It only sets; the page that opened it saves.
+/// </summary>
+public interface INsfwMarkItem
+{
+    /// <summary>Whether it is NSFW, and who says so.</summary>
+    GalleryVerdict Verdict { get; }
+
+    /// <summary>The user's own mark: true is NSFW, false is safe, null is none.</summary>
+    bool? Mark { get; set; }
+}
+
+/// <summary>Has content tags: the viewer shows them.</summary>
+public interface IContentTagsItem
+{
+    /// <summary>Strongest first; null: not loaded yet.</summary>
+    IReadOnlyList<GalleryTag>? Tags { get; }
 }
 
 public enum ViewerPlacement

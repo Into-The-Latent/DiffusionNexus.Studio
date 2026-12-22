@@ -9,7 +9,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 /// One picture or video of the gallery, as the grid and the viewer share it (#74). One instance per path for as long as the file
 /// is listed, also when the file changes: then <see cref="File"/> is another one. So it stays selected and open in the viewer.
 /// </summary>
-public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IViewerItem
+public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IViewerItem, INsfwMarkItem, IContentTagsItem
 {
     /// <param name="Ratio">Null until some size was read. Of a changed file, the one before until its own is read.</param>
     private sealed record Known(GalleryFile File, double? Ratio, bool IsRead);
@@ -17,6 +17,14 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     // Replaced as one value, by the list's thread and the threads that read sizes; read by the page.
     private Known _known = new(file, null, false);
     private readonly Lock _reading = new();
+
+    /// <summary>What Studio knows about the file (#75).</summary>
+    /// <param name="Check">The tagger's rating, when it is about the file as it is now.</param>
+    /// <param name="IsAsked">The user has just set the mark in the viewer, and it is not saved yet.</param>
+    private sealed record Judged(GalleryCheck? Check, bool? Mark, bool IsAsked, GalleryVerdict Verdict, IReadOnlyList<GalleryTag>? Tags);
+
+    // Replaced as one value too: by the session's threads, and by a click in the viewer, which may be another window's.
+    private Judged _judged = new(null, null, false, GalleryNsfwRules.Judge(file.Media, null, null), null);
 
     /// <summary>The file as the last look found it. An unchanged file keeps the instance.</summary>
     public GalleryFile File => Volatile.Read(ref _known).File;
@@ -41,6 +49,61 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// <summary>A video the window cannot play has no address: the viewer says so.</summary>
     public ViewerPicture Picture => new(
         File.Media.IsVideo && !DatasetMediaEndpoint.IsPlayable(File.Media.Name) ? null : keys.Url(File.Media, MediaSize.Full), null, File.Media.IsVideo);
+
+    /// <summary>Whether it is NSFW, and why. Not checked until the session judged it.</summary>
+    public GalleryVerdict Verdict => Volatile.Read(ref _judged).Verdict;
+
+    /// <summary>Set by the viewer. It counts at once and stays until the session has saved it, or could not.</summary>
+    public bool? Mark
+    {
+        get => Volatile.Read(ref _judged).Mark;
+        set => Replace((Item: this, Value: value), static (before, set) =>
+            before with { Mark = set.Value, IsAsked = true, Verdict = GalleryNsfwRules.Judge(set.Item.File.Media, before.Check, set.Value) });
+    }
+
+    /// <summary>What the tagger saw, strongest first; empty for a file it never saw as it is now; null while that is not known.</summary>
+    public IReadOnlyList<GalleryTag>? Tags => Volatile.Read(ref _judged).Tags;
+
+    /// <summary>The rating <see cref="Tags"/> belong to; null when there is none for the file as it is now.</summary>
+    internal GalleryCheck? Check => Volatile.Read(ref _judged).Check;
+
+    /// <summary>Judges the file by what the library knows about it. True: something about it is different now.</summary>
+    /// <param name="known">Null: the library cannot be asked.</param>
+    internal bool Judge(GalleryKnowledge? known)
+    {
+        var media = File.Media;
+        var check = known?.Checks.GetValueOrDefault(media.Path) is { } found && GalleryNsfwRules.Belongs(found, media) ? found : null;
+        bool? saved = known is not null && known.Marks.TryGetValue(media.Path, out var isNsfw) ? isNsfw : null;
+        return Replace((Media: media, Check: check, Saved: saved, IsKnown: known is not null), static (before, now) =>
+        {
+            // A read that began before the user's click was saved knows nothing of it.
+            var mark = before.IsAsked ? before.Mark : now.Saved;
+            var tags = !now.IsKnown ? null : now.Check is null ? [] : now.Check == before.Check ? before.Tags : null;
+            return new Judged(now.Check, mark, before.IsAsked, GalleryNsfwRules.Judge(now.Media, now.Check, mark), tags);
+        });
+    }
+
+    /// <summary>
+    /// The mark the user set in the viewer was saved, or could not be: from now on the library's word counts. Not when he has
+    /// clicked again meanwhile.
+    /// </summary>
+    internal void Settle(bool? mark) => Replace(mark, static (before, settled) =>
+        before.IsAsked && before.Mark == settled ? before with { IsAsked = false } : before);
+
+    /// <summary>Not when the file has another rating by now.</summary>
+    internal void SetTags(GalleryCheck of, IReadOnlyList<GalleryTag> tags) => Replace((Of: of, Tags: tags), static (before, read) =>
+        read.Of == before.Check ? before with { Tags = read.Tags } : before);
+
+    private bool Replace<T>(T with, Func<Judged, T, Judged> change)
+    {
+        while (true)
+        {
+            var before = Volatile.Read(ref _judged);
+            var after = change(before, with);
+            if (after == before) return false;
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _judged, after, before), before)) return true;
+        }
+    }
 
     private static double UnknownOf(GalleryFile file) => file.Media.IsVideo ? 16.0 / 9 : 1;
 

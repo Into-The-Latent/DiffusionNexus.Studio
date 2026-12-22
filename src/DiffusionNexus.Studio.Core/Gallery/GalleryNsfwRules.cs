@@ -36,20 +36,23 @@ public static class GalleryNsfwRules
 
     /// <summary>
     /// The verdict for one file: the user's mark, else a rating that still belongs to the file, else
-    /// <see cref="UncheckedIsNsfw"/>. A video is never judged by a rating: the tagger only ever saw pictures.
+    /// <see cref="UncheckedIsNsfw"/>.
     /// </summary>
     public static GalleryVerdict Judge(DatasetMedia media, GalleryCheck? check, bool? mark)
     {
         ArgumentNullException.ThrowIfNull(media);
 
         if (mark is { } isNsfw) return new GalleryVerdict(isNsfw, GalleryVerdictSource.Mark, null);
-        if (check is not null && !media.IsVideo && Belongs(check, media))
+        if (check is not null && Belongs(check, media))
             return new GalleryVerdict(IsNsfwLabel(check.RatingLabel), GalleryVerdictSource.Tagger, check.RatingLabel);
 
         return new GalleryVerdict(UncheckedIsNsfw, GalleryVerdictSource.NotChecked, null);
     }
 
-    // The rating is of the file as it was: a picture saved over an old one was never looked at.
-    private static bool Belongs(GalleryCheck check, DatasetMedia media) =>
-        check.FileSize == media.Length && (check.FileLastWriteUtc - media.LastWriteUtc).Duration() <= SameTime;
+    /// <summary>
+    /// Whether a rating is about the file as it is now: a picture saved over an old one was never looked at. Never about a video:
+    /// the tagger only ever saw pictures.
+    /// </summary>
+    public static bool Belongs(GalleryCheck check, DatasetMedia media) =>
+        !media.IsVideo && check.FileSize == media.Length && (check.FileLastWriteUtc - media.LastWriteUtc).Duration() <= SameTime;
 }

@@ -1,0 +1,95 @@
+using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Data.Library;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Support;
+
+/// <summary>The gallery's ratings and marks in memory (#75). A mark is saved and announced as the real one does it, off the caller's thread.</summary>
+internal sealed class FakeGalleryMarks : IGalleryMarks
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, GalleryCheck> _checks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, bool> _marks = new(StringComparer.OrdinalIgnoreCase);
+
+    public event Action? Changed;
+
+    public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
+    /// <summary>The next reads throw it.</summary>
+    public Exception? ReadError { get; set; }
+
+    /// <summary>The next marks throw it, and nothing changes.</summary>
+    public Exception? SaveError { get; set; }
+
+    /// <summary>When set, a read waits for it before it answers with what was known when it was asked.</summary>
+    public Task? ReadGate { get; set; }
+
+    /// <summary>When set, a save waits for it before anything changes.</summary>
+    public Task? SaveGate { get; set; }
+
+    /// <summary>The tags by path; a path without any has none.</summary>
+    public Dictionary<string, IReadOnlyList<GalleryTag>> Tags { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public int Reads => Volatile.Read(ref _reads);
+
+    private int _reads;
+
+    public int TagReads => Volatile.Read(ref _tagReads);
+
+    private int _tagReads;
+
+    /// <summary>Every call that asked for a mark, in the order they were saved.</summary>
+    public List<(string[] Paths, bool? IsNsfw)> Saved { get; } = [];
+
+    /// <summary>A rating of the file at <paramref name="path"/> as it is on the disk now. Tell the listeners with <see cref="RaiseChanged"/>.</summary>
+    public void Rate(string path, string label)
+    {
+        var file = new FileInfo(path);
+        lock (_gate) _checks[path] = new GalleryCheck(label, 0.9, file.Length, file.LastWriteTimeUtc);
+    }
+
+    public void Mark(string path, bool isNsfw)
+    {
+        lock (_gate) _marks[path] = isNsfw;
+    }
+
+    public void RaiseChanged() => Changed?.Invoke();
+
+    public async Task<GalleryKnowledge> GetAsync(CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref _reads);
+        GalleryKnowledge known;
+        lock (_gate)
+        {
+            known = new GalleryKnowledge(
+                new Dictionary<string, GalleryCheck>(_checks, StringComparer.OrdinalIgnoreCase), new Dictionary<string, bool>(_marks, StringComparer.OrdinalIgnoreCase));
+        }
+
+        var error = ReadError;
+        if (ReadGate is { } gate) await gate.WaitAsync(ct);
+        return error is null ? known : throw error;
+    }
+
+    public async Task SetMarkAsync(IReadOnlyCollection<string> paths, bool? isNsfw, CancellationToken ct = default)
+    {
+        if (SaveGate is { } gate) await gate;
+        if (SaveError is { } error) throw error;
+
+        lock (_gate)
+        {
+            Saved.Add(([.. paths], isNsfw));
+            foreach (var path in paths)
+            {
+                if (isNsfw is { } value) _marks[path] = value;
+                else _marks.Remove(path);
+            }
+        }
+
+        RaiseChanged();
+    }
+
+    public Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref _tagReads);
+        return ReadError is { } error ? Task.FromException<IReadOnlyList<GalleryTag>>(error) : Task.FromResult(Tags.GetValueOrDefault(path) ?? []);
+    }
+}

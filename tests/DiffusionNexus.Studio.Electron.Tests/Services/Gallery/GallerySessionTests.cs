@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -13,6 +14,9 @@ public sealed class GallerySessionTests : IDisposable
 {
     private readonly GalleryFixture _fixture = new();
     private readonly FakeStudioSettingsStore _settings = new();
+    private readonly FakeGalleryMarks _marks = new();
+    private readonly FakeStudioDatabase _database = new();
+    private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly GalleryList _list;
     private readonly GallerySession _session;
 
@@ -29,7 +33,8 @@ public sealed class GallerySessionTests : IDisposable
         _fixture.Dispose();
     }
 
-    private GallerySession NewSession(IGalleryList list) => new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews));
+    private GallerySession NewSession(IGalleryList list) =>
+        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode);
 
     private IEnumerable<string> Titles => _session.View!.Items.Select(i => i.Title);
 

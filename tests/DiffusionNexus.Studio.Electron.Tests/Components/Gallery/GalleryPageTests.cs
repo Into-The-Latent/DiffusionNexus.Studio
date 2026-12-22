@@ -3,6 +3,8 @@ using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
@@ -28,6 +30,8 @@ public class GalleryPageTests : BunitContext
     private readonly GalleryFixture _fixture = new();
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
+    private readonly FakeGalleryMarks _marks = new();
+    private readonly FakeStudioDatabase _database = new();
     private readonly GalleryList _list;
 
     // When set, a look at the folders waits for it.
@@ -46,6 +50,8 @@ public class GalleryPageTests : BunitContext
         Services.AddSingleton<IGalleryList>(_list);
         Services.AddSingleton<IStudioSettingsStore>(_settings);
         Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddSingleton<IGalleryMarks>(_marks);
+        Services.AddSingleton<IStudioDatabase>(_database);
         Services.AddSingleton(new DatasetMediaKeys());
         Services.AddSingleton(new DatasetPreviews(_fixture.Previews));
         Services.AddScoped<GallerySession>();
@@ -242,7 +248,7 @@ public class GalleryPageTests : BunitContext
     [InlineData(12480, 310, "12,480 pictures · 310 videos")]
     [InlineData(0, 0, "")]
     public void TheCount_NamesBothKinds(int pictures, int videos, string text) =>
-        GalleryPage.CountText(new GalleryListState(GalleryStatus.Ready, [], pictures, videos, [], 0, null)).Should().Be(text);
+        GalleryPage.CountText(pictures, videos).Should().Be(text);
 
     [Fact]
     public void AMissingFolder_IsNamedAboveTheOthersPictures()
@@ -315,22 +321,6 @@ public class GalleryPageTests : BunitContext
 
         Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
         Eventually(cut, () => cut.FindAll(".ga-error").Should().BeEmpty());
-    }
-
-    [Fact]
-    public async Task InSfwMode_ItSaysThatNothingIsHidden()
-    {
-        _fixture.Picture("a.png");
-        var cut = RenderWithTiles(1);
-        cut.FindAll(".ga-sfw-note").Should().BeEmpty();
-
-        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
-
-        Eventually(cut, () => cut.Find(".ga-sfw-note").TextContent.Should().Be(
-            "Studio does not know yet which gallery pictures are NSFW, so SFW mode hides none of them here."));
-        cut.FindAll(".sgrid-tile").Should().HaveCount(1);
-        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
-        Eventually(cut, () => cut.FindAll(".ga-sfw-note").Should().BeEmpty());
     }
 
     // ---------- the tiles ----------
@@ -610,7 +600,6 @@ public class GalleryPageTests : BunitContext
         Eventually(viewer, () => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:0.5;"));
     }
 
-    // SFW mode hides nothing here, so a picture that left the viewer is never "hidden by SFW mode".
     [Fact]
     public async Task APictureThatWentWhileItWasOpen_IsSaidToBeGone()
     {
@@ -645,7 +634,7 @@ public class GalleryPageTests : BunitContext
         Docked.Session!.HiddenNote.Should().Be("b.png is not shown any more: some gallery folders could not be read right now.");
     }
 
-    // Review round 2: SFW mode hides nothing in the Gallery yet, so it is not why the viewer is empty.
+    // Review round 2 of #74: the file is gone, so SFW mode is not why the viewer is empty.
     [Theory]
     [InlineData(ContentMode.Sfw)]
     [InlineData(ContentMode.Nsfw)]

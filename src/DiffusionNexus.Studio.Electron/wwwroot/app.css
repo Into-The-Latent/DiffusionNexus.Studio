@@ -6154,6 +6154,24 @@ button.rp-title:hover {
     right: 5px;
 }
 
+/* "NSFW" (#75), the look of the other pages' chip; under the mark of a video. */
+.ga-tile .chip.nsfw {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #5a2a32;
+    color: #f3b8c2;
+    font-size: 10px;
+    font-weight: 600;
+    pointer-events: none;
+}
+
+.ga-tile:has(.ds-video-mark) .chip.nsfw {
+    top: 25px;
+}
+
 .ga-count {
     align-self: center;
     margin-left: 10px;
@@ -6191,6 +6209,8 @@ button.rp-title:hover {
 
 .ga-error,
 .ga-layout-problem,
+.ga-mark-problem,
+.ga-no-marks,
 .ga-missing,
 .ga-not-read {
     color: #ffd68a;
