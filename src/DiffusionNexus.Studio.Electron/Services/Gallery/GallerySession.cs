@@ -1,22 +1,74 @@
+using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 
-/// <summary>What the Gallery shows, replaced as one value: the list's state and one item per file, in its order.</summary>
-public sealed record GalleryView(GalleryListState State, IReadOnlyList<GalleryItem> Items);
+public enum GalleryKnowledgeStatus
+{
+    /// <summary>Studio's library is open, and the first answer is on its way.</summary>
+    NotRead,
+
+    /// <summary>Studio's library opens.</summary>
+    Opening,
+
+    /// <summary>The library could not be opened.</summary>
+    Unavailable,
+
+    /// <summary>The library is open, and every try to read it failed.</summary>
+    Unreadable,
+
+    /// <summary>Every file is judged by what the library knows.</summary>
+    Known
+}
+
+/// <summary>Whether the Gallery knows which files are NSFW (#75).</summary>
+/// <param name="Reason">Why it is <see cref="GalleryKnowledgeStatus.Unavailable"/> or <see cref="GalleryKnowledgeStatus.Unreadable"/>, when there is one.</param>
+public sealed record GalleryKnowledgeState(GalleryKnowledgeStatus Status, string? Reason = null)
+{
+    public bool IsKnown => Status == GalleryKnowledgeStatus.Known;
+
+    /// <summary>Why nothing is known and nothing can be marked, for a tooltip and the viewer; null when it is known.</summary>
+    public string? WhyNotKnown => Status switch
+    {
+        GalleryKnowledgeStatus.Known => null,
+        GalleryKnowledgeStatus.Opening => "Studio's library is still opening.",
+        GalleryKnowledgeStatus.Unavailable => "Studio's library could not be opened.",
+        GalleryKnowledgeStatus.Unreadable => "Studio's library could not be read.",
+        _ => "Studio's library is being read."
+    };
+}
+
+/// <summary>What the Gallery shows, worked out once per change and replaced as one value.</summary>
+/// <param name="Items">One item per file of the list, in its order, also those the content mode hides. Never for the screen: that is <paramref name="Shown"/>.</param>
+/// <param name="Mode">The content mode this was worked out for.</param>
+/// <param name="Shown">What the grid, the selection and the viewer get. Nothing in SFW mode while <paramref name="Knowledge"/> is not known.</param>
+/// <param name="HiddenBySfw">How many SFW mode hides because they are NSFW.</param>
+/// <param name="PicturesNotChecked">How many of the shown pictures neither the user nor the tagger has judged; 0 while nothing is known.</param>
+/// <param name="VideosNotChecked">The same of the videos. Apart, because no tagger looks at a video: only a mark makes this number smaller.</param>
+/// <param name="Pictures">How many of the shown ones are pictures; the rest are <paramref name="Videos"/>.</param>
+public sealed record GalleryView(
+    GalleryListState State, IReadOnlyList<GalleryItem> Items, GalleryKnowledgeState Knowledge, ContentMode Mode,
+    IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos);
 
 /// <summary>
-/// The Gallery page's state in one window (#74, scoped): the layout, the selection and the items. It lives as long as the
-/// window, so leaving the page and coming back finds everything as it was. The files come from the one
-/// <see cref="IGalleryList"/>; a file keeps its item for as long as it is listed.
+/// The Gallery page's state in one window (#74, scoped): the layout, the selection, the items and what the content mode shows of
+/// them (#75). It lives as long as the window, so leaving the page and coming back finds everything as it was. The files come
+/// from the one <see cref="IGalleryList"/>; a file keeps its item for as long as it is listed. What is known about them comes
+/// from <see cref="IGalleryMarks"/>.
 /// </summary>
 public sealed class GallerySession(
-    IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews) : IDisposable
+    IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews,
+    IGalleryMarks marks, IStudioDatabase database, IContentModeService modes) : IDisposable
 {
+    /// <summary>The waits before a failed read of an open library is tried again, as Browse Civitai does.</summary>
+    internal static readonly TimeSpan[] RetryWaits = [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
+
     private readonly Lock _gate = new();
 
     // By path, the way the list tells files apart.
@@ -28,6 +80,36 @@ public sealed class GallerySession(
     private bool _layoutChosen;
     private int _layoutSaves;
 
+    // What the library said last; null while it cannot be asked. Under the lock.
+    private GalleryKnowledge? _known;
+    private GalleryKnowledgeState _knowledge = new(GalleryKnowledgeStatus.NotRead);
+
+    // One question at a time, and at most one after it, however many changes arrive meanwhile. Under the lock.
+    private bool _asking;
+    private bool _askAgain;
+
+    // Never disposed: it holds nothing (no timer), and a read may still look at it.
+    private readonly CancellationTokenSource _life = new();
+
+    /// <summary>A mark the user asked for in this window.</summary>
+    /// <param name="IsNsfw">What he asked for; null: taken back.</param>
+    /// <param name="Click">The request it came with: a later one replaces it, and an earlier one's save says nothing about it.</param>
+    /// <param name="SavedAfterRead">How many reads of the library had started when it was saved; null: it is not saved yet.</param>
+    private readonly record struct Asked(bool? IsNsfw, int Click, int? SavedAfterRead);
+
+    // Laid over what the library said, by path: a mark counts from the click on, whatever a save or an older read takes. An entry
+    // goes when its save failed, or with the answer of a read that started after its save had ended. Under the lock.
+    private readonly Dictionary<string, Asked> _asked = new(StringComparer.OrdinalIgnoreCase);
+    private int _clicks;
+    private int _readsStarted;
+
+    // The marks are saved one call after the other, in the order they were asked for. On the window's own thread.
+    private Task _marking = Task.CompletedTask;
+    private volatile string? _markProblem;
+
+    // The files that sentence is about. Under the lock.
+    private readonly HashSet<string> _notSaved = new(StringComparer.OrdinalIgnoreCase);
+
     // Eight files at a time, however many calls overlap while the user scrolls: a disk gains nothing from more.
     private const int ReadsAtOnce = 8;
     private readonly TaskScheduler _reads = new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, ReadsAtOnce).ConcurrentScheduler;
@@ -38,8 +120,27 @@ public sealed class GallerySession(
     /// <summary>The page's selection; it outlives the page, so coming back finds it.</summary>
     public SelectionModel<GalleryItem> Selection { get; } = new();
 
-    /// <summary>What the page shows; null until the settings told the layout, so the tiles are never seen one way and then the other.</summary>
-    public GalleryView? View => Volatile.Read(ref _view);
+    /// <summary>The wait before a failed read is tried again. Tests replace it so they never sleep.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> RetryWait { get; set; } = Task.Delay;
+
+    /// <summary>
+    /// What the page shows; null until the settings told the layout, so the tiles are never seen one way and then the other.
+    /// Always of the content mode as it is now: a switch makes the next view from memory, whoever hears of it first.
+    /// </summary>
+    public GalleryView? View
+    {
+        get
+        {
+            var view = Volatile.Read(ref _view);
+            if (view is null || view.Mode == modes.Mode) return view;
+
+            lock (_gate)
+            {
+                Rebuild();
+                return _view;
+            }
+        }
+    }
 
     public bool IsReading => list.IsReading;
 
@@ -47,6 +148,12 @@ public sealed class GallerySession(
 
     /// <summary>Why the layout chosen last could not be saved; null when it was.</summary>
     public string? LayoutProblem => _layoutProblem;
+
+    /// <summary>
+    /// Why a mark could not be saved, as a sentence. It stands until the user asks for another mark, or until those files are saved
+    /// after all: the save of another picture that was queued already says nothing about them.
+    /// </summary>
+    public string? MarkProblem => _markProblem;
 
     /// <summary><see cref="StartAsync"/> was called.</summary>
     public bool IsStarted => _start is not null;
@@ -75,12 +182,125 @@ public sealed class GallerySession(
         if (_disposed) return;
 
         list.Changed += OnListChanged;
+        marks.Changed += AskTheLibrary;
+        database.Changed += AskTheLibrary;
+        lock (_gate) _knowledge = KnowledgeWithoutAnAnswer();
         OnListChanged();
+        AskTheLibrary();
         await RefreshAsync();
     }
 
-    /// <summary>Looks at the folders again.</summary>
-    public Task RefreshAsync() => list.RefreshAsync();
+    /// <summary>Looks at the folders again, and asks an open library again that could not be read.</summary>
+    public Task RefreshAsync()
+    {
+        bool isUnread;
+        lock (_gate) isUnread = _knowledge.Status == GalleryKnowledgeStatus.Unreadable;
+        if (isUnread && database.Status == DatabaseStatus.Ready) AskTheLibrary();
+
+        return list.RefreshAsync();
+    }
+
+    /// <summary>
+    /// The user's mark for these files; null takes it back. It counts at once: when this returns its task, the view and
+    /// <see cref="Changed"/> have followed, so SFW mode shows no picture that was just marked NSFW, however long its save takes.
+    /// Then it is saved. The answer is a sentence when it could not be, else null; what is shown is then as before. On the
+    /// window's own thread.
+    /// </summary>
+    public Task<string?> MarkAsync(IReadOnlyList<GalleryItem> items, bool? isNsfw)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        string[] paths = [.. items.Select(i => i.Key)];
+        int click;
+        lock (_gate)
+        {
+            click = ++_clicks;
+            _notSaved.Clear();
+            _markProblem = null;
+            foreach (var path in paths) _asked[path] = new Asked(isNsfw, click, null);
+            foreach (var item in items) Judge(item);
+            if (_view is not null) Rebuild();
+        }
+
+        Raise();
+        var save = SaveMarkAsync(_marking, paths, isNsfw, click);
+        _marking = save;
+        return save;
+    }
+
+    private async Task<string?> SaveMarkAsync(Task before, string[] paths, bool? isNsfw, int click)
+    {
+        await before;
+        string? problem = null;
+        try
+        {
+            // Off the window's thread: SQLite's calls block theirs.
+            await Task.Run(() => marks.SetMarkAsync(paths, isNsfw));
+        }
+        catch (Exception ex)
+        {
+            // The database's own word: EF's says to look at the inner one.
+            problem = $"The mark could not be saved: {ex.GetBaseException().Message}";
+        }
+
+        var isChanged = false;
+        lock (_gate)
+        {
+            foreach (var path in paths)
+            {
+                // Not one that was asked for again meanwhile: its own save decides about it.
+                if (!_asked.TryGetValue(path, out var asked) || asked.Click != click) continue;
+
+                // Saved, it stays all the same: a read that runs now may have begun before.
+                if (problem is null) _asked[path] = asked with { SavedAfterRead = _readsStarted };
+                else _asked.Remove(path);
+            }
+
+            if (problem is not null && _view is not null) isChanged = Rebuild(judge: true);
+
+            var said = _markProblem;
+            if (problem is null) _notSaved.ExceptWith(paths);
+            else _notSaved.UnionWith(paths);
+            _markProblem = problem ?? (_notSaved.Count == 0 ? null : said);
+            isChanged |= _markProblem != said;
+        }
+
+        // A read that started before the save's end was noted may have held another window's newer word on the same picture, and
+        // a mark that changed nothing raises no event: only a read from now on lets the library's word count again.
+        if (problem is null) AskTheLibrary();
+        if (isChanged) Raise();
+        return problem;
+    }
+
+    /// <summary>
+    /// The one place that decides which mark counts: the one asked for in this window, else the library's. Under the lock.
+    /// </summary>
+    private bool Judge(GalleryItem item) => item.Judge(_known, _knowledge.WhyNotKnown,
+        _asked.TryGetValue(item.Key, out var asked) ? asked.IsNsfw
+        : _known is not null && _known.Marks.TryGetValue(item.Key, out var isNsfw) ? isNsfw : null);
+
+    /// <summary>Reads the tags of the picture's rating, unless they are known. A read that fails is tried at the next call.</summary>
+    public async Task LoadTagsAsync(GalleryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (item.Tags is not null || item.Check is not { } check) return;
+
+        try
+        {
+            item.SetTags(check, await Task.Run(() => marks.GetTagsAsync(item.Key, _life.Token)));
+        }
+        catch (Exception)
+        {
+            // The viewer shows no tags; nothing else depends on them.
+        }
+    }
+
+    /// <summary>Whether the file of this item is still in the gallery folders.</summary>
+    public bool IsListed(GalleryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return Volatile.Read(ref _items).TryGetValue(item.Key, out var listed) && ReferenceEquals(listed, item);
+    }
 
     /// <summary>The choice counts at once and for this session, also when it cannot be saved: then <see cref="LayoutProblem"/> says why.</summary>
     public async Task SetLayoutAsync(GalleryLayout layout)
@@ -132,11 +352,145 @@ public sealed class GallerySession(
         {
             if (_disposed) return;
 
-            var state = list.Current;
-            if (_view is null || !ReferenceEquals(_view.State, state)) Volatile.Write(ref _view, new GalleryView(state, ItemsOf(state)));
+            Rebuild();
         }
 
+        // Also when the view is the same: a look began or ended.
         Raise();
+    }
+
+    /// <summary>
+    /// Makes the view new from what is known: once per change and never in a render, because it goes over every file. Under the
+    /// lock. What is the same stays the same instance, so an import batch that says nothing new draws nothing.
+    /// </summary>
+    /// <param name="judge">What is known about the files changed. Other files than before are always judged.</param>
+    /// <returns>Whether anything is different.</returns>
+    private bool Rebuild(bool judge = false)
+    {
+        var (state, mode) = (list.Current, modes.Mode);
+        var items = ItemsOf(state);
+        var changed = false;
+
+        // Decided on the very state that is shown: the list may have moved on since its event, and an item nobody judged yet
+        // counts as safe.
+        if (judge || _view is null || !ReferenceEquals(_view.State.Files, state.Files))
+        {
+            foreach (var item in items) changed |= Judge(item);
+        }
+
+        // Without the library nobody can tell which files are NSFW: then SFW mode shows none.
+        var visible = mode == ContentMode.Sfw && !_knowledge.IsKnown
+            ? new VisibleSet<GalleryItem>([], 0)
+            : ContentRules.Filter(items, i => i.Verdict.IsNsfw, mode);
+        var shown = _view is { } before && before.Shown.SequenceEqual(visible.Items) ? before.Shown : visible.Items;
+        var (videos, videosNotChecked, picturesNotChecked) = (0, 0, 0);
+        foreach (var item in shown)
+        {
+            var isVideo = item.File.Media.IsVideo;
+            if (isVideo) videos++;
+            if (!_knowledge.IsKnown || item.Verdict.Source != GalleryVerdictSource.NotChecked) continue;
+            if (isVideo) videosNotChecked++;
+            else picturesNotChecked++;
+        }
+
+        var view = new GalleryView(
+            state, items, _knowledge, mode, shown, visible.HiddenCount, picturesNotChecked, videosNotChecked, shown.Count - videos, videos);
+        if (view == _view) return changed;
+
+        Volatile.Write(ref _view, view);
+        return true;
+    }
+
+    private GalleryKnowledgeState KnowledgeWithoutAnAnswer()
+    {
+        var status = database.Status;
+        return status.IsOpening() ? new GalleryKnowledgeState(GalleryKnowledgeStatus.Opening)
+            : status == DatabaseStatus.Ready ? new GalleryKnowledgeState(GalleryKnowledgeStatus.NotRead)
+            : new GalleryKnowledgeState(GalleryKnowledgeStatus.Unavailable, database.Error);
+    }
+
+    // On any thread: the library's status, its ratings or its marks changed.
+    private void AskTheLibrary()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            if (_asking)
+            {
+                _askAgain = true;
+                return;
+            }
+
+            _asking = true;
+        }
+
+        _ = Task.Run(AskTheLibraryAsync);
+    }
+
+    private async Task AskTheLibraryAsync()
+    {
+        while (true)
+        {
+            var (state, known, read) = await AnswerAsync();
+            bool changed, again;
+            lock (_gate)
+            {
+                if (_disposed) return;
+
+                (_knowledge, _known) = (state, known);
+
+                // What was saved before this read started is in its answer.
+                if (known is not null)
+                {
+                    foreach (var path in _asked.Where(a => a.Value.SavedAfterRead < read).Select(a => a.Key).ToList()) _asked.Remove(path);
+                }
+
+                changed = Rebuild(judge: true);
+                again = _askAgain;
+                (_asking, _askAgain) = (again, false);
+            }
+
+            if (changed) Raise();
+            if (!again) return;
+        }
+    }
+
+    /// <summary>
+    /// What the library knows now. A failed read of an open one is tried again by itself: no event would ever ask again. What was
+    /// known stands meanwhile. Never throws.
+    /// </summary>
+    /// <returns><c>Read</c>: which read of the library this is the answer of, counted from 1 as they start.</returns>
+    private async Task<(GalleryKnowledgeState State, GalleryKnowledge? Known, int Read)> AnswerAsync()
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var without = KnowledgeWithoutAnAnswer();
+            if (without.Status != GalleryKnowledgeStatus.NotRead) return (without, null, 0);
+
+            int read;
+            lock (_gate) read = ++_readsStarted;
+            try
+            {
+                return (new GalleryKnowledgeState(GalleryKnowledgeStatus.Known), await marks.GetAsync(_life.Token), read);
+            }
+            catch (Exception ex) when (attempt >= RetryWaits.Length || _life.IsCancellationRequested)
+            {
+                return (new GalleryKnowledgeState(GalleryKnowledgeStatus.Unreadable, ex.GetBaseException().Message), null, 0);
+            }
+            catch (Exception)
+            {
+                // Tried again below.
+            }
+
+            try
+            {
+                await RetryWait(RetryWaits[attempt], _life.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // The window went: the next try ends it.
+            }
+        }
     }
 
     private IReadOnlyList<GalleryItem> ItemsOf(GalleryListState state)
@@ -152,7 +506,7 @@ public sealed class GallerySession(
             if (byPath.TryAdd(file.Media.Path, item)) items.Add(item);
         }
 
-        _items = byPath;
+        Volatile.Write(ref _items, byPath);
         return items;
     }
 
@@ -164,6 +518,9 @@ public sealed class GallerySession(
     public void Dispose()
     {
         lock (_gate) _disposed = true;
+        _life.Cancel();
         list.Changed -= OnListChanged;
+        marks.Changed -= AskTheLibrary;
+        database.Changed -= AskTheLibrary;
     }
 }

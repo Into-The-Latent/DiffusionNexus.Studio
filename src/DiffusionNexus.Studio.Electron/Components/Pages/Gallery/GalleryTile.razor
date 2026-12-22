@@ -1,14 +1,21 @@
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
 @using DiffusionNexus.Studio.Electron.Services.Gallery
 
-@* One picture or video in the Gallery's grid (#74): the small preview every file gets, and its name on hover. *@
+@* One picture or video in the Gallery's grid (#74): the small preview every file gets, its name on hover, and a badge when it
+   is NSFW (#75; only NSFW mode shows such a tile at all). *@
 @{
-    // What this render shows; ShouldRender compares the next item and its file with it.
+    // What this render shows; ShouldRender compares the next item with it.
     var file = _renderedFile = Item.File;
+    var isNsfw = _renderedNsfw = Item.Verdict.IsNsfw;
     _rendered = Item;
 }
 <div class="ga-tile" title="@Item.Title">
     <DatasetThumb Media="file.Media" />
+    @if (isNsfw)
+    {
+        <span class="chip nsfw">@NsfwMask.Badge</span>
+    }
     <span class="ga-name">@Item.Title</span>
 </div>
 
@@ -17,9 +24,11 @@
 
     private GalleryItem? _rendered;
     private DiffusionNexus.Studio.Core.Gallery.GalleryFile? _renderedFile;
+    private bool _renderedNsfw;
 
     /// <summary>
-    /// Another item, or the item's file changed. The grid renders every drawn tile on each click; this one then costs nothing.
+    /// Another item, or the item's file or badge changed. The grid renders every drawn tile on each click; this one then costs nothing.
     /// </summary>
-    protected override bool ShouldRender() => !ReferenceEquals(Item, _rendered) || !ReferenceEquals(Item.File, _renderedFile);
+    protected override bool ShouldRender() =>
+        !ReferenceEquals(Item, _rendered) || !ReferenceEquals(Item.File, _renderedFile) || Item.Verdict.IsNsfw != _renderedNsfw;
 }

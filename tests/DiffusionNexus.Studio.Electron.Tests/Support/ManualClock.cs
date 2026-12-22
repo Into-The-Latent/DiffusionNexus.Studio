@@ -12,6 +12,10 @@ internal sealed class ManualClock(DateTimeOffset now) : TimeProvider
         lock (_gate) return _now.ToUniversalTime();
     }
 
+    public override long GetTimestamp() => GetUtcNow().UtcTicks;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         var timer = new ManualTimer(this, callback, state);

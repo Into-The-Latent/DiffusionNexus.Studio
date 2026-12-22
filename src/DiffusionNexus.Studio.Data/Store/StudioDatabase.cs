@@ -171,7 +171,7 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
     /// Calls each handler on its own: one that throws (a page that went away) must not stop the opening or keep the
     /// others from hearing about it. The pattern of <c>LegacyImportService.Raise</c>.
     /// </summary>
-    private static void Raise(Action? handlers)
+    internal static void Raise(Action? handlers)
     {
         if (handlers is null)
             return;

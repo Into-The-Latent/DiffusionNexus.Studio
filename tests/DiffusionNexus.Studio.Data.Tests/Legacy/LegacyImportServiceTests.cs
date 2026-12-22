@@ -31,7 +31,8 @@ public class LegacyImportServiceTests : IDisposable
         string? legacyPath,
         int batchSize = 100,
         DatabaseStatus status = DatabaseStatus.Ready,
-        bool migrate = true)
+        bool migrate = true,
+        Action? galleryChanged = null)
     {
         var studio = migrate ? await StudioTestDb.CreateAsync(_dir.File("studio.db")) : new StudioTestDb(_dir.File("studio.db"));
 
@@ -46,7 +47,7 @@ public class LegacyImportServiceTests : IDisposable
         database.SetupGet(d => d.Error).Returns(status == DatabaseStatus.Ready ? null : "Fixture: the library is broken.");
 
         var service = new LegacyImportService(
-            studio, new StudioDataOptions(studio.File, _dir.File("thumbnails"), DefaultSource), settings.Object, database.Object, batchSize);
+            studio, new StudioDataOptions(studio.File, _dir.File("thumbnails"), DefaultSource), settings.Object, database.Object, batchSize, galleryChanged);
         return new Harness(service, studio, settings);
     }
 
@@ -385,6 +386,28 @@ public class LegacyImportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task TheGallerysRatings_AreAPhaseOfTheRun_AndAreAnnounced()
+    {
+        var heard = 0;
+        var harness = await ServiceAsync(Fixture(b =>
+        {
+            b.AddModel();
+            b.AddGalleryRating();
+            b.AddGalleryRating();
+        }), galleryChanged: () => Interlocked.Increment(ref heard));
+        var states = new ConcurrentQueue<ImportProgress>();
+        harness.Service.Changed += () => states.Enqueue(harness.Service.Current);
+
+        harness.Service.Start();
+        await WhenAsync(harness.Service, Ended);
+
+        states.Where(s => s.Phase == ImportPhase.ImportingGalleryRatings).Should().Equal(
+            new ImportProgress(ImportPhase.ImportingGalleryRatings, 0, 2, null), new ImportProgress(ImportPhase.ImportingGalleryRatings, 2, 2, null));
+        heard.Should().Be(2, "the batch and the end of the step");
+        (await harness.Service.GetLastRunAsync())!.GalleryRatings.Should().Be(2);
+    }
+
+    [Fact]
     public async Task ResolveSourcePath_PrefersSetting()
     {
         var harness = await ServiceAsync(@"X:\Fixture\Picked\Diffusion_Nexus-core.db");
@@ -434,6 +457,7 @@ public class LegacyImportServiceTests : IDisposable
                 Skipped = 6,
                 Pictures = 7,
                 Thumbnails = 8,
+                GalleryChecks = 9,
                 Outcome = "Completed",
                 SettingsWritten = "loraFolders,civitaiApiKeyProtected",
             });
@@ -444,6 +468,6 @@ public class LegacyImportServiceTests : IDisposable
 
         last.Should().BeEquivalentTo(new ImportRunSummary(
             started.AddHours(1), started.AddHours(2), @"X:\Fixture\old.db", 5, 6, 7, 8, "Completed", null,
-            ["loraFolders", "civitaiApiKeyProtected"]));
+            ["loraFolders", "civitaiApiKeyProtected"], 9));
     }
 }

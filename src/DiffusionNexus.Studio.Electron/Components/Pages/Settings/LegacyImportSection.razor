@@ -120,7 +120,7 @@
         <div class="li-actions">
             <button type="button" class="li-import-again" disabled="@(!CanImport)" @onclick="StartImport">Import again</button>
         </div>
-        <p class="li-quiet li-import-help">Adds LoRAs that are new in DiffusionNexus. LoRAs already in Studio are not changed.</p>
+        <p class="li-quiet li-import-help">Adds LoRAs and gallery ratings that are new in DiffusionNexus. What is already in Studio is not changed.</p>
     </div>
 </section>
 
@@ -571,11 +571,18 @@
         return $"{LibraryText.Moment(run.FinishedAt ?? run.StartedAt)} · {run.Outcome}";
     }
 
-    private static string RunCounts(ImportRunSummary run) => string.Join(" · ",
-        $"{LibraryText.Count(run.Added, "LoRA", "LoRAs")} added",
-        $"{LibraryText.Number(run.Skipped)} already in Studio",
-        LibraryText.Count(run.Pictures, "picture", "pictures"),
-        LibraryText.Count(run.Thumbnails, "thumbnail", "thumbnails"));
+    private static string RunCounts(ImportRunSummary run)
+    {
+        List<string> parts =
+        [
+            $"{LibraryText.Count(run.Added, "LoRA", "LoRAs")} added",
+            $"{LibraryText.Number(run.Skipped)} already in Studio",
+            LibraryText.Count(run.Pictures, "picture", "pictures"),
+            LibraryText.Count(run.Thumbnails, "thumbnail", "thumbnails"),
+        ];
+        if (run.GalleryRatings > 0) parts.Add(LibraryText.Count(run.GalleryRatings, "gallery rating", "gallery ratings"));
+        return string.Join(" · ", parts);
+    }
 
     /// <summary>
     /// What the settings file holds of the imported keys that only the import sets, in the order of the design's table:

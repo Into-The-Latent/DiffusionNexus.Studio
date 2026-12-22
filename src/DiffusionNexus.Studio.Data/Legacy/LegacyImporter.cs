@@ -9,7 +9,8 @@ namespace DiffusionNexus.Studio.Data.Legacy;
 
 /// <summary>
 /// One import run from the old app: copy its database, bring over the settings, then every old model Studio does not
-/// have yet, a batch at a time, and log the run in <c>LegacyImports</c>. Add-only: nothing Studio has is changed.
+/// have yet, a batch at a time, then what the old app knows about the gallery's pictures (#75), and log the run in
+/// <c>LegacyImports</c>. Add-only: nothing Studio has is changed.
 /// </summary>
 /// <remarks>
 /// The old app's file is touched by the copy only (<see cref="LegacySnapshot"/>, read-only); everything else reads the
@@ -33,15 +34,24 @@ internal sealed class LegacyImporter(
     /// <summary>Where the run's copy of the old database goes, in a folder of its own. Tests pass a temp folder they watch.</summary>
     internal string TempRoot { get; init; } = Path.GetTempPath();
 
+    /// <summary>How many gallery pictures one batch holds. Tests make it small.</summary>
+    internal int GalleryBatchSize { get; init; } = 1000;
+
+    /// <summary>The user's own writes, which go before the next batch.</summary>
+    internal UserWrites UserWrites { get; init; } = new();
+
     /// <summary>
     /// Runs the import and returns what it did, also when it failed or was cancelled: the batches saved by then stay,
     /// and the counts are what was saved. Throws only when the run's own <c>LegacyImports</c> row cannot be written.
     /// </summary>
+    /// <param name="batchCommitted">Called after each batch of models that saved something.</param>
+    /// <param name="galleryChanged">Called after each batch of gallery ratings or marks that saved something, and when that step ended.</param>
     public async Task<ImportRunSummary> RunAsync(
-        string sourcePath, IProgress<ImportProgress> progress, Action batchCommitted, CancellationToken ct)
+        string sourcePath, IProgress<ImportProgress> progress, Action batchCommitted, Action galleryChanged, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(progress);
         ArgumentNullException.ThrowIfNull(batchCommitted);
+        ArgumentNullException.ThrowIfNull(galleryChanged);
 
         var startedAt = DateTimeOffset.UtcNow;
         var run = new RunCounts();
@@ -71,6 +81,7 @@ internal sealed class LegacyImporter(
             settingsWritten = await ImportSettingsAsync(legacy, ct);
 
             await ImportModelsAsync(legacy, ids, run, progress, batchCommitted, ct);
+            await ImportGalleryAsync(snapshot, run, progress, galleryChanged, ct);
             outcome = ImportOutcomes.Completed;
         }
         catch (Exception) when (ct.IsCancellationRequested)
@@ -89,7 +100,8 @@ internal sealed class LegacyImporter(
         }
 
         var summary = new ImportRunSummary(
-            startedAt, DateTimeOffset.UtcNow, sourcePath, run.Added, run.Skipped, run.Pictures, run.Thumbnails, outcome, error, settingsWritten);
+            startedAt, DateTimeOffset.UtcNow, sourcePath, run.Added, run.Skipped, run.Pictures, run.Thumbnails, outcome, error, settingsWritten,
+            run.GalleryRatings);
         await WriteRunAsync(factory, summary);
         return summary;
     }
@@ -130,6 +142,7 @@ internal sealed class LegacyImporter(
         foreach (var batch in ids.Chunk(_batchSize))
         {
             ct.ThrowIfCancellationRequested();
+            await UserWrites.LetThemGoFirstAsync(ct);
 
             if (await ImportBatchAsync(legacy, batch, studio, run, ct))
                 batchCommitted();
@@ -340,6 +353,148 @@ internal sealed class LegacyImporter(
         }
     }
 
+    /// <summary>
+    /// The old tagger's ratings with their tags, then the old app's marks (#75), each only for a file Studio has none for. An
+    /// old database without those tables, or with nothing in them, has nothing to bring over: no error, and no phase of its own.
+    /// </summary>
+    private async Task ImportGalleryAsync(
+        string snapshot, RunCounts run, IProgress<ImportProgress> progress, Action galleryChanged, CancellationToken ct)
+    {
+        await using var old = await LegacyGalleryReader.OpenAsync(snapshot, ct);
+        var total = old.HasRatings ? await old.CountRatingsAsync(ct) : 0;
+        var marks = old.HasMarks ? await old.ReadMarksAsync(ct) : [];
+        if (total == 0 && marks.Count == 0) return;
+
+        try
+        {
+            if (total > 0) await ImportRatingsAsync(old, total, run, progress, galleryChanged, ct);
+
+            foreach (var batch in marks.Chunk(GalleryBatchSize))
+            {
+                ct.ThrowIfCancellationRequested();
+                await UserWrites.LetThemGoFirstAsync(ct);
+                if (await ImportMarksAsync(batch, ct)) galleryChanged();
+            }
+        }
+        finally
+        {
+            // Also when it stopped half-way: the batches saved by then stay.
+            galleryChanged();
+        }
+    }
+
+    private async Task ImportRatingsAsync(
+        LegacyGalleryReader old, int total, RunCounts run, IProgress<ImportProgress> progress, Action galleryChanged, CancellationToken ct)
+    {
+        progress.Report(new ImportProgress(ImportPhase.ImportingGalleryRatings, 0, total, null));
+
+        Dictionary<string, int> tagIds;
+        await using (var context = await factory.CreateDbContextAsync(ct))
+            tagIds = await context.GalleryTags.ToDictionaryAsync(t => t.Name, t => t.Id, StringComparer.Ordinal, ct);
+
+        var done = 0;
+        var lastId = int.MinValue;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            await UserWrites.LetThemGoFirstAsync(ct);
+            var batch = await old.ReadRatingsAsync(lastId, GalleryBatchSize, ct);
+            if (batch.Count == 0) return;
+
+            var tags = (await old.ReadTagsAsync(batch[0].Id, batch[^1].Id, ct)).ToLookup(t => t.RatingId);
+            var added = await ImportRatingBatchAsync(batch, tags, tagIds, ct);
+            run.GalleryRatings += added;
+            done += batch.Count;
+            lastId = batch[^1].Id;
+
+            if (added > 0) galleryChanged();
+            progress.Report(new ImportProgress(ImportPhase.ImportingGalleryRatings, done, total, null));
+        }
+    }
+
+    /// <summary>One batch of old ratings, saved whole or not at all. Returns how many Studio did not have yet.</summary>
+    private async Task<int> ImportRatingBatchAsync(
+        List<LegacyGalleryRating> batch, ILookup<int, LegacyGalleryTag> tags, Dictionary<string, int> tagIds, CancellationToken ct)
+    {
+        var newTags = new Dictionary<string, GalleryTagName>(StringComparer.Ordinal);
+        var checks = new List<GalleryFileCheck>();
+
+        await using var context = await factory.CreateDbContextAsync(ct);
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+
+        // The files Studio has a rating for, and then those of this batch too: the old app told two spellings of an umlaut apart.
+        string[] keys = [.. batch.Select(r => GalleryPathKey.Of(r.FilePath)).Distinct()];
+        var held = (await context.GalleryChecks.Where(c => keys.Contains(c.PathKey)).Select(c => c.PathKey).ToListAsync(ct))
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var rating in batch)
+        {
+            // Without the file's time nobody could ever tell whether the rating is still the file's.
+            if (rating.FileLastWriteUtc is not { } written || !held.Add(GalleryPathKey.Of(rating.FilePath))) continue;
+
+            var check = new GalleryFileCheck
+            {
+                PathKey = GalleryPathKey.Of(rating.FilePath),
+                FilePath = rating.FilePath,
+                FileSize = rating.FileSize,
+                FileLastWriteUtcTicks = written.UtcTicks,
+                RatingLabel = rating.RatingLabel,
+                RatingScore = rating.RatingScore,
+                CheckedAt = rating.IndexedAt ?? DateTimeOffset.UtcNow,
+                Source = GalleryFileCheck.FromTheOldApp,
+            };
+            foreach (var tag in tags[rating.Id])
+            {
+                if (tagIds.TryGetValue(tag.Name, out var id))
+                {
+                    check.Tags.Add(new GalleryFileCheckTag { TagId = id, Confidence = tag.Confidence });
+                    continue;
+                }
+
+                if (!newTags.TryGetValue(tag.Name, out var name)) newTags[tag.Name] = name = new GalleryTagName { Name = tag.Name };
+                check.Tags.Add(new GalleryFileCheckTag { Tag = name, Confidence = tag.Confidence });
+            }
+
+            checks.Add(check);
+        }
+
+        if (checks.Count == 0) return 0;
+
+        context.GalleryChecks.AddRange(checks);
+        await context.SaveChangesAsync(ct);
+        await transaction.CommitAsync(CancellationToken.None);
+
+        // Saved: later batches use these words instead of adding them again.
+        foreach (var (name, tag) in newTags) tagIds.TryAdd(name, tag.Id);
+        return checks.Count;
+    }
+
+    /// <summary>
+    /// The old app's marks, only for files Studio has no mark for: a mark in Studio is the user's, and newer. Which those are
+    /// is asked in the transaction that writes, so one he sets while the import runs is not lost either.
+    /// </summary>
+    private async Task<bool> ImportMarksAsync(LegacyGalleryMark[] batch, CancellationToken ct)
+    {
+        await using var context = await factory.CreateDbContextAsync(ct);
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+
+        string[] keys = [.. batch.Select(m => GalleryPathKey.Of(m.FilePath)).Distinct()];
+        var held = (await context.GalleryMarks.Where(m => keys.Contains(m.PathKey)).Select(m => m.PathKey).ToListAsync(ct))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var mark in batch)
+        {
+            var key = GalleryPathKey.Of(mark.FilePath);
+            if (held.Add(key)) context.GalleryMarks.Add(new GalleryFileMark { PathKey = key, FilePath = mark.FilePath, IsNsfw = mark.IsNsfw, MarkedAt = now });
+        }
+
+        if (await context.SaveChangesAsync(ct) == 0) return false;
+
+        await transaction.CommitAsync(CancellationToken.None);
+        return true;
+    }
+
     /// <summary>The old settings, into the keys that are still absent; returns the keys written.</summary>
     private async Task<IReadOnlyList<string>> ImportSettingsAsync(LegacyDbContext legacy, CancellationToken ct)
     {
@@ -389,6 +544,7 @@ internal sealed class LegacyImporter(
             Skipped = summary.Skipped,
             Pictures = summary.Pictures,
             Thumbnails = summary.Thumbnails,
+            GalleryChecks = summary.GalleryRatings,
             Outcome = summary.Outcome,
             Error = summary.Error,
             SettingsWritten = summary.SettingsWritten.Count > 0 ? string.Join(",", summary.SettingsWritten) : null,
@@ -462,6 +618,8 @@ internal sealed class LegacyImporter(
         public int Pictures { get; set; }
 
         public int Thumbnails { get; set; }
+
+        public int GalleryRatings { get; set; }
     }
 
     /// <summary>What Studio held before the run: the add-only rule's keys, and the creators and tags to reuse.</summary>

@@ -61,6 +61,11 @@
                    written onto the next picture. *@
                 <CaptionPanel @key="captioned" Item="captioned" OnEdited="() => Session.NotifyEdited(Current!)" />
             }
+            @if (Current is { } shown and (INsfwMarkItem or IContentTagsItem))
+            {
+                @* The button that takes the mark back goes with the mark, so the viewer takes the keyboard focus again. *@
+                <ContentPanel Item="shown" OnMark="isNsfw => { _focusPending = true; Session.RequestMark(shown, isNsfw); }" />
+            }
             @if (Current is IGenerationInfoItem generated)
             {
                 <GenerationPanel Info="generated.Info" />

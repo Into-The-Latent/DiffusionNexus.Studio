@@ -1132,7 +1132,7 @@ public class LoraLibraryTests : IAsyncLifetime
         importSettings.Setup(s => s.SaveImportedIfAbsentAsync(It.IsAny<ImportedSettings>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         Task<ImportRunSummary> ImportAsync() =>
             new LegacyImporter(_studio, new StudioDataOptions(_studio.File, ThumbnailFolder), importSettings.Object) { TempRoot = _dir.File("snapshots") }
-                .RunAsync(source, new Progress<ImportProgress>(), () => { }, CancellationToken.None);
+                .RunAsync(source, new Progress<ImportProgress>(), () => { }, () => { }, CancellationToken.None);
         (await ImportAsync()).Added.Should().Be(2);
         var library = Library();
         int removedLegacyId;

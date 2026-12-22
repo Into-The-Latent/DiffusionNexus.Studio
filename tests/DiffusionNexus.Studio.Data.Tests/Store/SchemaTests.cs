@@ -40,7 +40,8 @@ public class SchemaTests : IDisposable
 
         tables.Should().BeEquivalentTo(
             "Models", "ModelVersions", "ModelFiles", "ModelImages", "Creators", "Tags", "ModelTags",
-            "TriggerWords", "ModelSyncStates", "LegacyImports", "DismissedLegacyModels");
+            "TriggerWords", "ModelSyncStates", "LegacyImports", "DismissedLegacyModels",
+            "GalleryChecks", "GalleryTags", "GalleryCheckTags", "GalleryMarks");
     }
 
     [Fact]

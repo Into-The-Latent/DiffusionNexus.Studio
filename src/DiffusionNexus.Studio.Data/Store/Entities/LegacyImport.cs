@@ -25,6 +25,9 @@ internal sealed class LegacyImport
     /// <summary>Thumbnail files written.</summary>
     public int Thumbnails { get; set; }
 
+    /// <summary>Ratings of gallery pictures added (#75); 0 for the runs before there were any.</summary>
+    public int GalleryChecks { get; set; }
+
     /// <summary>One of <see cref="Core.Library.ImportOutcomes"/>.</summary>
     public string Outcome { get; set; } = string.Empty;
 

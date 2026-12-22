@@ -33,6 +33,16 @@ internal sealed class StudioDbContext(DbContextOptions<StudioDbContext> options)
     /// <summary>Old app models the missing-files cleanup removed; an import skips them.</summary>
     public DbSet<DismissedLegacyModel> DismissedLegacyModels => Set<DismissedLegacyModel>();
 
+    /// <summary>What a tagger found for the gallery's pictures (#75).</summary>
+    public DbSet<GalleryFileCheck> GalleryChecks => Set<GalleryFileCheck>();
+
+    public DbSet<GalleryTagName> GalleryTags => Set<GalleryTagName>();
+
+    public DbSet<GalleryFileCheckTag> GalleryCheckTags => Set<GalleryFileCheckTag>();
+
+    /// <summary>The user's own NSFW and safe marks on gallery files.</summary>
+    public DbSet<GalleryFileMark> GalleryMarks => Set<GalleryFileMark>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         // SQLite has no date type. As UTC ticks a date compares and sorts in SQL; as text it would not.

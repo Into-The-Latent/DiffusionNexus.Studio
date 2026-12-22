@@ -175,13 +175,66 @@ Review round 2 (2026-12-22):
 Measured headless in a debug build with 32,000 pictures in 682 folders on a local disk: the page shown after 1.3 s, a look 0.55 s,
 a click or Ctrl+A 20 to 30 ms, a jump to the middle 0.1 s, 360 tiles in the DOM.
 
-### #75 to #84
+### #75 SFW mode: NSFW marks and content tags
+
+Parts: `GalleryNsfwRules` (Core: the verdict), the tables `GalleryChecks`, `GalleryTags`, `GalleryCheckTags` and `GalleryMarks` behind
+`IGalleryMarks` (Data), `LegacyGalleryReader` and a phase of the import, the verdict and the shown list in `GallerySession`, "Mark
+as…" in the bar, `ContentPanel` in the viewer.
+
+As built (2026-12-22): as planned, with these additions.
+
+- **A fourth state of the library, "not read yet":** open, and the first answer is on its way. SFW mode waits as while it opens; NSFW
+  mode says nothing, or its note would flash at every first visit.
+- **An open library that cannot be read** is tried again three times, then SFW mode shows no picture and says "could not be read".
+  Every Refresh and focus asks again.
+- A picture that changed on the disk shows no tags: they are another picture's.
+- Known limits: a mark of the old app that the user took back in Studio comes over again with "Import again" (Studio has no mark for
+  it then), and a rating the old app made anew for a changed file does not (Studio has one for that path). Videos always
+  count among the not checked ones until somebody marks them, because no tagger looks at them.
+
+Review round 1 (2026-12-22):
+
+- **The marks asked for in a window are an overlay in its session**, by path, laid over the library's answer. Before, the viewer set the
+  mark on the item: nothing rebuilt the view until it was saved and read again (up to 8.7 s while an import held the write lock), and
+  a read that had begun before the save put the old answer back. An entry goes when its save fails, or with a read that started
+  after its save had ended; a click number keeps an older save from speaking for a newer click.
+- The viewer asks for a mark instead of setting one, for the picture the click was made on.
+- **The import lets a waiting mark go first** (`UserWrites`): before each batch it waits until no write of the user does, 5 s at most.
+  Smaller batches alone did not help, because the next one takes the write lock at once and SQLite asks for it only every 150 ms.
+  Measured headless in one hour, 30,600 ratings with 750,000 tags, ten marks set during the import:
+
+  | Import | Slowest save of the ten | Whole import |
+  |---|---|---|
+  | 1,000 per batch, as before | 6.1 s | 62 s |
+  | 250 per batch | 5.9 s | 95 s |
+  | 1,000 per batch, a mark goes first (two runs) | 3.3 s and 2.3 s | 53 s and 68 s |
+
+  An hour earlier, with the PC slower, the first two took 13.6 s / 103 s and 7.5 to 10.8 s / 129 s. What is left is the batch that
+  runs when the mark is set. The screen waits for none of it: the picture is gone within 4 to 29 ms (third row).
+- **A second click within 400 ms after another picture came is ignored** in the viewer: a double-click on "NSFW" in SFW mode marked the
+  next picture too. "Mark as…" in the bar is off, like the viewer's buttons, while the library cannot be asked.
+
+Review round 2 (2026-12-22):
+
+- After each save the session asks the library again: another window's newer mark of the same picture could stay hidden below this
+  window's own.
+- Why a mark failed stands until the user asks for another one, or until those files are saved after all.
+- The tooltip and the viewer say of the library what holds: still opening, could not be opened, could not be read. The viewer's
+  line for a file nobody judged is "Not checked".
+- Known limit: a mark is on screen at once and in the library within about half a second, during an import within a few seconds.
+  Closing Studio in that time loses it, without a word.
+- What nobody checked is said for pictures and videos apart, without "yet". An open library that cannot be read is not said to be
+  closed, and the viewer says that nothing is known instead of "Not checked yet".
+- Known limit: when a mark fails to be saved right after an earlier one of the same picture was, the picture shows the library's
+  older answer until the read of the earlier one lands.
+
+### #76 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 
 ## Open questions to the owner
 
-1. **Unrated pictures in SFW mode** (decision 4): shown and counted ("N not checked for NSFW yet"), or hidden until the
+1. **Unrated pictures in SFW mode** (decision 4): shown and counted ("N pictures are not checked for NSFW."), or hidden until the
    tagger or the user has rated them? About three quarters of the real gallery are unrated today.
 2. **#82's licences:** ONNX Runtime and the tagger model `wd-vit-tagger-v3` are new dependencies. Their licences are
    to be read from the sources before #82 is planned (expected: MIT and Apache-2.0, not verified here).

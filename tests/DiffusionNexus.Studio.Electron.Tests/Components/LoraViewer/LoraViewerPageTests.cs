@@ -150,6 +150,7 @@ public class LoraViewerPageTests : BunitContext
     [InlineData(ImportPhase.CopyingDatabase, 0, 0, "Importing…", "copying the database")]
     [InlineData(ImportPhase.ImportingLoras, 1200, 3190, "Importing… 1,200 of 3,190", "LoRAs")]
     [InlineData(ImportPhase.ImportingSettings, 0, 3190, "Importing… 0 of 3,190", "settings")]
+    [InlineData(ImportPhase.ImportingGalleryRatings, 3000, 4120, "Bringing over the gallery's ratings · 3,000 of 4,120", "")]
     public void Surface_Importing_ShowsProgressPhaseAndCancel(ImportPhase phase, int done, int total, string count, string phaseText)
     {
         _import.Current = new ImportProgress(phase, done, total, null);

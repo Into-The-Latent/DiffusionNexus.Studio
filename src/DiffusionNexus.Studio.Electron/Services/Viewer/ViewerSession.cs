@@ -17,7 +17,14 @@ public sealed class ViewerSession
     private string? _emptyText;
     private bool _closed;
 
-    public ViewerSession(IReadOnlyList<IViewerItem> items, IViewerItem current, IReadOnlyList<Destination> destinations)
+    // When another picture came on screen last; null: still the one it was opened with.
+    private readonly TimeProvider _time;
+    private long? _movedAt;
+
+    /// <summary>A click this soon after another picture came was meant for the one before (<see cref="RequestMark"/>).</summary>
+    internal static readonly TimeSpan MeantForTheOneBefore = TimeSpan.FromMilliseconds(400);
+
+    public ViewerSession(IReadOnlyList<IViewerItem> items, IViewerItem current, IReadOnlyList<Destination> destinations, TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(destinations);
@@ -26,6 +33,7 @@ public sealed class ViewerSession
         _index = IndexOf(_items, current);
         if (_index < 0 && _items.Count > 0) _index = 0;
         Destinations = destinations;
+        _time = time ?? TimeProvider.System;
     }
 
     public Guid Id { get; } = Guid.NewGuid();
@@ -82,6 +90,7 @@ public sealed class ViewerSession
             if (changed)
             {
                 _index = index;
+                _movedAt = _time.GetTimestamp();
                 _hiddenNote = null;
             }
         }
@@ -138,6 +147,9 @@ public sealed class ViewerSession
                     _hiddenNote = whyGone is null ? $"{current.Title} is hidden by SFW mode" : whyGone(current);
                 }
             }
+
+            // Its place in the list may be another one without another picture on screen.
+            if (_index >= 0 && !ReferenceEquals(copy[_index], current)) _movedAt = _time.GetTimestamp();
         }
 
         Changed?.Invoke();
@@ -169,6 +181,25 @@ public sealed class ViewerSession
     {
         var current = Current;
         if (current is IDeletableItem && !IsClosed) DeleteRequested?.Invoke(current);
+    }
+
+    /// <summary>The user marks a picture NSFW (true) or safe (false), or takes his mark back (null). The page that opened the viewer does it.</summary>
+    public event Action<IViewerItem, bool?>? MarkRequested;
+
+    /// <summary>
+    /// Not right after another picture came on screen: in SFW mode a mark moves the viewer on at once, so the second click of a
+    /// double-click lands on the next picture's button although it was meant for the one before. Nobody has looked at a picture
+    /// in that time.
+    /// </summary>
+    /// <param name="item">The picture the click was made on, not the one on screen now: the click may still have been on its way.</param>
+    public void RequestMark(IViewerItem item, bool? isNsfw)
+    {
+        lock (_gate)
+        {
+            if (_closed || (_movedAt is { } at && _time.GetElapsedTime(at) < MeantForTheOneBefore)) return;
+        }
+
+        if (item is INsfwMarkItem) MarkRequested?.Invoke(item, isNsfw);
     }
 
     /// <summary>Something about the pictures changed that the viewer shows, e.g. that a caption could not be saved.</summary>
@@ -213,6 +244,7 @@ public sealed class ViewerSession
 
             var index = Math.Clamp(target(_index), 0, _items.Count - 1);
             if (index == _index && _hiddenNote is null) return;
+            if (index != _index) _movedAt = _time.GetTimestamp();
             _index = index;
             _hiddenNote = null;
         }

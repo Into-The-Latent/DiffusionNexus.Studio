@@ -152,6 +152,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
       hidden by SFW mode" any more. The panel and the recipe page (#69, above) are the two places that mask: Browse
       Civitai, the LoRA Viewer, the Gallery, Datasets, the search box, the Recipes page (`/recipes`) and the notices keep
       their rules.
+  - **The Gallery** (#75) hides what the user marked NSFW or the tagger rated so, and counts what nobody checked as safe, with the
+    number on the page. It shows no picture at all in SFW mode while Studio's library cannot be asked ("Gallery" below).
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
   - Search entries carry `IsNsfw`; `SearchIndex.Find(query, mode)` filters centrally, before it counts. An entry with
@@ -196,12 +198,15 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     - `keepScroll` keeps a windowed grid's place by its first visible tile, not by the scroll offset.
     - A grid without `Windowed` renders exactly as before.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
-    `DestinationMenu` (destinations only from `Destinations`), `RatingBar`, `FavoriteToggle`.
+    `DestinationMenu` (destinations only from `Destinations`; the Gallery's "Mark as…" too), `RatingBar`, `FavoriteToggle`.
 - **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every
   `SelectableGrid` of pictures opens `ImageViewer` through a `ViewerLink<TItem>` (`Services/Viewer/`);
   **no module draws its own viewer.**
   - Panels come from what an item implements: `ICaptionedItem`, `IGenerationInfoItem`, `IRateableItem`,
-    `IFavoriteItem` (with `IViewerItem` as the base).
+    `IFavoriteItem`, and for `ContentPanel` (#75) `INsfwMarkItem` and `IContentTagsItem` (with `IViewerItem` as the base). A caption, a
+    rating and a star are set on the item, and the page that opened the viewer saves them (`ViewerLink.Edited`). **A mark is only
+    asked for** (`ViewerLink.MarkRequested`), for the picture the click was made on: the page decides what the item says. One within
+    400 ms after another picture came on screen is ignored (`ViewerSession.RequestMark`): the second click of a double-click.
   - Docked by default (`DockedViewerHost`, an overlay in `MainLayout`; only the SFW pill and the Windows
     buttons stay usable). Undocked through `IViewerWindowHost`: its own Electron window on
     `/viewer/{id}` (`ViewerLayout`).
@@ -234,7 +239,7 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
 
 - **No database context outside `DiffusionNexus.Studio.Data`.** `StudioDbContext`, its entities and
   `LegacyDbContext` are `internal`; pages get plain data objects (Core, `Library/LibraryModels.cs`)
-  from public singleton services (`IStudioDatabase`, `ILegacyImportService`, `ILoraLibrary`).
+  from public singleton services (`IStudioDatabase`, `ILegacyImportService`, `ILoraLibrary`, `IGalleryMarks`).
   - Every method opens its own context (`await factory.CreateDbContextAsync(ct)`) and disposes it
     before it returns. **Never inject or keep a context in a component or a field:** a Blazor scope
     lives as long as the window, and a long-lived context shows rows that are already deleted.
@@ -294,8 +299,24 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   - Every run writes a `LegacyImports` row, also one that ends before the importer starts (except one
     started while the library still opens: it touches no file); its outcome
     is one of `ImportOutcomes`. A run whose row cannot be written ends `Failed`.
+  - **After the models come the gallery's ratings, tags and marks** (#75, `LegacyGalleryReader`, 1,000 pictures per batch, the phase
+    `ImportingGalleryRatings`). **The old app's tables for them are optional:** they are read by hand and never added to
+    `LegacyDbContext`, whose columns decide what is "too old". A path Studio has a rating for is skipped; **a mark is taken only
+    where Studio has none**, asked in the transaction that writes. `IGalleryMarks.Changed` is raised after each batch.
+  - **The user's own write goes before the import's next batch** (`UserWrites`, one for the app): `GalleryMarks.SetMarkAsync` says that
+    it waits, and before every batch (models, ratings, marks) the importer waits until nobody does, 5 s at most. Without it an
+    import takes the write lock again before SQLite, which asks every 150 ms, finds the gap. A new write of the user that may meet
+    an import does the same.
   - A page learns that a run ended from `ImportRunWatcher` (a new end state of the service), never
     from having seen it running: a short run, or one started from another window, would be missed.
+- **What is known about gallery files** (#75) is in four tables behind `IGalleryMarks`: `GalleryChecks` (a tagger's word and score for
+  a file, with the file's size and time as it was), `GalleryTags` and `GalleryCheckTags` (what it saw), and `GalleryMarks` (the
+  user's own NSFW or safe). The marks are the user's data: only he, and the add-only import, writes or removes one, and no
+  rebuild of the tagger's data may touch them.
+  - A file's key there is its full path in upper case, made in C# (`GalleryPathKey`): the one comparison of paths in SQL, on a
+    value where case is gone already.
+  - The label is stored as the tagger wrote it. What it means is `GalleryNsfwRules`' answer at every read, never stored.
+  - Every call throws `LibraryNotOpenException` while the library is not ready. "Nothing is known" would be the wrong answer.
 - **One list of cards** (`ILoraCardList`, singleton, `Services/Library/`, #29): the only caller of
   `ILoraLibrary.GetCardsAsync`. The LoRA Viewer and the search both read it, unfiltered; each applies the content mode.
   - Read on demand (the viewer opens, the search box gets the focus), never at startup, on the thread pool, one read at
@@ -411,7 +432,30 @@ index file, and reading writes nothing into them.
     square, a changed one with its old proportions. A file that cannot be read right now (locked) keeps its size unknown, so a
     new list and the viewer ask again; `DatasetPreviews` keeps only answers that came from the file.
   - The layout (`galleryLayout`) saves itself on change; one that cannot be saved is used all the same, and the page says so.
-- **SFW mode hides nothing here until #75** brings the marks, and the page says so in SFW mode.
+- **What is NSFW** (#75, plan `docs/superpowers/plans/2026-12-22-gallery-sfw-marks.md`) is `GalleryNsfwRules.Judge` (Core): the
+  user's mark, else a rating that still belongs to the file (same size, last-write time within one second; "general" and
+  "sensitive" are safe, anything else is not), else **not checked, which counts as safe. That last rule is one constant,
+  `UncheckedIsNsfw`,** because the owner has been asked whether to turn it round. A video has no rating, only a mark.
+- **The page draws, selects and opens `GalleryView.Shown`, never `Items`.** The session works the view out once per change (the
+  files, the library's answer, the mode), never in a render: what is shown, how many SFW mode hides, how many of the shown ones
+  are not checked. What is the same stays the same instance, so an import batch that says nothing new draws nothing.
+  - `GallerySession.View` is always of the mode as it is now: whoever asks first after a switch makes the new view, from memory.
+  - A file the session has not seen is judged before it is in a view, also when nobody has heard of the new list yet.
+- **While the library cannot be asked, SFW mode shows no picture:** "Opening your library", or why it could not be opened or read (a
+  failed read of an open library is tried again by itself, then at every Refresh and focus). NSFW mode shows the files, without
+  badges, and says so.
+- **A mark counts from the click on, whatever its save or an older read takes** (review round 1). `GallerySession` keeps the marks asked
+  for in this window as an overlay by path (`_asked`), and `Judge` is the one place that decides: the overlay's mark, else the
+  library's. `MarkAsync` puts it there, rebuilds the view and raises `Changed` before it saves anything.
+  - An entry goes only when its save failed (the sentence is said on the page and in the viewer), or with the answer of a **read of
+    the library that started after its save had ended**: a read counts when it starts, a save notes the count when it ends. Never
+    settle an entry by its value, nor as soon as its save returns: a read that began before still knows nothing of it.
+  - Every request has a click number. A save speaks only for the entries that still carry its number. The saves run one after the
+    other, in the order they were asked for. After each the library is asked again, or another window's newer mark could stay hidden.
+  - Known limit: a mark is on screen at once and in the library within about half a second, during an import within a few seconds.
+    Closing Studio in that time loses it.
+- What nobody checked is counted apart for pictures and videos: no tagger looks at a video.
+- The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
 - Not there yet: search, sort, filters (#76), favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).
 
 ## Settings: folders and keys

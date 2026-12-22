@@ -83,7 +83,7 @@ internal sealed class LoraLibrary(
         if (string.IsNullOrWhiteSpace(lora.File.LocalPath))
             throw new ArgumentException("A downloaded LoRA needs the path of its file.", nameof(lora));
 
-        ThrowUnlessReady();
+        LibraryNotOpenException.ThrowUnlessReady(database);
 
         await LoraLibraryWriter.AddAsync(factory, lora, ct);
         CardsChanged?.Invoke();
@@ -91,7 +91,7 @@ internal sealed class LoraLibrary(
 
     public async Task<InstalledLoras> GetInstalledAsync(CancellationToken ct = default)
     {
-        ThrowUnlessReady();
+        LibraryNotOpenException.ThrowUnlessReady(database);
         var folders = await FoldersAsync(ct);
 
         List<FileRow> rows;
@@ -113,17 +113,6 @@ internal sealed class LoraLibrary(
                 .Where(h => !string.IsNullOrEmpty(h))
                 .Select(h => h!.ToLowerInvariant())
                 .ToHashSet(StringComparer.Ordinal));
-    }
-
-    /// <summary>A write, or a read that is not a page's, needs the opened library: mid-migration the file is not the library yet.</summary>
-    private void ThrowUnlessReady()
-    {
-        var status = database.Status;
-        if (status.IsOpening())
-            throw new LibraryNotOpenException("Studio's library is still opening.");
-
-        if (status != DatabaseStatus.Ready)
-            throw new LibraryNotOpenException($"Studio's library could not be opened: {database.Error}");
     }
 
     public async Task<IReadOnlyList<LoraCard>> GetCardsAsync(CancellationToken ct = default)

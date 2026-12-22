@@ -1365,6 +1365,67 @@ html, body {
     padding: 6px 8px;
 }
 
+/* What counts for the picture, the user's mark, and the tagger's words (#75). The words are not clickable. */
+.vc-verdict {
+    margin: 0 0 8px;
+    color: #ddd;
+}
+
+.vc-mark {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.vc-mark .seg {
+    margin-left: 0;
+}
+
+.vc-take-back {
+    padding: 3px 10px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.vc-take-back:hover:not(:disabled) {
+    border-color: #777;
+}
+
+/* Nothing can be saved while Studio's library is not open. */
+.vc-mark button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.vc-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.vc-tags .chip {
+    padding: 1px 7px;
+    border-radius: 9px;
+    background: #333;
+    color: #ddd;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.vc-more,
+.vc-no-tags {
+    margin: 0;
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
 .gen-row {
     margin-bottom: 10px;
 }
@@ -6154,6 +6215,24 @@ button.rp-title:hover {
     right: 5px;
 }
 
+/* "NSFW" (#75), the look of the other pages' chip; under the mark of a video. */
+.ga-tile .chip.nsfw {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #5a2a32;
+    color: #f3b8c2;
+    font-size: 10px;
+    font-weight: 600;
+    pointer-events: none;
+}
+
+.ga-tile:has(.ds-video-mark) .chip.nsfw {
+    top: 25px;
+}
+
 .ga-count {
     align-self: center;
     margin-left: 10px;
@@ -6191,6 +6270,8 @@ button.rp-title:hover {
 
 .ga-error,
 .ga-layout-problem,
+.ga-mark-problem,
+.ga-no-marks,
 .ga-missing,
 .ga-not-read {
     color: #ffd68a;

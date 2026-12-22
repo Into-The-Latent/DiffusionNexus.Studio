@@ -27,7 +27,7 @@ public class LegacyImportSectionTests : BunitContext
     private const string DefaultPath = @"X:\Fixture\Old\Diffusion_Nexus-core.db";
     private const string ChosenPath = @"X:\Fixture\Elsewhere\Diffusion_Nexus-core.db";
 
-    private const string ImportHelp = "Adds LoRAs that are new in DiffusionNexus. LoRAs already in Studio are not changed.";
+    private const string ImportHelp = "Adds LoRAs and gallery ratings that are new in DiffusionNexus. What is already in Studio is not changed.";
 
     private readonly FakeLegacyImportService _import = new();
     private readonly FakeStudioDatabase _database = new();
@@ -285,6 +285,17 @@ public class LegacyImportSectionTests : BunitContext
         cut.FindAll(".li-none").Should().BeEmpty();
     }
 
+    // #75: named only when the run brought some.
+    [Theory]
+    [InlineData(1, "1 gallery rating")]
+    [InlineData(4120, "4,120 gallery ratings")]
+    public void ShowsLastImport_WithItsGalleryRatings(int ratings, string text)
+    {
+        _import.LastRun = Run("Completed") with { GalleryRatings = ratings };
+
+        Text(RenderSection(), ".li-run-counts").Should().Be($"3,190 LoRAs added · 12 already in Studio · 26,557 pictures · 26,001 thumbnails · {text}");
+    }
+
     [Fact]
     public void ShowsLastImport_None()
     {
@@ -418,6 +429,9 @@ public class LegacyImportSectionTests : BunitContext
         _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 1200, 3190, null));
         cut.WaitForAssertion(() => Text(cut, ".li-import .lv-progress-count").Should().Be("Importing… 1,200 of 3,190"));
         Text(cut, ".li-import .lv-progress-phase").Should().Be("LoRAs");
+
+        _import.Publish(new ImportProgress(ImportPhase.ImportingGalleryRatings, 3000, 4120, null));
+        cut.WaitForAssertion(() => Text(cut, ".li-import .lv-progress-count").Should().Be("Bringing over the gallery's ratings · 3,000 of 4,120"));
 
         Button(cut, ".li-import button.lv-cancel").Click();
         _import.CancelCalls.Should().Be(1);

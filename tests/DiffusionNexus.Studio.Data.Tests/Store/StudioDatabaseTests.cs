@@ -98,7 +98,7 @@ public class StudioDatabaseTests : IDisposable
         database.Error.Should().BeNull();
         File.Exists(DbFile).Should().BeTrue();
         Backups().Should().BeEmpty("a brand-new file has nothing worth keeping");
-        (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM __EFMigrationsHistory")).Should().Be("1");
+        (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM __EFMigrationsHistory")).Should().Be("2");
     }
 
     [Fact]
@@ -136,6 +136,33 @@ public class StudioDatabaseTests : IDisposable
             .Should().Be("0", "nothing is stamped");
         (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'DismissedLegacyModels'"))
             .Should().Be("0", "the restored file is the backed-up state, not a half-migrated one");
+    }
+
+    // #75: the first migration after the first release's.
+    [Fact]
+    public async Task ALibraryOfTheFirstMigration_IsMigrated_WithABackup_AndKeepsItsRows()
+    {
+        var factory = Container().GetRequiredService<IDbContextFactory<StudioDbContext>>();
+        string[] migrations;
+        await using (var ctx = await factory.CreateDbContextAsync())
+        {
+            migrations = [.. ctx.Database.GetMigrations()];
+            await ctx.Database.MigrateAsync(migrations[0]);
+        }
+
+        SqliteConnection.ClearAllPools();
+        await ExecuteAsync(DbFile, "INSERT INTO LegacyImports (StartedAt, SourcePath, Added, Skipped, Pictures, Thumbnails, Outcome) VALUES (1, 'old.db', 5, 0, 7, 7, 'Completed');");
+        migrations[1].Should().EndWith("_AddGalleryChecksAndMarks");
+
+        var database = await InitializedAsync();
+
+        database.Status.Should().Be(DatabaseStatus.Ready, database.Error);
+        var backup = $"{DbFile}.before-{migrations[1]}.bak";
+        Backups().Should().Equal(backup);
+        (await ScalarAsync(backup, "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'Gallery%'")).Should().Be("0", "the backup is the state before");
+        (await ScalarAsync(backup, "SELECT Added FROM LegacyImports")).Should().Be("5");
+        (await ScalarAsync(DbFile, "SELECT Added || ',' || GalleryChecks FROM LegacyImports")).Should().Be("5,0");
+        (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM GalleryMarks")).Should().Be("0");
     }
 
     [Fact]

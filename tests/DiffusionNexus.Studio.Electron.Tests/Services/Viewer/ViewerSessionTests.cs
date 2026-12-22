@@ -20,6 +20,67 @@ public class ViewerSessionTests
     private static readonly Item A = new("a"), B = new("b"), C = new("c"), D = new("d"), E = new("e");
     private static readonly IReadOnlyList<IViewerItem> All = [A, B, C, D, E];
 
+    private sealed class Markable(string key) : IViewerItem, INsfwMarkItem
+    {
+        public string Key { get; } = key;
+        public string Title => Key;
+        public double AspectRatio => 1;
+        public ViewerPicture Picture { get; } = new(null, 1);
+        public DiffusionNexus.Studio.Core.Gallery.GalleryVerdict Verdict { get; } = new(false, DiffusionNexus.Studio.Core.Gallery.GalleryVerdictSource.NotChecked, null);
+        public string? WhyNotKnown => null;
+    }
+
+    // The second click of a double-click on "NSFW": in SFW mode the next picture is on screen by then (review round 1 of #75).
+    [Theory]
+    [InlineData("hidden")]
+    [InlineData("next")]
+    [InlineData("previous")]
+    [InlineData("shown")]
+    public void A_mark_right_after_another_picture_came_is_ignored(string how)
+    {
+        var clock = new DiffusionNexus.Studio.Electron.Tests.Support.ManualClock(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+        Markable a = new("a.png"), b = new("b.png"), c = new("c.png");
+        var session = new ViewerSession([a, b, c], b, [], clock);
+        var asked = new List<IViewerItem>();
+        session.MarkRequested += (item, _) => asked.Add(item);
+        session.RequestMark(b, true);
+        asked.Should().Equal([b], "the picture it was opened with came after no other");
+
+        if (how == "hidden") session.SetItems([a, c]);
+        if (how == "next") session.Next();
+        if (how == "previous") session.Previous();
+        if (how == "shown") session.Show(c);
+        var now = session.Current!;
+        now.Should().NotBeSameAs(b);
+
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+        session.RequestMark(now, true);
+        session.RequestMark(b, true);
+        clock.Advance(TimeSpan.FromMilliseconds(299));
+        session.RequestMark(now, true);
+        asked.Should().Equal([b]);
+
+        clock.Advance(TimeSpan.FromMilliseconds(101));
+        session.RequestMark(now, true);
+        asked.Should().Equal(b, now);
+    }
+
+    [Fact]
+    public void A_list_that_keeps_the_picture_on_screen_ignores_no_mark()
+    {
+        var clock = new DiffusionNexus.Studio.Electron.Tests.Support.ManualClock(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+        Markable a = new("a.png"), b = new("b.png");
+        var session = new ViewerSession([a, b], b, [], clock);
+        var asked = 0;
+        session.MarkRequested += (_, _) => asked++;
+
+        session.SetItems([b]);
+        session.Next();
+        session.RequestMark(b, true);
+
+        asked.Should().Be(1);
+    }
+
     private static ViewerSession Create(IViewerItem current) => new(All, current, Destinations.SendTo);
 
     [Fact]

@@ -104,6 +104,7 @@ public class ImportRunWatcherTests
     [InlineData(ImportPhase.CopyingDatabase, true)]
     [InlineData(ImportPhase.ImportingLoras, true)]
     [InlineData(ImportPhase.ImportingSettings, true)]
+    [InlineData(ImportPhase.ImportingGalleryRatings, true)]
     [InlineData(ImportPhase.Completed, false)]
     [InlineData(ImportPhase.Failed, false)]
     [InlineData(ImportPhase.Cancelled, false)]

@@ -199,6 +199,7 @@ public class SelectionBarTests : BunitContext
     public void Catalogue_offers_the_decided_destinations()
     {
         Destinations.AddTo.Select(d => d.Label).Should().Equal("Dataset", "Training run");
+        Destinations.MarkAs.Select(d => d.Label).Should().Equal("NSFW", "Safe", "As the tagger says");
         Destinations.SendTo.Select(d => d.Label).Should().Equal("Image Editor", "Comparer", "Batch Upscale", "Batch Crop", "Captioning");
         Destinations.ImageEditor.Should().Be(new Destination("image-editor", "Image Editor", 1, 1));
         Destinations.Comparer.MinItems.Should().Be(2);

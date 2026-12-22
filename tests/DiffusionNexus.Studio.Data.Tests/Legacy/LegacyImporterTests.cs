@@ -54,7 +54,7 @@ public class LegacyImporterTests : IDisposable
         {
             TempRoot = SnapshotRoot,
         };
-        return importer.RunAsync(source, progress ?? new RecordingProgress(), batchCommitted ?? (() => { }), ct);
+        return importer.RunAsync(source, progress ?? new RecordingProgress(), batchCommitted ?? (() => { }), () => { }, ct);
     }
 
     private sealed record Counts(

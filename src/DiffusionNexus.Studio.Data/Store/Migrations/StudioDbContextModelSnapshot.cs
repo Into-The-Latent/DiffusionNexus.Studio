@@ -58,6 +58,111 @@ namespace DiffusionNexus.Studio.Data.Store.Migrations
                     b.ToTable("DismissedLegacyModels", (string)null);
                 });
 
+            modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.GalleryFileCheck", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CheckedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("FileLastWriteUtcTicks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FileSize")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PathKey")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RatingLabel")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("RatingScore")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PathKey")
+                        .IsUnique();
+
+                    b.ToTable("GalleryChecks", (string)null);
+                });
+
+            modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.GalleryFileCheckTag", b =>
+                {
+                    b.Property<int>("CheckId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TagId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("Confidence")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("CheckId", "TagId");
+
+                    b.HasIndex("TagId");
+
+                    b.ToTable("GalleryCheckTags", (string)null);
+                });
+
+            modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.GalleryFileMark", b =>
+                {
+                    b.Property<string>("PathKey")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsNsfw")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("MarkedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("PathKey");
+
+                    b.ToTable("GalleryMarks", (string)null);
+                });
+
+            modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.GalleryTagName", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("GalleryTags", (string)null);
+                });
+
             modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.LegacyImport", b =>
                 {
                     b.Property<int>("Id")
@@ -71,6 +176,9 @@ namespace DiffusionNexus.Studio.Data.Store.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("FinishedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("GalleryChecks")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Outcome")
@@ -618,6 +726,25 @@ namespace DiffusionNexus.Studio.Data.Store.Migrations
                     b.ToTable("TriggerWords", (string)null);
                 });
 
+            modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.GalleryFileCheckTag", b =>
+                {
+                    b.HasOne("DiffusionNexus.Studio.Data.Store.Entities.GalleryFileCheck", "Check")
+                        .WithMany("Tags")
+                        .HasForeignKey("CheckId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DiffusionNexus.Studio.Data.Store.Entities.GalleryTagName", "Tag")
+                        .WithMany()
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Check");
+
+                    b.Navigation("Tag");
+                });
+
             modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.Model", b =>
                 {
                     b.HasOne("DiffusionNexus.Studio.Data.Store.Entities.Creator", "Creator")
@@ -705,6 +832,11 @@ namespace DiffusionNexus.Studio.Data.Store.Migrations
             modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.Creator", b =>
                 {
                     b.Navigation("Models");
+                });
+
+            modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.GalleryFileCheck", b =>
+                {
+                    b.Navigation("Tags");
                 });
 
             modelBuilder.Entity("DiffusionNexus.Studio.Data.Store.Entities.Model", b =>
