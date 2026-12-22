@@ -83,7 +83,9 @@ Everything below that goes beyond this sentence is the plan's call, and is liste
 8. **Selection, favorites, filters, counts, search:** unchanged. A blurred picture is a shown picture.
 9. **A picture's address is for the file as it was listed** (review round 1). `DatasetMediaEndpoint` answers "not found" when the file on
    the disk no longer has the size and time the address was made for, for the small picture too, in every module. Otherwise a safe
-   picture that is saved over shows the new one sharp under the old one's rating until the next look at the folders.
+   picture that is saved over shows the new one sharp under the old one's rating until the next look at the folders. The same check
+   holds for the generation data and the size in the viewer's panel: of another file nothing is taken, and a look at the folders
+   begins by itself (after review round 1).
 
 ## Tasks
 

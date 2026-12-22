@@ -3199,6 +3199,79 @@ public class GalleryPageTests : BunitContext
         Eventually(viewer, () => viewer.FindAll("video.viewer-video").Should().HaveCount(1));
     }
 
+    // ---------- a picture that is saved over while it is listed (#89, after review round 1) ----------
+
+    /// <summary>"a.png" was rated safe, and is another picture on the disk by now, with a prompt of its own. No look has seen it.</summary>
+    private IRenderedComponent<IComponent> RenderSafeAndSaveOver(ContentMode mode)
+    {
+        _marks.Rate(_fixture.PictureMadeWith("a.png", "a red fox\nSteps: 20", minutes: 2), "general");
+        _fixture.Picture("b.png", minutes: 1);
+        _mode.Mode = mode;
+        var cut = RenderWithTiles(2);
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
+        _fixture.PictureMadeWith("a.png", "secret words\nSteps: 8", minutes: 2, width: 30, height: 10);
+        return cut;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InSfwMode_ThePromptOfAPictureThatWasSavedOver_IsNowhere(bool isLate)
+    {
+        var cut = RenderSafeAndSaveOver(ContentMode.Sfw);
+        var lates = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        if (isLate)
+        {
+            Session.GenerationOf = (path, late) =>
+            {
+                lates.Enqueue(() => late(GenerationDataReader.Read(path)));
+                return new GenerationRead(new ImageRecipeData(), null, GenerationReadState.TookTooLong, "It takes too long.");
+            };
+        }
+
+        // The look that follows is held, so what is on screen before it can be seen.
+        _hold = new ManualResetEventSlim();
+        var viewer = OpenViewer(cut, "a.png");
+        var secret = 0;
+        viewer.OnMarkupUpdated += (_, _) => { if (viewer.Markup.Contains("secret words", StringComparison.Ordinal)) secret++; };
+        if (isLate)
+        {
+            await Wait.Until(() => !lates.IsEmpty, "the read that takes too long");
+            await Task.Run(() => { while (lates.TryDequeue(out var late)) late(); });
+        }
+
+        await Wait.Until(() => _list.IsReading, "the look nobody asked for");
+        await Task.Delay(100);
+        viewer.Markup.Should().NotContain("secret words");
+        viewer.FindAll("[data-gen], .copy").Should().BeEmpty();
+        Item("a.png").IsBlurred.Should().BeFalse("nobody has looked yet");
+
+        _hold.Set();
+        Eventually(viewer, () => IsBlurredIn(viewer).Should().BeTrue());
+        await Task.Delay(100);
+        while (lates.TryDequeue(out var late)) await Task.Run(late);
+        viewer.Find(".gen-note").TextContent.Should().Be("Hidden while the picture is blurred.");
+        (viewer.Markup.Contains("secret words", StringComparison.Ordinal), secret).Should().Be((false, 0));
+        viewer.Find(".viewer-title").TextContent.Should().Be("a.png");
+    }
+
+    [Fact]
+    public async Task InNsfwMode_APictureThatWasSavedOver_ShowsItsDataAfterTheLook_NotBefore()
+    {
+        var cut = RenderSafeAndSaveOver(ContentMode.Nsfw);
+        _hold = new ManualResetEventSlim();
+        var viewer = OpenViewer(cut, "a.png");
+        await Wait.Until(() => _list.IsReading, "the look nobody asked for");
+        await Task.Delay(100);
+        viewer.FindAll(".viewer-generation").Should().BeEmpty("the data on the disk is not of the picture that is listed");
+
+        _hold.Set();
+
+        Eventually(viewer, () => Prompt(viewer).Should().Be("secret words"));
+        viewer.Find("[data-gen='size'] .gen-value").TextContent.Should().Be("30 × 10");
+    }
+
     // What a picture that was stepped over says is not the open picture's.
     [Fact]
     public async Task AReadThatEndsAfterTheStep_IsNotShownForTheNextPicture()

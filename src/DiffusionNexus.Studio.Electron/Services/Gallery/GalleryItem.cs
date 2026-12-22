@@ -150,7 +150,9 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
                     : media.VideoPreviewPath is { } preview ? media with { Path = preview, IsVideo = false, VideoPreviewPath = null }
                     : null;
                 var answer = picture is null ? new PictureSize(null, WasRead: true) : sizeOf(picture);
-                if (!answer.WasRead) return;
+
+                // Nor the size of another file that has its name by now: the next look brings that one (#89).
+                if (!answer.WasRead || !DatasetMediaKeys.IsAsListed(media)) return;
 
                 var ratio = answer.Size is { Width: > 0, Height: > 0 } size ? (double)size.Width / size.Height : UnknownOf(known.File);
 
@@ -200,18 +202,23 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// <param name="read"><see cref="GenerationDataReader.Read(string, TimeSpan, Action{GenerationRead})"/>.</param>
     /// <param name="readsBefore"><see cref="GenerationReads"/> when it was asked for: an answer that came since is enough.</param>
     /// <param name="late">Gets the answer that came after the time was over, and the file it is of. For <see cref="TakeLate"/>.</param>
-    internal void ReadGeneration(Func<string, Action<GenerationRead>, GenerationRead> read, int readsBefore, Action<GalleryFile, GenerationRead> late)
+    /// <returns>
+    /// Null; or the file as it is listed, when another one has its name by now (#89). Nothing of that one is taken: what is known of the
+    /// listed file, that it is safe, is not true of it. A look at the folders brings it.
+    /// </returns>
+    internal GalleryFile? ReadGeneration(Func<string, Action<GenerationRead>, GenerationRead> read, int readsBefore, Action<GalleryFile, GenerationRead> late)
     {
         ArgumentNullException.ThrowIfNull(read);
 
         lock (_makingOut)
         {
             // Read while this call waited, or known since.
-            if (GenerationKnown || (MadeNow is not null && readsBefore != _madeReads)) return;
+            if (GenerationKnown || (MadeNow is not null && readsBefore != _madeReads)) return null;
 
             // Of the file as it was before the read: one that changed meanwhile is read again.
             var file = File;
             var answer = read(file.Media.Path, answer => late(file, answer));
+            if (IsOfAnother(file, answer)) return file;
 
             // It could not be read before, and takes too long this time (a server that is gone is looked for for 20 s): that is still the
             // reason. With another sentence in between, each late answer would be news, the page would ask again, and so on for ever.
@@ -220,32 +227,51 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
 
             PutTogether(new Made(file, answer, null!));
             Volatile.Write(ref _madeReads, _madeReads + 1);
+            return null;
         }
     }
 
     /// <summary>
+    /// The answer holds what is in a file that is not the listed one. Asked after the read, so a file that was replaced in the middle of it
+    /// counts too. One that could not be opened, or takes too long, gave nothing: why is said as ever.
+    /// </summary>
+    private static bool IsOfAnother(GalleryFile file, GenerationRead answer) =>
+        !answer.IsFileFault && answer.State != GenerationReadState.TookTooLong && !DatasetMediaKeys.IsAsListed(file.Media);
+
+    /// <summary>
     /// What a read that took too long gave after all. On that read's thread. It may be here before the answer that it takes too long, so it
-    /// waits for that one. Nothing for a file that changed since: that one has a read of its own.
+    /// waits for that one. Nothing for a file that changed since: that one has a read of its own. Of a file that is another one than the
+    /// listed nothing is taken either, and the sentence that it took too long goes too.
     /// </summary>
     /// <returns>
-    /// Whether the viewer has to hear of it: it shows something else now. Of a fault only the first time for this file: whoever hears of
+    /// <c>IsAnother</c>: the look has to be started that <see cref="ReadGeneration"/> asks for with its file. <c>IsNews</c>:
+    /// whether the viewer has to hear of it: it shows something else now. Of a fault only the first time for this file: whoever hears of
     /// one asks again, and two reasons that take turns would keep the page reading for ever. The newest reason is there all the same, for
     /// the next look.
     /// </returns>
-    internal bool TakeLate(GalleryFile file, GenerationRead answer)
+    internal (bool IsNews, bool IsAnother) TakeLate(GalleryFile file, GenerationRead answer)
     {
+        // Before the lock: it asks the disk.
+        var isAnother = IsOfAnother(file, answer);
+
         lock (_makingOut)
         {
-            if (MadeNow is not { Read.State: GenerationReadState.TookTooLong } before || !ReferenceEquals(before.File, file)) return false;
+            if (MadeNow is not { Read.State: GenerationReadState.TookTooLong } before || !ReferenceEquals(before.File, file)) return (false, false);
+
+            if (isAnother)
+            {
+                lock (_puttingTogether) Volatile.Write(ref _made, null);
+                return (false, true);
+            }
 
             PutTogether(new Made(file, answer, null!));
             if (answer.State == GenerationReadState.NotReadable)
             {
-                if (ReferenceEquals(_lateFaultOf, file)) return false;
+                if (ReferenceEquals(_lateFaultOf, file)) return (false, false);
                 _lateFaultOf = file;
             }
 
-            return !ReferenceEquals(Info, before.Info);
+            return (!ReferenceEquals(Info, before.Info), false);
         }
     }
 

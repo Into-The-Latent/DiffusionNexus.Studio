@@ -510,9 +510,12 @@ Known limits:
   to SFW mode, because the page works out the new view first; with 306 files for none. The same has held for NSFW-rated tiles since #75.
   Not changed: until that click the user had them sharp on screen himself.
 - Until the next look at the folders a tile whose picture was saved over keeps the old picture, or says "No preview" when it was not drawn
-  before, and the viewer's stage is empty. The verdict beside it is about the file before, and the generation data may already be the new
-  file's.
+  before, and the viewer's stage is empty. The verdict beside it is about the file before. Opening it starts that look; a tile does not.
+- A picture that is saved over again within 5 s after such a look, while it is open, stays without its picture and its data until something
+  else looks at the folders: the window's focus, Refresh, or a step to it later.
 - A preview picture that the old app makes anew beside an unchanged video keeps its address, so the one before it is shown.
+- A gallery file that is a symbolic link is not tested (making one needs a right this PC does not give). By the code it is judged by the link's
+  own size and time, so another file behind the link is not noticed.
 - Without a graphics card, scrolling over blurred tiles may be slower: in the headless browser, which has none, a frame took 50 to 67 ms
   in the first measurement and 17 ms, as over sharp tiles, in the last. Not measured in Studio's own window.
 
@@ -530,6 +533,12 @@ Review round 1 (2026-12-22):
 - A double-click on "Show" opened the viewer; the tile takes no click within 400 ms after its "Show".
 - The blur followed the slider, and one wide column was drawn with half the blur it needs.
 - A picture that was shown, marked NSFW and unmarked again was sharp: the mark now takes back that he chose to see it.
+
+After review round 1 (2026-12-22):
+
+- **The panel beside a safe picture that was saved over showed the new one's prompt,** although the picture itself was not shown any more. Now
+  nothing of another file is taken, and opening it starts a look at the folders: the new one is blurred a moment later. That look is
+  started once for one listed file, and for the same picture not again within 5 s after it ended.
 
 ### #79 to #84
 

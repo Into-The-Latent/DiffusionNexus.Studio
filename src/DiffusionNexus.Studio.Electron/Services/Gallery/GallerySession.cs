@@ -176,6 +176,12 @@ public sealed class GallerySession(
     /// </summary>
     internal static readonly TimeSpan GenerationLimit = TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// How long after a look for a file that is another one than the listed the same picture starts no further one. Whoever hears of the
+    /// look's end asks at once: a file that keeps changing would keep the folders busy for ever.
+    /// </summary>
+    internal static readonly TimeSpan NextLookForAnotherFile = TimeSpan.FromSeconds(5);
+
     /// <summary>The page's selection; it outlives the page, so coming back finds it.</summary>
     public SelectionModel<GalleryItem> Selection { get; } = new();
 
@@ -556,7 +562,7 @@ public sealed class GallerySession(
             await _generationTurn.WaitAsync();
             try
             {
-                if (!_disposed && isWanted()) item.ReadGeneration(GenerationOf, before, OnLate);
+                if (!_disposed && isWanted() && item.ReadGeneration(GenerationOf, before, OnLate) is { } listed) LookForAnother(item, listed);
             }
             finally
             {
@@ -566,7 +572,50 @@ public sealed class GallerySession(
 
         void OnLate(GalleryFile file, GenerationRead answer)
         {
-            if (!_disposed && item.TakeLate(file, answer)) Raise();
+            if (_disposed) return;
+
+            var (isNews, isAnother) = item.TakeLate(file, answer);
+            if (isAnother) LookForAnother(item, file);
+            if (isNews) Raise();
+        }
+    }
+
+    // The last look that was started because a file was not the listed one, and when it ended; null: it still runs. Under the lock.
+    private (GalleryItem Item, GalleryFile Listed, long? EndedAt)? _lookedForAnother;
+
+    /// <summary>
+    /// Another file has the name of a listed one (#89): the folders are looked at, which nobody waits for, so it gets its own state. Bounded
+    /// twice, because whoever hears of the look asks again: once for one listed file, whatever the look finds, and for the same picture
+    /// not again within <see cref="NextLookForAnotherFile"/> after the look has ended.
+    /// </summary>
+    private void LookForAnother(GalleryItem item, GalleryFile listed)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            if (_lookedForAnother is { } last && ReferenceEquals(last.Item, item)
+                && (ReferenceEquals(last.Listed, listed) || last.EndedAt is not { } at || clock.GetElapsedTime(at) < NextLookForAnotherFile)) return;
+
+            _lookedForAnother = (item, listed, null);
+        }
+
+        _ = LookAsync();
+
+        async Task LookAsync()
+        {
+            try
+            {
+                await list.RefreshAsync();
+            }
+            catch (Exception)
+            {
+                // What went wrong with the look is said by the list.
+            }
+
+            lock (_gate)
+            {
+                if (_lookedForAnother is { } last && ReferenceEquals(last.Listed, listed)) _lookedForAnother = last with { EndedAt = clock.GetTimestamp() };
+            }
         }
     }
 

@@ -605,6 +605,148 @@ public sealed class GallerySessionTests : IDisposable
         void Count() => changes++;
     }
 
+    // ---------- a file that is another one than the listed (#89, after review round 1) ----------
+
+    /// <summary>How many looks at the folders began since.</summary>
+    private Func<int> CountLooks()
+    {
+        var (looks, wasReading) = (0, false);
+        _list.Changed += () =>
+        {
+            if (_list.IsReading && !wasReading) Interlocked.Increment(ref looks);
+            wasReading = _list.IsReading;
+        };
+        return () => Volatile.Read(ref looks);
+    }
+
+    [Fact]
+    public async Task AFileThatWasSavedOver_GivesNothing_AndTheFoldersAreLookedAt_WhichNobodyWaitsFor()
+    {
+        _fixture.PictureMadeWith("a.png", "a fox\nSteps: 20", width: 8, height: 4);
+        await _session.StartAsync();
+        var item = _session.View!.Items.Single();
+        var looks = CountLooks();
+        _fixture.PictureMadeWith("a.png", "a grey cat\nSteps: 8", width: 30, height: 10);
+
+        await Task.WhenAll(_session.PrepareAsync([item]), _session.LoadGenerationAsync(item, OnScreen));
+        item.Info.Should().BeNull();
+
+        await Wait.Until(() => item.File.Media.Length == new FileInfo(item.Key).Length, "the look");
+        item.Info.Should().BeNull("nobody has asked for the new file's");
+        await _session.PrepareAsync([item]);
+        await _session.LoadGenerationAsync(item, OnScreen);
+        (item.Info!.Prompt, item.Info.Width, looks()).Should().Be(("a grey cat", 30, 1));
+    }
+
+    // The size stands in the same panel.
+    [Fact]
+    public async Task TheSizeOfAFileThatWasSavedOver_IsNotTaken()
+    {
+        var item = await OneItemAsync();
+        _fixture.Picture("a.png", width: 30, height: 10);
+
+        await _session.PrepareAsync([item]);
+        (item.SizeKnown, item.AspectRatio).Should().Be((false, 1));
+
+        await _session.RefreshAsync();
+        await _session.PrepareAsync([item]);
+        (item.SizeKnown, item.AspectRatio).Should().Be((true, 3));
+    }
+
+    [Fact]
+    public async Task AnUnchangedFile_IsReadAsBefore_WithoutALook()
+    {
+        _fixture.PictureMadeWith("a.png", "a fox\nSteps: 20", width: 8, height: 4);
+        await _session.StartAsync();
+        var (item, looks) = (_session.View!.Items.Single(), CountLooks());
+
+        await Task.WhenAll(_session.PrepareAsync([item]), _session.LoadGenerationAsync(item, OnScreen));
+        await Task.Delay(50);
+
+        (item.Info!.Prompt, item.Info.Width, looks()).Should().Be(("a fox", 8, 0));
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeOpened_IsSaidToBeSo_AlsoWhenItIsAnotherOne()
+    {
+        var item = await OneItemAsync();
+        var looks = CountLooks();
+        _session.GenerationOf = (_, _) => Locked;
+        _fixture.Picture("a.png", width: 30, height: 10);
+
+        await _session.LoadGenerationAsync(item, OnScreen);
+        await Task.Delay(50);
+
+        (item.Info!.Note, looks()).Should().Be(("The file could not be read: It is in use.", 0));
+    }
+
+    // A program that writes the picture anew all the time, and a page that asks again whenever it hears of anything: one look for the file
+    // as it is listed, and the next one for another file not before some seconds are over.
+    [Fact]
+    public async Task AFileThatKeepsChanging_DoesNotKeepTheFoldersBusy()
+    {
+        var item = await OneItemAsync();
+        var (looks, width) = (CountLooks(), 5);
+        _session.GenerationOf = (_, _) =>
+        {
+            _fixture.Picture("a.png", width: Interlocked.Increment(ref width), height: 40);
+            return Made("too late already");
+        };
+        _session.Changed += () => _ = _session.LoadGenerationAsync(item, OnScreen);
+
+        await _session.LoadGenerationAsync(item, OnScreen);
+        await Task.Delay(500);
+        (looks(), item.Info).Should().Be((1, null));
+
+        _clock.Advance(GallerySession.NextLookForAnotherFile + TimeSpan.FromMilliseconds(1));
+        await _session.LoadGenerationAsync(item, OnScreen);
+        await Task.Delay(500);
+        (looks(), item.Info).Should().Be((2, null));
+    }
+
+    // Whatever makes the listing and the file disagree for good: the look brings nothing new, and is not asked for again.
+    [Fact]
+    public async Task AFileThatIsNeverAsListed_IsLookedForOnce()
+    {
+        var path = _fixture.Picture("a.png");
+        var list = new CountedList(GalleryFiles.Read([_fixture.Root]));
+        using var session = NewSession(list);
+        await session.StartAsync();
+        var (item, before) = (session.View!.Items.Single(), list.Looks);
+        session.GenerationOf = (_, _) => Made("another file's");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-1));
+
+        for (var i = 0; i < 5; i++)
+        {
+            await session.LoadGenerationAsync(item, OnScreen);
+            _clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        (list.Looks - before, item.Info).Should().Be((1, null));
+    }
+
+    /// <summary>Finds the same at every look.</summary>
+    private sealed class CountedList(GalleryRead read) : IGalleryList
+    {
+        private int _looks;
+
+        public int Looks => Volatile.Read(ref _looks);
+
+        public GalleryListState Current { get; } = new(GalleryStatus.Ready, read.Files, read.Pictures, read.Videos, [], 0, null);
+
+        public bool IsReading => false;
+
+        public event Action? Changed { add { } remove { } }
+
+        public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<GalleryListState> RefreshAsync(CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _looks);
+            return Task.FromResult(Current);
+        }
+    }
+
     // The very work of the app: a file that takes for ever costs the next picture the limit, not more.
     [Fact]
     public async Task AFileThatTakesForEver_GivesItsTurnBack()

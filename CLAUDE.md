@@ -502,6 +502,10 @@ index file, and reading writes nothing into them.
   - The blur is as wide as 16 % of the drawn tile's height (`.ga-blur` in app.css, `cqh`), not of what the slider says: one column in a
     narrow window is twice as wide. A fixed one leaves a big tile readable.
   - How a blurred picture was made is not read (`PrepareAroundAsync`), and a read that waits is dropped when its picture is blurred meanwhile.
+  - **What the viewer's panel says is of the listed file too:** when another file has its name by now (`DatasetMediaKeys.IsAsListed`, asked after
+    the read), neither its generation data nor its size is taken, in time or late, and there is no panel. A look at the folders begins,
+    which nobody waits for (`GallerySession.LookForAnother`): once for one listed file, and for the same picture not again within 5 s after
+    that look ended, or a file that keeps changing would keep the folders busy. One that cannot be opened says why, as ever.
   - Known limits: the window draws the blur, so the picture's own address still gives the sharp file to whoever asks for it; with 32,000
     files what was sharp in NSFW mode stays so for 2 to 5 frames after the switch, until the new view is made.
 - **The page draws, selects and opens `GalleryView.Shown`, never `Items`.** The session works the view out once per change (the
