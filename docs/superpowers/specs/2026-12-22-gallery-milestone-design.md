@@ -247,10 +247,16 @@ As built (2026-12-22): as planned. What differs from the old app:
 
 - Names are compared as text ("pic_10" before "pic_2"): no page of Studio compares the numbers in a name as numbers.
 - A picture hidden by a filter and by SFW mode counts as hidden by SFW mode alone.
-- The rows of a windowed Showcase are measured anew for another tile size and for another order of the same number of files, and the
-  first visible picture stays in view when the tile size changes: the plan expected the script to need nothing.
+- The windowed grid needed three things the plan did not expect, all seen in the headless browser: the rows of Showcase are measured
+  anew for another tile size and for another order of the same number of files; the first visible picture is held in view while the
+  tile size changes (each step moved the list on by a row or more); and another grouping keeps what is drawn by its place in the
+  list and not by its block numbers, or switching the days off drew one block of 120 for each day near the view.
 - "Search your gallery for …" stands before the Civitai row, so on a page without a list Enter opens the Gallery when nothing else
   matches; before #76 it opened Browse Civitai.
+
+Measured headless in a debug build, from the change of a control to the frame that shows it, with a full view: 27 to 123 ms with 6,050
+files, 43 to 176 ms with 32,000 in 660 folders; a step of the slider 6 to 25 ms; a picture marked NSFW in SFW mode is gone after 73 to
+130 ms with 32,000. Never more than 480 tiles were drawn, also for a moment.
 
 ### #77 to #84
 

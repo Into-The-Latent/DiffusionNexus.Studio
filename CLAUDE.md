@@ -201,8 +201,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     - `keepScroll` keeps a windowed grid's place by its first visible tile, not by the scroll offset.
     - A grid without `Windowed` renders exactly as before.
   - **`TileSize`** (#76, px): the row height in Showcase, the least column width in Grid (`--tile` on the grid's element, read by
-    `.sgrid-grid` and by the page's own rule for it). Null: as before. The script takes another size, and another `keepScroll`
-    identity, for another list to measure, and keeps the first visible tile in view when the size changes.
+    `.sgrid-grid` and by the page's own rule for it). Null: as before. In a windowed grid the script takes another size, and another
+    `keepScroll` identity, for another list to measure; it holds the first visible tile in view from the first change of the size
+    until the user scrolls. Another grouping cuts other blocks: what is drawn is then the same places in the list, not the same
+    block numbers (twenty days drawn as twenty blocks of 120 were 2,400 tiles).
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`; the Gallery's "Mark as…" too), `RatingBar`, `FavoriteToggle`.
 - **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every
