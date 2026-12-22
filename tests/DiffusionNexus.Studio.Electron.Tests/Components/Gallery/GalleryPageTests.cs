@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Electron.Components.Grid;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
@@ -2126,9 +2127,109 @@ public class GalleryPageTests : BunitContext
             "There is nothing to show right now: some gallery folders could not be read."));
     }
 
+    // ---------- how the open picture was made (#78) ----------
+
+    private static string? Prompt(IRenderedComponent<ImageViewer> viewer) => viewer.FindAll("[data-gen='prompt'] .gen-value").SingleOrDefault()?.TextContent;
+
+    [Fact]
+    public async Task TheOpenPicture_ShowsHowItWasMade_AndAStepTheNextOnes()
+    {
+        _fixture.PictureMadeWith("a.png", "a red fox <lora:ink:0.7>\nNegative prompt: blurry\nSteps: 20, Sampler: Euler a, Seed: 5", minutes: 3, width: 30, height: 10);
+        _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 2);
+        _fixture.Picture("c.png", minutes: 1);
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Session.GenerationOf = path =>
+        {
+            reads.Enqueue(Path.GetFileName(path));
+            return GenerationDataReader.Read(path);
+        };
+        var cut = RenderWithTiles(3);
+        reads.Should().BeEmpty("nobody has looked at a picture");
+
+        var viewer = OpenViewer(cut, "a.png");
+        Eventually(viewer, () => viewer.FindAll("[data-gen]").Select(r => r.QuerySelector(".gen-value")!.TextContent.Trim())
+            .Should().Equal("a red fox", "blurry", "ink (0.70)", "Euler a", "20", "5", "30 × 10"));
+        await Task.Delay(100); // whatever opening it still asks for
+        reads.Should().Equal("a.png");
+
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
+        viewer.FindAll("[data-gen='negative'], [data-gen='loras']").Should().BeEmpty("those were the picture's before");
+
+        await viewer.InvokeAsync(Docked.Session.Next);
+        Eventually(viewer, () => viewer.Find(".gen-note").TextContent.Should().Be("No generation data in this file"));
+        await viewer.InvokeAsync(Docked.Session.Previous);
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
+        reads.Should().Equal(["a.png", "b.png", "c.png"], "each once, when it is looked at");
+    }
+
+    [Fact]
+    public async Task TheOpenPictureChangedOnTheDisk_ShowsHowTheNewOneWasMade()
+    {
+        _fixture.PictureMadeWith("a.png", "a red fox\nSteps: 20");
+        var cut = RenderWithTiles(1);
+        var viewer = OpenViewer(cut, "a.png");
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+
+        _fixture.PictureMadeWith("a.png", "a grey cat\nSteps: 8");
+        await Refreshed(cut);
+
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeRead_SaysSo_WithoutItsFolder_UntilItIsFree()
+    {
+        var path = _fixture.PictureMadeWith("a.png", "a red fox\nSteps: 20");
+        var cut = RenderWithTiles(1);
+        IRenderedComponent<ImageViewer> viewer;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            viewer = OpenViewer(cut, "a.png");
+            Eventually(viewer, () => viewer.Find(".gen-note").TextContent.Should().StartWith("The file could not be read: "));
+            viewer.Markup.Should().NotContain(_fixture.Root);
+            await Task.Delay(100);
+            var draws = 0;
+            Docked.Session!.Changed += () => Interlocked.Increment(ref draws);
+            await Refreshed(cut);
+            await Refreshed(cut);
+            await Task.Delay(200);
+
+            draws.Should().Be(0, "the same answer draws nothing");
+        }
+
+        await Refreshed(cut);
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+    }
+
+    // The files of the pictures the user stepped over are read all the same; what they say is not the open picture's.
+    [Fact]
+    public async Task AReadThatEndsAfterTheStep_IsNotShownForTheNextPicture()
+    {
+        _fixture.PictureMadeWith("a.png", "a red fox\nSteps: 20", minutes: 2);
+        _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 1);
+        using var slow = new ManualResetEventSlim();
+        Session.GenerationOf = path =>
+        {
+            if (path.EndsWith("a.png", StringComparison.Ordinal)) slow.Wait(TimeSpan.FromSeconds(10));
+            return GenerationDataReader.Read(path);
+        };
+        var cut = RenderWithTiles(2);
+        var viewer = OpenViewer(cut, "a.png");
+        viewer.FindAll(".viewer-generation").Should().BeEmpty("not read yet");
+
+        await viewer.InvokeAsync(Docked.Session!.Next);
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
+        slow.Set();
+        await Wait.Until(() => Session.View!.Items[0].Info is not null, "the late one");
+        await Task.Delay(50);
+
+        Prompt(viewer).Should().Be("a grey cat");
+    }
+
     // Review round 3: a step to a picture that stays locked is drawn once.
     [Fact]
-    public async Task AStepToAPictureThatStaysLocked_IsDrawnOnce()
+    public async Task AStepToAPictureThatStaysLocked_IsDrawnOnce_AndOnceMoreWithWhy()
     {
         _fixture.Picture("a.png", minutes: 2);
         using var locked = new FileStream(_fixture.Picture("b.png", minutes: 1), FileMode.Open, FileAccess.Read, FileShare.None);
@@ -2141,12 +2242,13 @@ public class GalleryPageTests : BunitContext
         session.Changed += () => Interlocked.Increment(ref draws);
 
         session.Next();
+        await Wait.Until(() => Session.View!.Items[1].Info is not null, "why it cannot be read");
         await Task.Delay(200);
         var drawn = Volatile.Read(ref draws);
 
         // The page goes while the file is still locked, so a rule that broke fails this test and does not run on.
         await DisposeComponentsAsync();
-        drawn.Should().Be(1);
+        drawn.Should().Be(2, "the step, and why the file could not be read (#78)");
     }
 
     // Review round 3: opening it again draws nothing, so it must not count as drawn with what is known by then.
@@ -2202,6 +2304,8 @@ public class GalleryPageTests : BunitContext
             var cut = RenderWithTiles(1);
             cut.Find(".sgrid-tile").DoubleClick();
             Eventually(cut, () => Docked.Session.Should().NotBeNull());
+            await Wait.Until(() => Session.View!.Items[0].Info is not null, "why it cannot be read");
+            await Task.Delay(100); // drawn with it
             var draws = 0;
             Docked.Session!.Changed += () => Interlocked.Increment(ref draws);
 

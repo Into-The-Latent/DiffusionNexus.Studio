@@ -2,6 +2,7 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Gallery;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -311,6 +312,188 @@ public sealed class GallerySessionTests : IDisposable
         pictures[1].Url.Should().NotBeNull();
         pictures[2].Url.Should().BeNull();
         pictures.Select(p => p.IsVideo).Should().Equal(false, true, true);
+    }
+
+    // ---------- how a picture was made (#78) ----------
+
+    private static GenerationRead Made(string prompt) =>
+        new(new ImageRecipeData { Prompt = prompt, Loras = [new RecipeLoraUse("ink", null, 0.8, null)] }, null, GenerationReadState.Read, null);
+
+    private static GenerationRead Locked => new(new ImageRecipeData(), null, GenerationReadState.NotReadable, "It is in use.", IsFileFault: true);
+
+    /// <summary>The names that were read, in their order. <paramref name="answer"/> is asked on the reading thread.</summary>
+    private System.Collections.Concurrent.ConcurrentQueue<string> CountGenerationReads(Func<GenerationRead> answer)
+    {
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        _session.GenerationOf = path =>
+        {
+            reads.Enqueue(Path.GetFileName(path));
+            return answer();
+        };
+        return reads;
+    }
+
+    [Fact]
+    public async Task HowAPictureWasMade_IsReadForTheOneThatIsAskedFor_AndForNoOther()
+    {
+        for (var i = 0; i < 500; i++) _fixture.Video($"{i:000}.mp4", minutes: i);
+        var reads = CountGenerationReads(() => Made("a fox"));
+        await _session.StartAsync();
+        var items = _session.View!.Items;
+        await _session.PrepareAsync(items);
+        await _session.RefreshAsync();
+        items.Should().HaveCount(500).And.OnlyContain(i => i.Info == null);
+        reads.Should().BeEmpty("the list needs none of it");
+
+        await _session.LoadGenerationAsync(items[7]);
+
+        reads.Should().Equal(items[7].Title);
+        items[7].Info!.Prompt.Should().Be("a fox");
+        items.Count(i => i.Info is not null).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CallersThatAskAtOnce_ShareOneRead_AndItIsNotReadAgain()
+    {
+        _fixture.Picture("a.png", width: 30, height: 10);
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        using var hold = new ManualResetEventSlim();
+        var reads = CountGenerationReads(() =>
+        {
+            hold.Wait(TimeSpan.FromSeconds(10));
+            return Made("a fox");
+        });
+
+        var asked = Enumerable.Range(0, 5).Select(_ => _session.LoadGenerationAsync(item)).ToArray();
+        await Wait.Until(() => reads.Count == 1, "the first read");
+        await Task.Delay(50);
+        item.Info.Should().BeNull();
+        hold.Set();
+        await Task.WhenAll(asked);
+        await _session.LoadGenerationAsync(item);
+
+        reads.Should().HaveCount(1);
+        (item.Info!.Width, item.Info.Height).Should().Be((30, 10), "the size is the file's own");
+    }
+
+    // Five wait for a file that is locked: one answer is enough for all of them.
+    [Fact]
+    public async Task CallersThatAskAtOnce_ShareTheAnswerThatItCouldNotBeRead()
+    {
+        _fixture.Picture("a.png");
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        using var hold = new ManualResetEventSlim();
+        var reads = CountGenerationReads(() =>
+        {
+            hold.Wait(TimeSpan.FromSeconds(10));
+            return Locked;
+        });
+
+        // Threads of their own: a busy thread pool may start a call after the first one's end, and that one rightly reads again.
+        var callers = Enumerable.Range(0, 5).Select(_ => new Thread(() => item.ReadGeneration(_session.GenerationOf, _session.SizeOf)) { IsBackground = true }).ToList();
+        callers.ForEach(c => c.Start());
+        await Wait.Until(() => reads.Count == 1 && callers.All(c => c.ThreadState.HasFlag(ThreadState.WaitSleepJoin)), "one that reads and four that wait");
+        hold.Set();
+        callers.ForEach(c => c.Join(TimeSpan.FromSeconds(10)).Should().BeTrue());
+
+        reads.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task AChangedFile_SaysNothingOfTheOneBefore_AndIsReadAgain()
+    {
+        _fixture.PictureMadeWith("a.png", "a fox\nSteps: 20", width: 30, height: 10);
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        await _session.LoadGenerationAsync(item);
+        (item.Info!.Prompt, item.Info.Steps, item.Info.Width).Should().Be(("a fox", 20, 30));
+
+        _fixture.PictureMadeWith("a.png", "a grey cat\nSteps: 8", width: 10, height: 20);
+        await _session.RefreshAsync();
+
+        item.Info.Should().BeNull();
+        await _session.LoadGenerationAsync(item);
+        (item.Info!.Prompt, item.Info.Steps, item.Info.Width).Should().Be(("a grey cat", 8, 10));
+    }
+
+    [Fact]
+    public async Task AFileThatChangesWhileItIsRead_IsReadAgain()
+    {
+        _fixture.Picture("a.png");
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        _session.GenerationOf = _ =>
+        {
+            item.Change(item.File with { CreatedUtc = DateTime.UtcNow });
+            return Made("the file before");
+        };
+
+        await _session.LoadGenerationAsync(item);
+        item.Info.Should().BeNull();
+
+        _session.GenerationOf = _ => Made("a fox");
+        await _session.LoadGenerationAsync(item);
+        item.Info!.Prompt.Should().Be("a fox");
+    }
+
+    // Whoever compares it by reference (the page) draws nothing for a file that stays locked.
+    [Fact]
+    public async Task AFileThatCannotBeRead_IsTriedAgain_AndTheSameAnswerIsTheSameInstance()
+    {
+        var path = _fixture.PictureMadeWith("a.png", "a fox\nSteps: 20");
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await _session.LoadGenerationAsync(item);
+            var said = item.Info!;
+            said.Note.Should().StartWith("The file could not be read: ").And.Contain("'a.png'").And.NotContain(_fixture.Root);
+
+            await _session.LoadGenerationAsync(item);
+            item.Info.Should().BeSameAs(said);
+        }
+
+        await _session.LoadGenerationAsync(item);
+        (item.Info!.Prompt, item.Info.Note).Should().Be(("a fox", null));
+    }
+
+    // Read, but its size could not be: the row would be missing for good.
+    [Fact]
+    public async Task ASizeThatCouldNotBeRead_IsAskedForAgain_AndTheSameLorasKeepTheInstance()
+    {
+        _fixture.Picture("a.png");
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        CountGenerationReads(() => Made("a fox"));
+        _session.SizeOf = _ => new PictureSize(null, false);
+        await _session.LoadGenerationAsync(item);
+        var before = item.Info!;
+        before.Width.Should().BeNull();
+        await _session.LoadGenerationAsync(item);
+        item.Info.Should().BeSameAs(before);
+
+        _session.SizeOf = _ => new PictureSize((30, 10), true);
+        await _session.LoadGenerationAsync(item);
+
+        item.Info!.Width.Should().Be(30);
+    }
+
+    [Fact]
+    public async Task AVideo_IsNotSaidToHaveItsPreviewsSize()
+    {
+        _fixture.Video("clip.mp4");
+        _fixture.Picture(@".thumbnails\clip_thumb.webp", width: 40, height: 10);
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        CountGenerationReads(() => Made("a fox"));
+
+        await _session.LoadGenerationAsync(item);
+
+        item.AspectRatio.Should().Be(4);
+        (item.Info!.Width, item.Info.Height).Should().Be((null, null));
     }
 
     // ---------- the layout ----------

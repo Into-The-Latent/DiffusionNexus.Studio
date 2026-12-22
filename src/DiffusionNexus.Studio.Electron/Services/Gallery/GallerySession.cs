@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
@@ -159,6 +160,9 @@ public sealed class GallerySession(
 
     /// <summary>How a picture's size is read. Tests count the reads, or hold them.</summary>
     internal Func<DatasetMedia, PictureSize> SizeOf { get; set; } = previews.ReadDimensions;
+
+    /// <summary>How a file's generation data is read. Tests count the reads, or hold them.</summary>
+    internal Func<string, GenerationRead> GenerationOf { get; set; } = GenerationDataReader.Read;
 
     /// <summary>The page's selection; it outlives the page, so coming back finds it.</summary>
     public SelectionModel<GalleryItem> Selection { get; } = new();
@@ -451,6 +455,16 @@ public sealed class GallerySession(
         {
             // The viewer shows no tags; nothing else depends on them.
         }
+    }
+
+    /// <summary>
+    /// Reads how the picture was made (#78), off the caller's thread, unless that is known of the file as it is now. Only for a
+    /// picture the viewer shows, never for the list. A file that could not be read is read again at the next call.
+    /// </summary>
+    public Task LoadGenerationAsync(GalleryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return item.GenerationKnown ? Task.CompletedTask : Task.Run(() => item.ReadGeneration(GenerationOf, SizeOf));
     }
 
     /// <summary>Whether the file of this item is still in the gallery folders.</summary>

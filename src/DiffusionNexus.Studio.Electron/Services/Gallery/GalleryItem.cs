@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 
@@ -9,10 +10,11 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 /// One picture or video of the gallery, as the grid and the viewer share it (#74). One instance per path for as long as the file
 /// is listed, also when the file changes: then <see cref="File"/> is another one. So it stays selected and open in the viewer.
 /// </summary>
-public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IViewerItem, IFavoriteItem, INsfwMarkItem, IContentTagsItem
+public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IViewerItem, IFavoriteItem, INsfwMarkItem, IContentTagsItem, IGenerationInfoItem
 {
     /// <param name="Ratio">Null until some size was read. Of a changed file, the one before until its own is read.</param>
-    private sealed record Known(GalleryFile File, double? Ratio, bool IsRead);
+    /// <param name="Size">The picture's own, once it was read. A video has none: its preview picture's is not the video's.</param>
+    private sealed record Known(GalleryFile File, double? Ratio, bool IsRead, (int Width, int Height)? Size = null);
 
     // Replaced as one value, by the list's thread and the threads that read sizes; read by the page.
     private Known _known = new(file, null, false);
@@ -136,7 +138,53 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
             var ratio = answer.Size is { Width: > 0, Height: > 0 } size ? (double)size.Width / size.Height : UnknownOf(known.File);
 
             // Not when the file changed while it was read: its size is asked for again.
-            Interlocked.CompareExchange(ref _known, new Known(known.File, ratio, true), known);
+            Interlocked.CompareExchange(ref _known, new Known(known.File, ratio, true, media.IsVideo ? null : answer.Size), known);
+        }
+    }
+
+    /// <summary>How the file was made (#78).</summary>
+    /// <param name="File">The file it was read from: of a file that changed since, it says nothing.</param>
+    /// <param name="IsFinal">False: something could not be read right now, so whoever asks next reads again.</param>
+    private sealed record Made(GalleryFile File, GenerationInfo Info, bool IsFinal);
+
+    private Made? _made;
+    private int _madeReads;
+    private readonly Lock _makingOut = new();
+
+    // Null as soon as the file changed.
+    private Made? MadeNow => Volatile.Read(ref _made) is { } made && ReferenceEquals(made.File, File) ? made : null;
+
+    /// <summary>How the picture was made; null until <see cref="ReadGeneration"/> has read the file as it is now.</summary>
+    public GenerationInfo? Info => MadeNow?.Info;
+
+    /// <summary>The file as it is was read, whatever was in it. Not true of one that could not be read.</summary>
+    internal bool GenerationKnown => MadeNow is { IsFinal: true };
+
+    /// <summary>
+    /// Reads how the picture was made, and its size when that is not known. On the caller's thread. Callers that ask at once share
+    /// one read. The same answer again keeps the instance, so a file that stays locked draws nothing however often it is asked for.
+    /// </summary>
+    /// <param name="read"><see cref="GenerationDataReader.Read"/>.</param>
+    /// <param name="sizeOf"><see cref="DatasetPreviews.ReadDimensions"/>.</param>
+    internal void ReadGeneration(Func<string, GenerationRead> read, Func<DatasetMedia, PictureSize> sizeOf)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+
+        var reads = Volatile.Read(ref _madeReads);
+        lock (_makingOut)
+        {
+            // Read while this call waited, or known since.
+            if (MadeNow is { } before && (before.IsFinal || reads != _madeReads)) return;
+
+            ReadSize(sizeOf);
+            var known = Volatile.Read(ref _known);
+            var answer = read(known.File.Media.Path);
+            var info = GalleryGeneration.InfoOf(answer, known.Size);
+            if (_made is { } last && last.Info.SaysTheSameAs(info)) info = last.Info;
+
+            // Of the file as it was before the read: one that changed meanwhile is read again.
+            Volatile.Write(ref _made, new Made(known.File, info, known.IsRead && answer.State != GenerationReadState.NotReadable));
+            Volatile.Write(ref _madeReads, _madeReads + 1);
         }
     }
 }
