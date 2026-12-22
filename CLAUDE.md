@@ -203,8 +203,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   `SelectableGrid` of pictures opens `ImageViewer` through a `ViewerLink<TItem>` (`Services/Viewer/`);
   **no module draws its own viewer.**
   - Panels come from what an item implements: `ICaptionedItem`, `IGenerationInfoItem`, `IRateableItem`,
-    `IFavoriteItem`, and for `ContentPanel` (#75) `INsfwMarkItem` and `IContentTagsItem` (with `IViewerItem` as the base). A panel
-    only sets the value on the item; the page that opened the viewer saves it (`ViewerLink.Edited`).
+    `IFavoriteItem`, and for `ContentPanel` (#75) `INsfwMarkItem` and `IContentTagsItem` (with `IViewerItem` as the base). A caption, a
+    rating and a star are set on the item, and the page that opened the viewer saves them (`ViewerLink.Edited`). **A mark is only
+    asked for** (`ViewerLink.MarkRequested`), for the picture the click was made on: the page decides what the item says.
   - Docked by default (`DockedViewerHost`, an overlay in `MainLayout`; only the SFW pill and the Windows
     buttons stay usable). Undocked through `IViewerWindowHost`: its own Electron window on
     `/viewer/{id}` (`ViewerLayout`).
@@ -297,8 +298,8 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   - Every run writes a `LegacyImports` row, also one that ends before the importer starts (except one
     started while the library still opens: it touches no file); its outcome
     is one of `ImportOutcomes`. A run whose row cannot be written ends `Failed`.
-  - **After the models come the gallery's ratings, tags and marks** (#75, `LegacyGalleryReader`, 1,000 pictures per batch, the phase
-    `ImportingGalleryRatings`). **The old app's tables for them are optional:** they are read by hand and never added to
+  - **After the models come the gallery's ratings, tags and marks** (#75, `LegacyGalleryReader`, the phase
+    `ImportingGalleryRatings`; 250 pictures per batch, because a batch holds the write lock and a mark waits for it). **The old app's tables for them are optional:** they are read by hand and never added to
     `LegacyDbContext`, whose columns decide what is "too old". A path Studio has a rating for is skipped; **a mark is taken only
     where Studio has none**, asked in the transaction that writes. `IGalleryMarks.Changed` is raised after each batch.
   - A page learns that a run ended from `ImportRunWatcher` (a new end state of the service), never
@@ -438,9 +439,15 @@ index file, and reading writes nothing into them.
 - **While the library cannot be asked, SFW mode shows no picture:** "Opening your library", or why it could not be opened or read (a
   failed read of an open library is tried again by itself, then at every Refresh and focus). NSFW mode shows the files, without
   badges, and says so.
-- **A mark** is saved by the session, one call after the other, and the screen follows `IGalleryMarks.Changed`. One set in the viewer
-  is on the item at once (`GalleryItem.Mark`) and stays there until it is saved or could not be, whatever is judged meanwhile;
-  one that could not be saved is taken back and said on the page and in the viewer.
+- **A mark counts from the click on, whatever its save or an older read takes** (review round 1). `GallerySession` keeps the marks asked
+  for in this window as an overlay by path (`_asked`), and `Judge` is the one place that decides: the overlay's mark, else the
+  library's. `MarkAsync` puts it there, rebuilds the view and raises `Changed` before it saves anything.
+  - An entry goes only when its save failed (the sentence is said on the page and in the viewer), or with the answer of a **read of
+    the library that started after its save had ended**: a read counts when it starts, a save notes the count when it ends. Never
+    settle an entry by its value, nor as soon as its save returns: a read that began before still knows nothing of it.
+  - Every request has a click number. A save speaks only for the entries that still carry its number. The saves run one after the
+    other, in the order they were asked for.
+- What nobody checked is counted apart for pictures and videos: no tagger looks at a video.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
 - Not there yet: search, sort, filters (#76), favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).
 

@@ -187,12 +187,23 @@ As built (2026-12-22): as planned, with these additions.
   mode says nothing, or its note would flash at every first visit.
 - **An open library that cannot be read** is tried again three times, then SFW mode shows no picture and says "could not be read".
   Every Refresh and focus asks again.
-- **A mark set in the viewer is kept on the item until it is saved.** The page saves it a moment later, and a look at the folders or
-  an import batch in between would have put the old one back: the click would have been lost.
 - A picture that changed on the disk shows no tags: they are another picture's.
 - Known limits: a mark of the old app that the user took back in Studio comes over again with "Import again" (Studio has no mark for
   it then), and a rating the old app made anew for a changed file does not (Studio has one for that path). Videos always
   count among the not checked ones until somebody marks them, because no tagger looks at them.
+
+Review round 1 (2026-12-22):
+
+- **The marks asked for in a window are an overlay in its session**, by path, laid over the library's answer. Before, the viewer set the
+  mark on the item: nothing rebuilt the view until it was saved and read again (up to 8.7 s while an import held the write lock), and
+  a read that had begun before the save put the old answer back. An entry goes when its save fails, or with a read that started
+  after its save had ended; a click number keeps an older save from speaking for a newer click.
+- The viewer asks for a mark instead of setting one, for the picture the click was made on.
+- The import's gallery batches hold 250 pictures instead of 1,000.
+- What nobody checked is said for pictures and videos apart, without "yet". An open library that cannot be read is not said to be
+  closed, and the viewer says that nothing is known instead of "Not checked yet".
+- Known limit: when a mark fails to be saved right after an earlier one of the same picture was, the picture shows the library's
+  older answer until the read of the earlier one lands.
 
 ### #76 to #84
 
@@ -200,7 +211,7 @@ Designed when their turn comes; the issues hold scope and rules.
 
 ## Open questions to the owner
 
-1. **Unrated pictures in SFW mode** (decision 4): shown and counted ("N not checked for NSFW yet"), or hidden until the
+1. **Unrated pictures in SFW mode** (decision 4): shown and counted ("N pictures are not checked for NSFW."), or hidden until the
    tagger or the user has rated them? About three quarters of the real gallery are unrated today.
 2. **#82's licences:** ONNX Runtime and the tagger model `wd-vit-tagger-v3` are new dependencies. Their licences are
    to be read from the sources before #82 is planned (expected: MIT and Apache-2.0, not verified here).

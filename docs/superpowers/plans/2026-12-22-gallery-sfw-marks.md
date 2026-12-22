@@ -108,7 +108,7 @@ Each task ends with `dotnet build DiffusionNexus.Studio.slnx` (0 warnings) and i
   **These tables are not added to `LegacyDbContext.RequiredColumns`.**
 - `LegacyImporter.RunAsync`: after the models, a new phase `ImportPhase.ImportingGalleryRatings` (append it to the enum
   before the end states, check every `switch` over the enum and the import section's texts). It adds, in batches of
-  1,000 pictures (each batch its own context and transaction): every old rating whose path Studio has no rating for,
+  1,000 pictures (250 since review round 1; each batch its own context and transaction): every old rating whose path Studio has no rating for,
   with its tags (tag names are created once); then the old marks for paths Studio has no mark for. Progress is reported
   as done of total pictures. A cancelled or failed step keeps the batches saved by then and ends the run as cancelled or
   failed, as the models do. An old database without the tables: the step does nothing and the run completes.
@@ -142,7 +142,8 @@ In `DiffusionNexus.Studio.Electron`:
 - `GalleryPage`:
   - The header's count, "Select all N" and the grid are of `Shown`. The grid, the selection and the viewer get `Shown`.
   - Notes: "{n} hidden by SFW mode" (the class and wording the other pages use: search for "hidden by SFW mode"), and
-    `.ga-unchecked`: "{n} not checked for NSFW yet" (in both modes, while n > 0). The sentence of #74 ("Studio does not
+    `.ga-unchecked`: "1,400 pictures and 2 videos are not checked for NSFW." (in both modes, a kind with none left out; its
+    first wording, "{n} not checked for NSFW yet", promised videos a check that never comes). The sentence of #74 ("Studio does not
     know yet which gallery pictures are NSFW…") goes.
   - SFW mode while the library opens: `LibraryWaiting` "Opening your library" instead of the grid. SFW mode with the
     library unavailable: "Studio's library could not be opened, so SFW mode cannot tell which pictures are NSFW: {reason}"
@@ -164,7 +165,8 @@ In `DiffusionNexus.Studio.Electron`:
 
 - `Services/Viewer/ViewerItems.cs`: two capabilities, in the style of the existing ones:
   - `INsfwMarkItem { GalleryVerdict Verdict { get; } bool? Mark { get; set; } }` — "Can be marked NSFW or safe: the
-    viewer shows the control. It only sets; the page that opened it saves." (as `IRateableItem`).
+    viewer shows the control. It only sets; the page that opened it saves." (as `IRateableItem`). **Read-only since review
+    round 1:** the viewer asks (`ViewerSession.RequestMark`), and the session decides which mark counts.
   - `IContentTagsItem { IReadOnlyList<GalleryTag>? Tags { get; } }` — null: not loaded yet.
 - `Components/Viewer/ContentPanel.razor` (beside `GenerationPanel`), shown when the item has one of the two:
   - a line that says what counts: "NSFW · your mark", "Safe · your mark", "NSFW · the tagger says explicit",
@@ -210,7 +212,7 @@ names): a generated gallery of about 2,000 small pictures, a scratch data folder
 check** (the importer tests' fixture builder, or SQL by hand) that rates 600 of them (200 "explicit", 100
 "questionable", 200 "sensitive", 100 "general") with a few tags each. Run the import from the Settings page, then:
 
-- SFW mode: 1,700 shown, "300 hidden by SFW mode", "1,400 not checked for NSFW yet"; the header count and "Select all"
+- SFW mode: 1,700 shown, "300 hidden by SFW mode", "1,400 pictures are not checked for NSFW."; the header count and "Select all"
   say 1,700; no NSFW-rated file's tile or address is in the page;
 - NSFW mode: 2,000 shown, 300 badges reachable by scrolling;
 - mark three selected safe pictures NSFW in SFW mode: they go, the counts follow; switch to NSFW mode: badges; take the
