@@ -1031,6 +1031,21 @@ html, body {
     flex-basis: 100%;
 }
 
+/* A windowed grid (#74) holds its tiles in blocks. A near block has no box, so its tiles flow on in the rows of the block
+   before it, as if there were no blocks. A far block holds no tile and is as high as its tiles would be: it takes the whole
+   row, or it would stand in one like a tile. */
+.sgrid-block.near {
+    display: contents;
+}
+
+.sgrid-grid .sgrid-block.far {
+    grid-column: 1 / -1;
+}
+
+.sgrid-showcase .sgrid-block.far {
+    flex-basis: 100%;
+}
+
 .sgrid-tile {
     position: relative;
     border-radius: 6px;

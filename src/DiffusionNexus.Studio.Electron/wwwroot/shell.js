@@ -46,6 +46,73 @@ window.dnShell = (() => {
         while (performance.now() < until) { /* see above: nothing asynchronous runs any more */ }
     });
 
+    // The windowed grids (SelectableGrid's Windowed, #74), by their element.
+    const windowedGrids = new Map();
+
+    // The element that scrolls a grid: the grid itself or the nearest one around it, else the page.
+    const scrollerOf = grid => {
+        for (let e = grid; e; e = e.parentElement) {
+            const overflow = getComputedStyle(e).overflowY;
+            if (overflow === 'auto' || overflow === 'scroll') return e;
+        }
+        return document.scrollingElement;
+    };
+    const viewOf = scroller => scroller === document.scrollingElement
+        ? { top: 0, bottom: window.innerHeight }
+        : scroller.getBoundingClientRect();
+
+    // One check per frame, however many events ask for it.
+    const askCheck = state => {
+        if (!state.frame) state.frame = requestAnimationFrame(() => { state.frame = 0; checkGrid(state); });
+    };
+
+    // Which blocks are near the view, and how high a tile is with its share of its row. C# draws the near blocks; the others are
+    // empty elements of about their height. It is told only when something is different, so a grid at rest is quiet.
+    const checkGrid = state => {
+        const { grid, scroller } = state;
+        const view = viewOf(scroller);
+        const height = view.bottom - view.top;
+        if (!windowedGrids.has(grid) || height <= 0 || grid.offsetWidth === 0) return;
+
+        let first = -1, last = -1, nearFirst = -1, nearLast = -1, firstTile = null, lastTile = null, tiles = 0;
+        for (const block of grid.querySelectorAll('.sgrid-block')) {
+            // A near block has no box of its own (display: contents): it reaches from its first tile to its last.
+            const near = block.classList.contains('near') && block.firstElementChild;
+            const top = (near ? block.firstElementChild : block).getBoundingClientRect().top;
+            const bottom = (near ? block.lastElementChild : block).getBoundingClientRect().bottom;
+            const index = Number(block.dataset.b);
+            if (near) {
+                if (nearFirst < 0) nearFirst = index;
+                nearLast = index;
+                firstTile ??= block.firstElementChild;
+                lastTile = block.lastElementChild;
+                tiles += block.childElementCount;
+            }
+
+            // Drawn from two screens away, dropped from three: a block at the edge does not flip back and forth.
+            const reach = height * (near ? 3 : 2);
+            if (bottom >= view.top - reach && top <= view.bottom + reach) {
+                if (first < 0) first = index;
+                last = index;
+            }
+        }
+        if (first < 0) return;
+
+        const gap = parseFloat(getComputedStyle(grid).rowGap) || 0;
+        const perItem = tiles === 0 ? 0
+            : (lastTile.getBoundingClientRect().bottom - firstTile.getBoundingClientRect().top + gap) / tiles;
+
+        // What was asked for last; after a render, what is really drawn.
+        const now = state.sent || { first: nearFirst, last: nearLast };
+        const sameHeight = Math.abs(perItem - state.perItem) <= state.perItem * 0.02;
+        if (first === now.first && last === now.last && sameHeight) return;
+
+        state.sent = { first, last };
+        state.perItem = perItem;
+        // Refused when the grid went meanwhile: nothing is left to draw then.
+        state.dotNetRef.invokeMethodAsync('NearAsync', first, last, perItem).catch(() => { });
+    };
+
     const dropAreas = new Map();
     const dialogs = new Map();
 
@@ -179,6 +246,44 @@ window.dnShell = (() => {
         // The tiles in the order of the grid's items, those inside a heading's group too (#49).
         scrollToTile(grid, index) {
             const tile = grid && grid.querySelectorAll(':scope > .sgrid-tile, :scope > .sgrid-group > .sgrid-tile')[index];
+            if (tile) tile.scrollIntoView({ block: 'center' });
+        },
+
+        // A windowed grid (#74): from here on it is told which of its blocks are near the view.
+        windowGrid(grid, dotNetRef) {
+            if (!grid || windowedGrids.has(grid)) return;
+            const scroller = scrollerOf(grid);
+            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0 };
+            state.ask = () => askCheck(state);
+            state.source = scroller === document.scrollingElement ? document : scroller;
+            state.source.addEventListener('scroll', state.ask, { passive: true });
+            state.sizes = new ResizeObserver(state.ask);
+            state.sizes.observe(grid);
+            if (scroller !== grid) state.sizes.observe(scroller);
+            windowedGrids.set(grid, state);
+            state.ask();
+        },
+
+        // It drew other blocks, or was given other items: what was measured is no longer true.
+        windowGridRendered(grid) {
+            const state = windowedGrids.get(grid);
+            if (!state) return;
+            state.sent = null;
+            state.ask();
+        },
+
+        unwindowGrid(grid) {
+            const state = windowedGrids.get(grid);
+            if (!state) return;
+            windowedGrids.delete(grid);
+            state.source.removeEventListener('scroll', state.ask);
+            state.sizes.disconnect();
+            if (state.frame) cancelAnimationFrame(state.frame);
+        },
+
+        // The tile of the item with this place in the list, in a windowed grid: only some tiles are there to count.
+        scrollToTileAt(grid, index) {
+            const tile = grid && grid.querySelector(`.sgrid-tile[data-i="${index}"]`);
             if (tile) tile.scrollIntoView({ block: 'center' });
         },
 
