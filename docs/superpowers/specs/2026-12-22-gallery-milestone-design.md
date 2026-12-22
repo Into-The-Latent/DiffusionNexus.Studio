@@ -175,7 +175,26 @@ Review round 2 (2026-12-22):
 Measured headless in a debug build with 32,000 pictures in 682 folders on a local disk: the page shown after 1.3 s, a look 0.55 s,
 a click or Ctrl+A 20 to 30 ms, a jump to the middle 0.1 s, 360 tiles in the DOM.
 
-### #75 to #84
+### #75 SFW mode: NSFW marks and content tags
+
+Parts: `GalleryNsfwRules` (Core: the verdict), the tables `GalleryChecks`, `GalleryTags`, `GalleryCheckTags` and `GalleryMarks` behind
+`IGalleryMarks` (Data), `LegacyGalleryReader` and a phase of the import, the verdict and the shown list in `GallerySession`, "Mark
+as…" in the bar, `ContentPanel` in the viewer.
+
+As built (2026-12-22): as planned, with these additions.
+
+- **A fourth state of the library, "not read yet":** open, and the first answer is on its way. SFW mode waits as while it opens; NSFW
+  mode says nothing, or its note would flash at every first visit.
+- **An open library that cannot be read** is tried again three times, then SFW mode shows no picture and says "could not be read".
+  Every Refresh and focus asks again.
+- **A mark set in the viewer is kept on the item until it is saved.** The page saves it a moment later, and a look at the folders or
+  an import batch in between would have put the old one back: the click would have been lost.
+- A picture that changed on the disk shows no tags: they are another picture's.
+- Known limits: a mark of the old app that the user took back in Studio comes over again with "Import again" (Studio has no mark for
+  it then), and a rating the old app made anew for a changed file does not (Studio has one for that path). Videos always
+  count among the not checked ones until somebody marks them, because no tagger looks at them.
+
+### #76 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 
