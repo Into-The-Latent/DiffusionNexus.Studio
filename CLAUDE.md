@@ -16,7 +16,7 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 
 | Project | Role |
 |---|---|
-| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`), reading the gallery folders and filtering, sorting and grouping their files (`Gallery/`) |
+| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`), reading the gallery folders, their favorites files, and filtering, sorting and grouping the files (`Gallery/`) |
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
 | `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`, the base-model catalog; a port of the old app's |
 | `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler, `Browse/`: the searching of Browse Civitai) |
@@ -213,10 +213,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   `SelectableGrid` of pictures opens `ImageViewer` through a `ViewerLink<TItem>` (`Services/Viewer/`);
   **no module draws its own viewer.**
   - Panels come from what an item implements: `ICaptionedItem`, `IGenerationInfoItem`, `IRateableItem`,
-    `IFavoriteItem`, and for `ContentPanel` (#75) `INsfwMarkItem` and `IContentTagsItem` (with `IViewerItem` as the base). A caption, a
-    rating and a star are set on the item, and the page that opened the viewer saves them (`ViewerLink.Edited`). **A mark is only
-    asked for** (`ViewerLink.MarkRequested`), for the picture the click was made on: the page decides what the item says. One within
-    400 ms after another picture came on screen is ignored (`ViewerSession.RequestMark`): the second click of a double-click.
+    `IFavoriteItem`, and for `ContentPanel` (#75) `INsfwMarkItem` and `IContentTagsItem` (with `IViewerItem` as the base). A caption and
+    a rating are set on the item, and the page that opened the viewer saves them (`ViewerLink.Edited`). **A mark and a star (#77) are
+    only asked for** (`ViewerLink.MarkRequested`, `FavoriteRequested`), for the picture the click was made on: the page decides what
+    the item says. One within 400 ms after another picture came on screen is ignored (`ViewerSession.RequestMark`, `RequestFavorite`):
+    the second click of a double-click.
   - Docked by default (`DockedViewerHost`, an overlay in `MainLayout`; only the SFW pill and the Windows
     buttons stay usable). Undocked through `IViewerWindowHost`: its own Electron window on
     `/viewer/{id}` (`ViewerLayout`).
@@ -471,7 +472,7 @@ index file, and reading writes nothing into them.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
 - **The toolbar** (#76, plan `docs/superpowers/plans/2026-12-22-gallery-toolbar.md`; `GalleryToolbar`, a row between the notes and
   the selection bar): sort, date range, groups, pictures or videos, "Include sub-folders", tile size.
-  - **The pipeline, in this order:** all files → the content mode → the user's filters (sub-folders, kind, date, search) → the sort →
+  - **The pipeline, in this order:** all files → the content mode → the user's filters (sub-folders, kind, date, favorites, search) → the sort →
     the groups. `GalleryArrange` (Core) does all but the mode; `GallerySession` calls it on the thread pool. Only a switch of the
     mode and a mark are worked out where they are asked for: what SFW mode hides must be gone at once.
   - **Every number is a file of the enabled gallery folders, and they add up:** all = hidden by SFW mode + hidden by the filters +
@@ -492,7 +493,26 @@ index file, and reading writes nothing into them.
   - The controls' `@key` changes only when a value comes from elsewhere ("Show all"): keyed by the value, a select would lose the
     keyboard focus at each arrow key.
   - The place `keepScroll` keeps belongs to one arrangement (layout, choices, search), not to a tile size.
-- Not there yet: favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).
+- **The favorites** (#77, plan `docs/superpowers/plans/2026-12-22-gallery-favorites.md`) are the old app's: one `.favorites.json` per
+  folder, a JSON list of file names, which **both apps write**. `GalleryFavorites` (Core) is the only reader and writer of it;
+  `OldAppFavoritesContractTests` holds a copy of the old class, and the bytes of both are equal. Any change of the format starts there.
+  - **The file is read again right before each change**, the entries of files that are gone are dropped in the same write, and an empty
+    list deletes the file. A damaged file is set aside as `.favorites.json.bad`; one that cannot be read is never replaced. When the
+    folder cannot be listed nothing is written, or an unplugged drive would empty its lists.
+  - **`IGalleryList` owns them, reads and writes** (`GalleryListState.Favorites`, `SetFavoritesAsync`), so every window shows the same
+    stars. A look notes each file's size and time from the folder's listing and reads only what is new or changed; one in use keeps
+    what was known of its folder.
+  - **The order rule:** `GalleryList._turn` is held by a look from before it reads the favorites files until `Current` is replaced, and
+    by a save from before it reads its file until then. `Replace` is the only place that writes `Current`, always with the favorites as
+    they are known at that moment. After a save the folder has no size and time (`Seen` is null), so a look that had listed it before
+    asks the file itself: it can take no star back. The folders are listed without the turn, because that takes seconds.
+  - **A star shows when it is saved, not before** (unlike a mark): `GallerySession.FavoriteAsync` asks the list, and the flags of the items
+    follow `Current`. The save takes milliseconds, so there is no layer of stars that are only asked for. Why one failed is said on
+    the page (`.ga-favorite-problem`) and in the viewer.
+  - "Favorites only" is a filter like the others: counted ("N without a star"), saved (`galleryView.favoritesOnly`), undone by "Show
+    all". Only while it is on do the favorites belong to the `Basis`: otherwise a star arranges nothing anew.
+  - The bar's button gives stars to a mixed selection (`FavoriteToggle`); "Select N favorites" selects those that are shown.
+- Not there yet: generation data (#78), deleting and copying (#79), "Add to" (#80).
 
 ## Settings: folders and keys
 

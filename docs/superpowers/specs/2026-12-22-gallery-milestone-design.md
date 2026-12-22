@@ -278,7 +278,45 @@ Review round 1 (2026-12-22):
   3. Switch the grouping between Day and None again and again while the list scrolls, and count the tiles in every frame: never more
      than 480, and the view is full of tiles afterwards although nobody scrolls any more.
 
-### #77 to #84
+### #77 Favorites
+
+Parts: `GalleryFavorites` (Core: the file), `GalleryRead.FavoriteLists`, the favorites in `IGalleryList` and its state, "Favorites only"
+in `GalleryViewSetting` and `GalleryArrange`, the star in `GalleryTile`, the bar and the viewer (which asks for it, as for a mark).
+
+As built (2026-12-22): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Keeps each folder's list in memory for as long as it runs | Reads the file again before each change, and at each look when its size or time is another one | The other app writes it too |
+| A file that cannot be read, or is damaged, counts as "no favorites", and the next star overwrites it | One that cannot be read is never replaced, and the user is told why; a damaged one is set aside as `.favorites.json.bad` | A file that was locked for a moment lost its folder's stars |
+| Drops the entries of files that are gone when a folder is loaded | Drops them with the next change of that folder | Reading writes nothing into the folders |
+| A mixed selection is unmarked | A mixed selection gets stars | The shared button's rule in every module |
+| "★ Favorites Only" is not saved | Saved like every choice of the toolbar, and what it hides is said with a number | #76 |
+| "Select All Favorites" | "Select 12 favorites": those that are shown | SFW mode and the filters hold for it too |
+
+- The star sits in the tile's lower right corner: the checkbox has the upper left one, "▶ video" and "NSFW" the upper right.
+- A star looks up only the paths whose star changed. Asking for each of 32,000 files took longer than all the rest of a click.
+- A save that finds a file of a folder gone saves nothing in that folder, as with the ratings of a dataset, and names the file.
+
+Measured headless in a debug build, from the click on a star to the frame that shows it, with the save in between, 80 to 240 clicks each:
+
+| Files | Median of 20 clicks | Slowest |
+|---|---|---|
+| 6,355 in 61 folders | 14 to 25 ms | 69 ms |
+| 32,000 in 660 folders, 3,300 favorites | 26 to 44 ms | 104 ms |
+| 32,000 in one folder, 800 favorites | 64 to 70 ms | 132 ms |
+
+A folder is listed at each click, to drop the entries of files that are gone; that is the third row. 300 selected files in 20 folders: 0.2 to
+0.4 s.
+
+Known limits:
+
+- The old app keeps each folder's list in memory while it runs: a star set in Studio meanwhile does not show there, and the old app's next
+  change in that folder writes its own list over it.
+- A file that is listed under a linked folder's path gets its star in the list of that path's folder.
+- The star of a file that was moved or renamed outside Studio stays behind, and is dropped at the next change in its old folder.
+
+### #78 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 
