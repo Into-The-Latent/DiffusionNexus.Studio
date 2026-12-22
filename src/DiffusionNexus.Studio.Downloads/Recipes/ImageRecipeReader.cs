@@ -35,24 +35,27 @@ internal static class ImageRecipeReader
     /// generation data, never the recipe — and the file stays cached, so a throw here would fail that
     /// image on every later paste.
     /// </summary>
-    public static ImageRecipeData FromTexts(RecipeFileText file)
+    public static ImageRecipeData FromTexts(RecipeFileText file) => FromTexts(file, out _);
+
+    /// <summary>
+    /// <paramref name="denoise"/> is handed out beside the data (#78): <see cref="ImageRecipeData"/> is saved in
+    /// <c>recipe.json</c>, whose layout both apps share, so it gets no field for it. It follows the source rule of the
+    /// other settings.
+    /// </summary>
+    internal static ImageRecipeData FromTexts(RecipeFileText file, out double? denoise)
     {
         try
         {
-            return FromTextsCore(file, out _);
+            return FromTextsCore(file, out denoise);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            denoise = null;
             return ImageRecipeData.Empty(file.Format, $"The generation data in the file could not be read ({ex.Message}).");
         }
     }
 
-    /// <summary>
-    /// What <see cref="FromTexts"/> guards; an exception of a reader comes out here. <paramref name="denoise"/> is handed
-    /// out beside the data (#78): <see cref="ImageRecipeData"/> is saved in <c>recipe.json</c>, whose layout both apps
-    /// share, so it gets no field for it. It follows the source rule of the other settings.
-    /// </summary>
-    internal static ImageRecipeData FromTextsCore(RecipeFileText file, out double? denoise)
+    private static ImageRecipeData FromTextsCore(RecipeFileText file, out double? denoise)
     {
         denoise = null;
         string? readError = null;

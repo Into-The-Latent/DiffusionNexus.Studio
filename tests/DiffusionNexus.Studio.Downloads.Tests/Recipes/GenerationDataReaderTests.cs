@@ -140,6 +140,35 @@ public sealed class GenerationDataReaderTests : IDisposable
         ShouldBeEmpty(GenerationDataReader.Read(Write("x.jpg", [0xFF, 0xD8, 0xFF, 0xD9])), GenerationReadState.NoData);
     }
 
+    // Phones and cameras write their own words there.
+    [Theory]
+    [InlineData("Screenshot")]
+    [InlineData("Beach, Negative prompt: none")]
+    public void ACamerasComment_IsNoPrompt(string comment)
+    {
+        var words = Encoding.BigEndianUnicode.GetBytes(comment);
+
+        ShouldBeNoPrompt(GenerationDataReader.Read(Write("x.jpg", RecipeTestFiles.JpegWithUserComment(false, "UNICODE\0"u8.ToArray(), words))));
+        ShouldBeNoPrompt(GenerationDataReader.Read(Write("x.png", RecipeTestFiles.PngWithExif(RecipeTestFiles.TiffWithUserComment(false, "UNICODE\0"u8.ToArray(), words)))));
+
+        // A PNG's own settings text is no camera's, and one setting is enough for a comment.
+        ReadPng(("parameters", comment)).Data.Prompt.Should().NotBeNullOrEmpty();
+        GenerationDataReader.Read(Write("y.jpg", RecipeTestFiles.JpegWithUserComment(false, "UNICODE\0"u8.ToArray(),
+            Encoding.BigEndianUnicode.GetBytes(comment + "\nSteps: 20")))).Data.Prompt.Should().NotBeNullOrEmpty();
+
+        static void ShouldBeNoPrompt(GenerationRead read)
+        {
+            ShouldBeEmpty(read, GenerationReadState.NoData);
+            (read.Data.Prompt, read.Data.NegativePrompt, read.Data.SourceNote).Should().Be((null, null, null));
+        }
+    }
+
+    [Fact]
+    public void ABlankPrompt_IsNoData()
+    {
+        ReadPng(("parameters", "Negative prompt:  ")).State.Should().Be(GenerationReadState.NoData);
+    }
+
     [Theory]
     [InlineData("x.webp", new byte[] { 0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20 })]
     [InlineData("x.mp4", new byte[] { 0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D })]
@@ -166,7 +195,10 @@ public sealed class GenerationDataReaderTests : IDisposable
 
         using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            ShouldBeNotReadable(GenerationDataReader.Read(path));
+            var read = GenerationDataReader.Read(path);
+            ShouldBeNotReadable(read, isFileFault: true);
+            read.Error.Should().Contain("'x.png'").And.NotContain(Path.GetFileName(_dir), "it is said on the screen");
+            read.Data.ReadError.Should().Be(read.Error);
         }
 
         GenerationDataReader.Read(path).State.Should().Be(GenerationReadState.Read);
@@ -175,10 +207,11 @@ public sealed class GenerationDataReaderTests : IDisposable
     [Fact]
     public void AFileThatIsGone_OrAPathThatIsNone_IsNotReadable()
     {
-        ShouldBeNotReadable(GenerationDataReader.Read(Path.Combine(_dir, "gone.png")));
-        ShouldBeNotReadable(GenerationDataReader.Read(_dir));
-        ShouldBeNotReadable(GenerationDataReader.Read(""));
-        ShouldBeNotReadable(GenerationDataReader.Read(Path.Combine(_dir, "a\0b.png")));
+        ShouldBeNotReadable(GenerationDataReader.Read(Path.Combine(_dir, "gone.png")), isFileFault: true);
+        ShouldBeNotReadable(GenerationDataReader.Read(_dir), isFileFault: true);
+        ShouldBeNotReadable(GenerationDataReader.Read(_dir + Path.DirectorySeparatorChar), isFileFault: true);
+        ShouldBeNotReadable(GenerationDataReader.Read(""), isFileFault: true);
+        ShouldBeNotReadable(GenerationDataReader.Read(Path.Combine(_dir, "a\0b.png")), isFileFault: true);
     }
 
     [Theory]
@@ -187,7 +220,9 @@ public sealed class GenerationDataReaderTests : IDisposable
     [InlineData("""{"1":{"class_type":"KSampler","inputs":{"cfg":NaN}}}""")] // ComfyUI writes a bare NaN; it is no JSON (a known limit)
     public void AGraphThatIsNoJson_IsNotReadable_UnlessTheTextFillsIn(string graph)
     {
-        ShouldBeNotReadable(ReadPng(("prompt", graph)));
+        var alone = ReadPng(("prompt", graph));
+        ShouldBeNotReadable(alone, isFileFault: false);
+        alone.Error.Should().StartWith("The ComfyUI workflow in the file could not be read (");
 
         var read = ReadPng(("prompt", graph), ("parameters", SettingsText));
         read.State.Should().Be(GenerationReadState.Read);
@@ -201,12 +236,14 @@ public sealed class GenerationDataReaderTests : IDisposable
     {
         var read = ReadPng(("prompt", """{"1":5}"""));
 
-        ShouldBeNotReadable(read);
+        ShouldBeNotReadable(read, isFileFault: false);
+        read.Error.Should().StartWith("The generation data in the file could not be read (");
         read.Data.Format.Should().Be(RecipeFileFormat.Png);
     }
 
-    private static void ShouldBeNotReadable(GenerationRead read)
+    private static void ShouldBeNotReadable(GenerationRead read, bool isFileFault)
     {
+        read.IsFileFault.Should().Be(isFileFault);
         read.State.Should().Be(GenerationReadState.NotReadable);
         read.Error.Should().NotBeNullOrWhiteSpace();
         read.Denoise.Should().BeNull();
