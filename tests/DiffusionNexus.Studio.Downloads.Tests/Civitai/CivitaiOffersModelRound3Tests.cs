@@ -80,7 +80,7 @@ public sealed class CivitaiOffersModelRound3Tests
         v2.Files.Single(f => f.FileId == CkFp8).State.Should().Be(OfferState.Installed);
         v2.Files.Single(f => f.FileId == CkPrimary).State.Should().Be(OfferState.Free, "the user holds the fp8, never had the fp16");
         v2.State.Should().Be(OfferState.Free, "the version is its own file's");
-        (await Offers().RequestsAsync([new OfferPick(Offers().OfferFor(_checkpoint, InstalledLoras.None), [CkV2])], null, false, "x"))
+        (await Offers().RequestsAsync([new OfferPick(Offers().OfferFor(_checkpoint, InstalledLoras.None), [CkV2])], TargetChoice.AsSet, "x"))
             .Requests.Should().ContainSingle("the fp16 can be downloaded");
     }
 
@@ -106,7 +106,7 @@ public sealed class CivitaiOffersModelRound3Tests
 
         (await Offers().FindAsync(LoraLink)).Should().Be(new OfferAnswer(null, OfferProblem.LibraryNotReady, CivitaiOffers.LibraryUnreadableText));
         (await Offers().RefreshAsync(lora)).Text.Should().Be(CivitaiOffers.LibraryUnreadableText);
-        var act = () => Offers().RequestsAsync([new OfferPick(lora, [V1])], null, true, "x");
+        var act = () => Offers().RequestsAsync([new OfferPick(lora, [V1])], TargetChoice.AsSet, "x");
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be(CivitaiOffers.LibraryUnreadableText);
 
         (await Offers().FindAsync(CheckpointLink)).Problem.Should().Be(OfferProblem.None, "a model goes on");

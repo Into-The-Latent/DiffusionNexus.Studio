@@ -441,16 +441,17 @@ public sealed class CivitaiOffers(
     }
 
     public Task<OfferRequests> RequestsAsync(
-        ModelOffer offer, IReadOnlyCollection<int> versionIds, string? folder, bool sort, string askedBy, CancellationToken ct = default)
+        ModelOffer offer, IReadOnlyCollection<int> versionIds, TargetChoice target, string askedBy, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(offer);
         ArgumentNullException.ThrowIfNull(versionIds);
-        return RequestsAsync([new OfferPick(offer, versionIds)], folder, sort, askedBy, ct);
+        return RequestsAsync([new OfferPick(offer, versionIds)], target, askedBy, ct);
     }
 
-    public async Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, string? folder, bool sort, string askedBy, CancellationToken ct = default)
+    public async Task<OfferRequests> RequestsAsync(IReadOnlyList<OfferPick> picks, TargetChoice target, string askedBy, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(picks);
+        ArgumentNullException.ThrowIfNull(target);
         foreach (var pick in picks)
         {
             ArgumentNullException.ThrowIfNull(pick);
@@ -491,7 +492,7 @@ public sealed class CivitaiOffers(
         var finished = Finished();
         var current = (await settings.LoadAsync(ct).ConfigureAwait(false)).Settings;
         var loraRoot = anyLora
-            ? folder ?? DownloadFolders.ForLoras(current) ?? throw new InvalidOperationException("No LoRA folder is set.")
+            ? LoraRoot(target, current) ?? throw new InvalidOperationException("No LoRA folder is set.")
             : null;
 
         // One file asked for in all is refused with its sentence; of several, the installed ones are left out and named.
@@ -524,7 +525,7 @@ public sealed class CivitaiOffers(
                     }
 
                     if (file is not null)
-                        requests.Add(Request(offer, version, file, Target(loraRoot!, version.BaseModel, offer.Category, sort, current), askedBy)
+                        requests.Add(Request(offer, version, file, LoraTarget(loraRoot!, version.BaseModel, offer.Category, target, current), askedBy)
                             with { Payload = JsonSerializer.Serialize(CivitaiLoraMapper.ToLora(model, version, file)) });
                     continue;
                 }
@@ -539,7 +540,7 @@ public sealed class CivitaiOffers(
                     var kind = pick.Kind
                         ?? versionOffer.Files.FirstOrDefault(f => f.FileId == file.Id)?.ProposedKind
                         ?? throw new OfferRefusedException(OfferProblem.NotALora, NoKindText);
-                    var target = ModelKinds.TargetDirectory(current, kind, folder) ?? throw new InvalidOperationException("No model folder is set.");
+                    var directory = ModelKinds.TargetDirectory(current, kind, target) ?? throw new InvalidOperationException("No model folder is set.");
 
                     if (IsDownloaded(model.Type, version, file, installed, finished))
                     {
@@ -551,7 +552,7 @@ public sealed class CivitaiOffers(
                     }
 
                     var label = Label(file);
-                    var request = Request(offer, version, file, target, askedBy);
+                    var request = Request(offer, version, file, directory, askedBy);
                     requests.Add(request with
                     {
                         Kind = kind,
@@ -609,18 +610,26 @@ public sealed class CivitaiOffers(
             CivitaiModelId = offer.ModelId,
         };
 
-    public async Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, string? folder, bool sort, CancellationToken ct = default)
+    public async Task<string?> TargetDirectoryAsync(ModelOffer offer, VersionOffer version, TargetChoice target, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(offer);
         ArgumentNullException.ThrowIfNull(version);
+        ArgumentNullException.ThrowIfNull(target);
 
         var current = (await settings.LoadAsync(ct).ConfigureAwait(false)).Settings;
-        var root = folder ?? DownloadFolders.ForLoras(current);
-        return root is null ? null : Target(root, version.BaseModel, offer.Category, sort, current);
+        return LoraRoot(target, current) is { } root ? LoraTarget(root, version.BaseModel, offer.Category, target, current) : null;
     }
 
-    private static string Target(string root, string? baseModel, string? category, bool sort, StudioSettings current) =>
-        sort ? LoraFolderRule.TargetDirectory(root, baseModel, category, current.LoraSortByBaseModel, current.LoraSortByCategory) : root;
+    /// <summary>The folder a LoRA goes into or below: the choice's own, else the settings'; null when there is none.</summary>
+    private static string? LoraRoot(TargetChoice target, StudioSettings current) => target.Folder ?? DownloadFolders.ForLoras(current);
+
+    /// <summary>What a choice means for a LoRA (#71): the settings' two ticks, the folder itself, or the choice's own two ticks.</summary>
+    private static string LoraTarget(string root, string? baseModel, string? category, TargetChoice target, StudioSettings current) => target.Rule switch
+    {
+        TargetRule.AsSet => LoraFolderRule.TargetDirectory(root, baseModel, category, current.LoraSortByBaseModel, current.LoraSortByCategory),
+        TargetRule.Below => LoraFolderRule.TargetDirectory(root, baseModel, category, target.ByBaseModel, target.ByCategory),
+        _ => root,
+    };
 
     /// <summary>The same file is the same download, whoever asks: by Civitai's file id, else by the version.</summary>
     private static string RequestKey(CivitaiModelVersion version, CivitaiModelFile? file) =>

@@ -69,11 +69,11 @@ public sealed class CivitaiOffersModelKindTests
         offer.ProposedKind.Should().Be(DownloadKind.Checkpoint, "the page's proposal stays its newest version's (cards, the dialog of several)");
         offer.Versions.Single(v => v.VersionId == Older).ProposedKind.Should().BeNull("a Flux.1 D \"Checkpoint\" is mostly the diffusion model alone");
 
-        var act = () => Offers().RequestsAsync([new OfferPick(offer, [Older])], null, false, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [Older])], TargetChoice.AsSet, "a link");
         var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
         (refused.Problem, refused.Message).Should().Be((OfferProblem.NotALora, "Choose what kind of model this is."));
 
-        var chosen = await Offers().RequestsAsync([new OfferPick(offer, [Older]) { Kind = DownloadKind.DiffusionModel }], null, false, "a link");
+        var chosen = await Offers().RequestsAsync([new OfferPick(offer, [Older]) { Kind = DownloadKind.DiffusionModel }], TargetChoice.AsSet, "a link");
         chosen.Requests.Single().TargetDirectory.Should().Be(Path.Combine(Models, "diffusion_models"));
     }
 
@@ -86,7 +86,7 @@ public sealed class CivitaiOffersModelKindTests
         var offer = (await Offers().FindAsync(PageId)).Offer!;
         _library.Invocations.Clear();
 
-        var act = () => Offers().RequestsAsync([new OfferPick(offer, [Newest, Older])], null, false, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [Newest, Older])], TargetChoice.AsSet, "a link");
 
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
         _library.Verify(l => l.GetInstalledAsync(It.IsAny<CancellationToken>()), Times.Never());
@@ -102,7 +102,7 @@ public sealed class CivitaiOffersModelKindTests
         offer.ProposedKind.Should().Be(DownloadKind.DiffusionModel, "the newest version's file is a GGUF");
         offer.Versions.Single(v => v.VersionId == Older).ProposedKind.Should().Be(DownloadKind.Checkpoint);
 
-        var request = (await Offers().RequestsAsync([new OfferPick(offer, [Older])], null, false, "a link")).Requests.Single();
+        var request = (await Offers().RequestsAsync([new OfferPick(offer, [Older])], TargetChoice.AsSet, "a link")).Requests.Single();
         (request.FileName, request.Kind, request.TargetDirectory).Should().Be(("oldXL.safetensors", DownloadKind.Checkpoint, Path.Combine(Models, "checkpoints")));
     }
 
@@ -112,7 +112,7 @@ public sealed class CivitaiOffersModelKindTests
         Page(Mixed("Flux.1 D", "flux-Q8_0.gguf", "SDXL 1.0", "oldXL.safetensors"));
         var offer = (await Offers().FindAsync(PageId)).Offer!;
 
-        var requests = (await Offers().RequestsAsync([new OfferPick(offer, [Newest, Older])], null, false, "a link")).Requests;
+        var requests = (await Offers().RequestsAsync([new OfferPick(offer, [Newest, Older])], TargetChoice.AsSet, "a link")).Requests;
 
         requests.Select(r => (r.FileName, r.Kind, r.TargetDirectory)).Should().Equal(
             ("flux-Q8_0.gguf", DownloadKind.DiffusionModel, Path.Combine(Models, "diffusion_models")),
@@ -121,7 +121,7 @@ public sealed class CivitaiOffersModelKindTests
         // A version without a proposal among them refuses the whole call: nothing is guessed.
         Page(Mixed("SDXL 1.0", "newXL.safetensors", "Flux.1 D", "fluxDev_fp8.safetensors"));
         var mixed = (await Offers().FindAsync(PageId)).Offer!;
-        var act = () => Offers().RequestsAsync([new OfferPick(mixed, [Newest, Older])], null, false, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(mixed, [Newest, Older])], TargetChoice.AsSet, "a link");
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
     }
 
@@ -135,7 +135,7 @@ public sealed class CivitaiOffersModelKindTests
         Page(Mixed(newestBase, newestFile, olderBase, olderFile));
         var offer = Offers().OfferFor(Mixed(newestBase, newestFile, olderBase, olderFile), InstalledLoras.None);
 
-        var request = (await Offers().RequestsAsync([new OfferPick(offer, [Newest])], null, false, "Browse")).Requests.Single();
+        var request = (await Offers().RequestsAsync([new OfferPick(offer, [Newest])], TargetChoice.AsSet, "Browse")).Requests.Single();
 
         (request.FileName, request.Kind, request.TargetDirectory).Should().Be((newestFile, kind, Path.Combine(Models, subfolder)));
     }
@@ -174,7 +174,7 @@ public sealed class CivitaiOffersModelKindTests
         _civitai.Setup(c => c.GetModelAsync(901, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => WithExtras());
         var offer = (await Offers().FindAsync("https://civitai.com/models/901")).Offer!;
 
-        var made = await Offers().RequestsAsync([new OfferPick(offer, [9011]) { FileIds = [1, 2] }], null, false, "a link");
+        var made = await Offers().RequestsAsync([new OfferPick(offer, [9011]) { FileIds = [1, 2] }], TargetChoice.AsSet, "a link");
 
         made.Requests.Select(r => (r.FileName, r.TargetDirectory)).Should().Equal(("CounterfeitV30_v30.safetensors", Path.Combine(Models, "checkpoints")));
     }
@@ -261,10 +261,10 @@ public sealed class CivitaiOffersModelKindTests
         _civitai.Setup(c => c.GetModelAsync(77, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => WithFileType("Checkpoint", "Other"));
         var offer = (await Offers().FindAsync("https://civitai.com/models/77")).Offer!;
 
-        var act = () => Offers().RequestsAsync([new OfferPick(offer, [770]) { FileIds = [2] }], null, false, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [770]) { FileIds = [2] }], TargetChoice.AsSet, "a link");
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
 
-        var chosen = await Offers().RequestsAsync([new OfferPick(offer, [770]) { FileIds = [2], Kind = DownloadKind.TextEncoder }], null, false, "a link");
+        var chosen = await Offers().RequestsAsync([new OfferPick(offer, [770]) { FileIds = [2], Kind = DownloadKind.TextEncoder }], TargetChoice.AsSet, "a link");
         chosen.Requests.Single().TargetDirectory.Should().Be(Path.Combine(Models, "text_encoders"));
     }
 
@@ -300,7 +300,7 @@ public sealed class CivitaiOffersModelKindTests
             ("UnholyDesireMixSinisterAesthetic_V5_Illustrious_unet.safetensors", null));
 
         // One click with the UNet ticked alone asks for a kind: it never goes into checkpoints.
-        var act = () => Offers().RequestsAsync([new OfferPick(offer, [3345155]) { FileIds = [3232187] }], null, false, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [3345155]) { FileIds = [3232187] }], TargetChoice.AsSet, "a link");
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
     }
 
@@ -325,13 +325,13 @@ public sealed class CivitaiOffersModelKindTests
         _civitai.Setup(c => c.GetModelAsync(901, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => WithExtras(baseModel: "Flux.1 D"));
         var offer = (await Offers().FindAsync("https://civitai.com/models/901")).Offer!;
 
-        var gguf = (await Offers().RequestsAsync([new OfferPick(offer, [9011]) { FileIds = [8] }], null, false, "a link")).Requests.Single();
+        var gguf = (await Offers().RequestsAsync([new OfferPick(offer, [9011]) { FileIds = [8] }], TargetChoice.AsSet, "a link")).Requests.Single();
         gguf.TargetDirectory.Should().Be(Path.Combine(Models, "diffusion_models"));
 
-        var both = () => Offers().RequestsAsync([new OfferPick(offer, [9011]) { FileIds = [1, 8] }], null, false, "a link");
+        var both = () => Offers().RequestsAsync([new OfferPick(offer, [9011]) { FileIds = [1, 8] }], TargetChoice.AsSet, "a link");
         (await both.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
 
-        var chosen = await Offers().RequestsAsync([new OfferPick(offer, [9011]) { FileIds = [1, 8], Kind = DownloadKind.DiffusionModel }], null, false, "a link");
+        var chosen = await Offers().RequestsAsync([new OfferPick(offer, [9011]) { FileIds = [1, 8], Kind = DownloadKind.DiffusionModel }], TargetChoice.AsSet, "a link");
         chosen.Requests.Should().HaveCount(2).And.OnlyContain(r => r.Kind == DownloadKind.DiffusionModel);
     }
 }

@@ -193,7 +193,7 @@ public sealed class DownloadDialogTests : BunitContext
 
         cut.WaitForAssertion(() => cut.Find(".dest .path").TextContent.Should().Be(@"Y:\Second\Flux.1 D\Character"));
         Go(cut).Click();
-        cut.WaitForAssertion(() => _offers.RequestCalls.Should().ContainSingle().Which.Folder.Should().Be(@"Y:\Second"));
+        cut.WaitForAssertion(() => _offers.RequestCalls.Should().ContainSingle().Which.Target.Should().Be(TargetChoice.Below(@"Y:\Second", true, true)));
     }
 
     [Fact]
@@ -305,7 +305,7 @@ public sealed class DownloadDialogTests : BunitContext
         cut.WaitForAssertion(() => _added.Should().Be(2));
         var call = _offers.RequestCalls.Single();
         call.Versions.Should().BeEquivalentTo([101, 100]);
-        (call.Folder, call.Sort, call.AskedBy).Should().Be((null, true, "a link"));
+        (call.Target, call.AskedBy).Should().Be((TargetChoice.Below(null, true, true), "a link"));
         _downloads.Added.Single().Should().HaveCount(2);
     }
 
@@ -687,7 +687,7 @@ public sealed class DownloadDialogTests : BunitContext
 
         cut.WaitForAssertion(() => _added.Should().Be(1));
         var call = _offers.RequestCalls.Single();
-        (call.Folder, call.Sort, call.AskedBy).Should().Be((Beside, false, "LoRA Viewer"));
+        (call.Target, call.AskedBy).Should().Be((TargetChoice.Below(Beside, false, false), "LoRA Viewer"));
         call.Versions.Should().Equal(101);
     }
 
@@ -719,7 +719,7 @@ public sealed class DownloadDialogTests : BunitContext
         Go(cut).Click();
         cut.WaitForAssertion(() => _added.Should().Be(1));
         var call = _offers.RequestCalls.Single();
-        (call.Folder, call.Sort).Should().Be((null, true));
+        call.Target.Should().Be(TargetChoice.Below(null, true, true));
     }
 
     [Fact]
@@ -949,8 +949,8 @@ public sealed class DownloadDialogTests : BunitContext
         pick.VersionIds.Should().Equal(5002);
         pick.FileIds.Should().BeEquivalentTo([50021, 50022]);
         pick.Kind.Should().Be(DownloadKind.DiffusionModel);
-        _offers.RequestCalls.Single().Should().Match<(ModelOffer Offer, IReadOnlyCollection<int> Versions, string? Folder, bool Sort, string AskedBy)>(
-            c => c.Folder == null && !c.Sort && c.AskedBy == "a link");
+        _offers.RequestCalls.Single().Should().Match<(ModelOffer Offer, IReadOnlyCollection<int> Versions, TargetChoice Target, string AskedBy)>(
+            c => c.Target == TargetChoice.AsSet && c.AskedBy == "a link");
         _downloads.Added.Single().Should().OnlyContain(r => r.Kind == DownloadKind.DiffusionModel && r.TargetDirectory == Models + @"\diffusion_models");
     }
 
@@ -1097,8 +1097,8 @@ public sealed class DownloadDialogTests : BunitContext
         Go(cut).Click();
 
         cut.WaitForAssertion(() => _added.Should().Be(1));
-        _hf.RequestCalls.Should().ContainSingle().Which.Should().Match<(HuggingFaceOffer Offer, DownloadKind Kind, string? Folder, string AskedBy)>(
-            c => c.Kind == DownloadKind.TextEncoder && c.Folder == null && c.AskedBy == "a link");
+        _hf.RequestCalls.Should().ContainSingle().Which.Should().Match<(HuggingFaceOffer Offer, DownloadKind Kind, TargetChoice Target, string AskedBy)>(
+            c => c.Kind == DownloadKind.TextEncoder && c.Target == TargetChoice.AsSet && c.AskedBy == "a link");
         var request = _downloads.Added.Should().ContainSingle().Which.Should().ContainSingle().Subject;
         request.Kind.Should().Be(DownloadKind.TextEncoder);
         request.Auth.Should().Be(DownloadAuth.HuggingFace);

@@ -496,7 +496,15 @@ else if (_offer is { } model)
     /// model with a kind); null when no model folder is set.
     /// </summary>
     private string? ModelTarget =>
-        _folder ?? (HasKind && _kind is { } kind ? ModelKinds.TargetDirectory(_settings, kind, null) : DownloadFolders.ForModels(_settings));
+        _folder ?? (HasKind && _kind is { } kind ? ModelKinds.TargetDirectory(_settings, kind, TargetChoice.AsSet) : DownloadFolders.ForModels(_settings));
+
+    /// <summary>Where the ticked LoRAs go, as the offers take it (#71).</summary>
+    private TargetChoice LoraChoice => _sort
+        ? TargetChoice.Below(_folder, _settings.LoraSortByBaseModel, _settings.LoraSortByCategory)
+        : TargetChoice.Below(_folder, false, false);
+
+    /// <summary>Where a model's or a Hugging Face file goes, as the offers take it (#71).</summary>
+    private TargetChoice ModelChoice => _folder is null ? TargetChoice.AsSet : TargetChoice.Exactly(_folder);
 
     /// <summary>The folder the drive's room is asked for, and the files go to; null when there is none.</summary>
     private string? Where =>
@@ -723,7 +731,7 @@ else if (_offer is { } model)
         var version = Ticked.FirstOrDefault()
             ?? offer.Versions.FirstOrDefault(v => v.VersionId == offer.LinkedVersionId)
             ?? offer.Versions[0];
-        _target = await Offers.TargetDirectoryAsync(offer, version, _folder, _sort);
+        _target = await Offers.TargetDirectoryAsync(offer, version, LoraChoice);
     }
 
     private void TickModel(ModelOffer model, ChangeEventArgs e)
@@ -886,12 +894,12 @@ else if (_offer is { } model)
                     FileIds = [.. files.Select(f => f.File.FileId)],
                     Kind = _kind,
                 };
-                await AddAsync(() => Offers.RequestsAsync([pick], _folder, sort: false, Ask.AskedBy), [.. files.Select(f => (offer.ModelId, f.Version.VersionId))]);
+                await AddAsync(() => Offers.RequestsAsync([pick], ModelChoice, Ask.AskedBy), [.. files.Select(f => (offer.ModelId, f.Version.VersionId))]);
                 return;
             }
 
             var asked = Ticked.Select(v => (offer.ModelId, v.VersionId)).ToList();
-            await AddAsync(() => Offers.RequestsAsync(offer, [.. asked.Select(a => a.VersionId)], _folder, _sort, Ask.AskedBy), asked);
+            await AddAsync(() => Offers.RequestsAsync(offer, [.. asked.Select(a => a.VersionId)], LoraChoice, Ask.AskedBy), asked);
         }
         catch (Exception ex)
         {
@@ -909,7 +917,7 @@ else if (_offer is { } model)
 
         try
         {
-            var request = await HuggingFace.RequestAsync(hf, kind, _folder, Ask.AskedBy);
+            var request = await HuggingFace.RequestAsync(hf, kind, ModelChoice, Ask.AskedBy);
             _error = null;
             await Downloads.AddAsync([request]);
             await OnAdded.InvokeAsync(new DownloadsAdded(1, []));
@@ -934,7 +942,7 @@ else if (_offer is { } model)
             var models = SeveralAreModels;
             var ticked = SeveralRows().Where(r => IsTickable(r.Offer, r.Version, models) && _tickedModels.Contains(r.Offer.ModelId)).ToList();
             await AddAsync(
-                () => Offers.RequestsAsync([.. ticked.Select(r => new OfferPick(r.Offer, [r.Version.VersionId]))], _folder, models ? false : _sort, Ask.AskedBy),
+                () => Offers.RequestsAsync([.. ticked.Select(r => new OfferPick(r.Offer, [r.Version.VersionId]))], models ? ModelChoice : LoraChoice, Ask.AskedBy),
                 [.. ticked.Select(r => (r.Offer.ModelId, r.Version.VersionId))]);
         }
         catch (Exception ex)

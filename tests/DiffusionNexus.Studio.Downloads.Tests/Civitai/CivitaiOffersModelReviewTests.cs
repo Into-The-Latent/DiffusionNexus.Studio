@@ -73,20 +73,20 @@ public sealed class CivitaiOffersModelReviewTests
     public async Task AModelFileAlreadyDownloaded_IsRefused_SayingDownloaded_ALoraStillSaysLibrary()
     {
         var offer = await OfferAsync();
-        var first = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link")).Requests.Single();
+        var first = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "a link")).Requests.Single();
         _queue = new DownloadsSnapshot([Done(first)], false);
 
-        var again = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link");
+        var again = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "a link");
         var refused = (await again.Should().ThrowAsync<OfferRefusedException>()).Which;
         (refused.Problem, refused.Message).Should().Be((OfferProblem.AlreadyInstalled, "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded."));
         CivitaiOffers.AlreadyDownloadedText("ZImage Turbo", "v2").Should().Be("ZImage Turbo v2 is already downloaded.");
 
         // The other file of that version is still free and can be asked for (B1).
-        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { FileIds = [CkFp8] }], null, false, "a link")).Requests.Should().ContainSingle();
+        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { FileIds = [CkFp8] }], TargetChoice.AsSet, "a link")).Requests.Should().ContainSingle();
 
         _installed = () => new InstalledLoras(new HashSet<int> { V2 }, new HashSet<string>(StringComparer.Ordinal));
         var lora = Offers().OfferFor(Model(), InstalledLoras.None);
-        var loraAgain = () => Offers().RequestsAsync([new OfferPick(lora, [V2])], null, true, "a link");
+        var loraAgain = () => Offers().RequestsAsync([new OfferPick(lora, [V2])], TargetChoice.AsSet, "a link");
         (await loraAgain.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Mihaila Krea V2 is already in your library.");
     }
 
@@ -106,7 +106,7 @@ public sealed class CivitaiOffersModelReviewTests
         v2.Files.Select(f => f.FileId).Should().Equal(CkFp8, CkGguf);
         v2.Files.Select(f => f.IsPrimary).Should().Equal(true, false);
 
-        var made = await Offers().RequestsAsync([new OfferPick(await OfferAsync(), [CkV2])], null, false, "Browse");
+        var made = await Offers().RequestsAsync([new OfferPick(await OfferAsync(), [CkV2])], TargetChoice.AsSet, "Browse");
         made.Requests.Single().FileName.Should().Be("ZImage fp8.safetensors", "the one click takes the model's own file, never the zip");
     }
 
@@ -129,7 +129,7 @@ public sealed class CivitaiOffersModelReviewTests
         (v2.FileName, v2.State).Should().Be(("zipped-a.safetensors", OfferState.Free));
         offer.ProposedKind.Should().Be(DownloadKind.Checkpoint, "the proposal reads the model's own file, not the zip");
         offer.Versions.Single(v => v.VersionId == CkV1).State.Should().Be(OfferState.NoFile, "a version without a model file has nothing to download");
-        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link")).Requests.Single().Key.Should().Be("civitai:file:2");
+        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "a link")).Requests.Single().Key.Should().Be("civitai:file:2");
     }
 
     // ---- S5: a label leaves out what Civitai named in a word Studio does not know ----
@@ -187,7 +187,7 @@ public sealed class CivitaiOffersModelReviewTests
         byHash.State.Should().Be(OfferState.Installed);
         byHash.Files.Single(f => f.FileId == CkFp8).State.Should().Be(OfferState.Free, "only the file with that hash is held");
 
-        var again = async () => await Offers().RequestsAsync([new OfferPick(await OfferAsync(), [CkV2])], null, false, "a link");
+        var again = async () => await Offers().RequestsAsync([new OfferPick(await OfferAsync(), [CkV2])], TargetChoice.AsSet, "a link");
         (await again.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.");
     }
 
@@ -201,7 +201,7 @@ public sealed class CivitaiOffersModelReviewTests
         found.Problem.Should().Be(OfferProblem.None);
         found.Offer!.Versions.Single(v => v.VersionId == CkV2).State.Should().Be(OfferState.Free);
         (await offers.RefreshAsync(found.Offer)).Problem.Should().Be(OfferProblem.None);
-        (await offers.RequestsAsync([new OfferPick(found.Offer, [CkV2])], null, false, "a link")).Requests.Should().ContainSingle();
+        (await offers.RequestsAsync([new OfferPick(found.Offer, [CkV2])], TargetChoice.AsSet, "a link")).Requests.Should().ContainSingle();
     }
 
     [Fact]

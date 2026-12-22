@@ -600,7 +600,7 @@
                 .GroupBy(r => r.Offer!.ModelId)
                 .Select(g => new OfferPick(g.First().Offer!, [.. g.Select(r => r.Version!.VersionId)]))
                 .ToList();
-            var result = await Offers.RequestsAsync(picks, folder: null, sort: true, AskedBy);
+            var result = await Offers.RequestsAsync(picks, TargetChoice.AsSet, AskedBy);
             if (result.AlreadyInstalled.Count > 0 || result.Requests.Count == 0)
             {
                 _refusal = result.AlreadyInstalled.Count > 0 ? string.Join(" ", result.AlreadyInstalled.Select(i => i.Text)) : null;

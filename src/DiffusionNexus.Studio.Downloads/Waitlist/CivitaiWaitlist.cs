@@ -26,7 +26,7 @@ internal sealed record WaitlistOptions(string File)
 
 /// <summary>
 /// The waitlist (<see cref="IWaitlist"/>, #47): a port of the old app's <c>CivitaiWaitlist</c> with two differences: the file
-/// is written whole or not at all, and a download from the list goes through <see cref="ICivitaiOffers.RequestsAsync(IReadOnlyList{OfferPick}, string?, bool, string, CancellationToken)"/>
+/// is written whole or not at all, and a download from the list goes through <see cref="ICivitaiOffers.RequestsAsync(IReadOnlyList{OfferPick}, TargetChoice, string, CancellationToken)"/>
 /// and <see cref="IDownloads.AddAsync"/> like every other download.
 /// </summary>
 /// <remarks>
@@ -749,14 +749,14 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             {
                 answer = CouldNotAdd(after.VersionId, "Civitai no longer lists this version.");
             }
-            else if (await _offers.TargetDirectoryAsync(offer, version, folder: null, sort: true, ct).ConfigureAwait(false) is null)
+            else if (await _offers.TargetDirectoryAsync(offer, version, TargetChoice.AsSet, ct).ConfigureAwait(false) is null)
             {
                 answer = new(WaitlistDownloadResult.NoLoraFolder, WaitText.NoLoraFolderText, after.VersionId);
             }
             else
             {
                 var made = await _offers.RequestsAsync(
-                    [new OfferPick(offer, [after.VersionId]) { Sha256 = after.Sha256 }], folder: null, sort: true, AskedBy, ct).ConfigureAwait(false);
+                    [new OfferPick(offer, [after.VersionId]) { Sha256 = after.Sha256 }], TargetChoice.AsSet, AskedBy, ct).ConfigureAwait(false);
                 if (made.Requests.Count == 0)
                 {
                     answer = CouldNotAdd(after.VersionId, "Civitai lists no file for it.");

@@ -99,14 +99,14 @@ public sealed class HuggingFaceOffers(HttpClient http, IApiKeys keys, IStudioSet
         : response.Content.Headers.TryGetValues(name, out var content) ? content.FirstOrDefault()
         : null;
 
-    public async Task<DownloadRequest> RequestAsync(HuggingFaceOffer offer, DownloadKind kind, string? folder, string askedBy, CancellationToken ct = default)
+    public async Task<DownloadRequest> RequestAsync(HuggingFaceOffer offer, DownloadKind kind, TargetChoice target, string askedBy, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(offer);
         if (!ModelKinds.IsModel(kind))
             throw new ArgumentException($"{kind} is not a model: a Hugging Face file downloads as a model.", nameof(kind));
 
         var current = (await settings.LoadAsync(ct).ConfigureAwait(false)).Settings;
-        var target = ModelKinds.TargetDirectory(current, kind, folder) ?? throw new InvalidOperationException("No model folder is set.");
+        var directory = ModelKinds.TargetDirectory(current, kind, target) ?? throw new InvalidOperationException("No model folder is set.");
         var file = offer.File;
 
         return new DownloadRequest
@@ -118,7 +118,7 @@ public sealed class HuggingFaceOffers(HttpClient http, IApiKeys keys, IStudioSet
             Url = file.ResolveUrl + "?download=true",
             Auth = DownloadAuth.HuggingFace,
             FileName = file.FileName,
-            TargetDirectory = target,
+            TargetDirectory = directory,
             SizeBytes = offer.SizeBytes,
             Sha256 = offer.Sha256,
             AskedBy = askedBy,

@@ -265,7 +265,7 @@
         _clickError = null;
         try
         {
-            var requests = (await Offers.RequestsAsync(offer, [newer.VersionId], folder, sort: false, AskedBy)).Requests;
+            var requests = (await Offers.RequestsAsync(offer, [newer.VersionId], TargetChoice.Exactly(folder), AskedBy)).Requests;
             if (requests.Count == 0)
             {
                 Prompt.Ask(linked, AskedBy, folder);

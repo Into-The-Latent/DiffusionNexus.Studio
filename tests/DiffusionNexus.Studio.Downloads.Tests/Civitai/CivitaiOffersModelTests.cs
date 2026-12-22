@@ -100,9 +100,9 @@ public sealed class CivitaiOffersModelTests
         var offer = await OfferAsync();
 
         (offer.IsModel, offer.ProposedKind).Should().Be((true, (DownloadKind?)null));
-        var act = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "Browse");
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "Browse");
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Message.Should().Be("Choose what kind of model this is.");
-        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { Kind = DownloadKind.DiffusionModel }], null, false, "x"))
+        (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { Kind = DownloadKind.DiffusionModel }], TargetChoice.AsSet, "x"))
             .Requests.Single().TargetDirectory.Should().Be(Path.Combine(Models, "diffusion_models"));
     }
 
@@ -171,7 +171,7 @@ public sealed class CivitaiOffersModelTests
         var offer = Offers().OfferFor(Model(type), InstalledLoras.None);
         (offer.IsLora, offer.IsModel).Should().Be((false, false));
 
-        var act = () => Offers().RequestsAsync(offer, [V2], null, sort: true, "Browse");
+        var act = () => Offers().RequestsAsync(offer, [V2], TargetChoice.AsSet, "Browse");
 
         var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
         refused.Problem.Should().Be(OfferProblem.NotALora);
@@ -186,7 +186,7 @@ public sealed class CivitaiOffersModelTests
     {
         var offer = await OfferAsync();
 
-        var request = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, sort: true, "Browse")).Requests.Single();
+        var request = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "Browse")).Requests.Single();
 
         request.TargetDirectory.Should().Be(Path.Combine(Models, "checkpoints"));
         request.Key.Should().Be($"civitai:file:{CkPrimary}");
@@ -207,7 +207,7 @@ public sealed class CivitaiOffersModelTests
     {
         var offer = await OfferAsync();
 
-        var request = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { Kind = DownloadKind.DiffusionModel }], null, false, "a link")).Requests.Single();
+        var request = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { Kind = DownloadKind.DiffusionModel }], TargetChoice.AsSet, "a link")).Requests.Single();
 
         request.Kind.Should().Be(DownloadKind.DiffusionModel);
         request.TargetDirectory.Should().Be(Path.Combine(Models, "diffusion_models"));
@@ -224,7 +224,7 @@ public sealed class CivitaiOffersModelTests
             Versions = [.. found.Versions.Select(v => v with { ProposedKind = null, Files = [.. v.Files.Select(f => f with { ProposedKind = null })] })],
         };
 
-        var act = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "a link");
 
         var refused = (await act.Should().ThrowAsync<OfferRefusedException>()).Which;
         (refused.Problem, refused.Message).Should().Be((OfferProblem.NotALora, "Choose what kind of model this is."));
@@ -236,7 +236,7 @@ public sealed class CivitaiOffersModelTests
         var offer = await OfferAsync();
 
         var requests = (await Offers().RequestsAsync(
-            [new OfferPick(offer, [CkV2, CkV1]) { FileIds = [CkGguf, CkFp8, CkV1File] }], null, false, "a link")).Requests;
+            [new OfferPick(offer, [CkV2, CkV1]) { FileIds = [CkGguf, CkFp8, CkV1File] }], TargetChoice.AsSet, "a link")).Requests;
 
         requests.Select(r => r.Key).Should().Equal($"civitai:file:{CkFp8}", $"civitai:file:{CkGguf}", $"civitai:file:{CkV1File}");
         requests[0].Url.Should().Be($"https://civitai.com/api/download/models/{CkV2}?type=Model&format=SafeTensor&fp=fp8");
@@ -257,7 +257,7 @@ public sealed class CivitaiOffersModelTests
         _keys.Civitai = "fixture-civitai-key-never-in-a-request";
         var offer = await OfferAsync();
 
-        var requests = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2, CkV1])], null, false, "a link")).Requests;
+        var requests = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2, CkV1])], TargetChoice.AsSet, "a link")).Requests;
 
         requests.Should().HaveCount(2).And.OnlyContain(r => r.Payload == null && r.Kind == DownloadKind.Checkpoint);
         JsonSerializer.Serialize(requests).Should().NotContain(_keys.Civitai);
@@ -268,9 +268,22 @@ public sealed class CivitaiOffersModelTests
     {
         var offer = await OfferAsync();
 
-        var request = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], @"Y:\Picked", sort: true, "a link")).Requests.Single();
+        var request = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.Exactly(@"Y:\Picked"), "a link")).Requests.Single();
 
         request.TargetDirectory.Should().Be(@"Y:\Picked");
+    }
+
+    [Fact]
+    public async Task ModelRequests_BelowAListedFolder_GoToTheKindsSubfolder()
+    {
+        // #71: several models of different kinds to another model folder than the default: each to its own kind's subfolder.
+        var checkpoint = await OfferAsync();
+        var vae = Offers().OfferFor(Checkpoint(type: "VAE") with { Id = 501 }, InstalledLoras.None);
+
+        var requests = (await Offers().RequestsAsync(
+            [new OfferPick(checkpoint, [CkV2]), new OfferPick(vae, [CkV2])], TargetChoice.Below(@"Y:\OtherModels", false, false), "Browse")).Requests;
+
+        requests.Select(r => r.TargetDirectory).Should().Equal(@"Y:\OtherModels\checkpoints", @"Y:\OtherModels\vae");
     }
 
     [Fact]
@@ -279,7 +292,7 @@ public sealed class CivitaiOffersModelTests
         _settings = _settings with { Imported = _settings.Imported with { BaseModelFolders = [] } };
         var offer = await OfferAsync();
 
-        var act = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "a link");
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("No model folder is set.");
     }
@@ -298,7 +311,7 @@ public sealed class CivitaiOffersModelTests
         refreshed.Problem.Should().Be(OfferProblem.None);
         offers.OfferFor(Checkpoint(), InstalledLoras.None).IsModel.Should().BeTrue();
 
-        var made = await offers.RequestsAsync([new OfferPick(found.Offer!, [CkV2])], null, false, "a link");
+        var made = await offers.RequestsAsync([new OfferPick(found.Offer!, [CkV2])], TargetChoice.AsSet, "a link");
 
         made.Requests.Should().ContainSingle();
         // Review round 1 (S9): the library is asked, and its "not open" is "nothing known", never a refusal or a wait.
@@ -310,7 +323,7 @@ public sealed class CivitaiOffersModelTests
         var lora = Offers().OfferFor(Model(), InstalledLoras.None);
         LibraryNotReady();
 
-        var act = () => Offers().RequestsAsync([new OfferPick(lora, [V2])], null, true, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(lora, [V2])], TargetChoice.AsSet, "a link");
 
         (await act.Should().ThrowAsync<OfferRefusedException>()).Which.Problem.Should().Be(OfferProblem.LibraryNotReady);
         (await Offers().RefreshAsync(lora)).Problem.Should().Be(OfferProblem.LibraryNotReady);
@@ -321,8 +334,8 @@ public sealed class CivitaiOffersModelTests
     public async Task AFinishedModelJob_MakesItsFileInstalled()
     {
         var offer = await OfferAsync();
-        var fp8 = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { FileIds = [CkFp8] }], null, false, "a link")).Requests.Single();
-        var primary = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link")).Requests.Single();
+        var fp8 = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2]) { FileIds = [CkFp8] }], TargetChoice.AsSet, "a link")).Requests.Single();
+        var primary = (await Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "a link")).Requests.Single();
 
         _queue = new DownloadsSnapshot([Done(fp8)], false);
         var v2 = (await OfferAsync()).Versions.Single(v => v.VersionId == CkV2);
@@ -336,11 +349,11 @@ public sealed class CivitaiOffersModelTests
         v2.Files.Single(f => f.FileId == CkFp8).State.Should().Be(OfferState.InQueue);
 
         // The only file asked for is refused; of several it is left out and named.
-        var only = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], null, false, "a link");
+        var only = () => Offers().RequestsAsync([new OfferPick(offer, [CkV2])], TargetChoice.AsSet, "a link");
         var refused = (await only.Should().ThrowAsync<OfferRefusedException>()).Which;
         (refused.Problem, refused.Message).Should().Be((OfferProblem.AlreadyInstalled, "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded."));
 
-        var several = await Offers().RequestsAsync([new OfferPick(offer, [CkV2, CkV1])], null, false, "a link");
+        var several = await Offers().RequestsAsync([new OfferPick(offer, [CkV2, CkV1])], TargetChoice.AsSet, "a link");
         several.Requests.Select(r => r.Key).Should().Equal($"civitai:file:{CkV1File}");
         several.AlreadyInstalled.Should().Equal(new InstalledVersion(CheckpointId, CkV2, "ZImage Turbo v2 · ZImage fp16.safetensors is already downloaded.") { FileId = CkPrimary });
     }
@@ -351,7 +364,7 @@ public sealed class CivitaiOffersModelTests
         var lora = await OfferAsync(LoraLink);
 
         var request = (await Offers().RequestsAsync(
-            [new OfferPick(lora, [V1]) { FileIds = [12345], Kind = DownloadKind.Checkpoint }], null, sort: false, "a link")).Requests.Single();
+            [new OfferPick(lora, [V1]) { FileIds = [12345], Kind = DownloadKind.Checkpoint }], TargetChoice.Below(null, false, false), "a link")).Requests.Single();
 
         request.Kind.Should().Be(DownloadKind.Lora);
         request.Key.Should().Be($"civitai:file:{V1File}");
@@ -360,7 +373,7 @@ public sealed class CivitaiOffersModelTests
 
         // Without a LoRA folder a LoRA is refused as before, even when a model folder is set.
         _settings = _settings with { Imported = _settings.Imported with { LoraFolders = [] } };
-        var act = () => Offers().RequestsAsync([new OfferPick(lora, [V1]) { Kind = DownloadKind.Checkpoint }], null, false, "a link");
+        var act = () => Offers().RequestsAsync([new OfferPick(lora, [V1]) { Kind = DownloadKind.Checkpoint }], TargetChoice.Below(null, false, false), "a link");
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("No LoRA folder is set.");
     }
 }

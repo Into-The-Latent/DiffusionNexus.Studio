@@ -38,26 +38,39 @@ public sealed class ModelKindsTests
     }
 
     [Fact]
-    public void TargetDirectory_IsTheModelFolderPlusTheSubfolder()
+    public void TargetDirectory_AsSet_IsTheModelFolder()
     {
         var settings = WithModelFolder(@"X:\Models");
 
-        ModelKinds.TargetDirectory(settings, DownloadKind.Checkpoint, null).Should().Be(@"X:\Models\checkpoints");
-        ModelKinds.TargetDirectory(settings, DownloadKind.TextEncoder, null).Should().Be(@"X:\Models\text_encoders");
+        ModelKinds.TargetDirectory(settings, DownloadKind.Checkpoint, TargetChoice.AsSet).Should().Be(@"X:\Models\checkpoints");
+        ModelKinds.TargetDirectory(settings, DownloadKind.TextEncoder, TargetChoice.AsSet).Should().Be(@"X:\Models\text_encoders");
     }
 
     [Fact]
-    public void TargetDirectory_APickedFolder_IsTakenAsItIs()
+    public void TargetDirectory_Exactly_IsTakenAsItIs()
     {
-        ModelKinds.TargetDirectory(WithModelFolder(@"X:\Models"), DownloadKind.Vae, @"Y:\Picked").Should().Be(@"Y:\Picked");
-        ModelKinds.TargetDirectory(WithModelFolder(null), DownloadKind.Vae, @"Y:\Picked").Should().Be(@"Y:\Picked");
+        ModelKinds.TargetDirectory(WithModelFolder(@"X:\Models"), DownloadKind.Vae, TargetChoice.Exactly(@"Y:\Picked")).Should().Be(@"Y:\Picked");
+        ModelKinds.TargetDirectory(WithModelFolder(null), DownloadKind.Vae, TargetChoice.Exactly(@"Y:\Picked")).Should().Be(@"Y:\Picked");
     }
+
+    // #71: another of the user's model folders, chosen in the dialog. The two ticks are a LoRA's.
+    [Fact]
+    public void TargetDirectory_Below_AFolder_AddsTheKindsSubfolder()
+    {
+        ModelKinds.TargetDirectory(WithModelFolder(@"X:\Models"), DownloadKind.Vae, TargetChoice.Below(@"Y:\OtherModels", false, false)).Should().Be(@"Y:\OtherModels\vae");
+        ModelKinds.TargetDirectory(WithModelFolder(null), DownloadKind.Vae, TargetChoice.Below(@"Y:\OtherModels", true, true)).Should().Be(@"Y:\OtherModels\vae", "the ticks are ignored");
+    }
+
+    [Fact]
+    public void TargetDirectory_Below_NoFolder_IsTheModelFolder() =>
+        ModelKinds.TargetDirectory(WithModelFolder(@"X:\Models"), DownloadKind.Checkpoint, TargetChoice.Below(null, true, true)).Should().Be(@"X:\Models\checkpoints");
 
     [Fact]
     public void TargetDirectory_NoModelFolder_IsNull()
     {
-        ModelKinds.TargetDirectory(WithModelFolder(null), DownloadKind.Checkpoint, null).Should().BeNull();
-        ModelKinds.TargetDirectory(new StudioSettings(UpdateChannel.Stable), DownloadKind.Checkpoint, null).Should().BeNull();
+        ModelKinds.TargetDirectory(WithModelFolder(null), DownloadKind.Checkpoint, TargetChoice.AsSet).Should().BeNull();
+        ModelKinds.TargetDirectory(WithModelFolder(null), DownloadKind.Checkpoint, TargetChoice.Below(null, false, false)).Should().BeNull();
+        ModelKinds.TargetDirectory(new StudioSettings(UpdateChannel.Stable), DownloadKind.Checkpoint, TargetChoice.AsSet).Should().BeNull();
     }
 
     [Fact]
