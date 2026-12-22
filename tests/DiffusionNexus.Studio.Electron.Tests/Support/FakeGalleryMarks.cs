@@ -26,6 +26,12 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
     /// <summary>When set, a save waits for it before anything changes.</summary>
     public Task? SaveGate { get; set; }
 
+    /// <summary>When set, each save waits for one release of it before anything changes, or before it fails.</summary>
+    public SemaphoreSlim? SaveHold { get; set; }
+
+    /// <summary>When set, a read of tags waits for it before it answers with those there were when it was asked.</summary>
+    public Task? TagGate { get; set; }
+
     /// <summary>The tags by path; a path without any has none.</summary>
     public Dictionary<string, IReadOnlyList<GalleryTag>> Tags { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -78,6 +84,7 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
     {
         Interlocked.Increment(ref _savesStarted);
         if (SaveGate is { } gate) await gate;
+        if (SaveHold is { } hold) await hold.WaitAsync(ct);
         if (SaveError is { } error) throw error;
 
         lock (_gate)
@@ -93,9 +100,11 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         RaiseChanged();
     }
 
-    public Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default)
+    public async Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default)
     {
+        var tags = Tags.GetValueOrDefault(path) ?? [];
         Interlocked.Increment(ref _tagReads);
-        return ReadError is { } error ? Task.FromException<IReadOnlyList<GalleryTag>>(error) : Task.FromResult(Tags.GetValueOrDefault(path) ?? []);
+        if (TagGate is { } gate) await gate.WaitAsync(ct);
+        return ReadError is { } error ? throw error : tags;
     }
 }

@@ -25,31 +25,25 @@ public class ContentPanelTests : BunitContext
         public IReadOnlyList<GalleryTag>? Tags { get; } = tags;
     }
 
+    /// <summary>The test is the page: it sets the mark the panel asked for.</summary>
     private sealed class Markable(string? rating = null) : Plain, INsfwMarkItem
     {
-        public int Sets { get; private set; }
+        public bool? Mark { get; set; }
 
-        private bool? _mark;
-
-        public bool? Mark
-        {
-            get => _mark;
-            set
-            {
-                Sets++;
-                _mark = value;
-            }
-        }
+        public bool IsKnown { get; set; } = true;
 
         public GalleryVerdict Verdict => Mark is { } mark ? new GalleryVerdict(mark, GalleryVerdictSource.Mark, null)
             : rating is not null ? new GalleryVerdict(GalleryNsfwRules.IsNsfwLabel(rating), GalleryVerdictSource.Tagger, rating)
             : new GalleryVerdict(false, GalleryVerdictSource.NotChecked, null);
     }
 
-    private int _edits;
+    private readonly List<bool?> _asked = [];
 
-    private IRenderedComponent<ContentPanel> RenderPanel(IViewerItem item) =>
-        Render<ContentPanel>(p => p.Add(c => c.Item, item).Add(c => c.OnEdited, () => { _edits++; }));
+    private IRenderedComponent<ContentPanel> RenderPanel(IViewerItem item) => Render<ContentPanel>(p => p.Add(c => c.Item, item).Add(c => c.OnMark, isNsfw =>
+    {
+        _asked.Add(isNsfw);
+        ((Markable)item).Mark = isNsfw;
+    }));
 
     private static string[] On(IRenderedComponent<ContentPanel> cut) => [.. cut.FindAll(".seg button.on").Select(b => b.TextContent)];
 
@@ -82,24 +76,24 @@ public class ContentPanelTests : BunitContext
     }
 
     [Fact]
-    public void TheMark_IsSet_Changed_AndTakenBack()
+    public void TheMark_IsAskedFor_Changed_AndTakenBack()
     {
         var item = new Markable("explicit");
         var cut = RenderPanel(item);
 
         Side(cut, "Safe").Click();
-        (item.Mark, _edits).Should().Be((false, 1));
+        _asked.Should().Equal(false);
         On(cut).Should().Equal("Safe");
         cut.Find(".vc-verdict").TextContent.Should().Be("Safe · your mark");
 
         Side(cut, "NSFW").Click();
-        (item.Mark, _edits).Should().Be((true, 2));
+        _asked.Should().Equal(false, true);
         On(cut).Should().Equal("NSFW");
         Side(cut, "NSFW").GetAttribute("aria-pressed").Should().Be("true");
 
         cut.Find(".vc-take-back").TextContent.Should().Be("As the tagger says");
         cut.Find(".vc-take-back").Click();
-        (item.Mark, _edits).Should().Be((null, 3));
+        _asked.Should().Equal(false, true, null);
         On(cut).Should().BeEmpty();
         cut.FindAll(".vc-take-back").Should().BeEmpty();
     }
@@ -113,7 +107,23 @@ public class ContentPanelTests : BunitContext
 
         Side(cut, "NSFW").Click();
 
-        (item.Sets, _edits).Should().Be((1, 0), "the test's own");
+        _asked.Should().BeEmpty();
+    }
+
+    // Review round 1: it said "Not checked yet" of every picture.
+    [Fact]
+    public void WithoutTheLibrary_NothingIsKnown_AndNothingCanBeMarked()
+    {
+        var item = new Markable { IsKnown = false };
+        var cut = RenderPanel(item);
+
+        cut.Find(".vc-verdict").TextContent.Should().Be("Studio's library is not open right now, so its NSFW marks are not known.");
+        cut.FindAll(".vc-mark button").Should().HaveCount(2).And.OnlyContain(b => b.HasAttribute("disabled"));
+
+        item.IsKnown = true;
+        cut.Render();
+        cut.Find(".vc-verdict").TextContent.Should().Be("Not checked yet");
+        cut.FindAll(".vc-mark button").Should().OnlyContain(b => !b.HasAttribute("disabled"));
     }
 
     // ---------- the tags ----------
@@ -157,15 +167,20 @@ public class ContentPanelTests : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Core.Content.IContentModeService>(new FakeContentModeService());
         IViewerItem[] items = [new Plain(), new Markable(), new Tagged([])];
         var session = new ViewerSession(items, items[0], []);
-        var edited = new List<IViewerItem>();
-        session.ItemEdited += edited.Add;
+        var asked = new List<IViewerItem>();
+        session.MarkRequested += (item, isNsfw) =>
+        {
+            asked.Add(item);
+            ((Markable)item).Mark = isNsfw;
+            session.Refresh();
+        };
         var cut = Render<ImageViewer>(p => p.Add(v => v.Session, session));
         cut.FindAll(".viewer-content").Should().BeEmpty();
 
         session.Next();
         cut.WaitForAssertion(() => cut.Find(".vc-verdict").TextContent.Should().Be("Not checked yet"));
         cut.FindAll(".seg button")[1].Click();
-        edited.Should().Equal(items[1]);
+        asked.Should().Equal(items[1]);
         cut.WaitForAssertion(() => cut.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark"));
 
         // The button goes with the mark; without the focus the viewer would no longer hear a key.

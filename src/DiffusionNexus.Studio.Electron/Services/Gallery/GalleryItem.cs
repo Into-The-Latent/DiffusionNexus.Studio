@@ -20,11 +20,10 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
 
     /// <summary>What Studio knows about the file (#75).</summary>
     /// <param name="Check">The tagger's rating, when it is about the file as it is now.</param>
-    /// <param name="IsAsked">The user has just set the mark in the viewer, and it is not saved yet.</param>
-    private sealed record Judged(GalleryCheck? Check, bool? Mark, bool IsAsked, GalleryVerdict Verdict, IReadOnlyList<GalleryTag>? Tags);
+    private sealed record Judged(GalleryCheck? Check, GalleryVerdict Verdict, bool IsKnown, IReadOnlyList<GalleryTag>? Tags);
 
-    // Replaced as one value too: by the session's threads, and by a click in the viewer, which may be another window's.
-    private Judged _judged = new(null, null, false, GalleryNsfwRules.Judge(file.Media, null, null), null);
+    // Replaced as one value too, by the session alone.
+    private Judged _judged = new(null, GalleryNsfwRules.Judge(file.Media, null, null), false, null);
 
     /// <summary>The file as the last look found it. An unchanged file keeps the instance.</summary>
     public GalleryFile File => Volatile.Read(ref _known).File;
@@ -53,13 +52,8 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// <summary>Whether it is NSFW, and why. Not checked until the session judged it.</summary>
     public GalleryVerdict Verdict => Volatile.Read(ref _judged).Verdict;
 
-    /// <summary>Set by the viewer. It counts at once and stays until the session has saved it, or could not.</summary>
-    public bool? Mark
-    {
-        get => Volatile.Read(ref _judged).Mark;
-        set => Replace((Item: this, Value: value), static (before, set) =>
-            before with { Mark = set.Value, IsAsked = true, Verdict = GalleryNsfwRules.Judge(set.Item.File.Media, before.Check, set.Value) });
-    }
+    /// <summary>The library was asked: without it the verdict only says what the user has just asked for, or nothing.</summary>
+    public bool IsKnown => Volatile.Read(ref _judged).IsKnown;
 
     /// <summary>What the tagger saw, strongest first; empty for a file it never saw as it is now; null while that is not known.</summary>
     public IReadOnlyList<GalleryTag>? Tags => Volatile.Read(ref _judged).Tags;
@@ -67,28 +61,16 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// <summary>The rating <see cref="Tags"/> belong to; null when there is none for the file as it is now.</summary>
     internal GalleryCheck? Check => Volatile.Read(ref _judged).Check;
 
-    /// <summary>Judges the file by what the library knows about it. True: something about it is different now.</summary>
+    /// <summary>Judges the file. Only the session calls it, which knows the mark that counts. True: something about it is different now.</summary>
     /// <param name="known">Null: the library cannot be asked.</param>
-    internal bool Judge(GalleryKnowledge? known)
+    /// <param name="mark">The user's mark that counts for the file; null: none.</param>
+    internal bool Judge(GalleryKnowledge? known, bool? mark)
     {
         var media = File.Media;
         var check = known?.Checks.GetValueOrDefault(media.Path) is { } found && GalleryNsfwRules.Belongs(found, media) ? found : null;
-        bool? saved = known is not null && known.Marks.TryGetValue(media.Path, out var isNsfw) ? isNsfw : null;
-        return Replace((Media: media, Check: check, Saved: saved, IsKnown: known is not null), static (before, now) =>
-        {
-            // A read that began before the user's click was saved knows nothing of it.
-            var mark = before.IsAsked ? before.Mark : now.Saved;
-            var tags = !now.IsKnown ? null : now.Check is null ? [] : now.Check == before.Check ? before.Tags : null;
-            return new Judged(now.Check, mark, before.IsAsked, GalleryNsfwRules.Judge(now.Media, now.Check, mark), tags);
-        });
+        return Replace((Check: check, Verdict: GalleryNsfwRules.Judge(media, check, mark), IsKnown: known is not null), static (before, now) =>
+            new Judged(now.Check, now.Verdict, now.IsKnown, !now.IsKnown ? null : now.Check is null ? [] : now.Check == before.Check ? before.Tags : null));
     }
-
-    /// <summary>
-    /// The mark the user set in the viewer was saved, or could not be: from now on the library's word counts. Not when he has
-    /// clicked again meanwhile.
-    /// </summary>
-    internal void Settle(bool? mark) => Replace(mark, static (before, settled) =>
-        before.IsAsked && before.Mark == settled ? before with { IsAsked = false } : before);
 
     /// <summary>Not when the file has another rating by now.</summary>
     internal void SetTags(GalleryCheck of, IReadOnlyList<GalleryTag> tags) => Replace((Of: of, Tags: tags), static (before, read) =>

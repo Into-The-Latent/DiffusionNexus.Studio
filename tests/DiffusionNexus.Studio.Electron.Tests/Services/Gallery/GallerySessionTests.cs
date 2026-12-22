@@ -375,7 +375,7 @@ public sealed class GallerySessionTests : IDisposable
 
         var view = _session.View!;
         Shown.Should().Equal("sensitive.png", "new.png", "clip.mp4");
-        (view.HiddenBySfw, view.NotChecked, view.Pictures, view.Videos, view.Items.Count).Should().Be((1, 2, 2, 1, 4));
+        (view.HiddenBySfw, view.PicturesNotChecked, view.VideosNotChecked, view.Pictures, view.Videos, view.Items.Count).Should().Be((1, 1, 1, 2, 1, 4));
         Item("explicit.png").Verdict.Should().Be(new GalleryVerdict(true, GalleryVerdictSource.Tagger, "explicit"));
     }
 
@@ -385,7 +385,7 @@ public sealed class GallerySessionTests : IDisposable
         FourFiles();
         await StartedAsync();
         var (reads, loads, items) = (_marks.Reads, _settings.LoadCalls, _session.View!.Items);
-        (_session.View.HiddenBySfw, _session.View.Shown.Count, _session.View.NotChecked).Should().Be((0, 4, 2));
+        (_session.View.HiddenBySfw, _session.View.Shown.Count).Should().Be((0, 4));
 
         _mode.Mode = ContentMode.Sfw;
         Shown.Should().NotContain("explicit.png", "nobody has to hear of the switch first");
@@ -423,9 +423,9 @@ public sealed class GallerySessionTests : IDisposable
         await _session.StartAsync();
 
         var view = _session.View!;
-        (view.Knowledge, view.Shown.Count, view.HiddenBySfw, view.NotChecked, view.Pictures).Should().Be((new GalleryKnowledgeState(GalleryKnowledgeStatus.Opening), 0, 0, 0, 0));
+        (view.Knowledge, view.Shown.Count, view.HiddenBySfw, view.PicturesNotChecked, view.Pictures).Should().Be((new GalleryKnowledgeState(GalleryKnowledgeStatus.Opening), 0, 0, 0, 0));
         _mode.Mode = ContentMode.Nsfw;
-        (_session.View!.Shown.Count, _session.View.NotChecked).Should().Be((4, 0), "nobody knows yet what is not checked");
+        (_session.View!.Shown.Count, _session.View.PicturesNotChecked, _session.View.VideosNotChecked).Should().Be((4, 0, 0), "nobody knows yet what is not checked");
         _mode.Mode = ContentMode.Sfw;
         _marks.Reads.Should().Be(0);
 
@@ -462,8 +462,7 @@ public sealed class GallerySessionTests : IDisposable
         await Task.Delay(50);
 
         _session.View!.Shown.Should().BeEmpty();
-        _session.View.Knowledge.Should().Be(new GalleryKnowledgeState(
-            GalleryKnowledgeStatus.Unavailable, "Studio's library could not be opened, so SFW mode cannot tell which pictures are NSFW: the file is locked"));
+        _session.View.Knowledge.Should().Be(new GalleryKnowledgeState(GalleryKnowledgeStatus.Unavailable, "the file is locked"));
         _marks.Reads.Should().Be(0);
     }
 
@@ -481,8 +480,8 @@ public sealed class GallerySessionTests : IDisposable
         _marks.ReadError = new IOException("The disk is asleep.");
 
         await _session.StartAsync();
-        await Wait.Until(() => _session.View!.Knowledge.Status == GalleryKnowledgeStatus.Unavailable, "the last try");
-        _session.View!.Knowledge.Problem.Should().Be("Studio's library could not be read, so SFW mode cannot tell which pictures are NSFW: The disk is asleep.");
+        await Wait.Until(() => _session.View!.Knowledge.Status == GalleryKnowledgeStatus.Unreadable, "the last try");
+        _session.View!.Knowledge.Reason.Should().Be("The disk is asleep.");
         _session.View.Shown.Should().BeEmpty();
         waits.Should().Equal(GallerySession.RetryWaits);
 
@@ -589,7 +588,7 @@ public sealed class GallerySessionTests : IDisposable
 
         var item = _session.View!.Shown.Should().ContainSingle().Subject;
         item.Verdict.Source.Should().Be(GalleryVerdictSource.NotChecked);
-        (_session.View.NotChecked, _session.View.HiddenBySfw).Should().Be((1, 0));
+        (_session.View.PicturesNotChecked, _session.View.HiddenBySfw).Should().Be((1, 0));
     }
 
     // ---------- marking ----------
@@ -606,7 +605,7 @@ public sealed class GallerySessionTests : IDisposable
 
         _marks.Saved.Should().ContainSingle().Which.Should().BeEquivalentTo((marked.Select(i => i.Key).ToArray(), (bool?)true));
         await Wait.Until(() => _session.View!.Shown.Count == 1, "the marks");
-        (_session.View!.HiddenBySfw, _session.View.NotChecked).Should().Be((3, 1));
+        (_session.View!.HiddenBySfw, _session.View.PicturesNotChecked, _session.View.VideosNotChecked).Should().Be((3, 0, 1));
 
         await _session.MarkAsync(marked, null);
         await Wait.Until(() => _session.View!.Shown.Count == 3, "the marks taken back");
@@ -618,11 +617,11 @@ public sealed class GallerySessionTests : IDisposable
         FourFiles();
         await StartedAsync();
         _marks.SaveError = new InvalidOperationException("Look at the inner one.", new IOException("The disk is full."));
-        var view = _session.View;
+        var verdicts = _session.View!.Items.Select(i => i.Verdict).ToList();
 
         (await _session.MarkAsync(_session.View!.Items, true)).Should().Be("The mark could not be saved: The disk is full.");
         _session.MarkProblem.Should().Be("The mark could not be saved: The disk is full.");
-        _session.View.Should().BeSameAs(view);
+        _session.View.Items.Select(i => i.Verdict).Should().Equal(verdicts);
 
         _marks.SaveError = null;
         (await _session.MarkAsync([Item("new.png")], true)).Should().BeNull();
@@ -649,49 +648,202 @@ public sealed class GallerySessionTests : IDisposable
         _marks.Saved.Select(s => s.IsNsfw).Should().Equal(true, false);
     }
 
-    // The viewer sets it on the item, and the page saves it a moment later. A look at the folders, or an import batch, may judge
-    // the item in between: the click must not be lost.
-    [Fact]
-    public async Task AMarkSetInTheViewer_Stays_UntilItIsSaved()
+    // ---------- the marks of this window, laid over the library's answer (review round 1) ----------
+
+    private bool IsShown(string title) => _session.View!.Shown.Any(i => i.Title == title);
+
+    private static TaskCompletionSource Gate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private async Task<GalleryItem> SfwAsync(string title = "new.png")
     {
         FourFiles();
+        _mode.Mode = ContentMode.Sfw;
         await StartedAsync();
-        var item = Item("sensitive.png");
-
-        item.Mark = true;
-        item.Verdict.Should().Be(new GalleryVerdict(true, GalleryVerdictSource.Mark, null));
-        var reads = _marks.Reads;
-        _marks.RaiseChanged();
-        await Wait.Until(() => _marks.Reads == reads + 1, "a read that knows nothing of the mark");
-        await Task.Delay(30);
-        item.Mark.Should().BeTrue();
-
-        await _session.MarkAsync([item], item.Mark);
-        item.Mark = null;
-        item.Verdict.Should().Be(new GalleryVerdict(false, GalleryVerdictSource.Tagger, "sensitive"));
-        await _session.MarkAsync([item], item.Mark);
-        _marks.Saved.Select(s => s.IsNsfw).Should().Equal(true, null);
-
-        // From now on the library's word counts again.
-        _marks.Mark(item.Key, true);
-        _marks.RaiseChanged();
-        await Wait.Until(() => item.Mark == true, "a mark from somewhere else");
+        await Wait.Until(() => !_list.IsReading, "the look");
+        return Item(title);
     }
 
-    [Fact]
-    public async Task AMarkSetInTheViewer_ThatCannotBeSaved_IsTakenBack()
+    /// <summary>A read of the library, as an import batch starts one, that answers what was known now when the gate opens.</summary>
+    private async Task<TaskCompletionSource> ReadHeldAsync()
     {
-        FourFiles();
-        await StartedAsync();
-        var item = Item("explicit.png");
-        _marks.SaveError = new IOException("The disk is full.");
-        item.Mark = false;
+        var gate = Gate();
+        var reads = _marks.Reads;
+        _marks.ReadGate = gate.Task;
+        _marks.RaiseChanged();
+        await Wait.Until(() => _marks.Reads == reads + 1, "the read");
+        return gate;
+    }
+
+    // An import batch held the write lock for seconds, and the picture stayed on the screen as long.
+    [Fact]
+    public async Task InSfwMode_AMarkedPictureIsGone_BeforeItIsSaved()
+    {
+        var item = await SfwAsync();
+        var save = Gate();
+        _marks.SaveGate = save.Task;
         var heard = 0;
         _session.Changed += () => heard++;
 
-        await _session.MarkAsync([item], false);
+        var saving = _session.MarkAsync([item], true);
 
-        (item.Mark, item.Verdict.IsNsfw, heard).Should().Be((null, true, 1));
+        (IsShown("new.png"), heard, saving.IsCompleted).Should().Be((false, 1, false));
+        item.Verdict.Should().Be(new GalleryVerdict(true, GalleryVerdictSource.Mark, null));
+        (_session.View!.HiddenBySfw, _session.View.PicturesNotChecked).Should().Be((2, 0), "the counts follow at once");
+        save.SetResult();
+        (await saving).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ALookAtTheFolders_AnImportBatch_AndTheMode_DoNotBringItBack_WhileItIsSaved()
+    {
+        var item = await SfwAsync();
+        var save = Gate();
+        _marks.SaveGate = save.Task;
+        var saving = _session.MarkAsync([item], true);
+
+        _fixture.Picture("another.png", minutes: 9);
+        await _session.RefreshAsync();
+        (IsShown("another.png"), IsShown("new.png")).Should().Be((true, false));
+
+        _marks.Rate(Path.Combine(_fixture.Root, "another.png"), "explicit");
+        _marks.RaiseChanged();
+        await Wait.Until(() => !IsShown("another.png"), "the import batch");
+        IsShown("new.png").Should().BeFalse();
+
+        _mode.Mode = ContentMode.Nsfw;
+        IsShown("new.png").Should().BeTrue();
+        item.Verdict.IsNsfw.Should().BeTrue();
+        _mode.Mode = ContentMode.Sfw;
+        IsShown("new.png").Should().BeFalse();
+        save.SetResult();
+        await saving;
+    }
+
+    // The mark was lost, and the picture came back, for as long as the read after it took.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARead_ThatBeganBeforeTheSave_AndEndsAfterIt_ChangesNothing(bool isListNewMeanwhile)
+    {
+        var item = await SfwAsync();
+        var first = await ReadHeldAsync();
+        (await _session.MarkAsync([item], true)).Should().BeNull();
+        if (isListNewMeanwhile)
+        {
+            _fixture.Picture("another.png", minutes: 9);
+            await _session.RefreshAsync();
+        }
+
+        var second = Gate();
+        _marks.ReadGate = second.Task;
+        var reads = _marks.Reads;
+        first.SetResult();
+        await Wait.Until(() => _marks.Reads == reads + 1, "the read the save asked for");
+        await Task.Delay(50);
+
+        (IsShown("new.png"), item.Verdict.IsNsfw, item.Verdict.Source).Should().Be((false, true, GalleryVerdictSource.Mark));
+        second.SetResult();
+        await Task.Delay(50);
+        IsShown("new.png").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheLibrarysWordCountsAgain_OnlyWithAReadThatStartedAfterTheSave()
+    {
+        var item = await SfwAsync();
+        var first = await ReadHeldAsync();
+        await _session.MarkAsync([item], true);
+
+        // Another window takes the mark back: the read that runs knows of neither.
+        _marks.Mark(item.Key, false);
+        var second = Gate();
+        _marks.ReadGate = second.Task;
+        var reads = _marks.Reads;
+        first.SetResult();
+        await Wait.Until(() => _marks.Reads == reads + 1, "the read after it");
+        await Task.Delay(50);
+        IsShown("new.png").Should().BeFalse();
+
+        second.SetResult();
+        await Wait.Until(() => IsShown("new.png"), "what the other window said");
+        item.Verdict.Should().Be(new GalleryVerdict(false, GalleryVerdictSource.Mark, null));
+    }
+
+    // Settled by its value, the first save spoke for the third click. The old read may end at any moment.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Nsfw_TakenBack_Nsfw_ClickedQuickly_StaysNsfw(int savesBeforeTheReadEnds)
+    {
+        var item = await SfwAsync();
+        var read = await ReadHeldAsync();
+        using var saves = new SemaphoreSlim(0);
+        _marks.SaveHold = saves;
+        var shownAgain = 0;
+        Task<string?>[] clicks = [_session.MarkAsync([item], true), _session.MarkAsync([item], null), _session.MarkAsync([item], true)];
+        _session.Changed += () => { if (IsShown("new.png")) Interlocked.Increment(ref shownAgain); };
+
+        for (var i = 0; i <= clicks.Length; i++)
+        {
+            if (i == savesBeforeTheReadEnds)
+            {
+                _marks.ReadGate = null;
+                read.SetResult();
+                await Task.Delay(30);
+                IsShown("new.png").Should().BeFalse();
+            }
+
+            if (i == clicks.Length) break;
+            saves.Release();
+            await clicks[i];
+            await Task.Delay(30);
+            IsShown("new.png").Should().BeFalse($"after save {i + 1}");
+        }
+
+        await Task.Delay(50);
+        (IsShown("new.png"), shownAgain).Should().Be((false, 0));
+        _marks.Saved.Select(s => s.IsNsfw).Should().Equal(true, null, true);
+        (await _marks.GetAsync()).Marks[item.Key].Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AMarkThatCannotBeSaved_ShowsThePictureAgain_AndSaysWhy()
+    {
+        var item = await SfwAsync();
+        var save = Gate();
+        (_marks.SaveGate, _marks.SaveError) = (save.Task, new IOException("The disk is full."));
+        var saving = _session.MarkAsync([item], true);
+        IsShown("new.png").Should().BeFalse();
+        var heard = 0;
+        _session.Changed += () => heard++;
+
+        save.SetResult();
+
+        (await saving).Should().Be("The mark could not be saved: The disk is full.");
+        (IsShown("new.png"), item.Verdict.Source, heard).Should().Be((true, GalleryVerdictSource.NotChecked, 1));
+        _session.MarkProblem.Should().Be("The mark could not be saved: The disk is full.");
+    }
+
+    [Fact]
+    public async Task ASaveThatFails_LeavesALaterClickAlone()
+    {
+        var item = await SfwAsync();
+        using var saves = new SemaphoreSlim(0);
+        (_marks.SaveHold, _marks.SaveError) = (saves, new IOException("The disk is full."));
+        var first = _session.MarkAsync([item], true);
+        var second = _session.MarkAsync([item], true);
+
+        saves.Release();
+        (await first).Should().NotBeNull();
+        IsShown("new.png").Should().BeFalse("the second click is not decided yet");
+
+        _marks.SaveError = null;
+        saves.Release();
+        (await second).Should().BeNull();
+        IsShown("new.png").Should().BeFalse();
+        _session.MarkProblem.Should().BeNull();
     }
 
     // ---------- the tags ----------
@@ -724,6 +876,31 @@ public sealed class GallerySessionTests : IDisposable
         File.WriteAllText(path, "another picture");
         await _session.RefreshAsync();
         item.Tags.Should().BeEmpty();
+    }
+
+    // The rating changes while its tags are read: they are another rating's by then.
+    [Fact]
+    public async Task TagsReadForAnOlderRating_DoNotLand()
+    {
+        FourFiles();
+        var path = Path.Combine(_fixture.Root, "explicit.png");
+        _marks.Tags[path] = [new GalleryTag("dog", 0.5)];
+        await StartedAsync();
+        var item = Item("explicit.png");
+        var gate = Gate();
+        _marks.TagGate = gate.Task;
+
+        var load = _session.LoadTagsAsync(item);
+        await Wait.Until(() => _marks.TagReads == 1, "the read of the tags");
+        _marks.Rate(path, "general");
+        _marks.RaiseChanged();
+        await Wait.Until(() => !item.Verdict.IsNsfw, "the new rating");
+        gate.SetResult();
+        await load;
+
+        item.Tags.Should().BeNull("nobody has read the new rating's tags");
+        await _session.LoadTagsAsync(item);
+        item.Tags.Should().Equal(new GalleryTag("dog", 0.5));
     }
 
     [Fact]

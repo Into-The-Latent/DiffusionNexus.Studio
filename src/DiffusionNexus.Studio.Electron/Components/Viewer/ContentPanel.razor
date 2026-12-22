@@ -3,20 +3,22 @@
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 
 @* Whether the picture is NSFW and who says so, the user's own mark, and what the tagger saw in it (#75). It works from the
-   item's data only: an undocked viewer is another Blazor session. It sets the mark; the page that opened the viewer saves. *@
+   item's data only: an undocked viewer is another Blazor session. It only asks for a mark; the page that opened the viewer
+   marks, and the item's verdict is the answer. *@
 <div class="viewer-panel viewer-content">
     @if (Item is INsfwMarkItem markable)
     {
+        var (mark, isOff) = (MarkOf(markable), !markable.IsKnown);
         <h6>Content</h6>
-        <p class="vc-verdict">@VerdictText(markable.Verdict)</p>
+        <p class="vc-verdict">@(isOff ? NotKnownText : VerdictText(markable.Verdict))</p>
         <div class="vc-mark">
             <div class="seg">
-                <button type="button" class="@(markable.Mark == false ? "on" : null)" aria-pressed="@(markable.Mark == false ? "true" : "false")" @onclick="() => MarkAsync(markable, false)">Safe</button>
-                <button type="button" class="@(markable.Mark == true ? "on" : null)" aria-pressed="@(markable.Mark == true ? "true" : "false")" @onclick="() => MarkAsync(markable, true)">NSFW</button>
+                <button type="button" class="@(mark == false ? "on" : null)" aria-pressed="@(mark == false ? "true" : "false")" disabled="@isOff" @onclick="() => MarkAsync(markable, false)">Safe</button>
+                <button type="button" class="@(mark == true ? "on" : null)" aria-pressed="@(mark == true ? "true" : "false")" disabled="@isOff" @onclick="() => MarkAsync(markable, true)">NSFW</button>
             </div>
-            @if (markable.Mark is not null)
+            @if (mark is not null)
             {
-                <button type="button" class="vc-take-back" @onclick="() => MarkAsync(markable, null)">As the tagger says</button>
+                <button type="button" class="vc-take-back" disabled="@isOff" @onclick="() => MarkAsync(markable, null)">As the tagger says</button>
             }
         </div>
     }
@@ -45,12 +47,13 @@
 
 @code {
     internal const int MostTags = 40;
+    internal const string NotKnownText = "Studio's library is not open right now, so its NSFW marks are not known.";
 
     /// <summary>An <see cref="INsfwMarkItem"/>, an <see cref="IContentTagsItem"/>, or both.</summary>
     [Parameter, EditorRequired] public IViewerItem Item { get; set; } = default!;
 
-    /// <summary>The mark was set or taken back.</summary>
-    [Parameter] public EventCallback OnEdited { get; set; }
+    /// <summary>The user wants it marked NSFW (true) or safe (false), or his mark taken back (null).</summary>
+    [Parameter] public EventCallback<bool?> OnMark { get; set; }
 
     /// <summary>"NSFW · your mark", "Safe · the tagger says general", "Not checked yet".</summary>
     internal static string VerdictText(GalleryVerdict verdict)
@@ -66,11 +69,9 @@
     }
 
     // A click on the side that is the mark already does nothing, and so does taking back what is not there (the old app's rule).
-    private Task MarkAsync(INsfwMarkItem item, bool? isNsfw)
-    {
-        if (item.Mark == isNsfw) return Task.CompletedTask;
+    private Task MarkAsync(INsfwMarkItem item, bool? isNsfw) =>
+        !item.IsKnown || MarkOf(item) == isNsfw ? Task.CompletedTask : OnMark.InvokeAsync(isNsfw);
 
-        item.Mark = isNsfw;
-        return OnEdited.InvokeAsync();
-    }
+    private static bool? MarkOf(INsfwMarkItem item) =>
+        item.Verdict is { Source: GalleryVerdictSource.Mark, IsNsfw: var isNsfw } ? isNsfw : null;
 }

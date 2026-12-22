@@ -250,6 +250,16 @@ public class GalleryPageTests : BunitContext
     public void TheCount_NamesBothKinds(int pictures, int videos, string text) =>
         GalleryPage.CountText(pictures, videos).Should().Be(text);
 
+    // Review round 1 of #75: "not checked yet" promised a check that never comes for a video.
+    [Theory]
+    [InlineData(1400, 2, "1,400 pictures and 2 videos are not checked for NSFW.")]
+    [InlineData(1, 1, "1 picture and 1 video are not checked for NSFW.")]
+    [InlineData(1, 0, "1 picture is not checked for NSFW.")]
+    [InlineData(0, 1, "1 video is not checked for NSFW.")]
+    [InlineData(0, 2300, "2,300 videos are not checked for NSFW.")]
+    [InlineData(0, 0, null)]
+    public void WhatIsNotChecked_NamesBothKinds(int pictures, int videos, string? text) => GalleryPage.NotCheckedText(pictures, videos).Should().Be(text);
+
     [Fact]
     public void AMissingFolder_IsNamedAboveTheOthersPictures()
     {
@@ -361,7 +371,7 @@ public class GalleryPageTests : BunitContext
         Note(cut, ".hidden-note").Should().Be("2 hidden by SFW mode");
         Note(cut, ".ga-count").Should().Be("2 pictures · 1 video");
         Note(cut, ".sbar-all").Should().Be("Select all 3");
-        Note(cut, ".ga-unchecked").Should().Be("2 not checked for NSFW yet");
+        Note(cut, ".ga-unchecked").Should().Be("1 picture and 1 video are not checked for NSFW.");
         cut.Markup.Should().NotContain("explicit").And.NotContain("questionable");
         cut.Find(".sbar-all").Click();
         Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("3 selected"));
@@ -379,7 +389,7 @@ public class GalleryPageTests : BunitContext
         Note(cut, ".ga-count").Should().Be("4 pictures · 1 video");
         Note(cut, ".sbar-all").Should().Be("Select all 5");
         Note(cut, ".hidden-note").Should().BeNull();
-        Note(cut, ".ga-unchecked").Should().Be("2 not checked for NSFW yet", "in both modes");
+        Note(cut, ".ga-unchecked").Should().Be("1 picture and 1 video are not checked for NSFW.", "in both modes");
     }
 
     [Fact]
@@ -469,7 +479,7 @@ public class GalleryPageTests : BunitContext
         FiveFiles();
         _database.Status = DatabaseStatus.Opening;
         var cut = RenderWithTiles(5);
-        Note(cut, ".ga-no-marks").Should().Be("Studio's library is not open: NSFW marks are not shown.");
+        Note(cut, ".ga-no-marks").Should().Be("Studio's library is still opening: NSFW marks are not shown yet.");
         Badged(cut).Should().BeEmpty();
         cut.FindAll(".ga-unchecked").Should().BeEmpty("nobody knows how many");
         cut.FindAll(".sgrid-tile")[0].DoubleClick();
@@ -502,7 +512,53 @@ public class GalleryPageTests : BunitContext
 
         await Switch(cut, ContentMode.Nsfw);
         Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(5));
-        Note(cut, ".ga-no-marks").Should().Be("Studio's library is not open: NSFW marks are not shown.");
+        Note(cut, ".ga-no-marks").Should().Be("Studio's library could not be opened, so NSFW marks are not shown: the file is locked");
+    }
+
+    // Review round 1: it said "not open" of a library that is open.
+    [Fact]
+    public async Task ALibraryThatCannotBeRead_IsNotSaidToBeClosed()
+    {
+        FiveFiles();
+        _marks.ReadError = new IOException("The disk is asleep.");
+        Session.RetryWait = (_, _) => Task.CompletedTask;
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Note(cut, ".ga-no-marks").Should().Be("Studio's library could not be read, so NSFW marks are not shown: The disk is asleep."));
+
+        await Switch(cut, ContentMode.Sfw);
+        Eventually(cut, () => Note(cut, ".ga-no-library").Should().Be(
+            "Studio's library could not be read, so SFW mode cannot tell which pictures are NSFW: The disk is asleep."));
+
+        _marks.ReadError = null;
+        cut.Find(".ga-refresh").Click();
+        Eventually(cut, () => Names(cut).Should().Equal("sensitive.png", "new.png", "clip.mp4"));
+    }
+
+    [Fact]
+    public void WithoutAReason_TheSentenceEnds()
+    {
+        _fixture.Picture("a.png");
+        _database.Status = DatabaseStatus.Unavailable;
+
+        Note(RenderWithTiles(1), ".ga-no-marks").Should().Be("Studio's library could not be opened, so NSFW marks are not shown.");
+    }
+
+    [Fact]
+    public async Task WhileTheLibraryIsNotOpen_TheViewerSaysSo_AndMarksNothing()
+    {
+        FiveFiles();
+        _database.Status = DatabaseStatus.Opening;
+        var cut = RenderWithTiles(5);
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+        viewer.Find(".vc-verdict").TextContent.Should().Be("Studio's library is not open right now, so its NSFW marks are not known.");
+        viewer.FindAll(".vc-mark button").Should().OnlyContain(b => b.HasAttribute("disabled"));
+
+        await Task.Run(() => _database.SetStatus(DatabaseStatus.Ready));
+
+        Eventually(viewer, () => viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · the tagger says explicit"));
+        viewer.FindAll(".vc-mark button").Should().OnlyContain(b => !b.HasAttribute("disabled"));
     }
 
     [Fact]
@@ -528,7 +584,7 @@ public class GalleryPageTests : BunitContext
         await Task.Run(_marks.RaiseChanged);
 
         Eventually(cut, () => Badged(cut).Should().Equal("explicit.png", "questionable.png", "new.png"));
-        Note(cut, ".ga-unchecked").Should().Be("1 not checked for NSFW yet");
+        Note(cut, ".ga-unchecked").Should().Be("1 video is not checked for NSFW.");
         tiles.Select(t => t.RenderCount).Should().Equal(renders[0], renders[1], renders[2], renders[3] + 1, renders[4]);
         _settings.LoadCalls.Should().Be(loads, "no look at the folders");
     }
@@ -546,7 +602,7 @@ public class GalleryPageTests : BunitContext
         await Refreshed(cut);
 
         Eventually(cut, () => Badged(cut).Should().BeEmpty());
-        Note(cut, ".ga-unchecked").Should().Be("1 not checked for NSFW yet");
+        Note(cut, ".ga-unchecked").Should().Be("1 picture is not checked for NSFW.");
     }
 
     [Fact]
@@ -650,6 +706,9 @@ public class GalleryPageTests : BunitContext
     {
         FiveFiles();
         _mode.Mode = ContentMode.Sfw;
+
+        // Review round 1: an import holds the write lock for seconds. Nothing below waits for the save.
+        _marks.SaveGate = new TaskCompletionSource().Task;
         var cut = RenderWithTiles(3);
         cut.FindAll(".sgrid-tile")[0].DoubleClick();
         Eventually(cut, () => Docked.Session.Should().NotBeNull());
@@ -661,6 +720,56 @@ public class GalleryPageTests : BunitContext
         Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("new.png"));
         viewer.Find(".viewer-note").TextContent.Should().Be("sensitive.png is hidden by SFW mode");
         Eventually(cut, () => Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("new.png"));
+    }
+
+    // Review round 1: a read that knew nothing of the mark put the old line back, and the picture's size was waited for.
+    [Fact]
+    public async Task TheViewersLine_IsNewAtOnce_AndStays()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        cut.FindAll(".sgrid-tile")[2].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+        await Task.Delay(100); // whatever opening it still asks for
+        var (read, save, reads) = (new TaskCompletionSource(), new TaskCompletionSource(), _marks.Reads);
+        (_marks.ReadGate, _marks.SaveGate) = (read.Task, save.Task);
+        _marks.RaiseChanged();
+        await Wait.Until(() => _marks.Reads == reads + 1, "a read that knows nothing of the mark");
+        var lines = new List<string>();
+        viewer.OnMarkupUpdated += (_, _) => lines.Add(viewer.Find(".vc-verdict").TextContent);
+
+        viewer.FindAll(".vc-mark .seg button").Single(b => b.TextContent == "NSFW").Click();
+
+        viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark");
+        Eventually(cut, () => Badged(cut).Should().HaveCount(3));
+        await Task.Run(save.SetResult);
+        await Wait.Until(() => _marks.Saved.Count == 1, "the save");
+        await Task.Run(read.SetResult);
+        await Wait.Until(() => _marks.Reads == reads + 2, "the read the save asked for");
+        await Task.Delay(50);
+        lines.Should().OnlyContain(l => l == "NSFW · your mark").And.NotBeEmpty();
+        Badged(cut).Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task AMarkAskedForInAViewerThatWasClosed_ChangesNothing()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        cut.FindAll(".sgrid-tile")[2].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var (session, item) = (Docked.Session!, Session.View!.Items[2]);
+
+        session.Close();
+        session.RequestMark(item, true);
+        await Task.Delay(50);
+
+        _marks.SavesStarted.Should().Be(0);
+        item.Verdict.IsNsfw.Should().BeFalse();
+        Badged(cut).Should().HaveCount(2);
     }
 
     [Fact]

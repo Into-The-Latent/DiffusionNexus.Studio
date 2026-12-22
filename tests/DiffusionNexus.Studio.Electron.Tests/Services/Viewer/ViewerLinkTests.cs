@@ -94,6 +94,39 @@ public class ViewerLinkTests
         _selection.SelectedInOrder.Should().Equal(C);
     }
 
+    private sealed class Markable : IViewerItem, INsfwMarkItem
+    {
+        public string Key => "m.png";
+        public string Title => Key;
+        public double AspectRatio => 1;
+        public ViewerPicture Picture { get; } = new(null, 1);
+        public DiffusionNexus.Studio.Core.Gallery.GalleryVerdict Verdict { get; } = new(false, DiffusionNexus.Studio.Core.Gallery.GalleryVerdictSource.NotChecked, null);
+        public bool IsKnown => true;
+    }
+
+    // Review round 1 of #75. The item is the one the click was made on: in SFW mode a mark moves the viewer on at once.
+    [Fact]
+    public void A_mark_reaches_the_page_for_the_picture_it_was_asked_for_and_never_after_the_viewer_closed()
+    {
+        Markable first = new(), second = new();
+        var selection = new SelectionModel<IViewerItem>();
+        selection.SetItems([first, second, A]);
+        var link = new ViewerLink<IViewerItem>(selection, _sessions, _docked, _windows, [], Dispatch);
+        var asked = new List<(IViewerItem, bool?)>();
+        link.MarkRequested += (item, isNsfw) => asked.Add((item, isNsfw));
+        link.Open(second);
+        var session = link.Session!;
+
+        session.RequestMark(first, true);
+        session.RequestMark(second, null);
+        session.RequestMark(A, true);
+        asked.Should().Equal((first, (bool?)true), (second, (bool?)null));
+
+        session.Close();
+        session.RequestMark(first, false);
+        asked.Should().HaveCount(2);
+    }
+
     [Fact]
     public void Next_in_the_viewer_selects_the_next_tile()
     {

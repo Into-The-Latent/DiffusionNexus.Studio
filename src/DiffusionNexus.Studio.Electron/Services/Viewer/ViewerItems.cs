@@ -66,15 +66,16 @@ public interface IFavoriteItem
 }
 
 /// <summary>
-/// Can be marked NSFW or safe: the viewer says what counts and shows the control. It only sets; the page that opened it saves.
+/// Can be marked NSFW or safe: the viewer says what counts and shows the control. It only asks (<see cref="ViewerSession.RequestMark"/>);
+/// the page that opened it marks, and the verdict here is the page's answer.
 /// </summary>
 public interface INsfwMarkItem
 {
     /// <summary>Whether it is NSFW, and who says so.</summary>
     GalleryVerdict Verdict { get; }
 
-    /// <summary>The user's own mark: true is NSFW, false is safe, null is none.</summary>
-    bool? Mark { get; set; }
+    /// <summary>False while Studio's library cannot be asked: then the verdict says nothing, and no mark can be saved.</summary>
+    bool IsKnown { get; }
 }
 
 /// <summary>Has content tags: the viewer shows them.</summary>

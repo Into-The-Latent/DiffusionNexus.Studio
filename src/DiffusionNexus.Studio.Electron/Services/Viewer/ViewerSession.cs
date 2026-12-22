@@ -171,6 +171,18 @@ public sealed class ViewerSession
         if (current is IDeletableItem && !IsClosed) DeleteRequested?.Invoke(current);
     }
 
+    /// <summary>The user marks a picture NSFW (true) or safe (false), or takes his mark back (null). The page that opened the viewer does it.</summary>
+    public event Action<IViewerItem, bool?>? MarkRequested;
+
+    /// <param name="item">
+    /// The picture the click was made on, not the one on screen now: in SFW mode a mark moves the viewer on at once, and the
+    /// second click of a double-click may still be on its way.
+    /// </param>
+    public void RequestMark(IViewerItem item, bool? isNsfw)
+    {
+        if (item is INsfwMarkItem && !IsClosed) MarkRequested?.Invoke(item, isNsfw);
+    }
+
     /// <summary>Something about the pictures changed that the viewer shows, e.g. that a caption could not be saved.</summary>
     public void Refresh()
     {

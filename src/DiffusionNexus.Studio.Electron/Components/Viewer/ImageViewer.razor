@@ -63,9 +63,8 @@
             }
             @if (Current is { } shown and (INsfwMarkItem or IContentTagsItem))
             {
-                @* Edited is the picture the click was made on, whatever the other window has moved on to. The button that takes
-                   the mark back goes with the mark, so the viewer takes the keyboard focus again. *@
-                <ContentPanel Item="shown" OnEdited="() => { _focusPending = true; Session.NotifyEdited(shown); }" />
+                @* The button that takes the mark back goes with the mark, so the viewer takes the keyboard focus again. *@
+                <ContentPanel Item="shown" OnMark="isNsfw => { _focusPending = true; Session.RequestMark(shown, isNsfw); }" />
             }
             @if (Current is IGenerationInfoItem generated)
             {

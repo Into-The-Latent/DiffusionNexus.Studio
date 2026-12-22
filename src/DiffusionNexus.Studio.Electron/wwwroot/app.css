@@ -1394,8 +1394,14 @@ html, body {
     cursor: pointer;
 }
 
-.vc-take-back:hover {
+.vc-take-back:hover:not(:disabled) {
     border-color: #777;
+}
+
+/* Nothing can be saved while Studio's library is not open. */
+.vc-mark button:disabled {
+    opacity: .45;
+    cursor: default;
 }
 
 .vc-tags {

@@ -54,9 +54,9 @@
         <div class="lv-notes ga-notes">
             @Notes(view)
         </div>
-        @if (view.Knowledge.Status == GalleryKnowledgeStatus.Unavailable)
+        @if (NoAnswerText(view.Knowledge, "SFW mode cannot tell which pictures are NSFW") is { } why)
         {
-            <p class="ga-empty ga-no-library">@view.Knowledge.Problem</p>
+            <p class="ga-empty ga-no-library">@why</p>
         }
         else if (!view.Knowledge.IsKnown)
         {
@@ -96,7 +96,7 @@
     internal const string NothingLeftText = "There is nothing to show any more.";
     internal const string NothingReadText = "There is nothing to show right now: some gallery folders could not be read.";
     internal const string AllHiddenText = "Nothing else to show in SFW mode.";
-    internal const string NoMarksText = "Studio's library is not open: NSFW marks are not shown.";
+    internal const string OpeningText = "Studio's library is still opening: NSFW marks are not shown yet.";
 
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
     private static readonly Func<GalleryItem, double> RatioOf = item => item.AspectRatio;
@@ -107,9 +107,9 @@
     private ViewerSession? _followed;
 
     /// <summary>What the viewer drew last. The open item may get another file, its proportions, a verdict or its tags after that.</summary>
-    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, bool? Mark, IReadOnlyList<GalleryTag>? Tags)
+    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, bool IsKnown, IReadOnlyList<GalleryTag>? Tags)
     {
-        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.Mark, item.Tags);
+        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.IsKnown, item.Tags);
     }
 
     private Viewed? _viewed;
@@ -165,15 +165,29 @@
         {
             <p class="hidden-note">@LibraryText.Number(view.HiddenBySfw) hidden by SFW mode</p>
         }
-        @if (view.NotChecked > 0)
+        @if (NotCheckedText(view.PicturesNotChecked, view.VideosNotChecked) is { } notChecked)
         {
-            <p class="ga-unchecked">@LibraryText.Number(view.NotChecked) not checked for NSFW yet</p>
+            <p class="ga-unchecked">@notChecked</p>
         }
-        @if (view.Shown.Count > 0 && view.Knowledge.Status is GalleryKnowledgeStatus.Opening or GalleryKnowledgeStatus.Unavailable)
+        @if (view.Shown.Count > 0 && NoMarksText(view.Knowledge) is { } noMarks)
         {
-            <p class="ga-no-marks">@NoMarksText</p>
+            <p class="ga-no-marks">@noMarks</p>
         }
     </text>;
+
+    /// <summary>"1,400 pictures and 2 videos are not checked for NSFW." A kind there is none of is left out; null for none at all.</summary>
+    internal static string? NotCheckedText(int pictures, int videos) => pictures + videos == 0 ? null
+        : $"{CountText(pictures, videos, " and ")} {(pictures + videos == 1 ? "is" : "are")} not checked for NSFW.";
+
+    /// <summary>What NSFW mode says while it shows the files without what the library knows about them; null while there is nothing to say.</summary>
+    private static string? NoMarksText(GalleryKnowledgeState knowledge) =>
+        knowledge.Status == GalleryKnowledgeStatus.Opening ? OpeningText : NoAnswerText(knowledge, "NSFW marks are not shown");
+
+    /// <summary>"Studio's library could not be opened, so …: {reason}"; null unless the library failed.</summary>
+    private static string? NoAnswerText(GalleryKnowledgeState knowledge, string so) =>
+        knowledge.Status is GalleryKnowledgeStatus.Unavailable or GalleryKnowledgeStatus.Unreadable
+            ? $"Studio's library could not be {(knowledge.Status == GalleryKnowledgeStatus.Unavailable ? "opened" : "read")}, so {so}{(string.IsNullOrWhiteSpace(knowledge.Reason) ? "." : ": " + knowledge.Reason)}"
+            : null;
 
     // Only while nothing is known. Every focus starts a look: what is known stays on the page meanwhile, or a click that also
     // brings the window to the front finds its button gone before the mouse is up (review round 2). Never an endless wait: a
@@ -184,7 +198,7 @@
     private static bool IsIncomplete(GalleryListState state) => state.NotReachable.Count > 0 || state.FoldersNotRead > 0;
 
     /// <summary>"12,480 pictures · 310 videos". A kind there is none of is left out.</summary>
-    internal static string CountText(int pictures, int videos) => string.Join(" · ", new[]
+    internal static string CountText(int pictures, int videos, string between = " · ") => string.Join(between, new[]
     {
         pictures > 0 ? LibraryText.Count(pictures, "picture", "pictures") : null,
         videos > 0 ? LibraryText.Count(videos, "video", "videos") : null
@@ -200,7 +214,7 @@
         // The real Gallery sends nowhere yet (#80): without a destination the viewer has no "Send To…".
         _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [],
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
-        _viewer.Edited += OnMarkedInViewer;
+        _viewer.MarkRequested += OnMarkRequested;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
 
@@ -253,15 +267,14 @@
 
     // ---------- the marks ----------
 
-    /// <summary>"Mark as…". The tiles follow when the library says that its marks changed; what fails is said among the notes.</summary>
+    /// <summary>"Mark as…". The tiles follow at once; a mark that cannot be saved is said among the notes, and they are as before.</summary>
     private Task MarkSelectionAsync(Destination mark) => Session.MarkAsync(
         Session.Selection.SelectedInOrder, mark == Destinations.MarkNsfw ? true : mark == Destinations.MarkSafe ? false : null);
 
-    // The viewer has set the mark on the item already. The value now, not the one of the click: a second click may have come.
-    private void OnMarkedInViewer(GalleryItem item)
+    private void OnMarkRequested(GalleryItem item, bool? isNsfw)
     {
         // Asked for before the page is: a mark is saved also when the page is just being left.
-        var save = Session.MarkAsync([item], item.Mark);
+        var save = Session.MarkAsync([item], isNsfw);
         Post(async () =>
         {
             // The viewer covers the page's notes, so it says it too.
@@ -304,6 +317,10 @@
     private async Task PrepareAroundAsync()
     {
         if (_followed is not { IsClosed: false, Current: GalleryItem current } followed) return;
+
+        // The verdict waits for no file: the user may have clicked just now.
+        if (_viewed is { } drawn && ReferenceEquals(drawn.Item, current) && (drawn.Verdict, drawn.IsKnown) != (current.Verdict, current.IsKnown))
+            followed.Refresh();
 
         var (items, index) = (followed.Items, followed.Index);
         await Task.WhenAll(

@@ -60,6 +60,9 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     /// <summary>The user wants a picture deleted from the viewer.</summary>
     public event Action<TItem>? DeleteRequested;
 
+    /// <summary>The user marks a picture in the viewer, or takes his mark back (null): the page does it.</summary>
+    public event Action<TItem, bool?>? MarkRequested;
+
     /// <summary>Opens the viewer at <paramref name="item"/>, docked; with a viewer already open, shows the item there.</summary>
     public void Open(TItem item)
     {
@@ -102,6 +105,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.SendRequested += OnSendRequested;
         session.ItemEdited += OnItemEdited;
         session.DeleteRequested += OnDeleteRequested;
+        session.MarkRequested += OnMarkRequested;
         session.UndockRequested += OnUndockRequested;
         session.DockRequested += OnDockRequested;
         session.Closed += OnClosed;
@@ -115,6 +119,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.SendRequested -= OnSendRequested;
         session.ItemEdited -= OnItemEdited;
         session.DeleteRequested -= OnDeleteRequested;
+        session.MarkRequested -= OnMarkRequested;
         session.UndockRequested -= OnUndockRequested;
         session.DockRequested -= OnDockRequested;
         session.Closed -= OnClosed;
@@ -168,6 +173,12 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private void OnDeleteRequested(IViewerItem item) => Run(() =>
     {
         if (item is TItem typed) DeleteRequested?.Invoke(typed);
+        return Task.CompletedTask;
+    });
+
+    private void OnMarkRequested(IViewerItem item, bool? isNsfw) => Run(() =>
+    {
+        if (item is TItem typed) MarkRequested?.Invoke(typed, isNsfw);
         return Task.CompletedTask;
     });
 
