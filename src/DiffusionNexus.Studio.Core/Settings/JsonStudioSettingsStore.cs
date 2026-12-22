@@ -100,11 +100,11 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             // Unreadable, locked, half-written or not the shape we wrote: start on Stable and say so.
             // Any exception, not a list: JsonNode throws ArgumentException for a duplicate key, and the
             // page must open whatever is in this file.
-            return new SettingsLoad(Defaults, WasReset: true);
+            return new SettingsLoad(Defaults, WasReset: true, IsUnread: true);
         }
 
         // Not an object at all is not the shape we wrote: start on Stable and say so.
-        if (document is not JsonObject settingsObject) return new SettingsLoad(Defaults, WasReset: true);
+        if (document is not JsonObject settingsObject) return new SettingsLoad(Defaults, WasReset: true, IsUnread: true);
 
         // The fields are read independently: a broken channel does not cost the sidebar state, and
         // a missing or odd sidebar value is just "open", never a reset (slice 1 files have none).

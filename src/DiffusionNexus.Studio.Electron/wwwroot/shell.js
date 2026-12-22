@@ -219,8 +219,9 @@ window.dnShell = (() => {
 
         state.sent = { first, last };
         state.perItem = perItem;
-        // Refused when the grid went meanwhile: nothing is left to draw then.
-        state.dotNetRef.invokeMethodAsync('NearAsync', first, last, perItem).catch(() => { });
+        // With the number of the cut the blocks are of: by the time this arrives the list may be cut elsewhere, and then nobody takes
+        // it; windowGridRendered asks for the next look. Refused when the grid went meanwhile: nothing is left to draw then.
+        state.dotNetRef.invokeMethodAsync('NearAsync', Number(grid.dataset.cut), first, last, perItem).catch(() => { });
     };
 
     const dropAreas = new Map();

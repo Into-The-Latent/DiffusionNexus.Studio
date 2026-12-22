@@ -131,7 +131,11 @@ public sealed record BrowseFilterSetting(
     bool ShowPaid);
 
 /// <summary>A load result. <paramref name="WasReset"/>: the file, or the channel in it, could not be used, so Stable applies.</summary>
-public sealed record SettingsLoad(StudioSettings Settings, bool WasReset);
+/// <param name="IsUnread">
+/// There is a file, and nothing of it could be read (another program holds it, or it is damaged): every setting is a default, and none
+/// is the user's. Whoever saves several choices in one key must not write them over what the file holds (#76).
+/// </param>
+public sealed record SettingsLoad(StudioSettings Settings, bool WasReset, bool IsUnread = false);
 
 public interface IStudioSettingsStore
 {

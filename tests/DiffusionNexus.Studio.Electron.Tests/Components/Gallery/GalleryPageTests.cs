@@ -1142,7 +1142,11 @@ public class GalleryPageTests : BunitContext
 
     /// <summary>What shell.js does in the browser: it finds every group near the view. A group is a block of its own.</summary>
     private static Task DrawAll(IRenderedComponent<IComponent> cut) =>
-        cut.InvokeAsync(() => cut.FindComponent<SelectableGrid<GalleryItem>>().Instance.NearAsync(0, 99, 20));
+        cut.InvokeAsync(() =>
+        {
+            var grid = cut.FindComponent<SelectableGrid<GalleryItem>>().Instance;
+            return grid.NearAsync(grid.Cut, 0, 99, 20);
+        });
 
     private PageSearch Search => Services.GetRequiredService<PageSearch>();
 
@@ -1417,9 +1421,86 @@ public class GalleryPageTests : BunitContext
         await cut.InvokeAsync(() => Session.MarkAsync([Session.View!.Items.Single(i => i.Title == "old.png")], true));
         Eventually(cut, () => Docked.Session!.HiddenNote.Should().Be("old.png is hidden by SFW mode"));
 
-        await Type(cut, "zebra");
+    }
+
+    /// <summary>The page with one picture left, open in the viewer; another change then hides that one too.</summary>
+    private IRenderedComponent<IComponent> RenderWithTheLastOpen(ContentMode mode, GalleryViewSetting choices)
+    {
+        var cut = RenderEight(mode);
+        cut.InvokeAsync(() => Session.ChooseAsync(choices)).GetAwaiter().GetResult();
+        Eventually(cut, () => Names(cut).Should().Equal("today.png"));
+        cut.InvokeAsync(() => cut.Find(".sgrid-tile").DoubleClick()).GetAwaiter().GetResult();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        return cut;
+    }
+
+    // Review round 1 of #76: the user marked the last picture NSFW, and the viewer said that nothing matches his filters.
+    [Fact]
+    public async Task WhenNoPictureIsLeftInTheViewer_ItSaysWhoHidesThem()
+    {
+        var today = GalleryViewSetting.Default with { Date = GalleryDateRange.Last10Days, IncludeSubFolders = false };
+        var cut = RenderWithTheLastOpen(ContentMode.Sfw, today);
+        await cut.InvokeAsync(() => Session.MarkAsync([Session.View!.Items.Single(i => i.Title == "today.png")], true));
         Eventually(cut, () => Docked.Session!.Items.Should().BeEmpty());
-        Docked.Session!.EmptyText.Should().Be("Nothing matches your filters.");
+        Docked.Session!.EmptyText.Should().Be("SFW mode and your filters hide everything else.");
+        Eventually(cut, () => Note(cut, ".ga-no-match").Should().Be("Nothing matches your filters."));
+
+        // In NSFW mode it is the filters alone.
+        await Switch(cut, ContentMode.Nsfw);
+        await Type(cut, "zebra");
+        Eventually(cut, () => cut.FindAll(".sgrid").Should().BeEmpty());
+        Eventually(cut, () => Docked.Session!.EmptyText.Should().Be("Nothing matches your filters."));
+    }
+
+    [Fact]
+    public async Task WhenSfwModeAloneHidesTheLast_TheViewerSaysItsOwnSentence()
+    {
+        _marks.Rate(_fixture.Picture("other.png", minutes: 1), "explicit");
+        _fixture.Picture("a.png");
+        _mode.Mode = ContentMode.Sfw;
+        var cut = RenderWithTiles(1);
+        cut.Find(".sgrid-tile").DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+
+        await cut.InvokeAsync(() => Session.MarkAsync(Session.View!.Shown, true));
+
+        Eventually(cut, () => Docked.Session!.Items.Should().BeEmpty());
+        Docked.Session!.EmptyText.Should().BeNull("the viewer says that SFW mode shows nothing");
+        Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session)).Find(".viewer-empty").TextContent.Should().Be("Nothing to show in SFW mode");
+    }
+
+    // The library goes away under an open viewer: SFW mode shows nothing then, whatever the filters say.
+    [Fact]
+    public async Task WhenNobodyCanTellWhatIsNsfw_TheViewerBlamesNoFilter()
+    {
+        var cut = RenderWithTheLastOpen(ContentMode.Sfw, GalleryViewSetting.Default with { Date = GalleryDateRange.Last10Days, IncludeSubFolders = false });
+
+        await cut.InvokeAsync(() => _database.SetStatus(DatabaseStatus.Unavailable, "The disk is asleep."));
+
+        Eventually(cut, () => Docked.Session!.Items.Should().BeEmpty());
+        (Docked.Session!.EmptyText, Docked.Session.HiddenNote).Should().Be((null, null));
+        Eventually(cut, () => Note(cut, ".ga-no-library").Should().NotBeNull());
+    }
+
+    // The session works on while the page draws: the headings are those of the list the grid was given.
+    [Fact]
+    public async Task TheHeadings_AreThoseOfTheListTheGridWasGiven()
+    {
+        var cut = RenderEight();
+        Choose(cut, "ga-group", "Day");
+        Eventually(cut, () => Headings(cut).Should().HaveCount(7));
+        var grid = cut.FindComponent<SelectableGrid<GalleryItem>>().Instance;
+        var today = Session.View!.Shown[0];
+
+        await cut.InvokeAsync(() =>
+        {
+            // On the page's dispatcher, so it cannot draw meanwhile.
+            Session.ChooseAsync(Session.Choices with { Group = GalleryGrouping.Year }).Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            Session.View!.Groups[today].Heading.Should().Be("2026 · 6");
+            (grid.HeadingBefore!(today), grid.GroupKeyBefore!(today)).Should().Be(("Today · 1", "Today"));
+        });
+
+        Eventually(cut, () => Headings(cut).First().Should().Be("2026 · 6"));
     }
 
     [Fact]
@@ -1526,6 +1607,46 @@ public class GalleryPageTests : BunitContext
 
         Names(cut).Should().Equal("old video.mp4", "old.png", "older.png");
         Session.Arrangements.Should().BeLessThan(4);
+    }
+
+    // Review round 1 of #76: the page had been open before, and drew everything it had shown then until the text was worked in.
+    [Fact]
+    public async Task ATextFromAnotherPage_ToAGalleryThatWasOpenBefore_ShowsNoOtherTile()
+    {
+        RenderEight();
+        await DisposeComponentsAsync();
+        Services.GetRequiredService<NavigationManager>().NavigateTo("lora-viewer");
+        _ = Search.Path;
+        Search.Open("gallery", "old");
+        using var hold = _clock.Hold = new ManualResetEventSlim();
+
+        var cut = RenderPage();
+        var seen = new HashSet<string?>();
+        cut.OnMarkupUpdated += (_, _) => seen.UnionWith(Names(cut));
+
+        cut.Find(".ga-waiting").TextContent.Should().Be("Reading your gallery");
+        cut.FindAll(".sgrid, .ga-tools, .search-note, .ga-count").Should().BeEmpty();
+        hold.Set();
+        Eventually(cut, () => Names(cut).Should().Equal("old video.mp4", "old.png", "older.png"));
+        seen.Should().BeSubsetOf(["old video.mp4", "old.png", "older.png"]);
+        Note(cut, ".ga-count").Should().Be("2 pictures · 1 video");
+    }
+
+    [Fact]
+    public async Task TypingLater_KeepsTheGrid_WhileItIsWorkedOut()
+    {
+        var cut = RenderEight();
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        using var hold = _clock.Hold = new ManualResetEventSlim();
+
+        await cut.InvokeAsync(() => Search.SetText("old"));
+        cut.FindComponent<GalleryPage>().Render(); // a click, or the end of a look
+
+        Session.Search.Should().Be("old");
+        cut.FindAll(".sgrid-tile").Should().HaveCount(8);
+        cut.FindAll(".ga-waiting").Should().BeEmpty();
+        hold.Set();
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(3));
     }
 
     // ---------- the viewer ----------

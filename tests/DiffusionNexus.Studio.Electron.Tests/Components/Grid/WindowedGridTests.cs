@@ -49,7 +49,7 @@ public class WindowedGridTests : BunitContext
         });
 
     private static Task Near(IRenderedComponent<SelectableGrid<string>> cut, int first, int last, double perItem = 12) =>
-        cut.InvokeAsync(() => cut.Instance.NearAsync(first, last, perItem));
+        cut.InvokeAsync(() => cut.Instance.NearAsync(cut.Instance.Cut, first, last, perItem));
 
     /// <summary>The blocks in order: "120" for one with that many tiles, its style for one without.</summary>
     private static IEnumerable<string?> Blocks<T>(IRenderedComponent<T> cut) where T : IComponent => cut.FindAll(".sgrid-block").Select(b =>
@@ -68,6 +68,8 @@ public class WindowedGridTests : BunitContext
         var tile = cut.Find(".sgrid-tile");
         (tile.HasAttribute("data-i"), tile.HasAttribute("aria-setsize"), tile.HasAttribute("aria-posinset")).Should().Be((false, false, false));
         JSInterop.VerifyNotInvoke("dnShell.windowGrid");
+
+        cut.Find(".sgrid").HasAttribute("data-cut").Should().BeFalse();
 
         // Read at the first render only.
         cut.Render(p => p.Add(g => g.Windowed, true));
@@ -280,6 +282,56 @@ public class WindowedGridTests : BunitContext
 
         cut.Render(p => p.Add(g => g.Items, Some(30)));
         Tiles(cut).Should().Equal(Some(30).Skip(20), "the last block there is");
+    }
+
+    // Review round 1 of #76: the script's report was on its way when the grouping went off, and the numbers of 41 groups of ten were
+    // drawn as 41 blocks of 120.
+    [Fact]
+    public async Task AReportOfAnOlderCut_IsNotTaken()
+    {
+        Func<string, string?> byTen = x => x.EndsWith('0') ? "From " + x : null;
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.HeadingBefore, byTen));
+        await Near(cut, 0, 40);
+        var older = cut.Instance.Cut;
+        cut.Find(".sgrid").GetAttribute("data-cut").Should().Be($"{older}", "the script sends it back");
+
+        cut.Render(p => p.Add(g => g.HeadingBefore, null));
+        cut.Find(".sgrid").GetAttribute("data-cut").Should().Be($"{older + 1}");
+        JSInterop.VerifyInvoke("dnShell.windowGridRendered", 2, "it is told to measure again");
+        var drawn = Tiles(cut).ToList();
+        drawn.Should().HaveCount(480, "the 410 places that were drawn, in whole blocks");
+        await cut.InvokeAsync(() => cut.Instance.NearAsync(older, 10, 50, 300));
+        Tiles(cut).Should().Equal(drawn);
+        Blocks(cut).Should().Contain("height:1440px", "nor is its height taken");
+
+        await cut.InvokeAsync(() => cut.Instance.NearAsync(older + 1, 5, 6, 12));
+        Tiles(cut).Should().Equal(Some(840).Skip(600));
+
+        // The same blocks in another order of the items are no other cut.
+        cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)[.. Some(1200).Reverse()]));
+        cut.Instance.Cut.Should().Be(older + 1);
+    }
+
+    // The same with a report that was taken, and whose tiles were still being prepared.
+    [Fact]
+    public async Task BlocksThatAreBeingPrepared_WhenTheListIsCutElsewhere_AreTheSamePlaces()
+    {
+        Func<string, string?> byTen = x => x.EndsWith('0') ? "From " + x : null;
+        var preparing = new Preparing { Holds = false, Stops = true };
+        var items = Some(1200);
+        var cut = RenderGrid(items, p => p.Add(g => g.HeadingBefore, byTen).Add(g => g.Prepare, preparing.Prepare));
+        await Near(cut, 0, 35); // 360 places: three whole blocks of the next cut, so none of them asks for anything itself
+        preparing.Holds = true;
+        var near = Near(cut, 10, 50);
+        var held = preparing.Calls[^1];
+
+        cut.Render(p => p.Add(g => g.HeadingBefore, null));
+
+        held.Token.IsCancellationRequested.Should().BeTrue();
+        await near.WaitAsync(Soon);
+        preparing.Calls[^1].Items.Should().Equal(items.Take(600).Skip(360), "place 100 to 509 is wanted, in blocks of 120");
+        await cut.InvokeAsync(() => preparing.Calls[^1].Done.SetResult());
+        Tiles(cut).Should().Equal(Some(600));
     }
 
     // ---------- Prepare ----------

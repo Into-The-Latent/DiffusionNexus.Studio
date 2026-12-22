@@ -54,7 +54,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         var load = await Store().LoadAsync();
 
-        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true));
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         var load = await Store().LoadAsync();
 
-        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true));
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         var load = await Store().LoadAsync();
 
-        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true));
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         var load = await Store().LoadAsync();
 
-        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true));
+        load.Should().Be(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true));
     }
 
     [Fact]

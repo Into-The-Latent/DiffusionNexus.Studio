@@ -348,6 +348,18 @@ public class GalleryArrangeTests
 
     // ---------- the setting ----------
 
+    [Fact]
+    public void ChoicesOverTheSavedOnes_KeepWhatWasChosen_AndTakeTheRest()
+    {
+        var saved = new GalleryViewSetting(GallerySort.NameAToZ, GalleryDateRange.ThisYear, GalleryGrouping.Day, GalleryKinds.Videos, false, 300);
+        var chosen = new GalleryViewSetting(GallerySort.OldestFirst, GalleryDateRange.Last10Days, GalleryGrouping.Folder, GalleryKinds.Pictures, false, 120);
+
+        Default.Over(saved).Should().Be(saved);
+        chosen.Over(saved).Should().Be(chosen);
+        chosen.Over(Default).Should().Be(chosen);
+        (Default with { Group = GalleryGrouping.Year }).Over(saved).Should().Be(saved with { Group = GalleryGrouping.Year });
+    }
+
     [Theory]
     [InlineData(180, 180)]
     [InlineData(120, 120)]

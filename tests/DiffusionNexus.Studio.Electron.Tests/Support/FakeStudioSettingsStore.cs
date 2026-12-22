@@ -22,6 +22,9 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     /// <summary>When set, <see cref="LoadAsync"/> throws it.</summary>
     public Exception? LoadError { get; set; }
 
+    /// <summary>A load answers defaults and that nothing could be read, as the real store does for a file another program holds.</summary>
+    public bool IsUnread { get; set; }
+
     public int LoadCalls { get; private set; }
 
     /// <summary>
@@ -57,7 +60,8 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     }
 
     private Task<SettingsLoad> Load() =>
-        LoadError is null
+        IsUnread ? Task.FromResult(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: true, IsUnread: true))
+        : LoadError is null
             ? Task.FromResult(new SettingsLoad(Settings, WasReset: false))
             : Task.FromException<SettingsLoad>(LoadError);
 

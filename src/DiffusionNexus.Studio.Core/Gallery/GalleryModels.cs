@@ -8,7 +8,7 @@ namespace DiffusionNexus.Studio.Core.Gallery;
 /// names say "Dataset" for history.
 /// </param>
 /// <param name="CreatedUtc">When the file was created: the date the old app sorts and groups by.</param>
-/// <param name="Root">The gallery folder it was found under, as the settings spell it.</param>
+/// <param name="Root">The innermost gallery folder that holds it, as the settings spell it.</param>
 public sealed record GalleryFile(DatasetMedia Media, DateTime CreatedUtc, string Root);
 
 /// <summary>What one look at the gallery folders found.</summary>

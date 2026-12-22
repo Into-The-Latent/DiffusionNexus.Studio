@@ -204,7 +204,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     `.sgrid-grid` and by the page's own rule for it). Null: as before. In a windowed grid the script takes another size, and another
     `keepScroll` identity, for another list to measure; it holds the first visible tile in view from the first change of the size
     until the user scrolls. Another grouping cuts other blocks: what is drawn is then the same places in the list, not the same
-    block numbers (twenty days drawn as twenty blocks of 120 were 2,400 tiles).
+    block numbers (twenty days drawn as twenty blocks of 120 were 2,400 tiles). **A block's number is only true of one cut** (review
+    round 1 of #76): the grid's element carries the number of its cut (`data-cut`), the script sends it back with what it measured,
+    and `NearAsync` takes nothing of an older one; the script is told of every cut and measures again.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`; the Gallery's "Mark as…" too), `RatingBar`, `FavoriteToggle`.
 - **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every
@@ -424,6 +426,8 @@ index file, and reading writes nothing into them.
   - **A file is listed once,** also when gallery folders overlap, are spelled differently, or are links themselves. Known limit: only
     a gallery folder itself and the links below it are resolved. A link **above** a gallery folder is not seen, so `link\sub` and
     `real\sub` (`link` leads to `real`) list a file twice.
+  - **A file's `Root` is the innermost gallery folder that holds it**, whatever the order in the settings (review round 1 of #76): what
+    lies directly in one of them is in no sub-folder. A file behind a link belongs to the folder the link lies in.
   - **A folder that cannot be read is never "empty"** (review round 1): a gallery folder goes into `NotReachable`, a folder inside one is
     counted in `FoldersNotRead`, and the page says both. A folder is read whole or not at all.
   - A link (junction, symbolic link) is followed once, and never back into a gallery folder or above one, so nothing is read in
@@ -476,6 +480,13 @@ index file, and reading writes nothing into them.
     filter and the search and leaves the sort, the groups and the tile size. A filter that is added needs its number there.
   - Every choice saves itself into one key, `galleryView`; each field that is missing or unknown is its own default. The slider saves
     when it is let go (`change`), the tiles follow it at each step (`input`). The search text is never saved.
+  - **The first start's choices are never saved over the user's** (review round 1): when the settings could not be read at the start
+    (`SettingsLoad.IsUnread`, or an error), the next save reads them first, takes every choice nobody has touched, and saves nothing as
+    long as that fails.
+  - The viewer without a picture says who hides them: SFW mode, the filters ("Nothing matches your filters."), or both ("SFW mode and
+    your filters hide everything else."). While the library cannot be asked it blames no filter.
+  - A page that is opened waits ("Reading your gallery") until the view has the box's text, so a text of another page never draws the
+    whole gallery first. Once it was there, typing takes nothing off the page until the narrowed view is ready.
   - Dates are the creation time in the PC's local time; ranges start at local midnight. A timer makes the view new at midnight.
   - A group's grid key is its label, never the heading with the count. Two gallery folders of one name are one group.
   - The controls' `@key` changes only when a value comes from elsewhere ("Show all"): keyed by the value, a select would lose the

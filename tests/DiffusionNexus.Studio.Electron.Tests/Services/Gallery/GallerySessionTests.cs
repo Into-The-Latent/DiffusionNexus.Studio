@@ -392,12 +392,111 @@ public sealed class GallerySessionTests : IDisposable
         _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var start = _session.StartAsync();
 
-        await _session.ChooseAsync(Default with { Group = GalleryGrouping.Year });
-        _settings.Settings = _settings.Settings with { GalleryView = Default };
+        var choose = _session.ChooseAsync(Default with { Group = GalleryGrouping.Year });
+        _settings.Settings = _settings.Settings with { GalleryView = Default with { Group = GalleryGrouping.Day, TileSize = 300 } };
         _settings.LoadGate.SetResult();
-        await start;
+        await Task.WhenAll(start, choose);
 
+        var expected = Default with { Group = GalleryGrouping.Year, TileSize = 300 };
+        _session.Choices.Should().Be(expected);
         _session.View!.Choices.Group.Should().Be(GalleryGrouping.Year);
+        _settings.Settings.GalleryView.Should().Be(expected, "the other choices are the user's too");
+    }
+
+    private static readonly GalleryViewSetting SavedView = Default with { Date = GalleryDateRange.ThisYear, Group = GalleryGrouping.Folder, Kinds = GalleryKinds.Pictures, TileSize = 300 };
+
+    /// <summary>The files are known, and the settings cannot be read when the window opens: as an error, or as the real store says it.</summary>
+    private async Task StartWithoutTheSettingsAsync(bool throws)
+    {
+        TenFiles();
+        _settings.Settings = _settings.Settings with { GalleryView = SavedView };
+        await _list.RefreshAsync();
+        (_settings.LoadError, _settings.IsUnread) = (throws ? new IOException("The file is in use.") : null, !throws);
+        await StartedAsync();
+        _session.Choices.Should().Be(Default);
+        Shown.Should().HaveCount(10);
+    }
+
+    // Review round 1 of #76: one failed read at the start, and the next change wrote the first start's choices over all the others.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettingsThatCouldNotBeReadAtTheStart_KeepTheOtherChoices(bool throws)
+    {
+        await StartWithoutTheSettingsAsync(throws);
+        (_settings.LoadError, _settings.IsUnread) = (null, false);
+
+        await _session.ChooseAsync(_session.Choices with { Sort = GallerySort.NameAToZ });
+
+        var expected = SavedView with { Sort = GallerySort.NameAToZ };
+        _settings.SavedGalleryViews.Should().Equal(expected);
+        _session.Choices.Should().Be(expected);
+        Shown.Should().Equal(["fox 1.png", "fox 2.png", "cat 1.png", "Fox 3.png", "cat 3.png"], "the view follows the saved choices");
+        _session.View!.Groups.Should().HaveCount(3);
+        _session.ChoicesProblem.Should().BeNull();
+
+        // From here on what is chosen counts, also back to the first start's.
+        await _session.ChooseAsync(Default);
+        (_session.Choices, _settings.Settings.GalleryView).Should().Be((Default, Default));
+    }
+
+    [Theory]
+    [InlineData(true, "The file is in use.")]
+    [InlineData(false, "Studio's settings could not be read.")]
+    public async Task AsLongAsTheSettingsCannotBeRead_NothingIsWrittenOverThem_AndItIsSaid(bool throws, string problem)
+    {
+        await StartWithoutTheSettingsAsync(throws);
+
+        await _session.ChooseAsync(Default with { Sort = GallerySort.OldestFirst });
+        _session.SetTileSize(240);
+        await _session.SaveChoicesAsync();
+
+        _session.ChoicesProblem.Should().Be(problem);
+        _settings.SavedGalleryViews.Should().BeEmpty();
+        _settings.Settings.GalleryView.Should().Be(SavedView);
+        Shown.First().Should().Be("dog.png", "the choice counts in this window");
+
+        (_settings.LoadError, _settings.IsUnread) = (null, false);
+        await _session.SaveChoicesAsync();
+        _settings.Settings.GalleryView.Should().Be(SavedView with { Sort = GallerySort.OldestFirst, TileSize = 240 });
+        _session.ChoicesProblem.Should().BeNull();
+        Shown.Should().Equal(["fox 1.png", "fox 2.png", "cat 1.png", "Fox 3.png", "cat 3.png"], "the view follows a save that no other choice came with");
+    }
+
+    [Fact]
+    public async Task AnOlderSaveThatEndsLater_SaysNothingAboutTheNewerOne()
+    {
+        TenFiles();
+        await StartedAsync();
+        var gate = _settings.SaveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var older = _session.ChooseAsync(Default with { Sort = GallerySort.NameAToZ });
+        _settings.SaveError = new IOException("The disk is full.");
+        await _session.ChooseAsync(Default with { Sort = GallerySort.NameZToA });
+        _session.ChoicesProblem.Should().Be("The disk is full.");
+
+        gate.SetResult();
+        await older;
+
+        _session.ChoicesProblem.Should().Be("The disk is full.", "what is on the screen is not in the file");
+    }
+
+    // Review round 1 of #76, over the real reading of the folders.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AGalleryFolderInsideAnother_KeepsItsOwnFiles_WithoutSubFolders(bool isInnerFirst)
+    {
+        TenFiles();
+        string[] folders = [_fixture.Root, Path.Combine(_fixture.Root, "portraits")];
+        if (isInnerFirst) Array.Reverse(folders);
+        _settings.Settings = GalleryFixture.SettingsWith(folders);
+        await StartedAsync();
+
+        await _session.ChooseAsync(Default with { IncludeSubFolders = false, Group = GalleryGrouping.Folder, Sort = GallerySort.NameAToZ });
+
+        Shown.Should().Equal("fox 1.png", "fox 2.png", "fox 4.mp4", "cat 1.png", "cat 2.mp4", "Fox 3.png");
+        _session.View!.Groups.Values.Select(g => g.Heading).Should().BeEquivalentTo("gallery · 3", "portraits · 3");
+        _session.View.Filtered.Should().Be(new GalleryFiltered(4, 0, 0, 0));
     }
 
     [Fact]

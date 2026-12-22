@@ -75,6 +75,8 @@ public sealed class GallerySession(
     IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews,
     IGalleryMarks marks, IStudioDatabase database, IContentModeService modes, TimeProvider clock) : IDisposable
 {
+    internal const string SettingsNotReadText = "Studio's settings could not be read.";
+
     /// <summary>The waits before a failed read of an open library is tried again, as Browse Civitai does.</summary>
     internal static readonly TimeSpan[] RetryWaits = [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
 
@@ -93,7 +95,9 @@ public sealed class GallerySession(
     private volatile GalleryViewSetting _choices = GalleryViewSetting.Default;
     private volatile string _search = "";
     private volatile string? _choicesProblem;
-    private bool _choicesMade;
+
+    // Until the saved choices were read once, those not made in this window are only the first start's: never to be saved.
+    private bool _choicesRead;
     private int _choicesSaves;
 
     /// <summary>Everything the shown list follows from, besides the items themselves: the same again is nothing to work out.</summary>
@@ -212,13 +216,15 @@ public sealed class GallerySession(
     {
         try
         {
-            var saved = (await settings.LoadAsync()).Settings;
+            var load = await settings.LoadAsync();
+            var saved = load.Settings;
             if (!_layoutChosen) Layout = saved.GalleryLayout;
-            if (!_choicesMade) _choices = saved.GalleryView;
+            if (!load.IsUnread) TakeSaved(saved.GalleryView);
         }
         catch (Exception)
         {
-            // The defaults. That the settings cannot be read is said by the list, which needs the folders from them.
+            // The defaults. That the settings cannot be read is said by the list, which needs the folders from them. The saved
+            // choices are read again before the first save.
         }
 
         if (_disposed) return;
@@ -382,6 +388,20 @@ public sealed class GallerySession(
     }
 
     /// <summary>
+    /// The saved choices, wherever nothing was chosen in this window yet; only the first time. On the window's own thread.
+    /// </summary>
+    /// <returns>Whether the choices are others now.</returns>
+    private bool TakeSaved(GalleryViewSetting saved)
+    {
+        if (_choicesRead) return false;
+
+        _choicesRead = true;
+        var before = _choices;
+        _choices = before.Over(saved);
+        return _choices != before;
+    }
+
+    /// <summary>
     /// The toolbar's choices: they count at once and for this session, also when they cannot be saved (<see cref="ChoicesProblem"/>
     /// then says why). The view is worked out on the thread pool. The task ends when both is done. On the window's own thread.
     /// </summary>
@@ -391,7 +411,7 @@ public sealed class GallerySession(
         if (choices == _choices) return Task.CompletedTask;
 
         var arranges = !choices.ArrangesLike(_choices);
-        (_choices, _choicesMade) = (choices, true);
+        _choices = choices;
         if (!arranges) Raise();
         return Task.WhenAll(arranges ? ArrangeAsync() : Task.CompletedTask, SaveChoicesAsync());
     }
@@ -402,23 +422,43 @@ public sealed class GallerySession(
         var choices = _choices with { TileSize = size };
         if (choices == _choices) return;
 
-        (_choices, _choicesMade) = (choices, true);
+        _choices = choices;
         Raise();
     }
 
-    /// <summary>Saves the choices as they are now. On the window's own thread.</summary>
+    /// <summary>
+    /// Saves the choices as they are now. When the saved ones could not be read before, they are read first, so a change of one does
+    /// not write the first start's over the others; as long as that fails nothing is saved. On the window's own thread.
+    /// </summary>
     public async Task SaveChoicesAsync()
     {
         var save = ++_choicesSaves;
         string? problem = null;
+        var arranged = Task.CompletedTask;
         try
         {
-            await settings.SaveGalleryViewAsync(_choices, CancellationToken.None);
+            var load = _choicesRead ? null : await settings.LoadAsync();
+            if (load is { IsUnread: true })
+            {
+                problem = SettingsNotReadText;
+            }
+            else
+            {
+                if (load is not null && TakeSaved(load.Settings.GalleryView))
+                {
+                    Raise();
+                    arranged = ArrangeAsync();
+                }
+
+                await settings.SaveGalleryViewAsync(_choices, CancellationToken.None);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             problem = ex.Message;
         }
+
+        await arranged;
 
         // The last save is the one that counts: it wrote every choice.
         if (save != _choicesSaves || problem == _choicesProblem) return;

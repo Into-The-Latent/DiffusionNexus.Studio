@@ -445,6 +445,7 @@ public class SelectableGridTests : BunitContext
 
         cut.Render(p => p.Add(g => g.TileSize, 240));
         cut.FindAll(".sgrid-tile")[0].GetAttribute("style").Should().Be("width:360px;height:240px");
+        cut.Find(".sgrid").GetAttribute("style").Should().Be("--tile:240px", "shell.js sees by it that the tiles have another size");
 
         cut.Render(p => p.Add(g => g.Layout, GridLayout.Grid));
         cut.Find(".sgrid").GetAttribute("style").Should().Be("--tile:240px");

@@ -27,7 +27,7 @@
 <SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
 
 <div class="gallery-page">
-    @if (!RendererInfo.IsInteractive || Session.View is not { } view || IsWaiting(view.State))
+    @if (!RendererInfo.IsInteractive || Session.View is not { } view || IsWaiting(view.State) || !IsOpened(view))
     {
         <LibraryWaiting Class="ga-waiting" Text="@WaitingText" />
     }
@@ -104,6 +104,7 @@
     internal const string NothingReadText = "There is nothing to show right now: some gallery folders could not be read.";
     internal const string AllHiddenText = "Nothing else to show in SFW mode.";
     internal const string NoMatchText = "Nothing matches your filters.";
+    internal const string BothHideText = "SFW mode and your filters hide everything else.";
     internal const string OpeningText = "Studio's library is still opening: NSFW marks are not shown yet.";
 
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
@@ -132,6 +133,7 @@
 
     private Viewed? _viewed;
     private RenderFragment? _header;
+    private bool _isOpened;
     private bool _disposed;
 
     /// <summary>One fragment for the page's life: the section outlet keys the header by it (CLAUDE.md, "The shell").</summary>
@@ -139,7 +141,7 @@
         <span class="crumb"><b>Gallery</b></span>
         @if (RendererInfo.IsInteractive && Session.View is { } view)
         {
-            if (CountText(view.Pictures, view.Videos) is { Length: > 0 } count)
+            if (IsOpened(view) && CountText(view.Pictures, view.Videos) is { Length: > 0 } count)
             {
                 <span class="ga-count gives-way">@count</span>
             }
@@ -224,6 +226,11 @@
     // brings the window to the front finds its button gone before the mouse is up (review round 2). Never an endless wait: a
     // first look that failed says why, and "Refresh" tries again.
     private bool IsWaiting(GalleryListState state) => state.Status == GalleryStatus.NotRead && (Session.IsReading || state.Error is null);
+
+    // The view has caught up with the search box since the page was opened. Until then a page that is opened a second time, with a
+    // text of another page, would draw everything it showed the last time, and read the sizes of tiles nobody asked for (review
+    // round 1 of #76). Once it has, nothing typed takes the grid away again.
+    private bool IsOpened(GalleryView view) => _isOpened |= view.Search == Session.Search;
 
     // SFW mode while nobody can tell which files are NSFW: it shows none, whatever the filters say.
     private static bool IsBlind(GalleryView view) => view.Mode == ContentMode.Sfw && !view.Knowledge.IsKnown;
@@ -401,15 +408,18 @@
     /// <summary>Why a picture left the viewer: SFW mode hides it, the user's filters do, or the look at the folders did not find it.</summary>
     private string WhyGone(IViewerItem item) =>
         item is GalleryItem file && Session.IsListed(file)
-            ? ContentModes.Mode == ContentMode.Sfw && (file.Verdict.IsNsfw || Session.View is not { Knowledge.IsKnown: true })
+            ? ContentModes.Mode == ContentMode.Sfw && file.Verdict.IsNsfw
                 ? $"{item.Title} is hidden by SFW mode"
                 : $"{item.Title} is hidden by your filters."
         : Session.View is { } view && IsIncomplete(view.State) ? $"{item.Title} is not shown any more: some gallery folders could not be read right now."
         : $"{item.Title} is no longer in your gallery folders";
 
-    /// <summary>Why the viewer has no picture left. Null while SFW mode hides them all: the viewer says so itself.</summary>
+    /// <summary>
+    /// Why the viewer has no picture left. Null while SFW mode alone hides them, also because nobody can tell which are NSFW: the
+    /// viewer says so itself.
+    /// </summary>
     private string? WhyEmpty() => Session.View is not { } view ? null
-        : view.Items.Count > 0 ? (view.Filtered.Total > 0 ? NoMatchText : null)
+        : view.Items.Count > 0 ? (view.Filtered.Total == 0 ? null : view.HiddenBySfw == 0 ? NoMatchText : BothHideText)
         : IsIncomplete(view.State) ? NothingReadText : NothingLeftText;
 
     /// <summary>

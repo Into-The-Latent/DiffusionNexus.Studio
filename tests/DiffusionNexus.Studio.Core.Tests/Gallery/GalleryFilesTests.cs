@@ -170,14 +170,51 @@ public sealed class GalleryFilesTests : IDisposable
     }
 
     [Fact]
-    public void FoldersThatOverlap_ListAFileOnce_UnderTheFirst()
+    public void FoldersThatOverlap_ListAFileOnce_UnderTheInnermost_WhateverTheirOrder()
     {
         var inner = _folder.Folder(@"gallery\inner");
         Write(@"gallery\inner\a.png", minutes: 2);
         Write(@"gallery\b.png", minutes: 1);
 
         GalleryFiles.Read([inner, Gallery]).Files.Select(f => (f.Media.Name, f.Root)).Should().Equal(("a.png", inner), ("b.png", Gallery));
-        GalleryFiles.Read([Gallery, inner]).Files.Select(f => (f.Media.Name, f.Root)).Should().Equal(("a.png", Gallery), ("b.png", Gallery));
+        GalleryFiles.Read([Gallery, inner]).Files.Select(f => (f.Media.Name, f.Root)).Should().Equal(("a.png", inner), ("b.png", Gallery));
+    }
+
+    // Review round 1 of #76: with the outer folder first, "Include sub-folders" off hid what lies directly in the inner one.
+    [Theory]
+    [InlineData(new[] { 0, 1, 2 })]
+    [InlineData(new[] { 2, 1, 0 })]
+    [InlineData(new[] { 1, 2, 0 })]
+    public void AFilesRoot_IsTheInnermostFolderThatHoldsIt(int[] order)
+    {
+        Write(@"gallery\a.png", minutes: 5);
+        Write(@"gallery\portraits\b.png", minutes: 4);
+        Write(@"gallery\portraits\old\best\c.png", minutes: 3);
+        Write(@"gallery\portraits\older\d.png", minutes: 2);
+        Write(@"gallery\portraits new\e.png", minutes: 1);
+        string[] roots = [Gallery, Gallery.ToUpperInvariant().Replace('\\', '/') + "/PORTRAITS/", Path.Combine(Gallery, @"portraits\old")];
+
+        var read = GalleryFiles.Read([.. order.Select(i => roots[i])]);
+
+        read.Files.Select(f => (f.Media.Name, f.Root)).Should().Equal(
+            ("a.png", roots[0]), ("b.png", roots[1]), ("c.png", roots[2]), ("d.png", roots[1]), ("e.png", roots[0]));
+    }
+
+    // What a link leads to is shown below the link, so the link's own place says whose file it is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFileBehindALink_BelongsToTheFolderTheLinkLiesIn(bool isInnerFirst)
+    {
+        Write(@"outside\a.png", minutes: 2);
+        Write(@"elsewhere\b.png", minutes: 1);
+        var inner = _folder.Folder(@"gallery\inner");
+        Junction(@"gallery\inner\link", _folder.PathOf("outside"));
+        Junction(@"gallery\link", _folder.PathOf("elsewhere"));
+
+        var read = GalleryFiles.Read(isInnerFirst ? [inner, Gallery] : [Gallery, inner]);
+
+        read.Files.Select(f => (f.Media.Name, f.Root)).Should().Equal(("a.png", inner), ("b.png", Gallery));
     }
 
     [Fact]
