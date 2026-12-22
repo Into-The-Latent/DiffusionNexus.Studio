@@ -586,9 +586,7 @@
         List<string> parts = [];
         // Not the dataset folder: the Datasets section shows it, and it may have been chosen in Studio (#36). Nor the LoRA
         // folders, the model folders or the two keys: their sections above show them, and they may have been set in Studio
-        // (#42).
-        if (imported.GalleryFolders is { Count: > 0 } gallery)
-            parts.Add(LibraryText.Count(gallery.Count, "gallery folder", "gallery folders"));
+        // (#42). Nor the gallery folders (#73), for the same reason.
         if (imported.DatasetCategories is { Count: > 0 } categories)
             parts.Add(LibraryText.Count(categories.Count, "dataset category", "dataset categories"));
 

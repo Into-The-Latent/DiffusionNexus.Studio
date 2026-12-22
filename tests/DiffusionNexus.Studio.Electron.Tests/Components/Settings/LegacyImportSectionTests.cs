@@ -335,8 +335,8 @@ public class LegacyImportSectionTests : BunitContext
 
         Text(cut, ".li-brought .li-sub").Should().Be("Settings in Studio that came from DiffusionNexus");
         // Review round 1 of #42: not the LoRA folders, the base model folders or the keys. The sections above show them, and
-        // they may have been set in Studio.
-        Text(cut, ".li-brought-line").Should().Be("2 gallery folders, 2 dataset categories");
+        // they may have been set in Studio. Nor the gallery folders (#73).
+        Text(cut, ".li-brought-line").Should().Be("2 dataset categories");
 
         // Nowhere: not as text, not in an attribute, not in a comment.
         cut.Markup.Should().NotContain(civitai).And.NotContain(huggingface);
@@ -359,7 +359,7 @@ public class LegacyImportSectionTests : BunitContext
 
         var cut = RenderSection();
 
-        Text(cut, ".li-brought-line").Should().Be("1 gallery folder, 1 dataset category");
+        Text(cut, ".li-brought-line").Should().Be("1 dataset category");
     }
 
     [Fact]
@@ -367,7 +367,7 @@ public class LegacyImportSectionTests : BunitContext
     {
         _settings.Settings = _settings.Settings with
         {
-            Imported = new ImportedSettings(Folders(2), [], null, null, Categories(2), null, "AQAAAN-made-up"),
+            Imported = new ImportedSettings(Folders(2), Folders(2), null, null, Categories(2), null, "AQAAAN-made-up"),
         };
 
         var cut = RenderSection();
@@ -504,11 +504,11 @@ public class LegacyImportSectionTests : BunitContext
 
         // The end: the log, the settings and the probe, once.
         _import.LastRun = Run("Completed");
-        _settings.Settings = _settings.Settings with { Imported = new ImportedSettings(null, Folders(1), null, null, null, null, null) };
+        _settings.Settings = _settings.Settings with { Imported = new ImportedSettings(null, null, null, null, Categories(1), null, null) };
         _import.Publish(new ImportProgress(ImportPhase.Completed, 3190, 3190, null));
 
         cut.WaitForAssertion(() => Text(cut, ".li-run-head").Should().EndWith(" · Completed"));
-        cut.WaitForAssertion(() => Text(cut, ".li-brought-line").Should().Be("1 gallery folder"));
+        cut.WaitForAssertion(() => Text(cut, ".li-brought-line").Should().Be("1 dataset category"));
         cut.WaitForAssertion(() => Text(cut, ".li-probe").Should().Be("3,190 LoRAs · 26,557 preview pictures found"));
         cut.FindAll(".li-import .lv-progress").Should().BeEmpty();
         _import.LastRunCalls.Should().Be(lastRuns + 1);
@@ -955,7 +955,7 @@ public class LegacyImportSectionTests : BunitContext
             _import.LastRun = run;
             _settings.Settings = _settings.Settings with
             {
-                Imported = new ImportedSettings(null, Folders(1200), null, null, null, null, null),
+                Imported = new ImportedSettings(null, null, null, null, Categories(1200), null, null),
             };
 
             var cut = RenderSection();
@@ -964,7 +964,7 @@ public class LegacyImportSectionTests : BunitContext
             Text(cut, ".li-run-head").Should().Be($"{When(run.FinishedAt!.Value)} · Completed");
             Text(cut, ".li-run-head").Should().MatchRegex(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} · Completed$");
             Text(cut, ".li-run-counts").Should().Be("3,190 LoRAs added · 12 already in Studio · 26,557 pictures · 26,001 thumbnails");
-            Text(cut, ".li-brought-line").Should().Be("1,200 gallery folders");
+            Text(cut, ".li-brought-line").Should().Be("1,200 dataset categories");
 
             _import.Publish(new ImportProgress(ImportPhase.ImportingLoras, 1200, 3190, null));
             cut.WaitForAssertion(() => Text(cut, ".li-import .lv-progress-count").Should().Be("Importing… 1,200 of 3,190"));
@@ -988,16 +988,17 @@ public class LegacyImportSectionTests : BunitContext
         Services.AddScoped<WindowFocus>();
         Services.AddSingleton<IFolderReachability>(new FolderReachability());
         Services.AddSingleton(new DiffusionNexus.Studio.Core.Settings.ModelFolderChanges());
+        Services.AddSingleton(new GalleryFolderChanges());
         SetRendererInfo(new Microsoft.AspNetCore.Components.RendererInfo("Server", isInteractive: true));
 
         var page = Render<SettingsPage>();
         page.WaitForAssertion(() => page.FindAll(".li-section .li-loading").Should().BeEmpty());
 
-        // Real, and above the mockup: no marker, no "Mockup: this would …" inside it. The Datasets section, the folders and
-        // the keys (#42) are before it.
+        // Real, and above the mockup: no marker, no "Mockup: this would …" inside it. The Datasets section, the folders
+        // (#42, #73) and the keys are before it.
         page.FindAll(".li-section h2").Select(h => h.TextContent).Should().Equal(
-            "Datasets", "LoRA folders", "Model folders", "Accounts", "Downloads", "Data from DiffusionNexus");
-        var section = page.FindAll(".li-section")[4];
+            "Datasets", "LoRA folders", "Model folders", "Gallery folders", "Accounts", "Downloads", "Data from DiffusionNexus");
+        var section = page.FindAll(".li-section")[^1];
         section.TextContent.Should().NotContain("Mockup");
         section.QuerySelectorAll(".mockup-banner, .mock-note").Should().BeEmpty();
         page.Nodes.OfType<AngleSharp.Dom.IElement>().First().ClassList.Should().Contain("li-section");

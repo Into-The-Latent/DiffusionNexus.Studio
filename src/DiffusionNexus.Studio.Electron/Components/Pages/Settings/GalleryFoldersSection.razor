@@ -1,0 +1,323 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Data.Legacy
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@inject IStudioSettingsStore Settings
+@inject IDesktopShell Desktop
+@inject GalleryFolderChanges FolderChanges
+@inject WindowFocus Focus
+@inject ILegacyImportService Import
+@inject IFolderReachability Reach
+
+@* Settings, "Gallery folders" (#73): the folders whose pictures and videos the Gallery shows. The same rows as the LoRA
+   folders, without downloads, plus one button that removes every entry whose folder no longer exists. The list lives in
+   settings.json under the key the import writes, and every change of it is an edit of what the file holds at that moment
+   (IStudioSettingsStore.EditGalleryFoldersAsync). Removing a folder removes a list entry, never a file. *@
+<section class="li-section" aria-labelledby="gf-heading">
+    <h2 class="li-heading" id="gf-heading">Gallery folders</h2>
+    @if (_settings is { } settings)
+    {
+        var rows = Rows(settings);
+        var goneRows = GoneRows(rows);
+        <div class="li-part">
+            <FolderList Rows="@rows" Generation="_generation" OnEnabled="SetEnabledAsync" OnRemove="AskToRemove" />
+            @if (rows.Count == 0)
+            {
+                <p class="gf-none li-quiet">No folder listed: the Gallery has nothing to show.</p>
+            }
+            @if (_error is not null)
+            {
+                <p class="li-error" role="alert">@_error</p>
+            }
+            <div class="li-actions">
+                <button type="button" class="gf-add" @onclick="AddAsync">Add folder…</button>
+                @if (goneRows.Count > 0)
+                {
+                    <button type="button" class="gf-clean" @onclick="() => AskToCleanUp(goneRows)">Remove the folders that no longer exist (@LibraryText.Number(goneRows.Count))…</button>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <LibraryWaiting Class="li-quiet li-loading" Text="@LibraryWaiting.LoadingText" />
+    }
+</section>
+
+@if (_removing is FolderList.At removing)
+{
+    <Dialog Title="Remove this folder from the list?" ConfirmLabel="Remove" Danger="true"
+            OnConfirm="() => RemoveAsync(removing)" OnCancel="() => _removing = null">
+        <p>Its pictures no longer show in the Gallery. No file is deleted.</p>
+    </Dialog>
+}
+
+@if (_cleaning is { } cleaning)
+{
+    <Dialog Title="@($"Remove {LibraryText.Count(cleaning.Count, "folder", "folders")} from the list?")" ConfirmLabel="Remove" Danger="true"
+            OnConfirm="() => CleanUpAsync(cleaning)" OnCancel="() => _cleaning = null">
+        <p>@(cleaning.Count == 1 ? "This folder no longer exists:" : "These folders no longer exist:")</p>
+        <ul class="gf-gone-list">
+            @foreach (var row in cleaning)
+            {
+                <li class="li-path">@row.Path</li>
+            }
+        </ul>
+        <p>No file is deleted.</p>
+    </Dialog>
+}
+
+@code {
+    // As LoraFoldersSection, without the downloads. Its comments say why each step is as it is.
+    private StudioSettings? _settings;
+    private IReadOnlySet<string> _unreachable = new HashSet<string>();
+    private IReadOnlySet<string> _gone = new HashSet<string>();
+    private string? _error;
+    private int _generation;
+    private int _looks;
+    private ImportPhase _phase;
+    private bool _disposed;
+    private bool _raising;
+    private Task _steps = Task.CompletedTask;
+
+    // The two questions, never both at once: the row to remove, or the rows that were gone when the clean-up was clicked.
+    private FolderList.At? _removing;
+    private IReadOnlyList<FolderList.At>? _cleaning;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        _phase = Import.Current.Phase;
+        Focus.Returned += OnReturned;
+        Import.Changed += OnImportChanged;
+        FolderChanges.Changed += OnFoldersChanged;
+        await Queue(ReadAsync);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Focus.Returned -= OnReturned;
+        Import.Changed -= OnImportChanged;
+        FolderChanges.Changed -= OnFoldersChanged;
+    }
+
+    // Not for this section's own raise: its change already shows the list the edit returned.
+    private void OnFoldersChanged()
+    {
+        if (_raising) return;
+
+        Post(() => Queue(ReadAsync));
+    }
+
+    private void OnReturned() => Post(() => Queue(ReadAsync));
+
+    private void OnImportChanged() => Post(() =>
+    {
+        var phase = Import.Current.Phase;
+        if (phase == _phase) return Task.CompletedTask;
+
+        _phase = phase;
+        return Queue(ReadAsync);
+    });
+
+    private async Task ReadAsync()
+    {
+        var settings = (await Settings.LoadAsync()).Settings;
+        if (_disposed) return;
+
+        _settings = settings;
+        StartLook();
+        StateHasChanged();
+    }
+
+    // Started and never awaited by a step; only the newest look is shown.
+    private void StartLook()
+    {
+        if (_disposed) return;
+
+        var look = ++_looks;
+        _ = LookAsync(look, [.. (_settings?.Imported.GalleryFolders ?? []).Select(f => f.Path)]);
+    }
+
+    // Both questions about the same paths at the same time: each may wait many seconds for a drive that dropped out.
+    private async Task LookAsync(int look, IReadOnlyList<string> paths)
+    {
+        IReadOnlySet<string> unreachable = new HashSet<string>(), gone = new HashSet<string>();
+        if (paths.Count > 0)
+        {
+            var asked = Reach.FindUnreachableAsync(paths);
+            gone = await Reach.FindGoneAsync(paths);
+            unreachable = await asked;
+        }
+
+        if (_disposed || look != _looks) return;
+
+        _unreachable = unreachable;
+        _gone = gone;
+        StateHasChanged();
+    }
+
+    private IReadOnlyList<FolderList.Row> Rows(StudioSettings settings) =>
+    [
+        .. (settings.Imported.GalleryFolders ?? []).Select(f => new FolderList.Row(
+            f.Path, f.Enabled, TakesDownloads: false, Reachable: !_unreachable.Contains(f.Path), Gone: _gone.Contains(f.Path))),
+    ];
+
+    private static IReadOnlyList<FolderList.At> GoneRows(IReadOnlyList<FolderList.Row> rows) =>
+        [.. rows.Select((row, i) => (row.Gone, At: new FolderList.At(i, row.Path))).Where(row => row.Gone).Select(row => row.At)];
+
+    private void AskToRemove(FolderList.At row)
+    {
+        _cleaning = null;
+        _removing = row;
+    }
+
+    private void AskToCleanUp(IReadOnlyList<FolderList.At> rows)
+    {
+        _removing = null;
+        _cleaning = rows;
+    }
+
+    // The refusal is decided inside the edit, against the list the file holds.
+    private async Task AddAsync()
+    {
+        if (await Desktop.PickFolderAsync("Add a gallery folder") is not { } picked) return;
+
+        var refusal = FolderRefusal.None;
+        var other = "";
+        await EditAsync(current =>
+        {
+            refusal = FolderListEdit.CanAdd(current.Select(f => f.Path), picked, out other);
+            return refusal == FolderRefusal.None ? [.. current, new FolderSetting(picked, Enabled: true)] : null;
+        });
+
+        if (refusal != FolderRefusal.None)
+            _error = FolderListEdit.Text(refusal, other);
+    }
+
+    private Task SetEnabledAsync((FolderList.At Row, bool Enabled) change) => EditAsync(current =>
+        change.Row.IsIn(current, f => f.Path) && current[change.Row.Index].Enabled != change.Enabled
+            ? [.. current.Select((f, i) => i == change.Row.Index ? f with { Enabled = change.Enabled } : f)]
+            : null);
+
+    private Task RemoveAsync(FolderList.At row)
+    {
+        _removing = null;
+        return EditAsync(current => row.IsIn(current, f => f.Path) ? [.. current.Where((_, i) => i != row.Index)] : null);
+    }
+
+    // Only what the question named, and of that only what is still gone now: a folder may have come back while the dialog
+    // was open. This one look is awaited by its step, because it decides what the step saves.
+    private Task CleanUpAsync(IReadOnlyList<FolderList.At> named)
+    {
+        _cleaning = null;
+        return Queue(async () =>
+        {
+            var gone = await Reach.FindGoneAsync([.. named.Select(row => row.Path)]);
+            await EditNowAsync(current =>
+            {
+                var leaving = named.Where(row => gone.Contains(row.Path) && row.IsIn(current, f => f.Path))
+                    .Select(row => row.Index).ToHashSet();
+                return leaving.Count > 0 ? [.. current.Where((_, i) => !leaving.Contains(i))] : null;
+            });
+        });
+    }
+
+    private Task EditAsync(Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit) => Queue(() => EditNowAsync(edit));
+
+    /// <summary>
+    /// A change of the list as the file holds it now, inside a step; the page then shows the list the file holds afterwards,
+    /// also when the edit changed nothing (another window may have changed it).
+    /// </summary>
+    private async Task EditNowAsync(Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit)
+    {
+        var changed = false;
+        IReadOnlyList<FolderSetting> after;
+        try
+        {
+            after = await Settings.EditGalleryFoldersAsync(current =>
+            {
+                var next = edit(current);
+                changed = next is not null;
+                return next;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            _error = $"The settings could not be saved: {ex.Message}";
+            _generation++;
+            return;
+        }
+
+        // The other instances of this section (and later the Gallery) follow the folders: told also when the page is gone.
+        if (changed)
+        {
+            _raising = true;
+            try
+            {
+                FolderChanges.Raise();
+            }
+            finally
+            {
+                _raising = false;
+            }
+        }
+
+        if (_settings is { } settings)
+            _settings = settings with { Imported = settings.Imported with { GalleryFolders = after } };
+        if (changed)
+            _error = null;
+
+        StartLook();
+    }
+
+    private Task Queue(Func<Task> step)
+    {
+        var before = _steps;
+        return _steps = RunAsync();
+
+        async Task RunAsync()
+        {
+            try
+            {
+                await before;
+            }
+            catch (Exception)
+            {
+                // That step reported its own failure; this one still runs.
+            }
+
+            await step();
+        }
+    }
+
+    private void Post(Func<Task> work)
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed) return;
+
+                try
+                {
+                    await work();
+                }
+                catch (Exception ex)
+                {
+                    await DispatchExceptionAsync(ex);
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the section.
+        }
+    }
+}

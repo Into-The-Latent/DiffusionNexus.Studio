@@ -2741,8 +2741,8 @@ html, body {
     font-size: 12px;
 }
 
-/* ---------- Settings, the folders and the keys (#42): the rows of a folder list (FolderList, shared by the LoRA and the
-   model folders), the subfolder ticks and the two key blocks. Built on the .li-* panel above. ---------- */
+/* ---------- Settings, the folders and the keys (#42): the rows of a folder list (FolderList, shared by the LoRA, the
+   model and the gallery folders), the subfolder ticks and the two key blocks. Built on the .li-* panel above. ---------- */
 
 .fl-list {
     list-style: none;
@@ -2834,6 +2834,12 @@ html, body {
 .lf-ticks input {
     accent-color: var(--accent);
     margin: 0;
+}
+
+/* The folders the clean-up's question names (#73); .li-path breaks a long one. */
+.gf-gone-list {
+    margin: 6px 0;
+    padding-left: 18px;
 }
 
 .lf-example {

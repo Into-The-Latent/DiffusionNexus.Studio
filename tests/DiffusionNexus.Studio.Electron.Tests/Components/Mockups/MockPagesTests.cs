@@ -46,6 +46,7 @@ public class MockPagesTests : BunitContext
         Services.AddScoped<WindowFocus>();
         Services.AddSingleton<IFolderReachability>(new FolderReachability());
         Services.AddSingleton(new DiffusionNexus.Studio.Core.Settings.ModelFolderChanges());
+        Services.AddSingleton(new DiffusionNexus.Studio.Core.Settings.GalleryFolderChanges());
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -139,14 +140,14 @@ public class MockPagesTests : BunitContext
         Render<SettingsPage>().Find("a[href='licenses']").TextContent.Should().Be("Third-party licences");
     }
 
-    // #42: the folders and the keys sit between the datasets and the import, and the placeholder no longer promises them.
+    // #42 and #73: the folders and the keys sit between the datasets and the import, and the placeholder no longer promises them.
     [Fact]
     public void Settings_shows_the_folders_and_the_keys()
     {
         var cut = Render<SettingsPage>();
 
         cut.WaitForAssertion(() => cut.FindAll(".li-heading").Select(h => h.TextContent).Should().Equal(
-            "Datasets", "LoRA folders", "Model folders", "Accounts", "Downloads", "Data from DiffusionNexus"));
+            "Datasets", "LoRA folders", "Model folders", "Gallery folders", "Accounts", "Downloads", "Data from DiffusionNexus"));
         cut.Markup.Should().Contain("The engine and the look of the app.").And.NotContain("the Civitai key");
         cut.Find("a[href='licenses']").TextContent.Should().Be("Third-party licences");
     }
