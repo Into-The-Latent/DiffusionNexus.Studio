@@ -58,6 +58,7 @@ public class DependencyInjectionTests
         typeof(IFolderReachability),
         typeof(LoraFolderChanges),
         typeof(ModelFolderChanges),
+        typeof(GalleryFolderChanges),
         typeof(MockGalleryStore),
         typeof(IDownloads),
         typeof(DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist),

@@ -192,6 +192,10 @@ public interface IStudioSettingsStore
     Task<IReadOnlyList<BaseModelFolderSetting>> EditBaseModelFoldersAsync(
         Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit, CancellationToken ct = default);
 
+    /// <summary>The gallery folders' <see cref="EditLoraFoldersAsync"/> (#73).</summary>
+    Task<IReadOnlyList<FolderSetting>> EditGalleryFoldersAsync(
+        Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default);
+
     /// <summary>Sets the LoRA folder downloads go to; null removes the key, so the first enabled folder applies.</summary>
     Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default);
 

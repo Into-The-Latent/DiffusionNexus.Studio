@@ -24,6 +24,8 @@ public abstract class SettingsSectionContext : BunitContext
 
     internal ModelFolderChanges ModelFolderChanges { get; } = new();
 
+    internal GalleryFolderChanges GalleryFolderChanges { get; } = new();
+
     internal FakeApiKeyCheck Check { get; } = new();
 
     internal ApiKeys Keys { get; }
@@ -53,6 +55,7 @@ public abstract class SettingsSectionContext : BunitContext
         Services.AddSingleton<IDesktopShell>(Shell);
         Services.AddSingleton(FolderChanges);
         Services.AddSingleton(ModelFolderChanges);
+        Services.AddSingleton(GalleryFolderChanges);
         Services.AddSingleton<IApiKeys>(Keys);
         Services.AddSingleton<IApiKeyCheck>(Check);
         Services.AddSingleton<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>(Import);
@@ -95,11 +98,22 @@ public abstract class SettingsSectionContext : BunitContext
 
         public int Looks { get; private set; }
 
+        /// <summary>Folders on a drive that is away, whatever this PC's drives are: not reachable, and never gone.</summary>
+        public HashSet<string> Away { get; } = [];
+
         public async Task<IReadOnlySet<string>> FindUnreachableAsync(IReadOnlyList<string> paths)
         {
             Looks++;
             if (Gate is { } gate) await gate.Task;
-            return await _disk.FindUnreachableAsync(paths);
+            var unreachable = await _disk.FindUnreachableAsync(paths);
+            return paths.Where(p => Away.Contains(p) || unreachable.Contains(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+
+        // Asked together with the look above: not a second look.
+        public async Task<IReadOnlySet<string>> FindGoneAsync(IReadOnlyList<string> paths)
+        {
+            if (Gate is { } gate) await gate.Task;
+            return await _disk.FindGoneAsync([.. paths.Where(p => !Away.Contains(p))]);
         }
     }
 

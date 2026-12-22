@@ -59,13 +59,24 @@
     private ElementReference _root;
     private bool _confirming;
     private bool _opened;
+    private bool _wasBusy;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
+        // Going busy takes the confirm button away, and with it the focus it had. Outside the dialog, neither Esc nor Tab
+        // reaches its key handlers.
+        var wentBusy = !_wasBusy && Busy is not null;
+        _wasBusy = Busy is not null;
 
-        _opened = true;
-        await JS.InvokeVoidAsync("dnShell.openDialog", _root);
+        if (firstRender)
+        {
+            _opened = true;
+            await JS.InvokeVoidAsync("dnShell.openDialog", _root);
+        }
+        else if (wentBusy)
+        {
+            await JS.InvokeVoidAsync("dnShell.keepDialogFocus", _root);
+        }
     }
 
     /// <summary>What the confirm button does; for a text box that takes Enter for it.</summary>

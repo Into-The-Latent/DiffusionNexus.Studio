@@ -193,6 +193,9 @@ public class ContentModeServiceTests : IDisposable
         public Task<IReadOnlyList<BaseModelFolderSetting>> EditBaseModelFoldersAsync(
             Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<BaseModelFolderSetting>>([]);
+        public Task<IReadOnlyList<FolderSetting>> EditGalleryFoldersAsync(
+            Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<FolderSetting>>([]);
         public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveLoraSortAsync(bool byBaseModel, bool byCategory, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveDownloadsAtOnceAsync(int count, CancellationToken ct = default) => Task.CompletedTask;

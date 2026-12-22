@@ -13,9 +13,9 @@ public enum FolderRefusal
 }
 
 /// <summary>
-/// What may be added to a LoRA or model folder list (#42). A folder inside a listed one, or one that holds a listed one,
-/// would show its files twice. Entries that an imported list already holds nested are left as they are: the rule
-/// applies to adding.
+/// What may be added to a LoRA, model or gallery folder list (#42, #73). A folder inside a listed one, or one that holds a
+/// listed one, would show its files twice. Entries that an imported list already holds nested are left as they are: the
+/// rule applies to adding.
 /// </summary>
 public static class FolderListEdit
 {

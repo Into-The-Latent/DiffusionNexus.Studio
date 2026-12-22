@@ -232,6 +232,10 @@ public class UpdateChannelServiceTests
             Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the model folders.");
 
+        public Task<IReadOnlyList<FolderSetting>> EditGalleryFoldersAsync(
+            Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the gallery folders.");
+
         public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the download folder.");
 

@@ -1,0 +1,145 @@
+# Gallery milestone: design
+
+Date: 2026-12-22. Milestone "Gallery" (#73 to #84). Owner's order: "continue with the gallery next, come up with issues
+yourself and work your way through, and check the old DiffusionNexus to see if you have all the features it had."
+
+Every decision below that is not marked "owner" is Claude's call and can be overruled.
+
+## Intent
+
+Studio's Gallery is a sample page (60 made-up tiles). The old app's "Generation Gallery" is where the owner looks at what
+he generated: about 30,000 pictures and 2,300 videos in about 660 folders. The milestone replaces the sample page with the
+real thing and carries over what the old gallery could do, on Studio's shared parts (grid, selection, viewer, one search
+box, one SFW/NSFW switch).
+
+## Goals
+
+- The Gallery shows the real files of the gallery folders and stays fast with tens of thousands of them.
+- Every feature of the old gallery is either in an issue of this milestone or listed under "Left out" with its reason.
+- Both apps keep working side by side on the same folders: files the old app writes beside the pictures
+  (`.favorites.json`, `.thumbnails\`) keep their format.
+
+## Non-goals
+
+- The Image Editor (owner, 2026-12-12: nothing is built for it until he says so), the Comparer, Batch Upscale, Batch Crop,
+  Captioning, Workflows and Training: their "Send to" entries come back when those pages are real.
+- Generating pictures.
+
+## Anti-goals
+
+- A Gallery that shows an NSFW picture in SFW mode although Studio knows it is NSFW.
+- A filter that hides pictures without the page saying so, with numbers (the old gallery's "Last 3 months" default).
+- A second search box, a second NSFW switch, a second viewer, selection code of the page's own.
+- A delete that cannot be undone, or a tile that vanishes while its file is still there.
+- An app start, or a page, that waits for 30,000 files to be read.
+
+## What the old app has, and where it goes
+
+Read from the old app's code (`GenerationGalleryViewModel`, `GenerationGalleryView.axaml`, `ImageFavoritesService`,
+`TagIndexService`, `ContentRatingPolicy`, `ImageViewerDialog`) on 2026-12-22, branch `develop`.
+
+| Old app | Studio |
+|---|---|
+| Settings → "Generation Galleries": add, enable, browse, remove, "Folder not found on disk" | #73, plus a button that removes the entries whose folder no longer exists |
+| Scan of all enabled folders, sub-folders, on a pool thread; images `.png .jpg .jpeg .webp .bmp .gif`, videos `.mp4 .mov .webm .avi .mkv .wmv .flv .m4v`; `.thumbnails` skipped; creation date | #74 (same lists: `DatasetFiles`) |
+| First 50 tiles, +50 per scroll step, never dropped | #74: windowed grid, the scroll bar covers the whole list |
+| Thumbnails decoded into memory at every start (LRU 1,000) | #74: files in Studio's cache, made once |
+| Video thumbnails made with a downloaded FFmpeg into `<folder>\.thumbnails` | #74 reads them when they are there; Studio makes none (see "Left out") |
+| Layout Showcase / Grid | #74 (remembered) |
+| Viewer: previous / next, video playback, counter | #74 (Studio's one viewer, which has them) |
+| "Refresh" | #74, and by itself when the window gets the focus back |
+| Tagger rating → NSFW; manual SFW/NSFW override in the viewer; "Content Tags" in the viewer | #75 (imported from the old database) |
+| Drawer "Show all / Hide NSFW / NSFW only" | not carried over: the app's one switch decides (owner, 2026-12-07) |
+| Search by file name | #76: the app's one search box (owner, 2026-12-12) |
+| Sort Name / Creation date; date ranges; group by Day / Week / Month / Year / Folder; Show All / Images / Videos; "Include sub-folders"; tile height slider | #76, each choice saved (the old app saved none) |
+| Favourites: `.favorites.json` per folder, star on the tile and in the viewer, "Favorites Only", "Select All Favorites" | #77 |
+| Generation data panel (PNG only) | #78 (PNG and JPEG, with the readers ported for Recipes) |
+| "X" on a tile, "Delete Selected": `File.Delete`, errors swallowed | #79: Recycle Bin, failures named |
+| "Open Folder"; Ctrl+C copies the files | #79 |
+| "Add Selected To… → Dataset" | #80 |
+| Drag out to other programs | #81 |
+| "Build Tag Index" / "Cancel" / "Rebuild" (WD14 through ONNX) | #82 (needs the owner's OK for the new libraries and the model) |
+| Tag cloud filter, "Filtered by" strip | #83 |
+| Selection: click, Ctrl, Shift, Ctrl+A, Esc, "Select All", "Clear Selection" | already Studio's shared grid and bar |
+| Home / End / PgUp / PgDn scroll | the browser's own, in a windowed list whose scroll bar covers everything |
+
+New in Studio, not in the old app: #84 masonry layout (agreed with the shell's first mockups); oldest-first and Z–A sorts;
+marking a picture the tagger never saw; marking videos.
+
+### Left out, with the reason
+
+| Old app | Why not now |
+|---|---|
+| "Add Selected To… → Training Run" | Training is not built in Studio. |
+| "Send Selected To…": Image Editor, Comparer, Batch Upscale, Batch Crop/Scale, Captioning, Workflows (Anime-To-Real, Image Edit, Batch Metadata Distiller) | None of those pages is real yet; the Image Editor is the owner's to design. The real Gallery has no "Send to" menu until the first of them exists. The sample page's hand-off to the Image Editor sample goes with the sample page. |
+| Gallery folders added by themselves for an installation (`LinkOutputFolderAsync`) and for `<exe>\outputs` | The Installer Manager is a sample page, and Studio generates nothing yet. |
+| Video preview pictures made with FFmpeg | A downloaded FFmpeg is LGPL or GPL software: an exception to the licence rule, which is the owner's decision. Studio shows the old app's preview picture when it is there, else the video's first frame drawn by the window, else the file type. |
+| Settings export / import of the folders | Studio has no settings export. |
+
+## Decisions
+
+1. **The folders are the data; the list is in memory.** `IGalleryList` (singleton) reads the enabled folders on the
+   thread pool and keeps the entries (path, size, dates, kind). No database table of gallery files: 32,000
+   `FileSystemInfo` reads take about a second on a local disk, and a table would have to be kept in step with folders
+   both apps and ComfyUI write to. Not chosen: an index in `studio.db` (faster first paint, but a second truth), and a
+   `FileSystemWatcher` (unreliable on network folders; the old app has none either). The list reads again on Refresh, on
+   the window's focus coming back and when the folder list changes.
+2. **Windowing belongs to the shared grid** (`SelectableGrid`, its design said so in slice 4). The items are cut into
+   blocks; only blocks near the viewport hold tiles, the others are a placeholder of the block's height, so the scroll
+   bar covers the whole list. The selection model still holds every visible item, so "Select all N", ranges and Ctrl+A
+   work on tiles that are not drawn. Not chosen: Blazor's `Virtualize` (one fixed item height and no flowing rows: it fits
+   neither Showcase nor masonry), and the old app's "add 50 more" (a page that only grows).
+3. **Previews as files**, made on first use, as for datasets. The dataset classes (`DatasetMediaKeys`, `DatasetPreviews`,
+   `DatasetMediaEndpoint`) are built on `DatasetMedia`; the Gallery gets the same three parts for its own entries rather
+   than a rewrite of the datasets' (their tests pin their behaviour, and a shared base can follow when a third user
+   comes).
+4. **NSFW for gallery files** (#75): the tagger's rating through the old `ContentRatingPolicy` ("general", "sensitive"
+   safe; "questionable", "explicit" NSFW), the user's mark above it. **A file nobody rated is safe** (the content-mode
+   design of 2026-12-07: "an unrated local or user item is safe"; the old gallery's "Hide NSFW must not hide unindexed
+   files"), and the page says how many are unrated. Open question to the owner, see the end.
+5. **Tagger data lives in `studio.db`** (#75), keyed by path with the file's size and time, as the old index. It is
+   brought over by the existing import ("Import again" adds what is new). The marks the user sets are their own table,
+   so a rebuild of the tag data never loses them.
+6. **Favourites stay in `.favorites.json`** (#77), the old app's file, with a contract test against a copy of the old
+   class, as the datasets' ratings.
+7. **Order of the issues:** the folders first (a new user needs a way to name one), then the page, then SFW mode (so the
+   page is honest in SFW mode as early as possible), then the toolbar, then the rest by how often the old app's parts
+   are used.
+
+## Per issue
+
+Each issue's plan is `docs/superpowers/plans/2026-12-22-…` or later; an "As built" section per issue is added here when
+it is done.
+
+### #73 Settings: the gallery folders
+
+`GalleryFoldersSection` beside `LoraFoldersSection`, on the same `FolderList` rows without the downloads column.
+`IStudioSettingsStore.EditGalleryFoldersAsync`, `GalleryFolderChanges`. "Remove the folders that no longer exist (N)…"
+counts an entry only when its folder is not there **and the root of its path is** (`IFolderReachability.FindGoneAsync`):
+a folder whose drive or share is away is "not reachable", never "gone".
+
+As built (2026-12-22): as planned. The clean-up's step looks at the named folders again and waits for that look before it
+saves, the one exception to "a save never waits for a look at the folders"; its dialog stays open meanwhile, so no other
+change can be clicked. "Not there" is decided on the error Windows gives, not on `Directory.Exists`, so a folder that may not
+be read is not gone. Known limits, which do count as gone: another volume under the same drive letter, and a folder below a
+junction or mount point whose target is away. The import section no longer counts the gallery
+folders; they have their own section now.
+
+### #74 Gallery: your real pictures and videos
+
+Parts: `GalleryFiles` (Core: reads folders into entries, each file once), `IGalleryList` (one list, states Reading /
+Ready / NoFolders / NoneReachable), the three media parts of decision 3, `GalleryItem` (viewer interfaces),
+`GallerySession` (scoped: layout, selection, place), `GalleryPage` (replaces `Mockups/GalleryPage.razor` and
+`MockGalleryStore`), the grid's windowing, the setting `galleryLayout`.
+
+### #75 to #84
+
+Designed when their turn comes; the issues hold scope and rules.
+
+## Open questions to the owner
+
+1. **Unrated pictures in SFW mode** (decision 4): shown and counted ("N not checked for NSFW yet"), or hidden until the
+   tagger or the user has rated them? About three quarters of the real gallery are unrated today.
+2. **#82's licences:** ONNX Runtime and the tagger model `wd-vit-tagger-v3` are new dependencies. Their licences are
+   to be read from the sources before #82 is planned (expected: MIT and Apache-2.0, not verified here).
+3. **Video previews with FFmpeg** (left out above): wanted as an exception, or not?

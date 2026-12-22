@@ -1,5 +1,6 @@
-@* The rows of one folder list (#42), shared by the LoRA folders and the model folders: on / off, the path, whether it is
-   reachable, the folder downloads go to, and remove. The section owns the list and the saves; this only draws and reports.
+@* The rows of one folder list (#42), shared by the LoRA folders, the model folders and the gallery folders (#73): on / off,
+   the path, whether it is reachable or gone, the folder downloads go to, and remove. A list whose folders take no downloads
+   (the gallery's) leaves OnUseForDownloads out. The section owns the list and the saves; this only draws and reports.
    A row is reported by its place in the list and its path: a list may hold one folder twice, and the store's edit changes
    the entry only if that place still holds that path. *@
 <ul class="fl-list">
@@ -9,13 +10,18 @@
         var at = new FolderList.At(i, row.Path);
         var empty = string.IsNullOrWhiteSpace(row.Path);
         <li class="fl-row @(row.Enabled ? null : "off")">
-            @* Keyed by the generation: after a save that failed, the page draws the old state, and a checkbox the browser
-               already flipped would otherwise keep its new look (the render tree did not change). *@
+            @* Keyed by the generation: after a save that failed or a switch that changed nothing, the page draws the state the
+               file holds, and a checkbox the browser already flipped would otherwise keep its new look (the render tree did
+               not change). *@
             <input type="checkbox" class="fl-on" @key="Generation" checked="@row.Enabled" aria-label="@($"Use {Shown(row.Path)}")"
                    @onchange="e => OnEnabled.InvokeAsync((at, e.Value is true))" />
             <div class="fl-where">
                 <span class="li-path @(empty ? "fl-empty" : null)">@Shown(row.Path)</span>
-                @if (!row.Reachable && !empty)
+                @if (row.Gone && !empty)
+                {
+                    <span class="fl-gone">This folder no longer exists</span>
+                }
+                else if (!row.Reachable && !empty)
                 {
                     <span class="fl-gone">Not reachable right now</span>
                 }
@@ -24,7 +30,7 @@
             {
                 <span class="fl-mark">Downloads go here</span>
             }
-            else if (row.Enabled && !empty)
+            else if (OnUseForDownloads.HasDelegate && row.Enabled && !empty)
             {
                 <button type="button" class="fl-use" @onclick="() => OnUseForDownloads.InvokeAsync(at)">Use for downloads</button>
             }
@@ -38,7 +44,9 @@
     /// <summary>One row: a folder as the list spells it.</summary>
     /// <param name="TakesDownloads">The folder downloads go to: at most one row.</param>
     /// <param name="Reachable">Whether the folder was there at the last look.</param>
-    public sealed record Row(string Path, bool Enabled, bool TakesDownloads, bool Reachable);
+    /// <param name="Gone">Whether it no longer exists: not there, while its drive or share is. A list that does not ask says
+    /// nothing about it.</param>
+    public sealed record Row(string Path, bool Enabled, bool TakesDownloads, bool Reachable, bool Gone = false);
 
     /// <summary>A row as it was clicked: its place in the list and the path it showed.</summary>
     public readonly record struct At(int Index, string Path)
@@ -49,13 +57,17 @@
 
     [Parameter, EditorRequired] public IReadOnlyList<Row> Rows { get; set; } = [];
 
-    /// <summary>Raised with a new number after a save failed, so the checkboxes are drawn again from the list.</summary>
+    /// <summary>
+    /// Raised with a new number after a save failed or a switch changed nothing, so the checkboxes are drawn again from the
+    /// list.
+    /// </summary>
     [Parameter] public int Generation { get; set; }
 
     /// <summary>A checkbox was changed: the row and its new state as the browser shows it.</summary>
     [Parameter, EditorRequired] public EventCallback<(At Row, bool Enabled)> OnEnabled { get; set; }
 
-    [Parameter, EditorRequired] public EventCallback<At> OnUseForDownloads { get; set; }
+    /// <summary>"Use for downloads" was clicked. Without a handler the rows have no such button.</summary>
+    [Parameter] public EventCallback<At> OnUseForDownloads { get; set; }
 
     [Parameter, EditorRequired] public EventCallback<At> OnRemove { get; set; }
 

@@ -197,7 +197,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   itself on the queue's events; it counts every job and every waitlist entry, #65) opens `DownloadsPanel`, a column right of `<main>` in `.body` (390 px, 340 px under
   1,100 px), per window through `DownloadsPanelState`. `MainLayout` renders the one `DownloadDialog` while `DownloadPrompt`
   has one, and the toast "N downloads added" with "Show". The docked viewer covers the panel as it covers the page.
-- **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it),
+- **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
+  that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
   `DropArea` (files from Explorer), `CaptionBox`, `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
   `WindowFocus.Returned`.
@@ -358,16 +359,18 @@ same format**: both apps work on them side by side. There is no database and no 
 ## Settings: folders and keys
 
 #42 (plan `docs/superpowers/plans/2026-12-18-settings-folders-and-keys.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).
-The Settings page shows and changes the LoRA folders, the model folders, the folder rule for downloads and the two keys.
+The Settings page shows and changes the LoRA folders, the model folders, the gallery folders (#73), the folder rule for
+downloads and the two keys.
 Browse Civitai's row "Downloads go to" (#63, `BrowseTarget`) edits the same settings (the LoRA download folder, the two
 subfolder ticks, the model folders' `isDefault` mark) through the same store calls: one value, two places to set it.
 
-- **The values stay in `settings.json` under the keys the import writes** (`loraFolders`, `baseModelFolders`,
+- **The values stay in `settings.json` under the keys the import writes** (`loraFolders`, `baseModelFolders`, `galleryFolders`,
   `civitaiApiKeyProtected`, `huggingfaceApiKeyProtected`), so imported values show up unchanged; new are `loraDownloadFolder`,
   `loraSortByBaseModel`, `loraSortByCategory` (missing: on). One save per field, as for the other keys.
-  - **A folder list changes only through `EditLoraFoldersAsync` / `EditBaseModelFoldersAsync`:** one read-change-write under the
-    store's lock, on the list the file holds at that moment. Never write a list a page kept: an import may have added folders
-    since the page opened (review round 1 of #42). The refusals of an add are checked inside the edit.
+  - **A folder list changes only through `EditLoraFoldersAsync` / `EditBaseModelFoldersAsync` / `EditGalleryFoldersAsync`:** one
+    read-change-write under the store's lock, on the list the file holds at that moment. Never write a list a page kept: an
+    import may have added folders since the page opened (review round 1 of #42). The refusals of an add are checked inside
+    the edit.
   - **An empty folder list is written as `[]`, never removed:** an absent key lets "Import again" bring the old app's folders
     back. Only a null path is refused (a load would drop the list); an empty path an older file holds stays, shows as
     "(empty entry)" and can be removed.
@@ -380,7 +383,8 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   moves by itself. The sections mark the row by place with `ForLorasAt` / `ForModelsAt`, never with a rule of their own. The subfolder is `LoraFolderRule`, a port of the old `LoraPathBuilder`.
 - Adding a folder goes through `FolderListEdit.CanAdd`: the same folder in another spelling, one inside a listed folder and one
   that holds a listed folder are refused (`FolderPaths`: case ignored, / and \ alike, whole segments).
-- **One `FolderList` component draws both lists' rows**; the sections own the list and the saves.
+- **One `FolderList` component draws the rows of all three lists**; the sections own the list and the saves. Without an
+  `OnUseForDownloads` handler (the gallery folders) its rows have no "Use for downloads".
   - A section's reads and saves run one after the other. **A change that was asked for is saved also after the page was left**;
     only the display is then not updated.
   - The sections show what the file holds: they take the list each edit returns, and read again on `WindowFocus.Returned`
@@ -390,7 +394,21 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
 - **Whoever changes the LoRA folder list raises `LoraFolderChanges`, and the model folder list `ModelFolderChanges`**
   (singletons, raised also after the page was left): the card list treats the first like `CardsChanged`, because the folders
   decide which cards there are, and an instance of a section opened again meanwhile reads the file again. A section ignores
-  its own raise.
+  its own raise. Whoever changes the gallery folder list raises `GalleryFolderChanges` in the same way (#73; the Gallery's
+  list, #74, will listen).
+- **The gallery folders** (`GalleryFoldersSection`, #73; plan `docs/superpowers/plans/2026-12-22-settings-gallery-folders.md`) are
+  the LoRA folders' section without the downloads, plus "Remove the folders that no longer exist (N)…".
+  - **"No longer exists" is not "not reachable":** a folder is gone only when it is not there and the root of its path is
+    (`IFolderReachability.FindGoneAsync`). A folder whose drive or share is away is never counted as gone; it is "Not reachable
+    right now". Known limits, which do count as gone: a folder on a drive whose letter another volume has now, and one below a
+    junction or mount point whose target is away. The question names every path, and no file is deleted.
+  - **Gone is decided on the error, never on `Directory.Exists`**, which says false for every error: only "file or directory
+    not found" (or a file at that path) means "not there". A folder that may not be read is not gone.
+  - **The clean-up removes only what its question named** (by place and path), **and of that only what is still gone when the
+    answer comes.** Its step awaits that one look, because the look decides what is saved; no other step waits for a look.
+  - **The clean-up's dialog stays open while it looks** ("Looking at the folders…"): a change clicked meanwhile would be
+    queued with a place the clean-up then shifts, and would be lost. Cancel then removes nothing; leaving the page does not
+    cancel it.
 - **Keys** (`IApiKeys`, the only way to the plain key): DPAPI for the current user in the old app's exact format
   (`DpapiKeyProtector`), so a key either app saved reads in the other. One that cannot be read here is `Unreadable`, never an
   exception.
@@ -400,8 +418,8 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   - **A key holds only printable ASCII without blanks** (`ApiKeys.IsPlausible`, 0x21 to 0x7E). Anything else cannot be sent in
     a header: the check answers `NotAKey` without a request, the page offers no "Save it anyway", and `ApiKeys.SaveAsync`
     refuses it. The check never throws anything but the caller's cancel.
-  - The import section's "Settings in Studio that came from DiffusionNexus" counts only what the import alone sets (gallery
-    folders, dataset categories): the folders and keys may have been set in Studio.
+  - The import section's "Settings in Studio that came from DiffusionNexus" counts only what the import alone sets (dataset
+    categories): the folders and keys may have been set in Studio.
   - `IApiKeyCheck` tries a key before it is saved: Civitai `/api/v1/me`, Hugging Face `whoami-v2`. Its "works" for Civitai is
     not proven with a real key, so a rejected key can still be saved ("Save it anyway"). The check never blocks storing a key.
 

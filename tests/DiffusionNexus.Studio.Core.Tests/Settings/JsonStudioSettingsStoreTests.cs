@@ -1155,6 +1155,57 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task EditGalleryFolders_ThenLoad_GivesTheSameList_InOrder()
+    {
+        FolderSetting[] folders =
+        [
+            new(@"X:\Fixture\Gallery", Enabled: true),
+            new(@"X:\Fixture\Renders", Enabled: false),
+            new(@"Y:\More", Enabled: true),
+        ];
+        IReadOnlyList<FolderSetting>? seen = null;
+
+        var after = await Store().EditGalleryFoldersAsync(current =>
+        {
+            seen = current;
+            return folders;
+        });
+
+        seen.Should().BeEmpty("there was no key");
+        after.Should().Equal(folders);
+        (await Store().LoadAsync()).Settings.Imported.GalleryFolders.Should().Equal(folders);
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["galleryFolders"]!.ToJsonString().Should().Be(
+            """[{"path":"X:\\Fixture\\Gallery","enabled":true},{"path":"X:\\Fixture\\Renders","enabled":false},{"path":"Y:\\More","enabled":true}]""");
+    }
+
+    [Fact]
+    public async Task EditGalleryFolders_ToEmpty_WritesAnEmptyList_AndImportDoesNotFillIt()
+    {
+        WriteFile("""{"channel":"Preview","galleryFolders":[{"path":"X:\\Fixture\\Gallery","enabled":true}]}""");
+
+        await Store().EditGalleryFoldersAsync(_ => []);
+        var written = await Store().SaveImportedIfAbsentAsync(AllImported());
+
+        written.Should().NotContain("galleryFolders");
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!["galleryFolders"]!.ToJsonString().Should().Be("[]");
+        (await Store().LoadAsync()).Settings.Imported.GalleryFolders.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EditGalleryFolders_LeavesTheOtherKeysAlone()
+    {
+        WriteFile("""{"channel":"Nope","futureKey":{"a":[1,2]},"loraFolders":[{"path":"X:\\Fixture\\Loras","enabled":false}]}""");
+
+        await Store().EditGalleryFoldersAsync(current => [.. current, new FolderSetting(@"X:\Fixture\Gallery", true)]);
+
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        saved.Select(key => key.Key).Should().Equal("channel", "futureKey", "loraFolders", "galleryFolders");
+        saved["channel"]!.ToJsonString().Should().Be("\"Nope\"");
+        saved["futureKey"]!.ToJsonString().Should().Be("""{"a":[1,2]}""");
+        saved["loraFolders"]!.ToJsonString().Should().Be("""[{"path":"X:\\Fixture\\Loras","enabled":false}]""");
+    }
+
+    [Fact]
     public async Task Edit_ReturningNull_LeavesTheFileAlone()
     {
         const string content = """{"channel":"Preview","loraFolders":[{"path":"X:\\Fixture\\Loras","enabled":true}],"baseModelFolders":[]}""";
@@ -1333,13 +1384,15 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
     public static TheoryData<string> NewSaves => new()
     {
-        "loraFolders", "baseModelFolders", "loraDownloadFolder", "loraSort", "civitaiKey", "huggingfaceKey",
+        "loraFolders", "baseModelFolders", "galleryFolders", "loraDownloadFolder", "loraSort", "civitaiKey", "huggingfaceKey",
     };
 
     private static Task NewSave(JsonStudioSettingsStore store, string which) => which switch
     {
         "loraFolders" => store.EditLoraFoldersAsync(_ => [new FolderSetting(@"X:\Fixture\Loras", true)]),
         "baseModelFolders" => store.EditBaseModelFoldersAsync(_ => [new BaseModelFolderSetting(@"X:\Fixture\Models", true, true)]),
+        // The entry NewSaves_KeepUnknownKeys finds in its file: that test checks this key's value for the other saves.
+        "galleryFolders" => store.EditGalleryFoldersAsync(_ => [new FolderSetting(@"X:\Fixture\Gallery", true)]),
         "loraDownloadFolder" => store.SaveLoraDownloadFolderAsync(@"X:\Fixture\Loras"),
         "loraSort" => store.SaveLoraSortAsync(false, false),
         "civitaiKey" => store.SaveCivitaiApiKeyProtectedAsync("fixture-protected-civitai"),
