@@ -483,7 +483,8 @@ index file, and reading writes nothing into them.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
 - **How a picture was made** (#78, plan `docs/superpowers/plans/2026-12-22-gallery-generation-data.md`) is read from the file when the
   viewer shows it (`GallerySession.LoadGenerationAsync`), for that picture alone, never for the list or a neighbour, and stored nowhere.
-  `GalleryGeneration.InfoOf` is the one place that turns the readers' answer into the panel's words.
+  `GalleryGeneration.InfoOf` is the one place that turns the readers' answer into the panel's words. A fault of the file is said with
+  the system's reason; one of the readers with a fixed sentence, because theirs hold the parser's words ("BytePositionInLine: 46").
   - `GalleryItem.Info` belongs to one `File`: as soon as the file is another one it is null, and the next look at it reads again.
     Callers that ask at once share one read.
   - **A file that could not be read is said and never kept:** whoever asks next reads again. The item keeps the instance as long as

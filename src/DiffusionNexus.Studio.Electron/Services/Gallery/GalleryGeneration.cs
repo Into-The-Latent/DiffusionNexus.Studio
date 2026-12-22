@@ -9,6 +9,7 @@ internal static class GalleryGeneration
 {
     internal const string NoDataNote = "No generation data in this file";
     internal const string KindNotReadNote = "Studio cannot read generation data from this kind of file.";
+    internal const string NotUnderstoodNote = "The generation data in this file could not be read.";
 
     // One for all: a record compares a list by reference.
     private static readonly IReadOnlyList<GenerationLora> NoLoras = [];
@@ -23,8 +24,8 @@ internal static class GalleryGeneration
             GenerationReadState.NoData => NoDataNote,
             GenerationReadState.KindNotRead => KindNotReadNote,
             GenerationReadState.NotReadable when read.IsFileFault => $"The file could not be read: {read.Error}",
-            // The readers' own sentence says already that something could not be read.
-            GenerationReadState.NotReadable => read.Error,
+            // The readers' own sentence holds the parser's words ("LineNumber: 0 | BytePositionInLine: 46"): nothing for the screen.
+            GenerationReadState.NotReadable => NotUnderstoodNote,
             _ => null
         };
         if (note is not null) return new GenerationInfo("", null, null, NoLoras, null, null, null, Note: note);

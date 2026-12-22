@@ -62,7 +62,7 @@ public class GalleryGenerationTests
     [InlineData(GenerationReadState.NoData, false, null, "No generation data in this file")]
     [InlineData(GenerationReadState.KindNotRead, false, null, "Studio cannot read generation data from this kind of file.")]
     [InlineData(GenerationReadState.NotReadable, true, "Access to the path 'x.png' is denied.", "The file could not be read: Access to the path 'x.png' is denied.")]
-    [InlineData(GenerationReadState.NotReadable, false, "The ComfyUI workflow in the file could not be read (odd).", "The ComfyUI workflow in the file could not be read (odd).")]
+    [InlineData(GenerationReadState.NotReadable, false, "The ComfyUI workflow in the file could not be read ('N' is an invalid start of a value. Path: $.1).", "The generation data in this file could not be read.")]
     public void WithoutAValue_ThePanelSaysWhy(GenerationReadState state, bool isFileFault, string? error, string note)
     {
         var info = GalleryGeneration.InfoOf(new GenerationRead(new ImageRecipeData(), null, state, error, isFileFault), (4, 3));

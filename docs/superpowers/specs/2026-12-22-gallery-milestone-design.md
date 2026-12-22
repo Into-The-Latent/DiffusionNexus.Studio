@@ -364,7 +364,8 @@ As built (2026-12-22): as planned. What differs from the old app:
 
 - A camera's or a phone's comment in a file ("Screenshot") is no prompt: an EXIF comment that gives a prompt and not one setting does
   not count. A PNG's own settings text does, also without a setting.
-- The sentence for a file that cannot be read names the file, never its folder.
+- The sentence for a file that cannot be opened gives the system's reason and names the file, never its folder. When the readers fail on
+  what is in a file, the panel says only "The generation data in this file could not be read.", without the parser's technical text.
 - A file that cannot be read is tried again each time the viewer shows it or the page hears of a change; the same answer draws nothing.
 
 Measured headless in a debug build, a gallery of 2,262 files:
@@ -381,7 +382,7 @@ Known limits:
 
 - WebP pictures and videos: their generation data is not read.
 - A ComfyUI graph with a bare `NaN` is no valid JSON for the reader: the settings text fills in when there is one, else the panel says that
-  the workflow could not be read, with the reader's technical reason.
+  the generation data could not be read.
 - A graph with a node that is no object makes the whole answer "could not be read", also when the file holds a settings text.
 - Samplers the tracer does not know (custom sampler nodes) give no prompt from the graph; the LoRA scan still finds the LoRAs.
 - The prompt is shown as the readers give it: `<lora:…>` tags are taken out and line breaks collapsed, as in the old app.

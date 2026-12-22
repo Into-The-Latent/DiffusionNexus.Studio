@@ -111,8 +111,10 @@ key M toggles it; nothing of that is saved. No cache: the file is read each time
 13. **The sentences of a file that could not be read name no folder:**
     - the file itself could not be opened or read: "The file could not be read: {reason}", with the file's full path in the
       system's message replaced by its name;
-    - the readers failed on what is in it: the reader's own sentence as it is ("The ComfyUI workflow in the file could not be
-      read (…)"), not wrapped in a second "could not be read". The door may get a field to tell the two apart.
+    - the readers failed on what is in it: the fixed sentence "The generation data in this file could not be read.", and nothing of
+      the reader's own (changed after the build: "'N' is an invalid start of a value. Path: $.1 | LineNumber: 0 …" reads badly on the
+      screen). The mapping says it (`GalleryGeneration`); the readers' sentences and the Recipes page stay as they are. The door may get
+      a field to tell the two apart.
 14. **One info per answer, compared by value once.** `GalleryItem` replaces its `GenerationInfo` only when the new answer
     differs in value (the LoRAs compared one by one); else it keeps the instance. `Viewed` then compares the instance. So
     reading a locked file again and again draws nothing, and a picture with LoRAs is not drawn twice.
