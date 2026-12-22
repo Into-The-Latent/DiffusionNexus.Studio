@@ -133,7 +133,6 @@ public class WindowedGridTests : BunitContext
         (tile.GetAttribute("data-i"), tile.GetAttribute("aria-setsize"), tile.GetAttribute("aria-posinset")).Should().Be(("120", "500", "121"));
         cut.FindAll(".sgrid-block.far").Should().OnlyContain(b => b.GetAttribute("aria-hidden") == "true" && b.ChildNodes.Length == 0);
         cut.Find(".sgrid-block.near").HasAttribute("aria-hidden").Should().BeFalse();
-        cut.Find(".sgrid-block.near").HasAttribute("style").Should().BeFalse();
     }
 
     // ---------- the selection holds every item ----------

@@ -12,8 +12,7 @@ public static class MockupServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddSingleton<MockGalleryStore>();
-
+        // Nothing right now: the pages that are left keep no data of their own (the Gallery's went with #74).
         return services;
     }
 }

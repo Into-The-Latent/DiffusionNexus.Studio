@@ -93,6 +93,10 @@ public static class HostServiceCollectionExtensions
         services.AddScoped<Recipes.RecipesSession>();
         services.AddSingleton(sp => new Recipes.RecipePreviews(
             sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder));
+
+        // The Gallery (#74): this window's layout, selection and items. The files are the one list's.
+        services.AddScoped<GallerySession>();
+
         services.AddSingleton<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog>(_ =>
             new DiffusionNexus.Studio.Civitai.CivitaiBaseModelCatalog(httpClient: null, cacheDirectory: StudioPaths.CivitaiCacheFolder));
 

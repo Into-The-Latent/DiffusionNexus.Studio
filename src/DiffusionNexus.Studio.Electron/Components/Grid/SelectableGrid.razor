@@ -329,7 +329,8 @@
     // ---------- windowed (#74): C# decides what is drawn, shell.js measures what is near ----------
 
     /// <summary>Items <paramref name="Start"/> to <c>Start + Count - 1</c>. Its place among all blocks is <paramref name="Index"/>.</summary>
-    private sealed record Block(int Index, int Start, int Count);
+    /// <param name="Place">How many tiles its group has before it.</param>
+    private sealed record Block(int Index, int Start, int Count, int Place);
 
     /// <summary>The blocks under one heading; a grid without headings has one section, without a heading.</summary>
     private sealed record Section(int Number, string? Heading, string? Key, IReadOnlyList<Block> Blocks);
@@ -368,7 +369,7 @@
         {
             var near = IsDrawn(block);
             <div @key="block.Index" class="sgrid-block @(near ? "near" : "far")" role="presentation" aria-hidden="@(near ? null : "true")"
-                 data-b="@block.Index" style="@(near ? null : FarStyle(block))">
+                 data-b="@block.Index" style="@(near ? NearStyle(block) : FarStyle(block))">
                 @if (near)
                 {
                     for (var i = block.Start; i < block.Start + block.Count; i++)
@@ -379,6 +380,14 @@
             </div>
         }
     }
+
+    /// <summary>
+    /// Where a block's first tile belongs in its row, for the moment the block before it is no longer drawn: without it the tiles
+    /// would start a new row there, and those in view would move. In columns that follows from the place in the list; in
+    /// Showcase the script measures it (app.css, "A windowed grid").
+    /// </summary>
+    private static string NearStyle(Block block) => string.Create(CultureInfo.InvariantCulture,
+        $"--place:{block.Place};--lead:var(--lead-{block.Index},0px);--break:var(--break-{block.Index},none)");
 
     private string FarStyle(Block block) => string.Create(CultureInfo.InvariantCulture, $"height:{block.Count * _perItem:0.##}px");
 
@@ -392,14 +401,14 @@
         var sections = new List<Section>();
         if (HeadingBefore is null)
         {
-            sections.Add(new Section(0, null, null, Cut(0, Items.Count, blocks)));
+            sections.Add(new Section(0, null, null, Cut(0, Items.Count, blocks, Leading is null ? 0 : 1)));
         }
         else
         {
             var start = 0;
             foreach (var (heading, key, items) in Groups())
             {
-                sections.Add(new Section(sections.Count, heading, key, Cut(start, items.Count, blocks)));
+                sections.Add(new Section(sections.Count, heading, key, Cut(start, items.Count, blocks, heading is null && Leading is not null ? 1 : 0)));
                 start += items.Count;
             }
         }
@@ -428,12 +437,13 @@
         }
     }
 
-    private static List<Block> Cut(int start, int count, List<Block> all)
+    /// <param name="before">1 when the leading tile stands before the items.</param>
+    private static List<Block> Cut(int start, int count, List<Block> all, int before)
     {
         var blocks = new List<Block>();
         for (var at = 0; at < count; at += BlockSize)
         {
-            var block = new Block(all.Count, start + at, Math.Min(BlockSize, count - at));
+            var block = new Block(all.Count, start + at, Math.Min(BlockSize, count - at), before + at);
             blocks.Add(block);
             all.Add(block);
         }

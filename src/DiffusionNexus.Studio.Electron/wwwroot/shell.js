@@ -66,6 +66,72 @@ window.dnShell = (() => {
         if (!state.frame) state.frame = requestAnimationFrame(() => { state.frame = 0; checkGrid(state); });
     };
 
+    // A windowed grid keeps its place (keepScroll) by its tile and not by its scroll offset: the blocks that are not drawn are
+    // only about as high as their tiles, so the same offset is another tile the next time. Put back in two steps, first the
+    // tile's block, and once that is drawn the tile itself.
+    const putPlaceBack = ({ grid, scroller }, view) => {
+        const place = grid.dnRestore;
+        const tile = grid.querySelector(`.sgrid-tile[data-i="${place.tile}"]`);
+        const block = grid.querySelector(`.sgrid-block.far[data-b="${place.block}"]`);
+        if (tile) scroller.scrollTop += tile.getBoundingClientRect().top - view.top - place.offset;
+        else if (block) scroller.scrollTop += block.getBoundingClientRect().top - view.top;
+        // Done, or the list is shorter now.
+        if (tile || !block) grid.dnRestore = null;
+    };
+
+    const notePlace = (grid, view) => {
+        // The tiles lie in rows, so their lower edges never go up again: the first one in the view is found by halving.
+        const tiles = grid.querySelectorAll('.sgrid-tile');
+        let from = 0, to = tiles.length;
+        while (from < to) {
+            const middle = (from + to) >> 1;
+            if (tiles[middle].getBoundingClientRect().bottom > view.top) to = middle;
+            else from = middle + 1;
+        }
+        const first = tiles[from];
+        if (!first) return;
+        places.set(grid.dnKeep.key, {
+            identity: grid.dnKeep.identity,
+            tile: Number(first.dataset.i),
+            block: Number(first.parentElement.dataset.b),
+            offset: first.getBoundingClientRect().top - view.top
+        });
+    };
+
+    // How many columns there are, and in Showcase where each drawn block's first tile lies in its row: app.css keeps it there
+    // when the block before it is no longer drawn. A block that came after a far one without that being known started a row,
+    // and is told to go on doing so. All of it is only true of one width and one list.
+    const noteRows = state => {
+        const { grid, rows } = state;
+        const style = getComputedStyle(grid);
+        const total = grid.querySelector('.sgrid-tile')?.getAttribute('aria-setsize');
+        const kind = `${style.display} ${grid.clientWidth} ${total}`;
+        if (kind !== state.kind) {
+            for (const name of rows) grid.style.removeProperty(name);
+            rows.clear();
+            state.kind = kind;
+        }
+        const note = (name, value) => {
+            rows.add(name);
+            if (grid.style.getPropertyValue(name) !== value) grid.style.setProperty(name, value);
+        };
+        if (style.display === 'grid') {
+            note('--columns', String(style.gridTemplateColumns.split(' ').length));
+            return;
+        }
+
+        const left = grid.getBoundingClientRect().left + parseFloat(style.paddingLeft);
+        for (const block of grid.querySelectorAll('.sgrid-block + .sgrid-block.near')) {
+            const [lead, start] = [`--lead-${block.dataset.b}`, `--break-${block.dataset.b}`];
+            if (rows.has(start)) continue;
+            if (block.previousElementSibling.classList.contains('near')) {
+                note(lead, `${(block.firstElementChild.getBoundingClientRect().left - left).toFixed(2)}px`);
+            } else if (!rows.has(lead)) {
+                note(start, '""');
+            }
+        }
+    };
+
     // Which blocks are near the view, and how high a tile is with its share of its row. C# draws the near blocks; the others are
     // empty elements of about their height. It is told only when something is different, so a grid at rest is quiet.
     const checkGrid = state => {
@@ -73,6 +139,8 @@ window.dnShell = (() => {
         const view = viewOf(scroller);
         const height = view.bottom - view.top;
         if (!windowedGrids.has(grid) || height <= 0 || grid.offsetWidth === 0) return;
+
+        if (grid.dnRestore) putPlaceBack(state, view);
 
         let first = -1, last = -1, nearFirst = -1, nearLast = -1, firstTile = null, lastTile = null, tiles = 0;
         for (const block of grid.querySelectorAll('.sgrid-block')) {
@@ -97,6 +165,9 @@ window.dnShell = (() => {
             }
         }
         if (first < 0) return;
+
+        noteRows(state);
+        if (grid.dnKeep && !grid.dnRestore) notePlace(grid, view);
 
         const gap = parseFloat(getComputedStyle(grid).rowGap) || 0;
         const perItem = tiles === 0 ? 0
@@ -253,11 +324,15 @@ window.dnShell = (() => {
         windowGrid(grid, dotNetRef) {
             if (!grid || windowedGrids.has(grid)) return;
             const scroller = scrollerOf(grid);
-            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0 };
+            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0, rows: new Set(), kind: '' };
             state.ask = () => askCheck(state);
             state.source = scroller === document.scrollingElement ? document : scroller;
             state.source.addEventListener('scroll', state.ask, { passive: true });
-            state.sizes = new ResizeObserver(state.ask);
+            state.sizes = new ResizeObserver(() => {
+                // At once, before the new width is painted.
+                noteRows(state);
+                state.ask();
+            });
             state.sizes.observe(grid);
             if (scroller !== grid) state.sizes.observe(scroller);
             windowedGrids.set(grid, state);
@@ -294,6 +369,17 @@ window.dnShell = (() => {
         keepScroll(element, key, identity) {
             if (!element) return;
             const place = places.get(key);
+
+            // A windowed grid (#74): its checks note the place and put it back.
+            if (element.querySelector(':scope .sgrid-block')) {
+                element.dnKeep = { key, identity };
+                element.dnRestore = place && place.identity === identity ? place : null;
+                if (!element.dnRestore) element.scrollTop = 0;
+                const state = windowedGrids.get(element);
+                if (state) state.ask();
+                return;
+            }
+
             if (place && place.identity === identity) {
                 element.scrollTop = place.top;
             } else {

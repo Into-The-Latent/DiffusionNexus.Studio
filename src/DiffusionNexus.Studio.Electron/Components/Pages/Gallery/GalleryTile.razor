@@ -1,0 +1,20 @@
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Gallery
+
+@* One picture or video in the Gallery's grid (#74): the small preview every file gets, and its name on hover. *@
+@{
+    _rendered = Item;
+}
+<div class="ga-tile" title="@Item.Title">
+    <DatasetThumb Media="Item.File.Media" />
+    <span class="ga-name">@Item.Title</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GalleryItem Item { get; set; } = default!;
+
+    private GalleryItem? _rendered;
+
+    /// <summary>A file that changed has a new item. The grid renders every drawn tile on each click; this one then costs nothing.</summary>
+    protected override bool ShouldRender() => !ReferenceEquals(Item, _rendered);
+}

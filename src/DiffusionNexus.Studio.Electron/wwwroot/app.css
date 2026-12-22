@@ -1046,6 +1046,25 @@ html, body {
     flex-basis: 100%;
 }
 
+/* After a far block the tiles would start a new row, and every tile in view would move when the block above it is swapped. So
+   the first one keeps its place in the row: in columns by counting, in Showcase by the indent shell.js measured while the
+   block before was there. */
+.sgrid-grid .sgrid-block.far + .sgrid-block.near > .sgrid-tile:first-child {
+    grid-column-start: calc(mod(var(--place), var(--columns, 1)) + 1);
+}
+
+.sgrid-showcase .sgrid-block.far + .sgrid-block.near > .sgrid-tile:first-child {
+    margin-left: var(--lead);
+}
+
+/* A jump into the middle of Showcase: nobody knows where the block's first tile belongs, so it started a row. It keeps doing so
+   when the block before it is drawn ("" instead of none: the box exists and takes a row of no height). */
+.sgrid-showcase .sgrid-block.near + .sgrid-block.near::before {
+    content: var(--break);
+    flex-basis: 100%;
+    height: 0;
+}
+
 .sgrid-tile {
     position: relative;
     border-radius: 6px;
@@ -6076,9 +6095,119 @@ button.rp-title:hover {
     color: #ffd68a;
 }
 
+/* ---------- Gallery (#74) ---------- */
+
+.gallery-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+/* The grid scrolls, not the page: the notes and the bar stay. */
+.gallery-page .sgrid {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.gallery-page .sgrid-grid {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+/* A panorama is no wider than the page, and a very high picture still wide enough to be clicked. */
+.gallery-page .sgrid-showcase .sgrid-tile {
+    min-width: 40px;
+    max-width: 100%;
+}
+
+.ga-tile {
+    position: relative;
+    width: 100%;
+    height: 100%;
+}
+
+.ga-name {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 12px 6px 3px;
+    border-radius: 0 0 6px 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+    color: #eee;
+    background: linear-gradient(transparent, rgba(0, 0, 0, .75));
+    opacity: 0;
+    transition: opacity .1s;
+    pointer-events: none;
+}
+
+.sgrid-tile:hover .ga-name {
+    opacity: 1;
+}
+
+/* The checkbox has the left corner. */
+.ga-tile .ds-video-mark {
+    left: auto;
+    right: 5px;
+}
+
+.ga-count {
+    align-self: center;
+    margin-left: 10px;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.ga-refresh {
+    align-self: center;
+    margin-left: 8px;
+    padding: 4px 10px;
+    border: 1px solid #333;
+    border-radius: 7px;
+    background: #222;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.ga-refresh:hover:not(:disabled) {
+    border-color: #4a4a4a;
+}
+
+.ga-refresh:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.ga-notes:empty {
+    display: none;
+}
+
+.ga-error,
+.ga-layout-problem,
+.ga-missing {
+    color: #ffd68a;
+}
+
+.ga-waiting,
+.ga-empty {
+    margin: 0;
+    padding: 46px 26px;
+    justify-content: center;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+}
+
 /* ---------------------------------------------------------------------------
-   MOCKUP pages (slice 2): the marker, the note, the placeholders and the
-   Gallery. Goes with Components/Mockups when the real modules arrive.
+   MOCKUP pages (slice 2): the marker, the note and the placeholders.
+   Goes with Components/Mockups when the real modules arrive.
    --------------------------------------------------------------------------- */
 
 .mockup-banner {
@@ -6146,62 +6275,8 @@ button.rp-title:hover {
     text-decoration: underline;
 }
 
-/* ---------- Mock Gallery (slice 4) ---------- */
-
-.gallery-page {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-}
-
-.gallery-page .sgrid {
-    flex: 1;
-    overflow: auto;
-}
-
-.gallery-page .mockup-banner,
-.gallery-page .hidden-note {
-    align-self: flex-start;
-}
-
-.gthumb {
-    position: relative;
-    width: 100%;
-    height: 100%;
-    border-radius: 6px;
-    overflow: hidden;
-    background: linear-gradient(135deg, hsl(var(--hue) 35% 38%), hsl(var(--hue) 25% 18%));
-}
-
-.gthumb .fav-badge {
-    position: absolute;
-    right: 6px;
-    top: 4px;
-    color: #ffd76a;
-    font-size: 14px;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, .6);
-}
-
-.gthumb .gname {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    padding: 3px 6px;
-    font-size: 10.5px;
-    color: #eee;
-    background: linear-gradient(transparent, rgba(0, 0, 0, .65));
-    opacity: 0;
-    transition: opacity .1s;
-}
-
-.sgrid-tile:hover .gthumb .gname {
-    opacity: 1;
-}
-
 /* What SFW mode hid: always said, with a count. */
-.mock-page .hidden-note,
-.gallery-page .hidden-note {
+.mock-page .hidden-note {
     margin: 10px 14px 0;
     color: var(--muted);
     font-size: 12px;
