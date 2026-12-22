@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services.Gallery;
@@ -8,6 +9,7 @@ using Xunit;
 namespace DiffusionNexus.Studio.Electron.Tests.Services.Gallery;
 
 /// <summary>The one list of the gallery's files (#74): when it reads, what it says, and that nothing new changes nothing.</summary>
+[SupportedOSPlatform("windows")]
 public sealed class GalleryListTests : IDisposable
 {
     private readonly GalleryFixture _fixture = new();
@@ -106,6 +108,39 @@ public sealed class GalleryListTests : IDisposable
         state.Status.Should().Be(GalleryStatus.Ready);
         Names(state).Should().Equal("a.png");
         state.NotReachable.Should().Equal(_fixture.PathOf("gone"));
+    }
+
+    // Review round 1: "no pictures yet" was said of a folder that may not be read.
+    [Fact]
+    public async Task AFolderThatMayNotBeRead_IsNotEmpty()
+    {
+        _fixture.Picture(@"locked\a.png");
+        _fixture.Picture("b.png");
+        await _list.RefreshAsync();
+        var locked = Path.Combine(_fixture.Root, "locked");
+        using var denied = DeniedFolder.Create(locked);
+        if (denied is null) return;
+
+        var state = await _list.RefreshAsync();
+        (state.Status, state.Pictures, state.FoldersNotRead).Should().Be((GalleryStatus.Ready, 1, 1));
+
+        _settings.Settings = GalleryFixture.SettingsWith(locked);
+        state = await _list.RefreshAsync();
+        (state.Status, state.Files.Count, state.FoldersNotRead).Should().Be((GalleryStatus.NoneReachable, 0, 0));
+        state.NotReachable.Should().Equal(locked);
+    }
+
+    // Nothing else tells an empty folder that cannot be read any more from one that is empty.
+    [Fact]
+    public async Task OnlyTheNumberOfFoldersNotRead_IsANewStateToo()
+    {
+        var notRead = 0;
+        var list = new GalleryList(_settings, _folders, _ => new GalleryRead([], 0, 0, [], notRead));
+        await list.RefreshAsync();
+
+        notRead = 2;
+
+        (await list.RefreshAsync()).FoldersNotRead.Should().Be(2);
     }
 
     [Fact]

@@ -50,21 +50,32 @@ public sealed class GallerySessionTests : IDisposable
         _settings.LoadCalls.Should().Be(reads);
     }
 
+    // A second window, or the page loaded again (review round 1): the list may be old by then.
     [Fact]
-    public async Task AListThatWasReadAlready_IsNotReadAgain()
+    public async Task AListThatWasReadAlready_ShowsAtOnce_AndIsReadAgain()
     {
-        _fixture.Picture("a.png");
-        await _list.RefreshAsync();
-        var state = _list.Current;
-        _fixture.Picture("b.png");
+        using var hold = new SemaphoreSlim(1);
+        var list = new GalleryList(_settings, new GalleryFolderChanges(), paths =>
+        {
+            hold.Wait();
+            return GalleryFiles.Read(paths);
+        });
+        _fixture.Picture("a.png", minutes: 1);
+        await list.RefreshAsync();
+        _fixture.Picture("b.png", minutes: 2);
+        using var session = NewSession(list);
 
-        await _session.StartAsync();
+        var start = session.StartAsync();
+        await Wait.Until(() => session.View is not null, "what is known");
+        session.View!.Items.Select(i => i.Title).Should().Equal("a.png");
 
-        _session.View!.State.Should().BeSameAs(state);
+        hold.Release();
+        await start;
+        session.View!.Items.Select(i => i.Title).Should().Equal("b.png", "a.png");
     }
 
     [Fact]
-    public async Task AFileThatIsTheSame_KeepsItsItem_AlsoWhenOthersCameAndWent()
+    public async Task AFile_KeepsItsItem_WhateverHappensToTheOthers()
     {
         var a = _fixture.Picture("a.png", minutes: 1);
         _fixture.Picture("b.png", minutes: 2);
@@ -72,6 +83,7 @@ public sealed class GallerySessionTests : IDisposable
         await _session.StartAsync();
         var before = _session.View!;
         var items = before.Items.ToDictionary(i => i.Title);
+        var files = before.Items.ToDictionary(i => i.Title, i => i.File);
 
         await _session.RefreshAsync();
         _session.View.Should().BeSameAs(before, "nothing is new");
@@ -83,20 +95,57 @@ public sealed class GallerySessionTests : IDisposable
 
         Titles.Should().Equal("d.png", "b.png", "a.png");
         _session.View!.Items[1].Should().BeSameAs(items["b.png"]);
-        _session.View.Items[2].Should().NotBeSameAs(items["a.png"], "that file is another one now");
+        _session.View.Items[1].File.Should().BeSameAs(files["b.png"], "a tile draws again when its file is another instance");
+        _session.View.Items[2].Should().BeSameAs(items["a.png"]);
+        _session.View.Items[2].File.Media.Length.Should().Be("another content".Length);
     }
 
     [Fact]
-    public async Task AVideoWhosePreviewCame_GetsANewItem()
+    public async Task AVideoWhosePreviewCame_KeepsItsItem_WithThePreview()
     {
         _fixture.Video("clip.mp4");
         await _session.StartAsync();
-        var before = _session.View!.Items[0];
+        var item = _session.View!.Items[0];
 
-        _fixture.Picture(@".thumbnails\clip_thumb.webp", width: 30, height: 10);
+        var preview = _fixture.Picture(@".thumbnails\clip_thumb.webp", width: 30, height: 10);
         await _session.RefreshAsync();
 
-        _session.View!.Items.Should().ContainSingle().Which.Should().NotBeSameAs(before);
+        _session.View!.Items.Should().ContainSingle().Which.Should().BeSameAs(item);
+        item.File.Media.VideoPreviewPath.Should().Be(preview);
+    }
+
+    [Fact]
+    public async Task AChangedPicture_IsMeasuredAgain_AndKeepsItsProportionsUntilThen()
+    {
+        _fixture.Picture("a.png", width: 30, height: 10);
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        await _session.PrepareAsync([item]);
+        var address = item.Picture.Url;
+
+        _fixture.Picture("a.png", width: 10, height: 20);
+        await _session.RefreshAsync();
+
+        (item.SizeKnown, item.AspectRatio).Should().Be((false, 3), "a square in between would move every tile after it");
+        item.Picture.Url.Should().NotBe(address);
+        await _session.PrepareAsync([item]);
+        (item.SizeKnown, item.AspectRatio).Should().Be((true, 0.5));
+    }
+
+    [Fact]
+    public async Task AFileThatChangesWhileItIsMeasured_IsMeasuredAgain()
+    {
+        _fixture.Picture("a.png", width: 30, height: 10);
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+
+        item.ReadSize(_ =>
+        {
+            item.Change(item.File with { CreatedUtc = DateTime.UtcNow });
+            return (30, 10);
+        });
+
+        item.SizeKnown.Should().BeFalse("that was the size of the file before");
     }
 
     // ---------- sizes ----------
@@ -135,6 +184,69 @@ public sealed class GallerySessionTests : IDisposable
         await _session.PrepareAsync([item]);
 
         item.AspectRatio.Should().Be(3);
+    }
+
+    // Review round 1: a fast scroll read the header of nearly every picture it passed.
+    [Fact]
+    public async Task APrepareThatIsNotWantedAnyMore_StopsReading()
+    {
+        for (var i = 0; i < 100; i++) _fixture.Video($"{i:000}.mp4", minutes: i);
+        for (var i = 0; i < 100; i++) _fixture.Picture($@".thumbnails\{i:000}_thumb.webp");
+        await _session.StartAsync();
+        using var hold = new SemaphoreSlim(0);
+        using var cancelled = new CancellationTokenSource();
+        var reads = 0;
+        _session.SizeOf = _ =>
+        {
+            Interlocked.Increment(ref reads);
+            hold.Wait();
+            return (3, 1);
+        };
+
+        var prepare = _session.PrepareAsync(_session.View!.Items, cancelled.Token);
+        await Wait.Until(() => Volatile.Read(ref reads) == 8, "the first reads");
+        await Task.Delay(50);
+        reads.Should().Be(8, "eight at a time");
+        cancelled.Cancel();
+        hold.Release(100);
+
+        await ((Func<Task>)(() => prepare)).Should().ThrowAsync<OperationCanceledException>();
+        reads.Should().Be(8);
+        _session.View.Items.Count(i => i.SizeKnown).Should().Be(8, "what was read stays known");
+    }
+
+    [Fact]
+    public async Task CallsThatOverlap_ReadEachPictureOnce_EightAtATime()
+    {
+        for (var i = 0; i < 60; i++) _fixture.Picture($"{i:000}.png", minutes: i);
+        await _session.StartAsync();
+        var items = _session.View!.Items;
+        var reads = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var (now, most) = (0, 0);
+        _session.SizeOf = media =>
+        {
+            reads.Add(media.Name);
+            var at = Interlocked.Increment(ref now);
+            InterlockedMax(ref most, at);
+            Thread.Sleep(5);
+            Interlocked.Decrement(ref now);
+            return (3, 1);
+        };
+
+        await Task.WhenAll(_session.PrepareAsync(items), _session.PrepareAsync(items), _session.PrepareAsync([.. items.Reverse()]));
+
+        reads.Should().OnlyHaveUniqueItems().And.HaveCount(60);
+        most.Should().BeInRange(2, 8);
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        for (var seen = Volatile.Read(ref target); value > seen;)
+        {
+            var before = Interlocked.CompareExchange(ref target, value, seen);
+            if (before == seen) return;
+            seen = before;
+        }
     }
 
     // ---------- what the viewer shows ----------
@@ -203,5 +315,32 @@ public sealed class GallerySessionTests : IDisposable
 
         heard.Should().Be(0);
         _session.View!.Items.Should().BeEmpty();
+    }
+
+    // The list lives as long as the app: a session it still knew would never be freed.
+    [Fact]
+    public async Task ASessionWhoseWindowWent_LetsGoOfTheList()
+    {
+        var list = new CountingList();
+        var session = NewSession(list);
+        await session.StartAsync();
+        list.Listeners.Should().Be(1);
+
+        session.Dispose();
+
+        list.Listeners.Should().Be(0);
+    }
+
+    private sealed class CountingList : IGalleryList
+    {
+        public GalleryListState Current { get; } = new(GalleryStatus.NoFolders, [], 0, 0, [], 0, null);
+
+        public bool IsReading => false;
+
+        public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
+        public event Action? Changed;
+
+        public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
     }
 }

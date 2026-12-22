@@ -13,5 +13,7 @@ public sealed record GalleryFile(DatasetMedia Media, DateTime CreatedUtc, string
 
 /// <summary>What one look at the gallery folders found.</summary>
 /// <param name="Files">Newest first, files of the same moment by path.</param>
-/// <param name="NotReachable">The folders that were not there, as the settings spell them.</param>
-public sealed record GalleryRead(IReadOnlyList<GalleryFile> Files, int Pictures, int Videos, IReadOnlyList<string> NotReachable);
+/// <param name="NotReachable">The gallery folders that were not there, or could not be read, as the settings spell them.</param>
+/// <param name="FoldersNotRead">How many folders inside the others could not be read: their pictures are missing in <paramref name="Files"/>.</param>
+public sealed record GalleryRead(
+    IReadOnlyList<GalleryFile> Files, int Pictures, int Videos, IReadOnlyList<string> NotReachable, int FoldersNotRead);

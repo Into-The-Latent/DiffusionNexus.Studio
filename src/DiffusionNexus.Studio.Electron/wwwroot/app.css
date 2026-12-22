@@ -6191,7 +6191,8 @@ button.rp-title:hover {
 
 .ga-error,
 .ga-layout-problem,
-.ga-missing {
+.ga-missing,
+.ga-not-read {
     color: #ffd68a;
 }
 

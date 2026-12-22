@@ -140,7 +140,12 @@ window.dnShell = (() => {
         const height = view.bottom - view.top;
         if (!windowedGrids.has(grid) || height <= 0 || grid.offsetWidth === 0) return;
 
+        // At its end before other blocks were drawn, at its end after: their heights were estimates, so the end lies elsewhere now,
+        // and one press of End must reach the last tile.
+        if (state.atEnd && !grid.dnRestore && scroller.scrollHeight !== state.fullHeight) scroller.scrollTop = scroller.scrollHeight;
         if (grid.dnRestore) putPlaceBack(state, view);
+        state.fullHeight = scroller.scrollHeight;
+        state.atEnd = scroller.scrollTop > 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
 
         let first = -1, last = -1, nearFirst = -1, nearLast = -1, firstTile = null, lastTile = null, tiles = 0;
         for (const block of grid.querySelectorAll('.sgrid-block')) {
@@ -332,7 +337,7 @@ window.dnShell = (() => {
         windowGrid(grid, dotNetRef) {
             if (!grid || windowedGrids.has(grid)) return;
             const scroller = scrollerOf(grid);
-            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0, rows: new Set(), kind: '' };
+            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0, rows: new Set(), kind: '', atEnd: false, fullHeight: 0 };
             state.ask = () => askCheck(state);
             state.source = scroller === document.scrollingElement ? document : scroller;
             state.source.addEventListener('scroll', state.ask, { passive: true });
@@ -367,7 +372,10 @@ window.dnShell = (() => {
         // The tile of the item with this place in the list, in a windowed grid: only some tiles are there to count.
         scrollToTileAt(grid, index) {
             const tile = grid && grid.querySelector(`.sgrid-tile[data-i="${index}"]`);
-            if (tile) tile.scrollIntoView({ block: 'center' });
+            if (!tile) return;
+            const state = windowedGrids.get(grid);
+            if (state) state.atEnd = false;
+            tile.scrollIntoView({ block: 'center' });
         },
 
         // A list that keeps its place when its page is left and opened again in the same window (Browse Civitai, #44):
@@ -384,7 +392,10 @@ window.dnShell = (() => {
                 element.dnRestore = place && place.identity === identity ? place : null;
                 if (!element.dnRestore) element.scrollTop = 0;
                 const state = windowedGrids.get(element);
-                if (state) state.ask();
+                if (state) {
+                    state.atEnd = false;
+                    state.ask();
+                }
                 return;
             }
 

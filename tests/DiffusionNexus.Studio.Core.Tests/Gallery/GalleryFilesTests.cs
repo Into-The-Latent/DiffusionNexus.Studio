@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Tests.Support;
 using FluentAssertions;
@@ -7,6 +9,7 @@ using Xunit;
 namespace DiffusionNexus.Studio.Core.Tests.Gallery;
 
 /// <summary>Reading the gallery folders (#74): which files, each once, newest first, and nothing changed in them.</summary>
+[SupportedOSPlatform("windows")]
 public sealed class GalleryFilesTests : IDisposable
 {
     private static readonly DateTime Noon = new(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
@@ -68,6 +71,7 @@ public sealed class GalleryFilesTests : IDisposable
         Paths(read).Should().BeEquivalentTo(expected);
         (read.Pictures, read.Videos).Should().Be((4, 2));
         read.NotReachable.Should().BeEmpty();
+        read.FoldersNotRead.Should().Be(0);
         read.Files.Should().OnlyContain(f => f.Root == Gallery);
     }
 
@@ -295,5 +299,93 @@ public sealed class GalleryFilesTests : IDisposable
         var read = () => GalleryFiles.Read([Gallery], cancelled.Token);
 
         read.Should().Throw<OperationCanceledException>();
+    }
+
+    /// <summary>Its first enumeration cancels: the read has begun then, and no folder was opened yet.</summary>
+    private sealed class CancelsWhenAsked(string folder, CancellationTokenSource source) : IReadOnlyList<string>
+    {
+        public string this[int index] => folder;
+
+        public int Count => 1;
+
+        public IEnumerator<string> GetEnumerator()
+        {
+            source.Cancel();
+            yield return folder;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
+    public void ACancelDuringTheRead_IsSeenBeforeTheNextFolder()
+    {
+        Write(@"gallery\a.png");
+        using var cancelled = new CancellationTokenSource();
+
+        var read = () => GalleryFiles.Read(new CancelsWhenAsked(Gallery, cancelled), cancelled.Token);
+
+        read.Should().Throw<OperationCanceledException>();
+    }
+
+    // ---------- what cannot be read is never "empty" (review round 1) ----------
+
+    [Fact]
+    public void AGalleryFolderThatMayNotBeRead_IsNotReachable()
+    {
+        Write(@"locked\a.png");
+        var path = Write(@"gallery\b.png");
+        var locked = _folder.PathOf("locked");
+        using var denied = DeniedFolder.Create(locked);
+        if (denied is null) return;
+
+        var read = GalleryFiles.Read([locked, Gallery, _folder.PathOf("gone")]);
+
+        read.NotReachable.Should().Equal(locked, _folder.PathOf("gone"));
+        read.FoldersNotRead.Should().Be(0, "it is named already");
+        Paths(read).Should().Equal(path);
+    }
+
+    [Fact]
+    public void ASubFolderThatMayNotBeRead_IsCounted_AndTheRestIsRead()
+    {
+        Write(@"gallery\locked\a.png");
+        Write(@"gallery\.thumbnails\clip_thumb.webp");
+        var path = Write(@"gallery\other\b.png");
+        using var denied = DeniedFolder.Create(_folder.PathOf(@"gallery\locked"));
+        if (denied is null) return;
+        using var previews = DeniedFolder.Create(_folder.PathOf(@"gallery\.thumbnails"));
+
+        var read = GalleryFiles.Read([Gallery]);
+
+        read.FoldersNotRead.Should().Be(1, "the previews are no pictures of the gallery");
+        read.NotReachable.Should().BeEmpty();
+        Paths(read).Should().Equal(path);
+
+        GalleryFiles.Read([Gallery, _folder.PathOf(@"gallery\other"), Gallery + "/"]).FoldersNotRead.Should().Be(1, "it is one folder, however often it is reached");
+        var both = GalleryFiles.Read([Gallery, _folder.PathOf(@"gallery\locked")]);
+        (both.NotReachable.Count, both.FoldersNotRead).Should().Be((1, 0), "it is named, so it is not counted too");
+    }
+
+    // Windows' usual calls read "..." as the folder above and "sub." as "sub": trying would read those twice, or in circles.
+    [Fact]
+    public void AFolderWhoseNameWindowsReadsAsAnother_IsCounted_NotRead()
+    {
+        var path = Write(@"gallery\sub\a.png");
+        var odd = new[] { "...", "sub." }.Select(n => @"\\?\" + _folder.PathOf("gallery") + @"\" + n).ToList();
+        odd.ForEach(o => Directory.CreateDirectory(o));
+        using var forever = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        try
+        {
+            var read = GalleryFiles.Read([Gallery], forever.Token);
+
+            Paths(read).Should().Equal(path);
+            read.FoldersNotRead.Should().Be(2);
+        }
+        finally
+        {
+            odd.ForEach(o => Directory.Delete(o));
+        }
     }
 }

@@ -14,17 +14,18 @@ public enum GalleryStatus
     /// <summary>No gallery folder is set and switched on.</summary>
     NoFolders,
 
-    /// <summary>Gallery folders are switched on, and none of them is there.</summary>
+    /// <summary>Gallery folders are switched on, and none of them can be read.</summary>
     NoneReachable
 }
 
 /// <summary>The gallery as it was at the last look. Never changed, only replaced.</summary>
 /// <param name="Files">Newest first.</param>
-/// <param name="NotReachable">The switched-on folders that were not there, as the settings spell them.</param>
+/// <param name="NotReachable">The switched-on folders that were not there, or could not be read, as the settings spell them.</param>
+/// <param name="FoldersNotRead">How many folders inside the others could not be read: their pictures are missing in <paramref name="Files"/>.</param>
 /// <param name="Error">Why the last look failed as a whole; the rest is then what the last good look found.</param>
 public sealed record GalleryListState(
     GalleryStatus Status, IReadOnlyList<GalleryFile> Files, int Pictures, int Videos,
-    IReadOnlyList<string> NotReachable, string? Error);
+    IReadOnlyList<string> NotReachable, int FoldersNotRead, string? Error);
 
 /// <summary>
 /// The one list of the gallery's pictures and videos (#74). The folders are the data: nothing is kept in a database, and
@@ -52,7 +53,7 @@ public sealed class GalleryList : IGalleryList
     private readonly Func<IReadOnlyList<string>, GalleryRead> _read;
 
     private readonly Lock _gate = new();
-    private GalleryListState _current = new(GalleryStatus.NotRead, [], 0, 0, [], null);
+    private GalleryListState _current = new(GalleryStatus.NotRead, [], 0, 0, [], 0, null);
 
     // One look at a time, and at most one after it: a look that already began may miss what its caller just changed.
     private TaskCompletionSource<GalleryListState>? _running;
@@ -153,12 +154,12 @@ public sealed class GalleryList : IGalleryList
                 return Current with { Error = "Studio's settings could not be read, so the gallery folders are not known." };
 
             var paths = (folders ?? []).Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path).ToList();
-            if (paths.Count == 0) return new GalleryListState(GalleryStatus.NoFolders, [], 0, 0, [], null);
+            if (paths.Count == 0) return new GalleryListState(GalleryStatus.NoFolders, [], 0, 0, [], 0, null);
 
             var read = _read(paths);
             return new GalleryListState(
                 read.NotReachable.Count == paths.Count ? GalleryStatus.NoneReachable : GalleryStatus.Ready,
-                read.Files, read.Pictures, read.Videos, read.NotReachable, null);
+                read.Files, read.Pictures, read.Videos, read.NotReachable, read.FoldersNotRead, null);
         }
         catch (Exception ex)
         {
@@ -169,7 +170,7 @@ public sealed class GalleryList : IGalleryList
 
     // Records compare their lists by reference, so the lists are compared here; the files themselves compare by value.
     private static bool Same(GalleryListState a, GalleryListState b) =>
-        (a.Status, a.Pictures, a.Videos, a.Error) == (b.Status, b.Pictures, b.Videos, b.Error)
+        (a.Status, a.Pictures, a.Videos, a.FoldersNotRead, a.Error) == (b.Status, b.Pictures, b.Videos, b.FoldersNotRead, b.Error)
         && a.NotReachable.SequenceEqual(b.NotReachable)
         && (ReferenceEquals(a.Files, b.Files) || (a.Files.Count == b.Files.Count && a.Files.SequenceEqual(b.Files)));
 

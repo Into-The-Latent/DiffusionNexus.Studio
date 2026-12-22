@@ -258,14 +258,18 @@ public class WindowedGridTests : BunitContext
 
     private sealed class Preparing
     {
-        public List<(IReadOnlyList<string> Items, TaskCompletionSource Done)> Calls { get; } = [];
+        public List<(IReadOnlyList<string> Items, TaskCompletionSource Done, CancellationToken Token)> Calls { get; } = [];
 
         public bool Holds { get; set; } = true;
 
-        public Task Prepare(IReadOnlyList<string> items)
+        /// <summary>Ends with its token, as the Gallery's does.</summary>
+        public bool Stops { get; set; }
+
+        public Task Prepare(IReadOnlyList<string> items, CancellationToken ct)
         {
             var done = new TaskCompletionSource();
-            Calls.Add((items, done));
+            if (Stops) ct.Register(() => done.TrySetCanceled(ct));
+            Calls.Add((items, done, ct));
             if (!Holds) done.SetResult();
             return done.Task;
         }
@@ -314,6 +318,47 @@ public class WindowedGridTests : BunitContext
         Tiles(cut).Should().Equal(Some(840).Skip(720), "the older one no longer counts");
     }
 
+    // Review round 1: a fast scroll read the sizes of nearly every picture it passed.
+    [Fact]
+    public async Task ANewerCall_CancelsTheOneBefore_WhichIsNoError()
+    {
+        var preparing = new Preparing { Holds = false, Stops = true };
+        var cut = RenderGrid(Some(1000), p => p.Add(g => g.Prepare, preparing.Prepare));
+        preparing.Holds = true;
+
+        var passed = Near(cut, 3, 3);
+        preparing.Calls[1].Token.IsCancellationRequested.Should().BeFalse();
+        var wanted = Near(cut, 6, 6);
+        preparing.Calls[1].Token.IsCancellationRequested.Should().BeTrue();
+        await passed;
+        Tiles(cut).Should().Equal(Some(240), "what was drawn stays until the wanted ones are ready");
+
+        await cut.InvokeAsync(() => preparing.Calls[2].Done.SetResult());
+        await wanted;
+        Tiles(cut).Should().Equal(Some(840).Skip(720));
+        Renderer.UnhandledException.IsCompleted.Should().BeFalse("a cancel is no error");
+
+        var back = Near(cut, 3, 3);
+        preparing.Calls[3].Items.Should().Equal(Some(480).Skip(360), "block 3 was never ready");
+        await cut.InvokeAsync(() => preparing.Calls[3].Done.SetResult());
+        await back;
+    }
+
+    [Fact]
+    public async Task AGridThatGoes_CancelsWhatItPrepares_AndHearsOfNoErrorAnyMore()
+    {
+        var preparing = new Preparing();
+        RenderGrid(Some(300), p => p.Add(g => g.Prepare, preparing.Prepare));
+
+        await DisposeComponentsAsync();
+        preparing.Calls[0].Token.IsCancellationRequested.Should().BeTrue();
+        await Renderer.Dispatcher.InvokeAsync(() => preparing.Calls[0].Done.SetException(new InvalidOperationException("Too late.")));
+        await Task.Delay(50);
+
+        Renderer.UnhandledException.IsCompleted.Should().BeFalse();
+        preparing.Calls.Should().HaveCount(1);
+    }
+
     [Fact]
     public async Task APrepareThatThrows_ReachesThePage_AndTheTilesAreDrawnAllTheSame()
     {
@@ -327,7 +372,7 @@ public class WindowedGridTests : BunitContext
     }
 
     [Fact]
-    public void ANewItemAmongTheDrawnOnes_IsPreparedToo_AndNothingGoesMeanwhile()
+    public async Task ANewList_IsPreparedAgain_AndNothingGoesMeanwhile()
     {
         var preparing = new Preparing { Holds = false };
         var cut = RenderGrid(Some(300), p => p.Add(g => g.Prepare, preparing.Prepare));
@@ -336,23 +381,29 @@ public class WindowedGridTests : BunitContext
         cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)["new", .. Some(300)]));
 
         preparing.Calls.Should().HaveCount(2);
-        preparing.Calls[1].Items.Should().Equal("new");
+        preparing.Calls[1].Items.Should().Equal((IEnumerable<string>)["new", .. Some(239)], "an item may have changed too");
         Tiles(cut).Should().Equal((IEnumerable<string>)["new", .. Some(239)]);
+        await cut.InvokeAsync(() => preparing.Calls[1].Done.SetResult());
+
+        // The same list again: nothing to do.
+        cut.Render();
+        preparing.Calls.Should().HaveCount(2);
     }
 
-    // The list changes while blocks are being prepared: what is drawn is the list as it is then.
+    // The list changes while blocks are being prepared: the same places are drawn, from the list as it is then.
     [Fact]
-    public async Task AListThatChangesWhileItPrepares_IsPreparedToItsEnd()
+    public async Task AListThatChangesWhileItPrepares_IsPreparedInstead_ForTheBlocksThatWereWanted()
     {
-        var preparing = new Preparing { Holds = false };
+        var preparing = new Preparing { Holds = false, Stops = true };
         var cut = RenderGrid(Some(500), p => p.Add(g => g.Prepare, preparing.Prepare));
         preparing.Holds = true;
 
         var near = Near(cut, 3, 4);
         cut.Render(p => p.Add(g => g.Items, Some(400)));
-        preparing.Holds = false;
-        await cut.InvokeAsync(() => preparing.Calls[1].Done.SetResult());
         await near;
+        preparing.Calls.Should().HaveCount(3);
+        preparing.Calls[2].Items.Should().Equal(Some(400).Skip(360));
+        await cut.InvokeAsync(() => preparing.Calls[2].Done.SetResult());
 
         Tiles(cut).Should().Equal(Some(400).Skip(360));
     }
@@ -396,6 +447,41 @@ public class WindowedGridTests : BunitContext
         await cut.InvokeAsync(() => cut.Instance.ScrollToAsync(All[600]).AsTask());
         cut.FindAll(".sgrid-block.near").Select(b => b.GetAttribute("data-b")).Should().Equal("4", "5", "6");
         JSInterop.VerifyInvoke("dnShell.scrollToTileAt", 2);
+    }
+
+    [Fact]
+    public async Task AWindowThatClosed_IsNoErrorForItsGrid()
+    {
+        JSInterop.SetupVoid("dnShell.unwindowGrid", _ => true).SetException(new JSDisconnectedException("The circuit is gone."));
+        RenderGrid(Some(300));
+
+        var dispose = () => DisposeComponentsAsync();
+
+        await dispose.Should().NotThrowAsync();
+        Renderer.UnhandledException.IsCompleted.Should().BeFalse();
+        JSInterop.VerifyInvoke("dnShell.unwindowGrid");
+    }
+
+    // The style sheet's half: without it a windowed grid is a heap of boxes. What it does was seen in a browser (plan of #74,
+    // task 6); that it is there is held here.
+    [Theory]
+    [InlineData(".sgrid-block.near", "display: contents")]
+    [InlineData(".sgrid-grid .sgrid-block.far", "grid-column: 1 / -1")]
+    [InlineData(".sgrid-showcase .sgrid-block.far", "flex-basis: 100%")]
+    [InlineData(".sgrid-grid .sgrid-block.far + .sgrid-block.near > .sgrid-tile:first-child", "grid-column-start: calc(mod(var(--place), var(--columns, 1)) + 1)")]
+    [InlineData(".sgrid-showcase .sgrid-block.far + .sgrid-block.near > .sgrid-tile:first-child", "margin-left: var(--lead)")]
+    [InlineData(".sgrid-showcase .sgrid-block.near + .sgrid-block.near::before", "content: var(--break)")]
+    public void TheStyleSheet_LaysTheBlocksOut(string selector, string declaration)
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        var css = File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "app.css"));
+        css = System.Text.RegularExpressions.Regex.Replace(css, @"/\*.*?\*/", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+
+        var rule = System.Text.RegularExpressions.Regex.Match(css, @"(?:^|\})\s*" + System.Text.RegularExpressions.Regex.Escape(selector).Replace(@"\ ", @"\s+") + @"\s*\{([^}]*)\}");
+
+        rule.Success.Should().BeTrue($"app.css has a rule for {selector}");
+        rule.Groups[1].Value.Should().Contain(declaration + ";");
     }
 
     // ---------- what a change costs ----------

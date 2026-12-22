@@ -19,6 +19,7 @@ public class ViewerPageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(_sessions);
         Services.AddSingleton<IClipboard>(new NullClipboard());
+        Services.AddSingleton<DiffusionNexus.Studio.Core.Content.IContentModeService>(new DiffusionNexus.Studio.Electron.Tests.Support.FakeContentModeService());
     }
 
     private ViewerSession Open()

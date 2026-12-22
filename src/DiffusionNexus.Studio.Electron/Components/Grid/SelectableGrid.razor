@@ -142,8 +142,10 @@
     /// <summary>
     /// Windowed only: called with the items of blocks that are about to be drawn and were not drawn before; they are drawn
     /// when it is done (the Gallery reads the pictures' sizes there, which a tile needs and which cost a look into each file).
+    /// The token is cancelled when other blocks are wanted meanwhile: a scroll through thousands passes most of them by. A new
+    /// list hands over the drawn ones again, because an item may have changed; what is on the screen stays while that runs.
     /// </summary>
-    [Parameter] public Func<IReadOnlyList<TItem>, Task>? Prepare { get; set; }
+    [Parameter] public Func<IReadOnlyList<TItem>, CancellationToken, Task>? Prepare { get; set; }
 
     // A group's key among the tiles' keys (the items): of its own type, so it never equals an item.
     private sealed record GroupKey(string Text);
@@ -223,6 +225,7 @@
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        _showing?.Cancel();
         if (_subscribed is not null) _subscribed.Changed -= OnSelectionChanged;
 
         // Not windowed, or prerendered only: there is no browser side to let go of.
@@ -347,6 +350,9 @@
     private int _first;
     private int _last = 1;
     private double _perItem = FirstPerItem;
+
+    // The same as it was asked for last: another one than what is drawn while that is being prepared.
+    private (int First, int Last, double PerItem) _wanted = (0, 1, FirstPerItem);
     private GridLayout? _layout;
 
     // The items Prepare was done for. Until that is true of the first blocks, none is drawn.
@@ -355,8 +361,9 @@
     private bool _hasDrawn;
     private IReadOnlyList<TItem>? _preparedFor;
 
-    // Counts what was asked to be drawn: only the newest is, however long an older one prepares.
-    private int _asked;
+    // Cancelled by the next thing that is asked to be drawn: only the newest is. Never disposed: it holds nothing (no timer, no
+    // handle), and the one it belongs to may still look at it.
+    private CancellationTokenSource? _showing;
 
     // What the script measured is no longer true: it looks again after the render.
     private bool _tellScript;
@@ -422,14 +429,14 @@
         if (!ReferenceEquals(_preparedFor, Items))
         {
             _preparedFor = Items;
-            if (_prepared.Count > 0) _prepared.IntersectWith(Items);
+            _prepared.Clear();
         }
 
         // New items among those that are drawn (the first blocks at the start, a new picture later).
         if (ToPrepare(_first, _last).Count > 0)
         {
             _waiting |= !_hasDrawn;
-            _ = ShowAsync(_first, _last, _perItem);
+            _ = ShowAsync(_wanted.First, _wanted.Last, _wanted.PerItem);
         }
         else
         {
@@ -485,7 +492,11 @@
     /// <summary>Prepares the blocks that are not drawn yet, then draws these and no others, unless something newer was asked for meanwhile.</summary>
     private async Task ShowAsync(int first, int last, double perItem)
     {
-        var asked = ++_asked;
+        _wanted = (first, last, perItem);
+        var showing = new CancellationTokenSource();
+        var before = _showing;
+        _showing = showing;
+        before?.Cancel();
         var prepared = false;
         while (true)
         {
@@ -496,22 +507,27 @@
             prepared = true;
             try
             {
-                await Prepare!(items);
+                await Prepare!(items, showing.Token);
+            }
+            catch (OperationCanceledException) when (showing.IsCancellationRequested)
+            {
+                // Something newer is wanted, or the grid went.
+                return;
             }
             catch (Exception ex)
             {
                 // Drawn all the same: a tile without its size is better than none.
-                if (!_disposed) await DispatchExceptionAsync(ex);
+                if (_disposed) return;
+                await DispatchExceptionAsync(ex);
             }
 
-            if (_disposed) return;
             _prepared.UnionWith(items);
-            if (asked != _asked) return;
+            if (showing.IsCancellationRequested) return;
 
             // Once more: the list may have changed while it waited.
         }
 
-        if (_disposed || (!prepared && !_waiting && (first, last, perItem) == (_first, _last, _perItem))) return;
+        if (showing.IsCancellationRequested || (!prepared && !_waiting && (first, last, perItem) == (_first, _last, _perItem))) return;
 
         (_first, _last, _perItem) = (first, last, perItem);
         _waiting = false;

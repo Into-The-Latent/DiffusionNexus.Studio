@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
@@ -20,6 +21,7 @@ using Xunit;
 namespace DiffusionNexus.Studio.Electron.Tests.Components.Gallery;
 
 /// <summary>The Gallery page (#74) on real folders in the temp folder.</summary>
+[SupportedOSPlatform("windows")]
 public class GalleryPageTests : BunitContext
 {
     private readonly GalleryFixture _fixture = new();
@@ -50,6 +52,7 @@ public class GalleryPageTests : BunitContext
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions());
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
+        Services.AddSingleton<IClipboard>(new NullClipboard());
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -145,7 +148,7 @@ public class GalleryPageTests : BunitContext
 
         var cut = RenderPage();
 
-        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("None of your gallery folders is there right now. Open Settings"));
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("None of your gallery folders can be read right now. Open Settings"));
         cut.FindAll(".ga-missing").Should().BeEmpty("the line says it already");
     }
 
@@ -165,7 +168,7 @@ public class GalleryPageTests : BunitContext
     [InlineData(12480, 310, "12,480 pictures · 310 videos")]
     [InlineData(0, 0, "")]
     public void TheCount_NamesBothKinds(int pictures, int videos, string text) =>
-        GalleryPage.CountText(new GalleryListState(GalleryStatus.Ready, [], pictures, videos, [], null)).Should().Be(text);
+        GalleryPage.CountText(new GalleryListState(GalleryStatus.Ready, [], pictures, videos, [], 0, null)).Should().Be(text);
 
     [Fact]
     public void AMissingFolder_IsNamedAboveTheOthersPictures()
@@ -174,12 +177,40 @@ public class GalleryPageTests : BunitContext
         var (one, two) = (_fixture.PathOf("one"), _fixture.PathOf("two"));
         _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root);
         var cut = RenderWithTiles(1);
-        cut.Find(".ga-missing").TextContent.Should().Be($"1 of your gallery folders is not there right now: {one}");
+        cut.Find(".ga-missing").TextContent.Should().Be($"1 of your gallery folders could not be read right now: {one}");
 
         _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root, two);
         cut.Find(".ga-refresh").Click();
 
-        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be($"2 of your gallery folders are not there right now: {one}, {two}"));
+        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be($"2 of your gallery folders could not be read right now: {one}, {two}"));
+    }
+
+    [Fact]
+    public async Task FoldersThatMayNotBeRead_AreSaid_NeverEmpty()
+    {
+        _fixture.Picture("a.png");
+        _fixture.Picture(@"one\b.png");
+        _fixture.Picture(@"two\c.png");
+        var (one, two) = (Path.Combine(_fixture.Root, "one"), Path.Combine(_fixture.Root, "two"));
+        using var first = DeniedFolder.Create(one);
+        if (first is null) return;
+        var cut = RenderWithTiles(2);
+        cut.Find(".ga-not-read").TextContent.Should().Be("1 folder inside your gallery folders could not be read, so its pictures are missing here.");
+        cut.Find(".ga-count").TextContent.Should().Be("2 pictures");
+
+        using var second = DeniedFolder.Create(two);
+        await Refreshed(cut);
+        Eventually(cut, () => cut.Find(".ga-not-read").TextContent.Should().Be(
+            "2 folders inside your gallery folders could not be read, so their pictures are missing here."));
+
+        _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root);
+        await Refreshed(cut);
+        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be($"1 of your gallery folders could not be read right now: {one}"));
+        cut.Find(".ga-not-read").TextContent.Should().StartWith("1 folder ");
+
+        _settings.Settings = GalleryFixture.SettingsWith(one);
+        await Refreshed(cut);
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("None of your gallery folders can be read right now. Open Settings"));
     }
 
     [Fact]
@@ -427,6 +458,22 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => cut.Find(".ga-layout-problem").TextContent.Should().Be("The layout could not be saved: The disk is full."));
     }
 
+    // Review round 1: the sizes were first read in Showcase, so its tiles were drawn square and jumped.
+    [Fact]
+    public void TheSizes_AreReadInBothLayouts_SoASwitchHasNothingToRead()
+    {
+        _fixture.Picture("a.png", width: 30, height: 10);
+        _settings.Settings = _settings.Settings with { GalleryLayout = GalleryLayout.Grid };
+        var cut = RenderWithTiles(1);
+        Session.View!.Items.Should().OnlyContain(i => i.SizeKnown);
+        Session.SizeOf = _ => throw new InvalidOperationException("Nothing is left to read.");
+
+        LayoutButton(cut, "Showcase").Click();
+        Eventually(cut, () => cut.Find(".sgrid").ClassList.Should().Contain("sgrid-showcase"));
+
+        cut.Find(".sgrid-tile").GetAttribute("style").Should().Contain("width:540px");
+    }
+
     [Fact]
     public void TheGridKeepsItsPlace_PerLayout()
     {
@@ -482,5 +529,32 @@ public class GalleryPageTests : BunitContext
 
         Eventually(cut, () => Docked.Session!.Current!.Title.Should().Be("a.png"));
         Docked.Session!.HiddenNote.Should().Be("b.png is no longer in your gallery folders");
+    }
+
+    // Review round 1: the viewer jumped to another picture, and the selection lost it.
+    [Fact]
+    public async Task APictureThatIsChangedWhileItIsOpen_StaysOpenAndSelected()
+    {
+        _fixture.Picture("a.png", minutes: 1);
+        _fixture.Picture("b.png", minutes: 2, width: 10, height: 20);
+        _fixture.Picture("c.png", minutes: 3);
+        var cut = RenderWithTiles(3);
+        cut.FindAll(".sgrid-tile")[1].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+        var tile = cut.FindAll(".sgrid-tile")[1].QuerySelector("img")!.GetAttribute("src");
+        var shown = viewer.Find(".viewer-pic").GetAttribute("style");
+        Eventually(cut, () => cut.Find(".sbar-count").TextContent.Should().Be("1 selected"));
+
+        _fixture.Picture("b.png", minutes: 2, width: 30, height: 10);
+        await Refreshed(cut);
+
+        Eventually(cut, () => cut.FindAll(".sgrid-tile")[1].QuerySelector("img")!.GetAttribute("src").Should().NotBe(tile));
+        Eventually(cut, () => cut.FindAll(".sgrid-tile")[1].GetAttribute("style").Should().Contain("width:540px"));
+        Eventually(viewer, () => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:3;").And.NotBe(shown));
+        Docked.Session!.Current!.Title.Should().Be("b.png");
+        Docked.Session.HiddenNote.Should().BeNull();
+        Session.Selection.SelectedInOrder.Select(i => i.Title).Should().Equal("b.png");
+        cut.FindAll(".sgrid-tile")[1].ClassList.Should().Contain("sel");
     }
 }

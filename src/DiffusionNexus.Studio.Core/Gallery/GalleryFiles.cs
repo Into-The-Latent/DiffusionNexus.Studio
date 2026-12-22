@@ -10,12 +10,13 @@ namespace DiffusionNexus.Studio.Core.Gallery;
 /// </summary>
 public static class GalleryFiles
 {
-    // Everything is looked at, hidden files too, as the old app does. What is left out is left out below.
-    private static readonly EnumerationOptions Everything = new() { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.None };
+    // Everything is looked at, hidden files too, as the old app does. What is left out is left out below. A folder that may not
+    // be read is an error and not an empty one.
+    private static readonly EnumerationOptions Everything = new() { IgnoreInaccessible = false, AttributesToSkip = FileAttributes.None };
 
     /// <summary>
     /// Reads every folder in <paramref name="folders"/> with its sub-folders, each file once. Never throws for a folder or a
-    /// file: a sub-folder that fails is left out, and the next look tries it again.
+    /// file: a folder that cannot be read is named or counted, and the next look tries it again.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/>, looked at before each folder.</exception>
     public static GalleryRead Read(IReadOnlyList<string> folders, CancellationToken ct = default)
@@ -23,18 +24,9 @@ public static class GalleryFiles
         ArgumentNullException.ThrowIfNull(folders);
         ct.ThrowIfCancellationRequested();
 
-        var notReachable = new List<string>();
-        var roots = new List<Place>();
-        foreach (var folder in folders)
-        {
-            if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder)) continue;
-
-            if (PlaceOf(folder) is { } root) roots.Add(root);
-            else notReachable.Add(folder);
-        }
-
-        var look = new Look(roots, ct);
-        foreach (var root in roots) look.ReadRoot(root);
+        var asked = folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathFullyQualified(f)).Select(f => (Folder: f, Root: PlaceOf(f))).ToList();
+        var look = new Look([.. asked.Select(a => a.Root).OfType<Place>()], ct);
+        var notReachable = asked.Where(a => a.Root is null || !look.ReadRoot(a.Root)).Select(a => a.Folder).ToList();
         return look.Found(notReachable);
     }
 
@@ -95,11 +87,27 @@ public static class GalleryFiles
         private readonly HashSet<string> _previews = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _followed = [];
 
-        public void ReadRoot(Place root)
+        // By where they really are, so folders that overlap count one once.
+        private readonly HashSet<string> _notRead = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _rootsNotRead = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>False: the gallery folder itself could not be read.</summary>
+        public bool ReadRoot(Place root)
         {
             // The links wait until the folder itself is read, so a file is shown under its plain path where it has one.
-            var links = new Queue<Place>([root]);
-            while (links.TryDequeue(out var place)) ReadPlace(place, links);
+            var links = new Queue<Place>();
+            if (!ReadPlace(root, links))
+            {
+                _rootsNotRead.Add(root.Real);
+                return false;
+            }
+
+            while (links.TryDequeue(out var link))
+            {
+                if (!ReadPlace(link, links)) _notRead.Add(link.Real);
+            }
+
+            return true;
         }
 
         public GalleryRead Found(IReadOnlyList<string> notReachable)
@@ -120,33 +128,46 @@ public static class GalleryFiles
             _files.Sort(static (a, b) => b.CreatedUtc.CompareTo(a.CreatedUtc) is var newest and not 0
                 ? newest
                 : string.Compare(a.Media.Path, b.Media.Path, StringComparison.OrdinalIgnoreCase));
-            return new GalleryRead(_files, _files.Count - videos, videos, notReachable);
+            // A gallery folder inside another one is named already.
+            return new GalleryRead(_files, _files.Count - videos, videos, notReachable, _notRead.Count(f => !_rootsNotRead.Contains(f)));
         }
 
-        private void ReadPlace(Place place, Queue<Place> links)
+        /// <summary>False: the place itself could not be read. Folders inside it that cannot are counted.</summary>
+        private bool ReadPlace(Place place, Queue<Place> links)
         {
             var folders = new Stack<string>([place.Shown]);
             while (folders.TryPop(out var folder))
             {
                 ct.ThrowIfCancellationRequested();
                 var isPreviews = IsPreviewFolder(folder);
+                List<Entry> entries;
                 try
                 {
-                    foreach (var entry in EntriesOf(folder))
-                    {
-                        var path = Path.Join(folder, entry.Name);
-                        if (DatasetFiles.IsThumbnail(entry.Name)) _previews.Add(path);
-                        if (isPreviews) continue;
-
-                        if (!entry.IsFolder) Take(place, path, entry);
-                        else if (!IsLeftOut(path, entry) && IsPlainFolder(place, path, entry, links)) folders.Push(path);
-                    }
+                    // Whole or not at all: "its pictures are missing here" is then true to the last one.
+                    entries = [.. EntriesOf(folder)];
                 }
                 catch (Exception ex) when (IsAboutTheFile(ex))
                 {
-                    // It went meanwhile, or may not be read: what was found stays, and the other folders are read.
+                    if (folder == place.Shown) return false;
+
+                    // Previews are no pictures of the gallery, and a folder somebody deleted meanwhile holds none. One that is gone
+                    // because its drive is, does.
+                    if (!isPreviews && !(ex is DirectoryNotFoundException && Directory.Exists(place.Shown))) _notRead.Add(RealPath(place, folder));
+                    continue;
+                }
+
+                foreach (var entry in entries)
+                {
+                    var path = Path.Join(folder, entry.Name);
+                    if (DatasetFiles.IsThumbnail(entry.Name)) _previews.Add(path);
+                    if (isPreviews) continue;
+
+                    if (!entry.IsFolder) Take(place, path, entry);
+                    else if (!IsLeftOut(entry) && IsPlainFolder(place, path, entry, links)) folders.Push(path);
                 }
             }
+
+            return true;
         }
 
         private void Take(Place place, string path, Entry entry)
@@ -163,13 +184,11 @@ public static class GalleryFiles
         private static bool IsPreviewFolder(string folder) =>
             string.Equals(Path.GetFileName(folder), DatasetFiles.ThumbnailFolder, StringComparison.OrdinalIgnoreCase);
 
-        private static bool IsLeftOut(string path, Entry entry) =>
+        private static bool IsLeftOut(Entry entry) =>
             // Windows' own folders on a drive: a picture in the Recycle Bin is deleted, not in the gallery.
             entry.Attributes.HasFlag(FileAttributes.Hidden | FileAttributes.System)
             // Only the folder's name counts here, not a file named "._…": hence the separator.
-            || DatasetFiles.IsMacExtra(entry.Name + "/")
-            // A name Windows' usual calls read as another folder ("..." is the folder above): it would never end.
-            || Path.GetFullPath(path).Length != path.Length;
+            || DatasetFiles.IsMacExtra(entry.Name + "/");
 
         /// <summary>
         /// Whether a folder is read as part of the one above it. A link is not: it waits in <paramref name="links"/>, or is left
@@ -178,8 +197,17 @@ public static class GalleryFiles
         /// </summary>
         private bool IsPlainFolder(Place place, string path, Entry entry, Queue<Place> links)
         {
-            if (!entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) return true;
-            if (!TryTarget(path, out var target)) return false;
+            // A name Windows' usual calls read as another folder ("..." is the folder above, "a." is "a"): it cannot be read, and
+            // trying would read the other one twice, or in circles.
+            var unusable = Path.GetFullPath(path).Length != path.Length;
+            if (!unusable && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) return true;
+
+            string? target = null;
+            if (unusable || !TryTarget(path, out target))
+            {
+                _notRead.Add(RealPath(place, path));
+                return false;
+            }
 
             // Marked like a link and none: a folder OneDrive keeps in the cloud.
             if (target is null) return true;
