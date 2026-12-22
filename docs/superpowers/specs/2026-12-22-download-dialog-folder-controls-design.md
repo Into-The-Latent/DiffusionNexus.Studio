@@ -1,6 +1,6 @@
 # DiffusionNexus Studio: the download dialog picks its folder with real controls (#71)
 
-Date: 2026-12-22. Status: waiting for the owner's approval.
+Date: 2026-12-22. Status: approved by the owner on 2026-12-22.
 
 ## Intent
 
@@ -76,9 +76,10 @@ D:\Models\Lora\Anima\Character
 
 ### Look
 
-The dropdown and the ticks look like those of Browse Civitai's row (one set of style rules for both places). The
-dropdown takes the block's width, cuts a long path with an ellipsis and holds the whole path in its tooltip. The block
-contains no `text-button` any more.
+The dropdown has the look of the dialog's own "Kind" select, which sits right above it (corrected while planning: Browse
+Civitai's look would have put two kinds of dropdown into one dialog). It takes the block's width, cuts a long path with an
+ellipsis and holds the whole path in its tooltip. The two ticks are laid out as in Browse Civitai's row, and the two buttons
+without a folder have the look of the dialog's plain buttons. The block contains no `text-button` any more.
 
 ## How it is built (my calls)
 
@@ -89,8 +90,8 @@ contains no `text-button` any more.
   caller outside the dialog (Browse Civitai, the LoRA Viewer's versions, the two recipe pages, the waitlist) passes the
   value that means what it passes today; none of them changes what it does.
 - **The dialog keeps its own component.** It does not use `BrowseTarget`, which reads and saves Settings. It shares
-  the style rules and the rule for a `select` whose options change (a new element whenever its options or its value's
-  place change, #63 review round 1), which here also puts the dropdown back after a closed folder picker.
+  the rule for a `select` whose options change (a new element whenever its options change, #63 review round 1), and every
+  return from the folder picker makes a new one too, which puts the dropdown back after a closed picker.
 - The home-made list (`.dl-folders`) and its state go.
 
 ## Checks
@@ -110,3 +111,14 @@ contains no `text-button` any more.
 - Text buttons on other pages and in the Downloads panel.
 - Browse Civitai's row and the Settings page.
 - Saving the dialog's choice as the new default.
+
+## As built
+
+- The one value is `TargetChoice` (`AsSet`, `Exactly`, `Below`), in `DiffusionNexus.Studio.Downloads`.
+- "Beside the version you have." comes back when the user returns to that folder with both ticks off while it is still an
+  entry; once another folder was chosen, the beside folder is no entry any more ("Another folder…" finds it again).
+- Seen in a headless browser, not in a window: a LoRA, several LoRAs, a model, several models, a Hugging Face file, a long
+  path, a closed folder picker and no folder at all. The dialog beside a version (from the LoRA Viewer) and a folder really
+  picked are covered by bunit tests only.
+- After "Another folder…" the new dropdown does not have the keyboard focus (the focus is on nothing), so Esc closes the
+  dialog only after a click or Tab into it. The home-made list lost it the same way.
