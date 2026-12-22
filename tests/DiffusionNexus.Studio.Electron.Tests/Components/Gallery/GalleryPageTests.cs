@@ -708,27 +708,25 @@ public class GalleryPageTests : BunitContext
     [Fact]
     public async Task ThePictureThatIsOpen_OpenedAgain_GetsItsProportions()
     {
-        var path = _fixture.Picture("a.png", width: 30, height: 10);
-        IRenderedComponent<IComponent> cut;
-        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
-        {
-            cut = RenderWithTiles(1);
-            cut.Find(".sgrid-tile").DoubleClick();
-            Eventually(cut, () => Docked.Session.Should().NotBeNull());
-        }
-
-        await cut.InvokeAsync(() => { });
+        _fixture.Picture("a.png");
+        var free = false;
+        Session.SizeOf = _ => Volatile.Read(ref free) ? new PictureSize((30, 10), true) : new PictureSize(null, false);
+        var cut = RenderWithTiles(1);
+        cut.Find(".sgrid-tile").DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
         var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+        await Task.Delay(100); // whatever opening it still asks for
         viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:1;");
 
+        Volatile.Write(ref free, true);
         cut.Find(".sgrid-tile").DoubleClick();
 
         Eventually(viewer, () => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:3;"));
     }
 
-    // Review round 3: the end of a look waited for the sizes around the open picture.
+    // Review round 3: the end of a look waited for the size of the open picture, which had changed.
     [Fact]
-    public async Task TheEndOfALook_IsDrawn_BeforeTheOpenPicturesNeighboursAreMeasured()
+    public async Task TheEndOfALook_IsDrawn_BeforeTheOpenPictureIsMeasured()
     {
         _fixture.Picture("a.png", minutes: 1);
         var cut = RenderWithTiles(1);
@@ -741,6 +739,7 @@ public class GalleryPageTests : BunitContext
             return new PictureSize((3, 1), true);
         };
 
+        _fixture.Picture("a.png", minutes: 1, width: 30, height: 10);
         _fixture.Picture("b.png", minutes: 2);
         await _list.RefreshAsync();
 
