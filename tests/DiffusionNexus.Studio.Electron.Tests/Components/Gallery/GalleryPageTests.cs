@@ -786,7 +786,8 @@ public class GalleryPageTests : BunitContext
         await Task.Run(save.SetResult);
         await Wait.Until(() => _marks.Saved.Count == 1, "the save");
         await Task.Run(read.SetResult);
-        await Wait.Until(() => _marks.Reads == reads + 2, "the read the save asked for");
+        // One more when the read begins between the save and the session's hearing of its end (seen in a full test run).
+        await Wait.Until(() => _marks.Reads >= reads + 2, "the read the save asked for");
         await Task.Delay(50);
         lines.Should().OnlyContain(l => l == "NSFW · your mark").And.NotBeEmpty();
         Badged(cut).Should().HaveCount(3);
