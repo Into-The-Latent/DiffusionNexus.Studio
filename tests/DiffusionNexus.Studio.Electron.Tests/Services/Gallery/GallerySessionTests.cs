@@ -846,6 +846,88 @@ public sealed class GallerySessionTests : IDisposable
         _session.MarkProblem.Should().BeNull();
     }
 
+    /// <summary>A window's thread that is busy until the test lets it go on.</summary>
+    private sealed class BusyWindow : SynchronizationContext
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = new();
+
+        public override void Post(SendOrPostCallback d, object? state) => _posted.Enqueue(() => Run(() => d(state)));
+
+        public void Run(Action action)
+        {
+            var before = Current;
+            SetSynchronizationContext(this);
+            try
+            {
+                action();
+            }
+            finally
+            {
+                SetSynchronizationContext(before);
+            }
+        }
+
+        public void GoOn()
+        {
+            while (_posted.TryDequeue(out var action)) action();
+        }
+    }
+
+    // Review round 2: the read of the other window's mark began before this window noted that its own was saved. The mark of this
+    // window then stayed on top of the library's newer word for good. A mark that changed nothing (null here) raises no event at all.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task AnotherWindowsLaterMark_Counts_AlsoWhenThisWindowWasBusyMeanwhile(bool? mine)
+    {
+        var item = await SfwAsync();
+        var window = new BusyWindow();
+        Task<string?> save = null!;
+        window.Run(() => save = _session.MarkAsync([item], mine));
+        await Wait.Until(() => _marks.Saved.Count == 1, "this window's save");
+        await Task.Delay(30);
+
+        var reads = _marks.Reads;
+        await _marks.SetMarkAsync([item.Key], true);
+        await Wait.Until(() => _marks.Reads > reads, "the read of the other window's mark");
+        await Task.Delay(50);
+        await Wait.Until(() =>
+        {
+            window.GoOn();
+            return save.IsCompleted;
+        }, "this window");
+
+        await Wait.Until(() => !IsShown("new.png"), "the library's newest word");
+        item.Verdict.Should().Be(new GalleryVerdict(true, GalleryVerdictSource.Mark, null));
+    }
+
+    // Review round 2: the picture came back, and the reason went with the next picture's save.
+    [Fact]
+    public async Task WhyAMarkFailed_Stands_WhenAnotherPictureThatWasQueuedIsSaved()
+    {
+        var item = await SfwAsync();
+        using var saves = new SemaphoreSlim(0);
+        (_marks.SaveHold, _marks.SaveError) = (saves, new IOException("The disk is full."));
+        var failed = _session.MarkAsync([item], true);
+        var queued = _session.MarkAsync([Item("sensitive.png")], true);
+        saves.Release();
+        (await failed.WaitAsync(TimeSpan.FromSeconds(10))).Should().NotBeNull();
+
+        _marks.SaveError = null;
+        saves.Release();
+        (await queued.WaitAsync(TimeSpan.FromSeconds(10))).Should().BeNull();
+
+        (IsShown("new.png"), IsShown("sensitive.png")).Should().Be((true, false));
+        _session.MarkProblem.Should().Be("The mark could not be saved: The disk is full.");
+
+        // Another mark is a new question: the old answer goes with the click.
+        var next = _session.MarkAsync([Item("clip.mp4")], true);
+        _session.MarkProblem.Should().BeNull();
+        saves.Release();
+        await next.WaitAsync(TimeSpan.FromSeconds(10));
+        _session.MarkProblem.Should().BeNull();
+    }
+
     // ---------- the tags ----------
 
     [Fact]

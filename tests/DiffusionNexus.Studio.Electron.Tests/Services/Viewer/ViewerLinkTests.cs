@@ -101,7 +101,7 @@ public class ViewerLinkTests
         public double AspectRatio => 1;
         public ViewerPicture Picture { get; } = new(null, 1);
         public DiffusionNexus.Studio.Core.Gallery.GalleryVerdict Verdict { get; } = new(false, DiffusionNexus.Studio.Core.Gallery.GalleryVerdictSource.NotChecked, null);
-        public bool IsKnown => true;
+        public string? WhyNotKnown => null;
     }
 
     // Review round 1 of #75. The item is the one the click was made on: in SFW mode a mark moves the viewer on at once.

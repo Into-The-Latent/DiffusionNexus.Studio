@@ -74,8 +74,8 @@ public interface INsfwMarkItem
     /// <summary>Whether it is NSFW, and who says so.</summary>
     GalleryVerdict Verdict { get; }
 
-    /// <summary>False while Studio's library cannot be asked: then the verdict says nothing, and no mark can be saved.</summary>
-    bool IsKnown { get; }
+    /// <summary>A sentence while Studio's library cannot be asked: then the verdict says nothing, and no mark can be saved. Null: it can.</summary>
+    string? WhyNotKnown { get; }
 }
 
 /// <summary>Has content tags: the viewer shows them.</summary>

@@ -75,7 +75,7 @@
         </div>
         <SelectionBar Selection="Session.Selection">
             <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
-                             WhyOff="@(view.Knowledge.IsKnown ? null : NotOpenText)" />
+                             WhyOff="@view.Knowledge.WhyNotKnown" />
         </SelectionBar>
         <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
                         Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
@@ -97,7 +97,6 @@
     internal const string NothingLeftText = "There is nothing to show any more.";
     internal const string NothingReadText = "There is nothing to show right now: some gallery folders could not be read.";
     internal const string AllHiddenText = "Nothing else to show in SFW mode.";
-    internal const string NotOpenText = "Studio's library is not open right now.";
     internal const string OpeningText = "Studio's library is still opening: NSFW marks are not shown yet.";
 
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
@@ -109,9 +108,9 @@
     private ViewerSession? _followed;
 
     /// <summary>What the viewer drew last. The open item may get another file, its proportions, a verdict or its tags after that.</summary>
-    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, bool IsKnown, IReadOnlyList<GalleryTag>? Tags)
+    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, string? WhyNotKnown, IReadOnlyList<GalleryTag>? Tags)
     {
-        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.IsKnown, item.Tags);
+        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.WhyNotKnown, item.Tags);
     }
 
     private Viewed? _viewed;
@@ -321,7 +320,7 @@
         if (_followed is not { IsClosed: false, Current: GalleryItem current } followed) return;
 
         // The verdict waits for no file: the user may have clicked just now.
-        if (_viewed is { } drawn && ReferenceEquals(drawn.Item, current) && (drawn.Verdict, drawn.IsKnown) != (current.Verdict, current.IsKnown))
+        if (_viewed is { } drawn && ReferenceEquals(drawn.Item, current) && (drawn.Verdict, drawn.WhyNotKnown) != (current.Verdict, current.WhyNotKnown))
             followed.Refresh();
 
         var (items, index) = (followed.Items, followed.Index);

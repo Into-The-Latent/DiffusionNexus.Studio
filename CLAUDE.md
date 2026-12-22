@@ -451,7 +451,9 @@ index file, and reading writes nothing into them.
     the library that started after its save had ended**: a read counts when it starts, a save notes the count when it ends. Never
     settle an entry by its value, nor as soon as its save returns: a read that began before still knows nothing of it.
   - Every request has a click number. A save speaks only for the entries that still carry its number. The saves run one after the
-    other, in the order they were asked for.
+    other, in the order they were asked for. After each the library is asked again, or another window's newer mark could stay hidden.
+  - Known limit: a mark is on screen at once and in the library within about half a second, during an import within a few seconds.
+    Closing Studio in that time loses it.
 - What nobody checked is counted apart for pictures and videos: no tagger looks at a video.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
 - Not there yet: search, sort, filters (#76), favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).

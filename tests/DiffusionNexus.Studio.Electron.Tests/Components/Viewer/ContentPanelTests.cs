@@ -30,7 +30,7 @@ public class ContentPanelTests : BunitContext
     {
         public bool? Mark { get; set; }
 
-        public bool IsKnown { get; set; } = true;
+        public string? WhyNotKnown { get; set; }
 
         public GalleryVerdict Verdict => Mark is { } mark ? new GalleryVerdict(mark, GalleryVerdictSource.Mark, null)
             : rating is not null ? new GalleryVerdict(GalleryNsfwRules.IsNsfwLabel(rating), GalleryVerdictSource.Tagger, rating)
@@ -58,7 +58,7 @@ public class ContentPanelTests : BunitContext
     [InlineData(true, GalleryVerdictSource.Tagger, "explicit", "NSFW · the tagger says explicit")]
     [InlineData(false, GalleryVerdictSource.Tagger, "general", "Safe · the tagger says general")]
     [InlineData(true, GalleryVerdictSource.Tagger, "", "NSFW · the tagger gave no rating")]
-    [InlineData(false, GalleryVerdictSource.NotChecked, null, "Not checked yet")]
+    [InlineData(false, GalleryVerdictSource.NotChecked, null, "Not checked")]
     public void TheLine_SaysWhatCounts_AndWhoSaysSo(bool isNsfw, GalleryVerdictSource source, string? label, string text) =>
         ContentPanel.VerdictText(new GalleryVerdict(isNsfw, source, label)).Should().Be(text);
 
@@ -114,15 +114,15 @@ public class ContentPanelTests : BunitContext
     [Fact]
     public void WithoutTheLibrary_NothingIsKnown_AndNothingCanBeMarked()
     {
-        var item = new Markable { IsKnown = false };
+        var item = new Markable { WhyNotKnown = "Studio's library is still opening." };
         var cut = RenderPanel(item);
 
-        cut.Find(".vc-verdict").TextContent.Should().Be("Studio's library is not open right now, so its NSFW marks are not known.");
+        cut.Find(".vc-verdict").TextContent.Should().Be("Studio's library is still opening.");
         cut.FindAll(".vc-mark button").Should().HaveCount(2).And.OnlyContain(b => b.HasAttribute("disabled"));
 
-        item.IsKnown = true;
+        item.WhyNotKnown = null;
         cut.Render();
-        cut.Find(".vc-verdict").TextContent.Should().Be("Not checked yet");
+        cut.Find(".vc-verdict").TextContent.Should().Be("Not checked");
         cut.FindAll(".vc-mark button").Should().OnlyContain(b => !b.HasAttribute("disabled"));
     }
 
@@ -180,7 +180,7 @@ public class ContentPanelTests : BunitContext
 
         session.Next();
         clock.Advance(TimeSpan.FromSeconds(1));
-        cut.WaitForAssertion(() => cut.Find(".vc-verdict").TextContent.Should().Be("Not checked yet"));
+        cut.WaitForAssertion(() => cut.Find(".vc-verdict").TextContent.Should().Be("Not checked"));
         cut.FindAll(".seg button")[1].Click();
         asked.Should().Equal(items[1]);
         cut.WaitForAssertion(() => cut.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark"));

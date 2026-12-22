@@ -527,6 +527,10 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => Note(cut, ".ga-no-marks").Should().Be("Studio's library could not be read, so NSFW marks are not shown: The disk is asleep."));
         SelectTile(cut, 0, 1);
         cut.Find(".sbar .dest-btn").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".sbar .dest-btn").GetAttribute("title").Should().Be("Studio's library could not be read.");
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!)).Find(".vc-verdict").TextContent.Should().Be("Studio's library could not be read.");
 
         await Switch(cut, ContentMode.Sfw);
         Eventually(cut, () => Note(cut, ".ga-no-library").Should().Be(
@@ -543,7 +547,9 @@ public class GalleryPageTests : BunitContext
         _fixture.Picture("a.png");
         _database.Status = DatabaseStatus.Unavailable;
 
-        Note(RenderWithTiles(1), ".ga-no-marks").Should().Be("Studio's library could not be opened, so NSFW marks are not shown.");
+        var cut = RenderWithTiles(1);
+        Note(cut, ".ga-no-marks").Should().Be("Studio's library could not be opened, so NSFW marks are not shown.");
+        cut.Find(".sbar .dest-btn").GetAttribute("title").Should().Be("Studio's library could not be opened.");
     }
 
     [Fact]
@@ -555,7 +561,7 @@ public class GalleryPageTests : BunitContext
         cut.FindAll(".sgrid-tile")[0].DoubleClick();
         Eventually(cut, () => Docked.Session.Should().NotBeNull());
         var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
-        viewer.Find(".vc-verdict").TextContent.Should().Be("Studio's library is not open right now, so its NSFW marks are not known.");
+        viewer.Find(".vc-verdict").TextContent.Should().Be("Studio's library is still opening.");
         viewer.FindAll(".vc-mark button").Should().OnlyContain(b => b.HasAttribute("disabled"));
 
         await Task.Run(() => _database.SetStatus(DatabaseStatus.Ready));
@@ -588,7 +594,7 @@ public class GalleryPageTests : BunitContext
 
         Eventually(cut, () => Badged(cut).Should().Equal("explicit.png", "questionable.png", "new.png"));
         Note(cut, ".ga-unchecked").Should().Be("1 video is not checked for NSFW.");
-        tiles.Select(t => t.RenderCount).Should().Equal(renders[0], renders[1], renders[2], renders[3] + 1, renders[4]);
+        Eventually(cut, () => tiles.Select(t => t.RenderCount).Should().Equal(renders[0], renders[1], renders[2], renders[3] + 1, renders[4]));
         _settings.LoadCalls.Should().Be(loads, "no look at the folders");
     }
 
@@ -630,7 +636,7 @@ public class GalleryPageTests : BunitContext
         var cut = RenderWithTiles(5);
         SelectTile(cut, 0, 1);
         cut.Find(".sbar .dest-btn").HasAttribute("disabled").Should().BeTrue();
-        cut.Find(".sbar .dest-btn").GetAttribute("title").Should().Be("Studio's library is not open right now.");
+        cut.Find(".sbar .dest-btn").GetAttribute("title").Should().Be("Studio's library is still opening.");
 
         await Task.Run(() => _database.SetStatus(DatabaseStatus.Ready));
 

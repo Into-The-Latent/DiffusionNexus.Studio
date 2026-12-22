@@ -170,7 +170,7 @@ In `DiffusionNexus.Studio.Electron`:
   - `IContentTagsItem { IReadOnlyList<GalleryTag>? Tags { get; } }` — null: not loaded yet.
 - `Components/Viewer/ContentPanel.razor` (beside `GenerationPanel`), shown when the item has one of the two:
   - a line that says what counts: "NSFW · your mark", "Safe · your mark", "NSFW · the tagger says explicit",
-    "Safe · the tagger says general", "Not checked yet";
+    "Safe · the tagger says general", "Not checked";
   - the control, real buttons in a `div.seg`: "Safe" | "NSFW", the one that is the user's mark is on; and a button
     "As the tagger says" that is there only while there is a mark. A click on the side that is already the mark does
     nothing (the old app's rule: it must not create a mark);

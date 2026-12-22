@@ -32,6 +32,16 @@ public enum GalleryKnowledgeStatus
 public sealed record GalleryKnowledgeState(GalleryKnowledgeStatus Status, string? Reason = null)
 {
     public bool IsKnown => Status == GalleryKnowledgeStatus.Known;
+
+    /// <summary>Why nothing is known and nothing can be marked, for a tooltip and the viewer; null when it is known.</summary>
+    public string? WhyNotKnown => Status switch
+    {
+        GalleryKnowledgeStatus.Known => null,
+        GalleryKnowledgeStatus.Opening => "Studio's library is still opening.",
+        GalleryKnowledgeStatus.Unavailable => "Studio's library could not be opened.",
+        GalleryKnowledgeStatus.Unreadable => "Studio's library could not be read.",
+        _ => "Studio's library is being read."
+    };
 }
 
 /// <summary>What the Gallery shows, worked out once per change and replaced as one value.</summary>
@@ -97,6 +107,9 @@ public sealed class GallerySession(
     private Task _marking = Task.CompletedTask;
     private volatile string? _markProblem;
 
+    // The files that sentence is about. Under the lock.
+    private readonly HashSet<string> _notSaved = new(StringComparer.OrdinalIgnoreCase);
+
     // Eight files at a time, however many calls overlap while the user scrolls: a disk gains nothing from more.
     private const int ReadsAtOnce = 8;
     private readonly TaskScheduler _reads = new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, ReadsAtOnce).ConcurrentScheduler;
@@ -136,7 +149,10 @@ public sealed class GallerySession(
     /// <summary>Why the layout chosen last could not be saved; null when it was.</summary>
     public string? LayoutProblem => _layoutProblem;
 
-    /// <summary>Why the last mark could not be saved, as a sentence; null when it was.</summary>
+    /// <summary>
+    /// Why a mark could not be saved, as a sentence. It stands until the user asks for another mark, or until those files are saved
+    /// after all: the save of another picture that was queued already says nothing about them.
+    /// </summary>
     public string? MarkProblem => _markProblem;
 
     /// <summary><see cref="StartAsync"/> was called.</summary>
@@ -199,6 +215,8 @@ public sealed class GallerySession(
         lock (_gate)
         {
             click = ++_clicks;
+            _notSaved.Clear();
+            _markProblem = null;
             foreach (var path in paths) _asked[path] = new Asked(isNsfw, click, null);
             foreach (var item in items) Judge(item);
             if (_view is not null) Rebuild();
@@ -239,18 +257,25 @@ public sealed class GallerySession(
             }
 
             if (problem is not null && _view is not null) isChanged = Rebuild(judge: true);
+
+            var said = _markProblem;
+            if (problem is null) _notSaved.ExceptWith(paths);
+            else _notSaved.UnionWith(paths);
+            _markProblem = problem ?? (_notSaved.Count == 0 ? null : said);
+            isChanged |= _markProblem != said;
         }
 
-        var isNews = problem != _markProblem;
-        _markProblem = problem;
-        if (isNews || isChanged) Raise();
+        // A read that started before the save's end was noted may have held another window's newer word on the same picture, and
+        // a mark that changed nothing raises no event: only a read from now on lets the library's word count again.
+        if (problem is null) AskTheLibrary();
+        if (isChanged) Raise();
         return problem;
     }
 
     /// <summary>
     /// The one place that decides which mark counts: the one asked for in this window, else the library's. Under the lock.
     /// </summary>
-    private bool Judge(GalleryItem item) => item.Judge(_known,
+    private bool Judge(GalleryItem item) => item.Judge(_known, _knowledge.WhyNotKnown,
         _asked.TryGetValue(item.Key, out var asked) ? asked.IsNsfw
         : _known is not null && _known.Marks.TryGetValue(item.Key, out var isNsfw) ? isNsfw : null);
 

@@ -87,17 +87,21 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         if (SaveHold is { } hold) await hold.WaitAsync(ct);
         if (SaveError is { } error) throw error;
 
+        var isChanged = false;
         lock (_gate)
         {
             Saved.Add(([.. paths], isNsfw));
             foreach (var path in paths)
             {
+                bool? before = _marks.TryGetValue(path, out var mark) ? mark : null;
+                isChanged |= before != isNsfw;
                 if (isNsfw is { } value) _marks[path] = value;
                 else _marks.Remove(path);
             }
         }
 
-        RaiseChanged();
+        // As the real one: a mark that was there already is no news.
+        if (isChanged) RaiseChanged();
     }
 
     public async Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default)

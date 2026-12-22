@@ -27,7 +27,7 @@ public class ViewerSessionTests
         public double AspectRatio => 1;
         public ViewerPicture Picture { get; } = new(null, 1);
         public DiffusionNexus.Studio.Core.Gallery.GalleryVerdict Verdict { get; } = new(false, DiffusionNexus.Studio.Core.Gallery.GalleryVerdictSource.NotChecked, null);
-        public bool IsKnown => true;
+        public string? WhyNotKnown => null;
     }
 
     // The second click of a double-click on "NSFW": in SFW mode the next picture is on screen by then (review round 1 of #75).

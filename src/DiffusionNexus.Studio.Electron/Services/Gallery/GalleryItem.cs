@@ -20,10 +20,10 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
 
     /// <summary>What Studio knows about the file (#75).</summary>
     /// <param name="Check">The tagger's rating, when it is about the file as it is now.</param>
-    private sealed record Judged(GalleryCheck? Check, GalleryVerdict Verdict, bool IsKnown, IReadOnlyList<GalleryTag>? Tags);
+    private sealed record Judged(GalleryCheck? Check, GalleryVerdict Verdict, string? WhyNotKnown, IReadOnlyList<GalleryTag>? Tags);
 
     // Replaced as one value too, by the session alone.
-    private Judged _judged = new(null, GalleryNsfwRules.Judge(file.Media, null, null), false, null);
+    private Judged _judged = new(null, GalleryNsfwRules.Judge(file.Media, null, null), new GalleryKnowledgeState(GalleryKnowledgeStatus.NotRead).WhyNotKnown, null);
 
     /// <summary>The file as the last look found it. An unchanged file keeps the instance.</summary>
     public GalleryFile File => Volatile.Read(ref _known).File;
@@ -52,8 +52,8 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// <summary>Whether it is NSFW, and why. Not checked until the session judged it.</summary>
     public GalleryVerdict Verdict => Volatile.Read(ref _judged).Verdict;
 
-    /// <summary>The library was asked: without it the verdict only says what the user has just asked for, or nothing.</summary>
-    public bool IsKnown => Volatile.Read(ref _judged).IsKnown;
+    /// <summary>Null when the library was asked: without it the verdict only says what the user has just asked for, or nothing.</summary>
+    public string? WhyNotKnown => Volatile.Read(ref _judged).WhyNotKnown;
 
     /// <summary>What the tagger saw, strongest first; empty for a file it never saw as it is now; null while that is not known.</summary>
     public IReadOnlyList<GalleryTag>? Tags => Volatile.Read(ref _judged).Tags;
@@ -63,13 +63,14 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
 
     /// <summary>Judges the file. Only the session calls it, which knows the mark that counts. True: something about it is different now.</summary>
     /// <param name="known">Null: the library cannot be asked.</param>
+    /// <param name="whyNotKnown">Why it cannot; null when it can.</param>
     /// <param name="mark">The user's mark that counts for the file; null: none.</param>
-    internal bool Judge(GalleryKnowledge? known, bool? mark)
+    internal bool Judge(GalleryKnowledge? known, string? whyNotKnown, bool? mark)
     {
         var media = File.Media;
         var check = known?.Checks.GetValueOrDefault(media.Path) is { } found && GalleryNsfwRules.Belongs(found, media) ? found : null;
-        return Replace((Check: check, Verdict: GalleryNsfwRules.Judge(media, check, mark), IsKnown: known is not null), static (before, now) =>
-            new Judged(now.Check, now.Verdict, now.IsKnown, !now.IsKnown ? null : now.Check is null ? [] : now.Check == before.Check ? before.Tags : null));
+        return Replace((Check: check, Verdict: GalleryNsfwRules.Judge(media, check, mark), Why: whyNotKnown), static (before, now) =>
+            new Judged(now.Check, now.Verdict, now.Why, now.Why is not null ? null : now.Check is null ? [] : now.Check == before.Check ? before.Tags : null));
     }
 
     /// <summary>Not when the file has another rating by now.</summary>

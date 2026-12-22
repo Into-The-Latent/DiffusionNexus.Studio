@@ -213,6 +213,16 @@ Review round 1 (2026-12-22):
   runs when the mark is set. The screen waits for none of it: the picture is gone within 4 to 29 ms (third row).
 - **A second click within 400 ms after another picture came is ignored** in the viewer: a double-click on "NSFW" in SFW mode marked the
   next picture too. "Mark as…" in the bar is off, like the viewer's buttons, while the library cannot be asked.
+
+Review round 2 (2026-12-22):
+
+- After each save the session asks the library again: another window's newer mark of the same picture could stay hidden below this
+  window's own.
+- Why a mark failed stands until the user asks for another one, or until those files are saved after all.
+- The tooltip and the viewer say of the library what holds: still opening, could not be opened, could not be read. The viewer's
+  line for a file nobody judged is "Not checked".
+- Known limit: a mark is on screen at once and in the library within about half a second, during an import within a few seconds.
+  Closing Studio in that time loses it, without a word.
 - What nobody checked is said for pictures and videos apart, without "yet". An open library that cannot be read is not said to be
   closed, and the viewer says that nothing is known instead of "Not checked yet".
 - Known limit: when a mark fails to be saved right after an earlier one of the same picture was, the picture shows the library's
