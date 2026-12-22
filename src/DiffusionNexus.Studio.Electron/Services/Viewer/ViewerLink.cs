@@ -54,7 +54,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     /// <summary>"Send To…" from the viewer: the page handles it like its bar's Send To.</summary>
     public event Action<Destination, TItem>? SendRequested;
 
-    /// <summary>A viewer panel changed a picture (caption, rating, favourite): the page re-renders.</summary>
+    /// <summary>A viewer panel changed a picture (caption, rating): the page re-renders.</summary>
     public event Action<TItem>? Edited;
 
     /// <summary>The user wants a picture deleted from the viewer.</summary>
@@ -62,6 +62,9 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
 
     /// <summary>The user marks a picture in the viewer, or takes his mark back (null): the page does it.</summary>
     public event Action<TItem, bool?>? MarkRequested;
+
+    /// <summary>The user makes a picture a favorite in the viewer, or takes that back: the page does it.</summary>
+    public event Action<TItem, bool>? FavoriteRequested;
 
     /// <summary>Opens the viewer at <paramref name="item"/>, docked; with a viewer already open, shows the item there.</summary>
     public void Open(TItem item)
@@ -106,6 +109,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.ItemEdited += OnItemEdited;
         session.DeleteRequested += OnDeleteRequested;
         session.MarkRequested += OnMarkRequested;
+        session.FavoriteRequested += OnFavoriteRequested;
         session.UndockRequested += OnUndockRequested;
         session.DockRequested += OnDockRequested;
         session.Closed += OnClosed;
@@ -120,6 +124,7 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
         session.ItemEdited -= OnItemEdited;
         session.DeleteRequested -= OnDeleteRequested;
         session.MarkRequested -= OnMarkRequested;
+        session.FavoriteRequested -= OnFavoriteRequested;
         session.UndockRequested -= OnUndockRequested;
         session.DockRequested -= OnDockRequested;
         session.Closed -= OnClosed;
@@ -179,6 +184,12 @@ public sealed class ViewerLink<TItem> : IDisposable where TItem : class, IViewer
     private void OnMarkRequested(IViewerItem item, bool? isNsfw) => Run(() =>
     {
         if (item is TItem typed) MarkRequested?.Invoke(typed, isNsfw);
+        return Task.CompletedTask;
+    });
+
+    private void OnFavoriteRequested(IViewerItem item, bool favorite) => Run(() =>
+    {
+        if (item is TItem typed) FavoriteRequested?.Invoke(typed, favorite);
         return Task.CompletedTask;
     });
 

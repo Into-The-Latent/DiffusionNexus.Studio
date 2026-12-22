@@ -21,7 +21,7 @@ public sealed class ViewerSession
     private readonly TimeProvider _time;
     private long? _movedAt;
 
-    /// <summary>A click this soon after another picture came was meant for the one before (<see cref="RequestMark"/>).</summary>
+    /// <summary>A click this soon after another picture came was meant for the one before (<see cref="RequestMark"/>, <see cref="RequestFavorite"/>).</summary>
     internal static readonly TimeSpan MeantForTheOneBefore = TimeSpan.FromMilliseconds(400);
 
     public ViewerSession(IReadOnlyList<IViewerItem> items, IViewerItem current, IReadOnlyList<Destination> destinations, TimeProvider? time = null)
@@ -69,7 +69,7 @@ public sealed class ViewerSession
 
     public event Action? UndockRequested;
 
-    /// <summary>A panel changed the picture (caption, rating, favourite): the grid re-renders its badges.</summary>
+    /// <summary>A panel changed the picture (caption, rating): the grid re-renders its badges.</summary>
     public event Action<IViewerItem>? ItemEdited;
 
     public event Action? Closed;
@@ -194,12 +194,25 @@ public sealed class ViewerSession
     /// <param name="item">The picture the click was made on, not the one on screen now: the click may still have been on its way.</param>
     public void RequestMark(IViewerItem item, bool? isNsfw)
     {
-        lock (_gate)
-        {
-            if (_closed || (_movedAt is { } at && _time.GetElapsedTime(at) < MeantForTheOneBefore)) return;
-        }
+        if (item is INsfwMarkItem && IsMeantForWhatIsOnScreen()) MarkRequested?.Invoke(item, isNsfw);
+    }
 
-        if (item is INsfwMarkItem) MarkRequested?.Invoke(item, isNsfw);
+    /// <summary>The user makes a picture a favorite (true), or takes that back (false). The page that opened the viewer does it.</summary>
+    public event Action<IViewerItem, bool>? FavoriteRequested;
+
+    /// <summary>
+    /// Not right after another picture came on screen, as <see cref="RequestMark"/>: while the page shows only favorites, taking a
+    /// star back moves the viewer on at once.
+    /// </summary>
+    /// <param name="item">The picture the click was made on.</param>
+    public void RequestFavorite(IViewerItem item, bool favorite)
+    {
+        if (item is IFavoriteItem && IsMeantForWhatIsOnScreen()) FavoriteRequested?.Invoke(item, favorite);
+    }
+
+    private bool IsMeantForWhatIsOnScreen()
+    {
+        lock (_gate) return !_closed && !(_movedAt is { } at && _time.GetElapsedTime(at) < MeantForTheOneBefore);
     }
 
     /// <summary>Something about the pictures changed that the viewer shows, e.g. that a caption could not be saved.</summary>

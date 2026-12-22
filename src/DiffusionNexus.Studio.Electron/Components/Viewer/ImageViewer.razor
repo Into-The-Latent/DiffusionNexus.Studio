@@ -78,9 +78,9 @@
         {
             <RatingBar Current="rated.Rating" OnRate="Rate" />
         }
-        @if (Current is IFavoriteItem favorite)
+        @if (Current is { } starred and IFavoriteItem favorite)
         {
-            <FavoriteToggle AllFavorite="favorite.Favorite" OnToggle="ToggleFavorite" />
+            <FavoriteToggle AllFavorite="favorite.Favorite" OnToggle="() => ToggleFavorite(starred)" />
         }
         @if (Current is IDeletableItem)
         {
@@ -185,11 +185,10 @@
         Session.NotifyEdited(Current);
     }
 
-    private void ToggleFavorite()
+    // Only asked for: the star changes when the page has saved it.
+    private void ToggleFavorite(IViewerItem? item)
     {
-        if (Current is not IFavoriteItem favorite) return;
-        favorite.Favorite = !favorite.Favorite;
-        Session.NotifyEdited(Current);
+        if (item is IFavoriteItem favorite) Session.RequestFavorite(item, !favorite.Favorite);
     }
 
     private void OnKeyAsync(KeyboardEventArgs e)
@@ -213,7 +212,7 @@
             case "1": Rate(ImageRating.Ready); break;
             case "2": Rate(ImageRating.Trash); break;
             case "3": Rate(ImageRating.None); break;
-            case "s" or "S": ToggleFavorite(); break;
+            case "s" or "S": ToggleFavorite(Current); break;
             case "Delete": Session.RequestDelete(); break;
         }
     }

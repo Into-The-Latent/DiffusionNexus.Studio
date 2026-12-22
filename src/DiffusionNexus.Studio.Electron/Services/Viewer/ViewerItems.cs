@@ -59,10 +59,13 @@ public interface IRateableItem
     ImageRating Rating { get; set; }
 }
 
-/// <summary>Can be a favourite: the viewer shows the star (and key S).</summary>
+/// <summary>
+/// Can be a favorite: the viewer shows the star (and key S). It only asks (<see cref="ViewerSession.RequestFavorite"/>); the page that
+/// opened it does it, and the star here is the page's answer.
+/// </summary>
 public interface IFavoriteItem
 {
-    bool Favorite { get; set; }
+    bool Favorite { get; }
 }
 
 /// <summary>
