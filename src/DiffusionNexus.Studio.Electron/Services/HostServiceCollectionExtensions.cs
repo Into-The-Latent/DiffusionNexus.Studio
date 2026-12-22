@@ -37,6 +37,8 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<LoraFolderChanges>();
         // The Settings page's model folder section raises it, so another instance of it reads the file again (#42).
         services.AddSingleton<ModelFolderChanges>();
+        // The same for the gallery folder section; the Gallery's list (#74) will listen too (#73).
+        services.AddSingleton<GalleryFolderChanges>();
         services.AddSingleton<ILoraCardList, LoraCardList>();
 
         // The datasets: the folders themselves are the data (#36). One editor, because the changes of one dataset wait for

@@ -179,6 +179,26 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         return after;
     }
 
+    public async Task<IReadOnlyList<FolderSetting>> EditGalleryFoldersAsync(
+        Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default)
+    {
+        IReadOnlyList<FolderSetting> after = [];
+        await SaveAfterGate(settings =>
+        {
+            var current = settings.Imported.GalleryFolders ?? [];
+            if (edit(current) is not { } next)
+            {
+                after = current;
+                return null;
+            }
+
+            if (next.Any(folder => folder.Path is null)) throw new ArgumentException("A folder path is null.", nameof(edit));
+            after = [.. next];
+            return settings with { Imported = settings.Imported with { GalleryFolders = after } };
+        }, "galleryFolders", ct);
+        return after;
+    }
+
     public Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default) =>
         SaveAfterGate(settings => settings with { LoraDownloadFolder = path }, "loraDownloadFolder", ct);
 

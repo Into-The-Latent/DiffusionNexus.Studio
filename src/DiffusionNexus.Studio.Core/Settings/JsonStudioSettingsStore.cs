@@ -191,6 +191,10 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         Func<IReadOnlyList<BaseModelFolderSetting>, IReadOnlyList<BaseModelFolderSetting>?> edit, CancellationToken ct = default) =>
         EditListAsync(BaseModelFoldersKey, edit, folder => folder.Path, ct);
 
+    public Task<IReadOnlyList<FolderSetting>> EditGalleryFoldersAsync(
+        Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default) =>
+        EditListAsync(GalleryFoldersKey, edit, folder => folder.Path, ct);
+
     // A folder list changed as the file holds it now, in the one read-change-write (review round 1 of #42: a page that kept
     // the list from when it opened wrote over the folders an import added meanwhile). An empty list stays in the file as
     // [], so "Import again" does not fill it. Only a null path is refused: ReadList would drop the whole list for it. An
