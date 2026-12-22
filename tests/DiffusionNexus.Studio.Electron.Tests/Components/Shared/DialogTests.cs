@@ -78,6 +78,47 @@ public class DialogTests : BunitContext
         _cancelled.Should().Be(1);
     }
 
+    // Review round 2 of #73: the confirm button goes when the dialog gets busy, and the focus with it. Outside the dialog,
+    // Esc and Tab do not reach it.
+    [Fact]
+    public void GoingBusy_KeepsTheFocusInside_Once()
+    {
+        var cut = RenderDialog();
+        JSInterop.VerifyNotInvoke("dnShell.keepDialogFocus");
+
+        cut.Render(p => p.Add(d => d.Busy, "0 of 160"));
+        cut.Render(p => p.Add(d => d.Busy, "12 of 160"));
+
+        JSInterop.VerifyInvoke("dnShell.keepDialogFocus", 1);
+
+        // Busy a second time: the button came back in between, and goes again.
+        cut.Render(p => p.Add(d => d.Busy, null));
+        cut.Render(p => p.Add(d => d.Busy, "0 of 160"));
+
+        JSInterop.VerifyInvoke("dnShell.keepDialogFocus", 2);
+    }
+
+    [Fact]
+    public void NeverBusy_LeavesTheFocusAlone()
+    {
+        var cut = RenderDialog();
+
+        cut.Render(p => p.Add(d => d.Summary, "3 pictures"));
+
+        JSInterop.VerifyNotInvoke("dnShell.keepDialogFocus");
+    }
+
+    // openDialog gave it the focus.
+    [Fact]
+    public void BusyFromTheStart_LeavesTheFocusAlone()
+    {
+        var cut = RenderDialog(p => p.Add(d => d.Busy, "0 of 160"));
+
+        cut.Render(p => p.Add(d => d.Busy, "12 of 160"));
+
+        JSInterop.VerifyNotInvoke("dnShell.keepDialogFocus");
+    }
+
     [Fact]
     public async Task Disposed_GivesTheFocusBack()
     {

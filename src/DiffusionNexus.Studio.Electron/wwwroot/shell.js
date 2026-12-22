@@ -303,6 +303,14 @@ window.dnShell = (() => {
             (fields()[0] || dialog).focus();
         },
 
+        // An open dialog went busy, and the button that had the focus went with it: its first field gets the focus, or the
+        // dialog itself. Nothing happens while the focus is inside.
+        keepDialogFocus(dialog) {
+            if (!dialog || dialog.contains(document.activeElement)) return;
+            const field = Array.from(dialog.querySelectorAll('input,select,textarea,button')).find(e => !e.disabled && e.offsetParent !== null);
+            (field || dialog).focus();
+        },
+
         closeDialog(dialog) {
             const before = dialogs.get(dialog);
             dialogs.delete(dialog);
