@@ -513,8 +513,8 @@ Known limits:
   before, and the viewer's stage is empty. The verdict beside it is about the file before, and the generation data may already be the new
   file's.
 - A preview picture that the old app makes anew beside an unchanged video keeps its address, so the one before it is shown.
-- Without a graphics card, scrolling over blurred tiles is slower: a frame took 50 to 67 ms instead of 17 ms in the headless browser, which has
-  none. Not measured in Studio's own window.
+- Without a graphics card, scrolling over blurred tiles may be slower: in the headless browser, which has none, a frame took 50 to 67 ms
+  in the first measurement and 17 ms, as over sharp tiles, in the last. Not measured in Studio's own window.
 
 Review round 1 (2026-12-22):
 
