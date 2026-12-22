@@ -367,8 +367,9 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   `civitaiApiKeyProtected`, `huggingfaceApiKeyProtected`), so imported values show up unchanged; new are `loraDownloadFolder`,
   `loraSortByBaseModel`, `loraSortByCategory` (missing: on). One save per field, as for the other keys.
   - **A folder list changes only through `EditLoraFoldersAsync` / `EditBaseModelFoldersAsync` / `EditGalleryFoldersAsync`:** one
-    read-change-write under the store's lock, on the list the file holds at that moment. Never write a list a page kept: an import may have added folders
-    since the page opened (review round 1 of #42). The refusals of an add are checked inside the edit.
+    read-change-write under the store's lock, on the list the file holds at that moment. Never write a list a page kept: an
+    import may have added folders since the page opened (review round 1 of #42). The refusals of an add are checked inside
+    the edit.
   - **An empty folder list is written as `[]`, never removed:** an absent key lets "Import again" bring the old app's folders
     back. Only a null path is refused (a load would drop the list); an empty path an older file holds stays, shows as
     "(empty entry)" and can be removed.
