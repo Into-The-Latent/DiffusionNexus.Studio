@@ -334,7 +334,43 @@ public sealed class DownloadDialogTests : BunitContext
         Entries(cut).Should().Equal(Root, @"Y:\Second", AnotherFolder);
         PathShown(cut).Should().Be(@"Y:\Second\Flux.1 D\Character");
         cut.FindAll(".dl-outside").Should().BeEmpty();
-        SelectKey(cut).Should().NotBe(before, "a pick of the folder shown before must put the dropdown back too");
+        SelectKey(cut).Should().NotBe(before, "the browser shows \"Another folder…\" until the dropdown is a new element");
+    }
+
+    // Review focus 2 of #71 (review round 1): the picked folder is the one the dropdown showed. Nothing changes in the
+    // markup then, so only a new element takes the browser off "Another folder…".
+    [Fact]
+    public void APickOfTheFolderShown_PutsTheDropdownBack()
+    {
+        _shell.PickedFolder = Root + @"\";
+        var cut = Open();
+        var before = SelectKey(cut);
+
+        Select(cut).Change("other");
+
+        cut.WaitForAssertion(() => SelectKey(cut).Should().NotBe(before), Patience);
+        Entries(cut).Should().Equal(Root, @"Y:\Second", AnotherFolder);
+        Select(cut).GetAttribute("value").Should().Be("0");
+        PathShown(cut).Should().Be(Root + @"\Flux.1 D\Character");
+    }
+
+    // Review round 1 of #71: a dropdown drawn anew is a new element, and the old one took the keyboard focus with it, so Esc
+    // did nothing until a click. The new one gets the focus: after the folder picker, and after a choice that drops the
+    // extra entry.
+    [Fact]
+    public void ADropdownDrawnAnew_TakesTheKeyboardFocus()
+    {
+        _shell.PickedFolder = @"W:\Picked";
+        var cut = Open();
+        JSInterop.VerifyNotInvoke("Blazor._internal.domWrapper.focus");
+
+        Select(cut).Change("other");
+        cut.WaitForAssertion(() => JSInterop.VerifyFocusAsyncInvoke(1).Last().Arguments[0].ShouldBeElementReferenceTo(Select(cut)), Patience);
+
+        // Back to a listed folder: the picked one is no entry any more, so the dropdown is a new element again.
+        Select(cut).Change("0");
+        cut.WaitForAssertion(() => Entries(cut).Should().Equal(Root, @"Y:\Second", AnotherFolder), Patience);
+        cut.WaitForAssertion(() => JSInterop.VerifyFocusAsyncInvoke(2).Last().Arguments[0].ShouldBeElementReferenceTo(Select(cut)), Patience);
     }
 
     // Review focus 1 of #71: a list may hold one folder twice, also in another spelling.

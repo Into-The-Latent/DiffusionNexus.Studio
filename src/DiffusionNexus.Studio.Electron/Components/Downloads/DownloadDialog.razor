@@ -344,7 +344,7 @@ else if (_offer is { } model)
         var shown = models ? ModelRoot : Root;
         var at = shown is null ? -1 : folders.TakeWhile(f => !FolderPaths.Same(f, shown)).Count();
         var key = string.Create(CultureInfo.InvariantCulture, $"{(models ? "models" : "loras")}|{_generation}|{string.Join("|", folders)}");
-        <select @key="key" class="dest-folder" aria-label="Goes to" title="@folders.ElementAtOrDefault(at)" value="@Place(at)" @onchange="e => ChooseFolderAsync(models, e)">
+        <select @key="key" @ref="_folderSelect" class="dest-folder" aria-label="Goes to" title="@folders.ElementAtOrDefault(at)" value="@Place(at)" @onchange="e => ChooseFolderAsync(models, e)">
             @for (var i = 0; i < folders.Count; i++)
             {
                 <option @key="Place(i)" value="@Place(i)">@folders[i]</option>
@@ -438,6 +438,11 @@ else if (_offer is { } model)
 
     // The value of the entry "Another folder…"; every other entry's value is its place.
     private const string OtherValue = "other";
+
+    // The dropdown as it is drawn now, and whether it gets the keyboard focus after the next render (#71, review round 1):
+    // a dropdown drawn anew is a new element, and the one the user was on took the focus with it, so Esc did nothing.
+    private ElementReference _folderSelect;
+    private bool _focusFolder;
     private string? _target;
     private string? _error;
     private bool _disposed;
@@ -898,7 +903,9 @@ else if (_offer is { } model)
         if (!int.TryParse(e.Value as string, NumberStyles.None, CultureInfo.InvariantCulture, out var at) || at >= folders.Count)
             return;
 
+        // The chosen folder may drop the extra entry, which draws the dropdown anew: it keeps the focus.
         _folder = folders[at];
+        _focusFolder = true;
         await TargetAsync();
     }
 
@@ -917,6 +924,32 @@ else if (_offer is { } model)
         {
             // Whatever was picked or not: the browser shows "Another folder…" now, and only a new select shows the folder.
             _generation++;
+            _focusFolder = true;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusFolder)
+            return;
+
+        _focusFolder = false;
+
+        // No dropdown is drawn while no folder is set (a closed picker there changes nothing).
+        if (_folderSelect.Id is null)
+            return;
+
+        try
+        {
+            await _folderSelect.FocusAsync();
+        }
+        catch (JSException)
+        {
+            // The element went meanwhile (the dialog closed): nothing to focus, and never an error out of a render.
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window went.
         }
     }
 

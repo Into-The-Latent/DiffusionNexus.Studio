@@ -36,9 +36,6 @@ public static class ModelKinds
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a kind this build knows."),
     };
 
-    /// <summary>"Checkpoints", "Diffusion models", "VAEs", "Text encoders"; "LoRAs".</summary>
-    public static string Plural(DownloadKind kind) => Name(kind) + "s";
-
     /// <summary>The kind's subfolder of the model folder; a LoRA has none (it goes to a LoRA folder).</summary>
     public static string Subfolder(DownloadKind kind) => kind switch
     {

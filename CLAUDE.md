@@ -580,6 +580,8 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   - The select's `@key` is its side, the generation and every entry, its options are keyed by their value ("Downloads go to"
     under "Browse Civitai" says why). **Every return from the picker raises the generation**, whatever was picked: the browser
     shows "Another folder…" by then, and a closed picker changes nothing in the markup, so only a new select shows the folder.
+    **A select drawn anew gets the keyboard focus** (review round 1; `_focusFolder`, after the picker and after a choice
+    that drops the extra entry): the old element took the focus with it, and `Dialog` hears Esc only inside itself.
   - Sentences only where the controls cannot say it: "Beside the version you have." (that folder, both ticks off), "Each kind
     has its own subfolder." (several models), the two warnings, and "No LoRA folder is set." / "No model folder is set." with
     the buttons "Open Settings" and "Choose a folder…".
@@ -621,7 +623,7 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
 - **Models** (#46, plan `docs/superpowers/plans/2026-12-18-models-and-hugging-face.md`): checkpoints, diffusion models, VAEs and
   text encoders go through the same offers, dialog, queue and panel as LoRAs. `DownloadKind` has the four appended (the list
   stores the names).
-  - **`ModelKinds` (`Downloads/Models/`) is the one place for the kinds:** names, plurals and ComfyUI's subfolders
+  - **`ModelKinds` (`Downloads/Models/`) is the one place for the kinds:** names and ComfyUI's subfolders
     (`checkpoints`, `diffusion_models`, `vae`, `text_encoders`, as the Installer SDK's `ExtraModelPathsConfig`), and the
     target: `{DownloadFolders.ForModels}\{subfolder}`, the same below another of the user's model folders chosen in the dialog
     (#71), or a folder picked by hand that is none of them, taken as it is. A LoRA never goes into the

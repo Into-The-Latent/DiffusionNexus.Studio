@@ -120,5 +120,6 @@ without a folder have the look of the dialog's plain buttons. The block contains
 - Seen in a headless browser, not in a window: a LoRA, several LoRAs, a model, several models, a Hugging Face file, a long
   path, a closed folder picker and no folder at all. The dialog beside a version (from the LoRA Viewer) and a folder really
   picked are covered by bunit tests only.
-- After "Another folder…" the new dropdown does not have the keyboard focus (the focus is on nothing), so Esc closes the
-  dialog only after a click or Tab into it. The home-made list lost it the same way.
+- The dropdown is a new element whenever it is drawn anew: after "Another folder…", and when a choice drops the extra
+  entry. The old element took the keyboard focus with it, so Esc closed the dialog only after a click or Tab into it. The
+  new dropdown is given the focus (review round 1).

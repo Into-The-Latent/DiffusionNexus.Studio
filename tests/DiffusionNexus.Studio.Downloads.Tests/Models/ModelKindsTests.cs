@@ -23,10 +23,9 @@ public sealed class ModelKindsTests
     }
 
     [Fact]
-    public void Names_AndPlurals()
+    public void Names()
     {
         ModelKinds.All.Select(ModelKinds.Name).Should().Equal("Checkpoint", "Diffusion model", "VAE", "Text encoder");
-        ModelKinds.All.Select(ModelKinds.Plural).Should().Equal("Checkpoints", "Diffusion models", "VAEs", "Text encoders");
         ModelKinds.Name(DownloadKind.Lora).Should().Be("LoRA");
     }
 
