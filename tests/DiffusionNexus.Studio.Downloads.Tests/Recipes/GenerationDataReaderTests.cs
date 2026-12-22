@@ -1,0 +1,229 @@
+using System.Text;
+using System.Text.Json;
+using DiffusionNexus.Studio.Downloads.Recipes;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Downloads.Tests.Recipes;
+
+/// <summary>#78: the public door into the readers says what came of the reading and never throws for a file.</summary>
+public sealed class GenerationDataReaderTests : IDisposable
+{
+    private const string Graph = """
+        {"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"sdxl.safetensors"}},
+         "2":{"class_type":"LoraLoader","inputs":{"model":["1",0],"clip":["1",1],"lora_name":"style\\ink.safetensors","strength_model":0.8,"strength_clip":0.8}},
+         "3":{"class_type":"CLIPTextEncode","inputs":{"text":"a red fox","clip":["2",1]}},
+         "4":{"class_type":"CLIPTextEncode","inputs":{"text":"blurry","clip":["2",1]}},
+         "5":{"class_type":"FluxGuidance","inputs":{"conditioning":["3",0],"guidance":3.5}},
+         "6":{"class_type":"KSampler","inputs":{"seed":42,"steps":25,"cfg":6.5,"sampler_name":"euler","scheduler":"karras","denoise":0.55,
+              "model":["2",0],"positive":["5",0],"negative":["4",0],"latent_image":["9",0]}}}
+        """;
+
+    private const string SettingsText = """
+        a cat <lora:foo:0.7>, studio
+        Negative prompt: blurry
+        Steps: 20, Sampler: Euler a, Schedule type: Karras, CFG scale: 7, Distilled CFG Scale: 2.5, Seed: 5, Size: 512x768, Model: dream, Denoising strength: 0.4
+        """;
+
+    private readonly string _dir = Directory.CreateTempSubdirectory("dn-generation-data").FullName;
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, recursive: true); } catch { /* best-effort */ }
+    }
+
+    private string Write(string name, byte[] bytes)
+    {
+        var path = Path.Combine(_dir, name);
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
+    private GenerationRead ReadPng(params (string Key, string Value)[] texts) =>
+        GenerationDataReader.Read(Write("x.png", RecipeTestFiles.PngWithText(texts)));
+
+    [Fact]
+    public void AComfyUiPng_GivesTheGraphsValues()
+    {
+        var read = ReadPng(("prompt", Graph));
+
+        read.State.Should().Be(GenerationReadState.Read);
+        read.Error.Should().BeNull();
+        read.Denoise.Should().Be(0.55);
+        read.Data.Should().BeEquivalentTo(new ImageRecipeData
+        {
+            Format = RecipeFileFormat.Png,
+            Source = RecipeDataSource.ComfyUiWorkflow,
+            SourceNote = "Read from the original image file (ComfyUI workflow embedded)",
+            Prompt = "a red fox",
+            NegativePrompt = "blurry",
+            Checkpoint = "sdxl.safetensors",
+            Sampler = "euler",
+            Scheduler = "karras",
+            Steps = 25,
+            Cfg = 6.5,
+            Guidance = 3.5,
+            Seed = 42,
+            Loras = [new RecipeLoraUse("ink", @"style\ink.safetensors", 0.8, null)],
+        });
+    }
+
+    [Fact]
+    public void AnA1111Png_GivesTheTextsValues()
+    {
+        var read = ReadPng(("parameters", SettingsText));
+
+        read.State.Should().Be(GenerationReadState.Read);
+        read.Error.Should().BeNull();
+        ShouldBeTheSettingsText(read, RecipeFileFormat.Png);
+    }
+
+    [Fact]
+    public void AJpegWithAUserComment_GivesTheTextsValues()
+    {
+        var read = GenerationDataReader.Read(Write("x.jpg", RecipeTestFiles.JpegWithUserComment(false, "UNICODE\0"u8.ToArray(),
+            Encoding.BigEndianUnicode.GetBytes(SettingsText))));
+
+        read.State.Should().Be(GenerationReadState.Read);
+        read.Error.Should().BeNull();
+        ShouldBeTheSettingsText(read, RecipeFileFormat.Jpeg);
+    }
+
+    private static void ShouldBeTheSettingsText(GenerationRead read, RecipeFileFormat format)
+    {
+        read.Denoise.Should().Be(0.4);
+        read.Data.Should().BeEquivalentTo(new ImageRecipeData
+        {
+            Format = format,
+            Source = RecipeDataSource.SettingsText,
+            SourceNote = "Read from the original image file (settings text)",
+            Prompt = "a cat, studio",
+            NegativePrompt = "blurry",
+            Checkpoint = "dream",
+            Sampler = "Euler a",
+            Scheduler = "Karras",
+            Steps = 20,
+            Cfg = 7,
+            Guidance = 2.5,
+            Seed = 5,
+            Loras = [new RecipeLoraUse("foo", null, 0.7, null)],
+        });
+    }
+
+    [Fact]
+    public void Denoise_TheGraphWins_TheTextFillsItsGap()
+    {
+        var withoutDenoise = Graph.Replace("\"denoise\":0.55,", "");
+
+        ReadPng(("prompt", Graph), ("parameters", SettingsText)).Denoise.Should().Be(0.55);
+        ReadPng(("prompt", withoutDenoise), ("parameters", SettingsText)).Denoise.Should().Be(0.4);
+        ReadPng(("prompt", withoutDenoise)).Denoise.Should().BeNull("a value that was not read is unknown, never 1");
+    }
+
+    /// <summary>The recipe's data is saved in recipe.json, whose layout the old app shares: it knows no denoise.</summary>
+    [Fact]
+    public void TheRecipesData_IsTheSame_AndHoldsNoDenoise()
+    {
+        var path = Write("x.png", RecipeTestFiles.PngWithText(("prompt", Graph), ("parameters", SettingsText)));
+
+        var recipe = JsonSerializer.Serialize(ImageRecipeReader.Read(path));
+
+        recipe.Should().Be(JsonSerializer.Serialize(GenerationDataReader.Read(path).Data));
+        recipe.Should().NotContainEquivalentOf("denois");
+    }
+
+    [Fact]
+    public void APictureWithoutGenerationData_IsNoData()
+    {
+        ShouldBeEmpty(ReadPng(), GenerationReadState.NoData);
+        ShouldBeEmpty(ReadPng(("Software", "Paint")), GenerationReadState.NoData);
+        ShouldBeEmpty(GenerationDataReader.Read(Write("x.jpg", [0xFF, 0xD8, 0xFF, 0xD9])), GenerationReadState.NoData);
+    }
+
+    [Theory]
+    [InlineData("x.webp", new byte[] { 0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20 })]
+    [InlineData("x.mp4", new byte[] { 0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D })]
+    [InlineData("x.webm", new byte[] { 0x1A, 0x45, 0xDF, 0xA3 })]
+    [InlineData("no-picture.png", new byte[] { 0x68, 0x65, 0x6C, 0x6C, 0x6F })]
+    [InlineData("empty.png", new byte[] { })]
+    public void AKindNoReaderIsFor_SaysSo(string name, byte[] bytes)
+    {
+        ShouldBeEmpty(GenerationDataReader.Read(Write(name, bytes)), GenerationReadState.KindNotRead);
+    }
+
+    private static void ShouldBeEmpty(GenerationRead read, GenerationReadState state)
+    {
+        read.State.Should().Be(state);
+        read.Error.Should().BeNull();
+        read.Denoise.Should().BeNull();
+        read.Data.Source.Should().Be(RecipeDataSource.None);
+    }
+
+    [Fact]
+    public void AFileHeldOpenByAnotherProgram_IsNotReadable_AndIsReadOnceItIsFree()
+    {
+        var path = Write("x.png", RecipeTestFiles.PngWithText(("parameters", SettingsText)));
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            ShouldBeNotReadable(GenerationDataReader.Read(path));
+        }
+
+        GenerationDataReader.Read(path).State.Should().Be(GenerationReadState.Read);
+    }
+
+    [Fact]
+    public void AFileThatIsGone_OrAPathThatIsNone_IsNotReadable()
+    {
+        ShouldBeNotReadable(GenerationDataReader.Read(Path.Combine(_dir, "gone.png")));
+        ShouldBeNotReadable(GenerationDataReader.Read(_dir));
+        ShouldBeNotReadable(GenerationDataReader.Read(""));
+        ShouldBeNotReadable(GenerationDataReader.Read(Path.Combine(_dir, "a\0b.png")));
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("[1, 2]")]
+    [InlineData("""{"1":{"class_type":"KSampler","inputs":{"cfg":NaN}}}""")] // ComfyUI writes a bare NaN; it is no JSON (a known limit)
+    public void AGraphThatIsNoJson_IsNotReadable_UnlessTheTextFillsIn(string graph)
+    {
+        ShouldBeNotReadable(ReadPng(("prompt", graph)));
+
+        var read = ReadPng(("prompt", graph), ("parameters", SettingsText));
+        read.State.Should().Be(GenerationReadState.Read);
+        read.Error.Should().BeNull();
+        read.Data.Prompt.Should().Be("a cat, studio");
+        read.Data.ReadError.Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public void AGraphAReaderThrowsOn_IsNotReadable()
+    {
+        var read = ReadPng(("prompt", """{"1":5}"""));
+
+        ShouldBeNotReadable(read);
+        read.Data.Format.Should().Be(RecipeFileFormat.Png);
+    }
+
+    private static void ShouldBeNotReadable(GenerationRead read)
+    {
+        read.State.Should().Be(GenerationReadState.NotReadable);
+        read.Error.Should().NotBeNullOrWhiteSpace();
+        read.Denoise.Should().BeNull();
+        read.Data.Source.Should().Be(RecipeDataSource.None);
+    }
+
+    [Fact]
+    public async Task APngWithABrokenChunkLength_GivesWhatStandsBeforeIt()
+    {
+        var path = Write("x.png", RecipeTestFiles.PngOfChunks(
+            RecipeTestFiles.Chunk("tEXt", [.. "parameters"u8, 0, .. Encoding.Latin1.GetBytes(SettingsText)]),
+            RecipeTestFiles.Chunk("tEXt", "prompt\0{}"u8.ToArray(), 0xFFFFFFF4)));
+
+        var read = await Task.Factory.StartNew(() => GenerationDataReader.Read(path), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(20));
+
+        read.State.Should().Be(GenerationReadState.Read);
+        read.Data.Prompt.Should().Be("a cat, studio");
+    }
+}

@@ -39,7 +39,7 @@ internal static class ImageRecipeReader
     {
         try
         {
-            return FromTextsCore(file);
+            return FromTextsCore(file, out _);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -47,8 +47,14 @@ internal static class ImageRecipeReader
         }
     }
 
-    private static ImageRecipeData FromTextsCore(RecipeFileText file)
+    /// <summary>
+    /// What <see cref="FromTexts"/> guards; an exception of a reader comes out here. <paramref name="denoise"/> is handed
+    /// out beside the data (#78): <see cref="ImageRecipeData"/> is saved in <c>recipe.json</c>, whose layout both apps
+    /// share, so it gets no field for it. It follows the source rule of the other settings.
+    /// </summary>
+    internal static ImageRecipeData FromTextsCore(RecipeFileText file, out double? denoise)
     {
+        denoise = null;
         string? readError = null;
         Dictionary<string, JsonElement>? graph = null;
         if (file.Texts.TryGetValue("prompt", out var graphJson) && !string.IsNullOrWhiteSpace(graphJson))
@@ -92,6 +98,7 @@ internal static class ImageRecipeReader
         {
             // The traced sampler's own answer comes first: a text it found is real, a zero-out it reached is none (#670).
             var zeroed = trace.NegativePrompt is null && (trace.NegativeZeroedOut || facts.NegativeZeroedOut);
+            denoise = trace.Denoise ?? text?.Denoise;
             return data with
             {
                 Source = RecipeDataSource.ComfyUiWorkflow,
@@ -114,6 +121,7 @@ internal static class ImageRecipeReader
 
         if (text is not null && (text.HasData || settings.Count > 0))
         {
+            denoise = text.Denoise;
             return data with
             {
                 Source = RecipeDataSource.SettingsText,

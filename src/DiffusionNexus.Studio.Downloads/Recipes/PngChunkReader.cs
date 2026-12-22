@@ -3,7 +3,7 @@ using System.Text;
 namespace DiffusionNexus.Studio.Downloads.Recipes;
 
 /// <summary>
-/// Reads PNG tEXt and iTXt chunks without any image processing library.
+/// Reads PNG tEXt, iTXt and zTXt chunks without any image processing library.
 /// PNG spec: each chunk = 4-byte length (big-endian) + 4-byte type + data + 4-byte CRC.
 /// </summary>
 internal static class PngChunkReader
@@ -11,7 +11,8 @@ internal static class PngChunkReader
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     /// <summary>
-    /// Extracts all tEXt and iTXt text chunks from a PNG file.
+    /// Extracts all tEXt, iTXt and zTXt text chunks from a PNG file. A chunk whose length cannot be true ends the
+    /// reading; what was read before it counts.
     /// </summary>
     public static Dictionary<string, string> ReadTextChunks(string filePath)
     {
@@ -45,6 +46,10 @@ internal static class PngChunkReader
             // Stop at IEND chunk
             if (type == "IEND") break;
 
+            // A broken length (#78): a negative one would step back and read the same chunk for ever, one past the
+            // file's end has no chunk behind it (and would ask for up to 2 GB of memory).
+            if (length < 0 || stream.Position + length > stream.Length) break;
+
             if (length > 0 && type is "tEXt" or "iTXt" or "zTXt")
             {
                 var data = reader.ReadBytes(length);
@@ -56,7 +61,6 @@ internal static class PngChunkReader
             else
             {
                 // Skip data we don't need
-                if (stream.Position + length > stream.Length) break;
                 stream.Seek(length, SeekOrigin.Current);
             }
 
@@ -87,8 +91,9 @@ internal static class PngChunkReader
             var key = Encoding.UTF8.GetString(data, 0, nullIdx);
             int pos = nullIdx + 1;
 
-            // Skip compression flag + compression method (2 bytes)
+            // Compression flag + compression method (2 bytes; the only method is 0 = zlib)
             if (pos + 2 > data.Length) return;
+            var isCompressed = data[pos] == 1;
             pos += 2;
 
             // Skip language tag (null-terminated)
@@ -101,8 +106,9 @@ internal static class PngChunkReader
             if (transEnd < 0) return;
             pos = transEnd + 1;
 
-            var val = Encoding.UTF8.GetString(data, pos, data.Length - pos);
-            result[key] = val;
+            // Only the text is compressed, never the language tag and the translated keyword (#78).
+            var text = isCompressed ? Inflate(data, pos) : data[pos..];
+            if (text is not null) result[key] = Encoding.UTF8.GetString(text);
         }
         else if (type == "zTXt")
         {
@@ -115,18 +121,24 @@ internal static class PngChunkReader
             int pos = nullIdx + 2;
             if (pos >= data.Length) return;
 
-            try
-            {
-                using var compressed = new MemoryStream(data, pos, data.Length - pos);
-                using var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionMode.Decompress);
-                using var outMs = new MemoryStream();
-                zlib.CopyTo(outMs);
-                result[key] = Encoding.Latin1.GetString(outMs.ToArray());
-            }
-            catch
-            {
-                // Corrupt/unsupported compression — skip this chunk, keep parsing the rest.
-            }
+            if (Inflate(data, pos) is { } text) result[key] = Encoding.Latin1.GetString(text);
+        }
+    }
+
+    /// <summary>The zlib stream from <paramref name="start"/> on, inflated; null when it is corrupt: that chunk is skipped, the rest is read.</summary>
+    private static byte[]? Inflate(byte[] data, int start)
+    {
+        try
+        {
+            using var compressed = new MemoryStream(data, start, data.Length - start);
+            using var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionMode.Decompress);
+            using var outMs = new MemoryStream();
+            zlib.CopyTo(outMs);
+            return outMs.ToArray();
+        }
+        catch
+        {
+            return null;
         }
     }
 }
