@@ -531,10 +531,14 @@ public class GalleryPageTests : BunitContext
         Docked.Session!.HiddenNote.Should().Be("b.png is no longer in your gallery folders");
     }
 
-    // Review round 1: the viewer jumped to another picture, and the selection lost it.
-    [Fact]
-    public async Task APictureThatIsChangedWhileItIsOpen_StaysOpenAndSelected()
+    // Review round 1: the viewer jumped to another picture, and the selection lost it. The grid may have read the new size before
+    // the viewer is looked at: it has to draw the new file all the same.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APictureThatIsChangedWhileItIsOpen_StaysOpenAndSelected(bool isMeasuredAlready)
     {
+        if (isMeasuredAlready) Session.Changed += () => Session.View!.Items.ToList().ForEach(i => i.ReadSize(Session.SizeOf));
         _fixture.Picture("a.png", minutes: 1);
         _fixture.Picture("b.png", minutes: 2, width: 10, height: 20);
         _fixture.Picture("c.png", minutes: 3);

@@ -210,7 +210,7 @@ public sealed class GallerySessionTests : IDisposable
         cancelled.Cancel();
         hold.Release(100);
 
-        await ((Func<Task>)(() => prepare)).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => prepare.WaitAsync(TimeSpan.FromSeconds(10)))).Should().ThrowAsync<OperationCanceledException>();
         reads.Should().Be(8);
         _session.View.Items.Count(i => i.SizeKnown).Should().Be(8, "what was read stays known");
     }

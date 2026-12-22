@@ -3,7 +3,8 @@
 //   Ctrl Shift N (Cmd Shift N)   flips the SFW / NSFW mode, also inside a text box (no "N" is typed).
 //                                Held down, it flips once, not at key-repeat rate.
 //   Ctrl A inside a selectable grid only stops the browser from selecting the page's text; the grid
-//                                itself (C#) selects all its tiles.
+//                                itself (C#) selects all its tiles;
+//   End inside a windowed grid   jumps to its last tile (windowGrid).
 // And what C# cannot do: scroll a marked row or a tile into view, keep a list's place, and find out which files were
 // dropped.
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
@@ -98,6 +99,18 @@ window.dnShell = (() => {
         });
     };
 
+    // A grid at its end stays there when its height changes: the heights of the blocks that are not drawn are estimates, so the
+    // end lies elsewhere once others are drawn, and one press of End must reach the last tile. True when the grid was moved.
+    const followEnd = state => {
+        const { grid, scroller } = state;
+        const end = scroller.scrollHeight - scroller.clientHeight;
+        const moves = end !== state.end && state.atEnd && scroller.scrollTop > 0 && !grid.dnRestore;
+        if (moves) scroller.scrollTop = end;
+        state.end = end;
+        state.atEnd = scroller.scrollTop > 0 && scroller.scrollTop >= end - 1;
+        return moves;
+    };
+
     // How many columns there are, and in Showcase where each drawn block's first tile lies in its row: app.css keeps it there
     // when the block before it is no longer drawn. A block that came after a far one without that being known started a row,
     // and is told to go on doing so. All of it is only true of one width and one list.
@@ -140,12 +153,8 @@ window.dnShell = (() => {
         const height = view.bottom - view.top;
         if (!windowedGrids.has(grid) || height <= 0 || grid.offsetWidth === 0) return;
 
-        // At its end before other blocks were drawn, at its end after: their heights were estimates, so the end lies elsewhere now,
-        // and one press of End must reach the last tile.
-        if (state.atEnd && !grid.dnRestore && scroller.scrollHeight !== state.fullHeight) scroller.scrollTop = scroller.scrollHeight;
         if (grid.dnRestore) putPlaceBack(state, view);
-        state.fullHeight = scroller.scrollHeight;
-        state.atEnd = scroller.scrollTop > 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+        followEnd(state);
 
         let first = -1, last = -1, nearFirst = -1, nearLast = -1, firstTile = null, lastTile = null, tiles = 0;
         for (const block of grid.querySelectorAll('.sgrid-block')) {
@@ -172,6 +181,8 @@ window.dnShell = (() => {
         if (first < 0) return;
 
         noteRows(state);
+        // The rows may have moved the end once more: the next check looks at what is near it.
+        if (followEnd(state)) askCheck(state);
         if (grid.dnKeep && !grid.dnRestore) notePlace(grid, view);
 
         const gap = parseFloat(getComputedStyle(grid).rowGap) || 0;
@@ -337,10 +348,21 @@ window.dnShell = (() => {
         windowGrid(grid, dotNetRef) {
             if (!grid || windowedGrids.has(grid)) return;
             const scroller = scrollerOf(grid);
-            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0, rows: new Set(), kind: '', atEnd: false, fullHeight: 0 };
+            const state = { grid, scroller, dotNetRef, perItem: 0, sent: null, frame: 0, rows: new Set(), kind: '', atEnd: false, end: 0 };
             state.ask = () => askCheck(state);
             state.source = scroller === document.scrollingElement ? document : scroller;
             state.source.addEventListener('scroll', state.ask, { passive: true });
+
+            // The browser glides to where the end was when the key was pressed, and stops there although it has moved meanwhile.
+            // So End jumps, and followEnd keeps the grid there.
+            state.toEnd = e => {
+                if (e.key !== 'End' || e.shiftKey || e.altKey || e.metaKey) return;
+                e.preventDefault();
+                scroller.scrollTop = scroller.scrollHeight;
+                grid.dnRestore = null;
+                state.atEnd = scroller.scrollTop > 0;
+            };
+            grid.addEventListener('keydown', state.toEnd);
             state.sizes = new ResizeObserver(() => {
                 // At once, before the new width is painted.
                 noteRows(state);
@@ -365,6 +387,7 @@ window.dnShell = (() => {
             if (!state) return;
             windowedGrids.delete(grid);
             state.source.removeEventListener('scroll', state.ask);
+            grid.removeEventListener('keydown', state.toEnd);
             state.sizes.disconnect();
             if (state.frame) cancelAnimationFrame(state.frame);
         },

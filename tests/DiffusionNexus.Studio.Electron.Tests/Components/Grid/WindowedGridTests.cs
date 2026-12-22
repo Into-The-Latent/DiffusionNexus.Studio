@@ -18,6 +18,9 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Grid;
 /// </summary>
 public class WindowedGridTests : BunitContext
 {
+    // A rule that broke must fail its test, not hang it.
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+
     private readonly SelectionModel<string> _selection = new();
 
     public WindowedGridTests()
@@ -292,7 +295,7 @@ public class WindowedGridTests : BunitContext
         preparing.Calls[1].Items.Should().Equal(Some(360).Skip(240), "block 1 is drawn already");
         Tiles(cut).Should().Equal(Some(240), "until then what was drawn stays");
         await cut.InvokeAsync(() => preparing.Calls[1].Done.SetResult());
-        await near;
+        await near.WaitAsync(Soon);
         Tiles(cut).Should().Equal(Some(360).Skip(120));
 
         await Near(cut, 0, 1);
@@ -310,11 +313,11 @@ public class WindowedGridTests : BunitContext
         var slow = Near(cut, 3, 3);
         var newer = Near(cut, 6, 6);
         await cut.InvokeAsync(() => preparing.Calls[2].Done.SetResult());
-        await newer;
+        await newer.WaitAsync(Soon);
         Tiles(cut).Should().Equal(Some(840).Skip(720));
 
         await cut.InvokeAsync(() => preparing.Calls[1].Done.SetResult());
-        await slow;
+        await slow.WaitAsync(Soon);
         Tiles(cut).Should().Equal(Some(840).Skip(720), "the older one no longer counts");
     }
 
@@ -330,33 +333,37 @@ public class WindowedGridTests : BunitContext
         preparing.Calls[1].Token.IsCancellationRequested.Should().BeFalse();
         var wanted = Near(cut, 6, 6);
         preparing.Calls[1].Token.IsCancellationRequested.Should().BeTrue();
-        await passed;
+        await passed.WaitAsync(Soon);
         Tiles(cut).Should().Equal(Some(240), "what was drawn stays until the wanted ones are ready");
 
         await cut.InvokeAsync(() => preparing.Calls[2].Done.SetResult());
-        await wanted;
+        await wanted.WaitAsync(Soon);
         Tiles(cut).Should().Equal(Some(840).Skip(720));
         Renderer.UnhandledException.IsCompleted.Should().BeFalse("a cancel is no error");
 
         var back = Near(cut, 3, 3);
         preparing.Calls[3].Items.Should().Equal(Some(480).Skip(360), "block 3 was never ready");
         await cut.InvokeAsync(() => preparing.Calls[3].Done.SetResult());
-        await back;
+        await back.WaitAsync(Soon);
     }
 
     [Fact]
     public async Task AGridThatGoes_CancelsWhatItPrepares_AndHearsOfNoErrorAnyMore()
     {
-        var preparing = new Preparing();
-        RenderGrid(Some(300), p => p.Add(g => g.Prepare, preparing.Prepare));
+        var preparing = new Preparing { Holds = false };
+        var cut = RenderGrid(Some(600), p => p.Add(g => g.Prepare, preparing.Prepare));
+        preparing.Holds = true;
+        var near = Near(cut, 3, 3);
 
         await DisposeComponentsAsync();
-        preparing.Calls[0].Token.IsCancellationRequested.Should().BeTrue();
-        await Renderer.Dispatcher.InvokeAsync(() => preparing.Calls[0].Done.SetException(new InvalidOperationException("Too late.")));
-        await Task.Delay(50);
+        preparing.Calls[1].Token.IsCancellationRequested.Should().BeTrue();
+        await Renderer.Dispatcher.InvokeAsync(() => preparing.Calls[1].Done.SetException(new InvalidOperationException("Too late.")));
 
+        // The script's call ends quietly: nobody is there to be told.
+        var end = () => near.WaitAsync(Soon);
+        await end.Should().NotThrowAsync();
         Renderer.UnhandledException.IsCompleted.Should().BeFalse();
-        preparing.Calls.Should().HaveCount(1);
+        preparing.Calls.Should().HaveCount(2);
     }
 
     [Fact]
@@ -400,7 +407,7 @@ public class WindowedGridTests : BunitContext
 
         var near = Near(cut, 3, 4);
         cut.Render(p => p.Add(g => g.Items, Some(400)));
-        await near;
+        await near.WaitAsync(Soon);
         preparing.Calls.Should().HaveCount(3);
         preparing.Calls[2].Items.Should().Equal(Some(400).Skip(360));
         await cut.InvokeAsync(() => preparing.Calls[2].Done.SetResult());

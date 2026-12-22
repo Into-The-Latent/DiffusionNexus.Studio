@@ -185,7 +185,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     height, so the scroll bar covers the whole list. **C# decides what is drawn, `shell.js` measures** (`windowGrid`,
     `NearAsync`): drawn from two screens away, dropped from three, and it calls only when something is different.
     - The selection still holds every item: Ctrl+A, "Select all N", ranges and the viewer work on tiles that are not drawn.
-    - `Prepare` gets the items of blocks that are about to be drawn for the first time; they are drawn when it is done.
+    - `Prepare` gets the items of blocks that are about to be drawn for the first time; they are drawn when it is done. **Its token is
+      cancelled when other blocks are wanted meanwhile**, and a cancel is no error (review round 1: a fast scroll read nearly
+      every picture it passed, and the view stayed blank until the last). A new `Items` instance hands the drawn ones over again.
+    - One press of End reaches the last tile: the script jumps there itself (the browser glides to where the end was at the press) and
+      keeps a grid at its end there after each swap, because the far blocks' heights are estimates.
     - **Swapping a block must not move the tiles in view:** a near block after a far one starts where its first tile belongs in
       its row (`--place` in columns, the measured `--lead` in Showcase, `--break` after a jump; app.css says how). bunit does not
       see any of it: check a change of it in a real browser, headless (the plan of #74, task 6).
@@ -376,21 +380,29 @@ Every picture and video of the switched-on gallery folders, newest first. **The 
 index file, and reading writes nothing into them.
 
 - **One list** (`IGalleryList`, a singleton, in memory). Nothing reads it at app start: the first visit of the page does. It looks
-  again on Refresh, on `WindowFocus.Returned`, when the page is opened again, and on `GalleryFolderChanges` once it was read at all.
+  again on Refresh, on `WindowFocus.Returned`, whenever the page is opened (what is known shows at once), and on
+  `GalleryFolderChanges` once it was read at all.
   - A look that finds nothing new keeps `Current` the same instance. A look that fails as a whole keeps the files and sets `Error`;
     a settings file that cannot be read is such a failure, never "no folder is set".
 - **Reading** is `GalleryFiles.Read` (Core): which file is what is `DatasetFiles`' answer (the old app's lists), size and times come
   with the folder's listing, never from a `FileInfo` per file. `.thumbnails` is not searched; it gives a video its preview picture.
-  - **A file is listed once,** by where it really lies: also when folders overlap, are spelled differently or are links.
+  - **A file is listed once,** also when gallery folders overlap, are spelled differently, or are links themselves. Known limit: only
+    a gallery folder itself and the links below it are resolved. A link **above** a gallery folder is not seen, so `link\sub` and
+    `real\sub` (`link` leads to `real`) list a file twice.
+  - **A folder that cannot be read is never "empty"** (review round 1): a gallery folder goes into `NotReachable`, a folder inside one is
+    counted in `FoldersNotRead`, and the page says both. A folder is read whole or not at all.
   - A link (junction, symbolic link) is followed once, and never back into a gallery folder or above one, so nothing is read in
     circles. A folder Windows hides as its own (hidden and system: the Recycle Bin of a drive) is left out.
 - **The datasets' media parts are reused as they are:** a file is handed on as a `DatasetMedia`, and `DatasetMediaKeys`,
   `DatasetPreviews`, `DatasetMediaEndpoint` and `DatasetThumb` serve and draw it. They only ever knew "a file"; "Dataset" in their
   names is history. No copy of them, no second cache folder.
-- **`GallerySession`** (scoped) holds the window's layout, selection and items. **An unchanged file keeps its `GalleryItem`
-  instance**, so a look that brings one new file keeps every other tile and the selection.
-  - A picture's size is read by `PrepareAsync` alone (eight at a time, off the page's thread), before its tile is drawn and before
-    the viewer shows it. `GalleryItem.AspectRatio` never reads: a render asks it for hundreds of tiles.
+- **`GallerySession`** (scoped) holds the window's layout, selection and items. **One `GalleryItem` per path for as long as the file
+  is listed; a changed file changes its item in place** (`File` is another instance then, and the tile draws again for that). So a
+  picture that is changed on the disk stays selected and open in the viewer.
+  - A picture's size is read by `PrepareAsync` alone (eight at a time, once per file, off the page's thread), in both layouts.
+    `GalleryItem.AspectRatio` never reads: a render asks it for hundreds of tiles. What the scroll brings into view is
+    drawn when its size is known. Only a file that is new, or changed, among the tiles already drawn is drawn once before: a new one as a
+    square, a changed one with its old proportions.
   - The layout (`galleryLayout`) saves itself on change; one that cannot be saved is used all the same, and the page says so.
 - **SFW mode hides nothing here until #75** brings the marks, and the page says so in SFW mode.
 - Not there yet: search, sort, filters (#76), favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).

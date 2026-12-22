@@ -142,12 +142,23 @@ As built (2026-12-22): as planned, with these additions.
   starting a row, so a row above a jump may be short.
 - **`keepScroll` keeps a windowed grid's place by its first visible tile.** The far blocks' heights are estimates, so the same scroll
   offset is another picture the next time.
-- **"Once" goes by where a file really lies**, not by its path alone: a gallery folder that is a link to another one lists nothing
-  twice. Folders that are hidden and system (a drive's Recycle Bin) are left out.
+- **"Once" also holds for a gallery folder that is a link to another one**, and for links below them. Known limit: a link above a
+  gallery folder is not resolved (.NET tells the final path of a link only, and a call into Windows for it is not worth this
+  case), so `link\sub` and `real\sub` list a file twice. Folders that are hidden and system (a drive's Recycle Bin) are left out.
 - **The page looks at the folders again when it is opened again**, because the focus may have come back on another page.
-- **The viewer gets a picture's size before it shows it**, and that of its neighbours: in Grid layout no size was read for the tiles.
+- **The viewer gets a picture's size before it shows it**, and that of its neighbours.
 - A settings file that cannot be read is an error of the list, never "No gallery folder is set."
 - The selection bar writes thousands with a separator ("6,002 selected"), in every module, as the page's header does.
+
+Review round 1 (2026-12-22):
+
+- `Prepare` got a token, cancelled when other blocks are wanted. A drag from top to end in 3 s, each header read slowed to 15 ms,
+  6,000 pictures: 7,529 reads and 24.7 s of blank view before, 1,127 reads and 0.5 s after.
+- The sizes are read in both layouts, so a switch to Showcase draws no squares first.
+- A folder that cannot be read is said: a gallery folder as one that could not be read, one inside it in a count.
+- One item per path while the file is listed; a changed file changes it in place (the plan said a new item, which threw the picture out
+  of the viewer and the selection).
+- One press of End reaches the end. In NSFW mode the viewer without a picture says "There is nothing to show any more."
 
 Measured headless in a debug build with 32,000 pictures in 682 folders on a local disk: the page shown after 1.3 s, a look 0.55 s,
 a click or Ctrl+A 20 to 30 ms, a jump to the middle 0.1 s, 360 tiles in the DOM.
