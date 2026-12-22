@@ -78,7 +78,7 @@ internal static class RecipeFileReader
     }
 
     /// <summary>The data of the first <c>eXIf</c> chunk, or null. Image data chunks are skipped, not read.</summary>
-    private static byte[]? ReadPngExifChunk(string filePath)
+    internal static byte[]? ReadPngExifChunk(string filePath, int maxChunks = PngChunkReader.MaxChunks)
     {
         using var stream = AtomicFile.OpenRead(filePath);
         using var reader = new BinaryReader(stream);
@@ -87,7 +87,7 @@ internal static class RecipeFileReader
 
         // Asked once, as in PngChunkReader.
         var end = stream.Length;
-        for (var chunks = 0; chunks < PngChunkReader.MaxChunks && stream.Position + 8 <= end; chunks++)
+        for (var chunks = 0; chunks < maxChunks && stream.Position + 8 <= end; chunks++)
         {
             stream.ReadExactly(header);
             var length = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header);

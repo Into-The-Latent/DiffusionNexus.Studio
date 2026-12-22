@@ -229,6 +229,34 @@ public sealed class GenerationDataReaderTests : IDisposable
         withGraph.Data.Loras.Should().ContainSingle().Which.Weight.Should().Be(0.8);
     }
 
+    // JSON that is not quite right (review round 3): with a zero at its end, a byte order mark in front, a comma or a comment too many.
+    [Theory]
+    [InlineData(SwarmUi + "\0")]
+    [InlineData("\uFEFF" + SwarmUi)]
+    [InlineData("\u00EF\u00BB\u00BF" + SwarmUi)]
+    [InlineData("\uFEFF\r\n " + SwarmUi + " \n\0\0")]
+    [InlineData("""{"sui_image_params": {"prompt": "a red fox <lora:ink:0.8>", "steps": 20,},}""")]
+    [InlineData("""{/* made by hand */ "sui_image_params": {"prompt": "a red fox <lora:ink:0.8>"}}""")]
+    public void SettingsThatAreNearlyJson_AreNoPromptEither(string json)
+    {
+        var path = Write("x.png", RecipeTestFiles.PngOfChunks(RecipeTestFiles.Chunk("iTXt", [.. "parameters"u8, 0, 0, 0, 0, 0, .. Encoding.UTF8.GetBytes(json)])));
+
+        foreach (var read in new[] { GenerationDataReader.Read(path), ReadJpeg(json.TrimEnd('\0')) })
+        {
+            ShouldBeNotReadable(read, isFileFault: false);
+            read.Data.Prompt.Should().BeNull();
+        }
+    }
+
+    // As the file has it: a tEXt chunk is Latin-1, and the three bytes of the mark are three letters there.
+    [Fact]
+    public void AByteOrderMark_InALatin1Chunk_IsNoPromptEither()
+    {
+        var path = Write("x.png", RecipeTestFiles.PngOfChunks(RecipeTestFiles.Chunk("tEXt", [.. "parameters\0"u8, 0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(SwarmUi), 0])));
+
+        ShouldBeNotReadable(GenerationDataReader.Read(path), isFileFault: false);
+    }
+
     [Fact]
     public void JsonInAComment_IsGenerationData_OnlyWhenItIsSwarmUis()
     {

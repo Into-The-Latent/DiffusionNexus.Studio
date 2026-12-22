@@ -17,7 +17,7 @@ public enum GenerationReadState
     /// <summary>A kind of file no reader is for: a WebP, a video, anything that is no PNG or JPEG.</summary>
     KindNotRead,
 
-    /// <summary>The time was over before there was an answer. The same file would take as long again.</summary>
+    /// <summary>The time was over before there was an answer. It comes late, when the read ends.</summary>
     TookTooLong,
 }
 
@@ -72,7 +72,11 @@ public static class GenerationDataReader
     /// <see cref="GenerationReadState.TookTooLong"/>, whatever is in the file and also when its drive does not answer. While four such reads
     /// are still running none is started, and the answer is <see cref="GenerationReadState.NotReadable"/>. The caller's thread waits.
     /// </summary>
-    public static GenerationRead Read(string path, TimeSpan limit) => Timed.Run(() => Read(path), limit);
+    /// <param name="late">
+    /// Gets what a read that took too long gave after all, once, when it ends; on a thread of its own, and maybe before the caller has done
+    /// anything with <see cref="GenerationReadState.TookTooLong"/>. A drive that never answers never calls it.
+    /// </param>
+    public static GenerationRead Read(string path, TimeSpan limit, Action<GenerationRead> late) => Timed.Run(() => Read(path), limit, late);
 
     /// <summary>
     /// Never throws for a file: whatever a reader throws becomes <see cref="GenerationReadState.NotReadable"/>. Takes as long as it takes.
@@ -148,14 +152,20 @@ public static class GenerationDataReader
         }
     }
 
+    // What some program leaves around its JSON: a zero at the end, a byte order mark in front (as a PNG's tEXt chunk, which is Latin-1,
+    // reads the three bytes of it), and white space.
+    private static readonly char[] AroundJson = ['\0', '\uFEFF', '\u00EF', '\u00BB', '\u00BF', ' ', '\t', '\r', '\n'];
+
+    /// <summary>Not strict: JSON that is not quite right is no prompt either.</summary>
     private static bool IsJsonObject(string text, out bool isSwarmUi)
     {
         isSwarmUi = false;
-        if (!text.AsSpan().TrimStart().StartsWith("{")) return false;
+        var trimmed = text.AsMemory().Trim(AroundJson);
+        if (!trimmed.Span.StartsWith("{")) return false;
 
         try
         {
-            using var json = JsonDocument.Parse(text);
+            using var json = JsonDocument.Parse(trimmed, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             isSwarmUi = json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("sui_image_params", out _);
             return json.RootElement.ValueKind == JsonValueKind.Object;
         }

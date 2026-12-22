@@ -104,15 +104,28 @@ public sealed class PngChunkReaderBrokenFileTests : IDisposable
         chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = text });
     }
 
-    // Neither inflated nor a text.
+    // Not clean, and as it was before compressed texts were inflated (review round 3): a zero at the end, a form feed, Latin-1 letters.
     [Theory]
-    [InlineData(new byte[] { (byte)'a', 1, (byte)'b' })]
-    [InlineData(new byte[] { (byte)'a', 0x7F })]
-    [InlineData(new byte[] { (byte)'a', 0xFF })]
-    public async Task BytesThatAreNoText_AreSkipped(byte[] bytes)
+    [InlineData(new byte[] { (byte)'a', (byte)' ', (byte)'c', (byte)'a', (byte)'t', 0 }, "a cat\0")]
+    [InlineData(new byte[] { (byte)'a', 0x0C, (byte)'b' }, "a\fb")]
+    [InlineData(new byte[] { (byte)'K', 0xE4, (byte)'t', (byte)'z', (byte)'e' }, "K\uFFFDtze")]
+    [InlineData(new byte[] { (byte)'a', 0x7F }, "a\u007F")]
+    public async Task AFlaggedTextThatIsNotClean_IsATextAsLongAsItBeginsLikeOne(byte[] bytes, string text)
     {
         var chunks = await ReadAsync(RecipeTestFiles.PngOfChunks(
-            RecipeTestFiles.Chunk("iTXt", [.. "prompt"u8, 0, 1, 0, 0, 0, .. bytes]), Text("parameters", "a cat")));
+            RecipeTestFiles.Chunk("iTXt", [.. "parameters"u8, 0, 1, 0, 0, 0, .. bytes])));
+
+        chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = text });
+    }
+
+    // It begins like a stream, cannot be inflated, and is no clean text either.
+    [Theory]
+    [InlineData((byte)1)]
+    [InlineData((byte)0xFF)]
+    public async Task WhatBeginsLikeAStream_AndIsNeither_IsSkipped(byte odd)
+    {
+        var chunks = await ReadAsync(RecipeTestFiles.PngOfChunks(
+            RecipeTestFiles.Chunk("iTXt", [.. "prompt"u8, 0, 1, 0, 0, 0, .. "(realistic:1.2), a cat"u8, odd]), Text("parameters", "a cat")));
 
         chunks.Should().Equal(new Dictionary<string, string> { ["parameters"] = "a cat" });
     }
@@ -279,6 +292,18 @@ public sealed class PngChunkReaderBrokenFileTests : IDisposable
         File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(many));
         read = Task.Factory.StartNew(() => GenerationDataReader.Read(path), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         (await read.WaitAsync(TimeSpan.FromSeconds(3))).State.Should().Be(GenerationReadState.NoData);
+    }
+
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(3, false)]
+    public void AfterTheMostChunksOfAnyKind_TheLookForTheExifChunkEnds(int most, bool isFound)
+    {
+        var path = Path.Combine(_dir, "exif.png");
+        var other = RecipeTestFiles.Chunk("IDAT", [1, 2, 3]);
+        File.WriteAllBytes(path, RecipeTestFiles.PngOfChunks(other, other, other, RecipeTestFiles.Chunk("eXIf", [1, 2, 3])));
+
+        (RecipeFileReader.ReadPngExifChunk(path, most) is not null).Should().Be(isFound);
     }
 
     [Theory]

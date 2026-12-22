@@ -166,6 +166,20 @@ key M toggles it; nothing of that is saved. No cache: the file is read each time
 33. **A `prompt` or `parameters` text that was over a limit** makes the answer "could not be read" when the file gives nothing else.
 34. **Size and generation data are read apart,** so neither waits for the other, and the open picture waits for no neighbour.
 
+### Decided after review round 3 (they change the decisions above where they differ)
+
+35. **No thread gets another priority** (instead of the end of 27): a thread of the lowest priority that gets no CPU holds up the garbage
+    collector, and with it the whole window (measured: 6.5 to 21 s). Four reads that were given up at most are the bound.
+36. **A read that was given up hands in its answer when it ends** (instead of "keeps `TookTooLong` until the file changes" in 27): through a
+    callback of `Read(path, limit, late)`, once, never for a read that ended in time. The session takes it if the item still has the same
+    file and the window is there, and the panel shows it by itself. While it is awaited the file is not read again.
+37. **A reason that comes late stays while the file is tried again,** and the same reason again raises nothing: a server that is gone is
+    looked for for some 20 s each time, and the page asks again whenever it hears of a change.
+38. **A text flagged as compressed** (instead of 32): what does not begin like a zlib stream is a text as it is, clean or not, as before #78;
+    what begins like one is a text when it is clean UTF-8, else it is inflated, else skipped.
+39. **JSON settings are recognised also when they are not quite right:** zeros, a byte order mark (also as the three letters it is in a
+    Latin-1 chunk) and white space around them, trailing commas and comments.
+
 ## Tasks
 
 Each task: `dotnet build DiffusionNexus.Studio.slnx` (0 warnings, 0 errors), the tests named, commit, push.

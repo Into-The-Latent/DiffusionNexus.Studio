@@ -374,7 +374,8 @@ As built (2026-12-22): as planned. What differs from the old app:
 - The sentence for a file that cannot be opened gives the system's reason and names the file, never its folder. When the readers fail on
   what is in a file, the panel says only "The generation data in this file could not be read.", without the parser's technical text.
 - A file that cannot be read is tried again each time the viewer shows it or the page hears of a change; the same answer draws nothing.
-- Reading a file's data may take 2 seconds. After that the panel says that it could not be read, and that answer stays until the file changes.
+- Nobody waits longer than 2 seconds for a file's data. After that the panel says that it could not be read and the next picture gets its
+  turn; when the read ends after all, the panel shows what it gave, by itself.
 
 Measured headless in a debug build, a gallery of 2,262 files:
 
@@ -385,7 +386,7 @@ Measured headless in a debug build, a gallery of 2,262 files:
 | Files read for the list | 0 |
 | 200 steps with the arrow key held (9.3 s) | 200 files read, each once (a read that has not started when its picture leaves is dropped); the last picture's panel 2 ms after the key went up; 20 steps back read none |
 | A PNG of 925 KB whose text inflates to 950 MB | the process went from 86 to 104 MB; the text behind it is shown |
-| A file that takes 5 s to be read (31 MB of slow compressed text) | the panel says so after 2.0 s, the next picture's panel is there after 33 ms, the process is idle about 7 s later; looked at again it is not read again |
+| A file that takes 5 s to be read (31 MB of slow compressed text) | the panel says that it could not be read after 2.0 s, the next picture's panel is there after 34 ms; back at the slow one, its data comes by itself 5.0 s after the first step to it, and the process is idle 1.6 s later |
 | A file another program holds, open for 3 s | read twice when it was opened, then not at all; the viewer was not drawn again |
 
 Known limits:
@@ -404,7 +405,7 @@ Known limits:
 - A workflow of more than 1,000,000 characters (for one, with a picture embedded in it as text) is not read, and then the picture's sampler,
   seed and model are not shown either.
 - Settings another program writes as JSON (SwarmUI for one) are not read: "could not be read".
-- A drive that does not answer costs each of its pictures 2 seconds. After four of them no data is read, also not from other drives, until
+- A drive that does not answer costs each of its pictures 2 seconds, and they say "could not be read" until it does. After four of them no data is read, also not from other drives, until
   one of those reads ends; a picture that is looked at then gets its data at the next look. The sizes and the small pictures have no
   such limit.
 - The time limit is the Gallery's. A recipe is read without one: a file made to be slow (32 MB of compressed text that inflates to
@@ -445,6 +446,15 @@ Review round 2 (2026-12-22):
 - **JSON settings with a LoRA tag in them were still shown as the prompt,** and a phone's JSON comment "could not be read".
 - A text flagged as compressed was lost when it began like a compressed one ("(realistic", "80s"), and a workflow over 8 MB was "no
   generation data".
+
+Review round 3 (2026-12-22):
+
+- **A read that was given up could freeze the whole app for seconds.** Its thread had the lowest priority, and on a busy PC the garbage
+  collector waited for it (6.5 to 21 s). It keeps the usual one now.
+- **An ordinary picture could be called unreadable for good,** when a sleeping disk, a file in the cloud or a busy PC held it back for more
+  than 2 seconds. Now its data is shown when it comes.
+- A text flagged as compressed was lost when it was not clean (a zero at its end, Latin-1 letters), and JSON settings with a zero, a byte
+  order mark or a comma too many were still a prompt.
 
 ### #79 to #84
 

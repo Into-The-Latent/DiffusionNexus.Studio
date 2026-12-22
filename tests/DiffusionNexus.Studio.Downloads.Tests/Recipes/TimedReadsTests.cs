@@ -18,7 +18,9 @@ public sealed class TimedReadsTests
     }
 
     [Fact]
-    public void AnAnswerInTime_IsTheAnswer() => new TimedReads(4).Run(() => Answer, Long).Should().BeSameAs(Answer);
+    public void AnAnswerInTime_IsTheAnswer() => new TimedReads(4).Run(() => Answer, Long, NeverLate).Should().BeSameAs(Answer);
+
+    private static void NeverLate(GenerationRead read) => throw new InvalidOperationException("Nobody gave this read up.");
 
     [Fact]
     public async Task ReadsThatTakeTooLong_AreGivenUp_AndTheFifthIsNotStarted_UntilOneEnds()
@@ -32,7 +34,7 @@ public sealed class TimedReadsTests
             {
                 end.Wait(Long);
                 return Answer;
-            }, Short);
+            }, Short, _ => { });
             (read.State, read.IsFileFault).Should().Be((GenerationReadState.TookTooLong, false));
             read.Error.Should().NotBeNullOrWhiteSpace();
         }
@@ -45,7 +47,7 @@ public sealed class TimedReadsTests
         {
             isStarted = true;
             return Answer;
-        }, Long);
+        }, Long, NeverLate);
         var refused = Fifth();
         (refused.State, refused.IsFileFault, isStarted).Should().Be((GenerationReadState.NotReadable, false, false));
 
@@ -58,32 +60,99 @@ public sealed class TimedReadsTests
         await Until(() => timed.GivenUp == 0);
     }
 
-    // While every core is busy a thread of the lowest priority gets no time for seconds: an ordinary picture would take too long.
+    // Review round 3: at a lower priority the thread gets no time while the other cores are busy, and the garbage collector, which stops
+    // every thread of the app, waited for it: the window stood still for up to 21 s.
     [Fact]
-    public async Task ARead_HasTheUsualPriority_AsLongAsSomebodyWaits_AndTheLowestAfterThat()
+    public async Task ARead_KeepsTheUsualPriority_AlsoWhenItIsGivenUp()
     {
         var timed = new TimedReads(4);
         using var end = new ManualResetEventSlim();
         Thread? thread = null;
-        var before = ThreadPriority.Highest;
+        var (before, atTheEnd) = (ThreadPriority.Highest, ThreadPriority.Highest);
 
         timed.Run(() =>
         {
             thread = Thread.CurrentThread;
             before = thread.Priority;
             end.Wait(Long);
+            atTheEnd = thread.Priority;
             return Answer;
-        }, Short);
+        }, Short, _ => { });
 
-        (before, thread!.Priority, thread.IsBackground).Should().Be((ThreadPriority.Normal, ThreadPriority.Lowest, true));
+        (before, thread!.Priority, thread.IsBackground).Should().Be((ThreadPriority.Normal, ThreadPriority.Normal, true));
         end.Set();
         await Until(() => timed.GivenUp == 0);
+        atTheEnd.Should().Be(ThreadPriority.Normal);
+    }
+
+    [Fact]
+    public void TheAnswerOfAReadThatWasGivenUp_ComesLate_Once()
+    {
+        var timed = new TimedReads(4);
+        using var end = new ManualResetEventSlim();
+        var late = new System.Collections.Concurrent.ConcurrentQueue<GenerationRead>();
+        Thread? thread = null;
+
+        var read = timed.Run(() =>
+        {
+            thread = Thread.CurrentThread;
+            end.Wait(Long);
+            return Answer;
+        }, Short, late.Enqueue);
+        read.State.Should().Be(GenerationReadState.TookTooLong);
+        late.Should().BeEmpty();
+
+        end.Set();
+        thread!.Join(Long).Should().BeTrue();
+        late.Should().ContainSingle().Which.Should().BeSameAs(Answer);
+        timed.GivenUp.Should().Be(0);
+
+        // Work that fails late, and somebody who throws at the answer: neither ends the process.
+        end.Reset();
+        timed.Run(() =>
+        {
+            thread = Thread.CurrentThread;
+            end.Wait(Long);
+            throw new InvalidOperationException("odd");
+        }, Short, answer =>
+        {
+            late.Enqueue(answer);
+            throw new InvalidOperationException("The window has gone.");
+        });
+        end.Set();
+        thread!.Join(Long).Should().BeTrue();
+        late.Should().HaveCount(2);
+        (late.Last().State, late.Last().Error).Should().Be((GenerationReadState.NotReadable, "odd"));
+    }
+
+    // Review round 3: without the second look each lost race would have taken one of the four places for good.
+    [Fact]
+    public void AReadThatEnds_WhileItIsBeingGivenUp_IsAnAnswerInTime()
+    {
+        var timed = new TimedReads(4);
+        using var end = new ManualResetEventSlim();
+        Thread? thread = null;
+        timed.BeforeGivingUp = () =>
+        {
+            end.Set();
+            thread!.Join(Long).Should().BeTrue();
+        };
+
+        var read = timed.Run(() =>
+        {
+            thread = Thread.CurrentThread;
+            end.Wait(Long);
+            return Answer;
+        }, Short, NeverLate);
+
+        read.Should().BeSameAs(Answer);
+        timed.GivenUp.Should().Be(0);
     }
 
     [Fact]
     public void WorkThatThrows_IsAnAnswerToo()
     {
-        var read = new TimedReads(4).Run(() => throw new InvalidOperationException("odd"), Long);
+        var read = new TimedReads(4).Run(() => throw new InvalidOperationException("odd"), Long, NeverLate);
 
         (read.State, read.Error).Should().Be((GenerationReadState.NotReadable, "odd"));
     }
@@ -95,8 +164,8 @@ public sealed class TimedReadsTests
         File.WriteAllBytes(path, RecipeTestFiles.PngWithText(("parameters", "a cat\nSteps: 20")));
         try
         {
-            GenerationDataReader.Read(path, Long).Data.Should().BeEquivalentTo(GenerationDataReader.Read(path).Data);
-            GenerationDataReader.Read(path + ".gone", Long).IsFileFault.Should().BeTrue();
+            GenerationDataReader.Read(path, Long, NeverLate).Data.Should().BeEquivalentTo(GenerationDataReader.Read(path).Data);
+            GenerationDataReader.Read(path + ".gone", Long, NeverLate).IsFileFault.Should().BeTrue();
         }
         finally
         {

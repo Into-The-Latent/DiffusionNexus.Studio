@@ -328,7 +328,7 @@ public sealed class GallerySessionTests : IDisposable
     private System.Collections.Concurrent.ConcurrentQueue<string> CountGenerationReads(Func<GenerationRead> answer)
     {
         var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        _session.GenerationOf = path =>
+        _session.GenerationOf = (path, _) =>
         {
             reads.Enqueue(Path.GetFileName(path));
             return answer();
@@ -441,26 +441,133 @@ public sealed class GallerySessionTests : IDisposable
         items[19].Info!.Prompt.Should().Be("a fox");
     }
 
-    // Review round 2: it would take as long again.
-    [Fact]
-    public async Task AnAnswerThatTookTooLong_IsKept_UntilTheFileIsAnother()
+    // ---------- a read that takes longer than anyone waits (review round 3: its answer comes late) ----------
+
+    private const string NotRead = "The generation data in this file could not be read.";
+
+    private static readonly GenerationRead TookTooLong = new(new ImageRecipeData(), null, GenerationReadState.TookTooLong, "It took too long.");
+
+    /// <summary>Every read takes too long. The files that were opened, and who waits for the answer of each.</summary>
+    private List<(string Name, Action<GenerationRead> Late)> EveryReadTakesTooLong()
+    {
+        var reads = new List<(string, Action<GenerationRead>)>();
+        _session.GenerationOf = (path, late) =>
+        {
+            lock (reads) reads.Add((Path.GetFileName(path), late));
+            return TookTooLong;
+        };
+        return reads;
+    }
+
+    private async Task<GalleryItem> OneItemAsync()
     {
         _fixture.Picture("a.png");
         await _session.StartAsync();
-        var item = _session.View!.Items[0];
-        var reads = CountGenerationReads(() => new GenerationRead(new ImageRecipeData(), null, GenerationReadState.TookTooLong, "It took too long."));
+        return _session.View!.Items[0];
+    }
+
+    [Fact]
+    public async Task ALateAnswer_IsShownByItself_AndMeanwhileNothingIsReadAgain()
+    {
+        var item = await OneItemAsync();
+        await _session.PrepareAsync([item]);
+        var reads = EveryReadTakesTooLong();
         await _session.LoadGenerationAsync(item, OnScreen);
+        item.Info!.Note.Should().Be(NotRead);
         await _session.LoadGenerationAsync(item, OnScreen);
         await _session.RefreshAsync();
         await _session.LoadGenerationAsync(item, OnScreen);
-        (reads.Count, item.Info!.Note).Should().Be((1, "The generation data in this file could not be read."));
+        var changes = 0;
+        _session.Changed += () => changes++;
 
+        reads.Should().ContainSingle().Which.Late(Made("a fox"));
+
+        (item.Info!.Prompt, item.Info.Width, changes).Should().Be(("a fox", 4, 1));
+        item.Info.Note.Should().BeNull();
+        await _session.LoadGenerationAsync(item, OnScreen);
+        reads.Should().HaveCount(1, "now it is known");
+    }
+
+    // A slow drive, and the program that made the picture writes it once more.
+    [Fact]
+    public async Task ALateAnswer_OfAFileThatIsAnotherByNow_IsDropped()
+    {
+        var item = await OneItemAsync();
+        var reads = EveryReadTakesTooLong();
+        await _session.LoadGenerationAsync(item, OnScreen);
         _fixture.Picture("a.png", width: 9, height: 9);
         await _session.RefreshAsync();
-        CountGenerationReads(() => Made("a fox"));
+        var changes = 0;
+        _session.Changed += () => changes++;
+
+        reads[0].Late(Made("the file before"));
+        item.Info.Should().BeNull();
         await _session.LoadGenerationAsync(item, OnScreen);
+        reads.Should().HaveCount(2, "the new file has a read of its own");
+        reads[0].Late(Made("the file before"));
+        (item.Info!.Note, changes).Should().Be((NotRead, 0));
+
+        reads[1].Late(Made("a fox"));
+        (item.Info!.Prompt, changes).Should().Be(("a fox", 1));
+    }
+
+    [Fact]
+    public async Task ASessionWhoseWindowWent_TakesNoLateAnswer()
+    {
+        var item = await OneItemAsync();
+        var reads = EveryReadTakesTooLong();
+        await _session.LoadGenerationAsync(item, OnScreen);
+        _session.Dispose();
+
+        reads[0].Late(Made("a fox"));
+
+        item.Info!.Note.Should().Be(NotRead);
+    }
+
+    // The worker may end right after it was given up: its answer must not be lost under the sentence that is still on its way.
+    [Fact]
+    public async Task ALateAnswer_ThatIsThereBeforeTheSentence_Counts()
+    {
+        var item = await OneItemAsync();
+        Thread? worker = null;
+        _session.GenerationOf = (_, late) =>
+        {
+            worker = new Thread(() => late(Made("a fox"))) { IsBackground = true };
+            worker.Start();
+            SpinWait.SpinUntil(() => worker.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(10)).Should().BeTrue("it waits for the sentence");
+            return TookTooLong;
+        };
+
+        await _session.LoadGenerationAsync(item, OnScreen);
+        worker!.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
 
         item.Info!.Prompt.Should().Be("a fox");
+    }
+
+    // A server that is gone is looked for for some 20 seconds, and then there is a reason. The page asks again when it hears of it: with
+    // another sentence for each new try the two would call each other for ever.
+    [Fact]
+    public async Task AReasonThatComesLate_StaysWhileItIsTriedAgain_AndTheSameOneIsNoNews()
+    {
+        var item = await OneItemAsync();
+        var reads = EveryReadTakesTooLong();
+        await _session.LoadGenerationAsync(item, OnScreen);
+        var changes = 0;
+        _session.Changed += () => changes++;
+        reads[0].Late(Locked);
+        var said = item.Info!;
+        (said.Note, changes).Should().Be(("The file could not be read: It is in use.", 1));
+
+        await _session.LoadGenerationAsync(item, OnScreen);
+        reads.Should().HaveCount(2, "a file that could not be read is tried again");
+        item.Info.Should().BeSameAs(said);
+        reads[1].Late(Locked);
+        item.Info.Should().BeSameAs(said);
+        changes.Should().Be(1);
+
+        await _session.LoadGenerationAsync(item, OnScreen);
+        reads[2].Late(Made("a fox"));
+        (item.Info!.Prompt, changes).Should().Be(("a fox", 2));
     }
 
     // The very work of the app: a file that takes for ever costs the next picture the limit, not more.
@@ -473,11 +580,11 @@ public sealed class GallerySessionTests : IDisposable
         var items = _session.View!.Items;
         var timed = new TimedReads(4);
         using var never = new ManualResetEventSlim();
-        _session.GenerationOf = path => timed.Run(() =>
+        _session.GenerationOf = (path, late) => timed.Run(() =>
         {
             if (path.EndsWith("a.png", StringComparison.Ordinal)) never.Wait(TimeSpan.FromSeconds(30));
             return Made("a fox");
-        }, TimeSpan.FromMilliseconds(path.EndsWith("a.png", StringComparison.Ordinal) ? 200 : 10_000));
+        }, TimeSpan.FromMilliseconds(path.EndsWith("a.png", StringComparison.Ordinal) ? 200 : 10_000), late);
 
         await Task.WhenAll(_session.LoadGenerationAsync(items[0], OnScreen), _session.LoadGenerationAsync(items[1], OnScreen)).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -494,7 +601,7 @@ public sealed class GallerySessionTests : IDisposable
         var name = $"dn-studio-{Guid.NewGuid():N}";
         using var pipe = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut, 1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
 
-        var read = await Task.Factory.StartNew(() => _session.GenerationOf($"//./pipe/{name}"), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+        var read = await Task.Factory.StartNew(() => _session.GenerationOf($"//./pipe/{name}", _ => { }), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
             .WaitAsync(GallerySession.GenerationLimit + TimeSpan.FromSeconds(8));
 
         read.State.Should().Be(GenerationReadState.TookTooLong);
@@ -569,7 +676,7 @@ public sealed class GallerySessionTests : IDisposable
         _fixture.Picture("a.png");
         await _session.StartAsync();
         var item = _session.View!.Items[0];
-        _session.GenerationOf = _ =>
+        _session.GenerationOf = (_, _) =>
         {
             item.Change(item.File with { CreatedUtc = DateTime.UtcNow });
             return Made("the file before");
@@ -578,7 +685,7 @@ public sealed class GallerySessionTests : IDisposable
         await _session.LoadGenerationAsync(item, OnScreen);
         item.Info.Should().BeNull();
 
-        _session.GenerationOf = _ => Made("a fox");
+        _session.GenerationOf = (_, _) => Made("a fox");
         await _session.LoadGenerationAsync(item, OnScreen);
         item.Info!.Prompt.Should().Be("a fox");
     }

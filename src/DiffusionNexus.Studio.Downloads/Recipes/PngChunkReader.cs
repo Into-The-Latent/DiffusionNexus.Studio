@@ -144,10 +144,11 @@ internal static class PngChunkReader
             pos = transEnd + 1;
 
             // Only the text is compressed, never the language tag and the translated keyword (#78). Some writer sets the flag before a
-            // plain text. Asked first: "(realistic" and "80s" begin like a zlib stream, and a stream that is cut off is inflated without
-            // an error, so the inflating does not tell. No stream of more than a few bytes looks like a text.
+            // plain text: what does not begin like a zlib stream is one, clean or not. "(realistic" and "80s" do begin like one, so then
+            // the rest tells: no stream of more than a few bytes looks like a clean text. The inflating does not tell, because a stream
+            // that is cut off is inflated without an error.
             var plain = data.AsSpan(pos);
-            if (!isCompressed || IsPlainText(plain)) result[key] = Encoding.UTF8.GetString(plain);
+            if (!isCompressed || !BeginsLikeZlib(plain) || IsCleanText(plain)) result[key] = Encoding.UTF8.GetString(plain);
             else if (data.Length > MaxCompressedBytes) return !IsUsed(data);
             else if (Inflate(data, pos, ref left, out var isTooLong) is { } text) result[key] = Encoding.UTF8.GetString(text);
             else if (isTooLong) return !IsUsed(data);
@@ -170,8 +171,12 @@ internal static class PngChunkReader
         return true;
     }
 
+    /// <summary>The two bytes in front of a zlib stream: method 8, a window of at most 32 KB, and a check sum.</summary>
+    private static bool BeginsLikeZlib(ReadOnlySpan<byte> bytes) =>
+        bytes.Length >= 2 && (bytes[0] & 0x0F) == 8 && bytes[0] >> 4 <= 7 && ((bytes[0] << 8) | bytes[1]) % 31 == 0;
+
     /// <summary>UTF-8 without a control character but tab and line ends.</summary>
-    private static bool IsPlainText(ReadOnlySpan<byte> bytes) =>
+    private static bool IsCleanText(ReadOnlySpan<byte> bytes) =>
         System.Text.Unicode.Utf8.IsValid(bytes) && !bytes.ContainsAny(ControlCharacters);
 
     private static readonly System.Buffers.SearchValues<byte> ControlCharacters =

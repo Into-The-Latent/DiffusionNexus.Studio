@@ -126,22 +126,24 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
         lock (_reading)
         {
             var known = Volatile.Read(ref _known);
-            if (known.IsRead) return;
+            if (!known.IsRead)
+            {
+                var media = known.File.Media;
+                var picture = !media.IsVideo ? media
+                    : media.VideoPreviewPath is { } preview ? media with { Path = preview, IsVideo = false, VideoPreviewPath = null }
+                    : null;
+                var answer = picture is null ? new PictureSize(null, WasRead: true) : sizeOf(picture);
+                if (!answer.WasRead) return;
 
-            var media = known.File.Media;
-            var picture = !media.IsVideo ? media
-                : media.VideoPreviewPath is { } preview ? media with { Path = preview, IsVideo = false, VideoPreviewPath = null }
-                : null;
-            var answer = picture is null ? new PictureSize(null, WasRead: true) : sizeOf(picture);
-            if (!answer.WasRead) return;
+                var ratio = answer.Size is { Width: > 0, Height: > 0 } size ? (double)size.Width / size.Height : UnknownOf(known.File);
 
-            var ratio = answer.Size is { Width: > 0, Height: > 0 } size ? (double)size.Width / size.Height : UnknownOf(known.File);
-
-            // Not when the file changed while it was read: its size is asked for again.
-            Interlocked.CompareExchange(ref _known, new Known(known.File, ratio, true, media.IsVideo ? null : answer.Size), known);
+                // Not when the file changed while it was read: its size is asked for again.
+                Interlocked.CompareExchange(ref _known, new Known(known.File, ratio, true, media.IsVideo ? null : answer.Size), known);
+            }
         }
 
-        // Whichever of the two is read last puts them together.
+        // Whichever of the two is read last puts them together. Also for a size that another call has just read: that one may not have
+        // got here yet, and this caller draws what it finds.
         PutTogether();
     }
 
@@ -162,8 +164,8 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     public GenerationInfo? Info => MadeNow?.Info;
 
     /// <summary>
-    /// The file as it is was read, whatever was in it. Not true of one that could not be read, but true of one that took too long: it
-    /// would take as long again.
+    /// The file as it is was read, whatever was in it, or is still being read: of one that took too long the answer comes late
+    /// (<see cref="TakeLate"/>). Not true of one that could not be read.
     /// </summary>
     internal bool GenerationKnown => MadeNow is { Read.State: not GenerationReadState.NotReadable };
 
@@ -172,11 +174,13 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
 
     /// <summary>
     /// Reads how the picture was made. Never its size: that read has no time limit, and may wait for a drive that does not answer. On the
-    /// caller's thread. Callers that ask at once share one read. The same answer again keeps the instance, so a file that stays locked draws nothing however often it is asked for.
+    /// caller's thread. Callers that ask at once share one read. The same answer again keeps the instance, so a file that stays locked draws
+    /// nothing however often it is asked for.
     /// </summary>
-    /// <param name="read"><see cref="GenerationDataReader.Read"/>.</param>
+    /// <param name="read"><see cref="GenerationDataReader.Read(string, TimeSpan, Action{GenerationRead})"/>.</param>
     /// <param name="readsBefore"><see cref="GenerationReads"/> when it was asked for: an answer that came since is enough.</param>
-    internal void ReadGeneration(Func<string, GenerationRead> read, int readsBefore)
+    /// <param name="late">Gets the answer that came after the time was over, and the file it is of. For <see cref="TakeLate"/>.</param>
+    internal void ReadGeneration(Func<string, Action<GenerationRead>, GenerationRead> read, int readsBefore, Action<GalleryFile, GenerationRead> late)
     {
         ArgumentNullException.ThrowIfNull(read);
 
@@ -187,8 +191,31 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
 
             // Of the file as it was before the read: one that changed meanwhile is read again.
             var file = File;
-            PutTogether(new Made(file, read(file.Media.Path), null!));
+            var answer = read(file.Media.Path, answer => late(file, answer));
+
+            // It could not be read before, and takes too long this time (a server that is gone is looked for for 20 s): that is still the
+            // reason. With another sentence in between, each late answer would be news, the page would ask again, and so on for ever.
+            if (answer.State == GenerationReadState.TookTooLong && MadeNow is { Read: { State: GenerationReadState.NotReadable } fault })
+                answer = fault with { State = GenerationReadState.TookTooLong };
+
+            PutTogether(new Made(file, answer, null!));
             Volatile.Write(ref _madeReads, _madeReads + 1);
+        }
+    }
+
+    /// <summary>
+    /// What a read that took too long gave after all. On that read's thread. It may be here before the answer that it takes too long, so it
+    /// waits for that one. Nothing for a file that changed since: that one has a read of its own.
+    /// </summary>
+    /// <returns>Whether the viewer shows something else now.</returns>
+    internal bool TakeLate(GalleryFile file, GenerationRead answer)
+    {
+        lock (_makingOut)
+        {
+            if (MadeNow is not { Read.State: GenerationReadState.TookTooLong } before || !ReferenceEquals(before.File, file)) return false;
+
+            PutTogether(new Made(file, answer, null!));
+            return !ReferenceEquals(Info, before.Info);
         }
     }
 
