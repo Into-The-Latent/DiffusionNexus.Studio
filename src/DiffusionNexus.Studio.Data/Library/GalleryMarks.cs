@@ -1,0 +1,141 @@
+using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Data.Store.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace DiffusionNexus.Studio.Data.Library;
+
+/// <summary>
+/// What Studio knows about the gallery's files beyond the files themselves (#75): the tagger's ratings and tags, and the
+/// user's own NSFW and safe marks. A stateless singleton: every method makes its own database context and disposes it before it
+/// returns. What a rating means is <see cref="GalleryNsfwRules"/>' answer, never this class'.
+/// </summary>
+public interface IGalleryMarks
+{
+    /// <summary>The ratings or the marks changed (an import, a mark). Raised on any thread, after the change is saved.</summary>
+    event Action? Changed;
+
+    /// <summary>
+    /// Everything Studio knows, read in one read transaction. Throws <see cref="LibraryNotOpenException"/> while the library is
+    /// not ready: "nothing is known" would show NSFW pictures in SFW mode.
+    /// </summary>
+    Task<GalleryKnowledge> GetAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Sets the user's mark for these paths; null takes it back. One transaction: all of them or none. Raises
+    /// <see cref="Changed"/> when something changed. Throws <see cref="LibraryNotOpenException"/> while the library is not ready.
+    /// </summary>
+    Task SetMarkAsync(IReadOnlyCollection<string> paths, bool? isNsfw, CancellationToken ct = default);
+
+    /// <summary>
+    /// The tags of the rating that is stored for the path, strongest first; empty when there is none. Throws
+    /// <see cref="LibraryNotOpenException"/> while the library is not ready.
+    /// </summary>
+    Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default);
+}
+
+/// <inheritdoc />
+internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, IStudioDatabase database) : IGalleryMarks
+{
+    // Per question to the database: far below the number of values SQLite takes in one statement.
+    private const int PathsAtOnce = 500;
+
+    public event Action? Changed;
+
+    /// <summary>For the import, which writes the same tables.</summary>
+    internal void RaiseChanged() => StudioDatabase.Raise(Changed);
+
+    public async Task<GalleryKnowledge> GetAsync(CancellationToken ct = default)
+    {
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        await using var context = await factory.CreateDbContextAsync(ct);
+        await using var read = await LoraCards.BeginReadAsync(context, ct);
+
+        // Keyed as the pages compare paths. The unique keys of the tables make a second row for a path impossible; a file
+        // somebody edited by hand must still not break the page.
+        var checks = new Dictionary<string, GalleryCheck>(StringComparer.OrdinalIgnoreCase);
+        await foreach (var c in context.GalleryChecks.AsNoTracking()
+                           .Select(c => new { c.FilePath, c.RatingLabel, c.RatingScore, c.FileSize, c.FileLastWriteUtcTicks })
+                           .AsAsyncEnumerable().WithCancellation(ct))
+        {
+            checks.TryAdd(c.FilePath, new GalleryCheck(c.RatingLabel, c.RatingScore, c.FileSize, new DateTime(c.FileLastWriteUtcTicks, DateTimeKind.Utc)));
+        }
+
+        var marks = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        await foreach (var m in context.GalleryMarks.AsNoTracking().Select(m => new { m.FilePath, m.IsNsfw }).AsAsyncEnumerable().WithCancellation(ct))
+            marks.TryAdd(m.FilePath, m.IsNsfw);
+
+        return new GalleryKnowledge(checks, marks);
+    }
+
+    public async Task SetMarkAsync(IReadOnlyCollection<string> paths, bool? isNsfw, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        LibraryNotOpenException.ThrowUnlessReady(database);
+        if (paths.Count == 0) return;
+
+        var asked = new Dictionary<string, string>(paths.Count, StringComparer.Ordinal);
+        foreach (var path in paths) asked.TryAdd(GalleryPathKey.Of(path), path);
+
+        await using (var context = await factory.CreateDbContextAsync(ct))
+        // Takes the write lock at once, so what is read below is still true when it is written.
+        await using (var transaction = await context.Database.BeginTransactionAsync(ct))
+        {
+            var known = new Dictionary<string, GalleryFileMark>(StringComparer.Ordinal);
+            foreach (var keys in asked.Keys.Chunk(PathsAtOnce))
+            {
+                foreach (var mark in await context.GalleryMarks.Where(m => keys.Contains(m.PathKey)).ToListAsync(ct))
+                    known.Add(mark.PathKey, mark);
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var added = new List<GalleryFileMark>();
+            var changed = 0;
+            foreach (var (key, path) in asked)
+            {
+                var mark = known.GetValueOrDefault(key);
+                if (mark?.IsNsfw == isNsfw) continue;
+
+                changed++;
+                if (isNsfw is not { } value)
+                {
+                    context.GalleryMarks.Remove(mark!);
+                }
+                else if (mark is null)
+                {
+                    added.Add(new GalleryFileMark { PathKey = key, FilePath = path, IsNsfw = value, MarkedAt = now });
+                }
+                else
+                {
+                    (mark.IsNsfw, mark.MarkedAt) = (value, now);
+                }
+            }
+
+            if (changed == 0) return;
+
+            context.GalleryMarks.AddRange(added);
+            await context.SaveChangesAsync(ct);
+
+            // Not cancellable: once it runs, the marks are saved, and the caller hears of it.
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+
+        RaiseChanged();
+    }
+
+    public async Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        var key = GalleryPathKey.Of(path);
+        await using var context = await factory.CreateDbContextAsync(ct);
+        return await context.GalleryCheckTags
+            .AsNoTracking()
+            .Where(t => t.Check!.PathKey == key)
+            .OrderByDescending(t => t.Confidence).ThenBy(t => t.Tag!.Name)
+            .Select(t => new GalleryTag(t.Tag!.Name, t.Confidence))
+            .ToListAsync(ct);
+    }
+}

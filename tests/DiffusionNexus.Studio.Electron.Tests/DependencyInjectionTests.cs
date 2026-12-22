@@ -155,6 +155,16 @@ public class DependencyInjectionTests
         library.Should().BeSameAs(provider.GetRequiredService<ILoraLibrary>());
     }
 
+    // The import raises the event of the very instance the pages listen to.
+    [Fact]
+    public void The_gallery_marks_resolve_as_one_singleton()
+    {
+        using var provider = BuildAppContainer(out var folder);
+
+        provider.GetRequiredService<IGalleryMarks>().Should().BeSameAs(provider.GetRequiredService<IGalleryMarks>());
+        Directory.Exists(folder).Should().BeFalse("resolving opens nothing");
+    }
+
     [Fact]
     public void The_civitai_client_resolves_as_the_gateway_in_both_lanes()
     {
