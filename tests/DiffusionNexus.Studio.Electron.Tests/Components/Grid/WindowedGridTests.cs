@@ -135,6 +135,28 @@ public class WindowedGridTests : BunitContext
         cut.Find(".sgrid-block.near").HasAttribute("aria-hidden").Should().BeFalse();
     }
 
+    // Swapping the block above must not move the tiles in view (seen in the browser check of #74): each drawn block says where its
+    // first tile belongs in its row, for app.css to use when the block before it is far.
+    [Fact]
+    public async Task ADrawnBlock_SaysHowManyTilesItsGroupHasBeforeIt()
+    {
+        static IEnumerable<string> Places(IRenderedComponent<SelectableGrid<string>> cut) =>
+            cut.FindAll(".sgrid-block.near").Select(b => b.GetAttribute("style")!.Split(';')[0]);
+
+        var plain = RenderGrid(Some(500));
+        await Near(plain, 2, 3);
+        Places(plain).Should().Equal("--place:240", "--place:360");
+        plain.Find(".sgrid-block.near").GetAttribute("style").Should().Be("--place:240;--lead:var(--lead-2,0px);--break:var(--break-2,none)");
+
+        var leading = RenderGrid(Some(300), p => p.Add(g => g.Leading, (RenderFragment)(b => b.AddContent(0, "+"))));
+        Places(leading).Should().Equal("--place:1", "--place:121");
+
+        // A heading starts a row of its own, so its tiles are counted from it.
+        var headed = RenderGrid(Some(390), p => p.Add(g => g.HeadingBefore, x => x switch { "i0" => "One", "i250" => "Two", _ => null }));
+        await Near(headed, 2, 4);
+        Places(headed).Should().Equal("--place:240", "--place:0", "--place:120");
+    }
+
     // ---------- the selection holds every item ----------
 
     [Fact]

@@ -1,0 +1,465 @@
+using Bunit;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Components.Layout;
+using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
+using DiffusionNexus.Studio.Electron.Components.Viewer;
+using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Gallery;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Sections;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Gallery;
+
+/// <summary>The Gallery page (#74) on real folders in the temp folder.</summary>
+public class GalleryPageTests : BunitContext
+{
+    private readonly GalleryFixture _fixture = new();
+    private readonly FakeStudioSettingsStore _settings = new();
+    private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
+    private readonly GalleryList _list;
+
+    // When set, a look at the folders waits for it.
+    private ManualResetEventSlim? _hold;
+
+    public GalleryPageTests()
+    {
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
+        _list = new GalleryList(_settings, new GalleryFolderChanges(), paths =>
+        {
+            _hold?.Wait(TimeSpan.FromSeconds(10));
+            return GalleryFiles.Read(paths);
+        });
+
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddSingleton<IGalleryList>(_list);
+        Services.AddSingleton<IStudioSettingsStore>(_settings);
+        Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddSingleton(new DatasetMediaKeys());
+        Services.AddSingleton(new DatasetPreviews(_fixture.Previews));
+        Services.AddScoped<GallerySession>();
+        Services.AddScoped<WindowFocus>();
+        Services.AddScoped<DockedViewerHost>();
+        Services.AddSingleton(new ViewerSessions());
+        Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
+        SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _hold?.Set();
+        base.Dispose(disposing);
+        _fixture.Dispose();
+    }
+
+    // As MainLayout does: the header outlet (the count, the layout switch, Refresh) and the page.
+    private IRenderedComponent<IComponent> RenderPage() => Render(b =>
+    {
+        b.OpenComponent<SectionOutlet>(0);
+        b.AddAttribute(1, nameof(SectionOutlet.SectionName), MainLayout.HeaderSection);
+        b.CloseComponent();
+        b.OpenComponent<GalleryPage>(2);
+        b.CloseComponent();
+    });
+
+    private IRenderedComponent<IComponent> RenderWithTiles(int tiles)
+    {
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(tiles));
+        return cut;
+    }
+
+    private GallerySession Session => Services.GetRequiredService<GallerySession>();
+
+    private DockedViewerHost Docked => Services.GetRequiredService<DockedViewerHost>();
+
+    private static IEnumerable<string?> Names(IRenderedComponent<IComponent> cut) => cut.FindAll(".sgrid-tile").Select(t => t.GetAttribute("aria-label"));
+
+    private static AngleSharp.Dom.IElement LayoutButton(IRenderedComponent<IComponent> cut, string label) =>
+        cut.FindAll(".seg button").Single(b => b.TextContent == label);
+
+    private Task Refreshed(IRenderedComponent<IComponent> cut) => cut.InvokeAsync(() => _list.RefreshAsync());
+
+    // ---------- what it says ----------
+
+    [Fact]
+    public void BeforeTheFirstLook_ItWaits_WithoutACount()
+    {
+        _hold = new ManualResetEventSlim();
+        _fixture.Picture("a.png");
+
+        var cut = RenderPage();
+
+        cut.Find(".ga-waiting").TextContent.Should().Be("Reading your gallery");
+        cut.FindAll(".ga-count").Should().BeEmpty();
+        _hold.Set();
+        cut.WaitForAssertion(() => cut.FindAll(".ga-waiting").Should().BeEmpty());
+        cut.WaitForAssertion(() => cut.Find(".ga-count").TextContent.Should().Be("1 picture"));
+    }
+
+    [Fact]
+    public void WithoutAGalleryFolder_ItSaysSo_AndOpensTheSettings()
+    {
+        _settings.Settings = GalleryFixture.SettingsWith();
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().Be("No gallery folder is set. Open Settings"));
+        cut.FindAll(".ga-count").Should().BeEmpty();
+        cut.Find(".ga-settings").Click();
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/settings");
+    }
+
+    [Fact]
+    public void WhenNoFolderIsThere_ItSaysSo()
+    {
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.PathOf("gone"));
+
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().Be("None of your gallery folders is there right now. Open Settings"));
+        cut.FindAll(".ga-missing").Should().BeEmpty("the line says it already");
+    }
+
+    [Fact]
+    public void WithoutAPicture_ItSaysSo()
+    {
+        var cut = RenderPage();
+
+        cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().Be("No pictures or videos in your gallery folders yet."));
+        cut.FindAll(".sbar").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(1, 0, "1 picture")]
+    [InlineData(0, 1, "1 video")]
+    [InlineData(2, 1, "2 pictures · 1 video")]
+    [InlineData(12480, 310, "12,480 pictures · 310 videos")]
+    [InlineData(0, 0, "")]
+    public void TheCount_NamesBothKinds(int pictures, int videos, string text) =>
+        GalleryPage.CountText(new GalleryListState(GalleryStatus.Ready, [], pictures, videos, [], null)).Should().Be(text);
+
+    [Fact]
+    public void AMissingFolder_IsNamedAboveTheOthersPictures()
+    {
+        _fixture.Picture("a.png");
+        var (one, two) = (_fixture.PathOf("one"), _fixture.PathOf("two"));
+        _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root);
+        var cut = RenderWithTiles(1);
+        cut.Find(".ga-missing").TextContent.Should().Be($"1 of your gallery folders is not there right now: {one}");
+
+        _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root, two);
+        cut.Find(".ga-refresh").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".ga-missing").TextContent.Should().Be($"2 of your gallery folders are not there right now: {one}, {two}"));
+    }
+
+    [Fact]
+    public async Task ALookThatFails_SaysWhy_AndKeepsTheTiles()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+
+        _settings.LoadError = new IOException("The disk is asleep.");
+        await Refreshed(cut);
+
+        cut.WaitForAssertion(() => cut.Find(".ga-error").TextContent.Should().Be("The disk is asleep."));
+        cut.Find(".ga-error").GetAttribute("role").Should().Be("alert");
+        cut.FindAll(".sgrid-tile").Should().HaveCount(1);
+    }
+
+    [Fact]
+    public void AFirstLookThatFails_IsNoEndlessWait()
+    {
+        _settings.LoadError = new IOException("The disk is asleep.");
+        var cut = RenderPage();
+        cut.WaitForAssertion(() => cut.Find(".ga-error").TextContent.Should().Be("The disk is asleep."));
+        cut.FindAll(".ga-waiting").Should().BeEmpty();
+
+        _fixture.Picture("a.png");
+        _settings.LoadError = null;
+        cut.Find(".ga-refresh").Click();
+
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
+        cut.FindAll(".ga-error").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task InSfwMode_ItSaysThatNothingIsHidden()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        cut.FindAll(".ga-sfw-note").Should().BeEmpty();
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.Find(".ga-sfw-note").TextContent.Should().Be(
+            "Studio does not know yet which gallery pictures are NSFW, so SFW mode hides none of them here."));
+        cut.FindAll(".sgrid-tile").Should().HaveCount(1);
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.FindAll(".ga-sfw-note").Should().BeEmpty());
+    }
+
+    // ---------- the tiles ----------
+
+    [Fact]
+    public void TheTiles_AreNewestFirst_WithSmallPictures()
+    {
+        _fixture.Picture("old.png", minutes: 1);
+        _fixture.Picture(@"sub\new.png", minutes: 3, width: 30, height: 10);
+        _fixture.Video("clip.mp4", minutes: 2);
+
+        var cut = RenderWithTiles(3);
+
+        Names(cut).Should().Equal("new.png", "clip.mp4", "old.png");
+        cut.FindAll(".ga-name").Select(n => n.TextContent).Should().Equal("new.png", "clip.mp4", "old.png");
+        cut.FindAll(".sgrid-tile")[0].QuerySelector("img")!.GetAttribute("src").Should().StartWith("datasets-media/").And.EndWith("?size=thumb");
+        cut.FindAll(".sgrid-tile")[0].GetAttribute("style").Should().Contain("width:540px", "Showcase keeps the picture's proportions, read before it is drawn");
+        cut.FindAll(".sgrid-tile")[1].QuerySelector(".ds-video-mark")!.TextContent.Should().Be("▶ video");
+    }
+
+    [Fact]
+    public void ALongGallery_DrawsOnlyWhatIsNearTheView()
+    {
+        for (var i = 0; i < 300; i++) _fixture.Video($"v{i:000}.mp4", minutes: i);
+
+        var cut = RenderWithTiles(240);
+
+        cut.FindAll(".sgrid-block").Should().HaveCount(3);
+        cut.Find(".sbar-all").TextContent.Should().Be("Select all 300");
+        cut.Find(".ga-count").TextContent.Should().Be("300 videos");
+    }
+
+    [Fact]
+    public async Task ALookThatFindsNothingNew_KeepsTheTiles_AndTheSelection()
+    {
+        _fixture.Picture("a.png", minutes: 1);
+        _fixture.Picture("b.png", minutes: 2);
+        var cut = RenderWithTiles(2);
+        cut.FindAll(".sgrid-tile")[1].Click();
+        var tiles = cut.FindComponents<GalleryTile>().Select(t => t.Instance).ToList();
+        var renders = cut.FindComponents<GalleryTile>().Select(t => t.RenderCount).ToList();
+
+        await Refreshed(cut);
+        await cut.InvokeAsync(() => { });
+
+        cut.FindComponents<GalleryTile>().Select(t => t.Instance).Should().Equal(tiles);
+        cut.FindComponents<GalleryTile>().Select(t => t.RenderCount).Should().Equal(renders, "no tile is drawn again");
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        cut.FindAll(".sgrid-tile")[1].ClassList.Should().Contain("sel");
+    }
+
+    [Fact]
+    public void ANewFile_IsFirst_AndADeletedOneLeavesTheSelection()
+    {
+        var a = _fixture.Picture("a.png", minutes: 1);
+        _fixture.Picture("b.png", minutes: 2);
+        var cut = RenderWithTiles(2);
+        cut.FindAll(".sgrid-tile")[0].Click();
+        cut.FindAll(".sgrid-tile")[1].Click(new MouseEventArgs { CtrlKey = true });
+
+        _fixture.Picture("c.png", minutes: 3);
+        File.Delete(a);
+        cut.Find(".ga-refresh").Click();
+
+        cut.WaitForAssertion(() => Names(cut).Should().Equal("c.png", "b.png"));
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+    }
+
+    [Fact]
+    public async Task WhenTheLastFileGoes_TheSelectionAndTheViewerGoToo()
+    {
+        var path = _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        cut.Find(".sgrid-tile").DoubleClick();
+        cut.WaitForAssertion(() => Docked.Session.Should().NotBeNull());
+
+        File.Delete(path);
+        await Refreshed(cut);
+
+        cut.WaitForAssertion(() => cut.Find(".ga-empty").TextContent.Should().StartWith("No pictures or videos"));
+        cut.WaitForAssertion(() => (Session.Selection.Count, Session.Selection.Total, Docked.Session!.Current).Should().Be((0, 0, null)));
+    }
+
+    // ---------- looking again ----------
+
+    [Fact]
+    public void Refresh_IsOffWhileItLooks()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        cut.WaitForAssertion(() => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+
+        _hold = new ManualResetEventSlim();
+        _fixture.Picture("b.png", minutes: 1);
+        cut.Find(".ga-refresh").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeTrue());
+        cut.FindAll(".sgrid-tile").Should().HaveCount(1, "what it knows stays");
+        _hold.Set();
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
+        cut.WaitForAssertion(() => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+    }
+
+    [Fact]
+    public async Task BackInTheWindow_ItLooksAgain()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+
+        _fixture.Picture("b.png", minutes: 1);
+        await cut.InvokeAsync(() => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
+    }
+
+    [Fact]
+    public async Task OpenedAgain_ItShowsWhatItKnew_AndLooksAgain()
+    {
+        _fixture.Picture("a.png");
+        var first = RenderWithTiles(1);
+        first.Find(".sgrid-tile").Click();
+        await DisposeComponentsAsync();
+        _fixture.Picture("b.png", minutes: 1);
+        _hold = new ManualResetEventSlim();
+
+        var cut = RenderPage();
+
+        cut.FindAll(".ga-waiting").Should().BeEmpty();
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        _hold.Set();
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile").Should().HaveCount(2));
+    }
+
+    [Fact]
+    public async Task APageThatWent_IsNotTouchedAnyMore()
+    {
+        _fixture.Picture("a.png");
+        RenderWithTiles(1);
+        await DisposeComponentsAsync();
+
+        _mode.Listeners.Should().Be(0);
+        _fixture.Picture("b.png");
+        var after = () =>
+        {
+            Services.GetRequiredService<WindowFocus>().RaiseReturned();
+            return _list.RefreshAsync();
+        };
+        await after.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task TheStaticPrerender_ReadsNothing()
+    {
+        SetRendererInfo(new RendererInfo("Static", isInteractive: false));
+        _fixture.Picture("a.png");
+
+        var cut = RenderPage();
+        await Task.Delay(50);
+
+        cut.Find(".ga-waiting").TextContent.Should().Be("Reading your gallery");
+        _settings.LoadCalls.Should().Be(0);
+        _list.Current.Status.Should().Be(GalleryStatus.NotRead);
+        cut.FindAll(".ga-refresh, .seg").Should().BeEmpty();
+    }
+
+    // ---------- the layout ----------
+
+    [Fact]
+    public async Task TheLayout_IsRemembered()
+    {
+        _fixture.Picture("a.png", width: 30, height: 10);
+        var cut = RenderWithTiles(1);
+        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-showcase");
+        LayoutButton(cut, "Showcase").ClassList.Should().Contain("on");
+        cut.Find(".sgrid-tile").Click();
+
+        LayoutButton(cut, "Grid").Click();
+
+        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
+        LayoutButton(cut, "Grid").ClassList.Should().Contain("on");
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        _settings.SavedLayouts.Should().Equal(GalleryLayout.Grid);
+
+        await DisposeComponentsAsync();
+        RenderWithTiles(1).Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
+    }
+
+    [Fact]
+    public void ALayoutThatCannotBeSaved_IsUsedAllTheSame()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        _settings.SaveError = new IOException("The disk is full.");
+
+        LayoutButton(cut, "Grid").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".ga-layout-problem").TextContent.Should().Be("The layout could not be saved: The disk is full."));
+        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
+    }
+
+    [Fact]
+    public void TheGridKeepsItsPlace_PerLayout()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+
+        LayoutButton(cut, "Grid").Click();
+        cut.Find(".sgrid-tile").Click();
+
+        JSInterop.Invocations["dnShell.keepScroll"].Select(i => (i.Arguments[1], i.Arguments[2])).Should().Equal(("gallery", "Showcase"), ("gallery", "Grid"));
+    }
+
+    // ---------- the viewer ----------
+
+    [Fact]
+    public async Task ADoubleClick_OpensTheViewer_WithTheFile_AndNothingToSendItTo()
+    {
+        _fixture.Picture("a.png", minutes: 1, width: 10, height: 20);
+        _fixture.Picture("b.png", minutes: 2, width: 30, height: 10);
+        _settings.Settings = _settings.Settings with { GalleryLayout = GalleryLayout.Grid };
+        var cut = RenderWithTiles(2);
+
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        cut.WaitForAssertion(() => Docked.Session.Should().NotBeNull());
+
+        var session = Docked.Session!;
+        session.Current!.Title.Should().Be("b.png");
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, session));
+        var style = viewer.Find(".viewer-pic").GetAttribute("style");
+        style.Should().Contain("aspect-ratio:3;", "its proportions were read before the viewer opened").And.Contain("?size=full");
+        viewer.FindAll(".dest-btn").Should().BeEmpty();
+        viewer.FindAll(".viewer-delete, .fav-toggle").Should().BeEmpty();
+
+        // The neighbour's proportions are there for the next step, and the grid follows.
+        await viewer.InvokeAsync(session.Next);
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid-tile")[1].ClassList.Should().Contain("sel"));
+        viewer.WaitForAssertion(() => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:0.5;"));
+    }
+
+    // SFW mode hides nothing here, so a picture that left the viewer is never "hidden by SFW mode".
+    [Fact]
+    public async Task APictureThatWentWhileItWasOpen_IsSaidToBeGone()
+    {
+        _fixture.Picture("a.png", minutes: 1);
+        var path = _fixture.Picture("b.png", minutes: 2);
+        var cut = RenderWithTiles(2);
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        cut.WaitForAssertion(() => Docked.Session.Should().NotBeNull());
+
+        File.Delete(path);
+        await Refreshed(cut);
+
+        cut.WaitForAssertion(() => Docked.Session!.Current!.Title.Should().Be("a.png"));
+        Docked.Session!.HiddenNote.Should().Be("b.png is no longer in your gallery folders");
+    }
+}
