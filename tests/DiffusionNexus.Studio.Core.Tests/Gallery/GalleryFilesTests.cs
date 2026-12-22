@@ -86,6 +86,57 @@ public sealed class GalleryFilesTests : IDisposable
         GalleryFiles.Read([Gallery]).Files.Should().BeEmpty();
     }
 
+    // ---------- the favorites files (#77) ----------
+
+    [Fact]
+    public void AFavoritesFile_IsNoted_WithItsSizeAndTime_NeverRead()
+    {
+        Write(@"gallery\a.png");
+        var list = Write(@"gallery\.favorites.json", content: "no list at all");
+        var inner = Write(@"gallery\sub\deep\.FAVORITES.json", content: "[]");
+        Write(@"gallery\.thumbnails\.favorites.json");
+        Write(@"gallery\sub\favorites.json");
+        Directory.CreateDirectory(_folder.PathOf(@"gallery\none\.favorites.json"));
+        File.SetLastWriteTimeUtc(list, Noon.AddDays(1));
+        File.SetLastWriteTimeUtc(inner, Noon.AddDays(2));
+        using var held = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        GalleryFiles.Read([Gallery]).FavoriteLists.Should().BeEquivalentTo(
+        [
+            new GalleryFavoriteList(Gallery, "no list at all".Length, Noon.AddDays(1)),
+            new GalleryFavoriteList(Path.Combine(Gallery, "sub", "deep"), 2, Noon.AddDays(2))
+        ]);
+    }
+
+    [Fact]
+    public void AFavoritesFileBehindALink_IsNotedWhereItsFilesAreShown()
+    {
+        Write(@"outside\deep\a.png");
+        var list = Write(@"outside\deep\.favorites.json", content: """["a.png"]""");
+        File.SetLastWriteTimeUtc(list, Noon);
+        var link = Junction(@"gallery\link", _folder.PathOf("outside"));
+
+        var read = GalleryFiles.Read([Gallery]);
+
+        Paths(read).Should().Equal(Path.Combine(link, "deep", "a.png"));
+        read.FavoriteLists.Should().Equal(new GalleryFavoriteList(Path.Combine(link, "deep"), 9, Noon));
+    }
+
+    [Fact]
+    public void FoldersThatOverlap_NoteAFavoritesFileOnce_WhereTheirFilesAreShown()
+    {
+        Write(@"gallery\inner\a.png");
+        Write(@"gallery\inner\.favorites.json");
+        var inner = _folder.PathOf(@"gallery\inner");
+        var link = Junction("link", Gallery);
+
+        foreach (var folders in new[] { new[] { Gallery, inner, link }, [inner, Gallery, link], [link, inner, Gallery] })
+        {
+            var read = GalleryFiles.Read(folders);
+            read.FavoriteLists.Should().ContainSingle().Which.Folder.Should().Be(Path.GetDirectoryName(read.Files.Single().Media.Path));
+        }
+    }
+
     [Fact]
     public void AFile_IsAsOnTheDisk()
     {

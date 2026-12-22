@@ -135,7 +135,7 @@ public sealed class GalleryListTests : IDisposable
     public async Task OnlyTheNumberOfFoldersNotRead_IsANewStateToo()
     {
         var notRead = 0;
-        var list = new GalleryList(_settings, _folders, _ => new GalleryRead([], 0, 0, [], notRead));
+        var list = new GalleryList(_settings, _folders, _ => new GalleryRead([], 0, 0, [], notRead, []));
         await list.RefreshAsync();
 
         notRead = 2;
