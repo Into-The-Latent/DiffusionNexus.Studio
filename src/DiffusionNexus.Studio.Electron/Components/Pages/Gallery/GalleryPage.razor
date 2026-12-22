@@ -543,8 +543,7 @@
 
         // It may take its time (a big file, a slow drive, the files of pictures that were stepped over): nothing else waits for it.
         // Not of a blurred picture (#89): the viewer says nothing of it, and unblurring it leads here again.
-        var made = current.IsBlurred ? Task.CompletedTask
-            : Session.LoadGenerationAsync(current, () => !followed.IsClosed && ReferenceEquals(followed.Current, current) && !current.IsBlurred);
+        var made = Session.LoadGenerationAsync(current, () => !followed.IsClosed && ReferenceEquals(followed.Current, current) && !current.IsBlurred);
 
         var (items, index) = (followed.Items, followed.Index);
         await Task.WhenAll(

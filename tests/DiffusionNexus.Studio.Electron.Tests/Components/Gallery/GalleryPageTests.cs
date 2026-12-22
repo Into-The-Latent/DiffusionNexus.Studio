@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
@@ -482,6 +483,30 @@ public class GalleryPageTests : BunitContext
         (tile.ClassName, tile.GetAttribute("title")).Should().Be(("ga-tile", "sensitive.png"));
         tile.Children.Select(c => c.ClassName!.Trim()).Should().Equal("ds-thumb", "ga-name", "tile-tool");
         tile.QuerySelector(".tile-tool")!.Children.Select(c => c.ClassName).Should().Equal("ga-star");
+    }
+
+    // The classes blur nothing by themselves. The tiles' blur follows the tile size, the viewer's its stage: a fixed one leaves a big
+    // picture readable.
+    [Fact]
+    public void TheBlur_IsInTheStyleSheet_AndNothingTakesItAway()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        var css = Regex.Replace(File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "app.css")), @"/\*.*?\*/", "", RegexOptions.Singleline);
+        var rules = Regex.Matches(css, @"([^{}]+)\{([^{}]*)\}")
+            .SelectMany(m => m.Groups[1].Value.Split(',').Select(s => (Selector: Regex.Replace(s.Trim(), @"\s+", " "), Body: m.Groups[2].Value))).ToList();
+        string Rule(string selector) => string.Concat(rules.Where(r => r.Selector == selector).Select(r => r.Body));
+
+        foreach (var picture in new[] { ".ga-blur .ds-thumb img", ".ga-blur .ds-thumb video" })
+        {
+            Rule(picture).Should().Contain("filter: blur(calc(var(--tile, 180px) * .16))").And.Contain("transform: scale(1.25)").And.Contain("-webkit-user-drag: none");
+        }
+
+        Rule(".ds-thumb").Should().Contain("overflow: hidden", "it clips the enlarged picture");
+        Rule(".viewer-pic.viewer-blur").Should().Contain("filter: blur(max(48px, 13cqmin))");
+        Rule(".viewer-stage:has(> .viewer-blur)").Should().Contain("overflow: hidden");
+        rules.Select(r => r.Selector).Where(s => s.Contains("-blur", StringComparison.Ordinal) && Regex.IsMatch(s, ":(hover|focus|active)"))
+            .Should().OnlyContain(s => s.StartsWith(".ga-blur-again", StringComparison.Ordinal), "that is the button beside the number");
     }
 
     [Fact]
@@ -2771,6 +2796,32 @@ public class GalleryPageTests : BunitContext
     }
 
     [Fact]
+    public async Task ShowPicture_WaitsForNoFile_AndABlurredPictureKeepsTheViewerQuiet()
+    {
+        var (cut, _) = RenderThreeUnchecked();
+        using var hold = new ManualResetEventSlim();
+        var read = Session.GenerationOf;
+        Session.GenerationOf = path =>
+        {
+            hold.Wait(TimeSpan.FromSeconds(10));
+            return read(path);
+        };
+        var viewer = OpenViewer(cut, "a.png");
+        await Task.Delay(100); // whatever opening it still asks for
+        var renders = viewer.RenderCount;
+        await Task.Delay(200);
+        viewer.RenderCount.Should().Be(renders, "nothing is new");
+
+        viewer.Find(".viewer-show").Click();
+        Eventually(viewer, () => IsBlurredIn(viewer).Should().BeFalse());
+        hold.IsSet.Should().BeFalse("how it was made is still being read");
+        viewer.FindAll(".viewer-generation").Should().BeEmpty();
+
+        hold.Set();
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
+    }
+
+    [Fact]
     public async Task ShowPicture_RightAfterAnotherPictureCame_IsNotTaken()
     {
         var (cut, _) = RenderThreeUnchecked();
@@ -2806,7 +2857,8 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => Names(cut).Should().Equal("b.png", "c.png"));
     }
 
-    // The headless check of #89: with the mark it was no longer "not checked", so it was drawn sharp, and read, before the viewer moved on.
+    // The headless check of #89: with the mark it was no longer "not checked", so its file was read before the viewer moved on, and
+    // nothing kept it from being drawn sharp.
     [Fact]
     public async Task InTheViewer_ABlurredPictureMarkedNsfw_IsNeverDrawnSharp_NorRead()
     {
