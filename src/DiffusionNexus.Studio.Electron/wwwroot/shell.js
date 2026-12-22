@@ -111,14 +111,18 @@ window.dnShell = (() => {
         return moves;
     };
 
+    // The grid's TileSize (#76); empty without one.
+    const tileSizeOf = grid => grid.style.getPropertyValue('--tile');
+
     // How many columns there are, and in Showcase where each drawn block's first tile lies in its row: app.css keeps it there
     // when the block before it is no longer drawn. A block that came after a far one without that being known started a row,
-    // and is told to go on doing so. All of it is only true of one width and one list.
+    // and is told to go on doing so. All of it is only true of one width, one tile size and one list: another order of the same
+    // number of items is another list (keepScroll's identity).
     const noteRows = state => {
         const { grid, rows } = state;
         const style = getComputedStyle(grid);
         const total = grid.querySelector('.sgrid-tile')?.getAttribute('aria-setsize');
-        const kind = `${style.display} ${grid.clientWidth} ${total}`;
+        const kind = `${style.display} ${grid.clientWidth} ${tileSizeOf(grid)} ${total} ${grid.dnKeep ? grid.dnKeep.identity : ''}`;
         if (kind !== state.kind) {
             for (const name of rows) grid.style.removeProperty(name);
             rows.clear();
@@ -152,6 +156,15 @@ window.dnShell = (() => {
         const view = viewOf(scroller);
         const height = view.bottom - view.top;
         if (!windowedGrids.has(grid) || height <= 0 || grid.offsetWidth === 0) return;
+
+        // Bigger or smaller tiles put other pictures at the same scroll offset: the first one in the view stays there. Its place is
+        // the last check's, from before the change. A grid at its end follows the end instead.
+        const size = tileSizeOf(grid);
+        if (size !== state.size && state.size !== undefined && grid.dnKeep && !grid.dnRestore && !state.atEnd && scroller.scrollTop > 0) {
+            const place = places.get(grid.dnKeep.key);
+            if (place && place.identity === grid.dnKeep.identity) grid.dnRestore = place;
+        }
+        state.size = size;
 
         if (grid.dnRestore) putPlaceBack(state, view);
         followEnd(state);

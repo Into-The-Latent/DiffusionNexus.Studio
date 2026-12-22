@@ -990,9 +990,10 @@ html, body {
     outline-offset: -4px;
 }
 
+/* --tile is the grid's TileSize (#76); without one each page has its own width. */
 .sgrid-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile, 110px), 1fr));
 }
 
 .sgrid-grid .sgrid-tile,
@@ -1006,8 +1007,8 @@ html, body {
 }
 
 .sgrid-showcase .sgrid-leading {
-    width: 180px;
-    height: 180px;
+    width: var(--tile, 180px);
+    height: var(--tile, 180px);
 }
 
 /* A heading and its tiles are a group labelled by it (review round 1 of #49); the group takes no part in the layout. */
@@ -6172,7 +6173,7 @@ button.rp-title:hover {
 }
 
 .gallery-page .sgrid-grid {
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile, 180px), 1fr));
 }
 
 /* A panorama is no wider than the page, and a very high picture still wide enough to be clicked. */

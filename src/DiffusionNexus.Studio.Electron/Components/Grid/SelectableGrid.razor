@@ -10,7 +10,7 @@
    calls, draws the checkbox and outline around the module's tile, and lays the tiles out. A module
    never handles selection clicks or keys itself. *@
 <div class="sgrid @LayoutClass @(Selection.Count > 0 ? "has-selection" : null)"
-     role="listbox" aria-multiselectable="true" tabindex="0"
+     role="listbox" aria-multiselectable="true" tabindex="0" style="@GridStyle"
      @ref="_root" @onkeydown="OnKeyDownAsync">
     @if (Leading is not null)
     {
@@ -73,7 +73,8 @@
 </div>
 
 @code {
-    private const int ShowcaseRowHeight = 180;
+    // Showcase's row height without a TileSize.
+    private const int DefaultTileSize = 180;
 
     /// <summary>How many items one block of a windowed grid holds.</summary>
     internal const int BlockSize = 120;
@@ -96,6 +97,12 @@
 
     /// <summary>Width / height, for Showcase. Null: square.</summary>
     [Parameter] public Func<TItem, double>? AspectRatio { get; set; }
+
+    /// <summary>
+    /// How big the tiles are, in px (#76: the Gallery's slider): the height of a row in Showcase, the least width of a column in
+    /// Grid. Null: 180 in Showcase, in Grid what the page's style sheet says; the grid then renders exactly as before.
+    /// </summary>
+    [Parameter] public int? TileSize { get; set; }
 
     /// <summary>A double-click on a tile.</summary>
     [Parameter] public EventCallback<TItem> OnOpen { get; set; }
@@ -201,6 +208,10 @@
 
     /// <summary>For the tests: how many items' handlers are kept.</summary>
     internal int CachedHandlerCount => _handlers.Count;
+
+    // Read by app.css. In both layouts: shell.js sees by it that the tiles have another size. Setting the attribute drops what the
+    // script noted in it for the old size (--columns, --lead-…); it measures again.
+    private string? GridStyle => TileSize is { } size ? string.Create(CultureInfo.InvariantCulture, $"--tile:{size}px") : null;
 
     private string LayoutClass => Layout == GridLayout.Showcase ? "sgrid-showcase" : "sgrid-grid";
 
@@ -353,7 +364,7 @@
 
     // The same as it was asked for last: another one than what is drawn while that is being prepared.
     private (int First, int Last, double PerItem) _wanted = (0, 1, FirstPerItem);
-    private GridLayout? _layout;
+    private (GridLayout Layout, int? TileSize)? _laidOutFor;
 
     // The items Prepare was done for. Until that is true of the first blocks, none is drawn.
     private readonly HashSet<TItem> _prepared = new(ItemComparer());
@@ -420,8 +431,8 @@
             }
         }
 
-        _tellScript |= !blocks.SequenceEqual(_blocks) || _layout != Layout;
-        _layout = Layout;
+        _tellScript |= !blocks.SequenceEqual(_blocks) || _laidOutFor != (Layout, TileSize);
+        _laidOutFor = (Layout, TileSize);
         _blocks = blocks;
         _sections = sections;
         (_first, _last) = Clamp(_first, _last);
@@ -601,8 +612,9 @@
         if (Layout != GridLayout.Showcase) return null;
 
         var ratio = AspectRatio?.Invoke(item) ?? 1.0;
-        var width = (int)Math.Round(ShowcaseRowHeight * (ratio > 0 ? ratio : 1.0));
-        return string.Create(CultureInfo.InvariantCulture, $"width:{width}px;height:{ShowcaseRowHeight}px");
+        var height = TileSize ?? DefaultTileSize;
+        var width = (int)Math.Round(height * (ratio > 0 ? ratio : 1.0));
+        return string.Create(CultureInfo.InvariantCulture, $"width:{width}px;height:{height}px");
     }
 
     private async Task OnTileClickAsync(TItem item, MouseEventArgs e)

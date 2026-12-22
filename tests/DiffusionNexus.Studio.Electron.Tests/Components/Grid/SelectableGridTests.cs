@@ -435,6 +435,28 @@ public class SelectableGridTests : BunitContext
         Markup(showcase).Should().Be(ShowcaseBefore);
     }
 
+    // ---------- the tile size (#76) ----------
+
+    [Fact]
+    public void ATileSize_IsTheRowHeightInShowcase_AndTheColumnsLeastWidthInGrid()
+    {
+        var cut = RenderGrid(layout: GridLayout.Showcase);
+        cut.Find(".sgrid").HasAttribute("style").Should().BeFalse();
+
+        cut.Render(p => p.Add(g => g.TileSize, 240));
+        cut.FindAll(".sgrid-tile")[0].GetAttribute("style").Should().Be("width:360px;height:240px");
+
+        cut.Render(p => p.Add(g => g.Layout, GridLayout.Grid));
+        cut.Find(".sgrid").GetAttribute("style").Should().Be("--tile:240px");
+        cut.FindAll(".sgrid-tile")[0].HasAttribute("style").Should().BeFalse("the columns say how wide it is");
+
+        // Without the variable the style sheet's rule is what it was.
+        Css().Should().Contain("minmax(var(--tile, 110px), 1fr)").And.Contain("minmax(var(--tile, 180px), 1fr)");
+
+        cut.Render(p => p.Add(g => g.TileSize, null));
+        cut.Find(".sgrid").HasAttribute("style").Should().BeFalse();
+    }
+
     private IRenderedComponent<SelectableGrid<string>> RenderWithHeadings(GridLayout layout = GridLayout.Grid) =>
         Render<SelectableGrid<string>>(p => p
             .Add(g => g.Items, Items)

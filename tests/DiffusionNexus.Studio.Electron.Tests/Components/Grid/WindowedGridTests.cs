@@ -453,6 +453,10 @@ public class WindowedGridTests : BunitContext
         JSInterop.VerifyInvoke("dnShell.windowGridRendered", 2, "the tiles lie elsewhere");
         cut.Render(p => p.Add(g => g.Items, Some(501)));
         JSInterop.VerifyInvoke("dnShell.windowGridRendered", 3);
+        cut.Render(p => p.Add(g => g.TileSize, 240));
+        JSInterop.VerifyInvoke("dnShell.windowGridRendered", 4, "other tiles are near the view");
+        cut.Render(p => p.Add(g => g.TileSize, 240));
+        JSInterop.VerifyInvoke("dnShell.windowGridRendered", 4);
 
         JSInterop.VerifyNotInvoke("dnShell.unwindowGrid");
         await DisposeComponentsAsync();
