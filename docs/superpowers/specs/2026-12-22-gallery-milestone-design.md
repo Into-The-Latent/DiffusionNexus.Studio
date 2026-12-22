@@ -333,7 +333,51 @@ Review round 1 (2026-12-22):
 - The keyboard focus goes to the grid when the tile of the star that was pressed leaves, and the star's name for a screen reader holds
   the file's name.
 
-### #78 to #84
+### #78 How a picture was made
+
+Parts: `GenerationDataReader` (Downloads: the one public door to the Recipes' readers), `GenerationInfo` and `GenerationPanel` (the
+viewer, for every module), `GalleryGeneration` (what the readers gave, in the panel's words), `GallerySession.LoadGenerationAsync`.
+
+As built (2026-12-22): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Reads PNG only | PNG and JPEG (its EXIF comment) | The readers that came over for the Recipes know both |
+| "No generation data found in this image" for every file without a result | Three answers: nothing in it, a kind of file Studio does not read, or why it could not be read | The user can tell a locked file from an empty one |
+| A LoRA without a readable weight shows 1.00 | Its name alone; one that is loaded twice has one line with both weights | Never guess |
+| "Checkpoint" | "Model" | The LoRA Viewer's label; it also stands for a UNET file |
+| Resolution from the PNG's header, else from the settings text | From the file's header alone; none for a video | The text says what was asked for, not what the file is |
+| The copy button shows ✓ for 1.5 s | "Copied" for 1.5 s | |
+| Key M hides the panel | Key M and the button "Hide details" hide everything beside the picture, in every module | One viewer |
+
+- A camera's or a phone's comment in a file ("Screenshot") is no prompt: an EXIF comment that gives a prompt and not one setting does
+  not count. A PNG's own settings text does, also without a setting.
+- The sentence for a file that cannot be read names the file, never its folder.
+- A file that cannot be read is tried again each time the viewer shows it or the page hears of a change; the same answer draws nothing.
+
+Measured headless in a debug build, a gallery of 2,262 files:
+
+| | |
+|---|---|
+| From the step to the drawn picture, 40 steps | median 13 ms, slowest 36 ms |
+| From the step to the drawn panel, the same steps | median 14 ms, slowest 60 ms |
+| Files read for the list | 0 |
+| 200 steps with the arrow key held (9.3 s) | 200 files read, each once; the last picture's panel 2 ms after the key went up; 20 steps back read none |
+| A file another program holds, open for 3 s | read twice when it was opened, then not at all; the viewer was not drawn again |
+
+Known limits:
+
+- WebP pictures and videos: their generation data is not read.
+- A ComfyUI graph with a bare `NaN` is no valid JSON for the reader: the settings text fills in when there is one, else the panel says that
+  the workflow could not be read, with the reader's technical reason.
+- A graph with a node that is no object makes the whole answer "could not be read", also when the file holds a settings text.
+- Samplers the tracer does not know (custom sampler nodes) give no prompt from the graph; the LoRA scan still finds the LoRAs.
+- The prompt is shown as the readers give it: `<lora:…>` tags are taken out and line breaks collapsed, as in the old app.
+- A JPEG whose read fails after its first bytes says "No generation data in this file", and that answer is kept until the file changes.
+- A VAE is read and not shown. A file that names nothing else shows its size alone.
+- A file that was locked when it was opened is not read again by itself while it stays on screen and nothing changes in the folders.
+
+### #79 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 
