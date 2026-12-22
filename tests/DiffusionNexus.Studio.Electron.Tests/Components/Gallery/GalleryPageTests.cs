@@ -33,6 +33,7 @@ public class GalleryPageTests : BunitContext
     private readonly FakeGalleryMarks _marks = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly GalleryList _list;
+    private readonly LateFailures _saves;
 
     // 22 December 2026, noon, wherever the tests run.
     private readonly ManualClock _clock = new(new DateTimeOffset(new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Local)));
@@ -50,7 +51,8 @@ public class GalleryPageTests : BunitContext
         });
 
         JSInterop.Mode = JSRuntimeMode.Loose;
-        Services.AddSingleton<IGalleryList>(_list);
+        _saves = new LateFailures(_list);
+        Services.AddSingleton<IGalleryList>(_saves);
         Services.AddSingleton<IStudioSettingsStore>(_settings);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IGalleryMarks>(_marks);
@@ -1504,16 +1506,42 @@ public class GalleryPageTests : BunitContext
         viewer.Markup.Should().NotContain("night.png");
     }
 
-    // The sentence of the failure and the look that empties the viewer: whichever comes first.
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    [InlineData(5)]
-    public async Task WhyTheStarOfTheOnlyPictureFailed_DoesNotStayInAnEmptyViewer(int run)
+    /// <summary>The real list. With a gate, a save that fails says so only when that opens; the look it started runs meanwhile.</summary>
+    private sealed class LateFailures(IGalleryList inner) : IGalleryList
     {
-        _ = run;
+        public TaskCompletionSource? Gate { get; set; }
+
+        public GalleryListState Current => inner.Current;
+
+        public bool IsReading => inner.IsReading;
+
+        public event Action? Changed
+        {
+            add => inner.Changed += value;
+            remove => inner.Changed -= value;
+        }
+
+        public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => inner.RefreshAsync(ct);
+
+        public async Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default)
+        {
+            try
+            {
+                await inner.SetFavoritesAsync(paths, favorite, ct);
+            }
+            catch (GalleryFileException) when (Gate is not null)
+            {
+                await Gate.Task;
+                throw;
+            }
+        }
+    }
+
+    // The look after the failure empties the viewer, and only then the viewer is told why the star failed.
+    [Fact]
+    public async Task WhyTheStarOfTheOnlyPictureFailed_IsNotSaidInAnEmptyViewer()
+    {
+        var gate = _saves.Gate = new TaskCompletionSource();
         _marks.Rate(_fixture.Picture("night.png"), "explicit");
         var cut = RenderWithTiles(1);
         Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
@@ -1521,11 +1549,76 @@ public class GalleryPageTests : BunitContext
         File.Delete(Item("night.png").Key);
         PressS(viewer);
         Eventually(viewer, () => viewer.FindAll(".viewer-empty").Should().NotBeEmpty());
-        await Task.Delay(100);
+        Session.FavoriteProblem.Should().BeNull("nobody was told yet");
 
+        await Task.Run(gate.SetResult);
+
+        Eventually(cut, () => Note(cut, ".ga-favorite-problem").Should().Contain("night.png"));
+        await Task.Delay(50);
+        await cut.InvokeAsync(() => { });
+        Docked.Session!.HiddenNote.Should().BeNull();
         await SwitchToSfw(cut);
-
         viewer.Markup.Should().NotContain("night.png");
+    }
+
+    // Review round 3: the picture was on the page again, and the viewer still said that it is hidden.
+    [Fact]
+    public async Task WhyAPictureLeftTheViewer_GoesWhenItIsBack_AfterASwitch()
+    {
+        var cut = RenderEight();
+        OpenViewer(cut, "night.png");
+        await SwitchToSfw(cut);
+        Docked.Session!.HiddenNote.Should().Be("night.png is hidden by SFW mode");
+
+        await Switch(cut, ContentMode.Nsfw);
+
+        Eventually(cut, () => Names(cut).Should().Contain("night.png"));
+        await Wait.Until(() => Docked.Session!.HiddenNote is null, "the note to go");
+    }
+
+    [Fact]
+    public async Task WhyAPictureLeftTheViewer_GoesWhenItIsBack_AfterShowAll()
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("night.png"), Item("old.png")], true));
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("night.png", "old.png"));
+        var viewer = OpenViewer(cut, "night.png");
+        PressS(viewer);
+        Eventually(viewer, () => Docked.Session!.HiddenNote.Should().Be("night.png is hidden by your filters."));
+
+        Press(cut, ".ga-show-all");
+
+        Eventually(cut, () => Names(cut).Should().Contain("night.png"));
+        await Wait.Until(() => Docked.Session!.HiddenNote is null, "the note to go");
+    }
+
+    // Review round 3: the switch of another window lands between the viewer's new list and the page's note of its mode.
+    [Fact]
+    public async Task ASwitchWhileTheListIsHandedOver_StillTakesTheNote()
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("night.png"), Item("old.png")], true));
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("night.png", "old.png"));
+        var viewer = OpenViewer(cut, "night.png");
+        var session = Docked.Session!;
+        string? said = null;
+        session.Changed += () =>
+        {
+            if (session.HiddenNote is not { } note || said is not null) return;
+
+            said = note;
+            Task.Run(() => _mode.SetModeAsync(ContentMode.Sfw)).Wait(); // another window's thread
+        };
+
+        PressS(viewer);
+
+        await Wait.Until(() => said is not null && _mode.Mode == ContentMode.Sfw, "the switch");
+        said.Should().Be("night.png is hidden by your filters.");
+        await Wait.Until(() => session.HiddenNote is null, "the note to go");
+        await cut.InvokeAsync(() => { });
+        viewer.WaitForAssertion(() => viewer.Markup.Should().NotContain("night.png"));
     }
 
     // The mark hides the picture at once and brings it back when it fails: it is listed again by the time the sentence comes.

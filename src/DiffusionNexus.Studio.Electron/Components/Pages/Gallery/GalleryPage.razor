@@ -127,8 +127,9 @@
     // The tile of the star that was clicked is gone, and the keyboard focus with it.
     private bool _focusGrid;
 
-    // The content mode the selection, and with it an open viewer, was given its list in last.
-    private ContentMode _listMode;
+    // The content mode of the view whose list the selection, and with it an open viewer, was given last; null: none yet. Never the
+    // service's: another window may switch the mode while the list is handed over (review round 3 of #77).
+    private ContentMode? _listMode;
     private Func<GalleryItem, string?> _headingOf = _ => null;
     private Func<GalleryItem, string?> _groupOf = _ => null;
 
@@ -276,7 +277,6 @@
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
         _viewer.MarkRequested += OnMarkRequested;
         _viewer.FavoriteRequested += OnFavoriteRequested;
-        _listMode = ContentModes.Mode;
         Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
@@ -371,13 +371,19 @@
     private void OnSessionChanged() => Post(() =>
     {
         // Without a file to show there is no grid to tell the selection, and an open viewer, that they are gone.
-        if (Session.View is { Shown.Count: 0 } && Session.Selection.Total > 0) Session.Selection.SetItems([]);
+        var view = Session.View;
+        if (view is { Shown.Count: 0 } && Session.Selection.Total > 0)
+        {
+            Session.Selection.SetItems([]);
+            _listMode = view.Mode;
+        }
 
         // A switch of the mode that hides nothing of the list changes no list, so nobody has told the viewer. Its note may be about a
         // picture that had left the list before, and that SFW mode hides now (review round 2 of #77).
-        if (_listMode != ContentModes.Mode)
+        var mode = view is { Shown.Count: 0 } ? view.Mode : _drawn?.Mode;
+        if (_listMode != mode)
         {
-            _listMode = ContentModes.Mode;
+            _listMode = mode;
             _viewer?.GiveItemsAgain();
         }
 
@@ -385,7 +391,8 @@
         return PrepareAroundAsync();
     });
 
-    private void OnItemsChanged() => _listMode = ContentModes.Mode;
+    // While the grid takes the drawn view's list; an empty list is given by the page itself, above.
+    private void OnItemsChanged() => _listMode = _drawn?.Mode;
 
     // ---------- the marks ----------
 

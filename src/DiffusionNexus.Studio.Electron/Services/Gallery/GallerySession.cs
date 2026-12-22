@@ -275,8 +275,9 @@ public sealed class GallerySession(
     /// <summary>Looks at the folders again, and asks an open library again that could not be read.</summary>
     public Task RefreshAsync()
     {
-        // Without the lock: the page calls this before its first render, and an arrangement may hold it.
-        if (_knowledge.Status == GalleryKnowledgeStatus.Unreadable && database.Status == DatabaseStatus.Ready) AskTheLibrary();
+        // Never the lock on this thread: the page calls this before its first render, and an arrangement may hold it. Asking the
+        // library takes it.
+        if (_knowledge.Status == GalleryKnowledgeStatus.Unreadable && database.Status == DatabaseStatus.Ready) _ = Task.Run(AskTheLibrary);
 
         return list.RefreshAsync();
     }
