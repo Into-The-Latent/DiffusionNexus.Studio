@@ -199,7 +199,10 @@ Review round 1 (2026-12-22):
   a read that had begun before the save put the old answer back. An entry goes when its save fails, or with a read that started
   after its save had ended; a click number keeps an older save from speaking for a newer click.
 - The viewer asks for a mark instead of setting one, for the picture the click was made on.
-- The import's gallery batches hold 250 pictures instead of 1,000.
+- The import's gallery batches hold 250 pictures instead of 1,000. Measured with 30,600 ratings and 750,000 tags, that alone does not
+  make a mark's save quick: the slowest of ten took 7.5 to 10.8 s (13.6 s before), because the next batch takes the write lock
+  at once and SQLite asks for it only every 150 ms. The screen does not wait for it any more: 6 to 95 ms after the click. The whole
+  import takes about a quarter longer (129 s instead of 103 s).
 - What nobody checked is said for pictures and videos apart, without "yet". An open library that cannot be read is not said to be
   closed, and the viewer says that nothing is known instead of "Not checked yet".
 - Known limit: when a mark fails to be saved right after an earlier one of the same picture was, the picture shows the library's
