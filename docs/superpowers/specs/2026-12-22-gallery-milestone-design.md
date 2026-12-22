@@ -228,7 +228,31 @@ Review round 2 (2026-12-22):
 - Known limit: when a mark fails to be saved right after an earlier one of the same picture was, the picture shows the library's
   older answer until the read of the earlier one lands.
 
-### #76 to #84
+### #76 Sort, date range, groups, pictures or videos, tile size, search
+
+Parts: `GalleryViewSetting` and `GalleryArrange` (Core: the choices, and the filtering, sorting and grouping), the setting
+`galleryView`, `TileSize` of the shared grid, the pipeline in `GallerySession`, `GalleryToolbar`, `GallerySearchSource`.
+
+As built (2026-12-22): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Opens with "Last 3 months", newest first, and says nothing of what that hides | All time; whatever hides files is said with numbers, and "Show all" undoes it | Anti-goal: a filter that hides without a word |
+| Ranges count from the very minute, in UTC; "This Year" starts at 1 January in UTC | From local midnight, whole days | The first day of a range lost pictures by the hour |
+| Day headings are always dates ("Dec 22, 2026", in the PC's language) | "Today", "Yesterday", then "Dec 20", with the year when it is another one | The Recipes page's words |
+| "Week 51 (2026)", "output/portraits" | "Week 51, 2026", `output\portraits` | One way to write a heading; Windows paths |
+| Group by day to year only with a sort by date, by folder only with a sort by name | Every grouping with every sort | A grouping that vanishes with another choice surprises |
+| Date groups always newest first | They follow "Oldest first" | The sort is what the user asked for |
+| Nothing is remembered | Every choice is | |
+
+- Names are compared as text ("pic_10" before "pic_2"): no page of Studio compares the numbers in a name as numbers.
+- A picture hidden by a filter and by SFW mode counts as hidden by SFW mode alone.
+- The rows of a windowed Showcase are measured anew for another tile size and for another order of the same number of files, and the
+  first visible picture stays in view when the tile size changes: the plan expected the script to need nothing.
+- "Search your gallery for …" stands before the Civitai row, so on a page without a list Enter opens the Gallery when nothing else
+  matches; before #76 it opened Browse Civitai.
+
+### #77 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 

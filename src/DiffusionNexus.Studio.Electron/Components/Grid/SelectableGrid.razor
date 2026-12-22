@@ -433,9 +433,12 @@
 
         _tellScript |= !blocks.SequenceEqual(_blocks) || _laidOutFor != (Layout, TileSize);
         _laidOutFor = (Layout, TileSize);
+        var before = _blocks;
         _blocks = blocks;
         _sections = sections;
-        (_first, _last) = Clamp(_first, _last);
+        (_first, _last) = SamePlaces(before, _first, _last);
+        var (first, last) = SamePlaces(before, _wanted.First, _wanted.Last);
+        _wanted = (first, last, _wanted.PerItem);
 
         if (!ReferenceEquals(_preparedFor, Items))
         {
@@ -474,6 +477,33 @@
         var end = Math.Max(0, _blocks.Count - 1);
         first = Math.Clamp(first, 0, end);
         return (first, Math.Clamp(last, first, end));
+    }
+
+    /// <summary>
+    /// The blocks that hold the places in the list these blocks held. Another grouping cuts the list elsewhere (#76): the blocks
+    /// of twenty days, drawn as the first twenty of an ungrouped list, would be thousands of tiles.
+    /// </summary>
+    private (int First, int Last) SamePlaces(List<Block> before, int first, int last)
+    {
+        if (before.Count == 0 || _blocks.Count == 0) return Clamp(first, last);
+
+        first = Math.Clamp(first, 0, before.Count - 1);
+        var end = before[Math.Clamp(last, first, before.Count - 1)];
+        return Clamp(BlockAt(before[first].Start), BlockAt(end.Start + end.Count - 1));
+    }
+
+    /// <summary>The block a place in the list is in; the last one for a place the list does not have.</summary>
+    private int BlockAt(int place)
+    {
+        var (from, to) = (0, _blocks.Count - 1);
+        while (from < to)
+        {
+            var middle = (from + to) / 2;
+            if (place < _blocks[middle].Start + _blocks[middle].Count) to = middle;
+            else from = middle + 1;
+        }
+
+        return from;
     }
 
     private List<TItem> ToPrepare(int first, int last)

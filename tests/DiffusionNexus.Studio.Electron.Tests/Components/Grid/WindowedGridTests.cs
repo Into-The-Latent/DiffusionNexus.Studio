@@ -257,6 +257,31 @@ public class WindowedGridTests : BunitContext
         cut.FindAll(".sgrid > .sgrid-group > .sgrid-block").Select(b => b.Children.Length).Should().Equal(0);
     }
 
+    // #76: twenty small groups were drawn as twenty blocks of 120 when the grouping was switched off, and the other way round the
+    // view was all but empty until the script had measured.
+    [Fact]
+    public async Task AnotherGrouping_DrawsTheSamePlacesOfTheList()
+    {
+        Func<string, string?> byTen = x => x.EndsWith('0') ? "From " + x : null;
+        var cut = RenderGrid(Some(1000), p => p.Add(g => g.HeadingBefore, byTen));
+        await Near(cut, 20, 49);
+        Tiles(cut).Should().Equal(Some(500).Skip(200));
+
+        cut.Render(p => p.Add(g => g.HeadingBefore, null));
+        cut.FindAll(".sgrid-block.near").Select(b => b.GetAttribute("data-b")).Should().Equal("1", "2", "3", "4");
+        Tiles(cut).Should().Equal(Some(600).Skip(120));
+
+        cut.Render(p => p.Add(g => g.HeadingBefore, byTen));
+        Tiles(cut).Should().Equal(Some(600).Skip(120));
+
+        // One more at the start, in a group of its own: the others are what they were.
+        cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)["new0", .. Some(1000)]));
+        cut.FindAll(".sgrid-tile").Should().HaveCountLessThan(500);
+
+        cut.Render(p => p.Add(g => g.Items, Some(30)));
+        Tiles(cut).Should().Equal(Some(30).Skip(20), "the last block there is");
+    }
+
     // ---------- Prepare ----------
 
     private sealed class Preparing

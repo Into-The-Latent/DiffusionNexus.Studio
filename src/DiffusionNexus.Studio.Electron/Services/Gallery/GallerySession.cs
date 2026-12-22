@@ -176,6 +176,9 @@ public sealed class GallerySession(
     /// <summary>What the toolbar holds. The view follows a moment later: <see cref="GalleryView.Choices"/> says for what it was made.</summary>
     public GalleryViewSetting Choices => _choices;
 
+    /// <summary>What the page is narrowed by; empty for nothing. The view follows a moment later, as after a choice.</summary>
+    public string Search => _search;
+
     /// <summary>Why the choices made last could not be saved; null when they were.</summary>
     public string? ChoicesProblem => _choicesProblem;
 

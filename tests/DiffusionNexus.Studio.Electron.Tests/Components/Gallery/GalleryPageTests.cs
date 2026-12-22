@@ -1494,6 +1494,7 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(3));
         await DisposeComponentsAsync();
         Search.Narrows.Should().BeNull();
+        Session.Search.Should().BeEmpty("the box is empty when the page is opened again");
         Services.GetRequiredService<NavigationManager>().NavigateTo("lora-viewer");
         Search.Text.Should().BeEmpty();
         RenderWithTiles(8).FindAll(".search-note").Should().BeEmpty();
@@ -1506,13 +1507,11 @@ public class GalleryPageTests : BunitContext
         var cut = RenderEight();
         await Type(cut, "old");
         Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(3));
-        var arrangements = Session.Arrangements;
 
         await cut.InvokeAsync(() => Services.GetRequiredService<NavigationManager>().NavigateTo("lora-viewer"));
 
         Search.Text.Should().BeEmpty();
-        await cut.InvokeAsync(() => { });
-        Session.Arrangements.Should().Be(arrangements);
+        Session.Search.Should().Be("old");
     }
 
     [Fact]

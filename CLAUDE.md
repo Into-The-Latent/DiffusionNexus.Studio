@@ -16,7 +16,7 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 
 | Project | Role |
 |---|---|
-| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`), reading the gallery folders (`Gallery/`) |
+| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`), reading the gallery folders and filtering, sorting and grouping their files (`Gallery/`) |
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
 | `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`, the base-model catalog; a port of the old app's |
 | `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler, `Browse/`: the searching of Browse Civitai) |
@@ -94,6 +94,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     path clears the search; `Open` hands a text ("Show all") or a picked item over to the opened page.
   - **The same match rule in the source and on the page** (`LoraCardFilter.Matches`): the number in the list and the
     one in the page's note must agree. What else hides matches (the base-model filter) is said in the note.
+  - **The Gallery** (#76, `SearchKind.Gallery`) narrows by file name on its own page. Other pages' lists get one row, "Search your
+    gallery for …" (`GallerySearchSource`, a hand-over like "Search Civitai for …" and just before it), never a row per file: there
+    are tens of thousands, their names are machine-made, and only the window's session knows which are NSFW.
   - The input uses `@bind:get` / `@bind:set`, never `value` + `@oninput`: only a bind tells the renderer what the
     browser shows, so a late answer cannot put an older text back. A key renders the box alone. The prerendered box is
     disabled: the circuit's first render replaces it, and what was typed into it would be lost.
@@ -197,6 +200,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
       see any of it: check a change of it in a real browser, headless (the plan of #74, task 6).
     - `keepScroll` keeps a windowed grid's place by its first visible tile, not by the scroll offset.
     - A grid without `Windowed` renders exactly as before.
+  - **`TileSize`** (#76, px): the row height in Showcase, the least column width in Grid (`--tile` on the grid's element, read by
+    `.sgrid-grid` and by the page's own rule for it). Null: as before. The script takes another size, and another `keepScroll`
+    identity, for another list to measure, and keeps the first visible tile in view when the size changes.
   - The bar's frame ("N selected", "Select all N", "Clear") is always visible; module tools go in it:
     `DestinationMenu` (destinations only from `Destinations`; the Gallery's "Mark as…" too), `RatingBar`, `FavoriteToggle`.
 - **Image viewer** (slice 5, design `docs/superpowers/specs/2026-12-07-image-viewer-design.md`): every
@@ -397,7 +403,7 @@ same format**: both apps work on them side by side. There is no database and no 
 ## Gallery
 
 #74 (plan `docs/superpowers/plans/2026-12-22-gallery-page.md`, design `docs/superpowers/specs/2026-12-22-gallery-milestone-design.md`).
-Every picture and video of the switched-on gallery folders, newest first. **The folders are the data:** no database table, no
+The pictures and videos of the switched-on gallery folders. **The folders are the data:** no database table, no
 index file, and reading writes nothing into them.
 
 - **The page says "Reading your gallery" only while nothing is known** of the folders that are set: a look over other folders than the
@@ -437,8 +443,9 @@ index file, and reading writes nothing into them.
   "sensitive" are safe, anything else is not), else **not checked, which counts as safe. That last rule is one constant,
   `UncheckedIsNsfw`,** because the owner has been asked whether to turn it round. A video has no rating, only a mark.
 - **The page draws, selects and opens `GalleryView.Shown`, never `Items`.** The session works the view out once per change (the
-  files, the library's answer, the mode), never in a render: what is shown, how many SFW mode hides, how many of the shown ones
-  are not checked. What is the same stays the same instance, so an import batch that says nothing new draws nothing.
+  files, the library's answer, the mode, the toolbar, the search, the day), never in a render: what is shown and in which order, the
+  groups, how many SFW mode and the filters hide, how many of the shown ones are not checked. What is the same stays the same
+  instance, so an import batch that says nothing new draws nothing, and nothing is worked out twice for the same `Basis`.
   - `GallerySession.View` is always of the mode as it is now: whoever asks first after a switch makes the new view, from memory.
   - A file the session has not seen is judged before it is in a view, also when nobody has heard of the new list yet.
 - **While the library cannot be asked, SFW mode shows no picture:** "Opening your library", or why it could not be opened or read (a
@@ -456,7 +463,23 @@ index file, and reading writes nothing into them.
     Closing Studio in that time loses it.
 - What nobody checked is counted apart for pictures and videos: no tagger looks at a video.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
-- Not there yet: search, sort, filters (#76), favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).
+- **The toolbar** (#76, plan `docs/superpowers/plans/2026-12-22-gallery-toolbar.md`; `GalleryToolbar`, a row between the notes and
+  the selection bar): sort, date range, groups, pictures or videos, "Include sub-folders", tile size.
+  - **The pipeline, in this order:** all files → the content mode → the user's filters (sub-folders, kind, date, search) → the sort →
+    the groups. `GalleryArrange` (Core) does all but the mode; `GallerySession` calls it on the thread pool. Only a switch of the
+    mode and a mark are worked out where they are asked for: what SFW mode hides must be gone at once.
+  - **Every number is a file of the enabled gallery folders, and they add up:** all = hidden by SFW mode + hidden by the filters +
+    shown. A file is counted once, by the first filter that hides it. The filters never see, count or name what SFW mode hides.
+  - What the filters hide is said in one line (`.ga-filtered`, `GalleryWords.FilteredText`) with "Show all", which undoes every
+    filter and the search and leaves the sort, the groups and the tile size. A filter that is added needs its number there.
+  - Every choice saves itself into one key, `galleryView`; each field that is missing or unknown is its own default. The slider saves
+    when it is let go (`change`), the tiles follow it at each step (`input`). The search text is never saved.
+  - Dates are the creation time in the PC's local time; ranges start at local midnight. A timer makes the view new at midnight.
+  - A group's grid key is its label, never the heading with the count. Two gallery folders of one name are one group.
+  - The controls' `@key` changes only when a value comes from elsewhere ("Show all"): keyed by the value, a select would lose the
+    keyboard focus at each arrow key.
+  - The place `keepScroll` keeps belongs to one arrangement (layout, choices, search), not to a tile size.
+- Not there yet: favourites (#77), generation data (#78), deleting and copying (#79), "Add to" (#80).
 
 ## Settings: folders and keys
 
