@@ -797,7 +797,7 @@ public sealed class GallerySessionTests : IDisposable
 
             if (i == clicks.Length) break;
             saves.Release();
-            await clicks[i];
+            await clicks[i].WaitAsync(TimeSpan.FromSeconds(10));
             await Task.Delay(30);
             IsShown("new.png").Should().BeFalse($"after save {i + 1}");
         }
@@ -836,12 +836,12 @@ public sealed class GallerySessionTests : IDisposable
         var second = _session.MarkAsync([item], true);
 
         saves.Release();
-        (await first).Should().NotBeNull();
+        (await first.WaitAsync(TimeSpan.FromSeconds(10))).Should().NotBeNull();
         IsShown("new.png").Should().BeFalse("the second click is not decided yet");
 
         _marks.SaveError = null;
         saves.Release();
-        (await second).Should().BeNull();
+        (await second.WaitAsync(TimeSpan.FromSeconds(10))).Should().BeNull();
         IsShown("new.png").Should().BeFalse();
         _session.MarkProblem.Should().BeNull();
     }

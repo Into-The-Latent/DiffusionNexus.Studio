@@ -753,6 +753,32 @@ public class GalleryPageTests : BunitContext
         Badged(cut).Should().HaveCount(3);
     }
 
+    // As an undocked viewer asks: on its own thread, so nothing but the page's answer draws it again.
+    [Fact]
+    public async Task TheViewersLine_WaitsForNoFile()
+    {
+        FiveFiles();
+        var read = Session.SizeOf;
+        Session.SizeOf = media => media.Name == "new.png" ? new PictureSize(null, false) : read(media);
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Badged(cut).Should().HaveCount(2));
+        cut.FindAll(".sgrid-tile")[2].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+        await Task.Delay(100); // whatever opening it still asks for
+        using var held = new ManualResetEventSlim();
+        Session.SizeOf = _ =>
+        {
+            held.Wait(TimeSpan.FromSeconds(10));
+            return new PictureSize(null, false);
+        };
+
+        await Task.Run(() => Docked.Session!.RequestMark(Docked.Session.Current!, true));
+
+        viewer.WaitForAssertion(() => viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark"), TimeSpan.FromSeconds(3));
+        held.Set();
+    }
+
     [Fact]
     public async Task AMarkAskedForInAViewerThatWasClosed_ChangesNothing()
     {

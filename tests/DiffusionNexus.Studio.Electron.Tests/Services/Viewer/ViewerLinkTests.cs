@@ -122,6 +122,8 @@ public class ViewerLinkTests
         session.RequestMark(A, true);
         asked.Should().Equal((first, (bool?)true), (second, (bool?)null));
 
+        // The session itself is silent: an undocked viewer may ask before the page has heard that it was closed.
+        session.MarkRequested += (item, isNsfw) => asked.Add((item, isNsfw));
         session.Close();
         session.RequestMark(first, false);
         asked.Should().HaveCount(2);
