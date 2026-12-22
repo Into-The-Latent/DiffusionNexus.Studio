@@ -541,23 +541,20 @@
             followed.Refresh();
         }
 
-        // It may take its time (a big file, a slow drive, the files of pictures that were stepped over): nothing else waits for it.
-        // Not of a blurred picture (#89): the viewer says nothing of it, and unblurring it leads here again.
-        var made = Session.LoadGenerationAsync(current, () => !followed.IsClosed && ReferenceEquals(followed.Current, current) && !current.IsBlurred);
-
+        // Each of them may take its time (a big file, a drive that does not answer): none waits for the others.
+        // How it was made not of a blurred picture (#89): the viewer says nothing of it, and unblurring it leads here again.
         var (items, index) = (followed.Items, followed.Index);
         await Task.WhenAll(
-            Session.PrepareAsync([.. Enumerable.Range(index - 1, 3).Where(i => i >= 0 && i < items.Count).Select(i => items[i]).OfType<GalleryItem>()]),
-            Session.LoadTagsAsync(current));
-        DrawWhatIsNew();
-        await made;
-        DrawWhatIsNew();
+            DrawAfter(Task.WhenAll(Session.PrepareAsync([current]), Session.LoadTagsAsync(current))),
+            DrawAfter(Session.LoadGenerationAsync(current, () => !followed.IsClosed && ReferenceEquals(followed.Current, current) && !current.IsBlurred)),
+            Session.PrepareAsync([.. new[] { index - 1, index + 1 }.Where(i => i >= 0 && i < items.Count).Select(i => items[i]).OfType<GalleryItem>()]));
 
         // It was drawn without its size (a jump to the end), without its tags or how it was made, or from what was known before:
         // once more. Only when there is something new to draw: a picture that is locked gives the same answer however often it is
         // asked for.
-        void DrawWhatIsNew()
+        async Task DrawAfter(Task load)
         {
+            await load;
             if (ReferenceEquals(followed.Current, current) && Viewed.Of(current) != _viewed) followed.Refresh();
         }
     }

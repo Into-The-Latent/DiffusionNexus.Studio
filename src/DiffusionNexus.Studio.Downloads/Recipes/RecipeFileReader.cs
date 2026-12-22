@@ -18,7 +18,9 @@ public enum RecipeFileFormat
 /// for a JPEG, its EXIF UserComment).
 /// </summary>
 /// <param name="ParametersFromExif">The <c>parameters</c> text is an EXIF comment: a camera may have written it (#78).</param>
-internal sealed record RecipeFileText(RecipeFileFormat Format, IReadOnlyDictionary<string, string> Texts, bool ParametersFromExif = false);
+/// <param name="IsLeftOut">A text the readers use is in the file and was too long to be read.</param>
+internal sealed record RecipeFileText(
+    RecipeFileFormat Format, IReadOnlyDictionary<string, string> Texts, bool ParametersFromExif = false, bool IsLeftOut = false);
 
 /// <summary>
 /// Reads the generation texts of a downloaded Civitai original (#628). The format comes from the
@@ -64,7 +66,7 @@ internal static class RecipeFileReader
     private static RecipeFileText ReadPng(string filePath)
     {
         var isFromExif = false;
-        var texts = PngChunkReader.ReadTextChunks(filePath);
+        var texts = PngChunkReader.ReadTextChunks(filePath, out var isLeftOut);
         if (!texts.ContainsKey("parameters")
             && ReadPngExifChunk(filePath) is { } tiff
             && JpegExifReader.ReadUserCommentFromTiff(tiff) is { } comment)
@@ -72,7 +74,7 @@ internal static class RecipeFileReader
             texts["parameters"] = comment;
             isFromExif = true;
         }
-        return new RecipeFileText(RecipeFileFormat.Png, texts, isFromExif);
+        return new RecipeFileText(RecipeFileFormat.Png, texts, isFromExif, isLeftOut);
     }
 
     /// <summary>The data of the first <c>eXIf</c> chunk, or null. Image data chunks are skipped, not read.</summary>
@@ -82,12 +84,15 @@ internal static class RecipeFileReader
         using var reader = new BinaryReader(stream);
         stream.Seek(8, SeekOrigin.Begin);
         Span<byte> header = stackalloc byte[8];
-        while (stream.Position + 8 <= stream.Length)
+
+        // Asked once, as in PngChunkReader.
+        var end = stream.Length;
+        for (var chunks = 0; chunks < PngChunkReader.MaxChunks && stream.Position + 8 <= end; chunks++)
         {
             stream.ReadExactly(header);
             var length = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header);
             var type = header[4..8];
-            if (length < 0 || stream.Position + length > stream.Length) return null;
+            if (length < 0 || stream.Position + length > end) return null;
             if (type.SequenceEqual("eXIf"u8)) return length <= JpegExifReader.MostBytes ? reader.ReadBytes(length) : null;
             if (type.SequenceEqual("IEND"u8)) return null;
             stream.Seek(length + 4, SeekOrigin.Current); // data + CRC

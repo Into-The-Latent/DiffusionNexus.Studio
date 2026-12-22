@@ -520,7 +520,11 @@ index file, and reading writes nothing into them.
   the system's reason; one of the readers with a fixed sentence, because theirs hold the parser's words ("BytePositionInLine: 46").
   - **The reads run one after the other, and one that has not started is dropped when its picture left the screen** (review round 1:
     stepping over 59 slow files had 58 reads running). The page asks `LoadGenerationAsync` with the question whether the picture is
-    still wanted. Nothing waits for it: the size and the tags are drawn first.
+    still wanted. Nothing waits for it, nor it for anything: the picture's size and tags, its generation data and its neighbours' sizes
+    are read apart, and each is drawn when it is there (`GalleryItem.PutTogether`).
+  - **A read has 2 seconds** (`GenerationLimit`, review round 2). One that takes longer answers `TookTooLong`: the panel says that the data
+    could not be read, and the next picture gets its turn, also when a network drive does not answer. That answer is kept as long as
+    the file is the same, because it would take as long again.
   - `GalleryItem.Info` belongs to one `File`: as soon as the file is another one it is null, and the next look at it reads again.
     Callers that ask at once share one read.
   - **A file that could not be read is said and never kept:** whoever asks next reads again. The item keeps the instance as long as
@@ -1167,16 +1171,25 @@ with their weights and whether they are installed.
   never in it: that record is `recipe.json`, whose layout both apps share. What a gallery needs and a recipe does not is decided
   there, not in the readers:
   - An EXIF comment that by itself gives not one setting (a camera's, "Screenshot", or the user's own words) is taken out before the
-    readers get the texts, whatever workflow is beside it. A settings text that is a JSON object and gives no setting (SwarmUI's) is no
-    prompt either: there is data, and it "could not be read".
-  - **The ported readers walk a text again and again, so none that would keep them busy reaches them** (review round 1): at most 64,000
-    characters of settings, 1,000,000 of a graph, 1,000 nodes, and two products (`MaxGraphWalk`, `MaxHashWalk`). What else the file
-    holds is still read. A new walk in a reader needs its worst case measured against these limits: under a second.
+    readers get the texts, whatever workflow is beside it.
+  - **A settings text that is a JSON object never reaches the readers** (review round 2: a `<lora:…>` tag in the middle made the whole of
+    it a prompt). In a PNG's `parameters` it is generation data of another program and "could not be read"; in an EXIF comment only
+    SwarmUI's is (`sui_image_params`), any other is a phone's and counts for nothing.
+  - **The time limit is what keeps a file from costing more than its share, not the limits in front of the readers.** The ported readers
+    walk a text again and again, and a new shape beat every set of limits so far (review rounds 1 and 2). `Read(path, limit)`
+    (`TimedReads`) reads on a thread of its own and gives up when the time is over; the thread ends by itself, and while four such are
+    alive none is started. It has the usual priority as long as somebody waits, and the lowest after that: at the lowest from the start
+    an ordinary picture took more than 2 s on a PC whose cores were all busy.
+  - The limits (64,000 characters of settings, 1,000,000 of a graph, 1,000 nodes, 512 properties of a node, 64 characters of an id,
+    `MaxGraphWalk`, `MaxHashWalk`) keep the known shapes short, also for whoever reads without a time limit. What else the file holds is
+    still read, and a text that was left out is never "no generation data".
 - **Faults of the ported readers that were fixed for the gallery, which holds any file** (#78; they hold for the recipes too): a chunk
   length that cannot be true ends the reading (it looped for ever); a compressed iTXt chunk is inflated, a plain one with that flag is
-  taken as it is; one text is at most 8 MB, also inflated, all of a file 32 MB in 1,024 chunks (a picture under 1 MB took 5 GB of
-  memory); of a JPEG the first 4 MB are read; "1,5" is no number (it was 15). They open files with `AtomicFile.OpenRead`, which shares
-  them: Studio is never why a file cannot be written, renamed or deleted.
+  taken as it is; one text is at most 8 MB, also inflated, a compressed one 2 MB as it stands, all of a file 32 MB in 1,024 chunks
+  (a picture under 1 MB took 5 GB of memory), and after 1,000,000 chunks of any kind the reading ends; the tracer and the hashes look
+  things up instead of walking the list for each LoRA, with the same answers; of a JPEG the first 4 MB are read; "1,5" is no number (it was 15). They open files with `AtomicFile.OpenRead`, which shares
+  them: Studio is never why a file cannot be written, renamed or deleted. **Ask such a stream for its `Length` once, never in a loop:** for a
+  file shared for writing it is a call to Windows each time (200,000 chunks took 6 s).
 - **Never guess:** a value that was not read is null in the data and "unknown" on the page; no default weight, sampler or
   size. A LoRA used twice shows both weights ("weight 1 / 0.8").
 - **The sources, in the old app's order:** the original file (ComfyUI graph or the settings text; PNG, JPEG, a PNG's

@@ -376,6 +376,7 @@ As built (2026-12-22): as planned. What differs from the old app:
 - The sentence for a file that cannot be opened gives the system's reason and names the file, never its folder. When the readers fail on
   what is in a file, the panel says only "The generation data in this file could not be read.", without the parser's technical text.
 - A file that cannot be read is tried again each time the viewer shows it or the page hears of a change; the same answer draws nothing.
+- Reading a file's data may take 2 seconds. After that the panel says that it could not be read, and that answer stays until the file changes.
 
 Measured headless in a debug build, a gallery of 2,262 files:
 
@@ -386,6 +387,7 @@ Measured headless in a debug build, a gallery of 2,262 files:
 | Files read for the list | 0 |
 | 200 steps with the arrow key held (9.3 s) | 200 files read, each once (a read that has not started when its picture leaves is dropped); the last picture's panel 2 ms after the key went up; 20 steps back read none |
 | A PNG of 925 KB whose text inflates to 950 MB | the process went from 86 to 104 MB; the text behind it is shown |
+| A file that takes 5 s to be read (31 MB of slow compressed text) | the panel says so after 2.0 s, the next picture's panel is there after 33 ms, the process is idle about 7 s later; looked at again it is not read again |
 | A file another program holds, open for 3 s | read twice when it was opened, then not at all; the viewer was not drawn again |
 
 Known limits:
@@ -397,11 +399,18 @@ Known limits:
 - Samplers the tracer does not know (custom sampler nodes) give no prompt from the graph; the LoRA scan still finds the LoRAs, except
   those of "Lora Loader Stack (rgthree)", which are never shown, whatever the sampler.
 - The prompt is shown as the readers give it: `<lora:…>` tags are taken out and line breaks collapsed, as in the old app.
-- Limits, far above any real picture: a text over 8 MB (also inflated), more than 32 MB or 1,024 texts in one file, an EXIF block behind
-  the first 4 MB. What is over them is not looked at. A settings text over 64,000 characters, a workflow over 1,000,000 characters or
-  1,000 nodes, or one with so many links or LoRAs that reading it would take longer than about a second: "The generation data in this file
-  could not be read." unless the file holds something else.
+- Limits, far above any real picture: a text over 8 MB (also inflated) or over 2 MB compressed, more than 32 MB or 1,024 texts in one file, a
+  settings text over 64,000 characters, a workflow over 1,000,000 characters, 1,000 nodes, 512 properties of one node or 64 characters of
+  an id, or one with very many links or LoRAs: "The generation data in this file could not be read." unless the file holds something
+  else. What lies behind 1,000,000 chunks of a PNG or the first 4 MB of a JPEG is not looked at.
+- A workflow of more than 1,000,000 characters (for one, with a picture embedded in it as text) is not read, and then the picture's sampler,
+  seed and model are not shown either.
 - Settings another program writes as JSON (SwarmUI for one) are not read: "could not be read".
+- A drive that does not answer costs each of its pictures 2 seconds. After four of them no data is read, also not from other drives, until
+  one of those reads ends; a picture that is looked at then gets its data at the next look. The sizes and the small pictures have no
+  such limit.
+- The time limit is the Gallery's. A recipe is read without one: a file made to be slow (32 MB of compressed text that inflates to
+  nothing) takes about 5 s there.
 - A seed above 2^63 − 1 gets no row.
 - A JPEG whose read fails after its first bytes says "No generation data in this file", and that answer is kept until the file changes.
 - A VAE is read and not shown. A file that names nothing else shows its size alone.
@@ -410,13 +419,34 @@ Known limits:
 Review round 1 (2026-12-22):
 
 - **A picture under 1 MB took about 5 GB of memory** when the viewer opened it: a compressed text was inflated without a limit.
-- **A text of 1 to 2 MB kept a thread busy for a minute or more.** At the limits the worst texts known take 0.06 to 0.9 s in a debug build.
+- **A text of 1 to 2 MB kept a thread busy for a minute or more.** The limits of this round did
+  not hold for every shape: round 2.
 - **The user's own EXIF comment was shown as the prompt** when the PNG also held a workflow, and a workflow's prompt was thrown away when a
   comment was there too.
 - Files are opened sharing everything: while Studio read one, it could not be deleted, renamed or written.
 - A slow read held back the picture's proportions and tags, and stepping over slow files had all their reads running at once.
 - "CFG scale: 1,5" was read as 15; numbers show the decimals they have; a LoRA row "None" is no LoRA.
 - A clipboard that fails is said on the button and no longer stops the window. Undocking keeps the side hidden.
+
+Review round 2 (2026-12-22):
+
+- **Five new shapes took 4 to 31 s within all limits.** Now every read has a time limit, the two slow spots of the readers are fixed, and
+  more cheap limits were added. In a release build, read without the time limit:
+
+| File | Before | Now | What stopped it |
+|---|---|---|---|
+| One node with 185,000 inputs | 5 to 6 s | 0.06 s | 512 properties |
+| One node with 185,000 properties | 5 to 6 s | 0.04 s | 512 properties |
+| A node id of 900,000 characters | 3.6 s | 0.05 s | 64 characters |
+| A LoRA stack node of 59,000 rows | 31 s | 0.01 s | 512 properties; without that limit 0.2 s |
+| 50 LoRAs with long names against a long list of hashes | 6 s | 0.01 s | the look-up |
+| 2,690 LoRA tags against a long `Hashes` list | 2 to 3 s | 0.06 s | the look-up |
+| The same against `Lora hashes` | 2 to 3 s | 0.06 s | the look-up |
+
+- **A PNG of 200,000 small chunks took 6 s** since the files are shared: 0.05 s now, 800,000 of them 0.2 s.
+- **JSON settings with a LoRA tag in them were still shown as the prompt,** and a phone's JSON comment "could not be read".
+- A text flagged as compressed was lost when it began like a compressed one ("(realistic", "80s"), and a workflow over 8 MB was "no
+  generation data".
 
 ### #89 In SFW mode, what nobody has checked is blurred
 

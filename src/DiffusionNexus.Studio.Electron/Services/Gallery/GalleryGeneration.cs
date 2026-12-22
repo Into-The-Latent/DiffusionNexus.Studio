@@ -25,7 +25,7 @@ internal static class GalleryGeneration
             GenerationReadState.KindNotRead => KindNotReadNote,
             GenerationReadState.NotReadable when read.IsFileFault => $"The file could not be read: {read.Error}",
             // The readers' own sentence holds the parser's words ("LineNumber: 0 | BytePositionInLine: 46"): nothing for the screen.
-            GenerationReadState.NotReadable => NotUnderstoodNote,
+            GenerationReadState.NotReadable or GenerationReadState.TookTooLong => NotUnderstoodNote,
             _ => null
         };
         if (note is not null) return new GenerationInfo("", null, null, NoLoras, null, null, null, Note: note);
