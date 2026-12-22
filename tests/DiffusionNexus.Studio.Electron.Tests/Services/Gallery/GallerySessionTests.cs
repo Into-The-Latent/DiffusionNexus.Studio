@@ -2148,16 +2148,24 @@ public sealed class GallerySessionTests : IDisposable
         await other.StartAsync();
         await Wait.Until(() => other.View!.Knowledge.IsKnown, "what the library knows");
 
-        _session.UnblurAll();
+        // A new file makes the other window decide anew.
         _session.Unblur([Item("new.png")]);
+        _marks.Rate(_fixture.Picture("later.png", minutes: 9), "general");
         await _list.RefreshAsync();
-        other.View!.Blurred.Should().Be(3, "another window decides for itself");
+        other.View!.Items.Should().HaveCount(7);
+        other.View.Items.Single(i => i.Title == "new.png").IsBlurred.Should().BeTrue("another window decides for itself");
+
+        _session.UnblurAll();
+        _fixture.Picture("last.png", minutes: 10);
+        await _list.RefreshAsync();
+        other.View!.Items.Should().HaveCount(8);
+        other.View.Items.Where(i => i.IsBlurred).Select(i => i.Title).Should().Contain(["last.png", "new.png", "clip.mp4", "other.png"]);
 
         // As after a restart: a new session on the same settings and the same library.
         using var later = NewSession(_list);
         await later.StartAsync();
         await Wait.Until(() => later.View!.Knowledge.IsKnown, "what the library knows");
-        later.View!.Blurred.Should().Be(3);
+        later.View!.Items.Where(i => i.IsBlurred).Select(i => i.Title).Should().Contain(["last.png", "new.png", "clip.mp4", "other.png"]);
         _marks.Saved.Should().BeEmpty();
     }
 
