@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 
 namespace DiffusionNexus.Studio.Core.Settings;
@@ -35,6 +36,15 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
     private const string DownloadsAtOnceKey = "downloadsAtOnce";
     private const string BrowseCivitaiFilterKey = "browseCivitaiFilter";
     private const string GalleryLayoutKey = "galleryLayout";
+    private const string GalleryViewKey = "galleryView";
+
+    // Inside galleryView.
+    private const string GallerySortKey = "sort";
+    private const string GalleryDateKey = "date";
+    private const string GalleryGroupKey = "group";
+    private const string GalleryKindsKey = "kinds";
+    private const string GallerySubFoldersKey = "includeSubFolders";
+    private const string GalleryTileSizeKey = "tileSize";
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -124,7 +134,8 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadFlag(settingsObject, LoraSortByCategoryKey, unusable: true),
             ReadDownloadsAtOnce(settingsObject),
             ReadBrowseFilter(settingsObject),
-            ReadEnum(settingsObject, GalleryLayoutKey, missing: GalleryLayout.Showcase, unusable: GalleryLayout.Showcase));
+            ReadEnum(settingsObject, GalleryLayoutKey, missing: GalleryLayout.Showcase, unusable: GalleryLayout.Showcase),
+            ReadGalleryView(settingsObject));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -176,6 +187,20 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
 
     public Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default) =>
         SaveKeyAsync(GalleryLayoutKey, layout.ToString(), replaceUnusableFile: false, ct);
+
+    public Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        return SaveKeyAsync(GalleryViewKey, new JsonObject
+        {
+            [GallerySortKey] = view.Sort.ToString(),
+            [GalleryDateKey] = view.Date.ToString(),
+            [GalleryGroupKey] = view.Group.ToString(),
+            [GalleryKindsKey] = view.Kinds.ToString(),
+            [GallerySubFoldersKey] = view.IncludeSubFolders,
+            [GalleryTileSizeKey] = view.TileSize,
+        }, replaceUnusableFile: false, ct);
+    }
 
     // Refused before anything is written when a load could not read it back: ReadBrowseFilter drops the whole filter for an
     // empty word or name.
@@ -463,6 +488,33 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
         catch (JsonException)
         {
             return null;
+        }
+    }
+
+    // Field by field, unlike Browse Civitai's filter: each choice shows something sensible on its own, so a grouping a later
+    // build adds does not cost this one's user the sort order. Never a reset.
+    private static GalleryViewSetting ReadGalleryView(JsonObject document)
+    {
+        var defaults = GalleryViewSetting.Default;
+        if (document[GalleryViewKey] is not JsonObject view) return defaults;
+
+        try
+        {
+            return new GalleryViewSetting(
+                ReadEnum(view, GallerySortKey, missing: defaults.Sort, unusable: defaults.Sort),
+                ReadEnum(view, GalleryDateKey, missing: defaults.Date, unusable: defaults.Date),
+                ReadEnum(view, GalleryGroupKey, missing: defaults.Group, unusable: defaults.Group),
+                ReadEnum(view, GalleryKindsKey, missing: defaults.Kinds, unusable: defaults.Kinds),
+                ReadFlag(view, GallerySubFoldersKey, unusable: defaults.IncludeSubFolders),
+                // A number that is none of the slider's steps becomes the nearest one.
+                view[GalleryTileSizeKey] is JsonValue size && size.GetValueKind() == JsonValueKind.Number && size.TryGetValue<int>(out var px)
+                    ? px
+                    : defaults.TileSize);
+        }
+        catch (ArgumentException)
+        {
+            // A choice that is there twice: the object throws at its first use.
+            return defaults;
         }
     }
 

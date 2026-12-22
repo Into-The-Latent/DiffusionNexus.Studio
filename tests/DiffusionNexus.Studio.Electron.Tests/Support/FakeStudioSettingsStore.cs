@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 
@@ -127,6 +128,21 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
         SavedLayouts.Add(layout);
         Settings = Settings with { GalleryLayout = layout };
+    }
+
+    /// <summary>What the Gallery's toolbar held at each save, in order.</summary>
+    public List<GalleryViewSetting> SavedGalleryViews { get; } = [];
+
+    public async Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            throw SaveError;
+
+        if (SaveGate is { } gate)
+            await gate.Task.WaitAsync(ct);
+
+        SavedGalleryViews.Add(view);
+        Settings = Settings with { GalleryView = view };
     }
 
     /// <summary>Every Browse Civitai filter saved, in order.</summary>

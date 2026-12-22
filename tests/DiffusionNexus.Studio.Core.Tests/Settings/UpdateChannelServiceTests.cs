@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 using FluentAssertions;
@@ -211,6 +212,9 @@ public class UpdateChannelServiceTests
 
         public Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the Gallery's layout.");
+
+        public Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the Gallery's toolbar.");
 
         public Task SaveBrowseCivitaiFilterAsync(BrowseFilterSetting filter, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save Browse Civitai's filter.");
