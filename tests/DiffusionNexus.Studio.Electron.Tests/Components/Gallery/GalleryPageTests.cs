@@ -184,6 +184,26 @@ public class GalleryPageTests : BunitContext
         cut.Find(".ga-empty").TextContent.Should().Be(text);
     }
 
+    // Review round 3: it said "No gallery folder is set." for as long as the first folder was read.
+    [Fact]
+    public async Task TheFirstFolder_IsReadUnderTheWaitingLine()
+    {
+        _settings.Settings = GalleryFixture.SettingsWith();
+        var cut = RenderPage();
+        Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().StartWith("No gallery folder is set."));
+
+        _fixture.Picture("a.png");
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
+        _hold = new ManualResetEventSlim();
+        var look = cut.InvokeAsync(() => _list.RefreshAsync());
+
+        Eventually(cut, () => cut.Find(".ga-waiting").TextContent.Should().Be("Reading your gallery"));
+        cut.FindAll(".ga-empty").Should().BeEmpty();
+        _hold.Set();
+        await look;
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(1));
+    }
+
     // Review round 2: "yet" was said under a note that folders could not be read.
     [Fact]
     public async Task WithoutAPicture_WhereFoldersCouldNotBeRead_ItSaysWhatItKnows()
@@ -642,6 +662,90 @@ public class GalleryPageTests : BunitContext
         await Refreshed(cut);
 
         Eventually(viewer, () => viewer.Find(".viewer-empty").TextContent.Should().Be("There is nothing to show any more."));
+    }
+
+    // Review round 3: the files may well be there.
+    [Fact]
+    public async Task AGalleryThatCannotBeRead_IsNotSaidToBeGoneInTheViewer()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        cut.Find(".sgrid-tile").DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.PathOf("gone"));
+        await Refreshed(cut);
+
+        Eventually(viewer, () => viewer.Find(".viewer-empty").TextContent.Should().Be(
+            "There is nothing to show right now: some gallery folders could not be read."));
+    }
+
+    // Review round 3: a step to a picture that stays locked is drawn once.
+    [Fact]
+    public async Task AStepToAPictureThatStaysLocked_IsDrawnOnce()
+    {
+        _fixture.Picture("a.png", minutes: 2);
+        using var locked = new FileStream(_fixture.Picture("b.png", minutes: 1), FileMode.Open, FileAccess.Read, FileShare.None);
+        var cut = RenderWithTiles(2);
+        cut.FindAll(".sgrid-tile")[0].DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        var session = Docked.Session!;
+        await Task.Delay(100);
+        var draws = 0;
+        session.Changed += () => Interlocked.Increment(ref draws);
+
+        session.Next();
+        await Task.Delay(200);
+        var drawn = Volatile.Read(ref draws);
+
+        // The page goes while the file is still locked, so a rule that broke fails this test and does not run on.
+        await DisposeComponentsAsync();
+        drawn.Should().Be(1);
+    }
+
+    // Review round 3: opening it again draws nothing, so it must not count as drawn with what is known by then.
+    [Fact]
+    public async Task ThePictureThatIsOpen_OpenedAgain_GetsItsProportions()
+    {
+        var path = _fixture.Picture("a.png", width: 30, height: 10);
+        IRenderedComponent<IComponent> cut;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            cut = RenderWithTiles(1);
+            cut.Find(".sgrid-tile").DoubleClick();
+            Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        }
+
+        await cut.InvokeAsync(() => { });
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Docked.Session!));
+        viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:1;");
+
+        cut.Find(".sgrid-tile").DoubleClick();
+
+        Eventually(viewer, () => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:3;"));
+    }
+
+    // Review round 3: the end of a look waited for the sizes around the open picture.
+    [Fact]
+    public async Task TheEndOfALook_IsDrawn_BeforeTheOpenPicturesNeighboursAreMeasured()
+    {
+        _fixture.Picture("a.png", minutes: 1);
+        var cut = RenderWithTiles(1);
+        cut.Find(".sgrid-tile").DoubleClick();
+        Eventually(cut, () => Docked.Session.Should().NotBeNull());
+        using var measured = new ManualResetEventSlim();
+        Session.SizeOf = _ =>
+        {
+            measured.Wait(TimeSpan.FromSeconds(10));
+            return new PictureSize((3, 1), true);
+        };
+
+        _fixture.Picture("b.png", minutes: 2);
+        await _list.RefreshAsync();
+
+        cut.WaitForAssertion(() => cut.Find(".ga-count").TextContent.Should().Be("2 pictures"), TimeSpan.FromSeconds(5));
+        measured.Set();
     }
 
     // A picture that cannot be measured is drawn as it is: asking for it forever would draw the viewer forever.

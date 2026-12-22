@@ -72,9 +72,9 @@ public sealed class DatasetPreviewsTests : IDisposable
         _previews.Dimensions(Media("photo.jpg")).Should().Be((100, 200));
     }
 
-    // Review round 2 of #74: "could not be read" was kept for good, as if the file were no picture.
+    // Rounds 2 and 3 of #74: Dimensions tries once, because the dataset viewer asks on every render; the Gallery's asks again.
     [Fact]
-    public void TheSizeOfAPictureThatIsLocked_IsReadOnceItIsFree()
+    public void AFailedRead_IsKeptForDimensions_AndTriedAgainByReadDimensions()
     {
         var path = _fixture.Picture(@"set\V1\a.png", 30, 10);
         var media = Media("a.png");
@@ -85,8 +85,9 @@ public sealed class DatasetPreviewsTests : IDisposable
             _previews.ReadDimensions(media).Should().Be(new PictureSize(null, WasRead: false));
         }
 
-        _previews.Dimensions(media).Should().Be((30, 10));
+        _previews.Dimensions(media).Should().BeNull("one try per file");
         _previews.ReadDimensions(media).Should().Be(new PictureSize((30, 10), WasRead: true));
+        _previews.Dimensions(media).Should().Be((30, 10), "an answer that came from the file is shared");
     }
 
     [Fact]

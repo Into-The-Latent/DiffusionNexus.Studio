@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
@@ -58,6 +59,9 @@ public sealed class GalleryList : IGalleryList
     // One look at a time, and at most one after it: a look that already began may miss what its caller just changed.
     private TaskCompletionSource<GalleryListState>? _running;
     private TaskCompletionSource<GalleryListState>? _next;
+
+    // The folders the last look read. Only the look itself uses it, and there is one at a time.
+    private IReadOnlyList<string> _lastRead = [];
 
     // Whether anybody ever wanted the list: before that, a change of the folders in the settings reads nothing.
     private bool _asked;
@@ -154,7 +158,17 @@ public sealed class GalleryList : IGalleryList
                 return Current with { Error = "Studio's settings could not be read, so the gallery folders are not known." };
 
             var paths = (folders ?? []).Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path).ToList();
+            var isSame = AreSame(paths, _lastRead);
+            _lastRead = paths;
             if (paths.Count == 0) return new GalleryListState(GalleryStatus.NoFolders, [], 0, 0, [], 0, null);
+
+            // Other folders than before: "no folder is set", or that there is nothing in them, is not true of these. A state with
+            // files stays; it shows something while the look runs.
+            if (!isSame && Current is { Files.Count: 0, Status: not GalleryStatus.NotRead })
+            {
+                Volatile.Write(ref _current, new GalleryListState(GalleryStatus.NotRead, [], 0, 0, [], 0, null));
+                RaiseChanged();
+            }
 
             var read = _read(paths);
             return new GalleryListState(
@@ -167,6 +181,9 @@ public sealed class GalleryList : IGalleryList
             return Current with { Error = ex.Message };
         }
     }
+
+    private static bool AreSame(IReadOnlyList<string> a, IReadOnlyList<string> b) =>
+        a.All(x => b.Any(y => FolderPaths.Same(x, y))) && b.All(x => a.Any(y => FolderPaths.Same(x, y)));
 
     // Records compare their lists by reference, so the lists are compared here; the files themselves compare by value.
     private static bool Same(GalleryListState a, GalleryListState b) =>

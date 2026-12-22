@@ -75,6 +75,7 @@
     internal const string NoFilesText = "No pictures or videos in your gallery folders yet.";
     internal const string NoFilesWhereReadText = "No pictures or videos in the folders that could be read.";
     internal const string NothingLeftText = "There is nothing to show any more.";
+    internal const string NothingReadText = "There is nothing to show right now: some gallery folders could not be read.";
     internal const string SfwText = "Studio does not know yet which gallery pictures are NSFW, so SFW mode hides none of them here.";
 
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
@@ -161,7 +162,7 @@
         _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [],
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone,
             // In SFW mode too, which hides nothing here yet: until #75 an empty viewer means that the files are gone.
-            whyEmpty: () => NothingLeftText);
+            whyEmpty: () => Session.View is { } view && IsIncomplete(view.State) ? NothingReadText : NothingLeftText);
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
 
@@ -220,13 +221,17 @@
         await Session.PrepareAsync([item]);
         if (_disposed || _viewer is not { } viewer) return;
 
-        _viewed = Viewed.Of(item);
+        var drawn = Viewed.Of(item);
         viewer.Open(item);
-        if (ReferenceEquals(_followed, viewer.Session)) return;
+        if (!ReferenceEquals(_followed, viewer.Session))
+        {
+            // Only a new viewer draws by being opened. An open one says so when it moves, and draws nothing for the picture it shows.
+            _viewed = drawn;
+            if (_followed is not null) _followed.Changed -= OnViewerMoved;
+            _followed = viewer.Session;
+            if (_followed is not null) _followed.Changed += OnViewerMoved;
+        }
 
-        if (_followed is not null) _followed.Changed -= OnViewerMoved;
-        _followed = viewer.Session;
-        if (_followed is not null) _followed.Changed += OnViewerMoved;
         await PrepareAroundAsync();
     }
 
@@ -256,8 +261,9 @@
         : $"{item.Title} is no longer in your gallery folders";
 
     /// <summary>
-    /// Runs the work on the page's dispatcher and renders it, as LoraFoldersSection does: an event already on its way when the
-    /// page went does nothing, and never throws into the thread that raised it.
+    /// Renders the page on its dispatcher and then runs the work, which may read files and never holds the page back. As in
+    /// LoraFoldersSection, an event already on its way when the page went does nothing, and never throws into the thread that
+    /// raised it.
     /// </summary>
     private void Post(Func<Task> work)
     {
@@ -271,8 +277,8 @@
 
                 try
                 {
+                    StateHasChanged();
                     await work();
-                    if (!_disposed) StateHasChanged();
                 }
                 catch (Exception ex)
                 {

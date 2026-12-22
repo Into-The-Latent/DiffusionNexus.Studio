@@ -379,7 +379,9 @@ same format**: both apps work on them side by side. There is no database and no 
 Every picture and video of the switched-on gallery folders, newest first. **The folders are the data:** no database table, no
 index file, and reading writes nothing into them.
 
-- **The page says "Reading your gallery" only while nothing is known.** A known state, an empty one too, keeps its text and its
+- **The page says "Reading your gallery" only while nothing is known** of the folders that are set: a look over other folders than the
+  one before starts from `NotRead` when the list holds no files (review round 3), or "No gallery folder is set." would stand there while the
+  first folder is read. Otherwise a known state, an empty one too, keeps its text and its
   buttons while a further look runs (review round 2): every focus starts one, and a click that also brings the window to the front
   would find "Open Settings" gone before the mouse is up. A look is started and not awaited by the page, which renders when the
   look begins and when it ends.

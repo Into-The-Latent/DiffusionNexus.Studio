@@ -23,7 +23,7 @@ public sealed class DatasetPreviews(string folder)
     // Each decode needs the whole picture in memory: a few at a time, however many tiles ask.
     private readonly SemaphoreSlim _decodes = new(4, 4);
     private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _running = new();
-    private readonly ConcurrentDictionary<string, (int Width, int Height)?> _dimensions = new();
+    private readonly ConcurrentDictionary<string, PictureSize> _dimensions = new();
     private int _made;
 
     /// <summary>For the tests: how many previews were made.</summary>
@@ -61,11 +61,18 @@ public sealed class DatasetPreviews(string folder)
     }
 
     /// <summary>Width and height as the picture is shown; null for a video or a file that is no picture. Reads only its header.</summary>
-    public (int Width, int Height)? Dimensions(DatasetMedia media) => ReadDimensions(media).Size;
+    /// <remarks>One try per file, whatever it brought: the dataset viewer asks on every render, on the window's thread.</remarks>
+    public (int Width, int Height)? Dimensions(DatasetMedia media)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+        if (media.IsVideo) return null;
+
+        return _dimensions.GetOrAdd(DatasetMediaKeys.KeyOf(media), _ => Measure(media)).Size;
+    }
 
     /// <summary>
-    /// <see cref="Dimensions"/>, and whether that is known for good. A file that cannot be read right now (another program is
-    /// writing it) is not: the next call reads it again.
+    /// <see cref="Dimensions"/> for a caller that may wait (the Gallery reads off the window's thread): a file that could not be
+    /// read, because another program is writing it, is read again.
     /// </summary>
     internal PictureSize ReadDimensions(DatasetMedia media)
     {
@@ -73,16 +80,22 @@ public sealed class DatasetPreviews(string folder)
         if (media.IsVideo) return new PictureSize(null, WasRead: true);
 
         var key = DatasetMediaKeys.KeyOf(media);
-        if (_dimensions.TryGetValue(key, out var known)) return new PictureSize(known, WasRead: true);
+        if (_dimensions.TryGetValue(key, out var known) && known.WasRead) return known;
 
+        var answer = Measure(media);
+        if (answer.WasRead) _dimensions[key] = answer;
+        return answer;
+    }
+
+    private static PictureSize Measure(DatasetMedia media)
+    {
         try
         {
             using var stream = Open(media.Path);
             using var codec = SKCodec.Create(stream);
-            (int, int)? size = codec is null ? null
-                : IsTurned(codec.EncodedOrigin) ? (codec.Info.Height, codec.Info.Width) : (codec.Info.Width, codec.Info.Height);
-            _dimensions[key] = size;
-            return new PictureSize(size, WasRead: true);
+            if (codec is null) return new PictureSize(null, WasRead: true);
+            return new PictureSize(
+                IsTurned(codec.EncodedOrigin) ? (codec.Info.Height, codec.Info.Width) : (codec.Info.Width, codec.Info.Height), WasRead: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -143,6 +143,48 @@ public sealed class GalleryListTests : IDisposable
         (await list.RefreshAsync()).FoldersNotRead.Should().Be(2);
     }
 
+    // Review round 3: the page said "No gallery folder is set." for as long as the first folder was read.
+    [Fact]
+    public async Task OtherFoldersThanBefore_AreNotKnown_UntilTheyAreRead()
+    {
+        using var hold = new SemaphoreSlim(1);
+        using var began = new SemaphoreSlim(0);
+        var list = new GalleryList(_settings, _folders, paths =>
+        {
+            began.Release();
+            hold.Wait();
+            hold.Release();
+            return GalleryFiles.Read(paths);
+        });
+        var (a, b) = (Directory.CreateDirectory(_fixture.PathOf("a")).FullName, Directory.CreateDirectory(_fixture.PathOf("b")).FullName);
+
+        // What the list says while a look over these folders runs, and after it.
+        async Task<(GalleryStatus During, GalleryStatus After)> Look(params string[] folders)
+        {
+            _settings.Settings = GalleryFixture.SettingsWith(folders);
+            await hold.WaitAsync();
+            var look = list.RefreshAsync();
+            await began.WaitAsync();
+            var during = list.Current.Status;
+            hold.Release();
+            return (during, (await look).Status);
+        }
+
+        _settings.Settings = GalleryFixture.SettingsWith();
+        (await list.RefreshAsync()).Status.Should().Be(GalleryStatus.NoFolders);
+
+        (await Look(a)).Should().Be((GalleryStatus.NotRead, GalleryStatus.Ready));
+        (await Look(a)).Should().Be((GalleryStatus.Ready, GalleryStatus.Ready), "these folders are known");
+        (await Look(a, b)).Should().Be((GalleryStatus.NotRead, GalleryStatus.Ready));
+        (await Look(b.ToUpperInvariant() + "/", a)).Should().Be((GalleryStatus.Ready, GalleryStatus.Ready), "the same ones, spelled differently");
+        (await Look(_fixture.PathOf("gone"))).Should().Be((GalleryStatus.NotRead, GalleryStatus.NoneReachable));
+        (await Look(_fixture.PathOf("gone"))).Should().Be((GalleryStatus.NoneReachable, GalleryStatus.NoneReachable));
+
+        _fixture.Picture("a.png");
+        await Look(_fixture.Root);
+        (await Look(a)).During.Should().Be(GalleryStatus.Ready, "files stay while other folders are read");
+    }
+
     [Fact]
     public async Task ALookThatFindsNothingNew_KeepsTheInstance_AndOnlySaysThatItLooks()
     {

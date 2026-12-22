@@ -164,9 +164,13 @@ Review round 2 (2026-12-22):
 
 - The page waits only while nothing is known. Before, the known empty states left the page at every focus, and with them the button
   a click was on.
-- The empty sentence and the viewer's say when folders could not be read, instead of that there is nothing.
+- The page's empty sentence, and the viewer's (for a picture that left and for an empty list, round 3), say when folders could not be
+  read, instead of that there is nothing.
 - `ViewerLink` takes `whyEmpty`: the Gallery's viewer never blames SFW mode until #75.
-- A picture that is locked at its first read is asked again.
+- A picture that is locked at its first read is asked again. Only by the Gallery, which reads off the window's thread: `Dimensions`,
+  which the dataset viewer asks on every render, keeps to one try per file (round 3).
+- Round 3: a look over other folders starts from "not read" when the list is empty, so the first folder is never read under "No gallery
+  folder is set."
 
 Measured headless in a debug build with 32,000 pictures in 682 folders on a local disk: the page shown after 1.3 s, a look 0.55 s,
 a click or Ctrl+A 20 to 30 ms, a jump to the middle 0.1 s, 360 tiles in the DOM.

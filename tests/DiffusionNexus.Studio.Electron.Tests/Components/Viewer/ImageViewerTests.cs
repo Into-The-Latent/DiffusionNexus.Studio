@@ -220,6 +220,27 @@ public class ImageViewerTests : BunitContext
         undocked.Find(".viewer-dock").TextContent.Should().Be("⧉ Dock");
     }
 
+    private sealed class Asked : IViewerItem
+    {
+        public int Asks { get; private set; }
+        public string Key => "a";
+        public string Title => "a";
+        public double AspectRatio { get { Asks++; return 1.5; } }
+        public ViewerPicture Picture { get; } = new(null, 40);
+    }
+
+    // Review round 3 of #74: an item may read its file for the answer.
+    [Fact]
+    public void A_render_asks_for_the_proportions_once()
+    {
+        var item = new Asked();
+
+        var cut = RenderViewer(Session([item]));
+
+        item.Asks.Should().Be(1);
+        PicStyle(cut).Should().Contain("aspect-ratio:1.5;");
+    }
+
     // Review round 1 of #74: in NSFW mode nothing is hidden, so the pictures are gone.
     [Theory]
     [InlineData(ContentMode.Sfw, "Nothing to show in SFW mode")]
