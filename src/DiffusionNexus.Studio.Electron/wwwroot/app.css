@@ -6382,8 +6382,10 @@ button.rp-title:hover {
 }
 
 .ga-show {
+    box-sizing: border-box;
     max-width: 100%;
-    padding: 3px 11px;
+    /* Less in a tile that is only 40 px wide. */
+    padding: 3px clamp(3px, 10%, 11px);
     border: 1px solid #777;
     border-radius: 6px;
     background: rgba(20, 20, 20, .8);
@@ -6450,6 +6452,11 @@ button.rp-title:hover {
 
 .ga-notes:empty {
     display: none;
+}
+
+/* One of the lines may hold a button, and is higher than the others. */
+.ga-notes {
+    align-items: baseline;
 }
 
 /* The toolbar (#76): a row of its own, so the header still fits 1,000 px. It wraps between the controls, never inside one. */

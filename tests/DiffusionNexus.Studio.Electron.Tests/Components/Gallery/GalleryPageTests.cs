@@ -2806,6 +2806,27 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => Names(cut).Should().Equal("b.png", "c.png"));
     }
 
+    // The headless check of #89: with the mark it was no longer "not checked", so it was drawn sharp, and read, before the viewer moved on.
+    [Fact]
+    public async Task InTheViewer_ABlurredPictureMarkedNsfw_IsNeverDrawnSharp_NorRead()
+    {
+        var (cut, reads) = RenderThreeUnchecked();
+        var viewer = OpenViewer(cut, "a.png");
+        var drawnSharp = 0;
+        viewer.OnMarkupUpdated += (_, _) =>
+        {
+            if (viewer.Find(".viewer-title").TextContent == "a.png" && viewer.FindAll(".viewer-blur").Count == 0) drawnSharp++;
+        };
+
+        viewer.FindAll(".vc-mark button").Single(b => b.TextContent == "NSFW").Click();
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("b.png"));
+        await Task.Delay(100);
+
+        drawnSharp.Should().Be(0);
+        reads.Should().BeEmpty();
+        IsBlurredIn(viewer).Should().BeTrue();
+    }
+
     // What NSFW mode read stays known, and is not drawn.
     [Fact]
     public async Task ASwitchToSfwMode_BlursTheOpenPicture_AndHidesHowItWasMade()

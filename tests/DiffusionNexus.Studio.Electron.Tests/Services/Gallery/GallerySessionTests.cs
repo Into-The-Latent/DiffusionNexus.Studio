@@ -2116,7 +2116,11 @@ public sealed class GallerySessionTests : IDisposable
 
         await _session.MarkAsync([Item("other.png")], true);
         Shown.Should().NotContain("other.png");
-        (Item("other.png").IsBlurred, _session.View!.Blurred).Should().Be((false, 1));
+        (Item("other.png").IsBlurred, _session.View!.Blurred).Should().Be((true, 1), "the grid and the viewer draw it until they have the new list");
+        _mode.Mode = ContentMode.Nsfw;
+        (_session.View!.Shown.Count, Item("other.png").IsBlurred).Should().Be((6, false));
+        _mode.Mode = ContentMode.Sfw;
+        _session.View!.Blurred.Should().Be(1);
 
         await _session.MarkAsync([Item("new.png")], null);
         Item("new.png").IsBlurred.Should().BeTrue("without the mark nobody has checked it");

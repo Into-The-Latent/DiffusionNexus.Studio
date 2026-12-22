@@ -476,8 +476,12 @@ public sealed class GallerySession(
         Raise();
     }
 
-    /// <summary>The one place that decides who is blurred (#89). It follows a new verdict, so it comes after <see cref="Judge"/>. Under the lock.</summary>
-    private bool Blur(GalleryItem item, ContentMode mode) => item.SetBlurred(
+    /// <summary>
+    /// The one place that decides who is blurred (#89). It follows a new verdict, so it comes after <see cref="Judge"/>. One that SFW mode
+    /// hides stays as it was: it is on screen until the grid and the viewer have the new list, and "NSFW" is no reason to show it. Under
+    /// the lock.
+    /// </summary>
+    private bool Blur(GalleryItem item, ContentMode mode) => !(mode == ContentMode.Sfw && item.Verdict.IsNsfw) && item.SetBlurred(
         mode == ContentMode.Sfw && _knowledge.IsKnown && item.Verdict.Source == GalleryVerdictSource.NotChecked
         && !_unblurredAll && !_unblurred.Contains(item.Key));
 
