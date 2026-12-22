@@ -59,6 +59,7 @@ public class DependencyInjectionTests
         typeof(LoraFolderChanges),
         typeof(ModelFolderChanges),
         typeof(GalleryFolderChanges),
+        typeof(DiffusionNexus.Studio.Electron.Services.Gallery.IGalleryList),
         typeof(MockGalleryStore),
         typeof(IDownloads),
         typeof(DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist),
