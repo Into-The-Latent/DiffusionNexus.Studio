@@ -809,6 +809,103 @@ public sealed class GallerySessionTests : IDisposable
         fox.Favorite.Should().BeTrue();
     }
 
+    // Review round 1: the sentence named a picture that SFW mode hides, or its folder.
+    [Fact]
+    public async Task WhyAStarFailed_NamesNoFileThatSfwModeHides()
+    {
+        TenFiles();
+        await StartedAsync();
+        File.Delete(Item("fox 1.png").Key); // rated explicit
+        const string full = "The favorites could not be saved: fox 1.png is no longer there, so it was not made a favorite.";
+
+        (await _session.FavoriteAsync([Item("fox 2.png"), Item("fox 1.png")], true)).Should().Be(full);
+        _session.FavoriteProblem.Should().Be(full);
+
+        _mode.Mode = ContentMode.Sfw;
+        _session.FavoriteProblem.Should().Be("Some favorites could not be saved.");
+
+        // The file has left the list by then: what was said of it last still counts.
+        await _session.RefreshAsync();
+        _session.View!.Items.Should().NotContain(i => i.Title == "fox 1.png");
+        _session.FavoriteProblem.Should().Be("Some favorites could not be saved.");
+
+        _mode.Mode = ContentMode.Nsfw;
+        _session.FavoriteProblem.Should().Be(full);
+    }
+
+    [Fact]
+    public async Task WhyAStarFailed_IsSaidInFull_WhileSfwModeHidesNoneOfItsFiles_AndFollowsAMark()
+    {
+        TenFiles();
+        _mode.Mode = ContentMode.Sfw;
+        await StartedAsync();
+        var cat = Item("cat 1.png");
+        File.WriteAllText(Path.Combine(_fixture.Root, "portraits", GalleryFavorites.FileName), "[]");
+        using var held = new FileStream(
+            Path.Combine(_fixture.Root, "portraits", GalleryFavorites.FileName), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        (await _session.FavoriteAsync([cat], true)).Should().Contain("being used by another process");
+        _session.FavoriteProblem.Should().Contain("portraits");
+
+        await _session.MarkAsync([cat], true);
+        _session.FavoriteProblem.Should().Be("Some favorites could not be saved.");
+        await _session.MarkAsync([cat], false);
+        _session.FavoriteProblem.Should().Contain("portraits");
+
+        // While nobody can tell what is NSFW, SFW mode hides them all.
+        _database.SetStatus(DatabaseStatus.Unavailable);
+        await Wait.Until(() => !_session.View!.Knowledge.IsKnown, "the library that went");
+        _session.FavoriteProblem.Should().Be("Some favorites could not be saved.");
+    }
+
+    [Fact]
+    public async Task ASaveThatFails_AfterTheSwitchToSfwMode_NamesNothing()
+    {
+        TenFiles();
+        var list = new HeldList(_list) { Hold = new TaskCompletionSource(), Error = new GalleryFileException(@"The favorites could not be saved: fox 1.png …") };
+        using var session = NewSession(list);
+        await session.StartAsync();
+        await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
+
+        var save = session.FavoriteAsync([ItemOf(session, "fox 1.png")], true);
+        _mode.Mode = ContentMode.Sfw;
+        list.Hold.SetResult();
+
+        (await save).Should().Be("Some favorites could not be saved.");
+        session.FavoriteProblem.Should().Be("Some favorites could not be saved.");
+    }
+
+    // Review round 1: of the shown files, also when no arrangement counts them.
+    [Fact]
+    public async Task AStarInSfwMode_CountsNoHiddenFavorite()
+    {
+        TenFiles();
+        _mode.Mode = ContentMode.Sfw;
+        await StartedAsync();
+        var arrangements = _session.Arrangements;
+
+        await _session.FavoriteAsync(_session.View!.Items, true);
+
+        _session.Arrangements.Should().Be(arrangements);
+        (_session.View!.Favorites, _session.View.Shown.Count).Should().Be((7, 7));
+    }
+
+    // Review round 1: only the list knew that nothing but a star was new.
+    [Fact]
+    public async Task AStarOfAnotherProgram_ArrangesNothing()
+    {
+        TenFiles();
+        await StartedAsync();
+        var (shown, arrangements) = (_session.View!.Shown, _session.Arrangements);
+
+        File.WriteAllText(Path.Combine(_fixture.Root, GalleryFavorites.FileName), """["fox 1.png"]""");
+        await _session.RefreshAsync();
+
+        (Item("fox 1.png").Favorite, _session.View!.Favorites).Should().Be((true, 1));
+        _session.Arrangements.Should().Be(arrangements);
+        _session.View.Shown.Should().BeSameAs(shown);
+    }
+
     [Fact]
     public async Task AnotherWindow_ShowsTheSameStars()
     {

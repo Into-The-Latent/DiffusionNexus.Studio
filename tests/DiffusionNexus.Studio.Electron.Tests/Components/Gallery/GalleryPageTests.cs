@@ -1126,6 +1126,7 @@ public class GalleryPageTests : BunitContext
         var cut = RenderWithTiles(5);
         SelectTile(cut, 4, 1);
         Starred(cut).Should().BeEmpty();
+        cut.FindAll(".ga-star").Select(s => s.GetAttribute("aria-label")).Should().Equal(Names(cut).Select(n => $"Favorite {n}"));
         var star = cut.Find(".ga-star");
         (star.TagName, star.GetAttribute("type"), star.TextContent, star.GetAttribute("title"), star.GetAttribute("aria-pressed"))
             .Should().Be(("BUTTON", "button", "☆", "Favorite", "false"));
@@ -1134,7 +1135,8 @@ public class GalleryPageTests : BunitContext
 
         Eventually(cut, () => Starred(cut).Should().Equal("new.png"));
         star = cut.FindAll(".ga-star").Single(s => s.TextContent == "★");
-        (star.GetAttribute("title"), star.GetAttribute("aria-pressed")).Should().Be(("Remove from favorites", "true"));
+        (star.GetAttribute("title"), star.GetAttribute("aria-label"), star.GetAttribute("aria-pressed"))
+            .Should().Be(("Remove from favorites", "Remove new.png from favorites", "true"));
         GalleryFavorites.Load(_fixture.Root).Names.Should().Equal("new.png");
         cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
         cut.FindAll(".sgrid-tile")[4].ClassList.Should().Contain("sel");
@@ -1252,6 +1254,7 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png", "clip.mp4"));
         SelectTile(cut, 0, 1);
         SelectTile(cut, 1, 2, ctrl: true);
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
 
         ClickStar(cut, "old.png");
 
@@ -1279,6 +1282,110 @@ public class GalleryPageTests : BunitContext
         ClickStar(cut, "new.png");
         Eventually(cut, () => Starred(cut).Should().Equal("new.png"));
         cut.FindAll(".ga-favorite-problem").Should().BeEmpty();
+    }
+
+    // Review round 1: a picture that SFW mode hides was named by why its star failed.
+    [Fact]
+    public async Task WhyAStarFailed_NamesNoHiddenFile_InSfwMode()
+    {
+        var cut = RenderEight();
+        File.Delete(Item("night.png").Key); // rated explicit
+        ClickStar(cut, "night.png");
+        Eventually(cut, () => Note(cut, ".ga-favorite-problem").Should().Contain("night.png"));
+
+        await Switch(cut, ContentMode.Sfw);
+
+        Eventually(cut, () => Names(cut).Should().NotContain("night.png"));
+        Note(cut, ".ga-favorite-problem").Should().Be("Some favorites could not be saved.");
+        await Refreshed(cut);
+        cut.Markup.Should().NotContain("night.png");
+    }
+
+    [Fact]
+    public async Task WhyAStarFailed_NamesNoFolderOfAHiddenFile_InSfwMode()
+    {
+        EightFiles();
+        _marks.Rate(_fixture.Picture(@"secret folder\x.png"), "explicit");
+        var list = Path.Combine(_fixture.Root, "secret folder", GalleryFavorites.FileName);
+        File.WriteAllText(list, "[]");
+        var cut = RenderWithTiles(9);
+        Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
+        using var held = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.None);
+        ClickStar(cut, "x.png");
+        Eventually(cut, () => Note(cut, ".ga-favorite-problem").Should().Contain("secret folder"));
+
+        await Switch(cut, ContentMode.Sfw);
+
+        Eventually(cut, () => Names(cut).Should().NotContain("x.png"));
+        cut.Markup.Should().NotContain("secret folder");
+    }
+
+    // Review round 1: every further click failed for the same file.
+    [Fact]
+    public void AGoneFileInTheSelection_LeavesItAfterTheFailedClick_AndTheNextOneWorks()
+    {
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        File.Delete(Item("new.png").Key);
+        Press(cut, ".sbar-all");
+
+        Press(cut, ".sbar .fav-toggle");
+        Eventually(cut, () => Note(cut, ".ga-favorite-problem").Should().Contain("new.png"));
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("4 selected"));
+
+        Press(cut, ".sbar .fav-toggle");
+        Eventually(cut, () => Starred(cut).Should().HaveCount(4));
+        cut.FindAll(".ga-favorite-problem").Should().BeEmpty();
+    }
+
+    // Review round 1: the second click of a double-click took the star of the picture that slid under the mouse.
+    [Fact]
+    public async Task WithFavoritesOnly_AClickRightAfterAnotherTileSlidIn_IsNotTaken()
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("today.png"), Item("old.png"), Item("first.png")], true));
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png", "first.png"));
+        ClickStar(cut, "today.png");
+        await Task.Delay(50);
+        Names(cut).Should().HaveCount(3, "nobody has looked at these tiles yet");
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+
+        ClickStar(cut, "today.png");
+        Eventually(cut, () => Names(cut).Should().Equal("old.png", "first.png"));
+        _clock.Advance(TimeSpan.FromMilliseconds(200));
+        ClickStar(cut, "old.png");
+        await Task.Delay(50);
+        Names(cut).Should().Equal("old.png", "first.png");
+        GalleryFavorites.Load(_fixture.Root).Names.Should().BeEquivalentTo("old.png", "first.png");
+
+        _clock.Advance(TimeSpan.FromMilliseconds(300));
+        ClickStar(cut, "old.png");
+        Eventually(cut, () => Names(cut).Should().Equal("first.png"));
+    }
+
+    // Review round 1: the focus went with the star's button, and Ctrl+A and Esc no longer reached the grid.
+    [Fact]
+    public async Task WhenAStarsOwnTileLeaves_TheGridTakesTheFocus()
+    {
+        var cut = RenderEight();
+        IEnumerable<string?> Focused() => JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Select(i => ((ElementReference)i.Arguments[0]!).Id);
+        ClickStar(cut, "today.png");
+        Eventually(cut, () => Starred(cut).Should().Equal("today.png"));
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("old.png")], true));
+        await Task.Delay(50);
+        Focused().Should().BeEmpty("the tile and its star stay");
+
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png"));
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+        ClickStar(cut, "today.png");
+
+        // The call comes after the last render, which "Eventually" waits for.
+        await Wait.Until(() => Focused().Any(), "the focus");
+        Focused().Should().Equal(cut.FindComponent<SelectableGrid<GalleryItem>>().Instance.Element.Id);
+        Names(cut).Should().Equal("old.png");
     }
 
     private IRenderedComponent<ImageViewer> OpenViewer(IRenderedComponent<IComponent> cut, string title)
@@ -1331,6 +1438,29 @@ public class GalleryPageTests : BunitContext
         Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("first.png"));
         PressS(viewer);
         Eventually(viewer, () => viewer.Find(".viewer-empty").TextContent.Should().Be("Nothing matches your filters."));
+    }
+
+    // Review round 1: S held for a second took the stars of four pictures.
+    [Fact]
+    public async Task WithFavoritesOnly_SHeldInTheViewer_TakesOneStar()
+    {
+        var cut = RenderEight();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("today.png"), Item("old.png"), Item("first.png")], true));
+        Choose(cut, "ga-favorites-only", true);
+        Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png", "first.png"));
+        var viewer = OpenViewer(cut, "today.png");
+        PressS(viewer);
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be("old.png"));
+
+        for (var i = 0; i < 20; i++)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(33));
+            viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s", Repeat = true });
+            await Task.Delay(10);
+        }
+
+        await Task.Delay(50);
+        Names(cut).Should().Equal("old.png", "first.png");
     }
 
     [Fact]

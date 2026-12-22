@@ -315,6 +315,23 @@ Known limits:
   change in that folder writes its own list over it.
 - A file that is listed under a linked folder's path gets its star in the list of that path's folder.
 - The star of a file that was moved or renamed outside Studio stays behind, and is dropped at the next change in its old folder.
+- A favorites file that cannot be read at a look, and never was before, shows its files without a star until the next look.
+- An entry with a path in it (`sub\pic.png`) shows a star on that file which cannot be taken back there: it goes with the next change in
+  the folder of the list. Neither app writes such an entry.
+- When the last star is taken back with "Favorites only" on, there is no grid left to take the keyboard focus.
+
+Review round 1 (2026-12-22):
+
+- **In SFW mode the sentence about a star that failed named a hidden picture**, or the path of its folder, after a switch from NSFW mode. It
+  now says only "Some favorites could not be saved." while SFW mode hides one of the files that were asked for.
+- **With "Favorites only" on, a double-click took two stars**, and S held in the viewer for a second took four. A star on a tile is not
+  taken within 400 ms after the grid was given another list, also after a filter or a refresh, and S does nothing while it is held.
+- The folder is listed before its favorites file is read, not between the read and the write: with 20,000 files that took long enough to
+  lose what the old app wrote meanwhile. An entry the listing does not hold is looked for once more, because its picture may be new.
+- After a save that failed the folders are looked at again: a selected file that was deleted meanwhile blocked its folder.
+- A star that another program wrote no longer makes the window filter and sort everything anew.
+- The keyboard focus goes to the grid when the tile of the star that was pressed leaves, and the star's name for a screen reader holds
+  the file's name.
 
 ### #78 to #84
 

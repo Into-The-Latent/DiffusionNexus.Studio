@@ -128,7 +128,9 @@ public sealed class ViewerSession
 
             if (copy.Length == 0)
             {
+                // What it says belongs to a picture that is no longer there, and may name one that SFW mode hides now.
                 _index = -1;
+                _hiddenNote = null;
             }
             else if (current is null)
             {

@@ -76,6 +76,9 @@ public sealed class GallerySession(
     IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews,
     IGalleryMarks marks, IStudioDatabase database, IContentModeService modes, TimeProvider clock) : IDisposable
 {
+    /// <summary>Why favorites could not be saved, while one of the files is hidden by SFW mode: no name and no path.</summary>
+    internal const string HiddenFavoriteProblemText = "Some favorites could not be saved.";
+
     internal const string SettingsNotReadText = "Studio's settings could not be read.";
 
     /// <summary>The waits before a failed read of an open library is tried again, as Browse Civitai does.</summary>
@@ -147,6 +150,9 @@ public sealed class GallerySession(
     private Task _starring = Task.CompletedTask;
     private volatile string? _favoriteProblem;
 
+    // Why the favorites asked for last could not be saved, in full, and the files that call was about. Under the lock.
+    private (string Sentence, IReadOnlyList<GalleryItem> Items)? _notStarred;
+
     // Eight files at a time, however many calls overlap while the user scrolls: a disk gains nothing from more.
     private const int ReadsAtOnce = 8;
     private readonly TaskScheduler _reads = new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, ReadsAtOnce).ConcurrentScheduler;
@@ -206,8 +212,20 @@ public sealed class GallerySession(
     /// </summary>
     public string? MarkProblem => _markProblem;
 
-    /// <summary>Why the favorites asked for last could not be saved, as a sentence; null when they were. It stands until the next call.</summary>
-    public string? FavoriteProblem => _favoriteProblem;
+    /// <summary>
+    /// Why the favorites asked for last could not be saved, as a sentence; null when they were. It stands until the next call. The
+    /// sentence may name a file or its folder, so it is <see cref="HiddenFavoriteProblemText"/> as long as SFW mode hides one of the
+    /// files that were asked for, as things are now.
+    /// </summary>
+    public string? FavoriteProblem
+    {
+        get
+        {
+            // After a switch of the mode whoever asks first makes the new view, and with it this sentence.
+            _ = View;
+            return _favoriteProblem;
+        }
+    }
 
     /// <summary><see cref="StartAsync"/> was called.</summary>
     public bool IsStarted => _start is not null;
@@ -345,20 +363,24 @@ public sealed class GallerySession(
     {
         ArgumentNullException.ThrowIfNull(items);
 
-        if (_favoriteProblem is not null)
+        bool wasSaid;
+        lock (_gate)
         {
+            wasSaid = _favoriteProblem is not null;
+            _notStarred = null;
             _favoriteProblem = null;
-            Raise();
         }
 
-        var save = SaveFavoritesAsync(_starring, [.. items.Select(i => i.Key)], favorite);
+        if (wasSaid) Raise();
+        var save = SaveFavoritesAsync(_starring, [.. items], favorite);
         _starring = save;
         return save;
     }
 
-    private async Task<string?> SaveFavoritesAsync(Task before, string[] paths, bool favorite)
+    private async Task<string?> SaveFavoritesAsync(Task before, GalleryItem[] items, bool favorite)
     {
         await before;
+        string[] paths = [.. items.Select(i => i.Key)];
         try
         {
             // Off the window's thread: it reads and writes files.
@@ -367,9 +389,39 @@ public sealed class GallerySession(
         }
         catch (Exception ex)
         {
-            _favoriteProblem = ex.Message;
+            string? said;
+            lock (_gate)
+            {
+                _notStarred = (ex.Message, items);
+                if (_view is null) SayFavoriteProblem(modes.Mode);
+                else Rebuild();
+                said = _favoriteProblem;
+            }
+
             Raise();
-            return ex.Message;
+            return said;
+        }
+    }
+
+    /// <summary>
+    /// What may be said of the favorites that could not be saved. Part of every new view, so the sentence follows the mode, the marks
+    /// and the library. Under the lock.
+    /// </summary>
+    private bool SayFavoriteProblem(ContentMode mode)
+    {
+        var problem = _notStarred is not { } failed ? null
+            : mode == ContentMode.Sfw && failed.Items.Any(IsHidden) ? HiddenFavoriteProblemText
+            : failed.Sentence;
+        if (problem == _favoriteProblem) return false;
+
+        _favoriteProblem = problem;
+        return true;
+
+        // A file that is no longer listed counts by what was known of it last; one nobody ever judged is hidden.
+        bool IsHidden(GalleryItem item)
+        {
+            var now = _items.GetValueOrDefault(item.Key) ?? item;
+            return !_knowledge.IsKnown || now.WhyNotKnown is not null || now.Verdict.IsNsfw;
         }
     }
 
@@ -618,6 +670,8 @@ public sealed class GallerySession(
                 if (_items.TryGetValue(path, out var item)) changed |= item.SetFavorite(state.Favorites.Contains(path));
             }
         }
+
+        changed |= SayFavoriteProblem(mode);
 
         // Another tile size, or a setting that says the same again, is no other arrangement.
         var choices = _view is not null && _choices.ArrangesLike(_view.Choices) ? _view.Choices : _choices;

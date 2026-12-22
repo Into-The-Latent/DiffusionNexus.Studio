@@ -212,7 +212,8 @@
             case "1": Rate(ImageRating.Ready); break;
             case "2": Rate(ImageRating.Trash); break;
             case "3": Rate(ImageRating.None); break;
-            case "s" or "S": ToggleFavorite(Current); break;
+            // Not again while it is held: each time another picture may be on screen (review round 1 of #77).
+            case "s" or "S" when !e.Repeat: ToggleFavorite(Current); break;
             case "Delete": Session.RequestDelete(); break;
         }
     }

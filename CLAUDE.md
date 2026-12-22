@@ -217,7 +217,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     a rating are set on the item, and the page that opened the viewer saves them (`ViewerLink.Edited`). **A mark and a star (#77) are
     only asked for** (`ViewerLink.MarkRequested`, `FavoriteRequested`), for the picture the click was made on: the page decides what
     the item says. One within 400 ms after another picture came on screen is ignored (`ViewerSession.RequestMark`, `RequestFavorite`):
-    the second click of a double-click.
+    the second click of a double-click. S does nothing while it is held.
   - Docked by default (`DockedViewerHost`, an overlay in `MainLayout`; only the SFW pill and the Windows
     buttons stay usable). Undocked through `IViewerWindowHost`: its own Electron window on
     `/viewer/{id}` (`ViewerLayout`).
@@ -496,8 +496,9 @@ index file, and reading writes nothing into them.
 - **The favorites** (#77, plan `docs/superpowers/plans/2026-12-22-gallery-favorites.md`) are the old app's: one `.favorites.json` per
   folder, a JSON list of file names, which **both apps write**. `GalleryFavorites` (Core) is the only reader and writer of it;
   `OldAppFavoritesContractTests` holds a copy of the old class, and the bytes of both are equal. Any change of the format starts there.
-  - **The file is read again right before each change**, the entries of files that are gone are dropped in the same write, and an empty
-    list deletes the file. A damaged file is set aside as `.favorites.json.bad`; one that cannot be read is never replaced. When the
+  - **The folder is listed first, then the file is read again, changed and written, with nothing slow in between** (review round 1:
+    listing 20,000 files between the read and the write lost what the old app wrote meanwhile). The entries of files that are gone are
+    dropped in the same write, after a second look for each, and an empty list deletes the file. A damaged file is set aside as `.favorites.json.bad`; one that cannot be read is never replaced. When the
     folder cannot be listed nothing is written, or an unplugged drive would empty its lists.
   - **`IGalleryList` owns them, reads and writes** (`GalleryListState.Favorites`, `SetFavoritesAsync`), so every window shows the same
     stars. A look notes each file's size and time from the folder's listing and reads only what is new or changed; one in use keeps
@@ -506,9 +507,18 @@ index file, and reading writes nothing into them.
     by a save from before it reads its file until then. `Replace` is the only place that writes `Current`, always with the favorites as
     they are known at that moment. After a save the folder has no size and time (`Seen` is null), so a look that had listed it before
     asks the file itself: it can take no star back. The folders are listed without the turn, because that takes seconds.
+  - A save that failed for any folder starts a look, which nobody waits for: a file that is gone would fail every further click.
+  - `Replace` keeps the instance of the files, too, when they are equal: another one makes every window arrange everything anew.
   - **A star shows when it is saved, not before** (unlike a mark): `GallerySession.FavoriteAsync` asks the list, and the flags of the items
     follow `Current`. The save takes milliseconds, so there is no layer of stars that are only asked for. Why one failed is said on
     the page (`.ga-favorite-problem`) and in the viewer.
+  - **Why one failed names no file that SFW mode hides** (review round 1): the sentence holds a file name or a path, so the session keeps
+    the files of that call beside it, and says only "Some favorites could not be saved." while SFW mode hides one of them. It is
+    worked out with each new view (`SayFavoriteProblem`), so it follows the mode, the marks and the library. A file that has left the
+    list counts by what was known of it last. The viewer drops its note with its last picture for the same reason.
+  - **A click on a tile's star is not taken within 400 ms after the grid was given another list** (`ViewerSession.MeantForTheOneBefore`):
+    with "Favorites only" on the next tile slides under the mouse, and a double-click took two stars. The bar's buttons are not under
+    this rule. When the star's own tile leaves, the grid takes the keyboard focus, or Ctrl+A and Esc would not reach it.
   - "Favorites only" is a filter like the others: counted ("N without a star"), saved (`galleryView.favoritesOnly`), undone by "Show
     all". Only while it is on do the favorites belong to the `Basis`: otherwise a star arranges nothing anew.
   - The bar's button gives stars to a mixed selection (`FavoriteToggle`); "Select N favorites" selects those that are shown.

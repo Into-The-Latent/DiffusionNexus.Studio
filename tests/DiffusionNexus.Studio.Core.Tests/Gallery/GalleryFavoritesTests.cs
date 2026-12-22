@@ -140,6 +140,36 @@ public sealed class GalleryFavoritesTests : IDisposable
         Load(_folder.Root).Names.Should().BeEquivalentTo("b.png", "c.png");
     }
 
+    // Review round 1: listing 20,000 files takes long enough for the old app to write in between, and its star was lost.
+    [Fact]
+    public void WhatAnotherProgramWrites_WhileTheFolderIsListed_Stays()
+    {
+        Written("""["a.png"]""");
+
+        var stars = Set(_folder.Root, ["c.png"], true, folder =>
+        {
+            var listed = _folder.Names();
+
+            // A star, and one on a picture that was not there yet when the folder was listed.
+            _folder.Write("new.png");
+            Written("""["a.png","b.png","new.png"]""");
+            return listed;
+        });
+
+        stars.Should().BeEquivalentTo("a.png", "b.png", "c.png", "new.png");
+        Load(_folder.Root).Names.Should().BeEquivalentTo("a.png", "b.png", "c.png", "new.png");
+    }
+
+    // Written by hand: neither app writes one. It is no file of this folder, so it goes like that of a file that is gone.
+    [Fact]
+    public void AnEntryWithAPath_IsDroppedAtTheNextChange()
+    {
+        _folder.Write(@"sub\c.png");
+        Written("""["sub\\c.png","a.png"]""");
+
+        Star("b.png").Should().BeEquivalentTo("a.png", "b.png");
+    }
+
     [Fact]
     public void NoChange_WritesNothing()
     {

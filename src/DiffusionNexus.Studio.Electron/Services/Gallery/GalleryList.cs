@@ -54,7 +54,8 @@ public interface IGalleryList
 
     /// <summary>
     /// Makes these files favorites, or takes that back, in the <c>.favorites.json</c> of each one's folder. Every folder is tried;
-    /// what was saved is in <see cref="Current"/> when this returns, also when it throws. Writes on the caller's thread.
+    /// what was saved is in <see cref="Current"/> when this returns, also when it throws. When some could not be saved a look at the
+    /// folders begins, which nobody waits for: a file that is gone would fail every further try. Writes on the caller's thread.
     /// </summary>
     /// <param name="paths">Full paths, as the files are listed.</param>
     /// <exception cref="GalleryFileException">Some could not be saved. The message is a sentence for the user.</exception>
@@ -177,6 +178,7 @@ public sealed class GalleryList : IGalleryList
         if (isChanged) RaiseChanged();
         if (failed.Count == 0) return;
 
+        _ = RefreshAsync(CancellationToken.None);
         throw new GalleryFileException(
             failed.Count == 1
                 ? $"The favorites could not be saved: {failed[0].Message}"
@@ -333,7 +335,13 @@ public sealed class GalleryList : IGalleryList
     {
         var before = Current;
         var starred = _favorites.SelectMany(f => f.Value.Names.Select(n => Path.Join(f.Key, n))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var after = state with { Favorites = starred.SetEquals(before.Favorites) ? before.Favorites : starred };
+
+        // What is equal stays the same instance: with another list of files a window works everything out anew.
+        var after = state with
+        {
+            Favorites = starred.SetEquals(before.Favorites) ? before.Favorites : starred,
+            Files = AreSame(state.Files, before.Files) ? before.Files : state.Files
+        };
         if (Same(after, before)) return false;
 
         Volatile.Write(ref _current, after);
@@ -343,12 +351,15 @@ public sealed class GalleryList : IGalleryList
     private static bool AreSame(IReadOnlyList<string> a, IReadOnlyList<string> b) =>
         a.All(x => b.Any(y => FolderPaths.Same(x, y))) && b.All(x => a.Any(y => FolderPaths.Same(x, y)));
 
+    private static bool AreSame(IReadOnlyList<GalleryFile> a, IReadOnlyList<GalleryFile> b) =>
+        ReferenceEquals(a, b) || (a.Count == b.Count && a.SequenceEqual(b));
+
     // Records compare their lists by reference, so the lists are compared here; the files themselves compare by value.
     private static bool Same(GalleryListState a, GalleryListState b) =>
         (a.Status, a.Pictures, a.Videos, a.FoldersNotRead, a.Error) == (b.Status, b.Pictures, b.Videos, b.FoldersNotRead, b.Error)
         && a.NotReachable.SequenceEqual(b.NotReachable)
         && (ReferenceEquals(a.Favorites, b.Favorites) || a.Favorites.SetEquals(b.Favorites))
-        && (ReferenceEquals(a.Files, b.Files) || (a.Files.Count == b.Files.Count && a.Files.SequenceEqual(b.Files)));
+        && AreSame(a.Files, b.Files);
 
     private void RaiseChanged()
     {
