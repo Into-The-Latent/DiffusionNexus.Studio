@@ -964,6 +964,8 @@ public sealed class GallerySessionTests : IDisposable
         /// <summary>Without a word to anybody.</summary>
         public void Swap(GalleryRead read) => Current = new(GalleryStatus.Ready, read.Files, read.Pictures, read.Videos, [], 0, null);
 
+        public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
+
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
     }
 
@@ -1444,6 +1446,8 @@ public sealed class GallerySessionTests : IDisposable
     private sealed class CountingList : IGalleryList
     {
         public GalleryListState Current { get; } = new(GalleryStatus.NoFolders, [], 0, 0, [], 0, null);
+
+        public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
 
         public bool IsReading => false;
 
