@@ -1,0 +1,62 @@
+namespace DiffusionNexus.Studio.Core.Gallery;
+
+/// <summary>The Gallery's order (#76). The names are the settings file's words, as for every choice here.</summary>
+public enum GallerySort
+{
+    NewestFirst,
+    OldestFirst,
+    NameAToZ,
+    NameZToA,
+}
+
+/// <summary>How far back the Gallery shows files, by the day they were created.</summary>
+public enum GalleryDateRange
+{
+    AllTime,
+    Last10Days,
+    Last30Days,
+    Last3Months,
+    Last6Months,
+    ThisYear,
+}
+
+/// <summary>What the Gallery's headings are for.</summary>
+public enum GalleryGrouping
+{
+    None,
+    Day,
+    Week,
+    Month,
+    Year,
+    Folder,
+}
+
+/// <summary>Which files the Gallery shows.</summary>
+public enum GalleryKinds
+{
+    All,
+    Pictures,
+    Videos,
+}
+
+/// <summary>Everything the Gallery's toolbar holds (#76), as it is saved.</summary>
+/// <param name="TileSize">How high a tile is in Showcase, and how wide one is at least in Grid, in px. Always one of the slider's steps.</param>
+public sealed record GalleryViewSetting(
+    GallerySort Sort, GalleryDateRange Date, GalleryGrouping Group, GalleryKinds Kinds, bool IncludeSubFolders, int TileSize)
+{
+    /// <summary>The slider's ends and its steps.</summary>
+    public const int MinTileSize = 120, MaxTileSize = 360, TileSizeStep = 20;
+
+    /// <summary>The first start: everything, newest first. The old app's "Last 3 months" hid most of a gallery without a word.</summary>
+    public static GalleryViewSetting Default { get; } = new(
+        GallerySort.NewestFirst, GalleryDateRange.AllTime, GalleryGrouping.None, GalleryKinds.All, IncludeSubFolders: true, TileSize: 180);
+
+    /// <inheritdoc cref="GalleryViewSetting" path="/param[@name='TileSize']"/>
+    public int TileSize { get; init => field = NearestStep(value); } = NearestStep(TileSize);
+
+    /// <summary>The same files in the same order and groups: only the tiles' size may differ.</summary>
+    public bool ArrangesLike(GalleryViewSetting other) => this with { TileSize = other.TileSize } == other;
+
+    private static int NearestStep(int size) =>
+        MinTileSize + (Math.Clamp(size, MinTileSize, MaxTileSize) - MinTileSize + TileSizeStep / 2) / TileSizeStep * TileSizeStep;
+}
