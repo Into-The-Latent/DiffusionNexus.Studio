@@ -32,29 +32,20 @@ public class ImageViewerTests : BunitContext
         public string Title => Key;
         public double AspectRatio => 1.5;
         public ViewerPicture Picture { get; } = new(null, 40);
-        public GenerationInfo Info { get; } = new("neon alley at night", "blurry", "Qwen-Image 2512", ["CyberCity v2 (0.8)"], 48213, 1328, 885);
+        public GenerationInfo? Info { get; set; } = new("neon alley at night", "blurry", "Qwen-Image 2512", [new("CyberCity v2", "0.80")], 48213, 1328, 885);
         public bool Favorite { get; set; }
-    }
-
-    private sealed class FakeClipboard : IClipboard
-    {
-        public List<string> Copied { get; } = [];
-
-        public Task SetTextAsync(string text)
-        {
-            Copied.Add(text);
-            return Task.CompletedTask;
-        }
     }
 
     private readonly FakeClipboard _clipboard = new();
     private readonly FakeContentModeService _mode = new();
+    private readonly ManualClock _clock = new(DateTimeOffset.UnixEpoch);
 
     public ImageViewerTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IContentModeService>(_mode);
+        Services.AddSingleton<TimeProvider>(_clock);
     }
 
     private static ViewerSession Session(IReadOnlyList<IViewerItem> items, int current = 0) =>
@@ -89,7 +80,7 @@ public class ImageViewerTests : BunitContext
 
         cut.Find("[data-gen='prompt']").TextContent.Should().Contain("neon alley at night");
         cut.Find("[data-gen='model']").TextContent.Should().Contain("Qwen-Image 2512");
-        cut.Find("[data-gen='loras']").TextContent.Should().Contain("CyberCity v2 (0.8)");
+        cut.Find("[data-gen='loras']").TextContent.Should().Contain("CyberCity v2 (0.80)");
         cut.Find("[data-gen='seed']").TextContent.Should().Contain("48213");
         cut.Find("[data-gen='size']").TextContent.Should().Contain("1328 × 885");
         cut.FindAll(".fav-toggle").Should().HaveCount(1);
@@ -340,14 +331,205 @@ public class ImageViewerTests : BunitContext
         edits.Should().Be(1);
     }
 
+    // ---------- how the picture was made (#78) ----------
+
+    private static readonly GenerationInfo Nothing = new("", null, null, [], null, null, null);
+
+    private IRenderedComponent<ImageViewer> RenderInfo(GenerationInfo? info) => RenderViewer(Session([new GalleryLike("g") { Info = info }]));
+
+    /// <summary>The rows as they stand: "label: value".</summary>
+    private static IEnumerable<string> Rows(IRenderedComponent<ImageViewer> cut) =>
+        cut.FindAll("[data-gen]").Select(r => $"{r.QuerySelector("h6")!.TextContent}: {r.QuerySelector(".gen-value")!.TextContent.Trim()}");
+
     [Fact]
-    public void Copy_puts_the_prompt_on_the_clipboard()
+    public void Every_value_has_its_row_in_this_order()
+    {
+        using var _ = new GermanNumbers();
+
+        var cut = RenderInfo(new("a fox", "blurry", "sdxl.safetensors", [new("ink", "0.80")], 832350830334358, 1328, 885,
+            "euler", "karras", 1025, 6.5, 3.5, 0.55));
+
+        Rows(cut).Should().Equal(
+            "Prompt: a fox", "Negative prompt: blurry", "Model: sdxl.safetensors", "LoRAs: ink (0.80)", "Sampler: euler", "Scheduler: karras",
+            "Steps: 1025", "Seed: 832350830334358", "CFG: 6.5", "Flux guidance: 3.5", "Denoise: 0.55", "Size: 1328 × 885");
+        cut.FindAll(".gen-note").Should().BeEmpty();
+    }
+
+    /// <summary>This PC's numbers are German: "6,5".</summary>
+    private sealed class GermanNumbers : IDisposable
+    {
+        private readonly System.Globalization.CultureInfo _before = System.Globalization.CultureInfo.CurrentCulture;
+
+        public GermanNumbers() => System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+
+        public void Dispose() => System.Globalization.CultureInfo.CurrentCulture = _before;
+    }
+
+    public static TheoryData<GenerationInfo, string> OneValue => new()
+    {
+        { Nothing with { Prompt = "a fox" }, "Prompt: a fox" },
+        { Nothing with { NegativePrompt = "blurry" }, "Negative prompt: blurry" },
+        { Nothing with { Model = "m" }, "Model: m" },
+        { Nothing with { Loras = [new("ink", null)] }, "LoRAs: ink" },
+        { Nothing with { Sampler = "euler" }, "Sampler: euler" },
+        { Nothing with { Scheduler = "karras" }, "Scheduler: karras" },
+        { Nothing with { Steps = 0 }, "Steps: 0" },
+        { Nothing with { Seed = 0 }, "Seed: 0" },
+        { Nothing with { Cfg = 7 }, "CFG: 7.0" },
+        { Nothing with { Guidance = 2 }, "Flux guidance: 2.0" },
+        { Nothing with { Denoise = 0.4 }, "Denoise: 0.40" },
+        { Nothing with { Width = 4, Height = 3 }, "Size: 4 × 3" },
+    };
+
+    // Never guess: what was not read has no row, and no "unknown" either.
+    [Theory]
+    [MemberData(nameof(OneValue), DisableDiscoveryEnumeration = true)]
+    public void A_value_that_was_not_read_has_no_row(GenerationInfo info, string row) => Rows(RenderInfo(info)).Should().Equal(row);
+
+    [Fact]
+    public void Blank_is_nothing_and_a_full_denoise_is_not_worth_a_row()
+    {
+        Rows(RenderInfo(new("  ", "\n", " ", [], 7, 1328, null, "", " ", Denoise: 1))).Should().Equal("Seed: 7");
+    }
+
+    [Fact]
+    public void Each_lora_has_its_line_with_every_weight_that_was_read()
+    {
+        var cut = RenderInfo(Nothing with { Loras = [new("ink", "0.80"), new("wan", "0.80, 0.50"), new("plain", null)] });
+
+        cut.FindAll(".gen-lora").Select(l => l.TextContent).Should().Equal("ink (0.80)", "wan (0.80, 0.50)", "plain");
+    }
+
+    [Fact]
+    public void A_note_stands_in_place_of_the_rows()
+    {
+        var cut = RenderInfo(new("a fox", null, null, [], 7, 4, 3, Note: "No generation data in this file"));
+
+        cut.Find(".gen-note").TextContent.Should().Be("No generation data in this file");
+        cut.FindAll("[data-gen], .copy").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Until_it_was_read_there_is_no_panel()
+    {
+        var item = new GalleryLike("g") { Info = null };
+        var session = Session([item]);
+        var cut = RenderViewer(session);
+        cut.FindAll(".viewer-generation, .viewer-details").Should().BeEmpty("without a panel there is nothing to hide");
+
+        item.Info = Nothing;
+        session.Refresh();
+        cut.WaitForState(() => cut.RenderCount > 1);
+        cut.FindAll(".viewer-generation, .viewer-details").Should().BeEmpty("an empty box says nothing");
+
+        item.Info = Nothing with { Prompt = "a fox" };
+        session.Refresh();
+        cut.WaitForAssertion(() => cut.FindAll(".viewer-generation, .viewer-details").Should().HaveCount(2));
+    }
+
+    [Theory]
+    [InlineData("prompt", "neon alley at night")]
+    [InlineData("negative", "blurry")]
+    [InlineData("seed", "48213")]
+    public void Copy_puts_the_text_on_the_clipboard_and_says_so_for_a_moment(string row, string text)
     {
         var cut = RenderViewer(Session([new GalleryLike("g")]));
+        AngleSharp.Dom.IElement Button() => cut.Find($"[data-gen='{row}'] button.copy");
+        cut.FindAll("button.copy").Select(b => b.TextContent).Should().Equal("Copy", "Copy", "Copy");
 
+        Button().Click();
+
+        _clipboard.Copied.Should().Equal(text);
+        Button().TextContent.Should().Be("Copied");
+        cut.FindAll("button.copy").Count(b => b.TextContent == "Copied").Should().Be(1);
+
+        // Clicked again it stands for the whole time once more.
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Button().Click();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Button().TextContent.Should().Be("Copied");
+        _clock.Advance(TimeSpan.FromSeconds(0.5));
+        cut.WaitForAssertion(() => Button().TextContent.Should().Be("Copy"));
+    }
+
+    [Fact]
+    public void Copied_is_said_of_the_text_that_was_copied_not_of_the_next_pictures()
+    {
+        var cut = RenderViewer(Session([new GalleryLike("g"), new GalleryLike("h") { Info = Nothing with { Prompt = "another" } }]));
         cut.Find("[data-gen='prompt'] button.copy").Click();
 
-        _clipboard.Copied.Should().Equal("neon alley at night");
+        Key(cut, "ArrowRight");
+
+        cut.Find("[data-gen='prompt'] .gen-value").TextContent.Should().Be("another");
+        cut.Find("[data-gen='prompt'] button.copy").TextContent.Should().Be("Copy");
+    }
+
+    // ---------- the side panels out of the way (#78) ----------
+
+    private static bool IsSideHidden(IRenderedComponent<ImageViewer> cut) => cut.Find(".viewer").ClassList.Contains("side-hidden");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void M_and_the_button_hide_and_show_the_side_for_every_picture(bool undocked)
+    {
+        var cut = RenderViewer(Session([new GalleryLike("g"), new DatasetLike("d")]), undocked);
+        (IsSideHidden(cut), cut.Find(".viewer-details").TextContent).Should().Be((false, "Hide details"));
+        cut.Find(".viewer-details").GetAttribute("title").Should().Contain("(M)");
+
+        Key(cut, "m");
+        (IsSideHidden(cut), cut.Find(".viewer-details").TextContent).Should().Be((true, "Show details"));
+        Key(cut, "ArrowRight");
+        IsSideHidden(cut).Should().BeTrue("it is the viewer's, not the picture's");
+
+        cut.Find(".viewer-details").Click();
+        (IsSideHidden(cut), cut.Find(".viewer-details").TextContent).Should().Be((false, "Hide details"));
+        cut.Find(".viewer-details").Click();
+        Key(cut, "M");
+        IsSideHidden(cut).Should().BeFalse();
+    }
+
+    // A button in the side that had the keyboard focus goes out of sight with it.
+    [Fact]
+    public void M_keeps_the_keyboard_focus_in_the_viewer()
+    {
+        var cut = RenderViewer(Session([new GalleryLike("g")]));
+        int Focused() => JSInterop.Invocations.Count(i => i.Identifier.Contains("focus", StringComparison.OrdinalIgnoreCase));
+        var before = Focused();
+
+        cut.Find("[data-gen='prompt'] button.copy").KeyDown(new KeyboardEventArgs { Key = "m" });
+
+        IsSideHidden(cut).Should().BeTrue();
+        Focused().Should().Be(before + 1);
+    }
+
+    [Fact]
+    public void M_typed_in_the_caption_held_or_with_another_key_hides_nothing()
+    {
+        var cut = RenderViewer(Session(Datasets(1)));
+
+        // The box stops its keys: nobody hears them.
+        var typed = () => cut.Find(".viewer-caption").KeyDown(new KeyboardEventArgs { Key = "m" });
+        typed.Should().Throw<MissingEventHandlerException>();
+        IsSideHidden(cut).Should().BeFalse("it is a letter of the caption");
+
+        foreach (var keys in new KeyboardEventArgs[] { new() { CtrlKey = true }, new() { AltKey = true }, new() { MetaKey = true }, new() { Repeat = true } })
+        {
+            keys.Key = "m";
+            cut.Find(".viewer").KeyDown(keys);
+        }
+
+        IsSideHidden(cut).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Without_a_side_panel_there_is_no_button_and_M_does_nothing()
+    {
+        var cut = RenderViewer(Session([new Asked()]));
+
+        cut.FindAll(".viewer-details").Should().BeEmpty();
+        Key(cut, "m");
+        IsSideHidden(cut).Should().BeFalse();
     }
 
     // Review round 1 of #14: keys with Ctrl / Alt / Meta belong to the window, not the viewer.

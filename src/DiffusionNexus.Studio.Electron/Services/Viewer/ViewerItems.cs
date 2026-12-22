@@ -38,20 +38,46 @@ public interface ICaptionedItem
 /// <summary>Can be deleted: the viewer shows the button (and key Delete). It only asks; the page that opened it deletes.</summary>
 public interface IDeletableItem;
 
-/// <summary>Has generation data: the viewer shows prompt, model, LoRAs, seed and size.</summary>
+/// <summary>Has generation data: the viewer shows how the picture was made.</summary>
 public interface IGenerationInfoItem
 {
-    GenerationInfo Info { get; }
+    /// <summary>Null: not read yet, and the panel is not drawn.</summary>
+    GenerationInfo? Info { get; }
 }
 
+/// <param name="Weights">Ready for the screen ("0.80", "0.80, 0.50" for one that is loaded twice); null when none was read.</param>
+public sealed record GenerationLora(string Name, string? Weights);
+
+/// <summary>How a picture was made. The panel shows a row only for what is there: a value that was not read is null, and a blank text is none.</summary>
+/// <param name="Note">A sentence in place of all the rows: why there is nothing to show.</param>
 public sealed record GenerationInfo(
     string Prompt,
     string? NegativePrompt,
     string? Model,
-    IReadOnlyList<string> Loras,
+    IReadOnlyList<GenerationLora> Loras,
     long? Seed,
     int? Width,
-    int? Height);
+    int? Height,
+    string? Sampler = null,
+    string? Scheduler = null,
+    int? Steps = null,
+    double? Cfg = null,
+    double? Guidance = null,
+    double? Denoise = null,
+    string? Note = null)
+{
+    /// <summary>Whether there is anything to show.</summary>
+    public bool IsEmpty =>
+        new[] { Prompt, NegativePrompt, Model, Sampler, Scheduler, Note }.All(string.IsNullOrWhiteSpace) && Loras.Count == 0 && !ShowsDenoise
+        && (Seed, Steps, Cfg, Guidance) is (null, null, null, null) && (Width is null || Height is null);
+
+    /// <summary>Only a picture that was made from another one has a denoise worth a row.</summary>
+    public bool ShowsDenoise => Denoise < 1;
+
+    /// <summary>The LoRAs compared one by one: the record itself compares the lists by reference.</summary>
+    public bool SaysTheSameAs(GenerationInfo? other) =>
+        other is not null && this with { Loras = other.Loras } == other && Loras.SequenceEqual(other.Loras);
+}
 
 /// <summary>Can be rated Ready / Trash: the viewer shows the rating bar (and keys 1/2/3).</summary>
 public interface IRateableItem

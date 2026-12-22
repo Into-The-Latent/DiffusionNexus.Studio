@@ -1,47 +1,58 @@
-@inject IClipboard Clipboard
+@using System.Globalization
 
-@* How the picture was made, read-only. Prompt, negative prompt and seed can be copied. *@
-<div class="viewer-panel">
-    <div class="gen-row" data-gen="prompt">
-        <h6>Prompt</h6>
-        <div class="gen-value">@Info.Prompt</div>
-        <button class="copy" title="Copy the prompt" @onclick="() => Clipboard.SetTextAsync(Info.Prompt)">Copy</button>
-    </div>
-
-    @if (!string.IsNullOrWhiteSpace(Info.NegativePrompt))
+@* How the picture was made, read-only. A row only for what was read, or one sentence that says why there is nothing. *@
+<div class="viewer-panel viewer-generation">
+    @if (Info.Note is { } note)
     {
-        <div class="gen-row" data-gen="negative">
-            <h6>Negative prompt</h6>
-            <div class="gen-value">@Info.NegativePrompt</div>
-            <button class="copy" title="Copy the negative prompt" @onclick="() => Clipboard.SetTextAsync(Info.NegativePrompt!)">Copy</button>
-        </div>
+        <h6>Generation data</h6>
+        <p class="gen-note">@note</p>
     }
-
-    @if (!string.IsNullOrWhiteSpace(Info.Model))
+    else
     {
-        <div class="gen-row" data-gen="model"><h6>Model</h6><div class="gen-value">@Info.Model</div></div>
-    }
+        @Row("prompt", "Prompt", Info.Prompt, "Copy the prompt")
+        @Row("negative", "Negative prompt", Info.NegativePrompt, "Copy the negative prompt")
+        @Row("model", "Model", Info.Model)
 
-    @if (Info.Loras.Count > 0)
-    {
-        <div class="gen-row" data-gen="loras"><h6>LoRAs</h6><div class="gen-value">@string.Join(", ", Info.Loras)</div></div>
-    }
+        @if (Info.Loras.Count > 0)
+        {
+            <div class="gen-row" data-gen="loras">
+                <h6>LoRAs</h6>
+                <div class="gen-value">
+                    @foreach (var lora in Info.Loras)
+                    {
+                        <div class="gen-lora">@(lora.Weights is { } weights ? $"{lora.Name} ({weights})" : lora.Name)</div>
+                    }
+                </div>
+            </div>
+        }
 
-    @if (Info.Seed is { } seed)
-    {
-        <div class="gen-row" data-gen="seed">
-            <h6>Seed</h6>
-            <div class="gen-value">@seed</div>
-            <button class="copy" title="Copy the seed" @onclick='() => Clipboard.SetTextAsync(seed.ToString(System.Globalization.CultureInfo.InvariantCulture))'>Copy</button>
-        </div>
-    }
-
-    @if (Info.Width is { } width && Info.Height is { } height)
-    {
-        <div class="gen-row" data-gen="size"><h6>Size</h6><div class="gen-value">@width × @height</div></div>
+        @Row("sampler", "Sampler", Info.Sampler)
+        @Row("scheduler", "Scheduler", Info.Scheduler)
+        @Row("steps", "Steps", Number(Info.Steps, "0"))
+        @Row("seed", "Seed", Number(Info.Seed, "0"), "Copy the seed")
+        @Row("cfg", "CFG", Number(Info.Cfg, "0.0"))
+        @Row("guidance", "Flux guidance", Number(Info.Guidance, "0.0"))
+        @Row("denoise", "Denoise", Info.ShowsDenoise ? Number(Info.Denoise, "0.00") : null)
+        @Row("size", "Size", Info.Width is { } width && Info.Height is { } height ? $"{Number(width, "0")} × {Number(height, "0")}" : null)
     }
 </div>
 
 @code {
     [Parameter, EditorRequired] public GenerationInfo Info { get; set; } = default!;
+
+    private static string? Number(IFormattable? value, string format) => value?.ToString(format, CultureInfo.InvariantCulture);
+
+    private static RenderFragment Row(string key, string label, string? value, string? copy = null) => @<text>
+        @if (!string.IsNullOrWhiteSpace(value))
+        {
+            <div class="gen-row" data-gen="@key">
+                <h6>@label</h6>
+                <div class="gen-value">@value</div>
+                @if (copy is not null)
+                {
+                    <CopyButton Text="@value" Title="@copy" />
+                }
+            </div>
+        }
+    </text>;
 }

@@ -5,13 +5,17 @@
 
 @* The one image viewer, docked or undocked. It draws a ViewerSession; what the current picture can do
    (caption, generation info, rating, favourite) decides the panels and tools, never the module. *@
-<div class="viewer" tabindex="0" @ref="_root" @onkeydown="OnKeyAsync">
+<div class="viewer @(_sideHidden ? "side-hidden" : null)" tabindex="0" @ref="_root" @onkeydown="OnKeyAsync">
     <div class="viewer-top">
         <button class="viewer-close" title="Close" @onclick="Session.Close">✕</button>
         <span class="viewer-title">@Current?.Title</span>
         @if (Current is not null)
         {
             <span class="viewer-count">@(Session.Index + 1) / @Session.Items.Count</span>
+        }
+        @if (HasSide)
+        {
+            <button class="viewer-details" title="@(_sideHidden ? "Show" : "Hide") the details beside the picture (M)" @onclick="() => _sideHidden = !_sideHidden">@(_sideHidden ? "Show details" : "Hide details")</button>
         }
         @if (Undocked)
         {
@@ -66,9 +70,9 @@
                 @* The button that takes the mark back goes with the mark, so the viewer takes the keyboard focus again. *@
                 <ContentPanel Item="shown" OnMark="isNsfw => { _focusPending = true; Session.RequestMark(shown, isNsfw); }" />
             }
-            @if (Current is IGenerationInfoItem generated)
+            @if (Current is IGenerationInfoItem { Info: { IsEmpty: false } info })
             {
-                <GenerationPanel Info="generated.Info" />
+                <GenerationPanel Info="info" />
             }
         </div>
     </div>
@@ -111,7 +115,13 @@
     private int _zoom;
     private bool _focusPending = true;
 
+    // For as long as this viewer is open, whatever picture it shows; nothing of it is saved (the old app's rule).
+    private bool _sideHidden;
+
     private IViewerItem? Current => Session.Current;
+
+    /// <summary>The picture has a panel beside it: what the markup asks for each of them.</summary>
+    private bool HasSide => Current is ICaptionedItem or INsfwMarkItem or IContentTagsItem or IGenerationInfoItem { Info.IsEmpty: false };
 
     protected override void OnParametersSet()
     {
@@ -214,6 +224,8 @@
             case "3": Rate(ImageRating.None); break;
             // Not again while it is held: each time another picture may be on screen (review round 1 of #77).
             case "s" or "S" when !e.Repeat: ToggleFavorite(Current); break;
+            // The key is pressed with the focus on the viewer, or on a button in it that goes with the side: the viewer takes it.
+            case "m" or "M" when !e.Repeat && HasSide: (_sideHidden, _focusPending) = (!_sideHidden, true); break;
             case "Delete": Session.RequestDelete(); break;
         }
     }
