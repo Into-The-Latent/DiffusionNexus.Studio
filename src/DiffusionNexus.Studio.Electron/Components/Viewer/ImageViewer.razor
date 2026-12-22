@@ -61,6 +61,12 @@
                    written onto the next picture. *@
                 <CaptionPanel @key="captioned" Item="captioned" OnEdited="() => Session.NotifyEdited(Current!)" />
             }
+            @if (Current is { } shown and (INsfwMarkItem or IContentTagsItem))
+            {
+                @* The picture this click was made on, whatever the other window has moved on to. The button that took the mark back
+                   is gone with it, so the viewer takes the keyboard focus again. *@
+                <ContentPanel Item="shown" OnEdited="() => { _focusPending = true; Session.NotifyEdited(shown); }" />
+            }
             @if (Current is IGenerationInfoItem generated)
             {
                 <GenerationPanel Info="generated.Info" />

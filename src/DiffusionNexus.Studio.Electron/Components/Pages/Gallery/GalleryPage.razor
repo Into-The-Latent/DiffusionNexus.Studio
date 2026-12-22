@@ -1,6 +1,7 @@
 @page "/gallery"
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Gallery
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
@@ -105,10 +106,10 @@
     private ViewerLink<GalleryItem>? _viewer;
     private ViewerSession? _followed;
 
-    /// <summary>What the viewer drew last. The open item may get another file, or its proportions, after that.</summary>
-    private sealed record Viewed(GalleryItem Item, DiffusionNexus.Studio.Core.Gallery.GalleryFile File, double Ratio)
+    /// <summary>What the viewer drew last. The open item may get another file, its proportions, a verdict or its tags after that.</summary>
+    private sealed record Viewed(GalleryItem Item, GalleryFile File, double Ratio, GalleryVerdict Verdict, bool? Mark, IReadOnlyList<GalleryTag>? Tags)
     {
-        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio);
+        public static Viewed Of(GalleryItem item) => new(item, item.File, item.AspectRatio, item.Verdict, item.Mark, item.Tags);
     }
 
     private Viewed? _viewed;
@@ -199,6 +200,7 @@
         // The real Gallery sends nowhere yet (#80): without a destination the viewer has no "Send To…".
         _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [],
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
+        _viewer.Edited += OnMarkedInViewer;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
 
@@ -255,6 +257,13 @@
     private Task MarkSelectionAsync(Destination mark) => Session.MarkAsync(
         Session.Selection.SelectedInOrder, mark == Destinations.MarkNsfw ? true : mark == Destinations.MarkSafe ? false : null);
 
+    // The viewer has set the mark on the item already. The value now, not the one of the click: a second click may have come.
+    private void OnMarkedInViewer(GalleryItem item) => Post(async () =>
+    {
+        // The viewer covers the page's notes, so it says it too.
+        if (await Session.MarkAsync([item], item.Mark) is { } problem) _followed?.ShowNote(problem);
+    });
+
     // ---------- the viewer ----------
 
     private async Task OpenAsync(GalleryItem item)
@@ -284,16 +293,20 @@
         Post(PrepareAroundAsync);
     }
 
-    /// <summary>The picture in the viewer and its neighbours get their proportions, so the next step already has them.</summary>
+    /// <summary>
+    /// The picture in the viewer gets its tags, and like its neighbours its proportions, so the next step already has them.
+    /// </summary>
     private async Task PrepareAroundAsync()
     {
         if (_followed is not { IsClosed: false, Current: GalleryItem current } followed) return;
 
         var (items, index) = (followed.Items, followed.Index);
-        await Session.PrepareAsync([.. Enumerable.Range(index - 1, 3).Where(i => i >= 0 && i < items.Count).Select(i => items[i]).OfType<GalleryItem>()]);
+        await Task.WhenAll(
+            Session.PrepareAsync([.. Enumerable.Range(index - 1, 3).Where(i => i >= 0 && i < items.Count).Select(i => items[i]).OfType<GalleryItem>()]),
+            Session.LoadTagsAsync(current));
 
-        // It was drawn without its size (a jump to the end), or from the file as it was before: once more. Only when there is
-        // something new to draw: the size of a picture that is locked stays unknown however often it is asked for.
+        // It was drawn without its size (a jump to the end), without its tags, or from what was known before: once more. Only when
+        // there is something new to draw: the size of a picture that is locked stays unknown however often it is asked for.
         if (ReferenceEquals(followed.Current, current) && Viewed.Of(current) != _viewed) followed.Refresh();
     }
 

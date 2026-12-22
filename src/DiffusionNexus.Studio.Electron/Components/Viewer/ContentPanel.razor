@@ -1,0 +1,76 @@
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Gallery
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+
+@* Whether the picture is NSFW and who says so, the user's own mark, and what the tagger saw in it (#75). It works from the
+   item's data only: an undocked viewer is another Blazor session. It sets the mark; the page that opened the viewer saves. *@
+<div class="viewer-panel viewer-content">
+    @if (Item is INsfwMarkItem markable)
+    {
+        <h6>Content</h6>
+        <p class="vc-verdict">@VerdictText(markable.Verdict)</p>
+        <div class="vc-mark">
+            <div class="seg">
+                <button type="button" class="@(markable.Mark == false ? "on" : null)" aria-pressed="@(markable.Mark == false ? "true" : "false")" @onclick="() => MarkAsync(markable, false)">Safe</button>
+                <button type="button" class="@(markable.Mark == true ? "on" : null)" aria-pressed="@(markable.Mark == true ? "true" : "false")" @onclick="() => MarkAsync(markable, true)">NSFW</button>
+            </div>
+            @if (markable.Mark is not null)
+            {
+                <button type="button" class="vc-take-back" @onclick="() => MarkAsync(markable, null)">As the tagger says</button>
+            }
+        </div>
+    }
+    @if (Item is IContentTagsItem { Tags: { } tags })
+    {
+        <h6>Tags</h6>
+        @if (tags.Count == 0)
+        {
+            <p class="vc-no-tags">No tags</p>
+        }
+        else
+        {
+            <div class="vc-tags">
+                @foreach (var tag in tags.Take(MostTags))
+                {
+                    <span class="chip">@tag.Name</span>
+                }
+                @if (tags.Count > MostTags)
+                {
+                    <span class="vc-more">+ @LibraryText.Number(tags.Count - MostTags) more</span>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    internal const int MostTags = 40;
+
+    /// <summary>An <see cref="INsfwMarkItem"/>, an <see cref="IContentTagsItem"/>, or both.</summary>
+    [Parameter, EditorRequired] public IViewerItem Item { get; set; } = default!;
+
+    /// <summary>The mark was set or taken back.</summary>
+    [Parameter] public EventCallback OnEdited { get; set; }
+
+    /// <summary>"NSFW · your mark", "Safe · the tagger says general", "Not checked yet".</summary>
+    internal static string VerdictText(GalleryVerdict verdict)
+    {
+        var word = verdict.IsNsfw ? NsfwMask.Badge : "Safe";
+        return verdict.Source switch
+        {
+            GalleryVerdictSource.Mark => $"{word} · your mark",
+            GalleryVerdictSource.Tagger when string.IsNullOrWhiteSpace(verdict.RatingLabel) => $"{word} · the tagger gave no rating",
+            GalleryVerdictSource.Tagger => $"{word} · the tagger says {verdict.RatingLabel}",
+            _ => "Not checked yet"
+        };
+    }
+
+    // A click on the side that is the mark already does nothing, and so does taking back what is not there (the old app's rule).
+    private Task MarkAsync(INsfwMarkItem item, bool? isNsfw)
+    {
+        if (item.Mark == isNsfw) return Task.CompletedTask;
+
+        item.Mark = isNsfw;
+        return OnEdited.InvokeAsync();
+    }
+}
