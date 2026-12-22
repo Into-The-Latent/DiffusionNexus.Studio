@@ -95,6 +95,18 @@ public class ViewerSessionTests
         asked.Should().Equal(b);
     }
 
+    // It may name a picture, or its folder, that SFW mode hides (review round 1 of #77). Why nothing is left is said in the middle.
+    [Fact]
+    public void The_note_goes_with_the_last_picture()
+    {
+        var session = Create(A);
+        session.ShowNote("a.png could not be saved.");
+
+        session.SetItems([]);
+
+        session.HiddenNote.Should().BeNull();
+    }
+
     private static ViewerSession Create(IViewerItem current) => new(All, current, Destinations.SendTo);
 
     [Fact]

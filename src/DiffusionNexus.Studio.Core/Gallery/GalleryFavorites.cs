@@ -7,7 +7,7 @@ namespace DiffusionNexus.Studio.Core.Gallery;
 /// The favorites of a gallery folder (#77): <c>.favorites.json</c> in it, a list of file names. The format is the old app's
 /// (<c>ImageFavoritesService</c>), because both apps write the file. What Studio does more carefully:
 /// <list type="bullet">
-/// <item>The file is read again before each change; the old app keeps what it read once.</item>
+/// <item>The file is read again right before each change; the old app keeps what it read once.</item>
 /// <item>A damaged file means "no favorites" and is set aside on the next change; one that cannot be read is never replaced.</item>
 /// </list>
 /// Names compare without regard to case.
@@ -65,25 +65,30 @@ public static class GalleryFavorites
     /// </summary>
     /// <returns>The names that are in the file now.</returns>
     /// <exception cref="GalleryFileException">It could not be done; the favorites are as they were.</exception>
-    public static IReadOnlySet<string> Set(string folder, IReadOnlyCollection<string> names, bool favorite)
+    public static IReadOnlySet<string> Set(string folder, IReadOnlyCollection<string> names, bool favorite) =>
+        Set(folder, names, favorite, static f => Directory.EnumerateFiles(f).Select(p => Path.GetFileName(p)));
+
+    /// <param name="namesIn">Lists the names of a folder's files. Tests write into the folder meanwhile.</param>
+    internal static IReadOnlySet<string> Set(string folder, IReadOnlyCollection<string> names, bool favorite, Func<string, IEnumerable<string>> namesIn)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(names);
 
-        var loaded = Load(folder);
-        if (loaded.Error is { } unreadable) throw new GalleryFileException(unreadable.Message, unreadable);
-
         try
         {
-            // Before anything is written: a folder that cannot be listed (its drive was unplugged) would lose every entry.
-            var present = Directory.EnumerateFiles(folder).Select(f => Path.GetFileName(f)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // First of all. A folder that cannot be listed (its drive was unplugged) would lose every entry, and with thousands of
+            // files this takes long enough for the old app to write its list meanwhile: nothing slow is between the read and the write.
+            var present = namesIn(folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (favorite && names.FirstOrDefault(n => !present.Contains(n)) is { } missing)
                 throw new GalleryFileException($"{missing} is no longer there, so it was not made a favorite.");
+
+            var loaded = Load(folder);
+            if (loaded.Error is { } unreadable) throw new GalleryFileException(unreadable.Message, unreadable);
 
             var entries = new HashSet<string>(loaded.Names, StringComparer.OrdinalIgnoreCase);
             var isChanged = false;
             foreach (var name in names) isChanged |= favorite ? entries.Add(name) : entries.Remove(name);
-            isChanged |= entries.RemoveWhere(n => !present.Contains(n)) > 0;
+            isChanged |= entries.RemoveWhere(IsGone) > 0;
             if (!isChanged) return entries;
 
             var path = Path.Join(folder, FileName);
@@ -98,6 +103,11 @@ public static class GalleryFavorites
             if (loaded.State == FileState.Damaged) File.Move(path, path + ".bad", overwrite: true);
             AtomicFile.WriteAllText(path, text);
             return entries;
+
+            // Asked for again: a picture that came after the listing may have got its star from the old app already. An entry with a
+            // path in it is no file of this folder.
+            bool IsGone(string name) =>
+                !present.Contains(name) && (Path.GetFileName(name) != name || !File.Exists(Path.Join(folder, name)));
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {

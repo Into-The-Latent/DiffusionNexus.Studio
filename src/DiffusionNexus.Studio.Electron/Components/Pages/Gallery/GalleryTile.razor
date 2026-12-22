@@ -19,7 +19,8 @@
     }
     <span class="ga-name">@Item.Title</span>
     <TileTool>
-        <button type="button" class="ga-star" title="@(isFavorite ? "Remove from favorites" : "Favorite")" aria-pressed="@(isFavorite ? "true" : "false")"
+        <button type="button" class="ga-star" title="@(isFavorite ? "Remove from favorites" : "Favorite")"
+                aria-label="@(isFavorite ? $"Remove {Item.Title} from favorites" : $"Favorite {Item.Title}")" aria-pressed="@(isFavorite ? "true" : "false")"
                 @onclick="() => OnFavorite.InvokeAsync(Item)">@(isFavorite ? "★" : "☆")</button>
     </TileTool>
 </div>

@@ -16,6 +16,7 @@
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
 @inject IJSRuntime JS
+@inject TimeProvider Clock
 
 @* The Gallery (#74): the pictures and videos of the gallery folders. The folders are the data: the one list
    (IGalleryList) reads them, this window's state is GallerySession, and the shared grid draws only what is near the view.
@@ -59,6 +60,7 @@
         @if (view.Shown.Count > 0)
         {
             var showcase = Session.Layout == GalleryLayout.Showcase;
+            if (_drawn is { } before && !ReferenceEquals(before.Shown, view.Shown)) _othersShownAt = Clock.GetTimestamp();
             _drawn = view;
             <SelectionBar Selection="Session.Selection">
                 <FavoriteToggle AllFavorite="IsAllFavorite" Disabled="Session.Selection.Count == 0" OnToggle="FavoriteSelectionAsync" />
@@ -118,6 +120,12 @@
 
     // The view the grid was given last. Its groups are asked for while it takes the list, when the session may have a newer one.
     private GalleryView? _drawn;
+
+    // When the grid was given another list last; null: it still has its first one.
+    private long? _othersShownAt;
+
+    // The tile of the star that was clicked is gone, and the keyboard focus with it.
+    private bool _focusGrid;
     private Func<GalleryItem, string?> _headingOf = _ => null;
     private Func<GalleryItem, string?> _groupOf = _ => null;
 
@@ -285,6 +293,19 @@
     {
         if (_disposed || _grid is not { } grid || _drawn is not { } drawn) return;
 
+        if (_focusGrid)
+        {
+            _focusGrid = false;
+            try
+            {
+                await grid.FocusAsync();
+            }
+            catch (Exception ex) when (ex is JSException or JSDisconnectedException)
+            {
+                // The grid has gone meanwhile too, because nothing is left to show, or the window is closing.
+            }
+        }
+
         // The grid keeps its place in this window: put back when it is shown again, noted as it scrolls. Another layout, order,
         // grouping, filter or search is another list: it starts at its top. The tile size is not: the pictures stay in view.
         var c = drawn.Choices;
@@ -372,8 +393,20 @@
 
     private Task FavoriteSelectionAsync() => Session.FavoriteAsync(Session.Selection.SelectedInOrder, !IsAllFavorite);
 
-    /// <summary>The star on a tile. It shows once it is saved; one that cannot be saved is said among the notes.</summary>
-    private Task ToggleFavoriteAsync(GalleryItem item) => Session.FavoriteAsync([item], !item.Favorite);
+    /// <summary>
+    /// The star on a tile. It shows once it is saved; one that cannot be saved is said among the notes. Not right after the grid was
+    /// given another list: with "Favorites only" on, the next tile slides under the mouse within milliseconds, and the second click of
+    /// a double-click would take a star nobody meant (as <see cref="ViewerSession.RequestFavorite"/>).
+    /// </summary>
+    private async Task ToggleFavoriteAsync(GalleryItem item)
+    {
+        if (_othersShownAt is { } at && Clock.GetElapsedTime(at) < ViewerSession.MeantForTheOneBefore) return;
+
+        await Session.FavoriteAsync([item], !item.Favorite);
+
+        // The focus was on the star, or is nowhere then: Ctrl+A and Esc have to reach the grid. Drawn, and done, after this.
+        if (Session.View is { Shown.Count: > 0 } view && !view.Shown.Contains(item)) _focusGrid = true;
+    }
 
     private void OnFavoriteRequested(GalleryItem item, bool favorite) => SayInTheViewer(Session.FavoriteAsync([item], favorite));
 

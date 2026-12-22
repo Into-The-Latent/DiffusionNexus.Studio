@@ -165,6 +165,21 @@ public class ImageViewerTests : BunitContext
         asked.Skip(2).Should().Equal((item, false), (item, false));
     }
 
+    // Review round 1: with "Favorites only" on, S held for a second took the stars of four pictures.
+    [Fact]
+    public void S_held_asks_once()
+    {
+        var session = Session([new GalleryLike("g")]);
+        var asked = 0;
+        session.FavoriteRequested += (_, _) => asked++;
+        var cut = RenderViewer(session);
+
+        Key(cut, "s");
+        for (var i = 0; i < 5; i++) cut.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "s", Repeat = true });
+
+        asked.Should().Be(1);
+    }
+
     [Fact]
     public void S_does_nothing_for_an_item_that_cannot_be_a_favorite()
     {
