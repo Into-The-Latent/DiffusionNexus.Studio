@@ -122,6 +122,29 @@ key M toggles it; nothing of that is saved. No cache: the file is read each time
     also when the file holds a settings text; a JPEG whose read fails after its first bytes says "No generation data in this
     file" and that answer is kept until the file changes.
 
+### Decided after review round 1 (they change the decisions above where they differ)
+
+16. **Limits in `PngChunkReader`** (a picture under 1 MB took 5 GB of memory): one text at most 8 MB, plain or inflated, else it is left
+    out whole; all texts of a file 32 MB; 1,024 text chunks. Of a JPEG only the first 4 MB are read for its EXIF comment, and an `eXIf`
+    chunk over 4 MB is not read.
+17. **Limits in `GenerationDataReader`** (a text of 1 to 2 MB kept a thread busy for a minute): a settings text over 64,000 characters, a
+    graph text over 1,000,000, a graph over 1,000 nodes (2,000 took 2.3 s) is not given to the readers. Nor is a graph whose nodes
+    that take pictures, times its nodes and links, are over 2,000,000 (300 nodes with 200 links each took 11 s), or whose LoRAs, times
+    the length of the settings text, are over 50,000,000 (more than 25 s). The answer is "The generation data in this file could not be
+    read." unless something else in the file gives a value.
+18. **The comment is judged alone** (instead of 10): an EXIF comment that by itself gives no setting is taken out of the texts, and
+    everything else is read as if it were not there. VAE, denoise and LoRAs are settings too.
+19. **A settings text that is a JSON object and gives no setting** through the readers is no prompt: "could not be read".
+20. **Files are opened sharing everything** (read, write, delete).
+21. **Reads run one after the other;** one that has not started is skipped when its picture is no longer on screen. The size and the tags
+    are drawn before the generation data is there.
+22. **Numbers** (instead of the formats in 4): CFG, Flux guidance and denoise with up to three decimals and no trailing zeros. `NaN` and
+    infinities get no row. "1,5" is no value (it was read as 15).
+23. **A LoRA called "None"** or without a name is none.
+24. **The hidden side belongs to the `ViewerSession`** (instead of the component), so undocking keeps it.
+25. **A copy that fails** is said on the button: "Not copied".
+26. **A plain iTXt text with the compression flag set** is taken as it is; one that begins as a zlib stream and is corrupt is skipped.
+
 ## Tasks
 
 Each task: `dotnet build DiffusionNexus.Studio.slnx` (0 warnings, 0 errors), the tests named, commit, push.

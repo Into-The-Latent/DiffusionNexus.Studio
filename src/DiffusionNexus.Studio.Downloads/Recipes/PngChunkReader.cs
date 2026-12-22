@@ -1,4 +1,5 @@
 using System.Text;
+using DiffusionNexus.Studio.Core.Datasets;
 
 namespace DiffusionNexus.Studio.Downloads.Recipes;
 
@@ -10,9 +11,15 @@ internal static class PngChunkReader
 {
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
+    // Safety limits, far above any real workflow (review round 1 of #78): a picture under 1 MB may hold a compressed text of
+    // gigabytes, and two million chunks. A text over its limit is left out whole, never cut.
+    internal const int MaxTextBytes = 8 * 1024 * 1024;
+    internal const int MaxTextBytesOfAFile = 32 * 1024 * 1024;
+    internal const int MaxTextChunks = 1024;
+
     /// <summary>
     /// Extracts all tEXt, iTXt and zTXt text chunks from a PNG file. A chunk whose length cannot be true ends the
-    /// reading; what was read before it counts.
+    /// reading, and so do too many texts (<see cref="MaxTextChunks"/>, <see cref="MaxTextBytesOfAFile"/>); what was read before counts.
     /// </summary>
     public static Dictionary<string, string> ReadTextChunks(string filePath)
     {
@@ -20,7 +27,7 @@ internal static class PngChunkReader
 
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        using var stream = File.OpenRead(filePath);
+        using var stream = AtomicFile.OpenRead(filePath);
         using var reader = new BinaryReader(stream);
 
         // Validate PNG signature (8 bytes)
@@ -29,6 +36,11 @@ internal static class PngChunkReader
         {
             return result;
         }
+
+        var chunks = 0;
+
+        // What may still be read or inflated. Also what is inflated in vain counts: it takes the same time.
+        var left = MaxTextBytesOfAFile;
 
         while (stream.Position < stream.Length - 8)
         {
@@ -50,17 +62,23 @@ internal static class PngChunkReader
             // file's end has no chunk behind it (and would ask for up to 2 GB of memory).
             if (length < 0 || stream.Position + length > stream.Length) break;
 
-            if (length > 0 && type is "tEXt" or "iTXt" or "zTXt")
+            var isText = length > 0 && type is "tEXt" or "iTXt" or "zTXt";
+            if (isText && ++chunks > MaxTextChunks) break;
+
+            if (isText && length <= MaxTextBytes)
             {
+                if (length > left) break;
+
+                left -= length;
                 var data = reader.ReadBytes(length);
                 if (data.Length == length)
                 {
-                    ParseTextChunk(type, data, result);
+                    ParseTextChunk(type, data, result, ref left);
                 }
             }
             else
             {
-                // Skip data we don't need
+                // Skip data we don't need, and a text that is too long
                 stream.Seek(length, SeekOrigin.Current);
             }
 
@@ -72,7 +90,7 @@ internal static class PngChunkReader
         return result;
     }
 
-    private static void ParseTextChunk(string type, byte[] data, Dictionary<string, string> result)
+    private static void ParseTextChunk(string type, byte[] data, Dictionary<string, string> result, ref int left)
     {
         if (type == "tEXt")
         {
@@ -106,8 +124,9 @@ internal static class PngChunkReader
             if (transEnd < 0) return;
             pos = transEnd + 1;
 
-            // Only the text is compressed, never the language tag and the translated keyword (#78).
-            var text = isCompressed ? Inflate(data, pos) : data[pos..];
+            // Only the text is compressed, never the language tag and the translated keyword (#78). Some writer sets the flag before a
+            // plain text: what does not even begin as a zlib stream is taken as it is.
+            var text = isCompressed && IsZlib(data, pos) ? Inflate(data, pos, ref left) : data[pos..];
             if (text is not null) result[key] = Encoding.UTF8.GetString(text);
         }
         else if (type == "zTXt")
@@ -121,19 +140,34 @@ internal static class PngChunkReader
             int pos = nullIdx + 2;
             if (pos >= data.Length) return;
 
-            if (Inflate(data, pos) is { } text) result[key] = Encoding.Latin1.GetString(text);
+            if (Inflate(data, pos, ref left) is { } text) result[key] = Encoding.Latin1.GetString(text);
         }
     }
 
-    /// <summary>The zlib stream from <paramref name="start"/> on, inflated; null when it is corrupt: that chunk is skipped, the rest is read.</summary>
-    private static byte[]? Inflate(byte[] data, int start)
+    /// <summary>The two bytes a zlib stream begins with: method 8, a window of at most 32 KB, and a check sum.</summary>
+    private static bool IsZlib(byte[] data, int start) =>
+        start + 2 <= data.Length && (data[start] & 0x0F) == 8 && data[start] >> 4 <= 7 && ((data[start] << 8) | data[start + 1]) % 31 == 0;
+
+    /// <summary>
+    /// The zlib stream from <paramref name="start"/> on, inflated; null when it is corrupt or longer than a text may be: that chunk is
+    /// skipped, the rest is read.
+    /// </summary>
+    private static byte[]? Inflate(byte[] data, int start, ref int left)
     {
+        var most = Math.Min(MaxTextBytes, left);
         try
         {
             using var compressed = new MemoryStream(data, start, data.Length - start);
             using var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionMode.Decompress);
             using var outMs = new MemoryStream();
-            zlib.CopyTo(outMs);
+            var block = new byte[64 * 1024];
+            while (zlib.Read(block) is > 0 and var read)
+            {
+                left -= Math.Min(left, read);
+                if (outMs.Length + read > most) return null;
+                outMs.Write(block, 0, read);
+            }
+
             return outMs.ToArray();
         }
         catch

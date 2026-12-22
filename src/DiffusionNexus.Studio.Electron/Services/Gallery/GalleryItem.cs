@@ -160,21 +160,24 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// <summary>The file as it is was read, whatever was in it. Not true of one that could not be read.</summary>
     internal bool GenerationKnown => MadeNow is { IsFinal: true };
 
+    /// <summary>How often the file was read for it. Whoever has to wait for its turn notes the number before.</summary>
+    internal int GenerationReads => Volatile.Read(ref _madeReads);
+
     /// <summary>
     /// Reads how the picture was made, and its size when that is not known. On the caller's thread. Callers that ask at once share
     /// one read. The same answer again keeps the instance, so a file that stays locked draws nothing however often it is asked for.
     /// </summary>
     /// <param name="read"><see cref="GenerationDataReader.Read"/>.</param>
     /// <param name="sizeOf"><see cref="DatasetPreviews.ReadDimensions"/>.</param>
-    internal void ReadGeneration(Func<string, GenerationRead> read, Func<DatasetMedia, PictureSize> sizeOf)
+    /// <param name="readsBefore"><see cref="GenerationReads"/> when it was asked for: an answer that came since is enough.</param>
+    internal void ReadGeneration(Func<string, GenerationRead> read, Func<DatasetMedia, PictureSize> sizeOf, int readsBefore)
     {
         ArgumentNullException.ThrowIfNull(read);
 
-        var reads = Volatile.Read(ref _madeReads);
         lock (_makingOut)
         {
             // Read while this call waited, or known since.
-            if (MadeNow is { } before && (before.IsFinal || reads != _madeReads)) return;
+            if (MadeNow is { } before && (before.IsFinal || readsBefore != _madeReads)) return;
 
             ReadSize(sizeOf);
             var known = Volatile.Read(ref _known);

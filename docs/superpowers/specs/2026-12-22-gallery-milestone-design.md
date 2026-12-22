@@ -369,8 +369,8 @@ As built (2026-12-22): as planned. What differs from the old app:
 | The copy button shows ✓ for 1.5 s | "Copied" for 1.5 s | |
 | Key M hides the panel | Key M and the button "Hide details" hide everything beside the picture, in every module | One viewer |
 
-- A camera's or a phone's comment in a file ("Screenshot") is no prompt: an EXIF comment that gives a prompt and not one setting does
-  not count. A PNG's own settings text does, also without a setting.
+- A camera's or a phone's comment in a file ("Screenshot"), or the user's own words there, is no prompt: an EXIF comment that by itself
+  gives not one setting does not count, also beside a workflow. A PNG's own settings text does, also without a setting.
 - The sentence for a file that cannot be opened gives the system's reason and names the file, never its folder. When the readers fail on
   what is in a file, the panel says only "The generation data in this file could not be read.", without the parser's technical text.
 - A file that cannot be read is tried again each time the viewer shows it or the page hears of a change; the same answer draws nothing.
@@ -382,7 +382,8 @@ Measured headless in a debug build, a gallery of 2,262 files:
 | From the step to the drawn picture, 40 steps | median 13 ms, slowest 36 ms |
 | From the step to the drawn panel, the same steps | median 14 ms, slowest 60 ms |
 | Files read for the list | 0 |
-| 200 steps with the arrow key held (9.3 s) | 200 files read, each once; the last picture's panel 2 ms after the key went up; 20 steps back read none |
+| 200 steps with the arrow key held (9.3 s) | 200 files read, each once (a read that has not started when its picture leaves is dropped); the last picture's panel 2 ms after the key went up; 20 steps back read none |
+| A PNG of 925 KB whose text inflates to 950 MB | the process went from 86 to 104 MB; the text behind it is shown |
 | A file another program holds, open for 3 s | read twice when it was opened, then not at all; the viewer was not drawn again |
 
 Known limits:
@@ -391,11 +392,29 @@ Known limits:
 - A ComfyUI graph with a bare `NaN` is no valid JSON for the reader: the settings text fills in when there is one, else the panel says that
   the generation data could not be read.
 - A graph with a node that is no object makes the whole answer "could not be read", also when the file holds a settings text.
-- Samplers the tracer does not know (custom sampler nodes) give no prompt from the graph; the LoRA scan still finds the LoRAs.
+- Samplers the tracer does not know (custom sampler nodes) give no prompt from the graph; the LoRA scan still finds the LoRAs, except
+  those of "Lora Loader Stack (rgthree)", which are never shown, whatever the sampler.
 - The prompt is shown as the readers give it: `<lora:…>` tags are taken out and line breaks collapsed, as in the old app.
+- Limits, far above any real picture: a text over 8 MB (also inflated), more than 32 MB or 1,024 texts in one file, an EXIF block behind
+  the first 4 MB. What is over them is not looked at. A settings text over 64,000 characters, a workflow over 1,000,000 characters or
+  1,000 nodes, or one with so many links or LoRAs that reading it would take longer than about a second: "The generation data in this file
+  could not be read." unless the file holds something else.
+- Settings another program writes as JSON (SwarmUI for one) are not read: "could not be read".
+- A seed above 2^63 − 1 gets no row.
 - A JPEG whose read fails after its first bytes says "No generation data in this file", and that answer is kept until the file changes.
 - A VAE is read and not shown. A file that names nothing else shows its size alone.
 - A file that was locked when it was opened is not read again by itself while it stays on screen and nothing changes in the folders.
+
+Review round 1 (2026-12-22):
+
+- **A picture under 1 MB took about 5 GB of memory** when the viewer opened it: a compressed text was inflated without a limit.
+- **A text of 1 to 2 MB kept a thread busy for a minute or more.** At the limits the worst texts known take 0.06 to 0.9 s in a debug build.
+- **The user's own EXIF comment was shown as the prompt** when the PNG also held a workflow, and a workflow's prompt was thrown away when a
+  comment was there too.
+- Files are opened sharing everything: while Studio read one, it could not be deleted, renamed or written.
+- A slow read held back the picture's proportions and tags, and stepping over slow files had all their reads running at once.
+- "CFG scale: 1,5" was read as 15; numbers show the decimals they have; a LoRA row "None" is no LoRA.
+- A clipboard that fails is said on the button and no longer stops the window. Undocking keeps the side hidden.
 
 ### #79 to #84
 

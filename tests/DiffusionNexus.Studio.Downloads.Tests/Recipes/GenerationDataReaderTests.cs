@@ -163,6 +163,90 @@ public sealed class GenerationDataReaderTests : IDisposable
         }
     }
 
+    // Each alone tells a settings text from a camera's words.
+    [Theory]
+    [InlineData("words <lora:ink:0.5>")]
+    [InlineData("words\nSteps: ?, VAE: qwen_image_vae.safetensors")]
+    [InlineData("words\nSteps: ?, Denoising strength: 0.4")]
+    public void ACommentWithOneSetting_IsASettingsText(string comment)
+    {
+        var read = GenerationDataReader.Read(Write("x.jpg", RecipeTestFiles.JpegWithUserComment(false, "UNICODE\0"u8.ToArray(),
+            Encoding.BigEndianUnicode.GetBytes(comment))));
+
+        (read.State, read.Data.Prompt).Should().Be((GenerationReadState.Read, "words"));
+    }
+
+    private GenerationRead ReadWithComment(string graph, string comment) => GenerationDataReader.Read(Write("x.png", RecipeTestFiles.PngOfChunks(
+        RecipeTestFiles.Chunk("tEXt", [.. "prompt\0"u8, .. Encoding.Latin1.GetBytes(graph)]),
+        RecipeTestFiles.Chunk("eXIf", RecipeTestFiles.TiffWithUserComment(false, "UNICODE\0"u8.ToArray(), Encoding.BigEndianUnicode.GetBytes(comment))))));
+
+    // Review round 1: the workflow's settings made the user's own words a prompt.
+    [Theory]
+    [InlineData("a sampler the readers do not know", """{"1":{"class_type":"UNETLoader","inputs":{"unet_name":"krea.safetensors"}},"2":{"class_type":"LoraLoaderModelOnly","inputs":{"model":["1",0],"lora_name":"ink.safetensors","strength_model":0.8}},"3":{"class_type":"ClownsharKSampler_Beta","inputs":{"model":["2",0],"seed":5}}}""")]
+    [InlineData("a prompt they cannot find", """{"1":{"class_type":"KSampler","inputs":{"seed":42,"steps":25,"cfg":6.5,"sampler_name":"euler","positive":["9",0]}},"9":{"class_type":"QwenTextEncodeX","inputs":{"clip":["8",0],"prompt":"a fox"}}}""")]
+    public void ACommentBesideAWorkflow_IsNoPromptEither(string why, string graph)
+    {
+        var read = ReadWithComment(graph, "Holiday favourite");
+
+        read.State.Should().Be(GenerationReadState.Read, why);
+        (read.Data.Prompt, read.Data.NegativePrompt).Should().Be((null, null));
+        read.ToString().Should().NotContain("Holiday");
+        read.Data.Should().BeEquivalentTo(ReadPng(("prompt", graph)).Data, "it is read as if the comment were not there");
+    }
+
+    // Review round 1: a prompt and not one setting, and a comment: the prompt was thrown away with it.
+    [Fact]
+    public void AWorkflowsPrompt_IsKept_WhateverTheCommentSays()
+    {
+        const string graph = """{"1":{"class_type":"KSampler","inputs":{"positive":["2",0],"seed":["7",0],"steps":["7",1],"cfg":["7",2],"sampler_name":["7",3],"scheduler":["7",4],"model":["8",0]}},"2":{"class_type":"CLIPTextEncode","inputs":{"text":"a red fox","clip":["8",1]}}}""";
+
+        var read = ReadWithComment(graph, "Screenshot");
+
+        (read.State, read.Data.Prompt).Should().Be((GenerationReadState.Read, "a red fox"));
+    }
+
+    // Another program's own format: there is data, and Studio cannot read it. It is neither a prompt nor nothing.
+    [Theory]
+    [InlineData("""{"sui_image_params": {"prompt": "a red fox", "seed": 42, "steps": 20, "cfgscale": 7.0}}""")]
+    [InlineData("\n {\n  \"prompt\": \"a red fox\", \"steps\": 30,\n  \"sampler\": \"Euler a\"\n}\n")]
+    public void SettingsThatAreJson_AreNoPrompt(string json)
+    {
+        var comment = GenerationDataReader.Read(Write("x.jpg", RecipeTestFiles.JpegWithUserComment(false, "UNICODE\0"u8.ToArray(), Encoding.BigEndianUnicode.GetBytes(json))));
+
+        foreach (var read in new[] { ReadPng(("parameters", json)), comment })
+        {
+            ShouldBeNotReadable(read, isFileFault: false);
+            read.Data.Prompt.Should().BeNull();
+        }
+
+        var withGraph = ReadPng(("parameters", json), ("prompt", Graph));
+        (withGraph.State, withGraph.Data.Prompt).Should().Be((GenerationReadState.Read, "a red fox"));
+    }
+
+    [Fact]
+    public void APromptThatOnlyLooksLikeJson_IsAPrompt()
+    {
+        ReadPng(("parameters", "{red|blue} fox")).Data.Prompt.Should().Be("{red|blue} fox");
+        ReadPng(("parameters", "[1, 2]")).Data.Prompt.Should().Be("[1, 2]");
+    }
+
+    // Review round 1: "1,5" was read as 15.
+    [Fact]
+    public void ANumberWithAComma_IsNoValue_NeverAnotherOne()
+    {
+        var read = ReadPng(("parameters", "a cat\nSteps: 20, CFG scale: 1,5, Distilled CFG Scale: 3,5, Denoising strength: 0,4, Seed: 5"));
+
+        (read.Data.Steps, read.Data.Seed).Should().Be((20, 5));
+        (read.Data.Cfg, read.Data.Guidance, read.Denoise).Should().Be((null, null, null));
+        (ReadPng(("parameters", "a cat\nSteps: 20, CFG scale: 1.5")).Data.Cfg).Should().Be(1.5);
+    }
+
+    [Fact]
+    public void ANumberThatIsNone_IsNoData()
+    {
+        ReadPng(("parameters", "Steps: ?, CFG scale: NaN, Denoising strength: Infinity")).State.Should().Be(GenerationReadState.NoData);
+    }
+
     [Fact]
     public void ABlankPrompt_IsNoData()
     {

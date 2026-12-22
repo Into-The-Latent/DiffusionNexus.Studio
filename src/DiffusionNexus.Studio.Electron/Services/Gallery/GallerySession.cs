@@ -459,13 +459,36 @@ public sealed class GallerySession(
 
     /// <summary>
     /// Reads how the picture was made (#78), off the caller's thread, unless that is known of the file as it is now. Only for a
-    /// picture the viewer shows, never for the list. A file that could not be read is read again at the next call.
+    /// picture the viewer shows, never for the list. A file that could not be read is read again at the next call. One read after the
+    /// other: whoever steps over fifty pictures on a slow drive waits for the one that is being read and for the last, not for all.
     /// </summary>
-    public Task LoadGenerationAsync(GalleryItem item)
+    /// <param name="isWanted">
+    /// Asked on any thread right before the read starts, which may be long after the call. False: the picture is not on screen any more,
+    /// and nothing is read.
+    /// </param>
+    public Task LoadGenerationAsync(GalleryItem item, Func<bool> isWanted)
     {
         ArgumentNullException.ThrowIfNull(item);
-        return item.GenerationKnown ? Task.CompletedTask : Task.Run(() => item.ReadGeneration(GenerationOf, SizeOf));
+        ArgumentNullException.ThrowIfNull(isWanted);
+        if (item.GenerationKnown) return Task.CompletedTask;
+
+        var before = item.GenerationReads;
+        return Task.Run(async () =>
+        {
+            await _generationTurn.WaitAsync();
+            try
+            {
+                if (!_disposed && isWanted()) item.ReadGeneration(GenerationOf, SizeOf, before);
+            }
+            finally
+            {
+                _generationTurn.Release();
+            }
+        });
     }
+
+    // Never disposed: it holds nothing, and a read may still give it back.
+    private readonly SemaphoreSlim _generationTurn = new(1);
 
     /// <summary>Whether the file of this item is still in the gallery folders.</summary>
     public bool IsListed(GalleryItem item)

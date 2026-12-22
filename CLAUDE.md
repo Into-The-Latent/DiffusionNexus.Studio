@@ -228,8 +228,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     while the list is handed over.
   - **How the picture was made** (#78, `GenerationPanel`) is `GenerationInfo`, which is null as long as it was not read: then there is
     no panel. A row only for what was read, never an "unknown"; blank text is nothing; `Note` is one sentence in place of all rows.
-    The numbers and the LoRA weights are written the old app's way (`GenerationLora.Weights` comes ready for the screen).
-  - Key M and "Hide details" hide the side for as long as the viewer is open; nothing is saved. The side is only out of sight, so
+    CFG, guidance and denoise have up to three decimals and no zeros nobody wrote; `NaN` and infinities are no value
+    (`GenerationInfo.IsNumber`). `GenerationLora.Weights` comes ready for the screen ("0.80").
+  - `CopyButton` says "Copied", or "Not copied" when the clipboard throws: an error nobody catches in an event handler stops the window.
+  - Key M and "Hide details" hide the side for as long as the viewer is open, in both windows (`ViewerSession.IsSideHidden`); nothing
+    is saved. The side is only out of sight, so
     what stands in the caption box stays. The viewer hears the keys of everything inside it: **a text box that is added to the
     viewer has to stop its keys** (as `CaptionBox` does), or an "m" in it hides the side and a "1" rates the picture.
   - Docked by default (`DockedViewerHost`, an overlay in `MainLayout`; only the SFW pill and the Windows
@@ -488,6 +491,9 @@ index file, and reading writes nothing into them.
   viewer shows it (`GallerySession.LoadGenerationAsync`), for that picture alone, never for the list or a neighbour, and stored nowhere.
   `GalleryGeneration.InfoOf` is the one place that turns the readers' answer into the panel's words. A fault of the file is said with
   the system's reason; one of the readers with a fixed sentence, because theirs hold the parser's words ("BytePositionInLine: 46").
+  - **The reads run one after the other, and one that has not started is dropped when its picture left the screen** (review round 1:
+    stepping over 59 slow files had 58 reads running). The page asks `LoadGenerationAsync` with the question whether the picture is
+    still wanted. Nothing waits for it: the size and the tags are drawn first.
   - `GalleryItem.Info` belongs to one `File`: as soon as the file is another one it is null, and the next look at it reads again.
     Callers that ask at once share one read.
   - **A file that could not be read is said and never kept:** whoever asks next reads again. The item keeps the instance as long as
@@ -1132,9 +1138,18 @@ with their weights and whether they are installed.
 - **`GenerationDataReader.Read` is the one public door to the readers** (#78, for the Gallery); they stay internal. It never throws for
   a file: it says what came of it (`GenerationReadState`), and why without naming a folder. The denoise comes beside `ImageRecipeData`,
   never in it: that record is `recipe.json`, whose layout both apps share. What a gallery needs and a recipe does not is decided
-  there, not in the readers: a camera's EXIF comment ("Screenshot"), which gives a prompt and not one setting, is no data.
-  Two faults of `PngChunkReader` were fixed for it: a chunk length that cannot be true ends the reading (it looped for ever), and a
-  compressed iTXt chunk is inflated.
+  there, not in the readers:
+  - An EXIF comment that by itself gives not one setting (a camera's, "Screenshot", or the user's own words) is taken out before the
+    readers get the texts, whatever workflow is beside it. A settings text that is a JSON object and gives no setting (SwarmUI's) is no
+    prompt either: there is data, and it "could not be read".
+  - **The ported readers walk a text again and again, so none that would keep them busy reaches them** (review round 1): at most 64,000
+    characters of settings, 1,000,000 of a graph, 1,000 nodes, and two products (`MaxGraphWalk`, `MaxHashWalk`). What else the file
+    holds is still read. A new walk in a reader needs its worst case measured against these limits: under a second.
+- **Faults of the ported readers that were fixed for the gallery, which holds any file** (#78; they hold for the recipes too): a chunk
+  length that cannot be true ends the reading (it looped for ever); a compressed iTXt chunk is inflated, a plain one with that flag is
+  taken as it is; one text is at most 8 MB, also inflated, all of a file 32 MB in 1,024 chunks (a picture under 1 MB took 5 GB of
+  memory); of a JPEG the first 4 MB are read; "1,5" is no number (it was 15). They open files with `AtomicFile.OpenRead`, which shares
+  them: Studio is never why a file cannot be written, renamed or deleted.
 - **Never guess:** a value that was not read is null in the data and "unknown" on the page; no default weight, sampler or
   size. A LoRA used twice shows both weights ("weight 1 / 0.8").
 - **The sources, in the old app's order:** the original file (ComfyUI graph or the settings text; PNG, JPEG, a PNG's

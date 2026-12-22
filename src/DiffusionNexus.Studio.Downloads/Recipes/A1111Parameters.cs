@@ -76,10 +76,12 @@ internal static partial class A1111Parameters
 
         int? steps = settings.TryGetValue("Steps", out var stepsStr) && int.TryParse(stepsStr, out var st) ? st : null;
         long? seed = settings.TryGetValue("Seed", out var seedStr) && long.TryParse(seedStr, out var sd) ? sd : null;
-        double? cfg = settings.TryGetValue("CFG scale", out var cfgStr) && double.TryParse(cfgStr, System.Globalization.CultureInfo.InvariantCulture, out var c) ? c : null;
+        // Without thousands separators (#78): "1,5" was read as 15, and a wrong value is worse than none.
+        const System.Globalization.NumberStyles Decimal = System.Globalization.NumberStyles.Float;
+        double? cfg = settings.TryGetValue("CFG scale", out var cfgStr) && double.TryParse(cfgStr, Decimal, System.Globalization.CultureInfo.InvariantCulture, out var c) ? c : null;
         // Forge's name for Flux's built-in guidance, also written by the ComfyUI pack (#674).
-        double? guidance = settings.TryGetValue("Distilled CFG Scale", out var guidanceStr) && double.TryParse(guidanceStr, System.Globalization.CultureInfo.InvariantCulture, out var g) ? g : null;
-        double? denoise = settings.TryGetValue("Denoising strength", out var denStr) && double.TryParse(denStr, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+        double? guidance = settings.TryGetValue("Distilled CFG Scale", out var guidanceStr) && double.TryParse(guidanceStr, Decimal, System.Globalization.CultureInfo.InvariantCulture, out var g) ? g : null;
+        double? denoise = settings.TryGetValue("Denoising strength", out var denStr) && double.TryParse(denStr, Decimal, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
 
         // Override dimensions from "Size:" if present and we couldn't read IHDR
         if (width == 0 && height == 0 && settings.TryGetValue("Size", out var sizeStr))

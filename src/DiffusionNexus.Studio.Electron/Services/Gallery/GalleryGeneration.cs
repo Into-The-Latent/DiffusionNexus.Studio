@@ -33,8 +33,15 @@ internal static class GalleryGeneration
         var data = read.Data;
         return new GenerationInfo(
             data.Prompt ?? "", data.NegativeZeroedOut ? null : data.NegativePrompt, data.Checkpoint,
-            data.Loras.Count == 0 ? NoLoras : [.. data.Loras.Select(LoraOf)],
+            LorasOf(data),
             data.Seed, size?.Width, size?.Height, data.Sampler, data.Scheduler, data.Steps, data.Cfg, data.Guidance, read.Denoise);
+    }
+
+    // "None" is the empty row of a loader node ("Power Lora Loader (rgthree)"), switched on or not.
+    private static IReadOnlyList<GenerationLora> LorasOf(ImageRecipeData data)
+    {
+        GenerationLora[] loras = [.. data.Loras.Select(LoraOf).Where(l => !string.IsNullOrWhiteSpace(l.Name) && !l.Name.Trim().Equals("None", StringComparison.OrdinalIgnoreCase))];
+        return loras.Length == 0 ? NoLoras : loras;
     }
 
     private static GenerationLora LoraOf(RecipeLoraUse lora) =>
@@ -44,7 +51,7 @@ internal static class GalleryGeneration
     private static string? WeightsOf(RecipeLoraUse lora)
     {
         IReadOnlyList<double?> weights = lora.AllWeights is { Count: > 0 } all ? all : [lora.Weight];
-        return weights.All(w => w is null) ? null
-            : string.Join(", ", weights.Select(w => w?.ToString("0.00", CultureInfo.InvariantCulture) ?? "unknown"));
+        return weights.All(w => !GenerationInfo.IsNumber(w)) ? null
+            : string.Join(", ", weights.Select(w => GenerationInfo.IsNumber(w) ? w!.Value.ToString("0.00", CultureInfo.InvariantCulture) : "unknown"));
     }
 }

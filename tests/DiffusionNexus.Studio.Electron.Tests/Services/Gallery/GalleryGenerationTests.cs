@@ -58,6 +58,22 @@ public class GalleryGenerationTests
             new GenerationLora("no weight", null), new GenerationLora("AIM-KREA-V1", "-1.90"));
     }
 
+    // The empty row of a loader node, which is switched on all the same (review round 1).
+    [Fact]
+    public void TheLoraNone_IsNoLora()
+    {
+        InfoOf(new ImageRecipeData { Loras = [new("None", "None", 1, null), new("ink", null, 0.8, null), new(" none ", null, 1, null), new("", null, 1, null)] })
+            .Loras.Should().Equal(new GenerationLora("ink", "0.80"));
+        InfoOf(new ImageRecipeData { Loras = [new("None", "None", 1, null)] }).IsEmpty.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AWeightThatIsNoNumber_IsUnknown()
+    {
+        InfoOf(new ImageRecipeData { Loras = [new("ink", null, double.NaN, null), new("wan", null, 1, null, null, [1, double.PositiveInfinity])] })
+            .Loras.Should().Equal(new GenerationLora("ink", null), new GenerationLora("wan", "1.00, unknown"));
+    }
+
     [Theory]
     [InlineData(GenerationReadState.NoData, false, null, "No generation data in this file")]
     [InlineData(GenerationReadState.KindNotRead, false, null, "Studio cannot read generation data from this kind of file.")]

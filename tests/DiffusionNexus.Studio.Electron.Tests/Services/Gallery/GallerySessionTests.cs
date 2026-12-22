@@ -321,6 +321,9 @@ public sealed class GallerySessionTests : IDisposable
 
     private static GenerationRead Locked => new(new ImageRecipeData(), null, GenerationReadState.NotReadable, "It is in use.", IsFileFault: true);
 
+    /// <summary>The viewer still shows it.</summary>
+    private static readonly Func<bool> OnScreen = () => true;
+
     /// <summary>The names that were read, in their order. <paramref name="answer"/> is asked on the reading thread.</summary>
     private System.Collections.Concurrent.ConcurrentQueue<string> CountGenerationReads(Func<GenerationRead> answer)
     {
@@ -345,7 +348,7 @@ public sealed class GallerySessionTests : IDisposable
         items.Should().HaveCount(500).And.OnlyContain(i => i.Info == null);
         reads.Should().BeEmpty("the list needs none of it");
 
-        await _session.LoadGenerationAsync(items[7]);
+        await _session.LoadGenerationAsync(items[7], OnScreen);
 
         reads.Should().Equal(items[7].Title);
         items[7].Info!.Prompt.Should().Be("a fox");
@@ -365,13 +368,13 @@ public sealed class GallerySessionTests : IDisposable
             return Made("a fox");
         });
 
-        var asked = Enumerable.Range(0, 5).Select(_ => _session.LoadGenerationAsync(item)).ToArray();
+        var asked = Enumerable.Range(0, 5).Select(_ => _session.LoadGenerationAsync(item, OnScreen)).ToArray();
         await Wait.Until(() => reads.Count == 1, "the first read");
         await Task.Delay(50);
         item.Info.Should().BeNull();
         hold.Set();
         await Task.WhenAll(asked);
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
 
         reads.Should().HaveCount(1);
         (item.Info!.Width, item.Info.Height).Should().Be((30, 10), "the size is the file's own");
@@ -391,14 +394,68 @@ public sealed class GallerySessionTests : IDisposable
             return Locked;
         });
 
-        // Threads of their own: a busy thread pool may start a call after the first one's end, and that one rightly reads again.
-        var callers = Enumerable.Range(0, 5).Select(_ => new Thread(() => item.ReadGeneration(_session.GenerationOf, _session.SizeOf)) { IsBackground = true }).ToList();
-        callers.ForEach(c => c.Start());
-        await Wait.Until(() => reads.Count == 1 && callers.All(c => c.ThreadState.HasFlag(ThreadState.WaitSleepJoin)), "one that reads and four that wait");
+        var asked = Enumerable.Range(0, 5).Select(_ => _session.LoadGenerationAsync(item, OnScreen)).ToArray();
+        await Wait.Until(() => reads.Count == 1, "the first read");
         hold.Set();
-        callers.ForEach(c => c.Join(TimeSpan.FromSeconds(10)).Should().BeTrue());
+        await Task.WhenAll(asked);
 
         reads.Should().HaveCount(1);
+        await _session.LoadGenerationAsync(item, OnScreen);
+        reads.Should().HaveCount(2, "whoever asks after the answer reads again");
+    }
+
+    // Review round 1: stepping over 59 slow files had 58 reads running at once.
+    [Fact]
+    public async Task Reads_RunOneAfterTheOther_AndOnesNobodyWantsAnyMoreNeverStart()
+    {
+        for (var i = 0; i < 20; i++) _fixture.Picture($"{i:00}.png", minutes: 50 - i);
+        await _session.StartAsync();
+        var items = _session.View!.Items;
+        using var hold = new ManualResetEventSlim();
+        var (now, most) = (0, 0);
+        var reads = CountGenerationReads(() =>
+        {
+            InterlockedMax(ref most, Interlocked.Increment(ref now));
+            hold.Wait(TimeSpan.FromSeconds(10));
+            Interlocked.Decrement(ref now);
+            return Made("a fox");
+        });
+        var onScreen = items[0];
+
+        var asked = new List<Task> { _session.LoadGenerationAsync(items[0], () => ReferenceEquals(Volatile.Read(ref onScreen), items[0])) };
+        await Wait.Until(() => reads.Count == 1, "the first read");
+        foreach (var item in items.Skip(1))
+        {
+            Volatile.Write(ref onScreen, item);
+            asked.Add(_session.LoadGenerationAsync(item, () => ReferenceEquals(Volatile.Read(ref onScreen), item)));
+        }
+
+        hold.Set();
+        await Task.WhenAll(asked);
+
+        reads.Should().Equal(["00.png", "19.png"], "the one that was running, and the one that ends on screen");
+        most.Should().Be(1);
+        items[19].Info!.Prompt.Should().Be("a fox");
+    }
+
+    // The size row must not show the file before.
+    [Fact]
+    public async Task AChangedFile_WhoseSizeCannotBeRead_ShowsNoSize()
+    {
+        _fixture.Picture("a.png", width: 30, height: 10);
+        await _session.StartAsync();
+        var item = _session.View!.Items[0];
+        CountGenerationReads(() => Made("a fox"));
+        await _session.LoadGenerationAsync(item, OnScreen);
+        item.Info!.Width.Should().Be(30);
+
+        _fixture.Picture("a.png", width: 10, height: 20);
+        _session.SizeOf = _ => new PictureSize(null, false);
+        await _session.RefreshAsync();
+        await _session.LoadGenerationAsync(item, OnScreen);
+
+        (item.Info!.Prompt, item.Info.Width, item.Info.Height).Should().Be(("a fox", null, null));
+        item.AspectRatio.Should().Be(3, "the tile keeps its proportions until the new ones are known");
     }
 
     [Fact]
@@ -407,14 +464,14 @@ public sealed class GallerySessionTests : IDisposable
         _fixture.PictureMadeWith("a.png", "a fox\nSteps: 20", width: 30, height: 10);
         await _session.StartAsync();
         var item = _session.View!.Items[0];
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
         (item.Info!.Prompt, item.Info.Steps, item.Info.Width).Should().Be(("a fox", 20, 30));
 
         _fixture.PictureMadeWith("a.png", "a grey cat\nSteps: 8", width: 10, height: 20);
         await _session.RefreshAsync();
 
         item.Info.Should().BeNull();
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
         (item.Info!.Prompt, item.Info.Steps, item.Info.Width).Should().Be(("a grey cat", 8, 10));
     }
 
@@ -430,11 +487,11 @@ public sealed class GallerySessionTests : IDisposable
             return Made("the file before");
         };
 
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
         item.Info.Should().BeNull();
 
         _session.GenerationOf = _ => Made("a fox");
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
         item.Info!.Prompt.Should().Be("a fox");
     }
 
@@ -448,15 +505,15 @@ public sealed class GallerySessionTests : IDisposable
 
         using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            await _session.LoadGenerationAsync(item);
+            await _session.LoadGenerationAsync(item, OnScreen);
             var said = item.Info!;
             said.Note.Should().StartWith("The file could not be read: ").And.Contain("'a.png'").And.NotContain(_fixture.Root);
 
-            await _session.LoadGenerationAsync(item);
+            await _session.LoadGenerationAsync(item, OnScreen);
             item.Info.Should().BeSameAs(said);
         }
 
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
         (item.Info!.Prompt, item.Info.Note).Should().Be(("a fox", null));
     }
 
@@ -469,14 +526,14 @@ public sealed class GallerySessionTests : IDisposable
         var item = _session.View!.Items[0];
         CountGenerationReads(() => Made("a fox"));
         _session.SizeOf = _ => new PictureSize(null, false);
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
         var before = item.Info!;
         before.Width.Should().BeNull();
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
         item.Info.Should().BeSameAs(before);
 
         _session.SizeOf = _ => new PictureSize((30, 10), true);
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
 
         item.Info!.Width.Should().Be(30);
     }
@@ -490,7 +547,7 @@ public sealed class GallerySessionTests : IDisposable
         var item = _session.View!.Items[0];
         CountGenerationReads(() => Made("a fox"));
 
-        await _session.LoadGenerationAsync(item);
+        await _session.LoadGenerationAsync(item, OnScreen);
 
         item.AspectRatio.Should().Be(4);
         (item.Info!.Width, item.Info.Height).Should().Be((null, null));

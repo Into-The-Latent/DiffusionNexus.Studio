@@ -30,9 +30,9 @@
         @Row("scheduler", "Scheduler", Info.Scheduler)
         @Row("steps", "Steps", Number(Info.Steps, "0"))
         @Row("seed", "Seed", Number(Info.Seed, "0"), "Copy the seed")
-        @Row("cfg", "CFG", Number(Info.Cfg, "0.0"))
-        @Row("guidance", "Flux guidance", Number(Info.Guidance, "0.0"))
-        @Row("denoise", "Denoise", Info.ShowsDenoise ? Number(Info.Denoise, "0.00") : null)
+        @Row("cfg", "CFG", Decimal(Info.Cfg))
+        @Row("guidance", "Flux guidance", Decimal(Info.Guidance))
+        @Row("denoise", "Denoise", Info.ShowsDenoise ? Decimal(Info.Denoise) : null)
         @Row("size", "Size", Info.Width is { } width && Info.Height is { } height ? $"{Number(width, "0")} × {Number(height, "0")}" : null)
     }
 </div>
@@ -41,6 +41,9 @@
     [Parameter, EditorRequired] public GenerationInfo Info { get; set; } = default!;
 
     private static string? Number(IFormattable? value, string format) => value?.ToString(format, CultureInfo.InvariantCulture);
+
+    // As exact as anyone sets it, and no zeros nobody wrote: "7", "1.25", "0.996".
+    private static string? Decimal(double? value) => GenerationInfo.IsNumber(value) ? Number(value, "0.###") : null;
 
     private static RenderFragment Row(string key, string label, string? value, string? copy = null) => @<text>
         @if (!string.IsNullOrWhiteSpace(value))

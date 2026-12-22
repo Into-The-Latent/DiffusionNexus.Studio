@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace DiffusionNexus.Studio.Downloads.Recipes;
 
 /// <summary>What came of reading a file's generation data.</summary>
@@ -37,20 +39,28 @@ public sealed record GenerationRead(ImageRecipeData Data, double? Denoise, Gener
 /// </summary>
 public static class GenerationDataReader
 {
+    // Safety limits (review round 1 of #78): the ported readers walk a text again and again, so one of a megabyte kept a thread busy for
+    // minutes. Far above any real text or workflow; what is over them is not given to the readers. At the limits the worst texts known
+    // take under a second each.
+    internal const int MaxSettingsLength = 64_000;
+    internal const int MaxGraphLength = 1_000_000;
+    internal const int MaxGraphNodes = 1_000;
+
+    /// <summary>The nodes that take pictures, times all nodes and links: from each of the first the tracer may walk the whole graph.</summary>
+    internal const long MaxGraphWalk = 2_000_000;
+
+    /// <summary>The LoRAs of the graph, times the length of the settings text: for each of them the text's list of hashes is gone through.</summary>
+    internal const long MaxHashWalk = 50_000_000;
+
+    private const string TooLargeText = "The generation data in the file is too large to be read.";
+    private const string UnknownJsonText = "The settings text in the file is JSON of a kind that is not known.";
+
     /// <summary>Never throws for a file: whatever a reader throws becomes <see cref="GenerationReadState.NotReadable"/>.</summary>
     public static GenerationRead Read(string path)
     {
         try
         {
-            var file = RecipeFileReader.Read(path);
-            var data = ImageRecipeReader.FromTexts(file, out var denoise);
-            if (!HasSetting(data, denoise) && HasPrompt(data) && IsFromExif(file, path))
-            {
-                data = data with { Source = RecipeDataSource.None, SourceNote = null, Prompt = null, NegativePrompt = null };
-            }
-
-            var state = StateOf(data, denoise);
-            return new GenerationRead(data, denoise, state, state == GenerationReadState.NotReadable ? data.ReadError : null);
+            return FromTexts(RecipeFileReader.Read(path));
         }
         catch (Exception ex)
         {
@@ -59,13 +69,115 @@ public static class GenerationDataReader
         }
     }
 
-    private static GenerationReadState StateOf(ImageRecipeData data, double? denoise)
+    internal static GenerationRead FromTexts(RecipeFileText file)
     {
-        if (HasPrompt(data) || HasSetting(data, denoise)) return GenerationReadState.Read;
-        if (data.ReadError is not null) return GenerationReadState.NotReadable;
-        return data.Format is RecipeFileFormat.Png or RecipeFileFormat.Jpeg
-            ? GenerationReadState.NoData
+        var (kept, left) = LeaveOut(file);
+        var data = ImageRecipeReader.FromTexts(kept, out var denoise);
+        data = data with { ReadError = data.ReadError ?? left };
+
+        // What else the file holds counts all the same: only a file that gives nothing could not be read.
+        var state = HasPrompt(data) || HasSetting(data, denoise) ? GenerationReadState.Read
+            : data.ReadError is not null ? GenerationReadState.NotReadable
+            : data.Format is RecipeFileFormat.Png or RecipeFileFormat.Jpeg ? GenerationReadState.NoData
             : GenerationReadState.KindNotRead;
+        return new GenerationRead(data, denoise, state, state == GenerationReadState.NotReadable ? data.ReadError : null);
+    }
+
+    /// <summary>Takes out what the readers must not get: a text that would keep them busy, and one that is no settings text.</summary>
+    /// <returns><c>Left</c>: why something was left out that is generation data; null when there was none.</returns>
+    private static (RecipeFileText Kept, string? Left) LeaveOut(RecipeFileText file)
+    {
+        var texts = file.Texts.ToDictionary(t => t.Key, t => t.Value);
+        string? left = null;
+
+        if (texts.TryGetValue("parameters", out var settings))
+        {
+            if (settings.Length > MaxSettingsLength)
+            {
+                left = TooLargeText;
+                texts.Remove("parameters");
+            }
+            else if (IsJsonObject(settings) && !HasSettingAlone(settings))
+            {
+                // Another program's own format, SwarmUI's for one: the readers would take the whole of it for a prompt.
+                left = UnknownJsonText;
+                texts.Remove("parameters");
+            }
+            else if (file.ParametersFromExif && !HasSettingAlone(settings))
+            {
+                // Phones and cameras, and users, write their own words into the EXIF comment ("Screenshot"). Judged by the comment alone:
+                // a workflow beside it says nothing about it.
+                texts.Remove("parameters");
+            }
+        }
+
+        if (texts.TryGetValue("prompt", out var graph) && IsTooLarge(graph, texts.GetValueOrDefault("parameters")?.Length ?? 0))
+        {
+            left = TooLargeText;
+            texts.Remove("prompt");
+        }
+
+        return (file with { Texts = texts }, left);
+
+        bool HasSettingAlone(string text)
+        {
+            var alone = ImageRecipeReader.FromTexts(new RecipeFileText(file.Format, new Dictionary<string, string> { ["parameters"] = text }), out var denoise);
+            return HasSetting(alone, denoise);
+        }
+    }
+
+    private static bool IsJsonObject(string text)
+    {
+        if (!text.AsSpan().TrimStart().StartsWith("{")) return false;
+
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            return json.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException)
+        {
+            // "{red|blue} fox": a prompt.
+            return false;
+        }
+    }
+
+    private static bool IsTooLarge(string graph, int settingsLength)
+    {
+        if (graph.Length > MaxGraphLength) return true;
+
+        try
+        {
+            using var json = JsonDocument.Parse(graph);
+            if (json.RootElement.ValueKind != JsonValueKind.Object) return false;
+
+            long nodes = 0, links = 0, takePictures = 0, loras = 0;
+            foreach (var node in json.RootElement.EnumerateObject())
+            {
+                if (++nodes > MaxGraphNodes) return true;
+                if (node.Value.ValueKind != JsonValueKind.Object || !node.Value.TryGetProperty("inputs", out var inputs) || inputs.ValueKind != JsonValueKind.Object) continue;
+
+                foreach (var input in inputs.EnumerateObject())
+                {
+                    if (input.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        links++;
+                        if (input.NameEquals("images")) takePictures++;
+                    }
+                    else if (input.Value.ValueKind == JsonValueKind.Object || input.NameEquals("lora_name"))
+                    {
+                        loras++;
+                    }
+                }
+            }
+
+            return takePictures * (nodes + links) > MaxGraphWalk || loras * settingsLength > MaxHashWalk;
+        }
+        catch (JsonException)
+        {
+            // The reader says what is wrong with it.
+            return false;
+        }
     }
 
     // Blank is nothing.
@@ -73,19 +185,12 @@ public static class GenerationDataReader
 
     private static bool HasSetting(ImageRecipeData data, double? denoise) =>
         IsText(data.Checkpoint) || IsText(data.Vae) || IsText(data.Sampler) || IsText(data.Scheduler)
-        || data.Steps is not null || data.Cfg is not null || data.Guidance is not null || data.Seed is not null
-        || denoise is not null || data.Loras.Count > 0;
+        || data.Steps is not null || IsNumber(data.Cfg) || IsNumber(data.Guidance) || data.Seed is not null
+        || IsNumber(denoise) || data.Loras.Count > 0;
 
     private static bool IsText(string? text) => !string.IsNullOrWhiteSpace(text);
 
-    /// <summary>
-    /// Whether the settings text is an EXIF comment. The readers take every comment as such a text, and phones and cameras write
-    /// their own there ("Screenshot"): one that gives a prompt and not one setting is no generation data. A PNG has it in its
-    /// <c>eXIf</c> chunk, which counts only without a <c>parameters</c> chunk; so its chunks are read once more, for such a file alone.
-    /// </summary>
-    private static bool IsFromExif(RecipeFileText file, string path) =>
-        file.Texts.ContainsKey("parameters")
-        && (file.Format == RecipeFileFormat.Jpeg || !PngChunkReader.ReadTextChunks(path).ContainsKey("parameters"));
+    private static bool IsNumber(double? value) => value is { } number && double.IsFinite(number);
 
     /// <summary>The system names a file by its full path: here by its name alone.</summary>
     private static string WithoutFolder(string message, string path) =>

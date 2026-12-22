@@ -375,9 +375,9 @@ public class ImageViewerTests : BunitContext
         { Nothing with { Scheduler = "karras" }, "Scheduler: karras" },
         { Nothing with { Steps = 0 }, "Steps: 0" },
         { Nothing with { Seed = 0 }, "Seed: 0" },
-        { Nothing with { Cfg = 7 }, "CFG: 7.0" },
-        { Nothing with { Guidance = 2 }, "Flux guidance: 2.0" },
-        { Nothing with { Denoise = 0.4 }, "Denoise: 0.40" },
+        { Nothing with { Cfg = 7 }, "CFG: 7" },
+        { Nothing with { Guidance = 2 }, "Flux guidance: 2" },
+        { Nothing with { Denoise = 0.4 }, "Denoise: 0.4" },
         { Nothing with { Width = 4, Height = 3 }, "Size: 4 × 3" },
     };
 
@@ -390,6 +390,31 @@ public class ImageViewerTests : BunitContext
     public void Blank_is_nothing_and_a_full_denoise_is_not_worth_a_row()
     {
         Rows(RenderInfo(new("  ", "\n", " ", [], 7, 1328, null, "", " ", Denoise: 1))).Should().Equal("Seed: 7");
+    }
+
+    [Theory]
+    [InlineData(1.25, "1.25")]
+    [InlineData(7.0, "7")]
+    [InlineData(3.5, "3.5")]
+    [InlineData(0.996, "0.996")]
+    public void Decimals_are_shown_as_exactly_as_they_were_set(double value, string text)
+    {
+        var cut = RenderInfo(Nothing with { Cfg = value, Guidance = value, Denoise = value });
+
+        Rows(cut).Should().Equal(value < 1 ? [$"CFG: {text}", $"Flux guidance: {text}", $"Denoise: {text}"] : [$"CFG: {text}", $"Flux guidance: {text}"]);
+    }
+
+    // A file may say "NaN", and JSON may hold 1e999.
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void What_is_no_number_has_no_row(double value)
+    {
+        var info = Nothing with { Cfg = value, Guidance = value, Denoise = value };
+
+        info.IsEmpty.Should().BeTrue();
+        Rows(RenderInfo(info with { Seed = 7 })).Should().Equal("Seed: 7");
     }
 
     [Fact]
@@ -464,6 +489,82 @@ public class ImageViewerTests : BunitContext
         cut.Find("[data-gen='prompt'] button.copy").TextContent.Should().Be("Copy");
     }
 
+    // Review round 1: nobody caught it, and the whole window stopped.
+    [Fact]
+    public void A_clipboard_that_fails_is_said_on_the_button()
+    {
+        _clipboard.Error = new InvalidOperationException("Cannot access socket bridge.");
+        var cut = RenderViewer(Session([new GalleryLike("g")]));
+        AngleSharp.Dom.IElement Button() => cut.Find("[data-gen='prompt'] button.copy");
+
+        Button().Click();
+        Button().TextContent.Should().Be("Not copied");
+        _clock.Advance(TimeSpan.FromSeconds(1.5));
+        cut.WaitForAssertion(() => Button().TextContent.Should().Be("Copy"));
+
+        _clipboard.Error = null;
+        Button().Click();
+        Button().TextContent.Should().Be("Copied");
+    }
+
+    /// <summary>A clock whose timers ring also after they were disposed: that ring was on its way.</summary>
+    private sealed class LateClock : TimeProvider
+    {
+        private readonly List<Action> _rings = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _rings.Add(() => callback(state));
+            return new Timer();
+        }
+
+        public void Ring(int timer) => _rings[timer]();
+
+        private sealed class Timer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task The_end_of_an_earlier_Copied_does_not_end_the_next_one()
+    {
+        var clock = new LateClock();
+        Services.AddSingleton<TimeProvider>(clock);
+        var cut = RenderViewer(Session([new GalleryLike("g"), new GalleryLike("h") { Info = Nothing with { Prompt = "another" } }]));
+        string Said() => cut.Find("[data-gen='prompt'] button.copy").TextContent;
+        cut.Find("[data-gen='prompt'] button.copy").Click();
+        cut.Find("[data-gen='prompt'] button.copy").Click();
+
+        await cut.InvokeAsync(() => clock.Ring(0));
+        Said().Should().Be("Copied", "the second click has its own time");
+
+        Key(cut, "ArrowRight");
+        cut.Find("[data-gen='prompt'] button.copy").Click();
+        await cut.InvokeAsync(() => clock.Ring(1));
+        Said().Should().Be("Copied", "that was the picture before");
+        await cut.InvokeAsync(() => clock.Ring(2));
+        Said().Should().Be("Copy");
+    }
+
+    [Fact]
+    public void The_button_takes_its_timer_with_it()
+    {
+        var item = new GalleryLike("g");
+        var session = Session([item]);
+        var cut = RenderViewer(session);
+        cut.Find("[data-gen='prompt'] button.copy").Click();
+        _clock.Timers.Should().Be(1);
+
+        item.Info = Nothing with { Seed = 7 };
+        session.Refresh();
+
+        cut.WaitForAssertion(() => cut.FindAll("[data-gen='prompt']").Should().BeEmpty());
+        _clock.Timers.Should().Be(0);
+    }
+
     // ---------- the side panels out of the way (#78) ----------
 
     private static bool IsSideHidden(IRenderedComponent<ImageViewer> cut) => cut.Find(".viewer").ClassList.Contains("side-hidden");
@@ -487,6 +588,22 @@ public class ImageViewerTests : BunitContext
         cut.Find(".viewer-details").Click();
         Key(cut, "M");
         IsSideHidden(cut).Should().BeFalse();
+    }
+
+    // Review round 1: undocking showed the side again.
+    [Fact]
+    public void The_window_the_viewer_goes_to_hides_the_side_too()
+    {
+        var session = Session([new GalleryLike("g")]);
+        var docked = RenderViewer(session);
+        Key(docked, "m");
+
+        var undocked = RenderViewer(session, undocked: true);
+        (IsSideHidden(undocked), undocked.Find(".viewer-details").TextContent).Should().Be((true, "Show details"));
+
+        undocked.Find(".viewer-details").Click();
+        docked.WaitForAssertion(() => IsSideHidden(docked).Should().BeFalse());
+        IsSideHidden(RenderViewer(Session([new GalleryLike("h")]))).Should().BeFalse("nothing of it is kept for the next viewer");
     }
 
     // A button in the side that had the keyboard focus goes out of sight with it.

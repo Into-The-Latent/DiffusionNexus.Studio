@@ -69,10 +69,13 @@ public sealed record GenerationInfo(
     /// <summary>Whether there is anything to show.</summary>
     public bool IsEmpty =>
         new[] { Prompt, NegativePrompt, Model, Sampler, Scheduler, Note }.All(string.IsNullOrWhiteSpace) && Loras.Count == 0 && !ShowsDenoise
-        && (Seed, Steps, Cfg, Guidance) is (null, null, null, null) && (Width is null || Height is null);
+        && Seed is null && Steps is null && !IsNumber(Cfg) && !IsNumber(Guidance) && (Width is null || Height is null);
 
     /// <summary>Only a picture that was made from another one has a denoise worth a row.</summary>
-    public bool ShowsDenoise => Denoise < 1;
+    public bool ShowsDenoise => IsNumber(Denoise) && Denoise < 1;
+
+    /// <summary>A file may say "NaN" or a number past all others: that is no value.</summary>
+    public static bool IsNumber(double? value) => value is { } number && double.IsFinite(number);
 
     /// <summary>The LoRAs compared one by one: the record itself compares the lists by reference.</summary>
     public bool SaysTheSameAs(GenerationInfo? other) =>

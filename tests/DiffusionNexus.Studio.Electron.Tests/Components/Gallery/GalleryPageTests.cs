@@ -2441,29 +2441,106 @@ public class GalleryPageTests : BunitContext
         Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
     }
 
-    // The files of the pictures the user stepped over are read all the same; what they say is not the open picture's.
+    // Review round 1: the picture was drawn as a square, and without its tags, for as long as its generation data was read.
+    [Fact]
+    public async Task ASlowReadOfHowItWasMade_HoldsBackNeitherTheSizeNorTheTags()
+    {
+        for (var i = 0; i < 9; i++) _fixture.Picture($"{i}.png", minutes: 20 - i, width: 30, height: 10);
+        var last = Path.Combine(_fixture.Root, "8.png");
+        _marks.Rate(last, "general");
+        _marks.Tags[last] = [new GalleryTag("outdoor", 0.9)];
+        using var slow = new ManualResetEventSlim();
+        Session.GenerationOf = path =>
+        {
+            if (path == last) slow.Wait(TimeSpan.FromSeconds(20));
+            return GenerationDataReader.Read(path);
+        };
+        var sizeOf = Session.SizeOf;
+        var isMeasured = false;
+        Session.SizeOf = media => media.Path == last && !Volatile.Read(ref isMeasured) ? new PictureSize(null, false) : sizeOf(media);
+        var cut = RenderWithTiles(9);
+        var viewer = OpenViewer(cut, "0.png");
+        Volatile.Write(ref isMeasured, true);
+
+        await viewer.InvokeAsync(Docked.Session!.Last);
+
+        Eventually(viewer, () => viewer.Find(".viewer-pic").GetAttribute("style").Should().Contain("aspect-ratio:3;"));
+        Eventually(viewer, () => viewer.FindAll(".vc-tags .chip").Select(c => c.TextContent).Should().Equal("outdoor"));
+        viewer.FindAll(".viewer-generation").Should().BeEmpty("that is still being read");
+        slow.Set();
+        Eventually(viewer, () => viewer.Find(".gen-note").TextContent.Should().Be("No generation data in this file"));
+    }
+
+    // Review round 1: 58 of 59 slow files were being read at once.
+    [Fact]
+    public async Task PicturesThatAreSteppedOver_AreNotRead_AndTheLastOneIs()
+    {
+        for (var i = 0; i < 51; i++) _fixture.PictureMadeWith($"{i:00}.png", $"picture {i:00}\nSteps: 20", minutes: 100 - i);
+        using var hold = new ManualResetEventSlim();
+        var started = 0;
+        Session.GenerationOf = path =>
+        {
+            Interlocked.Increment(ref started);
+            hold.Wait(TimeSpan.FromSeconds(20));
+            return GenerationDataReader.Read(path);
+        };
+        var cut = RenderWithTiles(51);
+        var viewer = OpenViewer(cut, "00.png");
+        await Wait.Until(() => Volatile.Read(ref started) == 1, "the first read");
+
+        for (var i = 0; i < 50; i++) await viewer.InvokeAsync(Docked.Session!.Next);
+        await Task.Delay(100);
+        started.Should().Be(1, "one after the other");
+        hold.Set();
+
+        Eventually(viewer, () => Prompt(viewer).Should().Be("picture 50"));
+        started.Should().BeLessThanOrEqualTo(3);
+    }
+
+    // What the user marks NSFW is gone with everything that was said of it.
+    [Fact]
+    public async Task InSfwMode_ThePromptOfAHiddenPicture_IsNotOnTheScreen()
+    {
+        _fixture.PictureMadeWith("a.png", "secret words\nSteps: 20", minutes: 2);
+        _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 1);
+        var cut = RenderWithTiles(2);
+        var viewer = OpenViewer(cut, "a.png");
+        Eventually(viewer, () => Prompt(viewer).Should().Be("secret words"));
+        await cut.InvokeAsync(() => Session.MarkAsync([Session.View!.Items[0]], true));
+
+        await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Sfw));
+
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
+        viewer.Markup.Should().NotContain("secret words");
+    }
+
+    // What a picture that was stepped over says is not the open picture's.
     [Fact]
     public async Task AReadThatEndsAfterTheStep_IsNotShownForTheNextPicture()
     {
         _fixture.PictureMadeWith("a.png", "a red fox\nSteps: 20", minutes: 2);
         _fixture.PictureMadeWith("b.png", "a grey cat\nSteps: 8", minutes: 1);
+        var started = 0;
         using var slow = new ManualResetEventSlim();
         Session.GenerationOf = path =>
         {
+            Interlocked.Increment(ref started);
             if (path.EndsWith("a.png", StringComparison.Ordinal)) slow.Wait(TimeSpan.FromSeconds(10));
             return GenerationDataReader.Read(path);
         };
         var cut = RenderWithTiles(2);
         var viewer = OpenViewer(cut, "a.png");
         viewer.FindAll(".viewer-generation").Should().BeEmpty("not read yet");
+        await Wait.Until(() => Volatile.Read(ref started) == 1, "the slow read");
+        var prompts = new List<string?>();
+        viewer.OnMarkupUpdated += (_, _) => prompts.Add(Prompt(viewer));
 
         await viewer.InvokeAsync(Docked.Session!.Next);
-        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
         slow.Set();
-        await Wait.Until(() => Session.View!.Items[0].Info is not null, "the late one");
-        await Task.Delay(50);
 
-        Prompt(viewer).Should().Be("a grey cat");
+        Eventually(viewer, () => Prompt(viewer).Should().Be("a grey cat"));
+        Session.View!.Items[0].Info!.Prompt.Should().Be("a red fox", "that one was read, too late");
+        prompts.Should().NotContain("a red fox");
     }
 
     // Review round 3: a step to a picture that stays locked is drawn once.
