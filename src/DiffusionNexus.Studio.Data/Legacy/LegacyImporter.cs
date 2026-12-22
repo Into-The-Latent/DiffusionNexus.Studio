@@ -34,8 +34,11 @@ internal sealed class LegacyImporter(
     /// <summary>Where the run's copy of the old database goes, in a folder of its own. Tests pass a temp folder they watch.</summary>
     internal string TempRoot { get; init; } = Path.GetTempPath();
 
-    /// <summary>How many gallery pictures one batch holds. Tests make it small.</summary>
-    internal int GalleryBatchSize { get; init; } = 1000;
+    /// <summary>
+    /// How many gallery pictures one batch holds. Small, because a batch holds the database's write lock and a mark the user
+    /// sets meanwhile waits for it. Tests make it smaller.
+    /// </summary>
+    internal int GalleryBatchSize { get; init; } = 250;
 
     /// <summary>
     /// Runs the import and returns what it did, also when it failed or was cancelled: the batches saved by then stay,
