@@ -21,4 +21,7 @@
     <ProjectReference Include="../../src/DiffusionNexus.Studio.Core/DiffusionNexus.Studio.Core.csproj" />
     <ProjectReference Include="../../src/DiffusionNexus.Studio.Data/DiffusionNexus.Studio.Data.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\DiffusionNexus.Studio.Core.Tests\Support\TestLog.cs" Link="Support\TestLog.cs" />
+  </ItemGroup>
 </Project>

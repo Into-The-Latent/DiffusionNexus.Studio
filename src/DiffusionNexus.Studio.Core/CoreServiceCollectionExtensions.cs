@@ -1,6 +1,8 @@
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DiffusionNexus.Studio.Core;
 
@@ -17,6 +19,13 @@ public static class CoreServiceCollectionExtensions
             () => Environment.GetEnvironmentVariable(UpdateChannelService.EnvironmentVariable)));
         services.AddSingleton<IShellSettings, ShellSettings>();
         services.AddSingleton<IContentModeService, ContentModeService>();
+
+        // The Unified Console (#99): its lines, what must never be in one, and the file. The host feeds it (AddStudioHostServices) and
+        // starts the file (Program.cs): resolving any of them writes nothing and makes no folder.
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<StudioLog>();
+        services.AddSingleton<LogSecrets>();
+        services.AddSingleton(sp => new LogFile(sp.GetRequiredService<StudioLog>(), StudioPaths.LogsFolder, sp.GetRequiredService<TimeProvider>()));
 
         return services;
     }

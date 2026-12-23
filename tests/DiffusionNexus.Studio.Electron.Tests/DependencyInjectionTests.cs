@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data;
@@ -13,6 +14,7 @@ using DiffusionNexus.Studio.Electron.Updates;
 using DiffusionNexus.Studio.Core.Content;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Electron.Tests;
@@ -247,6 +249,98 @@ public class DependencyInjectionTests
         // "Now listening on …" stays: no rule covers the host's lifetime category.
         rules.Should().NotContain(r => r.CategoryName != null
             && "Microsoft.Hosting.Lifetime".StartsWith(r.CategoryName, StringComparison.Ordinal));
+    }
+
+    // ---------- the Unified Console (#99) ----------
+
+    // Only Program.cs starts the file. Every service there is, made and logging, and time for a background that must not run.
+    [Fact]
+    public async Task Resolving_every_service_and_logging_writes_no_log_file_and_makes_no_folder()
+    {
+        StudioPaths.LogsFolder.Should().StartWith(Support.OwnDataFolder.Path, "a mistake must not reach the folder of whoever runs the tests");
+        await using var provider = BuildAppContainer(out var folder);
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            foreach (Type service in PageServices)
+                scope.ServiceProvider.GetService(service).Should().NotBeNull();
+        }
+
+        provider.GetRequiredService<LogFile>().Folder.Should().Be(StudioPaths.LogsFolder);
+        provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Console.UncaughtErrors>().Should().NotBeNull();
+        provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Error("An error, which the file would write at once");
+        provider.GetRequiredService<LogFile>().Flush();
+        await Task.Delay(1500);
+
+        provider.GetRequiredService<StudioLog>().Errors.Should().Be(1);
+        await provider.DisposeAsync();
+        Directory.Exists(StudioPaths.LogsFolder).Should().BeFalse();
+        Directory.Exists(folder).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_console_gets_studios_own_lines_from_debug_on_and_of_others_only_warnings()
+    {
+        using var provider = BuildAppContainer();
+        var factory = provider.GetRequiredService<ILoggerFactory>();
+
+        foreach (var category in new[] { "DiffusionNexus.Studio.Core.Thing", "Microsoft.AspNetCore.Thing", "Microsoft.EntityFrameworkCore.Thing", "Library.Thing", "Microsoft.Hosting.Lifetime" })
+        {
+            foreach (var level in new[] { LogLevel.Trace, LogLevel.Debug, LogLevel.Information, LogLevel.Warning, LogLevel.Error })
+                factory.CreateLogger(category).Log(level, "x");
+        }
+
+        provider.GetRequiredService<StudioLog>().Lines.GroupBy(l => l.Source + l.Message.Split(' ')[0], l => l.Level).Select(g => string.Join(",", g)).Should().Equal(
+            "Debug,Info,Warning,Error", "Warning,Error", "Warning,Error", "Warning,Error", "Info,Warning,Error");
+    }
+
+    // .NET's default listeners print on the caller's thread, one of them into Windows' event log.
+    [Fact]
+    public void Studios_own_lines_go_to_the_console_alone_and_the_frameworks_also_where_they_went()
+    {
+        var other = new OtherListener();
+        var services = new ServiceCollection();
+        services.AddStudioCore().AddStudioHostServices();
+        services.AddSingleton<ILoggerProvider>(other);
+        using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<ILoggerFactory>();
+
+        factory.CreateLogger("DiffusionNexus.Studio.Core.Thing").Error("ours", new IOException("name"));
+        factory.CreateLogger("Microsoft.AspNetCore.Thing").LogError("theirs");
+
+        other.Texts.Should().Equal("theirs");
+        provider.GetRequiredService<StudioLog>().Lines.Should().HaveCount(2);
+    }
+
+    private sealed class OtherListener : ILoggerProvider, ILogger
+    {
+        public List<string> Texts { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Texts.Add(formatter(state, exception));
+
+        public void Dispose()
+        {
+        }
+    }
+
+    // The key that is handed out is known to the very redactor the console uses.
+    [Fact]
+    public async Task A_key_of_the_apps_own_keys_never_gets_into_the_log()
+    {
+        using var provider = BuildAppContainer();
+        var keys = new ApiKeys(new Support.FakeStudioSettingsStore(), provider.GetRequiredService<IKeyProtector>(), provider.GetRequiredService<LogSecrets>());
+        await keys.SaveAsync(ApiKeyKind.Civitai, "made-up-key-123");
+
+        provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Info("Asked", "with made-up-key-123");
+
+        provider.GetRequiredService<StudioLog>().Lines.Single().Detail.Should().Be("with ***");
+        provider.GetServices<ILoggerProvider>().OfType<StudioLogProvider>().Should().ContainSingle();
     }
 
     [Theory]

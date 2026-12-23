@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 
 namespace DiffusionNexus.Studio.Electron.Services.Accounts;
@@ -35,7 +36,8 @@ public interface IApiKeyCheck
 /// The old app's Civitai client sends <c>ApiKey &lt;key&gt;</c> instead; Civitai answered both the same. Its own HttpClient, with
 /// a 15 s timeout, until #43 brings the shared gateway.
 /// </summary>
-public sealed class ApiKeyCheck(HttpClient http) : IApiKeyCheck
+/// <param name="secrets">Is told the typed key before it is sent, so it can never get into the log (#99).</param>
+public sealed class ApiKeyCheck(HttpClient http, LogSecrets? secrets = null) : IApiKeyCheck
 {
     /// <summary>The sentence for <see cref="KeyVerdict.NotAKey"/>.</summary>
     public const string NotAKeyText = "This does not look like a key: it holds a character a key cannot have.";
@@ -50,6 +52,7 @@ public sealed class ApiKeyCheck(HttpClient http) : IApiKeyCheck
     public async Task<KeyCheck> CheckAsync(ApiKeyKind kind, string plain, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(plain);
+        secrets?.Register(plain);
         var (site, probe) = kind switch
         {
             ApiKeyKind.Civitai => ("Civitai", CivitaiProbe),

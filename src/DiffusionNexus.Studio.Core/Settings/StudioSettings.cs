@@ -307,4 +307,7 @@ public static class StudioPaths
 
     /// <summary><c>…\cache\import</c>: ZIP files that are being added to a dataset, unpacked.</summary>
     public static string DatasetImportFolder { get; } = Path.Combine(Folder, "cache", "import");
+
+    /// <summary><c>…\logs</c>: the Unified Console's files (#99), one per day. Only the running app writes there, never a resolved service.</summary>
+    public static string LogsFolder { get; } = Path.Combine(Folder, "logs");
 }

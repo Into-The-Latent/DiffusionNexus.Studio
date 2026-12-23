@@ -1,4 +1,6 @@
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Data.Store;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Electron.Services.Library;
 
@@ -14,8 +16,9 @@ public static class LibraryStartup
     /// Starts the opening on the thread pool and returns at once, also the synchronous start of the opening (the folder,
     /// EF's model). Called by Program.cs after the settings are loaded and before <c>app.Run()</c>.
     /// </summary>
+    /// <param name="logger">Null: nothing is written.</param>
     /// <returns>The background opening, for tests. It never faults: nothing waits for it.</returns>
-    public static Task StartOpening(IStudioDatabase database)
+    public static Task StartOpening(IStudioDatabase database, ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(database);
 
@@ -25,10 +28,11 @@ public static class LibraryStartup
             {
                 await database.InitializeAsync();
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // The opening reports a broken or locked library through its status. Anything else must not end in an
-                // unobserved task; the pages read the status, and the app has no log yet.
+                // The opening reports a broken or locked library through its status, which the pages read, and into the log itself.
+                // Anything else must not end in an unobserved task.
+                (logger ?? NullLogger.Instance).Error("The opening of the library ended unexpectedly.", ex);
             }
         });
     }

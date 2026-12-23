@@ -7,6 +7,7 @@ using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Console;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Recipes;
@@ -79,7 +80,7 @@ builder.UseElectron(args, async (IServiceProvider services) =>
     // window. Through AppUpdateChecker, never the updater directly: it puts the check on the
     // Stable or Preview channel, turns install-on-close off, and never throws.
     var appUpdates = services.GetRequiredService<AppUpdateChecker>();
-    _ = Task.Run(appUpdates.CheckAsync);
+    _ = Task.Run(() => StartUp.RunAsync(services, "Looking for an update of Studio", appUpdates.CheckAsync));
 });
 
 // The server listens on loopback only; host filtering also turns away a page whose domain was rebound to 127.0.0.1.
@@ -109,6 +110,9 @@ DatasetMediaEndpoint.Map(app);
 // A saved recipe's picture, by the picture's id only (/recipes/pictures/{id}, #48), or its card's small one (?size=thumb, #49).
 RecipePictureEndpoint.Map(app);
 
+// The Unified Console (#99): from here on the log is kept in a file too, before anything below can go wrong. The only place that starts it.
+StartUp.BeginLog(app.Services, Path.GetDirectoryName(StudioPaths.SettingsFile)!);
+
 // Read the remembered settings before anything renders. The prerender would otherwise draw the
 // first page with the defaults (SFW, sidebar open) while the file is still being read, and flip after
 // the circuit connects. Neither load throws for a bad file.
@@ -117,21 +121,24 @@ await app.Services.GetRequiredService<IContentModeService>().LoadAsync();
 
 // Create or migrate the library in the background (backup first, restored on failure): the window never waits for it.
 // The library pages say "Opening your library…" until it is ready, and why when it cannot be opened.
-_ = LibraryStartup.StartOpening(app.Services.GetRequiredService<IStudioDatabase>());
+_ = LibraryStartup.StartOpening(
+    app.Services.GetRequiredService<IStudioDatabase>(), app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LibraryStartup)));
 
 // The list of downloads: read in the background, and what was running goes on by itself (#43). Nothing waits for it.
-_ = app.Services.GetRequiredService<IDownloads>().StartAsync();
+_ = StartUp.RunAsync(app.Services, "Reading the list of downloads", () => app.Services.GetRequiredService<IDownloads>().StartAsync());
 
 // The waitlist (#47): read in the background, and the old app's list brought over once. It asks Civitai nothing and
 // downloads nothing by itself.
-_ = app.Services.GetRequiredService<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>().StartAsync();
+_ = StartUp.RunAsync(app.Services, "Reading the waitlist",
+    () => app.Services.GetRequiredService<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>().StartAsync());
 
 // The recipes (#49): the old app's recipes are brought over once, in the background; its folder is only read. It asks
 // Civitai nothing and never throws.
-_ = app.Services.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>().StartAsync();
+_ = StartUp.RunAsync(app.Services, "Bringing over the old app's recipes",
+    () => app.Services.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>().StartAsync());
 
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
-_ = app.Services.GetRequiredService<DatasetPreviews>().SweepAsync();
-_ = app.Services.GetRequiredService<RecipePreviews>().SweepAsync();
+_ = StartUp.RunAsync(app.Services, "Tidying the datasets' previews", () => app.Services.GetRequiredService<DatasetPreviews>().SweepAsync());
+_ = StartUp.RunAsync(app.Services, "Tidying the recipes' previews", () => app.Services.GetRequiredService<RecipePreviews>().SweepAsync());
 
 app.Run();

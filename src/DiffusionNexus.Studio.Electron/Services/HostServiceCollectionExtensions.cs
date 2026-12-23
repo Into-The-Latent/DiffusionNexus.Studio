@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services.Accounts;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -64,7 +65,8 @@ public static class HostServiceCollectionExtensions
             : throw new PlatformNotSupportedException("The keys are protected with Windows DPAPI."));
         services.AddSingleton<IApiKeys, ApiKeys>();
         services.AddSingleton<IFolderReachability, FolderReachability>();
-        services.AddSingleton<IApiKeyCheck>(_ => new ApiKeyCheck(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }));
+        services.AddSingleton<IApiKeyCheck>(sp => new ApiKeyCheck(
+            new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<LogSecrets>()));
 
         // The search. Every ISearchSource registered anywhere feeds it.
         services.AddSingleton<ISearchSource, PageSearchSource>();
@@ -131,6 +133,17 @@ public static class HostServiceCollectionExtensions
         // lines per request, so its warnings and errors only (Microsoft.Hosting.Lifetime's "Now listening on" is not
         // under this category and stays).
         services.AddLogging(logging => logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning));
+
+        // The Unified Console (#99): every ILogger of the app writes into it, Studio's own and the framework's. What it takes is its own
+        // rule. Studio's own lines go nowhere else: .NET's default listeners print on the caller's thread, one of them into Windows'
+        // event log.
+        services.AddLogging(logging =>
+        {
+            logging.Services.AddSingleton<ILoggerProvider, StudioLogProvider>();
+            logging.AddFilter<StudioLogProvider>(StudioLogProvider.Takes);
+            logging.AddFilter("DiffusionNexus", LogLevel.None);
+        });
+        services.AddSingleton<Console.UncaughtErrors>();
 
         return services;
     }
