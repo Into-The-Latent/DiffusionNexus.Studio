@@ -111,7 +111,7 @@ DatasetMediaEndpoint.Map(app);
 RecipePictureEndpoint.Map(app);
 
 // The Unified Console (#99): from here on the log is kept in a file too, before anything below can go wrong. The only place that starts it.
-StartUp.BeginLog(app.Services, Path.GetDirectoryName(StudioPaths.SettingsFile)!);
+StartUp.BeginLog(app.Services, Path.GetDirectoryName(StudioPaths.SettingsFile)!, args);
 
 // Read the remembered settings before anything renders. The prerender would otherwise draw the
 // first page with the defaults (SFW, sidebar open) while the file is still being read, and flip after

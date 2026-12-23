@@ -9,10 +9,12 @@ public static class StartUp
     /// Begins the log: the file, the errors nobody catches, and the first line. Called by <c>Program.cs</c> before the library is opened.
     /// </summary>
     /// <param name="dataFolder">Where Studio keeps its files: a detail.</param>
-    public static void BeginLog(IServiceProvider services, string dataFolder)
+    /// <param name="arguments">The process's: one of them is a secret.</param>
+    public static void BeginLog(IServiceProvider services, string dataFolder, IEnumerable<string> arguments)
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.GetRequiredService<LogSecrets>().RegisterFrom(arguments);
         services.GetRequiredService<LogFile>().Start(AppVersion.Display);
         services.GetRequiredService<UncaughtErrors>().Listen();
         LoggerOf(services).Info($"DiffusionNexus Studio {AppVersion.Display} is starting", $"Data folder: {dataFolder}");

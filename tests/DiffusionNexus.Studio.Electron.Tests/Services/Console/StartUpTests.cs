@@ -24,7 +24,7 @@ public sealed class StartUpTests : IDisposable
         _file = new LogFile(_log.Log, _log.Secrets, _folder, TimeProvider.System, new LogFileOptions { Interval = TimeSpan.FromHours(1) });
         _uncaught = new UncaughtErrors(_log.For<UncaughtErrors>(), _file, _clock);
         _services = new ServiceCollection()
-            .AddSingleton<ILoggerFactory>(_log).AddSingleton(_file).AddSingleton(_uncaught).AddSingleton(TimeProvider.System)
+            .AddSingleton<ILoggerFactory>(_log).AddSingleton(_log.Secrets).AddSingleton(_file).AddSingleton(_uncaught).AddSingleton(TimeProvider.System)
             .BuildServiceProvider();
     }
 
@@ -47,13 +47,15 @@ public sealed class StartUpTests : IDisposable
     [Fact]
     public void BeginLog_StartsTheFile_AndSaysTheVersionAndTheFolder()
     {
-        StartUp.BeginLog(_services, @"X:\data of somebody");
+        StartUp.BeginLog(_services, @"X:\data of somebody", ["/electronPort=8000", "/electronAuthToken=s3cr3t-token"]);
+        _log.For<StartUpTests>().Info("Refused", "by s3cr3t-token");
         _file.Flush();
 
         var line = _log.Line("DiffusionNexus Studio * is starting");
         (line.Level, line.Source, line.Detail).Should().Be((LineLevel.Info, "StartUp", @"Data folder: X:\data of somebody"));
         line.Message.Should().Contain(AppVersion.Display);
         _log.NoMessageHolds("somebody");
+        _log.Line("Refused").Detail.Should().Be("by ***", "Electron's token is on the command line");
         Written().Should().StartWith("===== DiffusionNexus Studio " + AppVersion.Display).And.Contain("is starting");
     }
 
@@ -140,11 +142,49 @@ public sealed class StartUpTests : IDisposable
         _uncaught.Kept.Should().Be(100);
     }
 
+    [Fact]
+    public void WhenThereAreTooMany_TheOldestIsForgotten()
+    {
+        void Fail(int i)
+        {
+            _uncaught.OnUnobserved(null, new UnobservedTaskExceptionEventArgs(new AggregateException(new IOException($"request {i} failed"))));
+            _clock.Advance(TimeSpan.FromMilliseconds(10));
+        }
+
+        // Not in the order of their numbers, which a dictionary may keep.
+        foreach (var i in Enumerable.Range(0, 100).OrderBy(i => i * 37 % 100)) Fail(i);
+        Fail(100);
+        _log.Log.Warnings.Should().Be(101);
+
+        for (var i = 1; i <= 100; i++) Fail(i);
+        _log.Log.Warnings.Should().Be(101, "all of these are known");
+        Fail(0);
+        _log.Log.Warnings.Should().Be(102, "number 0 was the first");
+    }
+
+    private sealed class Mute : Exception
+    {
+        public override string Message => throw new InvalidOperationException("made-up");
+    }
+
+    // It is asked on the finalizer thread: an error there would end Studio.
+    [Fact]
+    public void AnErrorThatCannotSayItsMessage_IsWrittenAllTheSame()
+    {
+        var args = new UnobservedTaskExceptionEventArgs(new AggregateException(new Mute()));
+
+        _uncaught.Invoking(u => u.OnUnobserved(null, args)).Should().NotThrow();
+        _uncaught.OnUnobserved(null, args);
+
+        _log.Log.Warnings.Should().Be(1);
+        _log.Log.Lines[0].Detail.Should().NotBeNullOrEmpty();
+    }
+
     // Studio may be gone right after the handler: the file has the line before it returns.
     [Fact]
     public void AnErrorNobodyCaught_IsInTheFileAtOnce()
     {
-        StartUp.BeginLog(_services, @"X:\data");
+        StartUp.BeginLog(_services, @"X:\data", []);
 
         // So much waits that the background alone would not be done when the handler returns.
         for (var i = 0; i < 60_000; i++) _log.Log.Add(DateTimeOffset.UtcNow, LineLevel.Info, "Before", "x", "detail");
@@ -161,7 +201,7 @@ public sealed class StartUpTests : IDisposable
     [Fact]
     public async Task WorkNobodyWaitedFor_IsAWarning_AndIsWrittenSoonWithoutHoldingAnybodyUp()
     {
-        StartUp.BeginLog(_services, @"X:\data");
+        StartUp.BeginLog(_services, @"X:\data", []);
         var args = new UnobservedTaskExceptionEventArgs(new AggregateException(new IOException(@"X:\secret name.png")));
 
         _uncaught.OnUnobserved(null, args);

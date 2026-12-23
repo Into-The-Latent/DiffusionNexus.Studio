@@ -15,7 +15,7 @@ public sealed class UncaughtErrors(ILogger<UncaughtErrors> logger, LogFile file,
     private const int MostKept = 100;
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, (DateTimeOffset Said, int LeftOut)> _said = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long Said, int LeftOut)> _said = new(StringComparer.Ordinal);
 
     /// <summary>How many errors are kept to be compared with the next one: for the test.</summary>
     internal int Kept
@@ -61,14 +61,16 @@ public sealed class UncaughtErrors(ILogger<UncaughtErrors> logger, LogFile file,
     /// <param name="before">How many were left out since then, when this one is written.</param>
     private bool IsLeftOut(AggregateException error, out int before)
     {
-        var same = string.Join('\n', error.Flatten().InnerExceptions.Select(x => $"{x.GetType()}: {x.Message}"));
-        var now = clock.GetUtcNow();
+        var same = string.Join('\n', error.Flatten().InnerExceptions.Select(TextOf));
+
+        // Not the time of day: that may be set back.
+        var now = clock.GetTimestamp();
         lock (_gate)
         {
             before = 0;
             if (_said.TryGetValue(same, out var last))
             {
-                if (now - last.Said < Quiet)
+                if (clock.GetElapsedTime(last.Said, now) < Quiet)
                 {
                     _said[same] = last with { LeftOut = last.LeftOut + 1 };
                     return true;
@@ -80,6 +82,19 @@ public sealed class UncaughtErrors(ILogger<UncaughtErrors> logger, LogFile file,
             if (_said.Count >= MostKept && !_said.ContainsKey(same)) _said.Remove(_said.MinBy(s => s.Value.Said).Key);
             _said[same] = (now, 0);
             return false;
+        }
+    }
+
+    // On the finalizer thread an error of ours ends Studio, and an exception may throw when it is asked for its message.
+    private static string TextOf(Exception error)
+    {
+        try
+        {
+            return $"{error.GetType()}: {error.Message}";
+        }
+        catch (Exception)
+        {
+            return error.GetType().ToString();
         }
     }
 }
