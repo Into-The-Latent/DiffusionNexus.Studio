@@ -79,13 +79,32 @@ a file that survives a crash.
     cut at 16,000. A line without such a name costs 0.05 µs.
 - **A downloaded file whose drive is away** is said once until it was there again, and all of them in one line.
 - The same error of work nobody waited for is written once a minute, with how many were left out.
-- The lines in memory are bounded by their text too: 32 MB, the oldest go first.
+- The lines in memory are bounded by their text too: 32 MB, the Debug lines go first.
 - On the Preview channel an offline check writes one warning, not two.
+
+### Review round 3 (the redactor)
+
+- **The rules of round 2 are replaced;** its numbers and forms above are history. They missed a name right behind an escape of a JSON string, a
+  camel-case name and a value behind a prefix, and still blanked prompts, paths and SQL. The rules now: **exact where the text has a structure,
+  greedy where the name can mean nothing else, and nothing for an ordinary word.**
+  - Names that can only be a secret: everything behind the sign, to the end of the line. In JSON the text goes and the shape stays; a list or an
+    object goes as a whole.
+  - `token`, `key`, `sig`, `signature`, `password`, `x-amz-…`: in an address's query only.
+  - `Bearer` with at least 16 characters of a token, a Hugging Face token, a JWT. `Basic` and `ApiKey` alone count no more.
+  - 30,866,436 built texts with nothing of the value left. A test run takes two endings of each, about 5 million.
+- **It is a second net with holes,** and what carries is the first one: every key Studio knows, by its value. Not caught by a pattern: cookies,
+  connection strings, `user:pass@host`, a command-line switch without a sign, XML, a pair in brackets (`[X-Api-Key, …]`), a name that is part of
+  a longer one (`CIVITAI_API_KEY`), a value on the line after its name, and every other key by its shape: a Civitai key is 32 hexadecimal
+  characters, and so is any hash in this app. The price on the other side: a sentence that begins with "Authorization:" loses its rest.
+- The token Electron.NET hands over on the command line is registered at the start.
+- **A text over a million characters is cut before it is looked through:** that happens on the thread that logs, and an exception may hold a
+  server's whole answer. The last 512 characters go as well, or as many as the longest key has: half a key may stand there.
+- 2 million hostile characters: 631 ms at most in a Release build, 1.5 s in a Debug test run, twice the text twice the time; through the cut
+  243 ms at most.
+- A line that could not be written leaves "A log line could not be written.", once a minute.
 
 ### Known limits
 
-- "PublicKeyToken=…", "X-Auth-Token: …" and other names that only end in a listed one are not taken for keys; nor is `basic …` with a small b,
-  outside of an `Authorization`. A registered key goes in all of them.
 - Decision 9's features have lines; the others get theirs when they are next touched.
 - The Recycle Bin gives no reason of its own: a refusal says "the Recycle Bin did not take it", "a folder has this name now", "it was gone
   already", or the error.

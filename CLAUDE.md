@@ -345,11 +345,16 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **No key gets in, by its value:** `LogSecrets` replaces every key `ApiKeys` handed out or was given, wherever it stands in message, detail or
   exception, also as an address or JSON writes it. `ApiKeys` and `ApiKeyCheck` cannot be made without it. Whoever gets a secret from anywhere
   else registers it first. An address is logged without its query all the same (`DownloadLog.WithoutQuery`).
-  - **The patterns (`LogSecretPatterns`) are only the second net,** for a key nobody registered, and narrow (review round 2: wide ones blanked
-    paths and trigger words, and left a key in quotes): whole names (`token`, `api_key`, `sig`, …) in a query, an assignment, JSON or a header, and
-    `Bearer`, `ApiKey`, `Basic`. "key" alone counts in a query only; `token: x` in a sentence stays.
+  - **The patterns (`LogSecretPatterns`) are only the second net,** for a key nobody registered (rules of review round 3): behind a name that can
+    only be a secret (`api_key`, `accessToken`, `client_secret`, `Authorization`, …, whole words) everything goes to the end of the line, in JSON the
+    value alone. Ordinary words (`token`, `key`, `sig`, `password`, …) count in an address's query and nowhere else: `token=sks woman` is a
+    prompt. Then `Bearer` with 16 characters or more, a Hugging Face token (`hf_…`) and a JWT.
+  - **It has gaps, and they are known:** cookies, connection strings, `user:pass@host`, a command-line switch without a sign (`--api-key x`), XML,
+    `[X-Api-Key, x]`, a name inside a longer one (`CIVITAI_API_KEY`), and any other key by its shape (a Civitai key looks like a hash). So whoever
+    handles a secret registers it, and hands no foreign text to the log that may hold one.
   - A change of them is held by `LogSecretPatternsTests`: every form with every surrounding leaves nothing of the value, a table of ordinary
-    texts comes out unchanged, JSON stays JSON, and 2 million hostile characters take no time.
+    texts comes out unchanged, JSON stays JSON, and 2 million hostile characters take no time. `STUDIO_TESTS_ALL_SECRETS=1` tries all 30 million.
+  - A text longer than a million characters is cut before it is looked through, and its end goes, where half a key may be left.
 - **Never log under a lock that a page may want,** though the log itself neither waits nor throws: it puts the line into memory, and a page
   draws it from a timer (`RedrawLimit`, at most four times a second), never on the thread that logged.
 - **In memory** are the last 5,000 lines from Info on and, apart from them, the last 2,000 Debug lines, so that no number of these pushes an error
