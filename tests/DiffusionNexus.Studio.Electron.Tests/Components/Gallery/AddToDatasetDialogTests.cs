@@ -447,6 +447,55 @@ public sealed class AddToDatasetDialogTests : BunitContext
         End(cut)!.Message.Should().Be("1 added");
     }
 
+    // Review round 1: the editor's sentence holds the dataset's path, and stood there after the dropdown had dropped the dataset.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhyItFailed_GoesWithTheMode_ItWasAskedIn(bool isSwitchedMeanwhile)
+    {
+        Seed();
+        var cut = await OpenAsync("a.png");
+        Chosen(cut, ".ad-dataset").Should().Be("Night");
+        Choose(cut, ".ad-version", "/new");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (isSwitchedMeanwhile) _datasets.Holds.Enqueue(gate.Task);
+        _sets.Write(@"Night\V2", "a file where the new version's folder would be");
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        if (isSwitchedMeanwhile)
+        {
+            Switch(cut, ContentMode.Sfw);
+            gate.SetResult();
+            Eventually(cut, () => cut.FindAll(".dlg-busy").Should().BeEmpty());
+        }
+        else
+        {
+            Eventually(cut, () => Text(cut, ".dlg-error").Should().Contain("Night"));
+            Switch(cut, ContentMode.Sfw);
+        }
+
+        Text(cut, ".dlg-error").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Night");
+        Switch(cut, ContentMode.Nsfw);
+        Text(cut, ".dlg-error").Should().BeEmpty("it does not come back");
+    }
+
+    [Fact]
+    public async Task ANewDatasetThatIsNotFoundAgain_InNsfwMode_IsNotSaidToBeHidden()
+    {
+        Seed();
+        var cut = await OpenAsync("a.png");
+        Choose(cut, ".ad-dataset", "/new");
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("Moon"));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _datasets.Holds.Enqueue(gate.Task);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => File.Exists(_sets.PathOf("Moon", ".dataset", "config.json")) && _datasets.Holds.Count == 0, "the new dataset");
+        Directory.Delete(_sets.PathOf("Moon"), recursive: true);
+        gate.SetResult();
+
+        Eventually(cut, () => Text(cut, ".dlg-error").Should().Be("What was chosen is no longer there."));
+    }
+
     // ---------- names that are taken: the datasets' own question ----------
 
     [Theory]
