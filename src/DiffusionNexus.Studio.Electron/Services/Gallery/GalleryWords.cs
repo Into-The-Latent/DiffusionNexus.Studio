@@ -110,6 +110,11 @@ internal static class GalleryWords
     public static string StillInGalleryText(int count) =>
         $"{LibraryText.Count(count, "file", "files")} {(count == 1 ? "is" : "are")} in the dataset and still in your gallery.";
 
+    /// <summary>Of files that were to be moved, and that another program saved over since "Add": what is there now was not copied, or not surely.</summary>
+    public static string ChangedText(int count) => count == 1
+        ? "1 file changed while it was added and is still in your gallery."
+        : $"{LibraryText.Number(count)} files changed while they were added and are still in your gallery.";
+
     /// <summary>What the viewer says of its picture, unless that was moved. No name of the dataset: the note may outlast a switch to SFW mode.</summary>
     public static string AddedInViewerText(string title, bool isAdded, bool wasToMove) =>
         !isAdded ? $"{title} was not added to the dataset."

@@ -1086,6 +1086,42 @@ public sealed class AddToDatasetDialogTests : BunitContext
         InTheGallery("y.png");
     }
 
+    [Theory]
+    [InlineData(1, "1 file changed while it was added and is still in your gallery.")]
+    [InlineData(1200, "1,200 files changed while they were added and are still in your gallery.")]
+    public void FilesThatChangedMeanwhile_AreCounted(int count, string text) => GalleryWords.ChangedText(count).Should().Be(text);
+
+    // Review round 1: the newer picture went to the Recycle Bin, and the dataset had the one before.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Move_OfAFileThatIsSavedOverMeanwhile_LeavesTheNewOne(bool isSameSize)
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "b.png", "old.png");
+        var path = Path.Combine(_gallery.Root, "a.png");
+        var (before, time) = (File.ReadAllBytes(path), File.GetLastWriteTimeUtc(path));
+        byte[] after = isSameSize ? [.. before.Reverse()] : [.. before, 1, 2, 3];
+        Choose(cut, ".ad-dataset", "Robot");
+        Choose(cut, ".ad-version", "1");
+        Move(cut);
+        Add(cut);
+        Eventually(cut, () => cut.FindAll(".clash").Should().HaveCount(1));
+        await OverrideUpToTheBinAsync(cut);
+        In("Robot", 1).Should().Contain("a.png", "it is copied");
+
+        File.WriteAllBytes(path, after);
+        File.SetLastWriteTimeUtc(path, isSameSize ? time.AddSeconds(2) : time);
+        _sets.Bin.Gate!.Release(5);
+
+        var end = End(cut)!;
+        end.Message.Should().Be("2 added · 1 replaced · 2 moved to the Recycle Bin");
+        end.Problems.Should().Equal("1 file changed while it was added and is still in your gallery.");
+        InTheGallery("a.png");
+        File.ReadAllBytes(path).Should().Equal(after);
+        File.ReadAllBytes(_sets.PathOf("Robot", "V1", "a.png")).Should().Equal(before);
+    }
+
     // Review round 1: "1 file is in the dataset and still in your gallery" was said of a file that was not there any more.
     [Fact]
     public async Task Move_OfAFileThatSomebodyElseDeletedMeanwhile_SaysNothingOfIt()

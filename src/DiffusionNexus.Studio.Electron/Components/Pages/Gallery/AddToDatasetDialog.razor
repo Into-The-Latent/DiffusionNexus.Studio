@@ -136,13 +136,33 @@ else
     /// <summary>It is over: what the page has to say; null: nothing.</summary>
     [Parameter, EditorRequired] public EventCallback<GalleryAdded?> OnDone { get; set; }
 
+    /// <summary>What a file was when it was looked at. Another size or time: another content.</summary>
+    private readonly record struct Stamp(long Length, DateTime LastWriteUtc)
+    {
+        /// <summary>Null: the file is not there, or cannot be asked.</summary>
+        public static Stamp? Of(string path)
+        {
+            try
+            {
+                var file = new FileInfo(path);
+                return file.Exists ? new Stamp(file.Length, file.LastWriteTimeUtc) : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+    }
+
     /// <summary>One "Add": from the moment the files are handed over until all of it is done.</summary>
     /// <param name="version">As it was before it was marked.</param>
     /// <param name="nsfw">Those of the files that were NSFW at "Add". One may be marked, or its rating come, after that.</param>
     /// <param name="thereAlready">How many files are left out, because they were to be moved to where they are.</param>
     /// <param name="isNew">The version was made for this.</param>
+    /// <param name="stamps">Of a move: what each file was at "Add". Null for one that could not be asked.</param>
     private sealed class Work(
-        Dataset dataset, DatasetVersion version, IReadOnlyList<GalleryItem> items, IReadOnlySet<GalleryItem> nsfw, int thereAlready, bool isNew)
+        Dataset dataset, DatasetVersion version, IReadOnlyList<GalleryItem> items, IReadOnlySet<GalleryItem> nsfw, int thereAlready, bool isNew,
+        IReadOnlyDictionary<GalleryItem, Stamp?> stamps)
     {
         public Dataset Dataset { get; } = dataset;
 
@@ -157,6 +177,8 @@ else
         public int ThereAlready { get; } = thereAlready;
 
         public bool IsNew { get; } = isNew;
+
+        public IReadOnlyDictionary<GalleryItem, Stamp?> Stamps { get; } = stamps;
 
         /// <summary>It was safe, and is marked NSFW for these files.</summary>
         public bool IsMarked { get; set; }
@@ -337,14 +359,17 @@ else
 
     /// <summary>Which originals of a move may go to the Recycle Bin.</summary>
     /// <param name="Own">How many stay because they are files of the version itself.</param>
-    /// <param name="Kept">How many stay because nobody can say that they are not.</param>
-    private sealed record Originals(IReadOnlyList<GalleryItem> ToTake, int Own, int Kept);
+    /// <param name="Changed">How many stay because they were saved over since "Add": what is there now may be in no dataset.</param>
+    /// <param name="Kept">How many stay because nobody can say whose they are.</param>
+    private sealed record Originals(IReadOnlyList<GalleryItem> ToTake, int Own, int Changed, int Kept);
 
     /// <summary>
-    /// The last guard, asked when the copies are there: never a file of the version itself, under whatever name. Asks the disk.
+    /// The last guard, asked when the copies are there: never a file of the version itself, under whatever name, and never one that is not the
+    /// file any more that was handed over. Asks the disk.
     /// </summary>
-    private static Originals Sort(IReadOnlyList<GalleryItem> arrived, DatasetVersion version)
+    private static Originals Sort(Work work, IReadOnlyList<GalleryItem> arrived)
     {
+        var version = work.Version;
         HashSet<FileIdentity> own = [];
         try
         {
@@ -352,11 +377,14 @@ else
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return new Originals([], 0, arrived.Count);
+            return new Originals([], 0, 0, arrived.Count);
         }
 
-        List<GalleryItem> toTake = [.. arrived.Where(i => !LiesIn(i, version) && !(FileIdentity.Of(i.Key) is { } file && own.Contains(file)))];
-        return new Originals(toTake, arrived.Count - toTake.Count, 0);
+        List<GalleryItem> others = [.. arrived.Where(i => !LiesIn(i, version) && !(FileIdentity.Of(i.Key) is { } file && own.Contains(file)))];
+
+        // One that is gone by now is no other file: the gallery list knows what to do with it.
+        List<GalleryItem> toTake = [.. others.Where(i => Stamp.Of(i.Key) is not { } now || now == work.Stamps.GetValueOrDefault(i))];
+        return new Originals(toTake, arrived.Count - others.Count, others.Count - toTake.Count, 0);
     }
 
     private Task CancelAsync()
@@ -426,7 +454,8 @@ else
         }
 
         var handed = _isMove && !isNew ? await Task.Run(() => asked.Where(i => !IsIn(i, version)).ToList()) : asked;
-        var work = new Work(dataset, version, handed, handed.Where(i => i.Verdict.IsNsfw).ToHashSet(), asked.Count - handed.Count, isNew);
+        var stamps = _isMove ? await Task.Run(() => handed.ToDictionary(i => i, i => Stamp.Of(i.Key))) : [];
+        var work = new Work(dataset, version, handed, handed.Where(i => i.Verdict.IsNsfw).ToHashSet(), asked.Count - handed.Count, isNew, stamps);
         if (work.Nsfw.Count > 0 && !version.IsNsfw)
         {
             await Editor.ChangeSettingsAsync(dataset, c => c.SetNsfw(version.Number, true));
@@ -475,7 +504,7 @@ else
         // Everything below asks the mark as it is after this.
         var notMarked = await SettleMarkAsync(work, arrived);
         GalleryMoveResult? move = null;
-        var originals = _isMove && arrived.Count > 0 ? await Task.Run(() => Sort(arrived, work.Version)) : new Originals([], 0, 0);
+        var originals = _isMove && arrived.Count > 0 ? await Task.Run(() => Sort(work, arrived)) : new Originals([], 0, 0, 0);
         if (originals.ToTake.Count > 0 && !_disposed)
         {
             _moving = MovingText(new FileProgress(0, originals.ToTake.Count));
@@ -508,6 +537,7 @@ else
         }
 
         if (left > 0) problems.Add(GalleryWords.StillInGalleryText(left));
+        if (originals.Changed > 0) problems.Add(GalleryWords.ChangedText(originals.Changed));
 
         // Stopped before anything happened: there is nothing to say.
         var isNothing = result is null && problems.Count == 0 && !work.IsNew;
