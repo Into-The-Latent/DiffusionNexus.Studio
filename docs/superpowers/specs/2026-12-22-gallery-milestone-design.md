@@ -671,8 +671,8 @@ Known limits:
 - A move needs room for both files for a moment, also on one drive, and the originals can be found in the Recycle Bin.
 - The originals are looked at once, when all copies are there. One that is saved over after that, while the ones before it go to the Recycle Bin, goes there as it is
   then, as with "Delete…".
-- A file that another program holds open for itself alone cannot be asked which file it is: then its path alone says whether it is the version's own.
 - A picture that is marked or rated NSFW after everything is done does not mark the version.
+- A mark that could not be written after the page was left is said nowhere: Studio has no log.
 - A caption file beside a gallery picture is not taken along, and stays behind when the picture is moved.
 - When Studio is closed while the question about names is open, the version keeps the mark that was made for it.
 - Two windows that add to one version at the same time: a mark that one of them takes back is gone for the other's files too.
@@ -689,6 +689,16 @@ Review round 1 (2026-12-23):
 - In SFW mode the dialog still showed why adding to an NSFW dataset had failed, with its path, after a switch from NSFW mode.
 - A file that somebody else deleted during a move was said to be still in the gallery.
 - The viewer said "was not added" of a picture that is in that version already, and "Send To…" could be about the next picture when the user moved on in the same moment.
+
+Review round 2 (2026-12-23):
+
+- **"3 moved to the Recycle Bin" was said when the bin had taken one.** Whatever left the list during the move counted: a file somebody renamed, a gallery folder that
+  went away. The viewer said "was moved to {dataset}" of it, and after "Delete…" that it is in the Recycle Bin. Now each file is known by what the bin answered.
+- **The version stayed safe when one of its files was marked NSFW while the originals went,** or when the file had been away for one look at the folders: it has another
+  item in the Gallery then, and the marks go to that one. The files are judged once more at the very end, each as it is listed by then.
+- An original that Windows cannot identify was deleted; it stays. A file that another program holds for itself alone can be identified now.
+- A file of the version under another name (a hard link) was counted twice, as added and as "in this version already". Its original is "still in your gallery".
+- Nothing was on screen while a big version was looked through before the originals went.
 
 ### #81 to #84
 
