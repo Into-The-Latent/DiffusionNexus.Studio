@@ -71,7 +71,7 @@ public class HostHookTests
             File.WriteAllText(second, "b");
             Directory.CreateDirectory(inside);
 
-            var run = await RunInNodeAsync(HookFolder, first, second, inside, Path.Combine(folder, "missing.png"));
+            var run = await RunInNodeAsync(folder, HookFolder, first, second, inside, Path.Combine(folder, "missing.png"));
 
             run.Events.Should().Equal("dnx-start-drag");
             run.Existing.Should().BeEquivalentTo([new Drag(first, [first, second], Icon)], o => o.WithStrictOrdering());
@@ -95,12 +95,13 @@ public class HostHookTests
     }
 
     /// <summary>Electron.NET's build runs npm, so whoever builds Studio has Node.</summary>
-    private static async Task<HookRun> RunInNodeAsync(params string[] arguments)
+    /// <param name="workingFolder">Where the files are: a relative path finds one there, and only the hook's own rule can refuse it.</param>
+    private static async Task<HookRun> RunInNodeAsync(string workingFolder, params string[] arguments)
     {
         var start = new ProcessStartInfo("node")
         {
             RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            UseShellExecute = false, CreateNoWindow = true
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = workingFolder
         };
         start.Environment.Remove("NODE_OPTIONS");
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "TestData", "HostHook", "run-hook.js"));
