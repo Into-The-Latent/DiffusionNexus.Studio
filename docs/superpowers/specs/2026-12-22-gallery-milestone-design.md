@@ -875,7 +875,7 @@ Review round 1 (2026-12-23):
 Review round 2 (2026-12-23):
 
 - **Grouped by day a new start left most of the view blank for a moment:** it drew two blocks, which are two days, however small (10 pictures where 75 had been). It draws as many first
-  blocks now as it takes to hold 240 pictures. In the page, days of 5 pictures, ten changes of the sort and the search at 120 and 180 px: before, one or two frames in seven of them in
+  blocks now as it takes to hold 240 pictures. In the page, days of 5 pictures, ten changes of the sort and the search at 120 and 180 px: before, one or two frames in eight of them in
   which the pictures filled only 52 to 73 % of the view; now none.
 - "Not checked" was missing on pictures of one column 53 to 82 px high too, although only a video's mark is in its way there.
 
