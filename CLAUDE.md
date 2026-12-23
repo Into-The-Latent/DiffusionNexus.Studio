@@ -333,6 +333,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **How to log:** take an `ILogger<T>` (built by hand: an optional last argument, null logger as default) and use the helpers of
   `Core/Logging/LoggerNotes.cs` only: `Info`, `Warning`, `Error`, `Debug`, and `Step` for whatever takes time (`Done`, `Failed`, `Stopped`:
   "X: done in 2.1 s (5,300 files)"). Its "X: started" is what is found when something hangs.
+- **Whoever catches an error and goes on writes a warning where he catches it** (review round 1). Most parts of the start do, so that Studio starts
+  all the same: the start's line for a part says "finished", never "done" (`StartUp.RunAsync`), because it cannot know.
 - **The message is fixed words and numbers; everything from outside is the detail** (a name, a path, a title, a URL, a search text, an
   answer, an exception's text). In SFW mode the screen and "Copy" show the messages alone (the owner, 2026-12-23); the file and an export have
   the details in both modes. A line that does not come through the helpers (the framework's, a library's, `LogWarning` of our own) is taken
@@ -340,15 +342,20 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Levels:** Error: what the user asked for failed. Warning: something did not work and Studio goes on. Info: a step the user would recognize.
   Debug: for finding a fault. **Never a line per file at Info:** one per batch or run, the refused ones listed in its detail (`LogText.List`
   cuts after 50). What is tried again and again (a save every 5 s, a picture per tile) says its first failure only (`FirstOfARow`).
-- **No key gets in.** `LogSecrets` replaces every key `ApiKeys` handed out or was given, and whatever stands behind `token=`, `key=`,
-  `Authorization:`, `Bearer`, `ApiKey`, in message, detail and exception alike. Whoever gets a secret from anywhere else registers it first. An
+- **No key gets in.** `LogSecrets` replaces every key `ApiKeys` handed out or was given, and whatever stands behind a name that ends in `token`,
+  `key`, `signature` or `sig` (`=`, JSON, a header), `Authorization:`, `Bearer`, `ApiKey`, in message, detail and exception alike. `ApiKeys`
+  and `ApiKeyCheck` cannot be made without it. A pattern there never goes back over a text (`ALongText_TakesNoTime`). Whoever gets a secret from anywhere else registers it first. An
   address is logged without its query all the same (`DownloadLog.WithoutQuery`).
 - **Never log under a lock that a page may want,** though the log itself neither waits nor throws: it puts the line into memory, and a page
   draws it from a timer (`RedrawLimit`, at most four times a second), never on the thread that logged.
+- **In memory** are the last 5,000 lines from Info on and, apart from them, the last 2,000 Debug lines, so that no number of these pushes an error
+  out. The footer counts the warnings and errors that are there to be looked at, not those that were.
 - **The file is started by `Program.cs` alone** (`StartUp.BeginLog`). Resolving any service writes nothing and makes no folder
   (`DependencyInjectionTests`), and the Electron tests run with a data folder of their own (`OwnDataFolder`). Never call `LogFile.Start` in a
   test on `StudioPaths`.
-  - Studio is killed when its window closes: lines wait one second at most, an error for nothing, and `UncaughtErrors` writes before it returns.
+  - Studio is killed when its window closes: lines wait one second at most, an error for nothing. `UncaughtErrors` writes an error that ends
+    Studio before it returns; one of a task nobody waited for is a warning, and its thread (.NET's finalizer) waits for no disk.
+  - Lines that wait for a file that cannot be written are bounded (100,000 and 32 MB of text): the oldest go, and file and console say so.
   - A day goes on in `_2`, `_3`, … at 20 MB. At the start, files older than 7 days go, and the oldest beyond 200 MB.
 - **Studio's own lines go to the console alone** (the `DiffusionNexus` = None rule in `HostServiceCollectionExtensions`): .NET's default
   listeners write on the caller's thread, one of them into Windows' event log.

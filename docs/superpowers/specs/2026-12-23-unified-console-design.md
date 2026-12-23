@@ -18,7 +18,7 @@ a file that survives a crash.
 | `Core/Logging/LoggerNotes.cs`, `LogStep` | The helpers on `ILogger`: message and detail apart, and steps with their time |
 | `Core/Logging/StudioLogProvider.cs` | From .NET's logging into the log; what did not come through the helpers is all detail |
 | `Core/Logging/LogSecrets.cs` | Takes keys out of message, detail and exception |
-| `Core/Logging/StudioLog.cs` | The last 5,000 lines and the counts |
+| `Core/Logging/StudioLog.cs` | The last 5,000 lines from Info on, the last 2,000 Debug lines, the counts |
 | `Core/Logging/LogFile.cs` | The files, written in the background, only after `Start` |
 | `Core/Logging/LogText.cs`, `Core/DurationText.cs` | The one line format, lists, counts, durations |
 | `Electron/Services/Console/` | The drawer's state per window, the redraw limit, clipboard and export text, `StartUp`, `UncaughtErrors` |
@@ -49,6 +49,22 @@ a file that survives a crash.
   headless check).
 - **The docked viewer ended 1 px too low** (22 px for a footer of 23 with its line), over the drawer's edge: 23 now, also without the console.
 - `IDesktopShell.HasDialogs` is new: "Export…" says that it cannot save where no dialog can open.
+
+### Review round 1
+
+- **The start said "done" for parts that had failed:** the waitlist, the old app's recipes, the previews and the update check catch their own
+  errors. Each writes a warning there now, and the start says "finished". The same was found and changed for the settings file, a waitlist that
+  cannot be saved, the old app's waitlist, single recipes that are held, the steps before an update check, and a downloaded file that is held or
+  away at the start.
+- **An update check fails by an event, not by an exception,** when the PC is offline: `UpdaterLog.ErrorReported` is Studio's addition for it.
+- `ApiKeys` and `ApiKeyCheck` cannot be made without the redactor, and the container's own are tested.
+- **Debug lines have a ring of their own** (2,000). The counts are those of the lines in memory: a flood that drops an error takes its number away.
+- An error of a task nobody waited for is a warning, and .NET's finalizer thread does not wait for the disk.
+- The redactor knows JSON, headers, signatures, values without their closing quote and lower-case `%2b`. 2 million hostile characters take it 76 ms
+  at most (Release; 358 ms in a Debug test run), and twice the text twice the time.
+- What waits for the file is bounded by its text too (32 MB).
+- **The switch to SFW mode made a list that was scrolled up jump to its end:** the vanishing "Details" buttons were taken for opened details. Seen in
+  the headless page with the old script (from line 9,383 to 9,990), gone with the new one, also with an open detail above the view.
 
 ### Known limits
 
