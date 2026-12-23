@@ -29,7 +29,7 @@ public sealed class ConsoleDrawerTests : BunitContext
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(_log);
-        Services.AddSingleton(new LogFile(_log, _folder, TimeProvider.System));
+        Services.AddSingleton(new LogFile(_log, new LogSecrets(), _folder, TimeProvider.System));
         Services.AddSingleton(_panel);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IClipboard>(_clipboard);

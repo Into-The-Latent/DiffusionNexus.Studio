@@ -41,7 +41,7 @@ public class ShellTests : BunitContext
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
         Services.AddSingleton<StudioLog>();
-        Services.AddSingleton(sp => new LogFile(sp.GetRequiredService<StudioLog>(), @"X:\Fixture\logs", TimeProvider.System));
+        Services.AddSingleton(sp => new LogFile(sp.GetRequiredService<StudioLog>(), new LogSecrets(), @"X:\Fixture\logs", TimeProvider.System));
         Services.AddSingleton<LoraFolderChanges>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.WindowFocus>();
 

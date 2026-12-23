@@ -4,7 +4,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Console;
 
 /// <summary>
 /// Writes the errors nobody caught into the log (#99): one that ends Studio, and one of a task nobody waited for. It changes nothing else
-/// about what happens then. The file is written before the handler returns: after it there may be no Studio any more.
+/// about what happens then.
 /// </summary>
 public sealed class UncaughtErrors(ILogger<UncaughtErrors> logger, LogFile file) : IDisposable
 {
@@ -21,6 +21,7 @@ public sealed class UncaughtErrors(ILogger<UncaughtErrors> logger, LogFile file)
         TaskScheduler.UnobservedTaskException -= OnUnobserved;
     }
 
+    /// <summary>The file is written before this returns: after it there may be no Studio any more.</summary>
     internal void OnUnhandled(object? sender, UnhandledExceptionEventArgs e)
     {
         var message = e.IsTerminating ? "An error nobody caught ends Studio." : "An error nobody caught.";
@@ -28,9 +29,13 @@ public sealed class UncaughtErrors(ILogger<UncaughtErrors> logger, LogFile file)
         file.Flush();
     }
 
+    /// <summary>
+    /// A warning: nothing the user asked for failed, and mostly it is a library's. It comes on .NET's finalizer thread, which must not wait
+    /// for a disk: the file is only asked to hurry.
+    /// </summary>
     internal void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
     {
-        logger.Error("Work in the background failed, and nobody waited for it.", e.Exception);
-        file.Flush();
+        logger.Warning("Work in the background failed, and nobody waited for it.", exception: e.Exception);
+        file.FlushSoon();
     }
 }

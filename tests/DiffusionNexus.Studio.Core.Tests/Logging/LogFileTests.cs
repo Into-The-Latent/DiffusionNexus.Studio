@@ -11,6 +11,7 @@ public sealed class LogFileTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"dn-studio-log-{Guid.NewGuid():N}");
     private readonly StudioLog _log = new();
+    private readonly LogSecrets _secrets = new();
     private readonly StepClock _clock = new();
 
     // Nothing is written by itself in these tests unless one says so: they call Flush.
@@ -29,7 +30,7 @@ public sealed class LogFileTests : IDisposable
 
     private LogFile New(StudioLog? log = null)
     {
-        var file = new LogFile(log ?? _log, Folder, _clock, _options);
+        var file = new LogFile(log ?? _log, _secrets, Folder, _clock, _options);
         _opened.Add(file);
         return file;
     }
@@ -254,7 +255,90 @@ public sealed class LogFileTests : IDisposable
         file.Flush();
 
         var text = Read("studio-2026-12-23.log");
-        text.Should().StartWith("===== 10 lines are missing here =====").And.Contain("line 104").And.NotContain("line 008");
+        text.Should().MatchRegex(@"^===== \d lines are missing here =====").And.Contain("line 104").And.NotContain("line 000");
+        text.Split('\n').Count(l => l.Contains("[Source] line ")).Should().BeInRange(90, 100);
+    }
+
+    // Long details, and a drive that is away for hours: the lines that wait may not eat the memory.
+    [Fact]
+    public async Task TheTextThatWaits_IsBounded_AndTheConsoleSaysOnceThatLinesAreMissing()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Folder, "in the way");
+        _options = _options with { Interval = TimeSpan.FromMilliseconds(5), MostWaitingText = 100_000 };
+        var file = Started();
+        for (var i = 0; i < 50; i++) Add($"line {i:000}", new string('x', 10_000));
+
+        await Until(() => _log.Lines.Any(l => l.Message.StartsWith("Lines are missing")), "the console says it");
+        for (var i = 50; i < 100; i++) Add($"line {i:000}", new string('x', 10_000));
+        await Task.Delay(100);
+        _log.Lines.Should().ContainSingle(l => l.Message == "Lines are missing in the log file: more came than it could take." && l.Level == LineLevel.Warning);
+
+        File.Delete(Folder);
+        await Until(() => Directory.Exists(Folder) && Read("studio-2026-12-23.log").Contains("line 099"), "the drive is back");
+        file.Dispose();
+        var text = Read("studio-2026-12-23.log");
+        text.Length.Should().BeLessThan(130_000);
+        text.Should().MatchRegex(@"^===== \d+ lines are missing here =====").And.NotContain("line 080");
+    }
+
+    // A drive that fills up takes a part of a batch.
+    [Fact]
+    public void ABatchThatWasWrittenHalf_IsTakenBack_AndComesWhole()
+    {
+        var isFull = false;
+        _options = _options with
+        {
+            Write = (file, bytes) =>
+            {
+                file.Write(bytes.AsSpan(0, isFull ? bytes.Length / 2 : bytes.Length));
+                if (isFull) throw new IOException("There is not enough space on the disk.");
+            }
+        };
+        var file = Started();
+        Add("before");
+        file.Flush();
+        isFull = true;
+        Add("a line that is torn", "its detail");
+        file.Flush();
+        Read("studio-2026-12-23.log").Should().EndWith("before" + Environment.NewLine, "no half of a line stays");
+
+        isFull = false;
+        Add("after");
+        file.Flush();
+
+        var lines = Read("studio-2026-12-23.log").Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Skip(1).Where(l => !l.Contains("[LogFile]") && !l.Contains("not enough space"));
+        lines.Select(l => l.Split("] ")[^1]).Should().Equal("before", "a line that is torn", "    its detail", "after");
+    }
+
+    [Fact]
+    public async Task FlushSoon_WaitsForNothing_AndTheBackgroundWritesAtOnce()
+    {
+        using var writing = new ManualResetEventSlim();
+        using var goOn = new ManualResetEventSlim();
+        _options = _options with { Write = (file, bytes) => { writing.Set(); goOn.Wait(TimeSpan.FromSeconds(10)); file.Write(bytes); } };
+        var file = Started();
+        file.FlushSoon();
+        writing.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("an hour is the interval here");
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Add("while the disk is slow");
+        file.FlushSoon();
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(500), "the disk is still writing");
+
+        goOn.Set();
+        await Until(() => Read("studio-2026-12-23.log").Contains("while the disk is slow"), "it is written then");
+    }
+
+    [Fact]
+    public async Task WhyTheFileCannotBeWritten_GoesThroughTheRedactorToo()
+    {
+        _secrets.Register("made-up-key");
+        _options = _options with { Interval = TimeSpan.FromMilliseconds(5), Write = (_, _) => throw new IOException("made-up-key was refused, token=abc") };
+        Started();
+
+        await Until(() => _log.Warnings == 1, "it is said");
+        _log.Lines.Single(l => l.Message == "The log file cannot be written.").Detail.Should().Be("*** was refused, token=***");
     }
 
     [Fact]

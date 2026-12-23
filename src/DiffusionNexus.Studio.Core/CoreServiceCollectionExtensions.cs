@@ -25,7 +25,8 @@ public static class CoreServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<StudioLog>();
         services.AddSingleton<LogSecrets>();
-        services.AddSingleton(sp => new LogFile(sp.GetRequiredService<StudioLog>(), StudioPaths.LogsFolder, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => new LogFile(
+            sp.GetRequiredService<StudioLog>(), sp.GetRequiredService<LogSecrets>(), StudioPaths.LogsFolder, sp.GetRequiredService<TimeProvider>()));
 
         return services;
     }

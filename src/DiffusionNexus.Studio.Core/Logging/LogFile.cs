@@ -23,6 +23,12 @@ internal sealed record LogFileOptions
 
     /// <summary>Lines that wait for a file that cannot be written. Beyond it the oldest are lost, and the file says how many.</summary>
     public int MostWaiting { get; init; } = 100_000;
+
+    /// <summary>The same bound for their text, in characters of two bytes: 32 MB.</summary>
+    public long MostWaitingText { get; init; } = 16L * 1024 * 1024;
+
+    /// <summary>Puts the bytes at the file's end. Tests replace it: a full drive takes a part of them and throws.</summary>
+    public Action<FileStream, byte[]> Write { get; init; } = static (file, bytes) => file.Write(bytes);
 }
 
 /// <summary>
@@ -39,16 +45,19 @@ public sealed partial class LogFile : IDisposable
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     private readonly StudioLog _log;
+    private readonly LogSecrets _secrets;
     private readonly TimeProvider _clock;
     private readonly LogFileOptions _options;
 
     // Held for as long as a batch is on its way to the disk. Never by whoever logs.
     private readonly Lock _writing = new();
 
-    // Guards the four below; held for a moment only.
+    // Guards the six below; held for a moment only.
     private readonly Lock _gate = new();
-    private List<Entry> _waiting = [];
+    private Queue<Entry> _waiting = [];
+    private long _waitingText;
     private int _lost;
+    private bool _hasLost;
     private bool _started;
     private bool _closed;
 
@@ -61,21 +70,27 @@ public sealed partial class LogFile : IDisposable
     private int _part;
     private int _refused;
     private bool _said;
+    private bool _saidLost;
 
-    public LogFile(StudioLog log, string folder, TimeProvider clock)
-        : this(log, folder, clock, new LogFileOptions())
+    public LogFile(StudioLog log, LogSecrets secrets, string folder, TimeProvider clock)
+        : this(log, secrets, folder, clock, new LogFileOptions())
     {
     }
 
-    internal LogFile(StudioLog log, string folder, TimeProvider clock, LogFileOptions options)
+    internal LogFile(StudioLog log, LogSecrets secrets, string folder, TimeProvider clock, LogFileOptions options)
     {
         ArgumentNullException.ThrowIfNull(log);
+        ArgumentNullException.ThrowIfNull(secrets);
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
-        (_log, Folder, _clock, _options) = (log, folder, clock, options);
+        (_log, _secrets, Folder, _clock, _options) = (log, secrets, folder, clock, options);
     }
 
     // A line of the log, or the start's header.
-    private readonly record struct Entry(DateTimeOffset Time, LogLine? Line, string? Header);
+    private readonly record struct Entry(DateTimeOffset Time, LogLine? Line, string? Header)
+    {
+        /// <summary>About how many characters it holds.</summary>
+        public long Size => 100 + (Header?.Length ?? 0) + (Line is null ? 0 : Line.Message.Length + (Line.Detail?.Length ?? 0));
+    }
 
     /// <summary>Where the files are. It may not be there yet.</summary>
     public string Folder { get; }
@@ -120,6 +135,9 @@ public sealed partial class LogFile : IDisposable
         }
     }
 
+    /// <summary>Asks the background to write now, and waits for nothing.</summary>
+    public void FlushSoon() => Signal(_urgent);
+
     /// <summary>Writes what waits and ends. Nothing counts on it: Studio's process is mostly gone before.</summary>
     public void Dispose()
     {
@@ -127,7 +145,7 @@ public sealed partial class LogFile : IDisposable
         lock (_gate)
         {
             _closed = true;
-            _waiting = [];
+            (_waiting, _waitingText) = ([], 0);
         }
 
         // Not disposed: the background may be about to wait on it, and it holds nothing but memory.
@@ -150,20 +168,25 @@ public sealed partial class LogFile : IDisposable
         lock (_gate)
         {
             if (_closed) return;
-            if (_waiting.Count >= _options.MostWaiting)
-            {
-                // A tenth at a time: taking out the first of a long list for every line would be slow.
-                var drop = Math.Max(1, _options.MostWaiting / 10);
-                _waiting.RemoveRange(0, drop);
-                _lost += drop;
-            }
-
-            _waiting.Add(entry);
+            Wait(entry);
         }
 
         Signal(_something);
         if (entry.Line?.Level == LineLevel.Error)
             Signal(_urgent);
+    }
+
+    // Under _gate. The oldest go for what is too much. It says nothing itself: whoever logs may be in the middle of it.
+    private void Wait(Entry entry)
+    {
+        _waiting.Enqueue(entry);
+        _waitingText += entry.Size;
+        while (_waiting.Count > 1 && (_waiting.Count > _options.MostWaiting || _waitingText > _options.MostWaitingText))
+        {
+            _waitingText -= _waiting.Dequeue().Size;
+            _lost++;
+            _hasLost = true;
+        }
     }
 
     private static void Signal(SemaphoreSlim signal)
@@ -191,6 +214,7 @@ public sealed partial class LogFile : IDisposable
 
                 bool written;
                 lock (_writing) written = WriteWaiting();
+                SayLost();
                 if (written) continue;
 
                 // They wait for the next try, in a while and also when nothing new comes.
@@ -204,6 +228,18 @@ public sealed partial class LogFile : IDisposable
         }
     }
 
+    // Once per run, from the background only.
+    private void SayLost()
+    {
+        lock (_gate)
+        {
+            if (!_hasLost || _saidLost) return;
+            _saidLost = true;
+        }
+
+        _log.Add(_clock.GetUtcNow(), LineLevel.Warning, nameof(LogFile), "Lines are missing in the log file: more came than it could take.");
+    }
+
     // Under _writing. False: something still waits, because the file cannot be written.
     private bool WriteWaiting()
     {
@@ -212,7 +248,7 @@ public sealed partial class LogFile : IDisposable
         lock (_gate)
         {
             if (_waiting.Count == 0) return true;
-            (batch, _waiting) = (_waiting, []);
+            (batch, _waiting, _waitingText) = ([.. _waiting], [], 0);
             (lost, _lost) = (_lost, 0);
         }
 
@@ -234,15 +270,19 @@ public sealed partial class LogFile : IDisposable
             lock (_gate)
             {
                 if (_closed) return true;
-                _waiting.InsertRange(0, batch.Skip(done));
+
+                // In front of what came meanwhile, and all of it under the same bound.
+                var newer = _waiting;
+                (_waiting, _waitingText) = ([], 0);
                 _lost += lost;
+                foreach (var entry in batch.Skip(done).Concat(newer)) Wait(entry);
             }
 
             // Once per run: it would say it every second.
             if (++_refused >= _options.TriesBeforeSaying && !_said)
             {
                 _said = true;
-                _log.Add(_clock.GetUtcNow(), LineLevel.Warning, nameof(LogFile), "The log file cannot be written.", ex.Message);
+                _log.Add(_clock.GetUtcNow(), LineLevel.Warning, nameof(LogFile), "The log file cannot be written.", _secrets.Redact(ex.Message));
             }
 
             return false;
@@ -287,7 +327,7 @@ public sealed partial class LogFile : IDisposable
             try
             {
                 file.Seek(0, SeekOrigin.End);
-                file.Write(Utf8.GetBytes(text.ToString()));
+                _options.Write(file, Utf8.GetBytes(text.ToString()));
             }
             catch (IOException)
             {

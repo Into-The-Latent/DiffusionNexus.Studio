@@ -20,7 +20,7 @@ public sealed class StartUpTests : IDisposable
 
     public StartUpTests()
     {
-        _file = new LogFile(_log.Log, _folder, TimeProvider.System);
+        _file = new LogFile(_log.Log, _log.Secrets, _folder, TimeProvider.System);
         _uncaught = new UncaughtErrors(_log.For<UncaughtErrors>(), _file);
         _services = new ServiceCollection()
             .AddSingleton<ILoggerFactory>(_log).AddSingleton(_file).AddSingleton(_uncaught).AddSingleton(TimeProvider.System)
@@ -72,6 +72,33 @@ public sealed class StartUpTests : IDisposable
         _log.NoMessageHolds("secret");
     }
 
+    // Both subscriptions, through .NET itself.
+    [Fact]
+    public async Task Listen_HearsWhatNobodyCaught_UntilItIsDisposed()
+    {
+        _uncaught.Listen();
+        LetGoOfAFailedTask();
+        for (var i = 0; i < 50 && !_log.Messages.Any(m => m.StartsWith("Work in")); i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            await Task.Delay(20);
+        }
+
+        _log.Log.Lines.Should().Contain(l => l.Message.StartsWith("Work in") && l.Detail!.Contains("made-up, nobody waits"));
+
+        System.Runtime.ExceptionServices.ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent(new InvalidOperationException("made-up, nobody caught"));
+        _log.Log.Lines.Should().ContainSingle(l => l.Message.StartsWith("An error nobody caught")).Which.Detail.Should().Contain("made-up, nobody caught");
+
+        _uncaught.Dispose();
+        _log.Log.Clear();
+        System.Runtime.ExceptionServices.ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent(new InvalidOperationException("after the end"));
+        _log.Messages.Should().NotContain(m => m.StartsWith("An error nobody caught"));
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void LetGoOfAFailedTask() => _ = Task.FromException(new IOException("made-up, nobody waits"));
+    }
+
     // Studio may be gone right after the handler: the file has the line before it returns.
     [Fact]
     public void AnErrorNobodyCaught_IsInTheFileAtOnce()
@@ -91,17 +118,17 @@ public sealed class StartUpTests : IDisposable
     }
 
     [Fact]
-    public void AnErrorOfWorkNobodyWaitedFor_IsWrittenAndChangesNothingElse()
+    public async Task WorkNobodyWaitedFor_IsAWarning_AndIsWrittenSoonWithoutHoldingAnybodyUp()
     {
         StartUp.BeginLog(_services, @"X:\data");
-        for (var i = 0; i < 60_000; i++) _log.Log.Add(DateTimeOffset.UtcNow, LineLevel.Info, "Before", "x", "detail");
         var args = new UnobservedTaskExceptionEventArgs(new AggregateException(new IOException(@"X:\secret name.png")));
 
         _uncaught.OnUnobserved(null, args);
 
-        var written = Written();
         args.Observed.Should().BeFalse();
-        written.Should().Contain("ERR [UncaughtErrors] Work in the background failed, and nobody waited for it.").And.Contain(@"X:\secret name.png");
+        (_log.Log.Warnings, _log.Log.Errors).Should().Be((1, 0), "nothing the user asked for failed");
+        for (var i = 0; i < 100 && !(Directory.Exists(_folder) && Written().Contains("secret name")); i++) await Task.Delay(20);
+        Written().Should().Contain("WRN [UncaughtErrors] Work in the background failed, and nobody waited for it.").And.Contain(@"X:\secret name.png");
         _log.NoMessageHolds("secret");
     }
 }
