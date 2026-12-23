@@ -168,6 +168,8 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     [InlineData("Authorization: Bearer S3CR3T and more\nHost: x", "Authorization: ***\nHost: x")]
     [InlineData("Invalid key: api_key=\"S3CR3T\" given, try again\r\nnext", "Invalid key: api_key=***\r\nnext")]
     [InlineData("headers[\"X-Api-Key\"] = S3CR3T", "headers[\"X-Api-Key\"] = ***")]
+    [InlineData("headers[\"X-Api-Key\"] = \"S3CR3T\", \"and more\"", "headers[\"X-Api-Key\"] = ***")]
+    [InlineData("{ accessToken => S3CR3T }", "{ accessToken => ***")]
     [InlineData("Studio.exe /electronPort=8000 /electronAuthToken=S3CR3T /x", "Studio.exe /electronPort=8000 /electronAuthToken=***")]
     [InlineData("{\"error\":\"first line\\napi_key=S3CR3T\"}", "{\"error\":\"first line\\napi_key=***")]
     [InlineData("{\"accessToken\":\"S3CR3T\",\"a\":1}", "{\"accessToken\":\"***\",\"a\":1}")]
@@ -215,6 +217,7 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     [InlineData(@"The file E:\Loras\key: old\token\sig.png could not be read")]
     [InlineData("https://x.test/f?keyword=cat&monkey=1&design=flat&page_token_count=2&tokens=75&mytoken=1")]
     [InlineData("design=flat; assign = 3; max_tokens=75; csrf-token-name=a; key=value; Key = 5, password: none")]
+    [InlineData("valid_token=sks woman, android-token: none, paidToken = 3, reauthorization: soon")]
     [InlineData("The significant signatures of the tokens. An API key is needed; api_key and accessToken are its names.")]
     [InlineData("0123456789abcdef0123456789abcdef is a hash, hf_short is none, eyJust.a is none")]
     [InlineData("""

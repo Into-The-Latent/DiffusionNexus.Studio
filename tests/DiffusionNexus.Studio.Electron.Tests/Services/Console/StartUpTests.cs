@@ -151,15 +151,15 @@ public sealed class StartUpTests : IDisposable
             _clock.Advance(TimeSpan.FromMilliseconds(10));
         }
 
-        // Not in the order of their numbers, which a dictionary may keep.
-        foreach (var i in Enumerable.Range(0, 100).OrderBy(i => i * 37 % 100)) Fail(i);
+        // Number 57 first, and the others in no order either.
+        foreach (var i in Enumerable.Range(0, 100).Select(i => (i * 37 + 57) % 100)) Fail(i);
         Fail(100);
         _log.Log.Warnings.Should().Be(101);
 
-        for (var i = 1; i <= 100; i++) Fail(i);
+        foreach (var i in Enumerable.Range(0, 101).Where(i => i != 57)) Fail(i);
         _log.Log.Warnings.Should().Be(101, "all of these are known");
-        Fail(0);
-        _log.Log.Warnings.Should().Be(102, "number 0 was the first");
+        Fail(57);
+        _log.Log.Warnings.Should().Be(102, "that one was the oldest");
     }
 
     private sealed class Mute : Exception
