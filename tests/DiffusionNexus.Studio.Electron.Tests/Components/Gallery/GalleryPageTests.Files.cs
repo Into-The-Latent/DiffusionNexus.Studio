@@ -1,13 +1,16 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Electron.Components.Grid;
+using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Viewer;
+using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Gallery;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Components.Gallery;
@@ -471,5 +474,126 @@ public partial class GalleryPageTests
         await Switch(cut, ContentMode.Nsfw);
         Eventually(cut, () => Names(cut).Should().HaveCount(4));
         cut.FindAll(".dlg").Should().BeEmpty("a question that went does not come back");
+    }
+
+    // ---------- copying ----------
+
+    [Fact]
+    public void CtrlC_CopiesTheSelectedFiles_InTheirOrder_AndSaysSo()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "old.png", "today.png", "clip.mp4");
+
+        PressKey(cut, "c", ctrl: true);
+
+        Eventually(cut, () => Note(cut, ".ga-copied").Should().Be("3 files copied."));
+        _clipboard.CopiedFiles.Should().ContainSingle().Which.Should().Equal(InRoot("today.png"), InRoot("old.png"), InRoot(@"portraits\clip.mp4"));
+        cut.Find(".ga-copied").GetAttribute("role").Should().Be("status");
+        Selected.Should().HaveCount(3);
+        _clipboard.Copied.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true, 1, "The file could not be copied.")]
+    [InlineData(false, 2, "The files could not be copied.")]
+    public void FilesThatCouldNotBeCopied_AreSaid(bool throws, int files, string text)
+    {
+        if (throws) _clipboard.Error = new InvalidOperationException("The bridge is gone.");
+        else _clipboard.IsBusy = true;
+        var cut = RenderEight();
+        SelectOnly(cut, [.. new[] { "today.png", "old.png" }.Take(files)]);
+
+        PressKey(cut, "c", ctrl: true);
+
+        Eventually(cut, () => Note(cut, ".ga-copied").Should().Be(text));
+    }
+
+    [Fact]
+    public void TheNoteAboutTheCopy_GoesWithTheNextSelection()
+    {
+        var cut = RenderEight();
+        SelectTile(cut, 0, 1);
+        PressKey(cut, "c", ctrl: true);
+        Eventually(cut, () => Note(cut, ".ga-copied").Should().Be("1 file copied."));
+
+        SelectTile(cut, 1, 2, ctrl: true);
+
+        Eventually(cut, () => cut.FindAll(".ga-copied").Should().BeEmpty());
+    }
+
+    [Fact]
+    public async Task TheNoteAboutTheCopy_StaysOverALookThatFindsNothing_AndGoesWithAnotherList()
+    {
+        var cut = RenderEight();
+        SelectTile(cut, 0, 1);
+        PressKey(cut, "c", ctrl: true);
+        Eventually(cut, () => Note(cut, ".ga-copied").Should().Be("1 file copied."));
+
+        await Refreshed(cut);
+        await cut.InvokeAsync(() => { });
+        Note(cut, ".ga-copied").Should().Be("1 file copied.");
+
+        _fixture.Created(_fixture.Picture("newest.png"), "2026-12-22 11:00");
+        await Refreshed(cut);
+        Eventually(cut, () => Names(cut).Should().Contain("newest.png"));
+        cut.FindAll(".ga-copied").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WithoutASelection_CtrlC_CopiesNothing_AndSaysNothing()
+    {
+        var cut = RenderEight();
+
+        PressKey(cut, "c", ctrl: true);
+
+        _clipboard.CopiedFiles.Should().BeEmpty();
+        cut.FindAll(".ga-copied").Should().BeEmpty();
+    }
+
+    // The text box's own Ctrl+C copies its text: the grid does not hear of it, and nobody else listens. The search box is in the header.
+    [Fact]
+    public void CtrlC_InAControlOutsideTheGrid_CopiesNoFiles()
+    {
+        var cut = RenderEight();
+        SelectTile(cut, 0, 1);
+
+        foreach (var control in new[] { ".ga-tools input", ".ga-tools select", ".ga-delete" })
+        {
+            var press = () => PressKey(cut, "c", control, ctrl: true);
+            press.Should().Throw<MissingEventHandlerException>($"no element from {control} up to the page takes keys");
+        }
+
+        cut.Find(".sgrid").QuerySelectorAll("input, textarea").Should().BeEmpty("the grid takes Ctrl+C of everything in it");
+        _clipboard.CopiedFiles.Should().BeEmpty();
+    }
+
+    // The box takes keys of its own, and stands beside the page, as in the window's header.
+    [Fact]
+    public void CtrlCAndDelete_InTheSearchBox_AreTheBoxsOwn()
+    {
+        Services.AddSingleton(new SearchIndex([]));
+        Services.AddScoped<Electron.Services.Downloads.DownloadPrompt>();
+        var cut = RenderEight();
+        SelectTile(cut, 0, 1);
+        var box = Render<AppSearchBox>();
+
+        box.Find("input").KeyDown(new KeyboardEventArgs { Key = "c", CtrlKey = true });
+        box.Find("input").KeyDown(new KeyboardEventArgs { Key = "Delete" });
+
+        _clipboard.CopiedFiles.Should().BeEmpty();
+        cut.FindAll(".dlg, .ga-copied").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void InSfwMode_ABlurredPicture_IsCopiedAndShownLikeAnyOther()
+    {
+        var cut = RenderFiveInSfwMode();
+        SelectOnly(cut, "new.png");
+
+        PressKey(cut, "c", ctrl: true);
+        Press(cut, ".ga-explorer");
+
+        _clipboard.CopiedFiles.Should().ContainSingle().Which.Should().Equal(Item("new.png").Key);
+        _shell.ShownItems.Should().Equal(Item("new.png").Key);
     }
 }

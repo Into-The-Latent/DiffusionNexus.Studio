@@ -60,6 +60,10 @@ internal static class GalleryWords
         return GalleryPage.CountText(items.Count - videos, videos, " and ");
     }
 
+    /// <summary>What became of Ctrl+C (#79).</summary>
+    public static string CopiedText(int count, bool isCopied) =>
+        isCopied ? $"{LibraryText.Count(count, "file", "files")} copied." : $"The {(count == 1 ? "file" : "files")} could not be copied.";
+
     /// <summary>What will be moved to the Recycle Bin (#79): one file by its name, several by their number.</summary>
     public static string DeleteText(IReadOnlyList<GalleryItem> items) =>
         $"{(items.Count == 1 ? items[0].Title : CountText(items))} will be moved to the Recycle Bin.";

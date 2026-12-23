@@ -35,6 +35,7 @@ public partial class GalleryPageTests : BunitContext
     private readonly FakeGalleryMarks _marks = new();
     private readonly FixtureBin _bin = new();
     private readonly FakeDesktopShell _shell = new();
+    private readonly FakeClipboard _clipboard = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly GalleryList _list;
     private readonly LateFailures _saves;
@@ -70,7 +71,7 @@ public partial class GalleryPageTests : BunitContext
         Services.AddScoped<DockedViewerHost>();
         Services.AddSingleton(new ViewerSessions(_clock));
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
-        Services.AddSingleton<IClipboard>(new NullClipboard());
+        Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IDesktopShell>(_shell);
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }

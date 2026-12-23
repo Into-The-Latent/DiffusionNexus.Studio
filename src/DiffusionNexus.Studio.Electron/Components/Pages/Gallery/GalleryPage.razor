@@ -16,6 +16,7 @@
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
 @inject IDesktopShell Desktop
+@inject IClipboard Clipboard
 @inject IJSRuntime JS
 @inject TimeProvider Clock
 
@@ -72,9 +73,9 @@
                 <button type="button" class="ga-explorer" disabled="@(Session.Selection.Count == 0)" @onclick="ShowInExplorerAsync">Show in Explorer</button>
                 <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
             </SelectionBar>
-            <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
+            <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => _copied = null"
                             Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
-                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey"
+                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
                     <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" OnShow="ShowOne" />
@@ -227,6 +228,10 @@
         @if (Session.FavoriteProblem is { } noStar)
         {
             <p class="ga-favorite-problem" role="alert">@noStar</p>
+        }
+        @if (_copied is { } copied && ReferenceEquals(copied.Shown, view.Shown))
+        {
+            <p class="ga-copied" role="status">@copied.Text</p>
         }
         @if (state.Status == GalleryStatus.Ready && state.NotReachable.Count > 0)
         {
@@ -563,6 +568,30 @@
 
         // The button that opened it is off without a selection, and cannot take the focus back.
         _focusGrid = true;
+    }
+
+    // ---------- copying (#79) ----------
+
+    // What became of the last Ctrl+C, and the list it was made in: it goes with the next change of the list or of the selection.
+    private (string Text, IReadOnlyList<GalleryItem> Shown)? _copied;
+
+    /// <summary>Ctrl+C in the grid: the selected files, to paste them in Explorer or another program. The grid asks only with a selection.</summary>
+    private async Task CopyAsync()
+    {
+        var items = Session.Selection.SelectedInOrder;
+        if (items.Count == 0 || Session.View is not { } view) return;
+
+        bool isCopied;
+        try
+        {
+            isCopied = await Clipboard.SetFilesAsync([.. items.Select(i => i.Key)]);
+        }
+        catch (Exception)
+        {
+            isCopied = false;
+        }
+
+        _copied = (GalleryWords.CopiedText(items.Count, isCopied), view.Shown);
     }
 
     // ---------- Explorer (#79) ----------
