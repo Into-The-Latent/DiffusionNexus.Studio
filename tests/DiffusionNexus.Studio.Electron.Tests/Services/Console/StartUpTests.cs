@@ -14,6 +14,7 @@ public sealed class StartUpTests : IDisposable
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"dn-studio-start-{Guid.NewGuid():N}");
     private readonly TestLog _log = new();
+    private readonly DiffusionNexus.Studio.Electron.Tests.Support.ManualClock _clock = new(new DateTimeOffset(2026, 12, 23, 14, 0, 0, TimeSpan.Zero));
     private readonly LogFile _file;
     private readonly UncaughtErrors _uncaught;
     private readonly ServiceProvider _services;
@@ -21,7 +22,7 @@ public sealed class StartUpTests : IDisposable
     public StartUpTests()
     {
         _file = new LogFile(_log.Log, _log.Secrets, _folder, TimeProvider.System, new LogFileOptions { Interval = TimeSpan.FromHours(1) });
-        _uncaught = new UncaughtErrors(_log.For<UncaughtErrors>(), _file);
+        _uncaught = new UncaughtErrors(_log.For<UncaughtErrors>(), _file, _clock);
         _services = new ServiceCollection()
             .AddSingleton<ILoggerFactory>(_log).AddSingleton(_file).AddSingleton(_uncaught).AddSingleton(TimeProvider.System)
             .BuildServiceProvider();
@@ -100,6 +101,43 @@ public sealed class StartUpTests : IDisposable
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static void LetGoOfAFailedTask() => _ = Task.FromException(new IOException("made-up, nobody waits"));
+    }
+
+    // A library that fails in a loop: one line, and a minute later how many there were.
+    [Fact]
+    public void TheSameErrorOfWorkNobodyWaitedFor_IsWrittenOnceAMinute_WithHowManyWereLeftOut()
+    {
+        void Fail(string message) => _uncaught.OnUnobserved(null, new UnobservedTaskExceptionEventArgs(new AggregateException(new IOException(message))));
+        for (var i = 0; i < 13; i++) Fail("the bridge is gone");
+        Fail("another reason");
+        _uncaught.OnUnobserved(null, new UnobservedTaskExceptionEventArgs(new AggregateException(new InvalidOperationException("the bridge is gone"))));
+        const string message = "Work in the background failed, and nobody waited for it.";
+        _log.Messages.Should().Equal(message, message, message);
+
+        _clock.Advance(TimeSpan.FromSeconds(59));
+        Fail("the bridge is gone");
+        _log.Messages.Should().HaveCount(3);
+
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Fail("the bridge is gone");
+        Fail("another reason");
+        Fail("another reason");
+        _log.Messages.Skip(3).Should().Equal(message + " Left out since the last line: 13 more like it.", message);
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Fail("the bridge is gone");
+        _log.Messages.Last().Should().Be(message, "none was left out meanwhile");
+    }
+
+    // Errors with a number of their own in the text must not pile up in memory; each is still written.
+    [Fact]
+    public void ManyDifferentErrors_AreEachWritten()
+    {
+        for (var i = 0; i < 250; i++)
+            _uncaught.OnUnobserved(null, new UnobservedTaskExceptionEventArgs(new AggregateException(new IOException($"request {i} failed"))));
+
+        _log.Log.Warnings.Should().Be(250);
+        _uncaught.Kept.Should().Be(100);
     }
 
     // Studio may be gone right after the handler: the file has the line before it returns.
