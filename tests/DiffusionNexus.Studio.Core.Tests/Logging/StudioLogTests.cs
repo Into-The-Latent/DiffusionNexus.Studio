@@ -67,6 +67,35 @@ public class StudioLogTests
         written.Should().Equal(1, 2, 3, 4, 5, 6, 7);
     }
 
+    // 5,000 lines with 16,000 characters each would be 160 MB.
+    [Fact]
+    public void TheText_IsBounded_TheOldestGoFirst_AndTheCountsFollow()
+    {
+        var log = new StudioLog(mostText: 10_000);
+        log.Add(Now, LineLevel.Error, "A", "error", new string('x', 1995));
+        log.Add(Now, LineLevel.Debug, "A", "debug", new string('x', 1995));
+        log.Add(Now, LineLevel.Warning, "A", "warng", new string('x', 1995));
+        log.Add(Now, LineLevel.Debug, "A", "debug", new string('x', 1995));
+        log.Add(Now, LineLevel.Info, "A", "infor", new string('x', 1995));
+        log.Lines.Should().HaveCount(5, "that is just what fits");
+
+        log.Add(Now, LineLevel.Info, "A", "x");
+        log.Lines.Select(l => l.Number).Should().Equal(2, 3, 4, 5, 6);
+        (log.Warnings, log.Errors).Should().Be((1, 0));
+
+        log.Add(Now, LineLevel.Debug, "A", "y", new string('x', 3999));
+        log.Lines.Select(l => l.Number).Should().Equal(4, 5, 6, 7);
+        log.Warnings.Should().Be(0);
+
+        log.Add(Now, LineLevel.Info, "A", "z", new string('x', 20_000));
+        log.Lines.Select(l => l.Number).Should().Equal([8], "the newest is always there");
+
+        log.Clear();
+        for (var i = 0; i < 5; i++) log.Add(Now, LineLevel.Info, "A", "again", new string('x', 1995));
+        log.Lines.Should().HaveCount(5, "the text is counted anew");
+        StudioLog.MostText.Should().Be(16 * 1024 * 1024);
+    }
+
     // The footer's number opens the drawer: what it counts has to be there.
     [Fact]
     public void TheCounts_AreAlwaysThoseOfTheLinesThatCanBeShown()

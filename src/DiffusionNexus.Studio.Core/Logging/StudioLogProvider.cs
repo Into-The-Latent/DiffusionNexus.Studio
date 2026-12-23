@@ -9,7 +9,7 @@ namespace DiffusionNexus.Studio.Core.Logging;
 /// </summary>
 public sealed class StudioLogProvider(StudioLog log, LogSecrets secrets, TimeProvider clock) : ILoggerProvider
 {
-    /// <summary>A detail is cut here: 5,000 lines are kept in memory.</summary>
+    /// <summary>A detail is cut here, so that no single line takes much of the room <see cref="StudioLog"/> has for all of them.</summary>
     public const int LongestDetail = 16_000;
 
     private const string Studio = "DiffusionNexus";

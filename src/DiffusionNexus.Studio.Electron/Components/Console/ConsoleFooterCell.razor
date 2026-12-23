@@ -5,8 +5,9 @@
 @inject ConsolePanelState Panel
 @inject TimeProvider Clock
 
-@* The footer's "Console" (#99): opens and closes the drawer. Beside it, while there are any, how many warnings and errors came since the
-   start or the last "Clear"; a click on one opens the drawer with that level and the worse ones. It renders only itself. *@
+@* The footer's "Console" (#99): opens and closes the drawer. Beside it, while there are any, how many warnings and errors the log
+   holds right now: not those it has dropped for newer lines, nor those from before the last "Clear". A click on one opens the drawer with that
+   level and the worse ones. It renders only itself. *@
 <button type="button" class="con-cell @(Panel.IsOpen ? "on" : null)" title="Console" aria-expanded="@(Panel.IsOpen ? "true" : "false")" @onclick="Panel.Toggle">Console</button>
 @if (Log.Warnings is > 0 and var warnings)
 {

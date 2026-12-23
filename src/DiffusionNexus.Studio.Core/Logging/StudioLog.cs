@@ -2,7 +2,7 @@ namespace DiffusionNexus.Studio.Core.Logging;
 
 /// <summary>
 /// The Unified Console's lines (#99): the last <see cref="Most"/> of this run and, apart from them, the last <see cref="MostDebug"/> Debug
-/// lines, in memory, for the whole app. Adding one never throws and
+/// lines, in memory, for the whole app; less of them when their text takes more than <see cref="MostText"/>. Adding one never throws and
 /// never waits for the file (<see cref="LogFile"/>). Whatever gets here has no key in it any more: <see cref="StudioLogProvider"/> sees to it.
 /// </summary>
 public sealed class StudioLog
@@ -13,12 +13,25 @@ public sealed class StudioLog
     /// <summary>The same for the Debug lines. They have a place of their own, so that no number of them pushes an error out.</summary>
     public const int MostDebug = 2000;
 
+    /// <summary>The text of all of them together, in characters of two bytes: 32 MB. Beyond it the oldest go, whichever they are.</summary>
+    public const long MostText = 16L * 1024 * 1024;
+
+    private readonly long _mostText;
     private readonly Lock _gate = new();
     private readonly Queue<LogLine> _lines = new();
     private readonly Queue<LogLine> _debug = new();
     private Action<LogLine>? _writer;
     private long _last;
+    private long _text;
     private int _warnings, _errors;
+
+    public StudioLog()
+        : this(MostText)
+    {
+    }
+
+    /// <param name="mostText">Tests make it small.</param>
+    internal StudioLog(long mostText) => _mostText = mostText;
 
     /// <summary>A line was added, or all were cleared. Raised on whatever thread did it, for every line: whoever draws limits itself.</summary>
     public event Action? Changed;
@@ -51,9 +64,11 @@ public sealed class StudioLog
             var line = new LogLine(++_last, time.ToUniversalTime(), level, source, message, string.IsNullOrWhiteSpace(detail) ? null : detail);
             var (ring, most) = level == LineLevel.Debug ? (_debug, MostDebug) : (_lines, Most);
             ring.Enqueue(line);
-            Count(level, 1);
+            Count(line, 1);
             while (ring.Count > most)
-                Count(ring.Dequeue().Level, -1);
+                Count(ring.Dequeue(), -1);
+            while (_text > _mostText && _lines.Count + _debug.Count > 1)
+                Count(Oldest().Dequeue(), -1);
 
             // Under the lock, so the file has the lines in their order. It only puts the line into its queue.
             _writer?.Invoke(line);
@@ -70,6 +85,7 @@ public sealed class StudioLog
             _lines.Clear();
             _debug.Clear();
             _warnings = _errors = 0;
+            _text = 0;
         }
 
         RaiseChanged();
@@ -86,11 +102,17 @@ public sealed class StudioLog
         }
     }
 
-    private void Count(LineLevel level, int by)
+    // Under the lock, for every line that comes (1) or goes (-1).
+    private void Count(LogLine line, int by)
     {
-        if (level == LineLevel.Warning) _warnings += by;
-        if (level == LineLevel.Error) _errors += by;
+        if (line.Level == LineLevel.Warning) _warnings += by;
+        if (line.Level == LineLevel.Error) _errors += by;
+        _text += by * (line.Message.Length + (line.Detail?.Length ?? 0));
     }
+
+    /// <summary>The ring with the oldest line. One of them has a line.</summary>
+    private Queue<LogLine> Oldest() =>
+        !_debug.TryPeek(out var debug) || (_lines.TryPeek(out var line) && line.Number < debug.Number) ? _lines : _debug;
 
     // Both are in their order already.
     private LogLine[] Merged()
