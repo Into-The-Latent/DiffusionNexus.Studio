@@ -205,8 +205,9 @@ public sealed class DatasetPreviewsTests : IDisposable
         if (denied is null) return;
 
         await new DatasetPreviews(folder, log.For<DatasetPreviews>()).SweepAsync();
-        await new DiffusionNexus.Studio.Electron.Services.Recipes.RecipePreviews(new FakeRecipes(), folder, log.For<DatasetPreviews>()).SweepAsync();
+        await new DiffusionNexus.Studio.Electron.Services.Recipes.RecipePreviews(new FakeRecipes(), folder, log.For<DiffusionNexus.Studio.Electron.Services.Recipes.RecipePreviews>()).SweepAsync();
 
+        log.Log.Lines.Select(l => l.Source).Should().Equal(["DatasetPreviews", "RecipePreviews"], "whose folder it is");
         log.Messages.Should().Equal("The old previews could not be tidied.", "The old previews could not be tidied.");
         log.Log.Lines[0].Detail.Should().Contain("secret folder");
         log.NoMessageHolds("secret");

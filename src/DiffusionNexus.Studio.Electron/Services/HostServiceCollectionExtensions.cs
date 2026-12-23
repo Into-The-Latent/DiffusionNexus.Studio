@@ -101,7 +101,7 @@ public static class HostServiceCollectionExtensions
         services.AddScoped<Recipes.RecipesSession>();
         services.AddSingleton(sp => new Recipes.RecipePreviews(
             sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder,
-            sp.GetRequiredService<ILogger<DatasetPreviews>>()));
+            sp.GetRequiredService<ILogger<Recipes.RecipePreviews>>()));
 
         // The Gallery (#74): this window's layout, toolbar, selection and items. The files are the one list's.
         services.AddScoped<GallerySession>();

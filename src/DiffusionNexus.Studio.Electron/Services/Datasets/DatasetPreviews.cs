@@ -16,10 +16,10 @@ internal readonly record struct PictureSize((int Width, int Height)? Size, bool 
 /// each: without previews a version of 160 would read and decode 400 MB.
 /// </summary>
 /// <param name="folder">Studio's cache folder for them. May be deleted at any time.</param>
-/// <param name="logger">Null: nothing is written.</param>
-public sealed class DatasetPreviews(string folder, ILogger<DatasetPreviews>? logger = null)
+/// <param name="logger">Of whoever owns the folder: its lines have that name. Null: nothing is written.</param>
+public sealed class DatasetPreviews(string folder, ILogger? logger = null)
 {
-    private readonly ILogger _log = logger ?? NullLogger<DatasetPreviews>.Instance;
+    private readonly ILogger _log = logger ?? NullLogger.Instance;
     private const int LongSide = 480;
     private const int Quality = 82;
     private static readonly TimeSpan Unused = TimeSpan.FromDays(90);
