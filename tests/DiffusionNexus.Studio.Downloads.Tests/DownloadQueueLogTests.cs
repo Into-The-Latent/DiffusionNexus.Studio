@@ -62,8 +62,9 @@ public sealed partial class DownloadQueueTests
         await _transport.FetchNumberAsync(2);
         await queue.RemoveAsync(job.Id);
 
-        _log.Messages.Where(m => !m.StartsWith("The list")).Should().ContainInOrder(
-            "1 download was added", "A download: started", "A download was paused", "A download goes on", "A download: started", "A download was removed");
+        // The second start may stand before "goes on": another thread may begin it before this one has written its line.
+        _log.Messages.Should().ContainInOrder("1 download was added", "A download: started", "A download was paused", "A download goes on", "A download was removed")
+            .And.ContainInOrder("A download was paused", "A download: started", "A download was removed");
         _log.Messages.Should().Contain(m => m.StartsWith("A download: stopped after"));
         _log.Line("A download was removed").Detail.Should().Contain("Plastic Toy World");
         _log.Log.Errors.Should().Be(0, "a pause is no error");

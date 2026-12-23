@@ -59,10 +59,10 @@ public class AppUpdateCheckerTests : IDisposable
     {
         _shell.CheckGate = new TaskCompletionSource();
         var check = Create().CheckAsync();
-        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), PatientWaits.Guard).Should().BeTrue();
 
         _log.MarkFailed("net::ERR_INTERNET_DISCONNECTED");
-        await check.WaitAsync(TimeSpan.FromSeconds(5));
+        await check.WaitAsync(PatientWaits.Guard);
 
         _studioLog.Log.Lines.Select(l => (l.Level, l.Message, l.Detail)).Should().Equal((DiffusionNexus.Studio.Core.Logging.LineLevel.Warning, "The check for an update failed.", "net::ERR_INTERNET_DISCONNECTED"));
 
@@ -75,7 +75,7 @@ public class AppUpdateCheckerTests : IDisposable
     {
         _shell.CheckGate = new TaskCompletionSource();
 
-        await Create(TimeSpan.FromMilliseconds(50)).CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await Create(TimeSpan.FromMilliseconds(50)).CheckAsync().WaitAsync(PatientWaits.Guard);
 
         _studioLog.Line("The check for an update failed.").Detail.Should().Contain("did not answer");
     }
@@ -96,11 +96,11 @@ public class AppUpdateCheckerTests : IDisposable
         var check = checker.CheckAsync();
         if (how == "event")
         {
-            SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+            SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), PatientWaits.Guard).Should().BeTrue();
             _log.MarkFailed("offline");
         }
 
-        await check.WaitAsync(TimeSpan.FromSeconds(5));
+        await check.WaitAsync(PatientWaits.Guard);
         var line = _studioLog.Log.Lines.Should().ContainSingle().Subject;
         (line.Level, line.Message).Should().Be((DiffusionNexus.Studio.Core.Logging.LineLevel.Warning, "The list of releases could not be read: the check looks at the newest one only."));
         line.Detail.Should().Contain("no such host x.test");
