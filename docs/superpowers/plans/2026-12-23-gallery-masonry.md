@@ -66,7 +66,8 @@ blur and the viewer work as in the other two. Scrolling down from the top shows 
    - Block boxes overlap, so a masonry block takes no mouse (`pointer-events: none`) and its tiles do
      (`pointer-events: auto`).
    - A block's layout is computed when the block is first drawn and then **kept** for as long as the cut, the column count,
-     the column width and the tile size stay the same. It is never recomputed because a neighbour became known later:
+     and the column width stay the same (**changed after the first build:** the tile size counts only through the columns, so a step of the slider that
+     changes none moves nothing). It is never recomputed because a neighbour became known later:
      tiles in view must not move.
    - The block before it has no kept layout (a jump into the middle of the list, or the first block drawn after the width
      changed): the block starts flat (all columns at 0, no rise). That leaves a seam (a ragged edge, then a straight one)

@@ -288,6 +288,22 @@ public class MasonryGridTests : BunitContext
         RiseOf(cut, 4).Should().BePositive();
     }
 
+    // 1,000 px hold five columns from 161 to 193 px.
+    [Fact]
+    public async Task ATileSizeThatChangesNoColumn_MovesNothing()
+    {
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.TileSize, 180));
+        await Near(cut, 0, 4);
+        await Near(cut, 4, 5);
+        var before = cut.FindAll(".sgrid-block").Take(6).Select((_, b) => Block(cut, b)).ToList();
+
+        cut.Render(p => p.Add(g => g.TileSize, 170));
+        cut.FindAll(".sgrid-block").Take(6).Select((_, b) => Block(cut, b)).Should().BeEquivalentTo(before, o => o.WithStrictOrdering());
+
+        cut.Render(p => p.Add(g => g.TileSize, 200));
+        Block(cut, 4).Tiles.Should().NotEqual(before[4].Tiles, "four columns");
+    }
+
     // Deleting a picture, or marking it, must not throw the pictures above it about.
     [Fact]
     public async Task APictureThatLeaves_MovesNothingAboveItsBlock()

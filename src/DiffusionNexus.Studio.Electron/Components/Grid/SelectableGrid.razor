@@ -659,9 +659,8 @@
     // By the block's number, the drawn ones and those that were: a far block keeps the very box it had, so swapping it moves nothing.
     private readonly Dictionary<int, Wall> _walls = [];
 
-    // The list the walls are of, and what they were laid out for.
+    // The list the walls are of.
     private IReadOnlyList<TItem>? _wallsOf;
-    private int? _wallTileSize;
 
     // Null: not Masonry, or the script has not said yet how wide the grid is.
     private MasonryColumns? _columns;
@@ -684,13 +683,16 @@
         if (_columns != before) StateHasChanged();
     }
 
-    /// <summary>The columns for the width, the tile size and the layout as they are now. Others than before: every block is laid out anew.</summary>
+    /// <summary>
+    /// The columns for the width, the tile size and the layout as they are now. Others than before: every block is laid out anew. A tile
+    /// size that gives the same columns moves nothing.
+    /// </summary>
     private void SetColumns()
     {
         var columns = IsMasonry && _width is { } width ? MasonryLayout.ColumnsFor(width, TileSize ?? DefaultTileSize) : (MasonryColumns?)null;
-        if (columns == _columns && TileSize == _wallTileSize) return;
+        if (columns == _columns) return;
 
-        (_columns, _wallTileSize) = (columns, TileSize);
+        _columns = columns;
         _walls.Clear();
     }
 
