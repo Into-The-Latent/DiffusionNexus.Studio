@@ -37,7 +37,7 @@ public interface IApiKeyCheck
 /// a 15 s timeout, until #43 brings the shared gateway.
 /// </summary>
 /// <param name="secrets">Is told the typed key before it is sent, so it can never get into the log (#99).</param>
-public sealed class ApiKeyCheck(HttpClient http, LogSecrets? secrets = null) : IApiKeyCheck
+public sealed class ApiKeyCheck(HttpClient http, LogSecrets secrets) : IApiKeyCheck
 {
     /// <summary>The sentence for <see cref="KeyVerdict.NotAKey"/>.</summary>
     public const string NotAKeyText = "This does not look like a key: it holds a character a key cannot have.";
@@ -52,7 +52,7 @@ public sealed class ApiKeyCheck(HttpClient http, LogSecrets? secrets = null) : I
     public async Task<KeyCheck> CheckAsync(ApiKeyKind kind, string plain, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(plain);
-        secrets?.Register(plain);
+        secrets.Register(plain);
         var (site, probe) = kind switch
         {
             ApiKeyKind.Civitai => ("Civitai", CivitaiProbe),

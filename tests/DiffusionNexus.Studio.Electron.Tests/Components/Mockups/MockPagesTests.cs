@@ -40,7 +40,7 @@ public class MockPagesTests : BunitContext
         // #42: the folders and the keys.
         Services.AddSingleton(new DiffusionNexus.Studio.Core.Settings.LoraFolderChanges());
         Services.AddSingleton<DiffusionNexus.Studio.Core.Settings.IApiKeys>(
-            new DiffusionNexus.Studio.Core.Settings.ApiKeys(new FakeStudioSettingsStore(), new Settings.SettingsSectionContext.ReversingProtector()));
+            new DiffusionNexus.Studio.Core.Settings.ApiKeys(new FakeStudioSettingsStore(), new Settings.SettingsSectionContext.ReversingProtector(), new DiffusionNexus.Studio.Core.Logging.LogSecrets()));
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>(new Settings.SettingsSectionContext.FakeApiKeyCheck());
         Services.AddScoped<WindowFocus>();
         Services.AddSingleton<IFolderReachability>(new FolderReachability());

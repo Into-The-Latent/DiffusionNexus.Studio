@@ -89,7 +89,8 @@ public class DependencyInjectionTests
     private static ServiceProvider BuildAppContainer() => BuildAppContainer(out _);
 
     /// <param name="folder">The temp folder the container's files would go into.</param>
-    private static ServiceProvider BuildAppContainer(out string folder)
+    /// <param name="configure">Registrations that take the place of the app's.</param>
+    private static ServiceProvider BuildAppContainer(out string folder, Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddStudioCore();
@@ -106,6 +107,7 @@ public class DependencyInjectionTests
 
         // Blazor's own, registered by AddRazorComponents in the app.
         services.AddScoped<Microsoft.AspNetCore.Components.NavigationManager, FixedNavigation>();
+        configure?.Invoke(services);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 
@@ -337,14 +339,30 @@ public class DependencyInjectionTests
     [Fact]
     public async Task A_key_of_the_apps_own_keys_never_gets_into_the_log()
     {
-        using var provider = BuildAppContainer();
-        var keys = new ApiKeys(new Support.FakeStudioSettingsStore(), provider.GetRequiredService<IKeyProtector>(), provider.GetRequiredService<LogSecrets>());
-        await keys.SaveAsync(ApiKeyKind.Civitai, "made-up-key-123");
+        // A key that was saved in an earlier run: only handing it out can tell the redactor.
+        var store = new Support.FakeStudioSettingsStore();
+        await using (var earlier = BuildAppContainer(out _, s => s.AddSingleton<IStudioSettingsStore>(store)))
+            await earlier.GetRequiredService<IApiKeys>().SaveAsync(ApiKeyKind.Civitai, "made-up-key-123");
+        using var provider = BuildAppContainer(out _, s => s.AddSingleton<IStudioSettingsStore>(store));
 
-        provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Info("Asked", "with made-up-key-123");
+        var key = await provider.GetRequiredService<IApiKeys>().GetAsync(ApiKeyKind.Civitai);
+        provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Info("Asked", $"with {key}");
 
+        key.Should().Be("made-up-key-123");
         provider.GetRequiredService<StudioLog>().Lines.Single().Detail.Should().Be("with ***");
         provider.GetServices<ILoggerProvider>().OfType<StudioLogProvider>().Should().ContainSingle();
+    }
+
+    // It holds a blank, so it is never sent; the app's own check tells the redactor all the same.
+    [Fact]
+    public async Task A_key_that_is_only_typed_never_gets_into_the_log()
+    {
+        using var provider = BuildAppContainer();
+
+        await provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>().CheckAsync(ApiKeyKind.Civitai, "made-up typed key");
+        provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Info("Typed", "made-up typed key");
+
+        provider.GetRequiredService<StudioLog>().Lines.Single().Detail.Should().Be("***");
     }
 
     [Theory]
