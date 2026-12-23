@@ -10,7 +10,11 @@ public class FileDragTests
     private static readonly byte[] Picture = [0x89, 0x50, 0xFF];
     private readonly List<(string[] Files, string Picture)> _calls = [];
 
-    private ElectronFileDrag Drag(bool hasWindow = true) => new(() => hasWindow, (files, picture) => _calls.Add((files, picture)));
+    private ElectronFileDrag Drag(bool hasWindow = true, bool isButtonDown = true) =>
+        new(() => hasWindow, () => { _asked++; return isButtonDown; }, (files, picture) => _calls.Add((files, picture)));
+
+    // How often the mouse was asked for.
+    private int _asked;
 
     [Fact]
     public void TheCall_GetsThePathsInTheirOrder_AndThePictureAsADataUrl()
@@ -31,6 +35,17 @@ public class FileDragTests
         Drag(hasWindow: false).Start([@"C:\a.png"], Picture).Should().BeFalse();
 
         _calls.Should().BeEmpty();
+        _asked.Should().Be(0, "the mouse is not Studio's to ask for either");
+    }
+
+    // Review round 1: Chromium drops such a drag at once, wherever the mouse is by then.
+    [Fact]
+    public void WhenTheButtonIsUpByThen_NothingIsCalled()
+    {
+        Drag(isButtonDown: false).Start([@"C:\a.png"], Picture).Should().BeFalse();
+
+        _calls.Should().BeEmpty();
+        _asked.Should().Be(1);
     }
 
     [Fact]
@@ -44,8 +59,8 @@ public class FileDragTests
     [Fact]
     public void WhenTheBridgeIsGone_NothingWasStarted()
     {
-        new ElectronFileDrag(() => true, (_, _) => throw new InvalidOperationException("no bridge")).Start([@"C:\a.png"], Picture).Should().BeFalse();
-        new ElectronFileDrag(() => throw new InvalidOperationException("no bridge"), (_, _) => { }).Start([@"C:\a.png"], Picture).Should().BeFalse();
+        new ElectronFileDrag(() => true, () => true, (_, _) => throw new InvalidOperationException("no bridge")).Start([@"C:\a.png"], Picture).Should().BeFalse();
+        new ElectronFileDrag(() => throw new InvalidOperationException("no bridge"), () => true, (_, _) => { }).Start([@"C:\a.png"], Picture).Should().BeFalse();
     }
 
     // The hook takes no more than 5,000, and a message of more than 1,000,000 bytes ends Electron.NET's connection.
