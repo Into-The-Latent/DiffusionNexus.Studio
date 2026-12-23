@@ -16,7 +16,7 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 
 | Project | Role |
 |---|---|
-| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`), reading the gallery folders, their favorites files, and filtering, sorting and grouping the files (`Gallery/`) |
+| `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`), reading the gallery folders, their favorites files, and filtering, sorting and grouping the files (`Gallery/`), the log (`Logging/`) |
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
 | `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`, the base-model catalog; a port of the old app's |
 | `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler, `Browse/`: the searching of Browse Civitai) |
@@ -308,6 +308,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   itself on the queue's events; it counts every job and every waitlist entry, #65) opens `DownloadsPanel`, a column right of `<main>` in `.body` (390 px, 340 px under
   1,100 px), per window through `DownloadsPanelState`. `MainLayout` renders the one `DownloadDialog` while `DownloadPrompt`
   has one, and the toast "N downloads added" with "Show". The docked viewer covers the panel as it covers the page.
+- **The console in the shell** (#99, "The log" below): "Console" in the footer opens `ConsoleDrawer`, 250 px between `.body` and the footer, per
+  window through `ConsolePanelState`. The page gets lower, nothing is covered. **Whatever is fixed to the window's lower edge adds
+  `var(--console, 0px)` to its `bottom`** (the docked viewer, the toasts), and in a low window the sidebar scrolls.
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
   that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
@@ -320,6 +323,38 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     `Program.cs` and `DependencyInjectionTests`.
   - A real module replaces its mock page; when none are left, delete both folders, that call, and
     the "MOCKUP pages" block at the end of `wwwroot/app.css`.
+
+## The log (Unified Console)
+
+#99 (plan `docs/superpowers/plans/2026-12-23-unified-console.md`, design `docs/superpowers/specs/2026-12-23-unified-console-design.md`).
+**Every new feature writes its steps into it, from its first line.** The user reads it in the drawer, exports it, and it is kept in
+`…\logs\studio-YYYY-MM-DD.log`.
+
+- **How to log:** take an `ILogger<T>` (built by hand: an optional last argument, null logger as default) and use the helpers of
+  `Core/Logging/LoggerNotes.cs` only: `Info`, `Warning`, `Error`, `Debug`, and `Step` for whatever takes time (`Done`, `Failed`, `Stopped`:
+  "X: done in 2.1 s (5,300 files)"). Its "X: started" is what is found when something hangs.
+- **The message is fixed words and numbers; everything from outside is the detail** (a name, a path, a title, a URL, a search text, an
+  answer, an exception's text). In SFW mode the screen and "Copy" show the messages alone (the owner, 2026-12-23); the file and an export have
+  the details in both modes. A line that does not come through the helpers (the framework's, a library's, `LogWarning` of our own) is taken
+  for all detail and says only "ASP.NET Core reported an error.".
+- **Levels:** Error: what the user asked for failed. Warning: something did not work and Studio goes on. Info: a step the user would recognize.
+  Debug: for finding a fault. **Never a line per file at Info:** one per batch or run, the refused ones listed in its detail (`LogText.List`
+  cuts after 50). What is tried again and again (a save every 5 s, a picture per tile) says its first failure only (`FirstOfARow`).
+- **No key gets in.** `LogSecrets` replaces every key `ApiKeys` handed out or was given, and whatever stands behind `token=`, `key=`,
+  `Authorization:`, `Bearer`, `ApiKey`, in message, detail and exception alike. Whoever gets a secret from anywhere else registers it first. An
+  address is logged without its query all the same (`DownloadLog.WithoutQuery`).
+- **Never log under a lock that a page may want,** though the log itself neither waits nor throws: it puts the line into memory, and a page
+  draws it from a timer (`RedrawLimit`, at most four times a second), never on the thread that logged.
+- **The file is started by `Program.cs` alone** (`StartUp.BeginLog`). Resolving any service writes nothing and makes no folder
+  (`DependencyInjectionTests`), and the Electron tests run with a data folder of their own (`OwnDataFolder`). Never call `LogFile.Start` in a
+  test on `StudioPaths`.
+  - Studio is killed when its window closes: lines wait one second at most, an error for nothing, and `UncaughtErrors` writes before it returns.
+  - A day goes on in `_2`, `_3`, … at 20 MB. At the start, files older than 7 days go, and the oldest beyond 200 MB.
+- **Studio's own lines go to the console alone** (the `DiffusionNexus` = None rule in `HostServiceCollectionExtensions`): .NET's default
+  listeners write on the caller's thread, one of them into Windows' event log.
+- **A test of a feature's lines** uses `TestLog` (one file, linked into every test project): the line is there, `NoMessageHolds(…)` the names,
+  and the name is in the detail.
+- **"Copy" cuts at 900,000 bytes:** a longer message ends the connection to Electron (#81).
 
 ## Library data
 
@@ -726,7 +761,7 @@ index file, and reading writes nothing into them.
       one would crash Electron. Whoever moves it out of there adds a guard. Every other call to Electron waits meanwhile.
     - What the hook does is tested in plain Node (`HostHookTests` runs `TestData/HostHook/run-hook.js` with a stand-in for Electron).
   - Only one reason for a drag that does not start is said: **too many files** (`FileDragResult.TooMany`, a note that goes as the one about Ctrl+C does), because
-    nobody could guess the limit after "Select all". Any other leaves no trace: Studio has no log. Only an error of `startDrag` itself is written, to Electron's own output.
+    nobody could guess the limit after "Select all". Every drag, and why one did not start, is in the log (#99). An error of `startDrag` itself is written to Electron's own output.
 - **Adding to a dataset** (#80, plan `docs/superpowers/plans/2026-12-23-gallery-add-to-dataset.md`): "Add to dataset…" in the bar and "Send To… →
   Dataset" in the viewer open `AddToDatasetDialog`. It asks where (a dataset or a new one, a version or a new one) and whether to copy or to
   move; **the adding is the datasets' own `AddPicturesDialog` and `DatasetImport`, never a second way.** Only the pictures and videos are handed
@@ -1335,8 +1370,8 @@ with their weights and whether they are installed.
   CivitaiRecipe\`, `PngChunkReader`, `Distiller\ComfyUiPromptTracer`, the static half of `ImageMetadataParser` as
   `A1111Parameters`), with its tests and the example's two fixture files (`TestData/Recipes`, byte for byte, `-text`). Its
   comments hold what Civitai really does (`nsfw=X`, the PNG under a `.jpeg` address, parameters only in `eXIf`, the zeroed
-  negative). A reader's rule changes only when a ported test demands it. What differs: the log lines are gone (Studio has
-  no log), the site data and the picture file come through `ICivitaiSiteClient`, the key from `IApiKeys`, `RecipeStatus`
+  negative). A reader's rule changes only when a ported test demands it. What differs: the log lines are gone (they get
+  Studio's own when the recipes are next touched, #99), the site data and the picture file come through `ICivitaiSiteClient`, the key from `IApiKeys`, `RecipeStatus`
   judges with `InstalledLoras` and the offers' rule, and the store has no default root.
 - **`GenerationDataReader.Read` is the one public door to the readers** (#78, for the Gallery); they stay internal. It never throws for
   a file: it says what came of it (`GenerationReadState`), and why without naming a folder. The denoise comes beside `ImageRecipeData`,

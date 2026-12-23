@@ -70,7 +70,7 @@ public sealed class ConsoleDrawerTests : BunitContext
     public void WithoutALine_ItSaysSo_AndThereIsNothingToCopy()
     {
         var cut = Render<ConsoleDrawer>();
-        cut.Find(".con-empty").TextContent.Should().Be("No lines yet.");
+        cut.Find(".con-empty").TextContent.Should().Be("No lines.");
         cut.Find(".con-copy").HasAttribute("disabled").Should().BeTrue();
 
         Add(LineLevel.Debug, "hidden");
@@ -176,6 +176,17 @@ public sealed class ConsoleDrawerTests : BunitContext
         await cut.InvokeAsync(() => _mode.SetModeAsync(ContentMode.Nsfw));
         cut.FindAll(".con-more").Should().HaveCount(1);
         cut.FindAll(".con-detail").Should().BeEmpty();
+    }
+
+    // The switch and the closing are two steps: between them a row may be drawn that still counts as open.
+    [Fact]
+    public void ARowThatIsStillOpen_ShowsNoDetailInSfwMode()
+    {
+        var line = new LogLine(1, Now, LineLevel.Error, "GalleryList", "It failed.", @"X:\secret name.png");
+
+        var cut = Render<ConsoleRow>(p => p.Add(r => r.Line, line).Add(r => r.Zone, TimeZoneInfo.Utc).Add(r => r.IsOpen, true).Add(r => r.ShowDetails, false));
+
+        cut.Markup.Should().Contain("It failed.").And.NotContain("secret").And.NotContain("details");
     }
 
     // ---------- copy ----------

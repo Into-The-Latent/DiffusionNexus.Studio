@@ -1593,7 +1593,7 @@ html, body {
     top: 38px;
     left: 0;
     right: 0;
-    bottom: calc(22px + var(--console, 0px)); /* above the footer, and above the open console */
+    bottom: calc(23px + var(--console, 0px)); /* above the footer with its line, and above the open console */
     z-index: 35;
 }
 
@@ -4705,6 +4705,15 @@ html, body {
 /* The drawer's height; what is fixed to the window's lower edge ends above it. */
 .app.console-open {
     --console: 250px;
+}
+
+/* The sidebar has 250 px less: in a low window its foot (Updates, Settings) would be cut off. Then it scrolls. */
+.app.console-open .pane {
+    overflow: hidden auto;
+}
+
+.app.console-open .pane > * {
+    flex: none;
 }
 
 .footer .con-cell,

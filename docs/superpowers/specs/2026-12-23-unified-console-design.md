@@ -1,0 +1,78 @@
+# The Unified Console (#99)
+
+Plan: `docs/superpowers/plans/2026-12-23-unified-console.md` (its decisions stand; this note says what was built). Studio's own code wrote no
+log. Now every feature writes its steps into one, which is shown in a drawer above the footer on every page, can be exported, and is kept in
+a file that survives a crash.
+
+## The owner's two decisions (2026-12-23)
+
+- It is a drawer above the status bar, as in the old app.
+- In SFW mode the screen hides the details. So a line is a message that holds no name and, apart from it, details.
+
+## As built
+
+### The parts
+
+| Where | What |
+|---|---|
+| `Core/Logging/LoggerNotes.cs`, `LogStep` | The helpers on `ILogger`: message and detail apart, and steps with their time |
+| `Core/Logging/StudioLogProvider.cs` | From .NET's logging into the log; what did not come through the helpers is all detail |
+| `Core/Logging/LogSecrets.cs` | Takes keys out of message, detail and exception |
+| `Core/Logging/StudioLog.cs` | The last 5,000 lines and the counts |
+| `Core/Logging/LogFile.cs` | The files, written in the background, only after `Start` |
+| `Core/Logging/LogText.cs`, `Core/DurationText.cs` | The one line format, lists, counts, durations |
+| `Electron/Services/Console/` | The drawer's state per window, the redraw limit, clipboard and export text, `StartUp`, `UncaughtErrors` |
+| `Electron/Components/Console/` | The drawer, its rows, the footer's button and counts |
+
+### What the plan left open, or did not know
+
+- **The exception travels inside the note,** not as the logger's own argument, and Studio's own lines go to no other listener
+  (`AddFilter("DiffusionNexus", LogLevel.None)`; the console's own rule is about its provider and wins). .NET's default listeners write on the
+  caller's thread, and one of them, on Windows, writes warnings into the event log: names would have ended up there. The two filters that were
+  there are unchanged.
+- **"Copy" is cut at 900,000 bytes,** the newest lines that fit, and says so. Electron.NET's host ends the connection for a message of more than
+  1,000,000 (found in #81).
+- **Drawing never happens on the thread that logged.** Blazor runs `InvokeAsync` on the caller's thread when nobody else draws; a feature that
+  logs with a lock in its hands would have drawn the page under it.
+- **"X: started" is a Debug line,** so a step that hangs is found in the file without doubling the lines on the screen. Downloads and the import say
+  it at Info.
+- **One failure is one error:** the import's phases say their ends, and the end of the whole run says in which phase it failed. A failed migration
+  is two (the migration, then the opening), with the restore between them.
+- **What fails again and again is said once** until it works again: the save of the list of downloads, the Recycle Bin when Electron does not
+  answer, the library's pictures.
+- **A detail is cut at 16,000 characters,** after its keys are gone; a list of names at 50.
+- **A registered key shorter than 4 characters is ignored:** replacing "a" everywhere would leave no line readable.
+- **The file is opened, written and closed per batch,** so two Studios on one data folder (the stable build and a development build) take turns
+  instead of writing over each other. A refused batch waits, in its order, and comes with the next try.
+- **The file that cannot be written is said after the third refusal in a row, once per run:** a virus scanner holds one for a moment.
+- **In a low window the sidebar scrolls while the console is open.** At 1,000 x 650 px "Updates" and "Settings" were cut off otherwise (seen in the
+  headless check).
+- **The docked viewer ended 1 px too low** (22 px for a footer of 23 with its line), over the drawer's edge: 23 now, also without the console.
+- `IDesktopShell.HasDialogs` is new: "Export…" says that it cannot save where no dialog can open.
+
+### Known limits
+
+- Decision 9's features have lines; the others get theirs when they are next touched.
+- The Recycle Bin gives no reason of its own: a refusal says "the Recycle Bin did not take it", "a folder has this name now", "it was gone
+  already", or the error.
+- The files are tidied at the start only: one long run may go beyond 200 MB.
+- A detail is part of the file in SFW mode too: whoever hands the file on hands the names on.
+- In a run without Electron (the headless check) Electron.NET's own start fails in the background, and the log says so at every start.
+
+### The check
+
+Headless, as for the Gallery's issues: a copy of the build output, a data folder of its own, generated files, no request left the PC. A startup
+hook in the scratch folder wrote lines through the app's own container.
+
+- The drawer is 250 px at 1600 x 1000 and at 1000 x 650, the page and the docked viewer end exactly at its upper edge.
+- The start, the library's two migrations, an import, a look at the gallery, a refused delete and an import into a dataset arrived while it was open.
+- SFW mode: the drawer's markup held none of the generated names; opened details closed with the switch and stayed closed on the way back.
+- A made-up key, typed into the Settings page and then logged in an address and in plain, was `***` in the drawer and in the file, and was not in
+  the page nor in the process's output.
+- 10,000 log calls in a row take the caller 26 to 136 ms with the drawer open (3 to 14 µs each; the slowest single one 45 ms, at the first flood).
+  The drawer drew itself four or five times in that second, with 1,000 rows, and followed to the end; scrolled up, it kept its place. The file had
+  all 40,000 lines, also those the memory had dropped.
+- An error nobody caught ended the process, and the file had it with its stack.
+
+**Never exercised for real:** Studio's own window, "Copy" onto Windows' clipboard, the save dialog of "Export…", "Open log folder", a real drag, and
+the real Recycle Bin.
