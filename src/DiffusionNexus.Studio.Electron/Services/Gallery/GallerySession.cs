@@ -537,7 +537,12 @@ public sealed class GallerySession(
         }
         finally
         {
-            lock (_gate) _sentToBin.RemoveWhere(IsListed);
+            lock (_gate)
+            {
+                // Another program may have written a file under the name since, without a look in between: the item is that one's now.
+                _sentToBin.RemoveWhere(IsListed);
+                foreach (var item in asked.Where(IsListed)) _movedTo.Remove(item);
+            }
         }
 
         void OnBin(string path, bool isSent)

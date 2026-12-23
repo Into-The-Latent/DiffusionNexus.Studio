@@ -75,7 +75,7 @@ public interface IGalleryList
     /// <param name="done">How many of them are done, moved or not; after each.</param>
     /// <param name="toBin">
     /// Told of each file: true right before the Recycle Bin is asked to take it, and false when it did not. So whoever listens knows at every
-    /// moment which files the bin has from this call; one that merely leaves the list meanwhile is not among them. On the caller's thread.
+    /// moment which files the bin has from this call; one that merely leaves the list meanwhile is not among them. On any thread.
     /// </param>
     /// <param name="ct">Stops before the next file. That is no error: what was moved stays moved, and the answer is about what was tried.</param>
     /// <returns>

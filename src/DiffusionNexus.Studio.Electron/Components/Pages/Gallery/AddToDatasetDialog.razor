@@ -520,7 +520,8 @@ else
         if (_isMove && arrived.Count > 0)
         {
             // Shown from here on: a version with many files on a slow drive takes a while to be looked through.
-            _moving = MovingText(new FileProgress(0, arrived.Count));
+            // How many go is known only after that.
+            _moving = "Moving…";
             if (!_disposed) StateHasChanged();
             _ = ShowWhenSlowAsync();
             originals = await Task.Run(() => Sort(work, arrived));
@@ -536,10 +537,10 @@ else
 
         _moving = null;
 
-        // Once more, because the user may have marked one meanwhile (review round 2). This can only add a mark: what was NSFW before is so still.
-        // Everything below asks it as it is after this.
+        // Once more, because the user may have marked one meanwhile (review round 2), also when no original went or the page was left. This can only
+        // add a mark: what was NSFW before is so still. Everything below asks it as it is after this.
         var wasMarkedLate = false;
-        if (move is not null && HoldsNsfw(work, arrived))
+        if (_isMove && HoldsNsfw(work, arrived))
         {
             wasMarkedLate = !work.IsNsfw;
             notMarked = await SettleMarkAsync(work, arrived);

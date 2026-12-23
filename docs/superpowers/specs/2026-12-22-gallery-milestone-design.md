@@ -673,6 +673,8 @@ Known limits:
   then, as with "Delete…".
 - A picture that is marked or rated NSFW after everything is done does not mark the version.
 - A mark that could not be written after the page was left is said nowhere: Studio has no log.
+- The library answers only while the originals go: a file that has left the list by then is never judged, so the version can stay unmarked. The dialog said before "Add"
+  that nobody can tell, and that the version is not marked for such files.
 - A caption file beside a gallery picture is not taken along, and stays behind when the picture is moved.
 - When Studio is closed while the question about names is open, the version keeps the mark that was made for it.
 - Two windows that add to one version at the same time: a mark that one of them takes back is gone for the other's files too.
@@ -699,6 +701,13 @@ Review round 2 (2026-12-23):
 - An original that Windows cannot identify was deleted; it stays. A file that another program holds for itself alone can be identified now.
 - A file of the version under another name (a hard link) was counted twice, as added and as "in this version already". Its original is "still in your gallery".
 - Nothing was on screen while a big version was looked through before the originals went.
+
+Review round 3 (2026-12-23):
+
+- The viewer said "was moved to {dataset}" of a picture that is in none: another program had written it under the name of one that had gone during the same move, and the
+  user deleted it later.
+- A version stayed safe when one of its files was marked NSFW while the version was looked through and then no original went, or the page was left.
+- "Moving 0 of 3…" could turn into "Moving 0 of 2…". There is no number until it is known how many go.
 
 ### #81 to #84
 

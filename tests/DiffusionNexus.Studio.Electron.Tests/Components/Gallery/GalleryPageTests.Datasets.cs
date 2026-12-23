@@ -380,6 +380,34 @@ public partial class GalleryPageTests
         Eventually(cut, () => Added(cut).Should().Be("2 added · 1 moved to the Recycle Bin"));
     }
 
+    // Review round 3: another program wrote a picture under the name of one that had gone, and the item of the first one stands for it.
+    [Fact]
+    public async Task ANewPictureOfTheSameName_ThatIsDeletedLater_IsNotSaidToBeInTheDataset()
+    {
+        ADataset();
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "first.png");
+        var path = Item("today.png").Key;
+        Ask(cut);
+        _bin.Gate = new SemaphoreSlim(0);
+        AddToAndGoOn(cut, 1);
+        await FirstFileAsync();
+        _bin.Gate.Release();
+        await Wait.Until(() => _bin.Asked.Count == 2, "the second file");
+        File.WriteAllText(path, "another picture");
+        await Refreshed(cut);
+        _bin.Gate.Release(5);
+        Eventually(cut, () => Added(cut).Should().Be("2 added · 2 moved to the Recycle Bin"));
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+
+        var viewer = OpenViewer(cut, "today.png");
+        Do(viewer, () => viewer.Find(".viewer-delete").Click());
+        Eventually(cut, () => cut.FindAll(".dlg-go").Should().HaveCount(1));
+        ConfirmDelete(cut);
+
+        Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Be("today.png is in the Recycle Bin now."));
+    }
+
     // Review round 2: one of the files is marked while they go, and the version only when all have gone. Until then the viewer may name it.
     [Fact]
     public async Task APlaceThatBecomesNsfwDuringTheMove_IsNotNamedInSfwMode()

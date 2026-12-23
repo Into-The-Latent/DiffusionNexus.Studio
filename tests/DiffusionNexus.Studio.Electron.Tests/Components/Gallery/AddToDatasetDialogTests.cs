@@ -820,6 +820,61 @@ public sealed class AddToDatasetDialogTests : BunitContext
         _sets.Bin.Asked.Should().HaveCount(1, "the page was left");
     }
 
+    // Review round 3: judged again only when an original had gone.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileMarkedNsfwWhileTheVersionIsLookedThrough_MarksTheVersion_AlsoWhenNoOriginalGoes(bool isPageLeft)
+    {
+        var cut = await OpenForAMoveAsync();
+        using var hold = new ManualResetEventSlim();
+        using var inside = new ManualResetEventSlim();
+        cut.Instance.FilesIn = folder =>
+        {
+            inside.Set();
+            hold.Wait(TimeSpan.FromSeconds(20));
+            return isPageLeft ? Directory.EnumerateFiles(folder) : throw new IOException("away");
+        };
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => inside.IsSet, "the look through the version");
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("b.png")], true));
+        if (isPageLeft) await DisposeComponentsAsync();
+
+        hold.Set();
+
+        if (!isPageLeft) End(cut)!.Problems.Should().Equal("2 files are in the dataset and still in your gallery.");
+        await Wait.Until(() => Version("Tree", 1).IsNsfw, "the mark");
+        In("Tree", 1).Should().Equal("a.png", "b.png");
+        InTheGallery("a.png", "b.png");
+    }
+
+    // The one thing that tells the user of a version that holds an NSFW file and shows in SFW mode.
+    [Theory]
+    [InlineData(ContentMode.Nsfw)]
+    [InlineData(ContentMode.Sfw)]
+    public async Task ALateMarkThatCannotBeWritten_IsSaid(ContentMode mode)
+    {
+        Seed();
+        _sets.Settings("Tree", "{}");
+        _mode.Mode = mode;
+        var cut = await OpenAsync("a.png", "b.png");
+        Choose(cut, ".ad-dataset", "Tree");
+        Move(cut);
+        _sets.Bin.Gate = new SemaphoreSlim(0);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => _sets.Bin.Asked.Count == 1, "the first file");
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("b.png")], true));
+        using var held = new FileStream(_sets.PathOf("Tree", ".dataset", "config.json"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        _sets.Bin.Gate.Release(5);
+
+        var end = End(cut)!;
+        end.Message.Should().Be("2 added · 2 moved to the Recycle Bin");
+        var problem = end.Problems.Should().ContainSingle().Subject;
+        if (mode == ContentMode.Sfw) problem.Should().Be("The version holds an NSFW file and could not be marked NSFW.");
+        else problem.Should().StartWith("The version holds an NSFW file and could not be marked NSFW. The settings of this dataset could not be saved: ");
+        Version("Tree", 1).IsNsfw.Should().BeFalse();
+    }
+
     // Review round 2: the file was away for a look, and has another item since: marks go to that one.
     [Fact]
     public async Task AFileThatWasAwayForALook_IsJudgedAsItIsListedNow()
@@ -1343,7 +1398,7 @@ public sealed class AddToDatasetDialogTests : BunitContext
 
         Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
 
-        Eventually(cut, () => Text(cut, ".dlg-busy").Should().Be("Moving 0 of 2…"));
+        Eventually(cut, () => Text(cut, ".dlg-busy").Should().Be("Moving…", "nobody knows yet how many go"));
         _sets.Bin.Asked.Should().BeEmpty();
         hold.Set();
         End(cut)!.Message.Should().Be("2 added · 2 moved to the Recycle Bin");

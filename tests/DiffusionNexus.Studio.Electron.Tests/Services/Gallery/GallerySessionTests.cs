@@ -3210,4 +3210,48 @@ public sealed class GallerySessionTests : IDisposable
         _bin.Asked.Should().ContainSingle().Which.Should().EndWith("a.png");
         _session.MovedTo(items.Single(i => i.Title == "night.png")).Should().BeNull();
     }
+
+    [Fact]
+    public async Task ANewFileOfTheSameName_HasGoneNowhere()
+    {
+        var path = _fixture.Picture("a.png", minutes: 2);
+        _fixture.Picture("b.png", minutes: 1);
+        await _session.StartAsync();
+        var (a, b) = (Item("a.png"), Item("b.png"));
+        _bin.Gate = new SemaphoreSlim(0);
+        var move = _session.TakeOriginalsAwayAsync([a, b], Robot);
+        await Wait.Until(() => _bin.Asked.Count == 1, "the first file");
+        _bin.Gate.Release();
+        await Wait.Until(() => _bin.Asked.Count == 2, "the second file");
+        File.WriteAllText(path, "another picture");
+        await _session.RefreshAsync();
+        _bin.Gate.Release(5);
+        (await move).Moved.Should().Be(2);
+        Item("a.png").Should().BeSameAs(a, "the path never left the list");
+
+        await _session.DeleteAsync([a]);
+
+        (_session.IsListed(a), _session.IsInRecycleBin(a), _session.MovedTo(a), _session.MovedTo(b)).Should().Be((false, true, null, Robot));
+    }
+
+    // Somebody else was quicker, in the moment the bin was asked, and a look has taken the file out by the time the bin says no.
+    [Fact]
+    public async Task AFileSomebodyElseDeletedInItsOwnTurn_IsNeitherInTheBin_NorInTheDataset()
+    {
+        var path = _fixture.Picture("a.png");
+        await _session.StartAsync();
+        var a = Item("a.png");
+        _bin.Gate = new SemaphoreSlim(0);
+        var move = _session.TakeOriginalsAwayAsync([a], Robot);
+        await Wait.Until(() => _bin.Asked.Count == 1, "its turn");
+        File.Delete(path);
+        await _session.RefreshAsync();
+        _session.IsListed(a).Should().BeFalse();
+        _bin.Gate.Release();
+
+        var result = await move;
+
+        (result.Moved, result.Refused.Count, result.Left).Should().Be((0, 0, 0));
+        (_session.IsInRecycleBin(a), _session.MovedTo(a)).Should().Be((false, null));
+    }
 }

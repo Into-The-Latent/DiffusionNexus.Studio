@@ -671,7 +671,8 @@ index file, and reading writes nothing into them.
     nothing goes into another version. A new version is made then, not when it is picked; it counts as made from the newest one shown.
   - **A version that gets an NSFW file** (`GalleryItem.Verdict`: a mark or a rating; "not checked" is not) **is marked NSFW before the first file
     arrives.** When it cannot be marked, nothing is added. **At the end the files that arrived are judged again** (`SettleMarkAsync`, review round 1), and once
-    more when the originals have gone, by the item the Gallery lists at the path by then (`GallerySession.AsListedNow`, review round 2): one may have been marked, or
+    more at the end of a move, whether or not an original went and also when the page was left, by the item the Gallery lists at the path by then
+    (`GallerySession.AsListedNow`, review rounds 2 and 3): one may have been marked, or
     its rating become known, only after "Add", and the version is marked then. A mark made here is taken back only when none
     of them is NSFW, neither at "Add" nor by now, also when the page was left (it waits for an import that runs); one that was there before never is,
     which is why the folders are read again first. A new dataset gets its mark in
@@ -687,7 +688,7 @@ index file, and reading writes nothing into them.
       original cannot be identified or asked for its size.
     - **"N moved to the Recycle Bin" is what the bin took,** which the gallery list tells for each file (`toBin` of `DeleteAsync`), never what left the list: a look
       during the move takes out whatever was renamed or lost its folder. The same answer decides what the viewer says of a picture that left (`MovedTo`,
-      `IsInRecycleBin`).
+      `IsInRecycleBin`). Both forget what is listed at the end: another program may have written a file under the name, and the item is that one's then.
   - What went wrong with "Add" is shown only in the content mode it was clicked in: the sentence may hold the path of a dataset another mode hides.
   - The page's note goes when the user changes something (the mode, the toolbar, the search, the selection), **not with another list of files:** a
     look follows every move, and the note may say what went wrong. The viewer says where a moved picture went (`MovedTo`, asked by `WhyGone`),
