@@ -50,6 +50,7 @@ Read from the old app's code (`GenerationGalleryViewModel`, `GenerationGalleryVi
 | "Refresh" | #74, and by itself when the window gets the focus back |
 | Tagger rating → NSFW; manual SFW/NSFW override in the viewer; "Content Tags" in the viewer | #75 (imported from the old database) |
 | Drawer "Show all / Hide NSFW / NSFW only" | not carried over: the app's one switch decides (owner, 2026-12-07) |
+| "Hide NSFW" shows a picture nobody has rated plainly, and says nothing of it | #89: SFW mode blurs it, says why, and shows it on a click (owner, 2026-12-22) |
 | Search by file name | #76: the app's one search box (owner, 2026-12-12) |
 | Sort Name / Creation date; date ranges; group by Day / Week / Month / Year / Folder; Show All / Images / Videos; "Include sub-folders"; tile height slider | #76, each choice saved (the old app saved none) |
 | Favourites: `.favorites.json` per folder, star on the tile and in the viewer, "Favorites Only", "Select All Favorites" | #77 |
@@ -96,7 +97,8 @@ marking a picture the tagger never saw; marking videos.
 4. **NSFW for gallery files** (#75): the tagger's rating through the old `ContentRatingPolicy` ("general", "sensitive"
    safe; "questionable", "explicit" NSFW), the user's mark above it. **A file nobody rated is safe** (the content-mode
    design of 2026-12-07: "an unrated local or user item is safe"; the old gallery's "Hide NSFW must not hide unindexed
-   files"), and the page says how many are unrated. Open question to the owner, see the end.
+   files"), and the page says how many are unrated. Since #89 SFW mode shows such a file blurred, with a button that shows it
+   (the owner's answer of 2026-12-22 to the question at the end); it still counts as safe.
 5. **Tagger data lives in `studio.db`** (#75), keyed by path with the file's size and time, as the old index. It is
    brought over by the existing import ("Import again" adds what is new). The marks the user sets are their own table,
    so a rebuild of the tag data never loses them.
@@ -464,14 +466,100 @@ Last round (2026-12-22):
 - Without a test: `GalleryItem.ReadSize` puts size and data together also when the size is known already. The gap it closes lies between two
   lines of another call, and only a hook made for it could hit it.
 
+### #89 In SFW mode, what nobody has checked is blurred
+
+The owner on 2026-12-22: "In SFW Mode blurr unrated Images with the options to unblur and a hint why they are blurred."
+
+Parts: `GallerySession.Blur` / `Unblur` / `BlurAgain` and `GalleryItem.IsBlurred` (who is blurred), the tile's words and its
+button "Show", the line of the page with its button, `IBlurredItem` and `ViewerSession.RequestUnblur` (the viewer, for every module).
+
+As built (2026-12-22): as planned, with these additions.
+
+- **A blurred picture that is marked NSFW stays blurred until it is gone.** With the mark it was no longer "not checked", so for the moment
+  until the viewer moved on nothing kept it from being drawn sharp, and its generation data was read (the headless check found the read).
+  The same holds for one that an import rates NSFW.
+- The button beside the line changes where it stands, so a second click within 400 ms is ignored: a double-click on "Show them" took itself
+  back. "Show" on a tile is not taken within 400 ms after the grid was given another list, as a star.
+- For one file the line and its button say "it" ("1 picture is not checked for NSFW, so SFW mode blurs it.", "Show it", "Blur it again"),
+  and for a video the sentence says "this video".
+- After "Show" the grid takes the keyboard focus when nothing else has it: the button that had it is gone.
+- The blur grows with the tile (16 % of its height as it is drawn) and in the viewer with the stage (13 % of its shorter side, at least
+  48 px).
+
+Measured headless in a debug build on generated pictures with a big number on each. "Steepest change" is the largest difference of
+brightness (0 to 255) between two neighbouring pixels of a tile, and across 6 % of the tile, about a stroke of the number:
+
+| | Blurred | Sharp |
+|---|---|---|
+| Tiles of 120, 180 and 360 px, both layouts, 122 blurred and 51 sharp ones: neighbours | 1 to 3 | 94 to 220 |
+| The same tiles: across a stroke | 5 to 15 | 127 to 231 |
+| One column of 722 px (slider at 360 px, the Downloads panel open): neighbours / across a stroke | 1 / 15 | |
+| The picture in the viewer: neighbours / across a stroke | 1 / 17 | 155 / 157 |
+
+| | 6,000 files | 32,000 files |
+|---|---|---|
+| A click on "Show" to the sharp tile, 20 clicks | median 60 ms, slowest 233 ms | median 53 ms, slowest 186 ms |
+| "Show them" to every drawn tile sharp, 10 clicks | median 62 ms, slowest 86 ms | median 57 ms, slowest 75 ms |
+| "Blur them again", 10 clicks | median 56 ms, slowest 92 ms | median 65 ms, slowest 207 ms |
+
+Known limits:
+
+- The blur is drawn by the window; the picture's own address still gives the sharp file to anything that asks for it.
+- Unblurring is not remembered across a restart, and not shared between two windows.
+- With 32,000 files, what is on screen in NSFW mode (tiles and the open viewer) stays sharp for 2 to 5 frames, 16 to 67 ms, after the switch
+  to SFW mode, because the page works out the new view first; with 306 files for none. The same has held for NSFW-rated tiles since #75.
+  Not changed: until that click the user had them sharp on screen himself.
+- Whether a file is still as listed is one question to the disk, without a time limit. On a drive that stops answering at that very moment
+  the panels of other pictures wait until Windows gives up.
+- A mark NSFW that another window sets and takes back before this one has asked the library is never seen here, so the choice to see the
+  picture stays.
+- Until the next look at the folders a tile whose picture was saved over keeps the old picture, or says "No preview" when it was not drawn
+  before, and the viewer says that it cannot be shown right now. The verdict beside it is about the file before. Opening it starts that look; a tile does not.
+- A picture that is saved over again within 5 s after such a look, while it is open, stays without its picture and its data until something
+  else looks at the folders: the window's focus, Refresh, or a step to it later.
+- A preview picture that the old app makes anew beside an unchanged video keeps its address, so the one before it is shown.
+- A gallery file that is a symbolic link is not tested (making one needs a right this PC does not give). By the code it is judged by the link's
+  own size and time, so another file behind the link is not noticed.
+- Without a graphics card, scrolling over blurred tiles may be slower: in the headless browser, which has none, a frame took 50 to 67 ms
+  in the first measurement and 17 ms, as over sharp tiles, in the last. Not measured in Studio's own window.
+
+Review round 1 (2026-12-22):
+
+- **"Show them" did more than its sentence said:** it switched the whole gallery, also what the search or a filter hid and what came later.
+  Now there is no "all"; the button is about the files the line counts. The line says how many are blurred when it is not all of them.
+- **A new picture under the name of a deleted one was sharp,** because the paths were remembered. Now the file as it was is (path, size,
+  time). A file that leaves the list and comes back unchanged is blurred again: nobody can say what happened to it meanwhile, and one
+  more click is all it costs.
+- **A safe picture that was saved over was shown with its new content,** sharp, under the old one's rating, until the next look. The address
+  of a picture is now for the file as it was listed, in every module that shows files.
+- When the library could not be read any more, the blur was taken away while the pictures were still on screen.
+- A changed file was without its blur for 3 to 22 ms. It gets it before it is published now.
+- A double-click on "Show" opened the viewer; the tile takes no click within 400 ms after its "Show".
+- The blur followed the slider, and one wide column was drawn with half the blur it needs.
+- A picture that was shown, marked NSFW and unmarked again was sharp: the mark now takes back that he chose to see it.
+
+After review round 1 (2026-12-22):
+
+- **The panel beside a safe picture that was saved over showed the new one's prompt,** although the picture itself was not shown any more. Now
+  nothing of another file is taken, and opening it starts a look at the folders: the new one is blurred a moment later. That look is
+  started once for one listed file, and for the same picture not again within 5 s after it ended.
+
+Review round 2 (2026-12-22):
+
+- **A tile kept the wrong shape in Showcase** when its picture was saved over before it was drawn: the size of another file is not taken, and the
+  grid never asks twice. The session reads the sizes of changed files again after a look, those somebody had asked for.
+- "NSFW" said by another window, or by a rating, did not take back that the user chose to see the picture here.
+- The viewer's stage was empty without a word when a picture could not be loaded, in every module. It says so now.
+- The viewer read the blur before the picture. The other order is pinned by a test whose item changes in the middle of the render.
+
 ### #79 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 
 ## Open questions to the owner
 
-1. **Unrated pictures in SFW mode** (decision 4): shown and counted ("N pictures are not checked for NSFW."), or hidden until the
-   tagger or the user has rated them? About three quarters of the real gallery are unrated today.
+1. **Unrated pictures in SFW mode** (decision 4): shown and counted, or hidden until the tagger or the user has rated them?
+   **Answered on 2026-12-22: blurred, with a way to show them and a hint why** (#89).
 2. **#82's licences:** ONNX Runtime and the tagger model `wd-vit-tagger-v3` are new dependencies. Their licences are
    to be read from the sources before #82 is planned (expected: MIT and Apache-2.0, not verified here).
 3. **Video previews with FFmpeg** (left out above): wanted as an exception, or not?

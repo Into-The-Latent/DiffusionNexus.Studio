@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -602,6 +603,233 @@ public sealed class GallerySessionTests : IDisposable
         changes.Should().Be(1);
 
         void Count() => changes++;
+    }
+
+    // ---------- a file that is another one than the listed (#89, after review round 1) ----------
+
+    /// <summary>How many looks at the folders began since.</summary>
+    private Func<int> CountLooks()
+    {
+        var (looks, wasReading) = (0, false);
+        _list.Changed += () =>
+        {
+            if (_list.IsReading && !wasReading) Interlocked.Increment(ref looks);
+            wasReading = _list.IsReading;
+        };
+        return () => Volatile.Read(ref looks);
+    }
+
+    [Fact]
+    public async Task AFileThatWasSavedOver_GivesNothing_AndTheFoldersAreLookedAt_WhichNobodyWaitsFor()
+    {
+        _fixture.PictureMadeWith("a.png", "a fox\nSteps: 20", width: 8, height: 4);
+        await _session.StartAsync();
+        var item = _session.View!.Items.Single();
+        var looks = CountLooks();
+        _fixture.PictureMadeWith("a.png", "a grey cat\nSteps: 8", width: 30, height: 10);
+
+        await Task.WhenAll(_session.PrepareAsync([item]), _session.LoadGenerationAsync(item, OnScreen));
+        item.Info.Should().BeNull();
+
+        await Wait.Until(() => item.File.Media.Length == new FileInfo(item.Key).Length, "the look");
+        item.Info.Should().BeNull("nobody has asked for the new file's");
+        await _session.PrepareAsync([item]);
+        await _session.LoadGenerationAsync(item, OnScreen);
+        (item.Info!.Prompt, item.Info.Width, looks()).Should().Be(("a grey cat", 30, 1));
+    }
+
+    // The size stands in the same panel.
+    [Fact]
+    public async Task TheSizeOfAFileThatWasSavedOver_IsNotTaken()
+    {
+        var item = await OneItemAsync();
+        _fixture.Picture("a.png", width: 30, height: 10);
+
+        await _session.PrepareAsync([item]);
+        (item.SizeKnown, item.AspectRatio).Should().Be((false, 1));
+
+        await _session.RefreshAsync();
+        await _session.PrepareAsync([item]);
+        (item.SizeKnown, item.AspectRatio).Should().Be((true, 3));
+    }
+
+    // Review round 2 of #89: nobody asks for a drawn tile's size again, and a look that finds the new file changes no list.
+    [Fact]
+    public async Task ALookThatBringsAnotherFile_ReadsItsSizeByItself_AndNoOther()
+    {
+        _fixture.Picture("a.png", minutes: 3);
+        _fixture.Picture("b.png", minutes: 2);
+        _fixture.Picture("never drawn.png", minutes: 1);
+        await _session.StartAsync();
+        var items = _session.View!.Items;
+        await _session.PrepareAsync([items[0], items[1]]);
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var read = _session.SizeOf;
+        _session.SizeOf = m =>
+        {
+            reads.Enqueue(m.Name);
+            return read(m);
+        };
+        await _session.RefreshAsync();
+        await Task.Delay(50);
+        reads.Should().BeEmpty("nothing changed");
+
+        _fixture.Picture("a.png", minutes: 3, width: 40, height: 10);
+        _fixture.Picture("never drawn.png", minutes: 1, width: 40, height: 10);
+        var ratioAtChange = 0.0;
+        _session.Changed += () => ratioAtChange = items[0].AspectRatio;
+        await _session.RefreshAsync();
+
+        await Wait.Until(() => Volatile.Read(ref ratioAtChange) == 4, "the word that it has another shape");
+        reads.Should().Equal(["a.png"], "a tile that was never drawn has nobody who waits for its size");
+    }
+
+    [Fact]
+    public async Task ASizeThatWasRefused_IsReadByTheNextLook()
+    {
+        var item = await OneItemAsync();
+        _fixture.Picture("a.png", width: 40, height: 10);
+        await _session.PrepareAsync([item]);
+        item.SizeKnown.Should().BeFalse();
+
+        await _session.RefreshAsync();
+
+        await Wait.Until(() => item.SizeKnown, "its size");
+        item.AspectRatio.Should().Be(4);
+    }
+
+    // The look finds the file that was listed all the time: nothing changed, and its size is still owed.
+    [Fact]
+    public async Task ASizeThatWasRefused_IsReadByTheNextLook_AlsoWhenTheListedFileIsBack()
+    {
+        var path = _fixture.Picture("a.png", width: 30, height: 10);
+        await _session.StartAsync();
+        var item = _session.View!.Items.Single();
+        var (bytes, time) = (File.ReadAllBytes(path), File.GetLastWriteTimeUtc(path));
+        _fixture.Picture("a.png", width: 40, height: 10);
+        await _session.PrepareAsync([item]);
+        File.WriteAllBytes(path, bytes);
+        File.SetLastWriteTimeUtc(path, time);
+
+        await _session.RefreshAsync();
+
+        await Wait.Until(() => item.SizeKnown, "its size");
+        item.AspectRatio.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task AnUnchangedFile_IsReadAsBefore_WithoutALook()
+    {
+        _fixture.PictureMadeWith("a.png", "a fox\nSteps: 20", width: 8, height: 4);
+        await _session.StartAsync();
+        var (item, looks) = (_session.View!.Items.Single(), CountLooks());
+
+        await Task.WhenAll(_session.PrepareAsync([item]), _session.LoadGenerationAsync(item, OnScreen));
+        await Task.Delay(50);
+
+        (item.Info!.Prompt, item.Info.Width, looks()).Should().Be(("a fox", 8, 0));
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeOpened_IsSaidToBeSo_AlsoWhenItIsAnotherOne()
+    {
+        var item = await OneItemAsync();
+        var looks = CountLooks();
+        _session.GenerationOf = (_, _) => Locked;
+        _fixture.Picture("a.png", width: 30, height: 10);
+
+        await _session.LoadGenerationAsync(item, OnScreen);
+        await Task.Delay(50);
+
+        (item.Info!.Note, looks()).Should().Be(("The file could not be read: It is in use.", 0));
+    }
+
+    // A program that writes the picture anew all the time, and a page that asks again whenever it hears of anything: one look for the file
+    // as it is listed, and the next one for another file not before some seconds are over.
+    [Fact]
+    public async Task AFileThatKeepsChanging_DoesNotKeepTheFoldersBusy()
+    {
+        var item = await OneItemAsync();
+        var (looks, width) = (CountLooks(), 5);
+        _session.GenerationOf = (_, _) =>
+        {
+            _fixture.Picture("a.png", width: Interlocked.Increment(ref width), height: 40);
+            return Made("too late already");
+        };
+        _session.Changed += () => _ = _session.LoadGenerationAsync(item, OnScreen);
+
+        await _session.LoadGenerationAsync(item, OnScreen);
+        await Task.Delay(500);
+        (looks(), item.Info).Should().Be((1, null));
+
+        _clock.Advance(GallerySession.NextLookForAnotherFile + TimeSpan.FromMilliseconds(1));
+        await _session.LoadGenerationAsync(item, OnScreen);
+        await Task.Delay(500);
+        (looks(), item.Info).Should().Be((2, null));
+    }
+
+    // The bound is of one picture: the next one that was saved over gets its look at once.
+    [Fact]
+    public async Task AnotherPictureThatWasSavedOver_GetsItsOwnLook_AlsoWithinTheSameSeconds()
+    {
+        _fixture.Picture("a.png", minutes: 2);
+        _fixture.Picture("b.png", minutes: 1);
+        await _session.StartAsync();
+        var (a, b) = (_session.View!.Items[0], _session.View.Items[1]);
+        var looks = CountLooks();
+        bool IsListedAnew(GalleryItem item) => item.File.Media.Length == new FileInfo(item.Key).Length;
+
+        _fixture.Picture("a.png", minutes: 2, width: 30, height: 10);
+        await _session.LoadGenerationAsync(a, OnScreen);
+        await Wait.Until(() => IsListedAnew(a) && !_list.IsReading, "the look for the first");
+
+        _fixture.Picture("b.png", minutes: 1, width: 30, height: 10);
+        await _session.LoadGenerationAsync(b, OnScreen);
+        await Wait.Until(() => IsListedAnew(b) && !_list.IsReading, "the look for the second");
+        looks().Should().Be(2);
+    }
+
+    // Whatever makes the listing and the file disagree for good: the look brings nothing new, and is not asked for again.
+    [Fact]
+    public async Task AFileThatIsNeverAsListed_IsLookedForOnce()
+    {
+        var path = _fixture.Picture("a.png");
+        var list = new CountedList(GalleryFiles.Read([_fixture.Root]));
+        using var session = NewSession(list);
+        await session.StartAsync();
+        var (item, before) = (session.View!.Items.Single(), list.Looks);
+        session.GenerationOf = (_, _) => Made("another file's");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-1));
+
+        for (var i = 0; i < 5; i++)
+        {
+            await session.LoadGenerationAsync(item, OnScreen);
+            _clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        (list.Looks - before, item.Info).Should().Be((1, null));
+    }
+
+    /// <summary>Finds the same at every look.</summary>
+    private sealed class CountedList(GalleryRead read) : IGalleryList
+    {
+        private int _looks;
+
+        public int Looks => Volatile.Read(ref _looks);
+
+        public GalleryListState Current { get; } = new(GalleryStatus.Ready, read.Files, read.Pictures, read.Videos, [], 0, null);
+
+        public bool IsReading => false;
+
+        public event Action? Changed { add { } remove { } }
+
+        public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<GalleryListState> RefreshAsync(CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _looks);
+            return Task.FromResult(Current);
+        }
     }
 
     // The very work of the app: a file that takes for ever costs the next picture the limit, not more.
@@ -2242,6 +2470,441 @@ public sealed class GallerySessionTests : IDisposable
 
         (_marks.Listeners, _database.ChangedSubscribers, heard).Should().Be((0, 0, 0));
         _database.EverSubscribed.Should().ContainSingle().Which.Should().NotThrow("an event may be on its way already");
+    }
+
+    // ---------- blurred, because nobody has checked it (#89) ----------
+
+    private IEnumerable<string> Blurred => _session.View!.Items.Where(i => i.IsBlurred).Select(i => i.Title);
+
+    /// <summary>In SFW mode: two pictures and a video nobody has checked, one rated safe, one rated explicit, one marked safe.</summary>
+    private async Task SfwWithUncheckedAsync()
+    {
+        FourFiles();
+        _fixture.Picture("other.png", minutes: 0);
+        _marks.Mark(_fixture.Picture("marked.png", minutes: 5), false);
+        _mode.Mode = ContentMode.Sfw;
+        await StartedAsync();
+    }
+
+    [Theory]
+    [InlineData(ContentMode.Sfw, 3)]
+    [InlineData(ContentMode.Nsfw, 0)]
+    public async Task InSfwMode_WhatNobodyHasChecked_IsBlurred_AndNothingElse(ContentMode mode, int blurred)
+    {
+        await SfwWithUncheckedAsync();
+        _mode.Mode = mode;
+
+        _session.View!.Blurred.Should().Be(blurred);
+        Blurred.Should().Equal(blurred == 0 ? [] : ["new.png", "clip.mp4", "other.png"]);
+        (_session.View.PicturesNotChecked, _session.View.VideosNotChecked).Should().Be((2, 1));
+        if (mode == ContentMode.Sfw) Shown.Should().Equal("marked.png", "sensitive.png", "new.png", "clip.mp4", "other.png");
+    }
+
+    // SFW mode shows nothing then, and the viewer may still hold a picture: nobody can say that it is only not checked.
+    [Fact]
+    public async Task WhileTheLibraryCannotBeAsked_NothingIsBlurred_AndThenAtOnce()
+    {
+        FourFiles();
+        _database.Status = DatabaseStatus.Opening;
+        _mode.Mode = ContentMode.Sfw;
+        await _session.StartAsync();
+        (_session.View!.Shown.Count, _session.View.Blurred).Should().Be((0, 0));
+        Blurred.Should().BeEmpty();
+
+        _database.SetStatus(DatabaseStatus.Ready);
+        await Wait.Until(() => _session.View!.Shown.Count == 3, "the library's answer");
+
+        Blurred.Should().Equal("new.png", "clip.mp4");
+    }
+
+    [Fact]
+    public async Task Unblur_ShowsThatOne_AndArrangesNothing_AndAsksNobody()
+    {
+        await SfwWithUncheckedAsync();
+        var (arrangements, reads, settings, shown, heard) = (_session.Arrangements, _marks.Reads, _settings.Settings, _session.View!.Shown, 0);
+        _session.Changed += () => heard++;
+
+        _session.Unblur([Item("new.png")]);
+
+        Blurred.Should().Equal("clip.mp4", "other.png");
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, heard).Should().Be((2, 2, 1));
+
+        _session.Unblur([Item("new.png"), Item("sensitive.png")]);
+        heard.Should().Be(1, "nothing is different");
+
+        _session.Unblur(_session.View!.Shown);
+        Blurred.Should().BeEmpty();
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, heard).Should().Be((0, 2, 2));
+
+        _session.BlurAgain([Item("clip.mp4"), Item("sensitive.png")]);
+        Blurred.Should().Equal("clip.mp4");
+        _session.BlurAgain(_session.View!.Shown);
+        Blurred.Should().Equal("new.png", "clip.mp4", "other.png");
+        (_session.View!.Blurred, heard).Should().Be((3, 4));
+
+        _session.View.Shown.Should().BeSameAs(shown);
+        await Task.Delay(30);
+        (_session.Arrangements, _marks.Reads).Should().Be((arrangements, reads));
+        _settings.Settings.Should().BeSameAs(settings, "it is not saved");
+    }
+
+    [Fact]
+    public async Task ANewUncheckedFile_IsBlurred_WhateverWasChosenBefore()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur(_session.View!.Shown);
+        _session.View!.Blurred.Should().Be(0);
+
+        _fixture.Picture("later.png", minutes: 9);
+        await _list.RefreshAsync();
+
+        Blurred.Should().Equal("later.png");
+        _session.View!.Blurred.Should().Be(1);
+    }
+
+    // Review round 1 of #89: one file was found by the search, "Show it" was clicked, and with the search gone all of them were sharp.
+    [Fact]
+    public async Task WhatTheSearchHides_IsNotShownWithTheOthers()
+    {
+        for (var i = 0; i < 50; i++) _fixture.Picture($"p{i:00}.png", minutes: i);
+        _mode.Mode = ContentMode.Sfw;
+        await StartedAsync();
+        await _session.SearchAsync("p07");
+        (_session.View!.PicturesNotChecked, _session.View.Blurred).Should().Be((1, 1));
+
+        _session.Unblur(_session.View.Shown);
+        _session.View!.Blurred.Should().Be(0);
+        await _session.SearchAsync("");
+
+        (_session.View!.PicturesNotChecked, _session.View.Blurred).Should().Be((50, 49));
+        Item("p07.png").IsBlurred.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AMark_EndsTheBlur_SafeShowsIt_AndNsfwHidesIt()
+    {
+        await SfwWithUncheckedAsync();
+
+        await _session.MarkAsync([Item("new.png")], false);
+        (Item("new.png").IsBlurred, _session.View!.Blurred, _session.View.PicturesNotChecked).Should().Be((false, 2, 1));
+
+        await _session.MarkAsync([Item("other.png")], true);
+        Shown.Should().NotContain("other.png");
+        (Item("other.png").IsBlurred, _session.View!.Blurred).Should().Be((true, 1), "the grid and the viewer draw it until they have the new list");
+        _mode.Mode = ContentMode.Nsfw;
+        (_session.View!.Shown.Count, Item("other.png").IsBlurred).Should().Be((6, false));
+        _mode.Mode = ContentMode.Sfw;
+        _session.View!.Blurred.Should().Be(1);
+
+        await _session.MarkAsync([Item("new.png")], null);
+        Item("new.png").IsBlurred.Should().BeTrue("without the mark nobody has checked it");
+    }
+
+    [Fact]
+    public async Task NsfwModeAndBack_KeepsWhatWasUnblurred()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("new.png")]);
+
+        _mode.Mode = ContentMode.Nsfw;
+        _session.View!.Blurred.Should().Be(0);
+        _mode.Mode = ContentMode.Sfw;
+
+        _session.View!.Blurred.Should().Be(2);
+        Blurred.Should().Equal("clip.mp4", "other.png");
+    }
+
+    [Fact]
+    public async Task Unblurring_IsOfThisWindow_AndNotSaved()
+    {
+        await SfwWithUncheckedAsync();
+        using var other = NewSession(_list);
+        await other.StartAsync();
+        await Wait.Until(() => other.View!.Knowledge.IsKnown, "what the library knows");
+
+        // A new file makes the other window decide anew.
+        _session.Unblur([Item("new.png")]);
+        _marks.Rate(_fixture.Picture("later.png", minutes: 9), "general");
+        await _list.RefreshAsync();
+        other.View!.Items.Should().HaveCount(7);
+        other.View.Items.Single(i => i.Title == "new.png").IsBlurred.Should().BeTrue("another window decides for itself");
+
+        _session.Unblur(_session.View!.Shown);
+        _fixture.Picture("last.png", minutes: 10);
+        await _list.RefreshAsync();
+        other.View!.Items.Should().HaveCount(8);
+        other.View.Items.Where(i => i.IsBlurred).Select(i => i.Title).Should().Contain(["last.png", "new.png", "clip.mp4", "other.png"]);
+
+        // As after a restart: a new session on the same settings and the same library.
+        using var later = NewSession(_list);
+        await later.StartAsync();
+        await Wait.Until(() => later.View!.Knowledge.IsKnown, "what the library knows");
+        later.View!.Items.Where(i => i.IsBlurred).Select(i => i.Title).Should().Contain(["last.png", "new.png", "clip.mp4", "other.png"]);
+        _marks.Saved.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APictureThatLosesItsRating_BecomesBlurred()
+    {
+        await SfwWithUncheckedAsync();
+        Item("sensitive.png").IsBlurred.Should().BeFalse();
+
+        _fixture.Picture("sensitive.png", minutes: 3, width: 40, height: 30);
+        await _list.RefreshAsync();
+
+        Item("sensitive.png").IsBlurred.Should().BeTrue("it was saved over, and nobody has looked at it since");
+        _session.View!.Blurred.Should().Be(4);
+    }
+
+    // Review round 1 of #89: ComfyUI gives the number of a deleted picture again, and the new one was sharp.
+    [Fact]
+    public async Task AnotherPictureUnderTheNameOfADeletedOne_IsBlurred()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("new.png")]);
+        File.Delete(Item("new.png").Key);
+        await _list.RefreshAsync();
+        _session.View!.Items.Should().HaveCount(5);
+
+        _fixture.Picture("new.png", minutes: 9, width: 50, height: 60);
+        await _list.RefreshAsync();
+
+        Item("new.png").IsBlurred.Should().BeTrue();
+        _session.View!.Blurred.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task AShownPictureThatChangesOnTheDisk_IsBlurredAgain()
+    {
+        await SfwWithUncheckedAsync();
+        var item = Item("new.png");
+        _session.Unblur([item, Item("other.png")]);
+
+        _fixture.Picture("new.png", minutes: 2, width: 50, height: 60);
+        await _list.RefreshAsync();
+
+        Item("new.png").Should().BeSameAs(item);
+        Blurred.Should().Equal("new.png", "clip.mp4");
+    }
+
+    // What he chose to see goes with the list. A folder that was away for a moment is asked for once more: nobody can say what
+    // happened to its files meanwhile.
+    [Fact]
+    public async Task AShownPictureThatLeavesTheList_AndComesBackUnchanged_IsBlurredAgain()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("new.png")]);
+        var (path, away) = (Item("new.png").Key, _fixture.PathOf("away.png"));
+        File.Move(path, away);
+        await _list.RefreshAsync();
+
+        File.Move(away, path);
+        await _list.RefreshAsync();
+
+        Item("new.png").IsBlurred.Should().BeTrue();
+    }
+
+    // Review round 1 of #89: the pictures are on screen until the grid and the viewer have the empty list.
+    [Fact]
+    public async Task WhenTheLibraryCannotBeReadAnyMore_WhatIsBlurredStaysSo()
+    {
+        await SfwWithUncheckedAsync();
+        _session.RetryWait = (_, _) => Task.CompletedTask;
+        var items = _session.View!.Shown;
+        string[]? sharp = null;
+        _session.Changed += () => sharp ??= [.. items.Where(i => !i.IsBlurred).Select(i => i.Title)];
+
+        _marks.ReadError = new IOException("The database is locked.");
+        _marks.RaiseChanged();
+        await Wait.Until(() => _session.View!.Knowledge.Status == GalleryKnowledgeStatus.Unreadable, "the last try");
+
+        _session.View!.Shown.Should().BeEmpty();
+        sharp.Should().Equal("marked.png", "sensitive.png");
+        _marks.ReadError = null;
+        _marks.RaiseChanged();
+        await Wait.Until(() => _session.View!.Knowledge.IsKnown, "the library's answer");
+        Blurred.Should().Equal("new.png", "clip.mp4", "other.png");
+    }
+
+    // Review round 1 of #89: shown, marked NSFW, the mark taken back; and "Show" that arrives when it is marked already.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMarkNsfw_ForgetsThatTheUserChoseToSeeIt(bool shownBefore)
+    {
+        await SfwWithUncheckedAsync();
+        var item = Item("new.png");
+        if (shownBefore) _session.Unblur([item]);
+        await _session.MarkAsync([item], true);
+        if (!shownBefore) _session.Unblur([item]);
+
+        await _session.MarkAsync([item], null);
+
+        item.Verdict.Source.Should().Be(GalleryVerdictSource.NotChecked);
+        item.IsBlurred.Should().BeTrue();
+    }
+
+    // Review round 2 of #89: the choice was forgotten only by a mark of this very window.
+    [Fact]
+    public async Task AMarkNsfwOfAnotherWindow_ForgetsTheChoiceToo()
+    {
+        await SfwWithUncheckedAsync();
+        using var other = NewSession(_list);
+        await other.StartAsync();
+        await Wait.Until(() => other.View!.Knowledge.IsKnown, "what the library knows");
+        var there = other.View!.Items.Single(i => i.Title == "new.png");
+        _session.Unblur([Item("new.png")]);
+
+        await other.MarkAsync([there], true);
+        await Wait.Until(() => _session.View!.Shown.Count == 4, "the other window's mark");
+        await other.MarkAsync([there], null);
+        await Wait.Until(() => _session.View!.Shown.Count == 5, "the mark taken back");
+
+        Item("new.png").Verdict.Source.Should().Be(GalleryVerdictSource.NotChecked);
+        Item("new.png").IsBlurred.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ARatingNsfw_ForgetsTheChoiceToo()
+    {
+        await SfwWithUncheckedAsync();
+        var item = Item("new.png");
+        _session.Unblur([item]);
+
+        _marks.Rate(item.Key, "explicit");
+        _marks.RaiseChanged();
+        await Wait.Until(() => _session.View!.Shown.Count == 4, "the rating");
+        _marks.Unrate(item.Key);
+        _marks.RaiseChanged();
+        await Wait.Until(() => _session.View!.Shown.Count == 5, "without the rating");
+
+        item.IsBlurred.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AMarkSafe_TakenBack_KeepsTheChoice()
+    {
+        await SfwWithUncheckedAsync();
+        var item = Item("new.png");
+        _session.Unblur([item]);
+
+        await _session.MarkAsync([item], false);
+        await _session.MarkAsync([item], null);
+
+        (item.Verdict.Source, item.IsBlurred).Should().Be((GalleryVerdictSource.NotChecked, false));
+    }
+
+    // The same rule for the tagger's word, which an import may bring while the picture is open.
+    [Fact]
+    public async Task ABlurredPictureThatIsRatedNsfw_StaysBlurredUntilItIsGone()
+    {
+        await SfwWithUncheckedAsync();
+        var item = Item("new.png");
+
+        _marks.Rate(item.Key, "explicit");
+        _marks.RaiseChanged();
+        await Wait.Until(() => _session.View!.Shown.Count == 4, "the rating");
+
+        item.Verdict.Should().Be(new GalleryVerdict(true, GalleryVerdictSource.Tagger, "explicit"));
+        item.IsBlurred.Should().BeTrue("the grid and the viewer draw it until they have the new list");
+    }
+
+    // "Show" for a file that is not blurred says nothing about later.
+    [Fact]
+    public async Task ShowingWhatIsNotBlurred_IsNotRemembered()
+    {
+        await SfwWithUncheckedAsync();
+        _session.Unblur([Item("marked.png")]);
+
+        await _session.MarkAsync([Item("marked.png")], null);
+
+        Item("marked.png").IsBlurred.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task UnderAFilter_TheNumberOfBlurredOnes_IsOfTheShownFiles()
+    {
+        await SfwWithUncheckedAsync();
+        await _session.ChooseAsync(_session.Choices with { Kinds = GalleryKinds.Pictures });
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, _session.View.VideosNotChecked).Should().Be((2, 2, 0));
+
+        _session.Unblur([Item("new.png")]);
+
+        (_session.View!.Blurred, _session.View.PicturesNotChecked, _session.View.VideosNotChecked).Should().Be((1, 2, 0));
+    }
+
+    [Fact]
+    public async Task AStar_LeavesTheNumberOfBlurredOnes()
+    {
+        await SfwWithUncheckedAsync();
+
+        await _session.FavoriteAsync([Item("sensitive.png")], true);
+
+        (_session.View!.Favorites, _session.View.Blurred).Should().Be((1, 3));
+    }
+
+    // Review round 1 of #89: a safe picture was saved over, and the new one was there without its blur for up to 22 ms.
+    [Fact]
+    public async Task ASafePictureThatIsSavedOver_IsNeverTheNewFileWithoutItsBlur()
+    {
+        _marks.Rate(_fixture.Picture("a.png"), "general");
+        _mode.Mode = ContentMode.Sfw;
+        var marks = new WatchedMarks(_marks);
+        using var session = new GallerySession(
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _database, _mode, _clock);
+        await session.StartAsync();
+        await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
+        var item = session.View!.Items.Single();
+        item.IsBlurred.Should().BeFalse();
+        var (before, looks, sharp) = (item.File, 0, 0);
+
+        // Asked for each file while it is judged: whoever draws the item at this moment sees the same.
+        marks.Asked = () =>
+        {
+            if (ReferenceEquals(item.File, before)) return;
+            looks++;
+            if (!item.IsBlurred) sharp++;
+        };
+        _fixture.Picture("a.png", width: 40, height: 30);
+        await _list.RefreshAsync();
+
+        (looks > 0, sharp, item.IsBlurred).Should().Be((true, 0, true));
+    }
+
+    /// <summary>The marks as they are, and a word each time somebody looks up a file's rating.</summary>
+    private sealed class WatchedMarks(IGalleryMarks inner) : IGalleryMarks
+    {
+        public Action? Asked { get; set; }
+
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+
+        public async Task<GalleryKnowledge> GetAsync(CancellationToken ct = default)
+        {
+            var known = await inner.GetAsync(ct);
+            return known with { Checks = new Watched(known.Checks, () => Asked?.Invoke()) };
+        }
+
+        public Task SetMarkAsync(IReadOnlyCollection<string> paths, bool? isNsfw, CancellationToken ct = default) => inner.SetMarkAsync(paths, isNsfw, ct);
+
+        public Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default) => inner.GetTagsAsync(path, ct);
+
+        private sealed class Watched(IReadOnlyDictionary<string, GalleryCheck> inner, Action asked) : IReadOnlyDictionary<string, GalleryCheck>
+        {
+            public GalleryCheck this[string key] => inner[key];
+            public IEnumerable<string> Keys => inner.Keys;
+            public IEnumerable<GalleryCheck> Values => inner.Values;
+            public int Count => inner.Count;
+            public bool ContainsKey(string key) => inner.ContainsKey(key);
+
+            public bool TryGetValue(string key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out GalleryCheck value)
+            {
+                asked();
+                return inner.TryGetValue(key, out value);
+            }
+
+            public IEnumerator<KeyValuePair<string, GalleryCheck>> GetEnumerator() => inner.GetEnumerator();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => inner.GetEnumerator();
+        }
     }
 
     [Fact]

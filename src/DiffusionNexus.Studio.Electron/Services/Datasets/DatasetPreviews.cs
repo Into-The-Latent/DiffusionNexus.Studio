@@ -30,8 +30,8 @@ public sealed class DatasetPreviews(string folder)
     internal int Made => Volatile.Read(ref _made);
 
     /// <summary>
-    /// The preview's file. Null when there is none: the file is gone or no picture, or a video the old app made no preview
-    /// of. Never throws for the file.
+    /// The preview's file. Null when there is none: the file is gone, another one or no picture, or a video the old app made no
+    /// preview of. Never throws for the file.
     /// </summary>
     public async Task<string?> GetAsync(DatasetMedia media)
     {
@@ -49,7 +49,7 @@ public sealed class DatasetPreviews(string folder)
         }
 
         // Several tiles, or a tile and the search, may ask for one picture at once.
-        var work = _running.GetOrAdd(key, _ => new Lazy<Task<string?>>(() => MakeAsync(source, target)));
+        var work = _running.GetOrAdd(key, _ => new Lazy<Task<string?>>(() => MakeAsync(media, source, target)));
         try
         {
             return await work.Value;
@@ -83,7 +83,10 @@ public sealed class DatasetPreviews(string folder)
         if (_dimensions.TryGetValue(key, out var known) && known.WasRead) return known;
 
         var answer = Measure(media);
-        if (answer.WasRead) _dimensions[key] = answer;
+
+        // Kept only under the key of the very file it is of (#89): the one that was listed may come back. A video's preview picture never is
+        // that file; whoever asks for its size keeps it.
+        if (answer.WasRead && DatasetMediaKeys.IsAsListed(media)) _dimensions[key] = answer;
         return answer;
     }
 
@@ -120,13 +123,13 @@ public sealed class DatasetPreviews(string folder)
         }
     });
 
-    private async Task<string?> MakeAsync(string source, string target)
+    private async Task<string?> MakeAsync(DatasetMedia media, string source, string target)
     {
         await _decodes.WaitAsync();
         try
         {
             // Again: the one before may have just finished it.
-            return File.Exists(target) ? target : await Task.Run(() => Make(source, target));
+            return File.Exists(target) ? target : await Task.Run(() => Make(media, source, target));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -138,7 +141,7 @@ public sealed class DatasetPreviews(string folder)
         }
     }
 
-    private string? Make(string source, string target)
+    private string? Make(DatasetMedia media, string source, string target)
     {
         using var stream = Open(source);
         using var codec = SKCodec.Create(stream);
@@ -163,6 +166,9 @@ public sealed class DatasetPreviews(string folder)
         using var image = SKImage.FromBitmap(upright ?? small);
         using var data = image.Encode(SKEncodedImageFormat.Webp, Quality);
         if (data is null) return null;
+
+        // Asked when it was read: another file's preview would be kept for good under this one's key (review round 1 of #89).
+        if (!DatasetMediaKeys.IsAsListed(media)) return null;
 
         Directory.CreateDirectory(folder);
         var temp = $"{target}.{Guid.NewGuid():N}.tmp";

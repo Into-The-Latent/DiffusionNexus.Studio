@@ -36,6 +36,17 @@ public class ImageViewerTests : BunitContext
         public bool Favorite { get; set; }
     }
 
+    private sealed class Blurrable(string key, ViewerPicture? picture = null) : IViewerItem, IGenerationInfoItem, IFavoriteItem, IBlurredItem
+    {
+        public string Key { get; } = key;
+        public string Title => Key;
+        public double AspectRatio => 1.5;
+        public ViewerPicture Picture { get; } = picture ?? new(null, 40);
+        public GenerationInfo? Info { get; set; } = new("neon alley at night", "blurry", "Qwen-Image 2512", [], 48213, 1328, 885);
+        public bool Favorite => false;
+        public bool IsBlurred { get; set; } = true;
+    }
+
     private readonly FakeClipboard _clipboard = new();
     private readonly FakeContentModeService _mode = new();
     private readonly ManualClock _clock = new(DateTimeOffset.UnixEpoch);
@@ -239,6 +250,232 @@ public class ImageViewerTests : BunitContext
 
         cut.Find(".viewer-pic").DoubleClick();
         PicStyle(cut).Should().Contain("calc(1 *");
+    }
+
+    // ---------- blurred (#89) ----------
+
+    private static string Why(IRenderedComponent<ImageViewer> cut) => cut.Find(".viewer-cover p").TextContent;
+
+    [Fact]
+    public void A_blurred_picture_is_drawn_so_says_why_and_the_button_asks_for_it()
+    {
+        var item = new Blurrable("a.png");
+        var session = Session([item]);
+        var asked = new List<IViewerItem>();
+        session.UnblurRequested += asked.Add;
+        var cut = RenderViewer(session);
+
+        cut.Find(".viewer-pic").ClassList.Should().Contain("viewer-blur");
+        Why(cut).Should().Be("Blurred in SFW mode: nobody has checked this picture for NSFW yet.");
+        var button = cut.Find(".viewer-show");
+        (button.TagName, button.GetAttribute("type"), button.TextContent).Should().Be(("BUTTON", "button", "Show picture"));
+        cut.Find(".viewer-title").TextContent.Should().Be("a.png");
+
+        button.Click();
+        asked.Should().Equal(item);
+        cut.Find(".viewer-pic").ClassList.Should().Contain("viewer-blur", "it only asks: the page decides");
+
+        item.IsBlurred = false;
+        session.Refresh();
+        cut.WaitForAssertion(() => cut.Find(".viewer-pic").ClassName.Should().Be("viewer-pic"));
+        cut.FindAll(".viewer-cover, .viewer-show").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_blurred_picture_is_not_zoomed()
+    {
+        var item = new Blurrable("a.png");
+        var session = Session([item]);
+        var cut = RenderViewer(session);
+
+        Key(cut, "+");
+        PicStyle(cut).Should().Contain("calc(1 *");
+        Key(cut, "=");
+        PicStyle(cut).Should().Contain("calc(1 *");
+        cut.Find(".viewer-stage").Wheel(new WheelEventArgs { DeltaY = -100, CtrlKey = true });
+        PicStyle(cut).Should().Contain("calc(1 *");
+        cut.Find(".viewer-pic").DoubleClick();
+        PicStyle(cut).Should().Contain("calc(1 *");
+
+        item.IsBlurred = false;
+        session.Refresh();
+        cut.WaitForAssertion(() => cut.FindAll(".viewer-blur").Should().BeEmpty());
+        PicStyle(cut).Should().Contain("calc(1 *", "it starts at Fit");
+        Key(cut, "+");
+        PicStyle(cut).Should().Contain("calc(1.5 *");
+
+        // SFW mode is switched on while it is zoomed.
+        item.IsBlurred = true;
+        session.Refresh();
+        cut.WaitForAssertion(() => PicStyle(cut).Should().Contain("calc(1 *"));
+    }
+
+    [Theory]
+    [InlineData("/media/clip.mp4")]
+    [InlineData(null)]
+    public void A_blurred_video_has_no_video_element(string? url)
+    {
+        var item = new Blurrable("clip.mp4", new ViewerPicture(url, null, IsVideo: true));
+        var session = Session([item]);
+        var cut = RenderViewer(session);
+
+        cut.FindAll("video, .viewer-pic, .viewer-empty").Should().BeEmpty();
+        Why(cut).Should().Be("Blurred in SFW mode: nobody has checked this video for NSFW yet.");
+        cut.Find(".viewer-show").TextContent.Should().Be("Show video");
+        cut.Markup.Should().NotContain("/media/");
+
+        item.IsBlurred = false;
+        session.Refresh();
+        cut.WaitForAssertion(() => cut.FindAll(url is null ? ".viewer-empty" : "video").Should().HaveCount(1));
+        cut.FindAll(".viewer-cover").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void How_a_blurred_picture_was_made_is_not_shown(bool isKnown)
+    {
+        var item = new Blurrable("a.png");
+        var info = item.Info;
+        if (!isKnown) item.Info = null;
+        var session = Session([item]);
+        var cut = RenderViewer(session);
+
+        var panel = cut.FindAll(".viewer-generation").Should().ContainSingle().Subject;
+        panel.QuerySelector("h6")!.TextContent.Should().Be("Generation data");
+        panel.QuerySelector(".gen-note")!.TextContent.Should().Be("Hidden while the picture is blurred.");
+        cut.FindAll("[data-gen]").Should().BeEmpty();
+        cut.Markup.Should().NotContain("neon alley").And.NotContain("Qwen-Image").And.NotContain("48213");
+        cut.FindAll(".viewer-details").Should().HaveCount(1, "there is a panel to hide");
+
+        (item.Info, item.IsBlurred) = (info, false);
+        session.Refresh();
+        cut.WaitForAssertion(() => cut.Find("[data-gen='prompt']").TextContent.Should().Contain("neon alley at night"));
+        cut.FindAll(".gen-note").Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The session publishes the blur first and the new file after it. This item does both in the middle of a render: at the first
+    /// question after the one named.
+    /// </summary>
+    private sealed class SavedOverWhileDrawn(string after) : IViewerItem, IBlurredItem
+    {
+        private bool _isAsked, _isNew;
+
+        public string Key => "a.png";
+        public string Title => Key;
+        public double AspectRatio => 1;
+        public ViewerPicture Picture => Ask(nameof(Picture), () => new ViewerPicture(_isNew ? "/media/new" : "/media/old", null));
+        public bool IsBlurred => Ask(nameof(IsBlurred), () => _isNew);
+
+        private T Ask<T>(string what, Func<T> answer)
+        {
+            if (_isAsked) _isNew = true;
+            var said = answer();
+            _isAsked |= what == after;
+            return said;
+        }
+    }
+
+    // Review round 2 of #89: with the blur read first, one render could draw the new picture without it.
+    [Theory]
+    [InlineData(nameof(IViewerItem.Picture))]
+    [InlineData(nameof(IBlurredItem.IsBlurred))]
+    public void A_picture_saved_over_in_the_middle_of_a_render_is_never_drawn_without_its_blur(string after)
+    {
+        var cut = RenderViewer(Session([new SavedOverWhileDrawn(after)]));
+
+        var isNew = PicStyle(cut).Contains("/media/new", StringComparison.Ordinal);
+        (isNew && !cut.Find(".viewer-pic").ClassList.Contains("viewer-blur")).Should().BeFalse();
+    }
+
+    // ---------- a picture that cannot be loaded (review round 2 of #89) ----------
+
+    private const string NotShown = "This picture cannot be shown right now: its file has changed or is gone.";
+
+    private sealed class Addressed(string key, string? url, bool isVideo = false, bool isBlurred = false) : IViewerItem, IBlurredItem
+    {
+        public string Key { get; } = key;
+        public string Title => Key;
+        public double AspectRatio => 1;
+        public string? Url { get; set; } = url;
+        public ViewerPicture Picture => new(Url, 40, isVideo);
+        public bool IsBlurred { get; set; } = isBlurred;
+    }
+
+    private static void FailToLoad(IRenderedComponent<ImageViewer> cut) => cut.Find("img.viewer-probe").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+
+    [Fact]
+    public void A_picture_that_cannot_be_loaded_says_so_until_another_address_or_picture_comes()
+    {
+        Addressed a = new("a.png", "/media/a1"), b = new("b.png", "/media/b");
+        var session = Session([a, b]);
+        var cut = RenderViewer(session);
+        var probe = cut.Find("img.viewer-probe");
+        (probe.GetAttribute("src"), probe.HasAttribute("hidden"), probe.GetAttribute("alt")).Should().Be(("/media/a1", true, ""));
+        cut.FindAll(".viewer-empty").Should().BeEmpty("it may still load");
+
+        FailToLoad(cut);
+        cut.Find(".viewer-stage .viewer-empty").TextContent.Should().Be(NotShown);
+        session.Refresh();
+        cut.Find(".viewer-empty").TextContent.Should().Be(NotShown, "it is the same address still");
+
+        // The next look at the folder.
+        a.Url = "/media/a2";
+        session.Refresh();
+        cut.WaitForAssertion(() => cut.FindAll(".viewer-empty").Should().BeEmpty());
+        PicStyle(cut).Should().Contain("/media/a2");
+        cut.Find("img.viewer-probe").GetAttribute("src").Should().Be("/media/a2");
+
+        FailToLoad(cut);
+        Key(cut, "ArrowRight");
+        cut.WaitForAssertion(() => cut.FindAll(".viewer-empty").Should().BeEmpty());
+        PicStyle(cut).Should().Contain("/media/b");
+        Key(cut, "ArrowLeft");
+        cut.WaitForAssertion(() => PicStyle(cut).Should().Contain("/media/a2"));
+        cut.FindAll(".viewer-empty").Should().BeEmpty("it is loaded once more, and says so again if it must");
+    }
+
+    [Fact]
+    public void A_blurred_picture_that_cannot_be_loaded_says_so_under_the_reason_for_the_blur()
+    {
+        var item = new Addressed("a.png", "/media/a", isBlurred: true);
+        var cut = RenderViewer(Session([item]));
+
+        FailToLoad(cut);
+
+        cut.FindAll(".viewer-why p").Select(p => p.TextContent).Should().Equal("Blurred in SFW mode: nobody has checked this picture for NSFW yet.", NotShown);
+        cut.FindAll(".viewer-show").Should().HaveCount(1);
+        cut.FindAll(".viewer-empty").Should().BeEmpty();
+        cut.Find(".viewer-pic").ClassList.Should().Contain("viewer-blur");
+    }
+
+    [Theory]
+    [InlineData("/media/clip.mp4", true)]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    public void Only_a_picture_with_an_address_is_asked_for(string? url, bool isVideo) =>
+        RenderViewer(Session([new Addressed("a", url, isVideo)])).FindAll("img").Should().BeEmpty();
+
+    [Fact]
+    public void An_item_that_cannot_be_blurred_is_drawn_as_before()
+    {
+        var cut = RenderViewer(Session([new GalleryLike("g.png")]));
+
+        cut.Find(".viewer-pic").ClassName.Should().Be("viewer-pic");
+        cut.FindAll(".viewer-cover, .viewer-show, .viewer-blur").Should().BeEmpty();
+        cut.FindAll("[data-gen='prompt']").Should().HaveCount(1);
+    }
+
+    [Fact]
+    public void The_viewer_takes_the_keyboard_focus_when_its_button_goes()
+    {
+        var cut = RenderViewer(Session([new Blurrable("a.png")]));
+        var before = JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Count;
+
+        cut.Find(".viewer-show").Click();
+
+        cut.WaitForAssertion(() => JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Count.Should().Be(before + 1));
     }
 
     [Fact]

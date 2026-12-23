@@ -81,18 +81,77 @@ public sealed class DatasetMediaEndpointTests : IAsyncLifetime
         (await _http.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    // The key names the file as it was listed. What is there now may not be kept under it.
-    [Fact]
-    public async Task AFileThatChangedSince_IsNotCachedForGood()
+    // The key names the file as it was listed: what is known of it (that it is safe, #89) is not true of what is there now. The
+    // reviewer of #89 saw an unchecked picture sharp under the old one's rating.
+    [Theory]
+    [InlineData(MediaSize.Full, false)]
+    [InlineData(MediaSize.Thumb, false)]
+    [InlineData(MediaSize.Thumb, true)]
+    public async Task AFileThatChangedSince_IsNotFound_UnderItsOldAddress(MediaSize size, bool hasPreview)
     {
         _fixture.Picture(@"set\V1\a.png");
-        var url = _keys.Url(Media("a.png"), MediaSize.Full);
+        var url = _keys.Url(Media("a.png"), size);
+        if (hasPreview) (await _http.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK);
         _fixture.Picture(@"set\V1\a.png", 50, 50);
 
-        using var answer = await _http.GetAsync(url);
+        (await _http.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
+        using var answer = await _http.GetAsync(_keys.Url(Media("a.png"), size));
         answer.StatusCode.Should().Be(HttpStatusCode.OK);
-        answer.Headers.CacheControl!.NoCache.Should().BeTrue();
+        answer.Headers.CacheControl!.ToString().Should().Contain("immutable");
+    }
+
+    // The size is the same: the time alone says it is another one.
+    [Fact]
+    public async Task AFileThatIsAsBigAsTheOneBefore_IsAnotherFile()
+    {
+        var path = _fixture.Picture(@"set\V1\a.png");
+        var media = Media("a.png");
+        File.SetLastWriteTimeUtc(path, media.LastWriteUtc.AddSeconds(2));
+
+        (await _http.GetAsync(_keys.Url(media, MediaSize.Full))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        File.SetLastWriteTimeUtc(path, media.LastWriteUtc);
+        (await _http.GetAsync(_keys.Url(media, MediaSize.Full))).StatusCode.Should().Be(HttpStatusCode.OK, "it is the file the address was made for");
+    }
+
+    // A copy keeps the time of its original.
+    [Fact]
+    public async Task AFileOfTheSameTime_ButAnotherSize_IsAnotherFile()
+    {
+        var path = _fixture.Picture(@"set\V1\a.png");
+        var media = Media("a.png");
+        _fixture.Picture(@"set\V1\a.png", 50, 50);
+        File.SetLastWriteTimeUtc(path, media.LastWriteUtc);
+
+        (await _http.GetAsync(_keys.Url(media, MediaSize.Full))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task AVideoThatChangedSince_IsNotFound_AndNeitherIsItsPreview()
+    {
+        _fixture.Write(@"set\V1\clip.mp4", "0123456789");
+        _fixture.Picture(@"set\V1\.thumbnails\clip_thumb.webp", 8, 6);
+        var media = Media("clip.mp4");
+        (await _http.GetAsync(_keys.Url(media, MediaSize.Thumb))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        _fixture.Write(@"set\V1\clip.mp4", "another video");
+
+        foreach (var size in Enum.GetValues<MediaSize>())
+            (await _http.GetAsync(_keys.Url(media, size))).StatusCode.Should().Be(HttpStatusCode.NotFound, size.ToString());
+    }
+
+    // Another program holds it: that is no other file.
+    [Fact]
+    public async Task AFileInUse_StillHasItsPreview()
+    {
+        var path = _fixture.Picture(@"set\V1\a.png");
+        var url = _keys.Url(Media("a.png"), MediaSize.Thumb);
+        (await _http.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        (await _http.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     // Review Focus 4: the browser gets the broken file, fails to show it, and the tile says "No preview".

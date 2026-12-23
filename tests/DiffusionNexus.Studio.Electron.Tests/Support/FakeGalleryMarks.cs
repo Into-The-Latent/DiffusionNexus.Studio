@@ -58,6 +58,11 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         lock (_gate) _checks[path] = new GalleryCheck(label, 0.9, file.Length, file.LastWriteTimeUtc);
     }
 
+    public void Unrate(string path)
+    {
+        lock (_gate) _checks.Remove(path);
+    }
+
     public void Mark(string path, bool isNsfw)
     {
         lock (_gate) _marks[path] = isNsfw;

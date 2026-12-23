@@ -4,7 +4,9 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets;
 
 /// <summary>
 /// <c>GET /datasets-media/{key}?size=thumb|full</c>: the pictures and videos of the datasets. It serves only files
-/// <see cref="DatasetMediaKeys"/> gave an address to; nothing in a request is used as a path.
+/// <see cref="DatasetMediaKeys"/> gave an address to; nothing in a request is used as a path. An address is for the file as it was listed:
+/// when another one is there by now, it finds nothing (review round 1 of #89), because what a page knows of the file, for one that it is
+/// safe, is not true of the new one. The page's next look at the folder gives the new file its own address.
 /// </summary>
 public static class DatasetMediaEndpoint
 {
@@ -38,14 +40,24 @@ public static class DatasetMediaEndpoint
             {
                 var thumb = !string.Equals(size, "full", StringComparison.OrdinalIgnoreCase);
                 if (thumb && await previews.GetAsync(media) is { } preview && TryOpen(preview) is { } small)
-                    return Answer(http, small, "image/webp", forGood: true);
+                {
+                    if (DatasetMediaKeys.IsAsListed(media)) return Answer(http, small, "image/webp", forGood: true);
+                    await small.DisposeAsync();
+                }
 
                 // A picture without a preview answers with the file: the window may know the format, and if not, the tile
                 // says "No preview". A video is no picture.
-                if ((!thumb || !media.IsVideo) && TryOpen(media.Path) is { } file)
+                else if ((!thumb || !media.IsVideo) && TryOpen(media.Path) is { } file)
                 {
-                    var unchanged = file.Length == media.Length && File.GetLastWriteTimeUtc(file.SafeFileHandle) == media.LastWriteUtc;
-                    return Answer(http, file, ContentTypeFor(media.Path), forGood: unchanged);
+                    // Asked once it is open: from here on another file may take its name, and this one is still answered with.
+                    if (DatasetMediaKeys.IsAsListed(media))
+                    {
+                        // Of a link to a file the attributes are the link's own: the file behind it is not kept for good.
+                        var unchanged = file.Length == media.Length && File.GetLastWriteTimeUtc(file.SafeFileHandle) == media.LastWriteUtc;
+                        return Answer(http, file, ContentTypeFor(media.Path), forGood: unchanged);
+                    }
+
+                    await file.DisposeAsync();
                 }
             }
 

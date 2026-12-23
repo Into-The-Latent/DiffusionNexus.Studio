@@ -27,7 +27,7 @@ public sealed class ViewerSession
     private readonly TimeProvider _time;
     private long? _movedAt;
 
-    /// <summary>A click this soon after another picture came was meant for the one before (<see cref="RequestMark"/>, <see cref="RequestFavorite"/>).</summary>
+    /// <summary>A click this soon after another picture came was meant for the one before (<see cref="RequestMark"/>, <see cref="RequestFavorite"/>, <see cref="RequestUnblur"/>).</summary>
     internal static readonly TimeSpan MeantForTheOneBefore = TimeSpan.FromMilliseconds(400);
 
     public ViewerSession(IReadOnlyList<IViewerItem> items, IViewerItem current, IReadOnlyList<Destination> destinations, TimeProvider? time = null)
@@ -242,6 +242,16 @@ public sealed class ViewerSession
     public void RequestFavorite(IViewerItem item, bool favorite)
     {
         if (item is IFavoriteItem && IsMeantForWhatIsOnScreen()) FavoriteRequested?.Invoke(item, favorite);
+    }
+
+    /// <summary>The user wants to see a blurred picture. The page that opened the viewer decides, and shows it.</summary>
+    public event Action<IViewerItem>? UnblurRequested;
+
+    /// <summary>Not right after another picture came on screen, as <see cref="RequestMark"/>: nobody has asked to see that one.</summary>
+    /// <param name="item">The picture the click was made on.</param>
+    public void RequestUnblur(IViewerItem item)
+    {
+        if (item is IBlurredItem && IsMeantForWhatIsOnScreen()) UnblurRequested?.Invoke(item);
     }
 
     private bool IsMeantForWhatIsOnScreen()

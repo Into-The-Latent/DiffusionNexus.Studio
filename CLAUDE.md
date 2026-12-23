@@ -124,9 +124,12 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - `IContentModeService` (Core) holds the mode and the start setting (`contentMode` / `startMode` in
     the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it.
   - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
-    means for its items. SFW **hides** (never blurs), so hidden items cannot be selected or sent.
+    means for its items. SFW **hides** what is NSFW (never blurs it), so hidden items cannot be selected or sent.
+  - **The one thing it blurs that is not known to be NSFW: a gallery file nobody has checked** (#89, the owner on 2026-12-22: "In SFW
+    Mode blurr unrated Images with the options to unblur and a hint why they are blurred"). It counts as a shown picture everywhere;
+    only how it is drawn changes, and the user can unblur it ("Gallery" below). The guards against dragging hold for it too.
   - **The exceptions: what the user asked for himself is shown** (the owner on 2026-12-21: "The user should be in
-    control of the app… definitely show it"). The four below; only the first two blur, the last two mask, and no other place does either. A blurred
+    control of the app… definitely show it"). The four below; only the first two blur, the last two mask, and no other place does either. Their blurred
     picture is never sharp in SFW mode **and never draggable** (a drag picture is the image's own bitmap without the CSS
     blur: `draggable="false"` on the blurred `img`, `-webkit-user-drag: none` as the second guard), and no hover, focus or
     click takes a blur away. A picture that is not blurred keeps its drag (the recipe's in NSFW mode, as before #66).
@@ -155,7 +158,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
       hidden by SFW mode" any more. The panel and the recipe page (#69, above) are the two places that mask: Browse
       Civitai, the LoRA Viewer, the Gallery, Datasets, the search box, the Recipes page (`/recipes`) and the notices keep
       their rules.
-  - **The Gallery** (#75) hides what the user marked NSFW or the tagger rated so, and counts what nobody checked as safe, with the
+  - **The Gallery** (#75) hides what the user marked NSFW or the tagger rated so, and shows what nobody checked, blurred (#89), with the
     number on the page. It shows no picture at all in SFW mode while Studio's library cannot be asked ("Gallery" below).
   - Wherever SFW hides something, the page says how many ("N hidden by SFW mode").
   - Content made from NSFW content is NSFW (a copy, a new version, an image sent on).
@@ -214,10 +217,19 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   **no module draws its own viewer.**
   - Panels come from what an item implements: `ICaptionedItem`, `IGenerationInfoItem`, `IRateableItem`,
     `IFavoriteItem`, and for `ContentPanel` (#75) `INsfwMarkItem` and `IContentTagsItem` (with `IViewerItem` as the base). A caption and
-    a rating are set on the item, and the page that opened the viewer saves them (`ViewerLink.Edited`). **A mark and a star (#77) are
-    only asked for** (`ViewerLink.MarkRequested`, `FavoriteRequested`), for the picture the click was made on: the page decides what
-    the item says. One within 400 ms after another picture came on screen is ignored (`ViewerSession.RequestMark`, `RequestFavorite`):
-    the second click of a double-click. S does nothing while it is held.
+    a rating are set on the item, and the page that opened the viewer saves them (`ViewerLink.Edited`). **A mark, a star (#77) and
+    "Show picture" (#89) are only asked for** (`ViewerLink.MarkRequested`, `FavoriteRequested`, `UnblurRequested`), for the picture the
+    click was made on: the page decides what the item says. One within 400 ms after another picture came on screen is ignored
+    (`ViewerSession.RequestMark`, `RequestFavorite`, `RequestUnblur`): the second click of a double-click. S does nothing while it is held.
+  - **A blurred picture** (#89, `IBlurredItem`; an item without it is drawn as ever): the viewer blurs it (`.viewer-blur`, which grows with
+    the stage), says why (`ViewerWords`) and has the button "Show picture" / "Show video". While it is blurred there is no zoom, no
+    `<video>` element (it would show its first frame), and in place of the generation data one sentence, also when the data is known.
+    **A new panel that says what is in a picture has to be left out for a blurred one too.** The viewer asks once per render, **first for the
+    picture, then for its flag** (review round 2): the session sets the blur before it puts a new file into the item, so whoever reads in
+    this order never draws a new picture without its blur. The tile does the same.
+  - **A picture that cannot be loaded says so** (review round 2 of #89): "This picture cannot be shown right now: its file has changed or is
+    gone." The stage draws a background, which says nothing; a hidden `<img class="viewer-probe">` of the same address does, by Blazor's
+    `@onerror`. The sentence is about one address: another one, or another picture, starts anew.
   - **A note of the viewer is about one picture, or about none** (review round 2 of #77; `ViewerSession.ShowNote(note, about)`): one about a
     picture goes with the first list that does not hold that picture, and is not shown at all when it is not listed any more. Why a
     picture left ("… is hidden by SFW mode"), which `SetItems` writes itself, goes with the very next list, also when the picture is
@@ -415,6 +427,11 @@ same format**: both apps work on them side by side. There is no database and no 
   Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).
 - **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
   Tiles show a 480 px WebP from `cache\datasets` (`DatasetPreviews`, SkiaSharp), made on first use.
+  - **An address is for the file as it was listed, and for no other** (review round 1 of #89): when the size or the time on the disk is
+    another one, it answers "not found", the small picture too, and no preview is made (`DatasetMediaKeys.IsAsListed`). The page knows
+    something of the file it listed, for one that it is safe, and that is not true of the new one. A tile that was not drawn yet says
+    "No preview" until the next look at the folder, which gives the new file its own address. A video's preview picture is not in the address: another one
+    beside the same video is not noticed.
 - **One list** (`IDatasetList`): the overview, the search and the open dataset read it. Whoever changes a dataset calls
   `RefreshAsync`. Categories are places in the list from the settings, as in the old app.
 - **Counts** are those of the versions the content mode shows, and the hidden ones are named. Hidden versions are never deleted,
@@ -465,7 +482,40 @@ index file, and reading writes nothing into them.
 - **What is NSFW** (#75, plan `docs/superpowers/plans/2026-12-22-gallery-sfw-marks.md`) is `GalleryNsfwRules.Judge` (Core): the
   user's mark, else a rating that still belongs to the file (same size, last-write time within one second; "general" and
   "sensitive" are safe, anything else is not), else **not checked, which counts as safe. That last rule is one constant,
-  `UncheckedIsNsfw`,** because the owner has been asked whether to turn it round. A video has no rating, only a mark.
+  `UncheckedIsNsfw`,** and it stays false: the owner's answer was to blur such a file, not to hide it (#89, next point). A video has no
+  rating, only a mark.
+- **What nobody has checked is blurred in SFW mode** (#89, plan `docs/superpowers/plans/2026-12-22-gallery-blur-unchecked.md`).
+  `GallerySession.Blur` is the one place that decides it and sets `GalleryItem.IsBlurred`, which the tile and the viewer draw: SFW mode,
+  the library known, verdict `NotChecked`, and not unblurred by the user. Never blurred: what has a rating or a mark, and anything in
+  NSFW mode. Such a file is shown, selected, counted, filtered and starred like any other.
+  - **Unblurring is this window's, for this session, and never saved:** a reload or a restart blurs again, a switch to NSFW mode and back
+    does not. It arranges nothing and asks nobody: `Shown` stays the same instance, only `GalleryView.Blurred` is another number.
+  - **There is no "all"** (review round 1): the session knows only the files he chose to see (`_chosen`), and the button beside the number
+    is about the files that line counted, never about one the search or a filter hides, or one that comes later. "Show it" for the one
+    file a search had found made the whole gallery sharp.
+  - **What he chose is remembered as the file it was,** by path, size and time (review round 1): another file under the name, also under
+    that of a deleted one, is blurred. A file that leaves the list is forgotten, and blurred when it comes back.
+  - A mark ends it: Safe makes it sharp for good, NSFW hides it. **Whoever says "NSFW" takes back that he chose to see it** (review round 2):
+    a mark of this or of another window, or a rating; `Judge` forgets it, nobody else. A mark Safe that is taken back does not. **What SFW mode hides stays as it was
+    drawn until it has left the screen** (marked or rated NSFW, or the library cannot be asked any more): it is on it until the grid and
+    the viewer have the new list. A changed file gets its blur before it is published in its item, and loses it again when it is judged safe.
+  - The tile: "Not checked" and a real button "Show" (always there, not only on hover), in the tile's one `TileTool`; a click on the words is one on
+    the tile. The line that counts the unchecked files says that they are blurred, or how many of them are, and has "Show them"; or that
+    the user chose to see them, and has "Blur them again". It is one button that changes, so the focus stays, and it takes no second
+    click within 400 ms. "Show" on a tile is under the star's rule: not within 400 ms after the grid was given another list. Within 400 ms
+    after it the tile takes no click (`SelectableGrid.IgnoresClick`): the button is gone by the second click of a double-click.
+  - The blur is as wide as 16 % of the drawn tile's height (`.ga-blur` in app.css, `cqh`), not of what the slider says: one column in a
+    narrow window is twice as wide. A fixed one leaves a big tile readable.
+  - How a blurred picture was made is not read (`PrepareAroundAsync`), and a read that waits is dropped when its picture is blurred meanwhile.
+  - **What the viewer's panel says is of the listed file too:** when another file has its name by now (`DatasetMediaKeys.IsAsListed`, asked after
+    the read), neither its generation data nor its size is taken, in time or late, and there is no panel. A look at the folders begins,
+    which nobody waits for (`GallerySession.LookForAnother`): once for one listed file, and for the same picture not again within 5 s after
+    that look ended, or a file that keeps changing would keep the folders busy. One that cannot be opened says why, as ever.
+  - **The size of a file that is another one since is read again by the session** (`GalleryItem.SizeIsStale`, after a look; review round 2), and
+    `Changed` says when the shape is another one: the grid hands a tile over once, and a changed file changes no list. Only a size somebody
+    had asked for.
+  - Known limits: the window draws the blur, so the picture's own address still gives the sharp file to whoever asks for it; with 32,000
+    files what was sharp in NSFW mode stays so for 2 to 5 frames after the switch, until the new view is made.
 - **The page draws, selects and opens `GalleryView.Shown`, never `Items`.** The session works the view out once per change (the
   files, the library's answer, the mode, the toolbar, the search, the day), never in a render: what is shown and in which order, the
   groups, how many SFW mode and the filters hide, how many of the shown ones are not checked. What is the same stays the same

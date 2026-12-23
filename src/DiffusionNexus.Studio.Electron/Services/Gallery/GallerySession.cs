@@ -62,10 +62,11 @@ public sealed record GalleryKnowledgeState(GalleryKnowledgeStatus Status, string
 /// <param name="VideosNotChecked">The same of the videos. Apart, because no tagger looks at a video: only a mark makes this number smaller.</param>
 /// <param name="Pictures">How many of the shown ones are pictures; the rest are <paramref name="Videos"/>.</param>
 /// <param name="Favorites">How many of the shown ones have a star (#77).</param>
+/// <param name="Blurred">How many of the shown ones are drawn blurred (#89): in SFW mode those that are not checked, less what the user unblurred.</param>
 public sealed record GalleryView(
     GalleryListState State, IReadOnlyList<GalleryItem> Items, GalleryKnowledgeState Knowledge, ContentMode Mode,
     IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, GalleryFiltered Filtered, GalleryViewSetting Choices, string Search,
-    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites);
+    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites, int Blurred);
 
 /// <summary>
 /// The Gallery page's state in one window (#74, scoped): the layout, the toolbar's choices, the selection, the items and what the
@@ -154,6 +155,10 @@ public sealed class GallerySession(
     // Why the favorites asked for last could not be saved, in full, and the files that call was about. Under the lock.
     private (string Sentence, IReadOnlyList<GalleryItem> Items)? _notStarred;
 
+    // What the user chose to see in SFW mode though nobody has checked it (#89): this window's, never saved. By path, as the file it was:
+    // another file under the same name is another picture. Under the lock.
+    private readonly Dictionary<string, (long Length, DateTime LastWriteUtc)> _chosen = new(StringComparer.OrdinalIgnoreCase);
+
     // Eight files at a time, however many calls overlap while the user scrolls: a disk gains nothing from more.
     private const int ReadsAtOnce = 8;
     private readonly TaskScheduler _reads = new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, ReadsAtOnce).ConcurrentScheduler;
@@ -170,6 +175,12 @@ public sealed class GallerySession(
     /// take longer, and its data is shown when it comes.
     /// </summary>
     internal static readonly TimeSpan GenerationLimit = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// How long after a look for a file that is another one than the listed the same picture starts no further one. Whoever hears of the
+    /// look's end asks at once: a file that keeps changing would keep the folders busy for ever.
+    /// </summary>
+    internal static readonly TimeSpan NextLookForAnotherFile = TimeSpan.FromSeconds(5);
 
     /// <summary>The page's selection; it outlives the page, so coming back finds it.</summary>
     public SelectionModel<GalleryItem> Selection { get; } = new();
@@ -310,6 +321,7 @@ public sealed class GallerySession(
             click = ++_clicks;
             _notSaved.Clear();
             _markProblem = null;
+
             foreach (var path in paths) _asked[path] = new Asked(isNsfw, click, null);
             foreach (var item in items) Judge(item);
             if (_view is not null) Rebuild();
@@ -437,6 +449,68 @@ public sealed class GallerySession(
     }
 
     /// <summary>
+    /// The user wants to see these files that SFW mode blurs, and no others: there is no "all", because he only ever decides about what he
+    /// is shown. Nothing for one that is not blurred, or not for that reason.
+    /// </summary>
+    public void Unblur(IReadOnlyList<GalleryItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        ChangeBlur(items, () =>
+        {
+            foreach (var item in items.Where(i => i.IsBlurred && i.Verdict.Source == GalleryVerdictSource.NotChecked)) _chosen[item.Key] = Stamp(item.File);
+        });
+    }
+
+    /// <summary>Takes <see cref="Unblur"/> back for these files.</summary>
+    public void BlurAgain(IReadOnlyList<GalleryItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        ChangeBlur(items, () => Forget(items.Select(i => i.Key)));
+    }
+
+    private void Forget(IEnumerable<string> paths)
+    {
+        foreach (var path in paths) _chosen.Remove(path);
+    }
+
+    /// <summary>What makes a file under one path another one. The same for the address of its picture (<see cref="DatasetMediaKeys"/>).</summary>
+    private static (long Length, DateTime LastWriteUtc) Stamp(GalleryFile file) => (file.Media.Length, file.Media.LastWriteUtc);
+
+    // How files are drawn is no other arrangement: the lists stay as they are, and nobody is asked for anything.
+    private void ChangeBlur(IReadOnlyList<GalleryItem> items, Action change)
+    {
+        lock (_gate)
+        {
+            change();
+            if (_view is not { } view) return;
+
+            var isChanged = false;
+            foreach (var item in items) isChanged |= Blur(item, view.Mode);
+            if (!isChanged) return;
+
+            Volatile.Write(ref _view, view with { Blurred = view.Shown.Count(i => i.IsBlurred) });
+        }
+
+        Raise();
+    }
+
+    /// <summary>
+    /// The one place that decides who is blurred (#89). It follows a new verdict, so it comes after <see cref="Judge"/>. What SFW mode
+    /// hides stays as it was: one that is NSFW, and every file while the library cannot be asked. It is on screen until the grid and the
+    /// viewer have the new list, and neither is a reason to show it. Under the lock.
+    /// </summary>
+    private bool Blur(GalleryItem item, ContentMode mode)
+    {
+        if (mode != ContentMode.Sfw) return item.SetBlurred(false);
+        if (!_knowledge.IsKnown || item.Verdict.IsNsfw) return false;
+
+        return item.SetBlurred(item.Verdict.Source == GalleryVerdictSource.NotChecked
+            && !(_chosen.TryGetValue(item.Key, out var chosen) && chosen == Stamp(item.File)));
+    }
+
+    /// <summary>
     /// The one place that decides which mark counts: the one asked for in this window, else the library's. Under the lock.
     /// </summary>
     private bool Judge(GalleryItem item)
@@ -445,6 +519,10 @@ public sealed class GallerySession(
             _asked.TryGetValue(item.Key, out var asked) ? asked.IsNsfw
             : _known is not null && _known.Marks.TryGetValue(item.Key, out var isNsfw) ? isNsfw : null);
         if (isChanged) _verdicts++;
+
+        // Whoever says "NSFW", a mark of any window or a rating, takes back that the user wants to see it here (#89), also when that is taken
+        // back later.
+        if (item.Verdict.IsNsfw) _chosen.Remove(item.Key);
         return isChanged;
     }
 
@@ -486,7 +564,7 @@ public sealed class GallerySession(
             await _generationTurn.WaitAsync();
             try
             {
-                if (!_disposed && isWanted()) item.ReadGeneration(GenerationOf, before, OnLate);
+                if (!_disposed && isWanted() && item.ReadGeneration(GenerationOf, before, OnLate) is { } listed) LookForAnother(item, listed);
             }
             finally
             {
@@ -496,7 +574,50 @@ public sealed class GallerySession(
 
         void OnLate(GalleryFile file, GenerationRead answer)
         {
-            if (!_disposed && item.TakeLate(file, answer)) Raise();
+            if (_disposed) return;
+
+            var (isNews, isAnother) = item.TakeLate(file, answer);
+            if (isAnother) LookForAnother(item, file);
+            if (isNews) Raise();
+        }
+    }
+
+    // The last look that was started because a file was not the listed one, and when it ended; null: it still runs. Under the lock.
+    private (GalleryItem Item, GalleryFile Listed, long? EndedAt)? _lookedForAnother;
+
+    /// <summary>
+    /// Another file has the name of a listed one (#89): the folders are looked at, which nobody waits for, so it gets its own state. Bounded
+    /// twice, because whoever hears of the look asks again: once for one listed file, whatever the look finds, and for the same picture
+    /// not again within <see cref="NextLookForAnotherFile"/> after the look has ended.
+    /// </summary>
+    private void LookForAnother(GalleryItem item, GalleryFile listed)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            if (_lookedForAnother is { } last && ReferenceEquals(last.Item, item)
+                && (ReferenceEquals(last.Listed, listed) || last.EndedAt is not { } at || clock.GetElapsedTime(at) < NextLookForAnotherFile)) return;
+
+            _lookedForAnother = (item, listed, null);
+        }
+
+        _ = LookAsync();
+
+        async Task LookAsync()
+        {
+            try
+            {
+                await list.RefreshAsync();
+            }
+            catch (Exception)
+            {
+                // What went wrong with the look is said by the list.
+            }
+
+            lock (_gate)
+            {
+                if (_lookedForAnother is { } last && ReferenceEquals(last.Listed, listed)) _lookedForAnother = last with { EndedAt = clock.GetTimestamp() };
+            }
         }
     }
 
@@ -676,15 +797,36 @@ public sealed class GallerySession(
     // On any thread. The items are made here and not in a render: there are tens of thousands.
     private void OnListChanged()
     {
+        (GalleryItem Item, double Ratio)[] stale;
         lock (_gate)
         {
             if (_disposed) return;
 
             Rebuild();
+            stale = list.IsReading ? [] : [.. _view!.Items.Where(i => i.SizeIsStale).Select(i => (i, i.AspectRatio))];
         }
 
         // Also when the view is the same: a look began or ended.
         Raise();
+        if (stale.Length > 0) _ = MeasureAgainAsync(stale);
+    }
+
+    /// <summary>
+    /// The sizes somebody asked for, of files that are other ones since (#89). The grid hands a tile over once and does not ask again, and a
+    /// file that changed changes no list: it kept the shape of the file before, or a square.
+    /// </summary>
+    private async Task MeasureAgainAsync((GalleryItem Item, double Ratio)[] stale)
+    {
+        try
+        {
+            await PrepareAsync([.. stale.Select(s => s.Item)], _life.Token);
+        }
+        catch (Exception)
+        {
+            // The window went. A size that could not be read is asked for again after the next look.
+        }
+
+        if (stale.Any(s => s.Item.AspectRatio != s.Ratio)) Raise();
     }
 
     /// <summary>
@@ -697,7 +839,7 @@ public sealed class GallerySession(
     private bool Rebuild(bool judge = false)
     {
         var (state, mode, now) = (list.Current, modes.Mode, clock.GetLocalNow().DateTime);
-        var items = ItemsOf(state);
+        var items = ItemsOf(state, mode);
         var changed = false;
 
         // Decided on the very state that is shown: the list may have moved on since its event, and an item nobody judged yet
@@ -738,6 +880,9 @@ public sealed class GallerySession(
         _basis = basis;
         _arrangements++;
 
+        // Who is blurred follows from the same things, and from what the user unblurred.
+        foreach (var item in items) changed |= Blur(item, mode);
+
         // Without the library nobody can tell which files are NSFW: then SFW mode shows none.
         var visible = mode == ContentMode.Sfw && !_knowledge.IsKnown
             ? new VisibleSet<GalleryItem>([], 0)
@@ -747,9 +892,10 @@ public sealed class GallerySession(
         IReadOnlyDictionary<GalleryItem, GalleryGroup> groups = arranged.Groups.ToDictionary(g => arranged.Items[g.Start]);
         if (_view is not null && _view.Groups.Count == groups.Count && _view.Groups.All(g => groups.TryGetValue(g.Key, out var group) && group == g.Value))
             groups = _view.Groups;
-        var (videos, videosNotChecked, picturesNotChecked) = (0, 0, 0);
+        var (videos, videosNotChecked, picturesNotChecked, blurred) = (0, 0, 0, 0);
         foreach (var item in shown)
         {
+            if (item.IsBlurred) blurred++;
             var isVideo = item.File.Media.IsVideo;
             if (isVideo) videos++;
             if (!_knowledge.IsKnown || item.Verdict.Source != GalleryVerdictSource.NotChecked) continue;
@@ -759,7 +905,7 @@ public sealed class GallerySession(
 
         var view = new GalleryView(
             state, items, _knowledge, mode, shown, visible.HiddenCount, arranged.Filtered, choices, basis.Search, groups,
-            picturesNotChecked, videosNotChecked, shown.Count - videos, videos, shown.Count(i => i.Favorite));
+            picturesNotChecked, videosNotChecked, shown.Count - videos, videos, shown.Count(i => i.Favorite), blurred);
         if (view == _view) return changed;
 
         Volatile.Write(ref _view, view);
@@ -858,7 +1004,7 @@ public sealed class GallerySession(
         }
     }
 
-    private IReadOnlyList<GalleryItem> ItemsOf(GalleryListState state)
+    private IReadOnlyList<GalleryItem> ItemsOf(GalleryListState state, ContentMode mode)
     {
         if (_view is { } before && ReferenceEquals(before.State.Files, state.Files)) return before.Items;
 
@@ -867,9 +1013,19 @@ public sealed class GallerySession(
         foreach (var file in state.Files)
         {
             if (!_items.TryGetValue(file.Media.Path, out var item)) item = new GalleryItem(file, keys);
-            else if (item.File != file) item.Change(file);
+            else if (item.File != file)
+            {
+                // Another file: nobody has checked it as far as anyone knows by now. Whoever draws the item before it is judged, a moment
+                // later, must not find the new picture without its blur.
+                if (mode == ContentMode.Sfw && Stamp(item.File) != Stamp(file)) item.SetBlurred(true);
+                item.Change(file);
+            }
+
             if (byPath.TryAdd(file.Media.Path, item)) items.Add(item);
         }
+
+        // What he chose to see is remembered as long as that very file is listed.
+        Forget([.. _chosen.Where(c => !byPath.TryGetValue(c.Key, out var item) || Stamp(item.File) != c.Value).Select(c => c.Key)]);
 
         Volatile.Write(ref _items, byPath);
         return items;

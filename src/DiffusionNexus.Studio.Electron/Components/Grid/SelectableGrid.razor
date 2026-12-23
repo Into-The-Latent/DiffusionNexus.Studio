@@ -107,6 +107,12 @@
     /// <summary>A double-click on a tile.</summary>
     [Parameter] public EventCallback<TItem> OnOpen { get; set; }
 
+    /// <summary>
+    /// Asked at each click and double-click on a tile (#89): true, and it does nothing. For the second click of a double-click on a tool
+    /// that went with the first one: it lands on the tile. Null: every click counts.
+    /// </summary>
+    [Parameter] public Func<TItem, bool>? IgnoresClick { get; set; }
+
     /// <summary>Ctrl+C with something selected.</summary>
     [Parameter] public EventCallback OnCopy { get; set; }
 
@@ -647,7 +653,7 @@
     {
         public Func<MouseEventArgs, Task> Click { get; } = e => grid.OnTileClickAsync(item, e);
 
-        public Func<Task> Open { get; } = () => grid.OnOpen.InvokeAsync(item);
+        public Func<Task> Open { get; } = () => grid.IgnoresClick?.Invoke(item) == true ? Task.CompletedTask : grid.OnOpen.InvokeAsync(item);
 
         public Action Toggle { get; } = () => grid.Selection.Toggle(item);
     }
@@ -664,6 +670,8 @@
 
     private async Task OnTileClickAsync(TItem item, MouseEventArgs e)
     {
+        if (IgnoresClick?.Invoke(item) == true) return;
+
         var ctrl = e.CtrlKey || e.MetaKey;
         if (ctrl && e.ShiftKey) Selection.CtrlShiftClick(item);
         else if (e.ShiftKey) Selection.ShiftClick(item);
