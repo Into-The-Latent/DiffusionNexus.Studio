@@ -118,6 +118,8 @@ internal sealed class WaitlistFixture : IDisposable
 
     public FakeKeys Keys { get; } = new();
 
+    public DiffusionNexus.Studio.Tests.Support.TestLog Log { get; } = new();
+
     public InstalledLoras Installed { get; set; } = InstalledLoras.None;
 
     public StudioSettings Settings { get; set; } = new(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(Root, true)] });
@@ -153,7 +155,8 @@ internal sealed class WaitlistFixture : IDisposable
                 Clock = Clock,
                 OldAppFile = _ => Task.FromResult<string?>(OldFile),
                 BeforeSave = path => BeforeSave?.Invoke(path),
-            });
+            },
+            Log.For<CivitaiWaitlist>());
         _lists.Add(list);
         return list;
     }

@@ -66,6 +66,12 @@ public sealed class UpdaterLog
     /// </summary>
     public event Action? CheckAnswered;
 
+    /// <summary>
+    /// The updater reported an error by itself (<see cref="MarkFailed"/>), with its whole text: of a check, or of a download. Studio only,
+    /// for its log (#99).
+    /// </summary>
+    public event Action<string?>? ErrorReported;
+
     /// <summary>The clock the up-to-date entry reads its time from. Tests set their own.</summary>
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
@@ -246,6 +252,7 @@ public sealed class UpdaterLog
         // dead download would read "Downloading" for ever. MarkProgress undoes a false alarm.
         // A download already on disk is beyond any later error.
         if (Status != AppUpdateStatus.Ready) Status = AppUpdateStatus.Failed;
+        ErrorReported?.Invoke(error);
         CheckAnswered?.Invoke();
         Changed?.Invoke();
         Append($"Updater error: {error}");

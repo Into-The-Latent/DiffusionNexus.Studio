@@ -1,4 +1,6 @@
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Electron.Updates;
 
@@ -31,22 +33,45 @@ namespace DiffusionNexus.Studio.Electron.Updates;
 /// Downgrades stay off. A machine switched back to Stable while on a newer Preview build keeps
 /// that build until Stable overtakes it, rather than reinstalling an older app over itself.
 /// </summary>
-public sealed class AppUpdateChecker(
-    IUpdateChannelService channels,
-    IAppUpdaterShell shell,
-    UpdaterLog log,
-    IAppReleaseFeed feed,
-    string? pinnedConfigPath = null,
-    TimeSpan? answerLimit = null)
+public sealed class AppUpdateChecker
 {
-    private readonly string _pinnedConfigPath = pinnedConfigPath
-        ?? Path.Combine(Path.GetTempPath(), "DiffusionNexus.Studio-app-update.yml");
+    /// <summary>The line of every check that came to nothing (#99): the PC is offline, mostly.</summary>
+    internal const string CheckFailedText = "The check for an update failed.";
+
+    private readonly IUpdateChannelService channels;
+    private readonly IAppUpdaterShell shell;
+    private readonly UpdaterLog log;
+    private readonly IAppReleaseFeed feed;
+    private readonly ILogger _studioLog;
+    private readonly string _pinnedConfigPath;
+
+    // A check is under way: an error the updater reports by itself is taken for that check's.
+    private volatile bool _checking;
 
     // How long a check may hold its turn with no answer of any kind. Longer than electron-updater's own
     // 60 s request timeout: a slow or stalled GitHub then answers with an error first. Let go sooner, the
     // check runs on in Electron's main process, and the next one, perhaps on another channel, would
     // overlap it (see _oneAtATime).
-    private readonly TimeSpan _answerLimit = answerLimit ?? TimeSpan.FromSeconds(90);
+    private readonly TimeSpan _answerLimit;
+
+    /// <param name="logger">Studio's log; null: nothing is written. <paramref name="log"/> is the Updates page's own list.</param>
+    public AppUpdateChecker(
+        IUpdateChannelService channels,
+        IAppUpdaterShell shell,
+        UpdaterLog log,
+        IAppReleaseFeed feed,
+        string? pinnedConfigPath = null,
+        TimeSpan? answerLimit = null,
+        ILogger<AppUpdateChecker>? logger = null)
+    {
+        (this.channels, this.shell, this.log, this.feed) = (channels, shell, log, feed);
+        _studioLog = logger ?? NullLogger<AppUpdateChecker>.Instance;
+        _pinnedConfigPath = pinnedConfigPath ?? Path.Combine(Path.GetTempPath(), "DiffusionNexus.Studio-app-update.yml");
+        _answerLimit = answerLimit ?? TimeSpan.FromSeconds(90);
+
+        // Offline, electron-updater answers with an error event and the call itself never fails. Never unsubscribed: both live as long as the app.
+        log.ErrorReported += error => _studioLog.Warning(_checking ? CheckFailedText : "The update of Studio failed.", error);
+    }
 
     // Whether the updater in Electron's main process is reading our pinned config. It keeps what
     // it was last told, so every check that does not pin has to put the shipped config back.
@@ -93,6 +118,7 @@ public sealed class AppUpdateChecker(
             catch (Exception ex)
             {
                 log.Append($"Install-on-close could not be turned off ({ex.Message}).");
+                _studioLog.Warning("Installing an update on close could not be turned off.", exception: ex);
             }
 
             // Sent on every check. The updater lives in Electron's main process and keeps what it
@@ -125,6 +151,7 @@ public sealed class AppUpdateChecker(
         catch (Exception ex)
         {
             log.MarkCheckFailed(ex.Message);
+            _studioLog.Warning(CheckFailedText, exception: ex);
         }
         finally
         {
@@ -148,16 +175,23 @@ public sealed class AppUpdateChecker(
         // Before the check goes out, so that its answer cannot be missed. An answer logged before
         // this line belongs to an earlier check or download and says nothing about this one.
         log.CheckAnswered += OnAnswered;
+        _checking = true;
         try
         {
             var check = shell.CheckForUpdatesAsync();
             var first = await Task.WhenAny(check, answered.Task, Task.Delay(_answerLimit)).ConfigureAwait(false);
 
             if (first == check) await check.ConfigureAwait(false);
-            else if (first != answered.Task) log.MarkCheckFailed($"The update check did not answer within {_answerLimit.TotalSeconds:0} seconds.");
+            else if (first != answered.Task)
+            {
+                var unanswered = $"The update check did not answer within {_answerLimit.TotalSeconds:0} seconds.";
+                log.MarkCheckFailed(unanswered);
+                _studioLog.Warning(CheckFailedText, unanswered);
+            }
         }
         finally
         {
+            _checking = false;
             log.CheckAnswered -= OnAnswered;
         }
     }
@@ -180,6 +214,7 @@ public sealed class AppUpdateChecker(
         {
             // The plain check still runs, and is right whenever no hotfix was cut after a Preview build.
             log.Append($"The release list could not be read ({ex.Message}); checking the newest release only.");
+            _studioLog.Warning("The list of releases could not be read: the check looks at the newest one only.", exception: ex);
             return null;
         }
     }
@@ -211,6 +246,7 @@ public sealed class AppUpdateChecker(
                 // path, costs this check the right answer -- not the check.
                 _loggedPin = null;
                 log.Append($"{p.Tag} could not be checked directly ({ex.Message}); checking the newest release only.");
+                _studioLog.Warning("The highest release could not be checked directly: the check looks at the newest one only.", p.Tag, ex);
             }
         }
 
@@ -227,6 +263,7 @@ public sealed class AppUpdateChecker(
             catch (Exception ex)
             {
                 log.Append($"The updater could not be pointed back at its own config ({ex.Message}).");
+                _studioLog.Warning("The updater could not be given its own settings back.", exception: ex);
             }
         }
     }

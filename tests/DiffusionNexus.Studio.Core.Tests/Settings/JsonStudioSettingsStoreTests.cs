@@ -22,6 +22,30 @@ public class JsonStudioSettingsStoreTests : IDisposable
     // No real wait between tries: a test that holds the file for good would otherwise wait the store's full retry time.
     private JsonStudioSettingsStore Store() => new(SettingsPath) { RetryWait = (_, _) => Task.CompletedTask };
 
+    // #99: the start goes on with the defaults, and the settings are read again and again.
+    [Theory]
+    [InlineData("{ cut off")]
+    [InlineData("[]")]
+    public async Task Log_AFileThatCannotBeRead_IsOneWarning_UntilItCanBeAgain(string text)
+    {
+        var log = new DiffusionNexus.Studio.Tests.Support.TestLog();
+        var store = new JsonStudioSettingsStore(SettingsPath, log.For<JsonStudioSettingsStore>()) { RetryWait = (_, _) => Task.CompletedTask };
+        await store.LoadAsync();
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(SettingsPath, text);
+        for (var i = 0; i < 5; i++) await store.LoadAsync();
+
+        log.Line("Studio's settings could not be read: every setting is at its default.").Should().Match<DiffusionNexus.Studio.Core.Logging.LogLine>(
+            l => l.Level == DiffusionNexus.Studio.Core.Logging.LineLevel.Warning && l.Detail!.Contains("settings.json"));
+        log.NoMessageHolds("settings.json");
+
+        File.WriteAllText(SettingsPath, "{}");
+        await store.LoadAsync();
+        File.WriteAllText(SettingsPath, text);
+        await store.LoadAsync();
+        log.Messages.Should().HaveCount(2);
+    }
+
     private void WriteFile(string content)
     {
         Directory.CreateDirectory(_dir);

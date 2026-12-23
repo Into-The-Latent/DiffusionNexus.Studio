@@ -70,6 +70,12 @@ public sealed class LogStep
     public void Done(string? result = null, string? detail = null, LogLevel level = LogLevel.Information) =>
         End(level, "done in", result, detail, null);
 
+    /// <summary>
+    /// "X: finished in 0.1 s": it returned, and whoever measures it cannot know whether it did what it was for. What went wrong in it is a
+    /// line of its own.
+    /// </summary>
+    public void Finished() => End(LogLevel.Information, "finished in", null, null, null);
+
     /// <summary>"X: failed after 2.1 s", the exception as detail.</summary>
     public void Failed(Exception? exception = null, string? detail = null, string? result = null) =>
         End(LogLevel.Error, "failed after", result, detail, exception);

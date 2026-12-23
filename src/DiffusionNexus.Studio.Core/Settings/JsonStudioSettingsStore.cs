@@ -3,6 +3,8 @@ using System.Text.Json.Nodes;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Logging;
+using Microsoft.Extensions.Logging;
 
 namespace DiffusionNexus.Studio.Core.Settings;
 
@@ -12,8 +14,12 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// Written to a temp file and moved into place, so a crash mid-write leaves the old file whole.
 /// Register one instance per file: the lock lives in it, and it serialises the reads with the writes.
 /// </summary>
-public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
+/// <param name="logger">Null: nothing is written.</param>
+public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSettingsStore>? logger = null) : IStudioSettingsStore
 {
+    // The settings are read again and again: a file that cannot be used is said once, until it can be again.
+    private readonly FirstOfARow _unread = new();
+
     private const string ChannelKey = "channel";
     private const string SidebarCollapsedKey = "sidebarCollapsed";
     private const string ContentModeKey = "contentMode";
@@ -101,11 +107,18 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             // Unreadable, locked, half-written or not the shape we wrote: start on Stable and say so.
             // Any exception, not a list: JsonNode throws ArgumentException for a duplicate key, and the
             // page must open whatever is in this file.
+            SayUnread(ex);
             return new SettingsLoad(Defaults, WasReset: true, IsUnread: true);
         }
 
         // Not an object at all is not the shape we wrote: start on Stable and say so.
-        if (document is not JsonObject settingsObject) return new SettingsLoad(Defaults, WasReset: true, IsUnread: true);
+        if (document is not JsonObject settingsObject)
+        {
+            SayUnread(null);
+            return new SettingsLoad(Defaults, WasReset: true, IsUnread: true);
+        }
+
+        _unread.Worked();
 
         // The fields are read independently: a broken channel does not cost the sidebar state, and
         // a missing or odd sidebar value is just "open", never a reset (slice 1 files have none).
@@ -138,6 +151,11 @@ public sealed class JsonStudioSettingsStore(string path) : IStudioSettingsStore
             ReadEnum(settingsObject, GalleryLayoutKey, missing: GalleryLayout.Showcase, unusable: GalleryLayout.Showcase),
             ReadGalleryView(settingsObject));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
+    }
+
+    private void SayUnread(Exception? reason)
+    {
+        if (_unread.Failed()) logger?.Warning("Studio's settings could not be read: every setting is at its default.", path, reason);
     }
 
     // The channel is the user's explicit choice and settles a reset, so it may replace an unusable

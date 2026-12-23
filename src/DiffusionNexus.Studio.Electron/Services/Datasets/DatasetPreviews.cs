@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using SkiaSharp;
 
 namespace DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -14,8 +16,10 @@ internal readonly record struct PictureSize((int Width, int Height)? Size, bool 
 /// each: without previews a version of 160 would read and decode 400 MB.
 /// </summary>
 /// <param name="folder">Studio's cache folder for them. May be deleted at any time.</param>
-public sealed class DatasetPreviews(string folder)
+/// <param name="logger">Null: nothing is written.</param>
+public sealed class DatasetPreviews(string folder, ILogger<DatasetPreviews>? logger = null)
 {
+    private readonly ILogger _log = logger ?? NullLogger<DatasetPreviews>.Instance;
     private const int LongSide = 480;
     private const int Quality = 82;
     private static readonly TimeSpan Unused = TimeSpan.FromDays(90);
@@ -112,14 +116,19 @@ public sealed class DatasetPreviews(string folder)
         try
         {
             if (!Directory.Exists(folder)) return;
+
+            var kept = new List<string>();
             foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
             {
-                if (DateTime.UtcNow - file.LastWriteTimeUtc > Unused) TryDelete(file.FullName);
+                if (DateTime.UtcNow - file.LastWriteTimeUtc > Unused && TryDelete(file.FullName) is { } why) kept.Add($"{file.FullName}: {why}");
             }
+
+            if (kept.Count > 0) _log.Warning($"{LogText.Count(kept.Count, "old preview", "old previews")} could not be deleted.", LogText.List(kept));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Next start.
+            _log.Warning("The old previews could not be tidied.", folder, ex);
         }
     });
 
@@ -233,15 +242,18 @@ public sealed class DatasetPreviews(string folder)
         }
     }
 
-    private static void TryDelete(string path)
+    /// <returns>Null: it is gone. Else why not.</returns>
+    private static string? TryDelete(string path)
     {
         try
         {
             File.Delete(path);
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A leftover goes with a later sweep.
+            return ex.Message;
         }
     }
 }

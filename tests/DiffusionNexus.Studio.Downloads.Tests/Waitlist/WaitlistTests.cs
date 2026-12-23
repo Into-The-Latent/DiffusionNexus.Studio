@@ -247,6 +247,36 @@ public sealed class WaitlistTests : IDisposable
         list.Current.Problem.Should().Be("The waitlist could not be read. Its file is kept.");
         File.ReadAllText(_f.File).Should().Be("{ cut off by a kill", "nothing is written until the list changes");
         Directory.GetFiles(Path.GetDirectoryName(_f.File)!).Should().HaveCount(1);
+
+        // #99: the start's line says "finished" either way.
+        _f.Log.Line("The waitlist could not be read.").Should().Match<DiffusionNexus.Studio.Core.Logging.LogLine>(
+            l => l.Level == DiffusionNexus.Studio.Core.Logging.LineLevel.Warning && l.Detail!.Contains("waitlist.json") && l.Detail.Contains("InvalidDataException"));
+        _f.Log.NoMessageHolds("waitlist.json");
+    }
+
+    [Fact]
+    public async Task Log_AnOldListThatCannotBeRead_IsAWarning_AndAMissingOneIsNot()
+    {
+        await _f.StartedAsync();
+        _f.Log.Messages.Should().BeEmpty("there is no old list, as on most PCs");
+
+        using var other = new WaitlistFixture();
+        Directory.CreateDirectory(Path.GetDirectoryName(other.OldFile)!);
+        File.WriteAllText(other.OldFile, "{ cut off");
+        await other.StartedAsync();
+        other.Log.Line("The old app's waitlist could not be read, so nothing of it is brought over.").Detail.Should().Contain("civitai-waitlist.json");
+        other.Log.NoMessageHolds("civitai-waitlist");
+    }
+
+    [Fact]
+    public async Task Log_AStartThatCannotSave_IsAWarning()
+    {
+        WriteOldList(101);
+        _f.BeforeSave = _ => throw new IOException("somebody holds it");
+
+        await _f.StartedAsync();
+
+        _f.Log.Line("The waitlist could not be saved.").Detail.Should().Contain("somebody holds it");
     }
 
     [Fact]

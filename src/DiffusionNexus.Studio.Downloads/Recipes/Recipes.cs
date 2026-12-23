@@ -1,5 +1,8 @@
 using DiffusionNexus.Studio.Civitai;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Downloads.Civitai;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Downloads.Recipes;
 
@@ -20,6 +23,7 @@ public sealed class Recipes : IRecipes
     private readonly CivitaiImageRecipeService _service;
     private readonly RecipeStore _store;
     private readonly TimeProvider _clock;
+    private readonly ILogger _log;
 
     // The loads running now, one per picture. A load is cancelled only when every caller waiting for it gave up.
     private readonly object _gate = new();
@@ -34,8 +38,9 @@ public sealed class Recipes : IRecipes
     /// null answer, brings nothing over.
     /// </param>
     internal Recipes(CivitaiImageRecipeService service, RecipeStore store, TimeProvider clock,
-        Func<CancellationToken, Task<string?>>? oldAppRoot = null)
+        Func<CancellationToken, Task<string?>>? oldAppRoot = null, ILogger<Recipes>? logger = null)
     {
+        _log = logger ?? NullLogger<Recipes>.Instance;
         _service = service;
         _store = store;
         _clock = clock;
@@ -116,12 +121,18 @@ public sealed class Recipes : IRecipes
         try
         {
             var oldRoot = _oldAppRoot is { } find ? await find(ct).ConfigureAwait(false) : null;
-            await OldAppRecipes.CopyAsync(oldRoot, _store.Root, ct,
+            var result = await OldAppRecipes.CopyAsync(oldRoot, _store.Root, ct,
                 copied: id => Changed?.Invoke(id),
                 starting: () => SetBringingOver(true)).ConfigureAwait(false);
+
+            if (result.Copied > 0) _log.Info($"{LogText.Count(result.Copied, "recipe", "recipes")} of the old app brought over");
+            if (result.OwedIds.Count > 0)
+                _log.Warning($"{LogText.Count(result.OwedIds.Count, "recipe", "recipes")} of the old app could not be brought over yet. The next start tries again.", LogText.List(result.OwedReasons));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            if (!ct.IsCancellationRequested) _log.Warning("The old app's recipes could not be brought over. The next start tries again.", exception: ex);
+
             // Not done to the end (the settings could not be read, the disk refused the marker, the start was cancelled): the
             // marker names what is left (no marker: nothing was copied), so the next start goes on from there.
         }

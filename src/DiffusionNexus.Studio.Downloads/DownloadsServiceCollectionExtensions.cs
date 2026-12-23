@@ -84,7 +84,8 @@ public static class DownloadsServiceCollectionExtensions
                     await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false),
                     StudioPaths.HasOwnDataFolder,
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
-            }));
+            },
+            sp.GetService<ILogger<CivitaiWaitlist>>()));
 
         // The recipes of Civitai pictures (#48): one service for the whole app, so one load per picture at a time. Built by
         // hand: its constructor is internal. The store's root is also where a load caches the picture before it is saved.
@@ -102,7 +103,8 @@ public static class DownloadsServiceCollectionExtensions
             async ct => OldAppRecipes.OldRoot(
                 await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false),
                 StudioPaths.HasOwnDataFolder,
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))));
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
+            sp.GetService<ILogger<Recipes.Recipes>>()));
 
         return services;
     }

@@ -32,7 +32,8 @@ public static class HostServiceCollectionExtensions
             sp.GetRequiredService<IUpdateChannelService>(),
             sp.GetRequiredService<IAppUpdaterShell>(),
             sp.GetRequiredService<UpdaterLog>(),
-            sp.GetRequiredService<IAppReleaseFeed>()));
+            sp.GetRequiredService<IAppReleaseFeed>(),
+            logger: sp.GetRequiredService<ILogger<AppUpdateChecker>>()));
 
         // The one list of LoRA cards: the LoRA Viewer and the search read it. It goes out of date when the Settings page
         // changes the LoRA folders (#42).
@@ -52,7 +53,7 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<DatasetExport>();
         services.AddSingleton<IDatasetList, DatasetList>();
         services.AddSingleton<DatasetMediaKeys>();
-        services.AddSingleton(_ => new DatasetPreviews(StudioPaths.DatasetPreviewFolder));
+        services.AddSingleton(sp => new DatasetPreviews(StudioPaths.DatasetPreviewFolder, sp.GetRequiredService<ILogger<DatasetPreviews>>()));
 
         // The gallery's files (#74): the folders themselves are the data, read into memory at the first visit of the page. Their
         // pictures go through the datasets' three media parts above, which only know "a file".
@@ -99,7 +100,8 @@ public static class HostServiceCollectionExtensions
         // way the dataset tiles get theirs, in a cache folder of their own).
         services.AddScoped<Recipes.RecipesSession>();
         services.AddSingleton(sp => new Recipes.RecipePreviews(
-            sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder));
+            sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder,
+            sp.GetRequiredService<ILogger<DatasetPreviews>>()));
 
         // The Gallery (#74): this window's layout, toolbar, selection and items. The files are the one list's.
         services.AddScoped<GallerySession>();

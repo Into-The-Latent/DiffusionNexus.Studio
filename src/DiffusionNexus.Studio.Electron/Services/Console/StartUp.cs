@@ -20,7 +20,8 @@ public static class StartUp
 
     /// <summary>
     /// Starts a part of the start that runs in the background and writes how it ended and how long it took. It begins on the caller's
-    /// thread, as if it was called directly.
+    /// thread, as if it was called directly. <b>A part that returns has "finished", not succeeded:</b> most of them catch their own errors, so
+    /// that Studio starts all the same, and write a warning where they do.
     /// </summary>
     /// <param name="name">What it does, in fixed words.</param>
     /// <returns>For tests. It never faults: nobody waits for it.</returns>
@@ -33,7 +34,7 @@ public static class StartUp
         try
         {
             await part();
-            step.Done();
+            step.Finished();
         }
         catch (OperationCanceledException)
         {

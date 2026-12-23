@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace DiffusionNexus.Studio.Core;
 
@@ -13,7 +14,8 @@ public static class CoreServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddSingleton<IStudioSettingsStore>(_ => new JsonStudioSettingsStore(StudioPaths.SettingsFile));
+        services.AddSingleton<IStudioSettingsStore>(sp => new JsonStudioSettingsStore(
+            StudioPaths.SettingsFile, sp.GetService<ILogger<JsonStudioSettingsStore>>()));
         services.AddSingleton<IUpdateChannelService>(sp => new UpdateChannelService(
             sp.GetRequiredService<IStudioSettingsStore>(),
             () => Environment.GetEnvironmentVariable(UpdateChannelService.EnvironmentVariable)));

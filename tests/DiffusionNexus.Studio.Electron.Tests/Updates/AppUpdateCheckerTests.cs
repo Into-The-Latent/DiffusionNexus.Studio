@@ -34,7 +34,59 @@ public class AppUpdateCheckerTests : IDisposable
 
     private string PinnedPath => Path.Combine(_dir, "pinned.yml");
 
-    private AppUpdateChecker Create() => new(_channels, _shell, _log, _feed, PinnedPath);
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _studioLog = new();
+
+    private AppUpdateChecker Create(TimeSpan? answerLimit = null) =>
+        new(_channels, _shell, _log, _feed, PinnedPath, answerLimit, _studioLog.For<AppUpdateChecker>());
+
+    // ---------- Studio's log (#99): every way a check comes to nothing is one warning ----------
+
+    [Fact]
+    public async Task A_check_that_throws_is_a_warning_in_the_log()
+    {
+        _shell.CheckFailure = new InvalidOperationException("net::ERR_INTERNET_DISCONNECTED at https://x.test/secret");
+
+        await Create().CheckAsync();
+
+        _studioLog.Messages.Should().Equal("The check for an update failed.");
+        _studioLog.Log.Lines[0].Should().Match<DiffusionNexus.Studio.Core.Logging.LogLine>(l => l.Level == DiffusionNexus.Studio.Core.Logging.LineLevel.Warning && l.Detail!.Contains("ERR_INTERNET_DISCONNECTED"));
+        _studioLog.NoMessageHolds("secret");
+    }
+
+    // Offline, electron-updater says it with an event alone.
+    [Fact]
+    public async Task A_check_the_updater_reports_as_failed_is_a_warning_in_the_log()
+    {
+        _shell.CheckGate = new TaskCompletionSource();
+        var check = Create().CheckAsync();
+        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+
+        _log.MarkFailed("net::ERR_INTERNET_DISCONNECTED");
+        await check.WaitAsync(TimeSpan.FromSeconds(5));
+
+        _studioLog.Log.Lines.Select(l => (l.Level, l.Message, l.Detail)).Should().Equal((DiffusionNexus.Studio.Core.Logging.LineLevel.Warning, "The check for an update failed.", "net::ERR_INTERNET_DISCONNECTED"));
+
+        _log.MarkFailed("the download broke off");
+        _studioLog.Messages.Should().Equal("The check for an update failed.", "The update of Studio failed.");
+    }
+
+    [Fact]
+    public async Task A_check_nobody_answers_is_a_warning_in_the_log()
+    {
+        _shell.CheckGate = new TaskCompletionSource();
+
+        await Create(TimeSpan.FromMilliseconds(50)).CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        _studioLog.Line("The check for an update failed.").Detail.Should().Contain("did not answer");
+    }
+
+    [Fact]
+    public async Task A_check_that_works_writes_no_warning()
+    {
+        await Create().CheckAsync();
+
+        _studioLog.Messages.Should().BeEmpty();
+    }
 
     /// <summary>An installed app: electron-builder's app-update.yml is on disk next to it.</summary>
     private string Installed()

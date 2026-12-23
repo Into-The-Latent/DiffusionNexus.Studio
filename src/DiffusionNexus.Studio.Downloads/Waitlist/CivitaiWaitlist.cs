@@ -1,8 +1,11 @@
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Civitai.Models;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads.Civitai;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Downloads.Waitlist;
 
@@ -66,6 +69,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
     private readonly IApiKeys _keys;
     private readonly WaitlistOptions _options;
     private readonly TimeProvider _clock;
+    private readonly ILogger _log;
 
     private readonly Lock _gate = new();
     private List<WaitlistEntry> _entries = [];
@@ -93,8 +97,10 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
         ICivitaiOffers offers,
         IDownloads downloads,
         IApiKeys keys,
-        WaitlistOptions options)
+        WaitlistOptions options,
+        ILogger<CivitaiWaitlist>? logger = null)
     {
+        _log = logger ?? NullLogger<CivitaiWaitlist>.Instance;
         _civitai = civitai;
         _cache = cache;
         _offers = offers;
@@ -158,10 +164,11 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
         {
             document = await WaitlistFile.ReadAsync(_options.File, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // Never emptied and written over: the file stays as it is until the list changes, and is then kept beside it.
             unreadable = true;
+            _log.Warning("The waitlist could not be read.", _options.File, ex);
         }
 
         var entries = document?.Entries.ToList() ?? [];
@@ -208,11 +215,13 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             var path = _options.OldAppFile is { } find ? await find(ct).ConfigureAwait(false) : null;
 
             // Read whether or not a file is found there: either way the old list has been looked at.
-            return path is null ? [] : await WaitlistFile.ReadOldAppAsync(path, ct).ConfigureAwait(false);
+            return path is null ? [] : await WaitlistFile.ReadOldAppAsync(
+                path, ct, ex => _log.Warning("The old app's waitlist could not be read, so nothing of it is brought over.", path, ex)).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // Not asked to the end (the settings could not be read, or the start was cancelled): asked again next time.
+            if (!ct.IsCancellationRequested) _log.Warning("The old app's waitlist could not be looked for. The next start tries again.", exception: ex);
             return null;
         }
     }
@@ -307,6 +316,7 @@ public sealed class CivitaiWaitlist : IWaitlist, IDisposable
             {
                 lock (_gate)
                     _saveProblem = $"The waitlist could not be saved: {ex.Message}";
+                _log.Warning("The waitlist could not be saved.", _options.File, ex);
             }
         }
         finally

@@ -161,6 +161,15 @@ public class StudioLogProviderTests
             (LineLevel.Info, "Reading the folders: done in 2.1 s (5,300 files)", "more"));
     }
 
+    // Whoever measures it cannot know whether it did what it was for.
+    [Fact]
+    public void AStepThatFinished_ClaimsNoSuccess()
+    {
+        Logger().Step("Tidying", clock: _clock).Finished();
+
+        (_log.Lines[1].Level, _log.Lines[1].Message).Should().Be((LineLevel.Info, "Tidying: finished in 0.0 s"));
+    }
+
     [Fact]
     public void AStepThatFails_HasTheExceptionAsDetail()
     {

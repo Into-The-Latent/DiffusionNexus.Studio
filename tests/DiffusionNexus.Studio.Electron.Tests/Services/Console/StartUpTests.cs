@@ -66,7 +66,7 @@ public sealed class StartUpTests : IDisposable
         await StartUp.RunAsync(_services, "Tidying", () => throw new IOException(@"X:\secret name.png"));
         await StartUp.RunAsync(_services, "Bringing over", () => Task.FromCanceled(new CancellationToken(true)));
 
-        _log.Line("Reading the list: done in * s").Level.Should().Be(LineLevel.Info);
+        _log.Line("Reading the list: finished in * s").Level.Should().Be(LineLevel.Info);
         _log.Line("Tidying: failed after * s").Should().Match<LogLine>(l => l.Level == LineLevel.Error && l.Detail!.Contains(@"X:\secret name.png"));
         _log.Line("Bringing over: stopped after * s").Level.Should().Be(LineLevel.Info);
         _log.NoMessageHolds("secret");
