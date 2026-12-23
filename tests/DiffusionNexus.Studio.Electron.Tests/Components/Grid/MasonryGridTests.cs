@@ -392,6 +392,19 @@ public class MasonryGridTests : BunitContext
         Enumerable.Range(1, 3).Select(b => FreeBetween(cut, b, 10, TenColumns)).Should().OnlyContain(free => free <= 32);
     }
 
+    // A filter that hides nothing, or a sort that gives the same order: the very same list, and yet the page goes to its top.
+    [Fact]
+    public async Task TheSamePicturesUnderAnotherFilter_KeepNothingOfTheOldPlace()
+    {
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.StartsAnew, "one"));
+        await Near(cut, 4, 6);
+
+        cut.Render(p => p.Add(g => g.StartsAnew, "two"));
+
+        Drawn(cut).Should().Equal(0, 1);
+        cut.FindAll(".sgrid-block").Skip(2).Should().OnlyContain(b => !b.GetAttribute("style")!.Contains("margin"));
+    }
+
     // The old place was asked for, and its pictures' sizes were still being read.
     [Fact]
     public async Task WhatWasBeingPreparedAtTheOldPlace_IsNotDrawn_WhenTheListStartsAnew()
