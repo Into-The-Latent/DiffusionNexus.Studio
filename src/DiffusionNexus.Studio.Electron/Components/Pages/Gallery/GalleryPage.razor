@@ -63,7 +63,6 @@
         <GalleryToolbar Choices="Session.Choices" OnChange="Session.ChooseAsync" OnTileSize="Session.SetTileSize" OnTileSizeChosen="Session.SaveChoicesAsync" />
         @if (view.Shown.Count > 0)
         {
-            var showcase = Session.Layout == GalleryLayout.Showcase;
             if (_drawn is { } before && !ReferenceEquals(before.Shown, view.Shown)) _othersShownAt = Clock.GetTimestamp();
             _drawn = view;
             <SelectionBar Selection="Session.Selection">
@@ -77,7 +76,7 @@
                 <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
             </SelectionBar>
             <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="ForgetNotes"
-                            Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
+                            Layout="GridLayoutOf(Session.Layout)" Prepare="Session.PrepareAsync"
                             TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync" OnDragOut="_dragOut"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
@@ -139,6 +138,13 @@
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
     private static readonly Func<GalleryItem, double> RatioOf = item => item.AspectRatio;
 
+    private static GridLayout GridLayoutOf(GalleryLayout layout) => layout switch
+    {
+        GalleryLayout.Grid => GridLayout.Grid,
+        GalleryLayout.Masonry => GridLayout.Masonry,
+        _ => GridLayout.Showcase
+    };
+
     private SelectableGrid<GalleryItem>? _grid;
     private (SelectableGrid<GalleryItem> Grid, string Identity)? _placeKeptFor;
 
@@ -198,6 +204,7 @@
             <div class="seg">
                 <button type="button" class="@(Session.Layout == GalleryLayout.Showcase ? "on" : null)" @onclick="() => Session.SetLayoutAsync(GalleryLayout.Showcase)">Showcase</button>
                 <button type="button" class="@(Session.Layout == GalleryLayout.Grid ? "on" : null)" @onclick="() => Session.SetLayoutAsync(GalleryLayout.Grid)">Grid</button>
+                <button type="button" class="@(Session.Layout == GalleryLayout.Masonry ? "on" : null)" @onclick="() => Session.SetLayoutAsync(GalleryLayout.Masonry)">Masonry</button>
             </div>
             <button type="button" class="ga-refresh" disabled="@Session.IsReading" @onclick="Session.RefreshAsync">Refresh</button>
         }

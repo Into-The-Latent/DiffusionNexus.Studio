@@ -1044,6 +1044,9 @@ public sealed class GallerySessionTests : IDisposable
         _settings.SaveError = null;
         await _session.SetLayoutAsync(GalleryLayout.Grid);
         _session.LayoutProblem.Should().BeNull();
+
+        await _session.SetLayoutAsync(GalleryLayout.Masonry);
+        (_session.Layout, _settings.Settings.GalleryLayout).Should().Be((GalleryLayout.Masonry, GalleryLayout.Masonry));
     }
 
     [Fact]
