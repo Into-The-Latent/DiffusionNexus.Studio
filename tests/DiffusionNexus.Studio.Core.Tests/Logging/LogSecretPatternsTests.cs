@@ -45,6 +45,10 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     {
         foreach (var name in Names.SelectMany(Cases))
         {
+            // A name nobody knows, as the value of one that counts: its quotes are part of that value.
+            foreach (var value in Quoted) yield return $"sig=my{name}=\"{value}\"";
+            foreach (var value in Quoted) yield return $"Bearer my{name}='{value}'";
+
             foreach (var sign in new[] { "=", " = ", "= ", " =", "\t=\t", "==" })
             {
                 foreach (var value in Bare) yield return name + sign + value;
@@ -77,6 +81,8 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
                 foreach (var start in new[] { "?", "?a=1&", "?a=1&amp;", "?a=1\\u0026" })
                     yield return $"https://x.test/f{start}{name}={value}";
 
+                // A second name in the value: it ends earlier, and the first one's value goes to its own end all the same.
+                yield return $"https://x.test/f?sig=a:{name}=b,{value}&c=1";
                 yield return $"https://a.test/?next=https%3A%2F%2Fb.test%2F%3Fa%3D1%26{name}%3D{value}%26b%3D2";
                 yield return $"https://a.test/?next=https%3a%2f%2fb.test%2f%3f{name}%3d{value}";
             }
@@ -199,6 +205,7 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     [InlineData("{\"token\":null,\"sig\":5,\"signature\":\"\",\"tokens\":[\"a\",\"b\"]}")]
     [InlineData("https://x.test/f?keyword=cat&monkey=1&design=flat&page_token_count=2&tokens=75")]
     [InlineData("design=flat; assign = 3; max_tokens=75; csrf-token-name=a; key=value; Key = 5")]
+    [InlineData("page-token=5, my-sig=2, trigger_token=sks, X-Auth-Token: a name of its own")]
     [InlineData("The significant signatures of the tokens, a basic model and a bearer")]
     [InlineData(@"C:\Users\somebody\pictures\token=")]
     [InlineData("3 pictures could not be read")]
