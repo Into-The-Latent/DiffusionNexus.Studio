@@ -83,7 +83,10 @@ public sealed class DatasetPreviews(string folder)
         if (_dimensions.TryGetValue(key, out var known) && known.WasRead) return known;
 
         var answer = Measure(media);
-        if (answer.WasRead) _dimensions[key] = answer;
+
+        // Kept only under the key of the very file it is of (#89): the one that was listed may come back. A video's preview picture never is
+        // that file; whoever asks for its size keeps it.
+        if (answer.WasRead && DatasetMediaKeys.IsAsListed(media)) _dimensions[key] = answer;
         return answer;
     }
 

@@ -7,9 +7,13 @@
    (caption, generation info, rating, favourite) decides the panels and tools, never the module. A blurred picture (#89) is drawn
    so, says why, and has a button that asks to show it. *@
 @{
-    // Asked once for the whole render: the picture and whether it is blurred belong together.
+    // Asked once for the whole render, and in this order: the picture, then whether it is blurred. Whoever puts another file into the item
+    // sets its blur first, so a new picture is never drawn without it.
     var current = Current;
-    var (isBlurred, isVideo) = (IsBlurredItem(current), current is { Picture.IsVideo: true });
+    var picture = current?.Picture;
+    var isBlurred = IsBlurredItem(current);
+    var isVideo = picture is { IsVideo: true };
+    var isMissing = IsMissing(isVideo ? null : picture?.Url);
 }
 <div class="viewer @(Session.IsSideHidden ? "side-hidden" : null)" tabindex="0" @ref="_root" @onkeydown="OnKeyAsync">
     <div class="viewer-top">
@@ -44,9 +48,9 @@
                 {
                     @* No video element: it would show its first frame, and play. *@
                 }
-                else if (current is { Picture: { IsVideo: true } video } clip)
+                else if (current is { } clip && isVideo)
                 {
-                    @if (video.Url is { } address)
+                    @if (picture!.Url is { } address)
                     {
                         <video @key="address" class="viewer-video" controls src="@address" title="@clip.Title"></video>
                     }
@@ -57,7 +61,19 @@
                 }
                 else if (current is { } item)
                 {
-                    <div class="@(isBlurred ? "viewer-pic viewer-blur" : "viewer-pic")" style="@PictureStyle(item, isBlurred)" title="@item.Title" @ondblclick="ToggleZoom"></div>
+                    @if (isMissing && !isBlurred)
+                    {
+                        <p class="viewer-empty">@ViewerWords.CannotBeShown</p>
+                    }
+                    else
+                    {
+                        <div class="@(isBlurred ? "viewer-pic viewer-blur" : "viewer-pic")" style="@PictureStyle(item, picture!, isBlurred)" title="@item.Title" @ondblclick="ToggleZoom"></div>
+                    }
+                    @if (picture!.Url is { } source)
+                    {
+                        @* A background says nothing when it cannot be loaded; this one, which nobody sees, does. The browser loads an address once. *@
+                        <img @key="source" class="viewer-probe" hidden alt="" src="@source" @onerror="() => _notLoaded = true" />
+                    }
                 }
                 else
                 {
@@ -69,6 +85,10 @@
                 <div class="viewer-cover">
                     <div class="viewer-why">
                         <p>@ViewerWords.WhyBlurred(isVideo)</p>
+                        @if (isMissing)
+                        {
+                            <p>@ViewerWords.CannotBeShown</p>
+                        }
                         @* The button goes with the blur, so the viewer takes the keyboard focus again. *@
                         <button type="button" class="viewer-show" @onclick="() => { _focusPending = true; Session.RequestUnblur(blurred); }">@(isVideo ? "Show video" : "Show picture")</button>
                     </div>
@@ -186,7 +206,18 @@
         StateHasChanged();
     });
 
-    private string PictureStyle(IViewerItem item, bool isBlurred)
+    // The address on the stage, and whether the browser could not load it. Another one starts anew.
+    private string? _address;
+    private bool _notLoaded;
+
+    private bool IsMissing(string? address)
+    {
+        if (address != _address) (_address, _notLoaded) = (address, false);
+        return _notLoaded;
+    }
+
+
+    private string PictureStyle(IViewerItem item, ViewerPicture picture, bool isBlurred)
     {
         // A new picture starts at Fit, and a blurred one stays there.
         if (isBlurred || !ReferenceEquals(_zoomedItem, item))
@@ -197,9 +228,9 @@
 
         // Asked once: an item may read its file for the answer.
         var ratio = item.AspectRatio is > 0 and var known ? known : 1.0;
-        var fill = item.Picture.Url is { } url
+        var fill = picture.Url is { } url
             ? $"background:url('{url}') center/contain no-repeat"
-            : $"background:linear-gradient(135deg, hsl({item.Picture.PlaceholderHue ?? 0} 32% 40%), hsl({item.Picture.PlaceholderHue ?? 0} 24% 18%))";
+            : $"background:linear-gradient(135deg, hsl({picture.PlaceholderHue ?? 0} 32% 40%), hsl({picture.PlaceholderHue ?? 0} 24% 18%))";
         return string.Create(CultureInfo.InvariantCulture,
             $"aspect-ratio:{ratio};width:calc({ZoomSteps[_zoom]} * min(100cqw, 100cqh * {ratio}));{fill}");
     }

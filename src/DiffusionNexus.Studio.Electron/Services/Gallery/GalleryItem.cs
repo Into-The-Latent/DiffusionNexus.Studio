@@ -14,11 +14,13 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
 {
     /// <param name="Ratio">Null until some size was read. Of a changed file, the one before until its own is read.</param>
     /// <param name="Size">The picture's own, once it was read. A video has none: its preview picture's is not the video's.</param>
-    private sealed record Known(GalleryFile File, double? Ratio, bool IsRead, (int Width, int Height)? Size = null);
+    /// <param name="IsStale">Somebody asked for the size, and it is not this file's: see <see cref="SizeIsStale"/>.</param>
+    private sealed record Known(GalleryFile File, double? Ratio, bool IsRead, (int Width, int Height)? Size = null, bool IsStale = false);
 
     // Replaced as one value, by the list's thread and the threads that read sizes; read by the page.
     private Known _known = new(file, null, false);
     private readonly Lock _reading = new();
+    private volatile bool _sizeAsked;
 
     /// <summary>What Studio knows about the file (#75).</summary>
     /// <param name="Check">The tagger's rating, when it is about the file as it is now.</param>
@@ -46,6 +48,12 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// could not be read: whoever needs the size next asks again.
     /// </summary>
     public bool SizeKnown => Volatile.Read(ref _known).IsRead;
+
+    /// <summary>
+    /// Somebody asked for the size, and the file is another one since, or was another one than the listed when it was read (#89). Whoever
+    /// asked does not ask again: the session reads it.
+    /// </summary>
+    internal bool SizeIsStale => Volatile.Read(ref _known).IsStale;
 
     /// <summary>A video the window cannot play has no address: the viewer says so.</summary>
     public ViewerPicture Picture => new(
@@ -127,7 +135,7 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     internal void Change(GalleryFile file)
     {
         var before = Volatile.Read(ref _known);
-        while (Interlocked.CompareExchange(ref _known, new Known(file, before.Ratio, false), before) is var now && !ReferenceEquals(now, before))
+        while (Interlocked.CompareExchange(ref _known, new Known(file, before.Ratio, false, IsStale: _sizeAsked), before) is var now && !ReferenceEquals(now, before))
             before = now;
     }
 
@@ -140,6 +148,7 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     {
         ArgumentNullException.ThrowIfNull(sizeOf);
 
+        _sizeAsked = true;
         lock (_reading)
         {
             var known = Volatile.Read(ref _known);
@@ -151,8 +160,14 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
                     : null;
                 var answer = picture is null ? new PictureSize(null, WasRead: true) : sizeOf(picture);
 
+                if (!answer.WasRead) return;
+
                 // Nor the size of another file that has its name by now: the next look brings that one (#89).
-                if (!answer.WasRead || !DatasetMediaKeys.IsAsListed(media)) return;
+                if (!DatasetMediaKeys.IsAsListed(media))
+                {
+                    Interlocked.CompareExchange(ref _known, known with { IsStale = true }, known);
+                    return;
+                }
 
                 var ratio = answer.Size is { Width: > 0, Height: > 0 } size ? (double)size.Width / size.Height : UnknownOf(known.File);
 

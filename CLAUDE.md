@@ -224,8 +224,12 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - **A blurred picture** (#89, `IBlurredItem`; an item without it is drawn as ever): the viewer blurs it (`.viewer-blur`, which grows with
     the stage), says why (`ViewerWords`) and has the button "Show picture" / "Show video". While it is blurred there is no zoom, no
     `<video>` element (it would show its first frame), and in place of the generation data one sentence, also when the data is known.
-    **A new panel that says what is in a picture has to be left out for a blurred one too.** The viewer asks for the picture and its
-    flag once per render, so one is never drawn with the other's.
+    **A new panel that says what is in a picture has to be left out for a blurred one too.** The viewer asks once per render, **first for the
+    picture, then for its flag** (review round 2): the session sets the blur before it puts a new file into the item, so whoever reads in
+    this order never draws a new picture without its blur. The tile does the same.
+  - **A picture that cannot be loaded says so** (review round 2 of #89): "This picture cannot be shown right now: its file has changed or is
+    gone." The stage draws a background, which says nothing; a hidden `<img class="viewer-probe">` of the same address does, by Blazor's
+    `@onerror`. The sentence is about one address: another one, or another picture, starts anew.
   - **A note of the viewer is about one picture, or about none** (review round 2 of #77; `ViewerSession.ShowNote(note, about)`): one about a
     picture goes with the first list that does not hold that picture, and is not shown at all when it is not listed any more. Why a
     picture left ("… is hidden by SFW mode"), which `SetItems` writes itself, goes with the very next list, also when the picture is
@@ -491,7 +495,8 @@ index file, and reading writes nothing into them.
     file a search had found made the whole gallery sharp.
   - **What he chose is remembered as the file it was,** by path, size and time (review round 1): another file under the name, also under
     that of a deleted one, is blurred. A file that leaves the list is forgotten, and blurred when it comes back.
-  - A mark ends it: Safe makes it sharp for good, NSFW hides it and forgets that he chose to see it. **What SFW mode hides stays as it was
+  - A mark ends it: Safe makes it sharp for good, NSFW hides it. **Whoever says "NSFW" takes back that he chose to see it** (review round 2):
+    a mark of this or of another window, or a rating; `Judge` forgets it, nobody else. A mark Safe that is taken back does not. **What SFW mode hides stays as it was
     drawn until it has left the screen** (marked or rated NSFW, or the library cannot be asked any more): it is on it until the grid and
     the viewer have the new list. A changed file gets its blur before it is published in its item, and loses it again when it is judged safe.
   - The tile: "Not checked" and a real button "Show" (always there, not only on hover), in the tile's one `TileTool`; a click on the words is one on
@@ -506,6 +511,9 @@ index file, and reading writes nothing into them.
     the read), neither its generation data nor its size is taken, in time or late, and there is no panel. A look at the folders begins,
     which nobody waits for (`GallerySession.LookForAnother`): once for one listed file, and for the same picture not again within 5 s after
     that look ended, or a file that keeps changing would keep the folders busy. One that cannot be opened says why, as ever.
+  - **The size of a file that is another one since is read again by the session** (`GalleryItem.SizeIsStale`, after a look; review round 2), and
+    `Changed` says when the shape is another one: the grid hands a tile over once, and a changed file changes no list. Only a size somebody
+    had asked for.
   - Known limits: the window draws the blur, so the picture's own address still gives the sharp file to whoever asks for it; with 32,000
     files what was sharp in NSFW mode stays so for 2 to 5 frames after the switch, until the new view is made.
 - **The page draws, selects and opens `GalleryView.Shown`, never `Items`.** The session works the view out once per change (the

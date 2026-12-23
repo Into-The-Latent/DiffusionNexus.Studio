@@ -543,6 +543,25 @@ public class GalleryPageTests : BunitContext
         UncheckedLine(cut).Text.Should().Be("3 pictures and 1 video are not checked for NSFW. SFW mode blurs 1 of them.");
     }
 
+    // The list has moved on, and the page has not drawn it yet: the button is about the files its line counted.
+    [Fact]
+    public async Task AFileThatComesBetweenTheLineAndTheClick_StaysBlurred()
+    {
+        var cut = RenderFiveInSfwMode();
+
+        await cut.InvokeAsync(() =>
+        {
+            _fixture.Picture("newest.png", minutes: 9);
+            Task.Run(() => _list.RefreshAsync()).GetAwaiter().GetResult();
+            Session.View!.Shown.Should().HaveCount(4);
+            cut.FindAll(".sgrid-tile").Should().HaveCount(3, "the page waits for this thread");
+            cut.Find(".ga-unblur-all").Click();
+        });
+
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(4));
+        BlurredTiles(cut).Should().Equal("newest.png");
+    }
+
     [Fact]
     public async Task AFileThatComesAfterShowThem_IsBlurred()
     {
@@ -3212,6 +3231,29 @@ public class GalleryPageTests : BunitContext
         Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
         _fixture.PictureMadeWith("a.png", "secret words\nSteps: 8", minutes: 2, width: 30, height: 10);
         return cut;
+    }
+
+    // Review round 2 of #89: the size of the new file is not taken, and the grid never asked again. The tile stayed a square.
+    [Fact]
+    public async Task APictureThatWasSavedOverBeforeItsTileWasDrawn_GetsItsShapeWithTheNextLook()
+    {
+        _fixture.Picture("a.png", minutes: 2);
+        _fixture.Picture("b.png", minutes: 1);
+        var read = Session.SizeOf;
+        var isDone = 0;
+        Session.SizeOf = m =>
+        {
+            if (m.Name == "a.png" && Interlocked.Exchange(ref isDone, 1) == 0) _fixture.Picture("a.png", minutes: 2, width: 40, height: 10);
+            return read(m);
+        };
+        var cut = RenderWithTiles(2);
+        string? Shape() => cut.FindAll(".sgrid-tile")[0].GetAttribute("style");
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        Shape().Should().Contain("width:180px;height:180px");
+
+        await Refreshed(cut);
+
+        Eventually(cut, () => Shape().Should().Contain("width:720px;height:180px"));
     }
 
     [Theory]

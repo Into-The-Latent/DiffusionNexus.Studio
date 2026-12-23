@@ -322,8 +322,6 @@ public sealed class GallerySession(
             _notSaved.Clear();
             _markProblem = null;
 
-            // "NSFW" takes back that he wants to see it, also when the mark itself is taken back later.
-            if (isNsfw == true) Forget(paths);
             foreach (var path in paths) _asked[path] = new Asked(isNsfw, click, null);
             foreach (var item in items) Judge(item);
             if (_view is not null) Rebuild();
@@ -521,6 +519,10 @@ public sealed class GallerySession(
             _asked.TryGetValue(item.Key, out var asked) ? asked.IsNsfw
             : _known is not null && _known.Marks.TryGetValue(item.Key, out var isNsfw) ? isNsfw : null);
         if (isChanged) _verdicts++;
+
+        // Whoever says "NSFW", a mark of any window or a rating, takes back that the user wants to see it here (#89), also when that is taken
+        // back later.
+        if (item.Verdict.IsNsfw) _chosen.Remove(item.Key);
         return isChanged;
     }
 
@@ -795,15 +797,36 @@ public sealed class GallerySession(
     // On any thread. The items are made here and not in a render: there are tens of thousands.
     private void OnListChanged()
     {
+        (GalleryItem Item, double Ratio)[] stale;
         lock (_gate)
         {
             if (_disposed) return;
 
             Rebuild();
+            stale = list.IsReading ? [] : [.. _view!.Items.Where(i => i.SizeIsStale).Select(i => (i, i.AspectRatio))];
         }
 
         // Also when the view is the same: a look began or ended.
         Raise();
+        if (stale.Length > 0) _ = MeasureAgainAsync(stale);
+    }
+
+    /// <summary>
+    /// The sizes somebody asked for, of files that are other ones since (#89). The grid hands a tile over once and does not ask again, and a
+    /// file that changed changes no list: it kept the shape of the file before, or a square.
+    /// </summary>
+    private async Task MeasureAgainAsync((GalleryItem Item, double Ratio)[] stale)
+    {
+        try
+        {
+            await PrepareAsync([.. stale.Select(s => s.Item)], _life.Token);
+        }
+        catch (Exception)
+        {
+            // The window went. A size that could not be read is asked for again after the next look.
+        }
+
+        if (stale.Any(s => s.Item.AspectRatio != s.Ratio)) Raise();
     }
 
     /// <summary>

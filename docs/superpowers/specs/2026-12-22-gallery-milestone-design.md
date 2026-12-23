@@ -509,8 +509,12 @@ Known limits:
 - With 32,000 files, what is on screen in NSFW mode (tiles and the open viewer) stays sharp for 2 to 5 frames, 16 to 67 ms, after the switch
   to SFW mode, because the page works out the new view first; with 306 files for none. The same has held for NSFW-rated tiles since #75.
   Not changed: until that click the user had them sharp on screen himself.
+- Whether a file is still as listed is one question to the disk, without a time limit. On a drive that stops answering at that very moment
+  the panels of other pictures wait until Windows gives up.
+- A mark NSFW that another window sets and takes back before this one has asked the library is never seen here, so the choice to see the
+  picture stays.
 - Until the next look at the folders a tile whose picture was saved over keeps the old picture, or says "No preview" when it was not drawn
-  before, and the viewer's stage is empty. The verdict beside it is about the file before. Opening it starts that look; a tile does not.
+  before, and the viewer says that it cannot be shown right now. The verdict beside it is about the file before. Opening it starts that look; a tile does not.
 - A picture that is saved over again within 5 s after such a look, while it is open, stays without its picture and its data until something
   else looks at the folders: the window's focus, Refresh, or a step to it later.
 - A preview picture that the old app makes anew beside an unchanged video keeps its address, so the one before it is shown.
@@ -539,6 +543,14 @@ After review round 1 (2026-12-22):
 - **The panel beside a safe picture that was saved over showed the new one's prompt,** although the picture itself was not shown any more. Now
   nothing of another file is taken, and opening it starts a look at the folders: the new one is blurred a moment later. That look is
   started once for one listed file, and for the same picture not again within 5 s after it ended.
+
+Review round 2 (2026-12-22):
+
+- **A tile kept the wrong shape in Showcase** when its picture was saved over before it was drawn: the size of another file is not taken, and the
+  grid never asks twice. The session reads the sizes of changed files again after a look, those somebody had asked for.
+- "NSFW" said by another window, or by a rating, did not take back that the user chose to see the picture here.
+- The viewer's stage was empty without a word when a picture could not be loaded, in every module. It says so now.
+- The viewer read the blur before the picture. The other order is pinned by a test whose item changes in the middle of the render.
 
 ### #79 to #84
 
