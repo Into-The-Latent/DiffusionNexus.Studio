@@ -779,6 +779,30 @@ public sealed class AddToDatasetDialogTests : BunitContext
         Directory.EnumerateFiles(_gallery.Root).Should().ContainSingle();
     }
 
+    [Fact]
+    public async Task Move_StoppedWhileItAdds_TakesAwayOnlyWhatHadArrived()
+    {
+        Seed();
+        var cut = await OpenAsync("x.png", "y.png");
+        Choose(cut, ".ad-dataset", "Robot");
+        Move(cut);
+        Add(cut);
+        Eventually(cut, () => cut.FindAll(".clash").Should().HaveCount(2));
+        Do(cut, () => cut.FindAll(".clash-all button").Single(b => b.TextContent == "Override").Click());
+        _sets.Bin.Gate = new SemaphoreSlim(0);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => _sets.Bin.Asked.Count == 1, "the picture that is replaced");
+        Eventually(cut, () => Text(cut, ".dlg-busy").Should().Be("Adding"));
+
+        Do(cut, () => cut.Find(".dlg-cancel").Click());
+        _sets.Bin.Gate.Release(5);
+
+        var end = End(cut)!;
+        (end.Message, end.Arrived).Should().Be(("1 replaced · stopped · 1 moved to the Recycle Bin", 1));
+        end.Problems.Should().BeEmpty();
+        InTheGallery("y.png");
+    }
+
     // What SFW mode hides is never deleted, also when it was shown at "Add".
     [Fact]
     public async Task Move_WhatIsHiddenBeforeItsTurn_StaysInTheGallery()

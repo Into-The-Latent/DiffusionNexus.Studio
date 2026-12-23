@@ -205,7 +205,8 @@ public partial class GalleryPageTests
 
         Eventually(cut, () => cut.Find(".dlg-sum").TextContent.Should().Be("1 picture"));
         AddTo(cut, 1);
-        Eventually(cut, () => InVersion(1).Should().BeEquivalentTo("today.png", "old.png"));
+        Eventually(cut, () => Added(cut).Should().Be("1 added"));
+        InVersion(1).Should().BeEquivalentTo("today.png", "old.png");
     }
 
     [Fact]
@@ -251,6 +252,23 @@ public partial class GalleryPageTests
         Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
         Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
         Docked.Session.HiddenNote.Should().Be("today.png was moved to Robot, V1.");
+    }
+
+    // The dialog gives the focus back to what had it: the menu's entry is gone by then, and the arrow keys went to the grid behind the viewer.
+    [Fact]
+    public void FromTheViewer_TheViewerHasTheFocus_WhenTheDialogOpens()
+    {
+        ADataset();
+        var cut = RenderEight();
+        var viewer = OpenViewer(cut, "today.png");
+        Eventually(viewer, () => Item("today.png").Info.Should().NotBeNull("the viewer is drawn with everything it waits for"));
+        var before = JSInterop.Invocations.Count;
+
+        SendToDataset(viewer);
+        WhereIsAsked(cut);
+
+        JSInterop.Invocations.Skip(before).Select(i => i.Identifier).TakeWhile(i => i != "dnShell.openDialog")
+            .Should().Contain(i => i.EndsWith(".focus", StringComparison.Ordinal));
     }
 
     [Theory]
