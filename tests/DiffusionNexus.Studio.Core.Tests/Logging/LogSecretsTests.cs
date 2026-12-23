@@ -7,7 +7,7 @@ using Xunit;
 namespace DiffusionNexus.Studio.Core.Tests.Logging;
 
 /// <summary>No key gets into the log (#99): neither one that was handed out nor what looks like one by its name.</summary>
-public class LogSecretsTests
+public class LogSecretsTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private readonly LogSecrets _secrets = new();
 
@@ -25,6 +25,7 @@ public class LogSecretsTests
         _secrets.Register("a+b/c=d\"e");
 
         _secrets.Redact("https://x.test/?q=a%2Bb%2Fc%3Dd%22e").Should().Be("https://x.test/?q=***");
+        _secrets.Redact("https://x.test/?q=a%2bb%2fc%3dd%22e").Should().Be("https://x.test/?q=***");
         _secrets.Redact("{\"v\":\"a\\u002Bb/c=d\\u0022e\"}").Should().Be("{\"v\":\"***\"}");
     }
 
@@ -73,6 +74,18 @@ public class LogSecretsTests
     [InlineData("sent [Authorization, Bearer s3cr3t]", "sent [Authorization, Bearer ***")]
     [InlineData("with ApiKey s3cr3t.", "with ApiKey ***")]
     [InlineData("x-api-key: s3cr3t", "x-api-key: ***")]
+    [InlineData("{\"token\":\"s3cr3t\",\"a\":1}", "{\"token\":***,\"a\":1}")]
+    [InlineData("{\"api_key\": \"s3cr3t \\\" and more\", \"a\": 1}", "{\"api_key\": ***, \"a\": 1}")]
+    [InlineData("{'token' : 's3cr3t'}", "{'token' : ***}")]
+    [InlineData("\"{\\\"token\\\":\\\"s3cr3t\\\",\\\"a\\\":1}\"", "\"{\\\"token\\\":***,\\\"a\\\":1}\"")]
+    [InlineData("token: s3cr3t end", "token: *** end")]
+    [InlineData("X-Auth-Token: s3cr3t", "X-Auth-Token: ***")]
+    [InlineData("token=\"s3cr3t without an end\nnext", "token=***\nnext")]
+    [InlineData("\"token\":\"s3cr3t without an end", "\"token\":***")]
+    [InlineData("https://x.test/f?X-Amz-Date=1&X-Amz-Signature=s3cr3t&a=1", "https://x.test/f?X-Amz-Date=1&X-Amz-Signature=***&a=1")]
+    [InlineData("https://x.test/f?Expires=1&Signature=s3cr3t", "https://x.test/f?Expires=1&Signature=***")]
+    [InlineData("https://x.test/f?sv=1&sig=s3cr3t%3D&se=2", "https://x.test/f?sv=1&sig=***&se=2")]
+    [InlineData("\"Authorization\":\"Basic s3cr3t\"", "\"Authorization\":***")]
     public void WhatLooksLikeAKey_IsHiddenWhateverItsValue(string text, string expected) => _secrets.Redact(text).Should().Be(expected);
 
     [Theory]
@@ -89,16 +102,34 @@ public class LogSecretsTests
         _secrets.Redact("").Should().BeEmpty();
     }
 
-    // A pattern that looked for the beginning of a name at every letter took minutes for this.
-    [Fact]
-    public void ALongText_TakesNoTime()
+    // Texts a pattern that goes back and forth takes minutes for. Each has about 2 million characters.
+    [Theory]
+    [InlineData("a", "")]
+    [InlineData("token", "")]
+    [InlineData("key ", "")]
+    [InlineData(" ", "token")]
+    [InlineData("a\\", "token=\"")]
+    [InlineData("\\\"", "\"token\":\"")]
+    [InlineData("\\", "key: '")]
+    [InlineData("a", "token=\\\"")]
+    [InlineData("token\"", "")]
+    [InlineData("Authorization ", "")]
+    [InlineData("Bearer", "")]
+    [InlineData("api_key \t", "")]
+    [InlineData("sig:", "")]
+    [InlineData("%2b", "key%3D")]
+    public void ALongText_TakesNoTime(string again, string first)
     {
-        var text = new string('a', 2_000_000) + " token=s3cr3t";
+        _secrets.Register("made+up/key");
+        var text = first + string.Concat(Enumerable.Repeat(again, 2_000_000 / again.Length)) + "\n token=s3cr3t";
+        _secrets.Redact("token=warm: up");
         var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        _secrets.Redact(text).Should().EndWith(" token=***");
+        var redacted = _secrets.Redact(text);
 
+        output.WriteLine($"{clock.ElapsedMilliseconds} ms");
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
+        redacted.Should().EndWith("\n token=***");
     }
 
     // ---------- whoever hands a key out registers it first ----------
