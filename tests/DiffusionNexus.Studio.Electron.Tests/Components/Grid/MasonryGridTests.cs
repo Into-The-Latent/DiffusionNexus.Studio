@@ -259,6 +259,11 @@ public class MasonryGridTests : BunitContext
             SinkOf(cut, b).Should().Be(laid.Sink);
         }
 
+        // One that was never drawn takes as much room as these on average, without what they share with their neighbours.
+        int[] known = [0, 1, 3, 4, 5, 6, 7];
+        var room = known.Sum(b => Px(cut.Find($".sgrid-block[data-b=\"{b}\"]"), "height")!.Value - RiseOf(cut, b) - SinkOf(cut, b));
+        cut.Find(".sgrid-block[data-b=\"2\"]").GetAttribute("style").Should().Be($"height:{Math.Ceiling(120 * (room / 840.0))}px");
+
         // Far, they take the same room.
         var near = cut.FindAll(".sgrid-block").Skip(3).Take(3).Select(b => b.GetAttribute("style")).ToList();
         await Near(cut, 8, 9);
@@ -285,6 +290,26 @@ public class MasonryGridTests : BunitContext
         SinkOf(cut, 3).Should().Be(third.Sink);
         Px(cut.FindAll(".sgrid-block")[3].Children[0], "top").Should().Be(columns.BoxOf(third.Tiles[0]).Top);
         AreOneWall(Boxes(cut));
+    }
+
+    [Fact]
+    public async Task ABlockLaidOutBackward_StaysOnTheOneAfterIt_WhenItsShapesChange()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 6, 7);
+        await Near(cut, 5, 7);
+        var (before, six) = (Block(cut, 5), Block(cut, 6));
+
+        _shapes["i610"] = 0.45; // in block 5
+        cut.Render();
+
+        Block(cut, 5).Tiles.Should().NotEqual(before.Tiles);
+        Block(cut, 5).Tiles.TakeLast(100).Select(WithoutTop).Should().Equal(before.Tiles.TakeLast(100).Select(WithoutTop), "it is laid out from below");
+        Block(cut, 6).Should().BeEquivalentTo(six);
+        AreOneWall(Boxes(cut));
+
+        // Its box grew upward, and the tops are counted from there.
+        static string WithoutTop(string? style) => Regex.Replace(style!, "top:[^;]*;", "");
     }
 
     // Where two walls meet, the one from above goes on, and the other stays.
@@ -314,7 +339,7 @@ public class MasonryGridTests : BunitContext
         var cut = RenderGrid(items);
         await Near(cut, 7, 8);
         await Near(cut, 4, 8);
-        var (four, five) = (Block(cut, 4), Block(cut, 5));
+        var (four, five, six) = (Block(cut, 4), Block(cut, 5), Block(cut, 6));
         (SinkOf(cut, 5), RiseOf(cut, 6)).Should().Match<(int Sink, int Rise)>(x => x.Sink > 0 && x.Rise == 0);
 
         if (change == "another shape")
@@ -329,6 +354,7 @@ public class MasonryGridTests : BunitContext
 
         Block(cut, 4).Should().BeEquivalentTo(four);
         Block(cut, 5).Should().BeEquivalentTo(five);
+        Block(cut, 6).Tiles.Should().NotEqual(six.Tiles);
         RiseOf(cut, 6).Should().BeGreaterThanOrEqualTo(SinkOf(cut, 5));
         AreOneWall(Boxes(cut));
 

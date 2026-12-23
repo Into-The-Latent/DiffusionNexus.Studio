@@ -80,6 +80,9 @@ public class MasonryLayoutTests
         Places(LayOut(2, 1, 1 / 1.250001, 2)).Last().Span.Should().Be(2, "a lost last digit is no hole");
         Places(LayOut(2, 1, 1 / 1.26, 2)).Last().Should().Be((0, 1, 110, 50));
 
+        // Not the pair's first column either, but the lowest one.
+        Places(LayOut(2, 1 / 1.26, 1, 2)).Last().Should().Be((1, 1, 110, 50));
+
         // The columns end at 110, 160, 172 and 172: the first pair is the lowest and leaves 50 px. The last would leave none, but is not asked.
         Places(LayOut(4, 1, 1 / 1.5, 1 / 1.62, 1 / 1.62, 2)).Last().Should().Be((0, 1, 110, 50));
     }
@@ -226,6 +229,17 @@ public class MasonryLayoutTests
 
         Places(block).Should().Equal((0, 1, 0, 100), (1, 1, 50, 100));
         (block.Height, block.Sink).Should().Be((160, 50));
+    }
+
+    // Landscape pictures alone never ask for the last of three columns. What follows fills it, so what comes before must not.
+    [Fact]
+    public void AColumnWithoutATile_BelongsToTheBlockThatFollows()
+    {
+        var landscapes = LayOut(3, 2, 2, 2);
+        landscapes.Tiles.Should().OnlyContain(t => t.Column == 0 && t.Span == 2);
+
+        MasonryLayout.LayOutBackward(Columns(3), [1, 1, 1, 1], landscapes).Sink.Should().Be(0);
+        Places(MasonryLayout.LayOut(Columns(3), [1], landscapes)).Should().Equal((2, 1, 0, 100));
     }
 
     // Laid out upward from a straight line it is the reversed list upside down.
