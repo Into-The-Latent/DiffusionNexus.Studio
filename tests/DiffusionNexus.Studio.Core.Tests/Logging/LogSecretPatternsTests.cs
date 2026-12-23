@@ -32,8 +32,8 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     ];
     private static readonly string[] After = ["", " ", " end", "\nnext", "\r\nnext", "&a=1", ", a=1", "; a=1", ")", "]", "}", "\"", "'", " token", " key=1", "\\n", "."];
 
-    // Every name as it is listed, in capitals, and with a capital. All three with every surrounding were 8,585,850 texts, with nothing left (review
-    // round 2); that takes a minute and a half, so a run has a third of them, another one for each name.
+    // Every name as it is listed, in capitals, and with a capital. All three with every surrounding are 8,923,980 texts, with nothing left (review
+    // round 2); a run has a third of them, another spelling for each name.
     private static IEnumerable<string> Cases(string name) => [(name.Sum(c => c) % 3) switch
     {
         0 => name,

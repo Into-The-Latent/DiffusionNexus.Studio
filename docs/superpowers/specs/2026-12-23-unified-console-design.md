@@ -72,8 +72,8 @@ a file that survives a crash.
   "monkey:", the path in .NET's "same key" error, the values of `{"key":"Textures"}`. What counts is the value: every key Studio knows is
   registered. The patterns are the second net, and their forms are exact now: whole names in a query, an assignment, JSON or a header, and the
   schemes `Bearer`, `ApiKey`, `Basic`. A pattern finds where a value begins; code finds its end, by its quote and how deep the text is nested.
-  - Proof in place of examples: 8,585,850 built texts (every form, name, spelling and surrounding) with nothing of the value left; a test run
-    has 2.9 million of them. The property found two faults that no example had: a blank behind `?token=`, and a backslash at the end of a value in
+  - Proof in place of examples: 8,923,980 built texts (every form, name, spelling and surrounding) with nothing of the value left; a test run
+    has 3 million of them. The property found two faults that no example had: a blank behind `?token=`, and a backslash at the end of a value in
     JSON nested twice.
   - 2 million hostile characters: 794 ms at most in a Release build, 985 ms in a Debug test run, and twice the text twice the time. A detail is
     cut at 16,000. A line without such a name costs 0.05 µs.

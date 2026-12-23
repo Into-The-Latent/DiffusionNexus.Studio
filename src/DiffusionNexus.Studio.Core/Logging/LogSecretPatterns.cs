@@ -59,7 +59,8 @@ internal static partial class LogSecretPatterns
         var clean = new StringBuilder(text.Length);
         var copied = 0;
 
-        // The end of a value that another name was found in: whatever that one's own value is, everything up to here goes.
+        // The end of a value that another name was found in: that one's own value goes at least as far. (It holds no quote, so whatever is in
+        // quotes begins behind it.)
         var atLeast = 0;
         while (head.Success)
         {
@@ -67,7 +68,6 @@ internal static partial class LogSecretPatterns
             var value = head.Groups["header"].Success ? RestOfLine(text, start)
                 : head.Groups["json"].Success ? InJson(text, start, head.Groups["sign"].ValueSpan[0] == '=', atLeast)
                 : ValueAt(text, start, EndsOf(head), atLeast);
-            if (value.To < atLeast) value = value with { To = atLeast, Next = Math.Max(value.Next, atLeast) };
 
             // 'token=token="…"': the second name has its turn, with what stands before it hidden.
             var next = NextHead(text, value.IsBare ? value.From : value.Next);
