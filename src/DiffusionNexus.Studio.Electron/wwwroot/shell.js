@@ -493,7 +493,8 @@ window.dnShell = (() => {
         },
 
         // The console's lines (#99): new ones are followed only while the list is at its end. Opened details are brought into view, and the
-        // list is at its end after that, or it is not: a long one must not be pushed away by the next line.
+        // list is at its end after that, or it is not: a long one must not be pushed away by the next line. Anything else that changes in the
+        // rows (the switch to SFW mode takes the details and their buttons away) moves nothing: the browser holds the first row in view.
         followEnd(list) {
             if (!list || list.dnFollows) return;
             list.dnFollows = true;
@@ -502,14 +503,15 @@ window.dnShell = (() => {
             const follow = () => { if (atEnd) list.scrollTop = list.scrollHeight; };
             list.addEventListener('scroll', () => { atEnd = isAtEnd(); }, { passive: true });
             new MutationObserver(changes => {
-                if (changes.every(c => c.target !== list)) {
-                    changes[changes.length - 1].target.scrollIntoView({ block: 'nearest' });
+                const opened = changes.flatMap(c => [...c.addedNodes]).find(n => n.classList && n.classList.contains('con-detail'));
+                if (opened && opened.parentElement) {
+                    opened.parentElement.scrollIntoView({ block: 'nearest' });
                     atEnd = isAtEnd();
                     return;
                 }
 
-                // Cleared, or never full: there is no scrolling that would say it.
-                if (list.scrollHeight <= list.clientHeight) atEnd = true;
+                // Cleared, never full, or shorter by now: there is no scrolling that would say it.
+                if (isAtEnd()) atEnd = true;
                 follow();
             }).observe(list, { childList: true, subtree: true });
             new ResizeObserver(follow).observe(list);
