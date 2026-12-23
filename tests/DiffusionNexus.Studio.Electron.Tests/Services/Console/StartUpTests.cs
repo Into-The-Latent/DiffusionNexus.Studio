@@ -83,9 +83,11 @@ public sealed class StartUpTests : IDisposable
 
         _uncaught.OnUnhandled(null, new UnhandledExceptionEventArgs(new InvalidOperationException(@"broke at X:\secret name.png"), isTerminating: true));
 
+        // Read first: every other check gives the background time.
+        var written = Written();
         _log.Line("An error nobody caught ends Studio.").Level.Should().Be(LineLevel.Error);
         _log.NoMessageHolds("secret");
-        Written().Should().Contain("ERR [UncaughtErrors] An error nobody caught ends Studio.").And.Contain(@"    System.InvalidOperationException: broke at X:\secret name.png");
+        written.Should().Contain("ERR [UncaughtErrors] An error nobody caught ends Studio.").And.Contain(@"    System.InvalidOperationException: broke at X:\secret name.png");
     }
 
     [Fact]
@@ -97,8 +99,9 @@ public sealed class StartUpTests : IDisposable
 
         _uncaught.OnUnobserved(null, args);
 
+        var written = Written();
         args.Observed.Should().BeFalse();
-        Written().Should().Contain("ERR [UncaughtErrors] Work in the background failed, and nobody waited for it.").And.Contain(@"X:\secret name.png");
+        written.Should().Contain("ERR [UncaughtErrors] Work in the background failed, and nobody waited for it.").And.Contain(@"X:\secret name.png");
         _log.NoMessageHolds("secret");
     }
 }
