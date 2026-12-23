@@ -297,6 +297,26 @@ public partial class GalleryPageTests
         viewer.Markup.Should().NotContain("Robot");
     }
 
+    // Review round 1: "was not added" was said of a picture that is there.
+    [Fact]
+    public void FromTheViewer_AMoveToWhereThePictureIs_SaysThatItIsThere()
+    {
+        ADataset();
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.PathOf("sets", "Robot", "V1"));
+        _settings.Settings = _settings.Settings with { Imported = _settings.Settings.Imported with { DatasetStoragePath = _fixture.PathOf("sets") } };
+        var cut = RenderWithTiles(1);
+        var viewer = OpenViewer(cut, "old.png");
+
+        SendToDataset(viewer);
+        WhereIsAsked(cut);
+        AddTo(cut, 1, move: true);
+
+        Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Be("old.png is in that version already."));
+        Eventually(cut, () => Added(cut).Should().Be("Nothing to add · 1 in this version already"));
+        InVersion(1).Should().Equal("old.png");
+        _bin.Asked.Should().BeEmpty();
+    }
+
     // The question is in the main window, which comes to the front. One question at a time, whatever it is about.
     [Fact]
     public async Task AnUndockedViewer_AsksWhereToAddInTheMainWindow_OneQuestionAtATime()

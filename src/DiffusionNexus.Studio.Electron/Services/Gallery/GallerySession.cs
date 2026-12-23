@@ -86,7 +86,11 @@ public sealed record GalleryMoveResult(int Moved, IReadOnlyList<GalleryItem> Ref
 /// <param name="Address">The dataset's page with that version open; null while SFW mode hides it.</param>
 /// <param name="Arrived">How many of the files are in the version now.</param>
 /// <param name="WasMove">Their originals were to go.</param>
-public sealed record GalleryAdded(string Message, IReadOnlyList<string> Problems, string? Address, int Arrived, bool WasMove);
+public sealed record GalleryAdded(string Message, IReadOnlyList<string> Problems, string? Address, int Arrived, bool WasMove)
+{
+    /// <summary>How many of the files were in that version before, and were to be moved to where they are.</summary>
+    public int ThereAlready { get; init; }
+}
 
 /// <summary>
 /// The Gallery page's state in one window (#74, scoped): the layout, the toolbar's choices, the selection, the items and what the

@@ -633,7 +633,7 @@
         _added = Session.View is { } view ? (added, view) : null;
 
         // The viewer covers the page's notes. Of a picture that was moved it says so itself (WhyGone).
-        if (inViewer is not null) _followed?.ShowNote(GalleryWords.AddedInViewerText(inViewer.Title, added.Arrived > 0, added.WasMove), inViewer);
+        if (inViewer is not null) _followed?.ShowNote(GalleryWords.AddedInViewerText(inViewer.Title, added), inViewer);
     }
 
     /// <summary>

@@ -543,7 +543,7 @@ else
         var isNothing = result is null && problems.Count == 0 && !work.IsNew;
         await OnDone.InvokeAsync(isNothing ? null : new GalleryAdded(
             GalleryWords.AddedText(message, move?.Moved ?? 0, work.ThereAlready + originals.Own), problems,
-            isHidden ? null : DatasetLinks.Page(work.Dataset.Name, work.Version.Number, "images"), arrived.Count, _isMove));
+            isHidden ? null : DatasetLinks.Page(work.Dataset.Name, work.Version.Number, "images"), arrived.Count, _isMove) { ThereAlready = work.ThereAlready + originals.Own });
     }
 
     private static string MovingText(FileProgress at) => $"Moving {LibraryText.Number(at.Done)} of {LibraryText.Number(at.Total)}…";

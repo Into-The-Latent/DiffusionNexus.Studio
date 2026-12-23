@@ -761,13 +761,14 @@ public sealed class AddToDatasetDialogTests : BunitContext
     {
         Seed();
         _database.Status = DatabaseStatus.Opening;
-        var cut = await OpenAsync("night.png", "old.png");
+        _marks.Rate(_gallery.Picture("rated.png"), "explicit");
+        var cut = await OpenAsync("old.png");
         AskAboutNames(cut);
         Version("Robot", 1).IsNsfw.Should().BeFalse();
 
         _database.Status = DatabaseStatus.Ready;
         _database.RaiseChanged();
-        await Wait.Until(() => Item("night.png").Verdict.IsNsfw, "the library's answer");
+        await Wait.Until(() => Item("rated.png").Verdict.IsNsfw, "the library's answer");
         Add(cut);
 
         End(cut)!.Message.Should().Be("2 added");
@@ -830,6 +831,47 @@ public sealed class AddToDatasetDialogTests : BunitContext
         var problem = end.Problems.Should().ContainSingle().Subject;
         if (mode == ContentMode.Sfw) problem.Should().Be("The version is still marked NSFW.");
         else problem.Should().StartWith("The version is still marked NSFW. The settings of this dataset could not be saved: ");
+        Version("Robot", 1).IsNsfw.Should().BeTrue();
+    }
+
+    // Nothing is on screen of it yet, and nobody would hear of the switch any more.
+    [Fact]
+    public async Task ASwitchToSfwMode_WhileItPrepares_AddsNothing_AndLeavesNoMark()
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "night.png");
+        Choose(cut, ".ad-dataset", "Robot");
+        Choose(cut, ".ad-version", "1");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _datasets.Holds.Enqueue(gate.Task);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        Switch(cut, ContentMode.Sfw);
+
+        gate.SetResult();
+
+        End(cut).Should().BeNull();
+        In("Robot", 1).Should().Equal("old.png");
+        Version("Robot", 1).IsNsfw.Should().BeFalse();
+    }
+
+    // The page is left, and the import has one file on its way: what becomes of the mark is known when that one has arrived.
+    [Fact]
+    public async Task ThePageIsLeft_WhileAnNsfwFileIsAdded_TheMarkStays()
+    {
+        Seed();
+        _marks.Mark(_gallery.Picture("old.png", width: 9, height: 9), true);
+        var cut = await OpenOnWhatIsThereAsync();
+        AskAboutNames(cut);
+        await OverrideUpToTheBinAsync(cut);
+
+        await DisposeComponentsAsync();
+        _sets.Bin.Gate!.Release(5);
+
+        var (arrived, original) = (new FileInfo(_sets.PathOf("Robot", "V1", "old.png")), new FileInfo(Path.Combine(_gallery.Root, "old.png")));
+        await Wait.Until(() => { arrived.Refresh(); return arrived.Exists && arrived.Length == original.Length; }, "the picture");
+
+        // One change of a dataset at a time: after this one, whatever was asked for before is done.
+        await Services.GetRequiredService<DatasetEditor>().ChangeSettingsAsync(_sets.Read("Robot"), _ => { });
         Version("Robot", 1).IsNsfw.Should().BeTrue();
     }
 
@@ -918,6 +960,24 @@ public sealed class AddToDatasetDialogTests : BunitContext
         end.Problems.Should().Equal("1 file could not be moved to the Recycle Bin and is still in your gallery: b.png");
         InTheGallery("b.png");
         In("Tree", 1).Should().Equal("a.png", "b.png");
+    }
+
+    [Fact]
+    public async Task Move_WhatTheRecycleBinRefuses_IsNotNamedInSfwMode_WhenThatHidesIt()
+    {
+        Seed();
+        _sets.Bin.Refused.UnionWith(["a.png", "night.png"]);
+        var cut = await OpenAsync("a.png", "night.png");
+        Choose(cut, ".ad-dataset", "Robot");
+        Move(cut);
+        _sets.Bin.Gate = new SemaphoreSlim(0);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => _sets.Bin.Asked.Count == 1, "the first file");
+
+        Switch(cut, ContentMode.Sfw);
+        _sets.Bin.Gate.Release(5);
+
+        End(cut)!.Problems.Should().Equal("2 files could not be moved to the Recycle Bin and are still in your gallery: a.png and 1 more");
     }
 
     // The gallery may hold the dataset folder itself. The "original" is the version's own picture then.

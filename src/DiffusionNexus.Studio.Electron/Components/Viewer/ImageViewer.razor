@@ -258,8 +258,9 @@
     // to the viewer, or its keys would reach the grid behind it.
     private async Task SendAsync(Destination destination)
     {
+        var item = Current;
         await _root.FocusAsync();
-        Session.RequestSend(destination);
+        if (item is not null) Session.RequestSend(destination, item);
     }
 
     // Only asked for: the star changes when the page has saved it.

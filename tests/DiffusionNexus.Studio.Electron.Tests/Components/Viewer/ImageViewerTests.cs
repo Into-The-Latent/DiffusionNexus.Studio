@@ -553,6 +553,30 @@ public class ImageViewerTests : BunitContext
         sent.Should().Be((Destinations.ImageEditor, items[1]));
     }
 
+    // #80, review round 1: the viewer takes the focus first, and may show another picture by then.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Send_to_asks_about_the_picture_it_was_clicked_on_or_not_at_all(bool moves)
+    {
+        var items = Datasets(3);
+        var session = Session(items, current: 1);
+        List<IViewerItem> sent = [];
+        session.SendRequested += (_, i) => sent.Add(i);
+        var cut = RenderViewer(session);
+        var focus = JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        cut.Find("button.dest-btn").Click();
+        cut.FindAll(".dest-item").Single(i => i.TextContent.Trim() == "Image Editor").Click();
+        sent.Should().BeEmpty("the viewer waits for the focus");
+
+        if (moves) await cut.InvokeAsync(session.Next);
+        focus.SetVoidResult();
+
+        if (moves) await Task.Delay(200);
+        else await Wait.Until(() => sent.Count > 0, "the request");
+        sent.Should().Equal(moves ? [] : [items[1]]);
+    }
+
     [Fact]
     public void Caption_edit_saves_and_reports_it()
     {

@@ -116,8 +116,8 @@ internal static class GalleryWords
         : $"{LibraryText.Number(count)} files changed while they were added and are still in your gallery.";
 
     /// <summary>What the viewer says of its picture, unless that was moved. No name of the dataset: the note may outlast a switch to SFW mode.</summary>
-    public static string AddedInViewerText(string title, bool isAdded, bool wasToMove) =>
-        !isAdded ? $"{title} was not added to the dataset."
-        : wasToMove ? $"{title} was added to the dataset, and is still in your gallery."
+    public static string AddedInViewerText(string title, GalleryAdded added) =>
+        added.Arrived == 0 ? added.ThereAlready > 0 ? $"{title} is in that version already." : $"{title} was not added to the dataset."
+        : added.WasMove ? $"{title} was added to the dataset, and is still in your gallery."
         : $"{title} was added to the dataset.";
 }
