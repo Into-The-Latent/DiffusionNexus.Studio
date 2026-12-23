@@ -5,8 +5,8 @@ namespace DiffusionNexus.Studio.Core.Logging;
 
 /// <summary>
 /// Keeps keys out of the log (#99): the provider sends the message, the detail and an exception's text through <see cref="Redact"/> before
-/// a line is kept or written. A value that was registered is replaced wherever it stands; what looks like a key by its name
-/// ("token=…", "api_key": "…", "Authorization: …") is replaced whatever its value.
+/// a line is kept or written. <b>What counts is the value:</b> every key Studio knows is registered, and is replaced wherever it stands. The
+/// patterns behind it (<see cref="LogSecretPatterns"/>) are the second net, for a key nobody registered.
 /// </summary>
 public sealed partial class LogSecrets
 {
@@ -51,31 +51,10 @@ public sealed partial class LogSecrets
         foreach (var value in _values)
             text = text.Replace(value, Hidden, StringComparison.Ordinal);
 
-        text = AuthorizationHeader().Replace(text, "${name}" + Hidden);
-        text = Scheme().Replace(text, "${name}" + Hidden);
-        return Assignment().Replace(text, "${name}" + Hidden);
+        return LogSecretPatterns.Redact(text);
     }
 
     // "%2B" in an address.
     [GeneratedRegex("%[0-9A-F]{2}", RegexOptions.CultureInvariant)]
     private static partial Regex Escape();
-
-    // Everything up to the end of the line: the header's value may have several parts.
-    [GeneratedRegex(@"(?<name>Authorization\\?[""']?[ \t]*:[ \t]*)[^\r\n]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex AuthorizationHeader();
-
-    // "Bearer abc", "ApiKey abc", "x-api-key: abc".
-    [GeneratedRegex(@"\b(?<name>(?:Bearer|ApiKey)[ \t]+|Api[-_]?Key[ \t]*:[ \t]*)[^\s""'&<>]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Scheme();
-
-    // Every name that ends in one of these: token=, access_token=, electronAuthToken=, key=, api_key=, X-Amz-Signature=, sig=, and the same
-    // as JSON or a header: "token":"x", api_key: x. An address inside another one has %3D for the sign.
-    // No pattern for what stands before the name: looking for its start again and again would take for ever in a long text. For the same
-    // reason a value never gives back what it took ((?>…)). In quotes it goes to the closing one, or without one to the end of the line; a
-    // quote with a backslash before it belongs to a JSON text inside another text.
-    [GeneratedRegex(
-        @"(?<name>(?:token|key|signature|sig)(?:=|%3D|\\?[""']?[ \t]*:[ \t]*))"
-        + @"(?:\\""(?>[^""\\\r\n]*)(?:\\"")?|""(?>(?:[^""\\\r\n]+|\\[^\r\n])*)""?|'(?>(?:[^'\\\r\n]+|\\[^\r\n])*)'?|[^\s""'&<>]+)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Assignment();
 }

@@ -6,8 +6,8 @@ using Xunit;
 
 namespace DiffusionNexus.Studio.Core.Tests.Logging;
 
-/// <summary>No key gets into the log (#99): neither one that was handed out nor what looks like one by its name.</summary>
-public class LogSecretsTests(Xunit.Abstractions.ITestOutputHelper output)
+/// <summary>No key that Studio knows gets into the log (#99). What only looks like one: <see cref="LogSecretPatternsTests"/>.</summary>
+public class LogSecretsTests
 {
     private readonly LogSecrets _secrets = new();
 
@@ -58,78 +58,11 @@ public class LogSecretsTests(Xunit.Abstractions.ITestOutputHelper output)
         _secrets.Redact("abc   def").Should().Be("abc   def");
     }
 
-    [Theory]
-    [InlineData("https://civitai.com/api/download/1?type=Model&token=s3cr3t&format=x", "https://civitai.com/api/download/1?type=Model&token=***&format=x")]
-    [InlineData("https://x.test/f?key=s3cr3t", "https://x.test/f?key=***")]
-    [InlineData("api_key=s3cr3t end", "api_key=*** end")]
-    [InlineData("apikey=s3cr3t", "apikey=***")]
-    [InlineData("APIKEY=s3cr3t", "APIKEY=***")]
-    [InlineData("access_token=s3cr3t#x", "access_token=***")]
-    [InlineData("token=\"s3cr3t with blanks\" end", "token=*** end")]
-    [InlineData("token='s3cr3t with blanks' end", "token=*** end")]
-    [InlineData("https://a.test/?next=https%3A%2F%2Fb.test%3Ftoken%3Ds3cr3t", "https://a.test/?next=https%3A%2F%2Fb.test%3Ftoken%3D***")]
-    [InlineData("Studio.exe /electronPort=8000 /electronAuthToken=s3cr3t /x", "Studio.exe /electronPort=8000 /electronAuthToken=*** /x")]
-    [InlineData("Authorization: Bearer s3cr3t and more", "Authorization: ***")]
-    [InlineData("authorization: s3cr3t\nNext: line", "authorization: ***\nNext: line")]
-    [InlineData("sent [Authorization, Bearer s3cr3t]", "sent [Authorization, Bearer ***")]
-    [InlineData("with ApiKey s3cr3t.", "with ApiKey ***")]
-    [InlineData("x-api-key: s3cr3t", "x-api-key: ***")]
-    [InlineData("{\"token\":\"s3cr3t\",\"a\":1}", "{\"token\":***,\"a\":1}")]
-    [InlineData("{\"api_key\": \"s3cr3t \\\" and more\", \"a\": 1}", "{\"api_key\": ***, \"a\": 1}")]
-    [InlineData("{'token' : 's3cr3t'}", "{'token' : ***}")]
-    [InlineData("\"{\\\"token\\\":\\\"s3cr3t\\\",\\\"a\\\":1}\"", "\"{\\\"token\\\":***,\\\"a\\\":1}\"")]
-    [InlineData("token: s3cr3t end", "token: *** end")]
-    [InlineData("X-Auth-Token: s3cr3t", "X-Auth-Token: ***")]
-    [InlineData("token=\"s3cr3t without an end\nnext", "token=***\nnext")]
-    [InlineData("\"token\":\"s3cr3t without an end", "\"token\":***")]
-    [InlineData("https://x.test/f?X-Amz-Date=1&X-Amz-Signature=s3cr3t&a=1", "https://x.test/f?X-Amz-Date=1&X-Amz-Signature=***&a=1")]
-    [InlineData("https://x.test/f?Expires=1&Signature=s3cr3t", "https://x.test/f?Expires=1&Signature=***")]
-    [InlineData("https://x.test/f?sv=1&sig=s3cr3t%3D&se=2", "https://x.test/f?sv=1&sig=***&se=2")]
-    [InlineData("\"Authorization\":\"Basic s3cr3t\"", "\"Authorization\":***")]
-    public void WhatLooksLikeAKey_IsHiddenWhateverItsValue(string text, string expected) => _secrets.Redact(text).Should().Be(expected);
-
-    [Theory]
-    [InlineData("3 pictures could not be read")]
-    [InlineData(@"X:\pictures\token\key.png")]
-    [InlineData("   at DiffusionNexus.Studio.Core.Settings.ApiKeys.GetAsync(ApiKeyKind kind)")]
-    [InlineData("A key is needed for this download.")]
-    public void OrdinaryText_StaysAsItIs(string text) => _secrets.Redact(text).Should().Be(text);
-
     [Fact]
     public void NoText_IsNoText()
     {
         _secrets.Redact(null).Should().BeNull();
         _secrets.Redact("").Should().BeEmpty();
-    }
-
-    // Texts a pattern that goes back and forth takes minutes for. Each has about 2 million characters.
-    [Theory]
-    [InlineData("a", "")]
-    [InlineData("token", "")]
-    [InlineData("key ", "")]
-    [InlineData(" ", "token")]
-    [InlineData("a\\", "token=\"")]
-    [InlineData("\\\"", "\"token\":\"")]
-    [InlineData("\\", "key: '")]
-    [InlineData("a", "token=\\\"")]
-    [InlineData("token\"", "")]
-    [InlineData("Authorization ", "")]
-    [InlineData("Bearer", "")]
-    [InlineData("api_key \t", "")]
-    [InlineData("sig:", "")]
-    [InlineData("%2b", "key%3D")]
-    public void ALongText_TakesNoTime(string again, string first)
-    {
-        _secrets.Register("made+up/key");
-        var text = first + string.Concat(Enumerable.Repeat(again, 2_000_000 / again.Length)) + "\n token=s3cr3t";
-        _secrets.Redact("token=warm: up");
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-
-        var redacted = _secrets.Redact(text);
-
-        output.WriteLine($"{clock.ElapsedMilliseconds} ms");
-        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
-        redacted.Should().EndWith("\n token=***");
     }
 
     // ---------- whoever hands a key out registers it first ----------
