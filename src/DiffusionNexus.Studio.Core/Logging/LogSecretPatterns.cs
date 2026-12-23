@@ -12,7 +12,8 @@ namespace DiffusionNexus.Studio.Core.Logging;
 /// everything goes to the end of the line. In JSON only the value goes, so it keeps its shape.</item>
 /// <item>Names that are words elsewhere (<c>token</c>, <c>key</c>, <c>sig</c>, <c>password</c>, …): in an address's query only, <c>?token=…</c>,
 /// also when the address stands encoded inside another one. "token=sks woman" is a prompt and stays.</item>
-/// <item><c>Bearer</c> with a run of at least 16 characters of a token.</item>
+/// <item><c>Bearer</c> with a run of at least 16 characters of a token, <b>where a value begins</b>: at the start of a line, behind a quote,
+/// <c>,</c>, <c>[</c>, <c>(</c>, <c>:</c> or <c>=</c>. "Shield Bearer Illustrious_v2_final.safetensors" is a file.</item>
 /// <item>Two shapes that are a key by themselves: a Hugging Face token and a JWT. A Civitai key looks like any hash.</item>
 /// </list>
 /// </summary>
@@ -30,6 +31,9 @@ internal static partial class LogSecretPatterns
     // A blank within the line, whatever Unicode has for one, or as a JSON string writes it.
     private const string Blank = @"(?:[\s\u200B\uFEFF-[\r\n]]|\\{1,7}(?:t|u00a0))";
 
+    // Where a value begins, in front of the word that is looked at: also at a line, or a quote, of a JSON string.
+    private const string Begin = @"(?:^|[\r\n""',\[(:=]|\\[nr]|\\u002[27])" + Blank + "*";
+
     // A quote as it may stand in a text, or in a JSON string: ", \", \u0022.
     private const string QuoteSign = @"(?:\\{0,7}[""']|\\{1,7}u002[27])";
 
@@ -37,7 +41,7 @@ internal static partial class LogSecretPatterns
         @"(?<query>(?:[?&]|&amp;|\\u0026)" + WordsElsewhere + "=)"
         + "|(?<encoded>%(?:3F|26|23)(?:" + WordsElsewhere + "|" + OnlySecrets + ")%3D)"
         + "|" + Word + "(?:(?<secret>" + OnlySecrets + ")(?<close>" + QuoteSign + ")?(?<index>" + Blank + @"*\])?" + Blank + "*(?<sign>=>|[:=]+)" + Blank + "*"
-        + "|(?<bearer>Bearer" + Blank + @"+)(?=(?>(?:[a-z0-9._~+/=-]|\\{1,7}(?:u002b|/)){16})))"
+        + "|(?<bearer>Bearer(?<=" + Begin + "Bearer)" + Blank + @"+)(?=(?>(?:[a-z0-9._~+/=-]|\\{1,7}(?:u002b|/)){16})))"
         + "|(?<hugging>(?-i:hf_[A-Za-z0-9]{20}))"
         + "|(?<jwt>(?-i:eyJ))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
@@ -46,6 +50,8 @@ internal static partial class LogSecretPatterns
     // One of these is in every head. Most lines hold none, and looking for them costs next to nothing.
     private static readonly SearchValues<string> Parts = SearchValues.Create(
         ["token", "key", "auth", "sig", "secret", "password", "x-amz-", "bearer", "hf_", "eyJ"], StringComparison.OrdinalIgnoreCase);
+
+    private static readonly SearchValues<char> OfWords = SearchValues.Create("abcdefghijklmnopqrstuvwxyz-/_.");
 
     // More than stands before that part in the longest head.
     private const int LongestStart = 48;
@@ -81,6 +87,9 @@ internal static partial class LogSecretPatterns
             else if (head.Groups["bearer"].Success)
             {
                 to = EndOfToken(text, start);
+
+                // "Bearer authentication/authorization is not supported": words, and no token has so many letters without one large or a digit.
+                if (!text.AsSpan(start, to - start).ContainsAnyExcept(OfWords)) to = from;
             }
             else if (head.Groups["hugging"].Success)
             {
@@ -140,8 +149,8 @@ internal static partial class LogSecretPatterns
 
         if (text[start] is '[' or '{') return (start, EndOfBrackets(text, start));
 
-        // A list that was hidden already.
-        if (text.AsSpan(start).StartsWith(LogSecrets.Hidden)) return (start, start);
+        // Hidden already, by its value or as a list. What still stands behind it belongs to the secret.
+        if (text.AsSpan(start).StartsWith(LogSecrets.Hidden) && IsEndOfValue(text, start + LogSecrets.Hidden.Length)) return (start, start);
 
         var word = start;
         while (word < text.Length && (char.IsAsciiLetterOrDigit(text[word]) || text[word] is '-' or '+' or '.')) word++;

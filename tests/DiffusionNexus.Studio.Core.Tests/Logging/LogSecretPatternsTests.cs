@@ -111,6 +111,15 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
         }
     }
 
+    // "Bearer" counts where a value begins, and nowhere else.
+    private static readonly string[] BeforeBearer =
+    [
+        "", " ", "\u00a0", "\t", "a\n", "a\r\n  ", "\"", "'", "\" ", "\\\"", "\\u0022", "\\u0027", "[", "[ ", "(", "[Authorization, ", "Authorization,", "value: ", "value:", "value:\u00a0", "value:\\t", "value:\\u00a0", "value=", "value = ",
+        "{\"error\":\"first line\\n", "{\"error\":\"first line\\r\\n ", "'Accept': 'x', '"
+    ];
+
+    private static IEnumerable<string> Bearers() => ByThemselves().Where(t => t.StartsWith("bearer", StringComparison.OrdinalIgnoreCase));
+
     private static IEnumerable<string> ByThemselves()
     {
         foreach (var scheme in new[] { "Bearer", "bearer", "BEARER" })
@@ -129,14 +138,15 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
         yield return $"eyJ{Head}.e30.{Tail}";
     }
 
-    public static TheoryData<string> Forms => ["assignments", "json", "addresses", "by themselves"];
+    public static TheoryData<string> Forms => ["assignments", "json", "addresses", "by themselves", "bearer"];
 
     // The proof in place of examples: every form with every surrounding.
     [Theory]
     [MemberData(nameof(Forms))]
     public void WhatCanOnlyBeAKey_NeverSurvives(string form)
     {
-        var forms = form switch { "assignments" => Assignments(), "json" => InJson(), "addresses" => InAddresses(), _ => ByThemselves() };
+        var forms = form switch { "assignments" => Assignments(), "json" => InJson(), "addresses" => InAddresses(), "bearer" => Bearers(), _ => ByThemselves().Except(Bearers()) };
+        var beginnings = form == "bearer" ? BeforeBearer : Before;
         var built = 0;
         var isAll = Environment.GetEnvironmentVariable("STUDIO_TESTS_ALL_SECRETS") == "1";
         var left = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -145,11 +155,11 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
         // A run takes two of the endings for each core and beginning, other ones each time; with the variable all of them (30 million texts).
         Parallel.ForEach(forms, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 4) }, (core, _, number) =>
         {
-            for (var b = 0; b < Before.Length; b++)
+            for (var b = 0; b < beginnings.Length; b++)
             {
                 for (var a = 0; a < (isAll ? After.Length : 2); a++)
                 {
-                    var (before, after) = (Before[b], After[(int)((number + b + a) % After.Length)]);
+                    var (before, after) = (beginnings[b], After[(int)((number + b + a) % After.Length)]);
                     Interlocked.Increment(ref built);
                     var text = before + core + after;
                     var redacted = LogSecretPatterns.Redact(text);
@@ -184,7 +194,12 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     [InlineData("{\"next\":\"https://x.test/?a=1\\u0026token=S3CR3T\\u0026b=2\",\"c\":1}", "{\"next\":\"https://x.test/?a=1\\u0026token=***\\u0026b=2\",\"c\":1}")]
     [InlineData("https://a.test/?next=https%3A%2F%2Fb.test%3Ftoken%3DS3CR3T%26a%3D1&b=2", "https://a.test/?next=https%3A%2F%2Fb.test%3Ftoken%3D***%26a%3D1&b=2")]
     [InlineData("https://x.test/f?X-Amz-Date=1&X-Amz-Credential=S3CR3T%2F2026&X-Amz-Signature=S3CR3T", "https://x.test/f?X-Amz-Date=1&X-Amz-Credential=***&X-Amz-Signature=***")]
-    [InlineData("sent with Bearer 0123456789abcdef yesterday", "sent with Bearer *** yesterday")]
+    [InlineData("sent with: Bearer 0123456789abcdef yesterday", "sent with: Bearer *** yesterday")]
+    [InlineData("[Authorization, Bearer 0123456789abcdef]", "[Authorization, Bearer ***]")]
+    [InlineData("\"Bearer abcdefghijklmnoP\"", "\"Bearer ***\"")]
+    [InlineData("{\"api_key\": *** S3CR3T, \"a\": 1}\nnext", "{\"api_key\": ***\nnext")]
+    [InlineData("{\"api_key\": ***S3CR3T}", "{\"api_key\": ***")]
+    [InlineData("{\"api_key\": ***, \"a\": 1}", "{\"api_key\": ***, \"a\": 1}")]
     [InlineData("hf_abcdefghijklmnopqrst was refused", "*** was refused")]
     [InlineData("(eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc-_9)", "(***)")]
     public void HowMuchGoes(string text, string expected) => LogSecretPatterns.Redact(text).Should().Be(expected);
@@ -204,6 +219,13 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     [InlineData("401 (Unauthorized). WWW-Authenticate: Bearer realm=\"civitai\", error=\"invalid_token\"")]
     [InlineData("{\"error\":\"invalid_token\",\"error_description\":\"Bearer token is missing or expired\"}")]
     [InlineData("A Basic scheme was expected. Basic authentication is not supported. Bearer authentication failed for host civitai.com")]
+    [InlineData(@"E:\Loras\Shield Bearer Pony.safetensors")]
+    [InlineData(@"E:\Loras\Bearer Illustrious_v2_final.safetensors, Standard Bearer Illustrious_v2_final.safetensors")]
+    [InlineData("a torch bearer photorealistic_lighting, 8k, Torch Bearer Photorealistic_Lighting_V2")]
+    [InlineData("Bearer authentication/authorization is not supported by huggingface.co")]
+    [InlineData("{\"error\":\"Bearer authentication/authorization is not supported\"}")]
+    [InlineData("value: Bearer 0123456789abcde")]
+    [InlineData("hf_abcdefghijklmnopqrs is one too short")]
     [InlineData("The JSON value could not be converted. Unexpected character after token = 5, path 'a'")]
     [InlineData("Model signature = v_prediction, sig = 0.03, 20 steps, sampler = euler")]
     [InlineData("Method GetTokens(token = null) failed, cancellationToken=System.Threading.CancellationToken, token=System.Threading.CancellationToken")]
@@ -268,7 +290,7 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     {
         { "", "a" }, { "", "token" }, { "", "api_key" }, { "", "api_key " }, { "", "api_key=" }, { "", "api_key\"" }, { "", "\"api_key\"" }, { "", "\"api_key\":" }, { "", "\"api_key\":5" }, { "", "\"api_key\":[" },
         { "\"api_key\":[", "\\" }, { "\"api_key\":[", "\"" }, { "\"api_key\":\"", "\\\"" }, { "", "\"api_key\":\"\"" }, { "api_key", " " }, { "api_key", "\\" }, { "", "authorization" }, { "", "Authorization\n" }, { "", "Bearer " },
-        { "Bearer", " " }, { "", "Bearer abc\\u002b" }, { "", "Bearer aaaaaaaaaaaaaaa " }, { "", "?key=" }, { "?key=", "\\" }, { "?key=", "%2b" }, { "", "%3Fkey%3D" }, { "", "hf_" }, { "hf_", "a" }, { "", "eyJ" }, { "", "eyJ." }, { "", "eyJa.b" },
+        { "Bearer", " " }, { "", "Bearer abc\\u002b" }, { "", ":Bearer " }, { ":", " \\t" }, { "", ":Bearer aaaaaaaaaaaaaaaa " }, { "", "Bearer aaaaaaaaaaaaaaa " }, { "", "?key=" }, { "?key=", "\\" }, { "?key=", "%2b" }, { "", "%3Fkey%3D" }, { "", "hf_" }, { "hf_", "a" }, { "", "eyJ" }, { "", "eyJ." }, { "", "eyJa.b" },
         { "eyJa.", "eyJ" }, { "", "\\neyJ" }, { "", "\\u0022" }, { "", "\\" }, { "", "x-amz-" }, { "", "sig" }
     };
 
@@ -277,7 +299,7 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     [MemberData(nameof(Hostile))]
     public void ALongText_TakesNoTime(string first, string again)
     {
-        var text = new StringBuilder(first).Insert(first.Length, again, 2_000_000 / again.Length).Append("\n ?token=s3cr3t").ToString();
+        var text = new StringBuilder(first).Insert(first.Length, again, 2_000_000 / again.Length).Append(" Bearer a\n ?token=s3cr3t").ToString();
         LogSecretPatterns.Redact("?token=warm-up");
         var clock = Stopwatch.StartNew();
 
