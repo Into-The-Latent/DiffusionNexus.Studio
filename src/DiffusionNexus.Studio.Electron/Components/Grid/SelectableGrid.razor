@@ -831,9 +831,7 @@
 
             var end = b;
             while (IsNew(end + 1)) end++;
-
-            // Not in a group's first blocks, when what is after them is only an older wall: they go down through it.
-            if (WallOf(blocks, b - 1) is null && (b > 0 || IsOnThePage(blocks, end + 1)))
+            if (WallOf(blocks, b - 1) is null)
             {
                 for (var up = end; up > 0 && up >= b && WallOf(blocks, up + 1) is { } after; up--)
                     LayOut(columns, blocks[up], ShapesOf(blocks[up]), after: after.Laid);

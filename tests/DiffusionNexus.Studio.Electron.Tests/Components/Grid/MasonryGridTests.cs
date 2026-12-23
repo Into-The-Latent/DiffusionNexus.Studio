@@ -377,18 +377,30 @@ public class MasonryGridTests : BunitContext
     public async Task OnlyTheWallThatIsReached_IsForgotten()
     {
         var cut = RenderGrid(Some(1200));
-        await Near(cut, 6, 7);
         await Near(cut, 3, 4);
-        await Near(cut, 4, 5);
-        var (six, seven) = (cut.FindAll(".sgrid-block")[6].GetAttribute("style"), cut.FindAll(".sgrid-block")[7].GetAttribute("style"));
+        await Near(cut, 7, 8);
+        await Near(cut, 5, 8); // 5 and 6 go on from 4, and 7 stays, because it is on the page: two walls, 3 to 6 and 7 to 8
 
-        // Block 5 has reached 6 and 7 already; from the top 2 reaches 3 to 5.
-        six.Should().NotContain("margin");
-        seven.Should().NotContain("margin");
-        await Near(cut, 8, 9);
         await Near(cut, 1, 2);
-        cut.FindAll(".sgrid-block").Skip(3).Take(3).Should().OnlyContain(b => !b.GetAttribute("style")!.Contains("margin"));
-        cut.FindAll(".sgrid-block")[8].GetAttribute("style").Should().Contain("margin", "it is of another wall");
+        IsLaidOut().Should().Equal(true, true, true, false, false, false, false, true, true, false);
+
+        await Near(cut, 3, 6);
+        IsLaidOut().Should().Equal(true, true, true, true, true, true, true, false, false, false);
+
+        IEnumerable<bool> IsLaidOut() => cut.FindAll(".sgrid-block").Select(b => b.GetAttribute("style")!.Contains("margin"));
+    }
+
+    // It was on the page a moment ago, but the page has gone elsewhere.
+    [Fact]
+    public async Task AWallThatHasLeftThePageInTheSameStep_GivesWay()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 4, 6);
+
+        await Near(cut, 2, 3);
+        await Near(cut, 3, 5);
+
+        Enumerable.Range(3, 2).Select(b => FreeBetween(cut, b)).Should().OnlyContain(free => free <= 49);
     }
 
     // What is on the page stays, and with it the seam, also when only the end of that wall is there.
@@ -679,6 +691,21 @@ public class MasonryGridTests : BunitContext
         _selection.SelectedInOrder.Should().Equal(Some(363).Skip(3));
         cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "a", CtrlKey = true });
         _selection.Count.Should().Be(500);
+    }
+
+    // A flat picture in one column is 30 px high at the smallest size: the parts of a tile that lie one above the other have no room there.
+    [Fact]
+    public void TheStyleSheet_MakesRoomInALowTile()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        var css = Regex.Replace(File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "app.css")), @"\s+", " ");
+
+        css.Should().Contain(".sgrid-masonry .ga-tile { container-type: size; }")
+            .And.Contain("@container (max-height: 40px) { .sgrid-masonry .ga-name { display: none; } }")
+            .And.Contain("@container (max-height: 52px) { .sgrid-masonry .ga-tile .chip.nsfw { right: 34px; } }")
+            .And.Contain("@container ((max-height: 52px) or ((max-height: 82px) and (max-width: 200px))) { .sgrid-masonry .ga-not-checked { display: none; } }")
+            .And.Contain("@container (max-height: 125px) { .sgrid-masonry .ga-blur .ds-film, .sgrid-masonry .ga-blur .ds-thumb .ds-nopic { visibility: hidden; } }");
     }
 
     // The style sheet's half. What it does was seen in a browser (plan of #84, task 5).

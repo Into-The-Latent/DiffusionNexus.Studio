@@ -6413,6 +6413,41 @@ button.rp-title:hover {
     padding-top: 18cqh;
 }
 
+/* A flat picture that gets one column of the wall is as low as a quarter of it: 30 px at the smallest size. The parts of a tile that lie
+   one above the other elsewhere have no room for that. */
+.sgrid-masonry .ga-tile {
+    container-type: size;
+}
+
+/* "MKV" and "No preview" leave the room to the words and the button. The video's mark and the name stay. */
+@container (max-height: 125px) {
+    .sgrid-masonry .ga-blur .ds-film,
+    .sgrid-masonry .ga-blur .ds-thumb .ds-nopic {
+        visibility: hidden;
+    }
+}
+
+/* The name would stand on the checkbox. The tooltip has it. */
+@container (max-height: 40px) {
+    .sgrid-masonry .ga-name {
+        display: none;
+    }
+}
+
+/* The badge beside the star, not behind it. */
+@container (max-height: 52px) {
+    .sgrid-masonry .ga-tile .chip.nsfw {
+        right: 34px;
+    }
+}
+
+/* Only the button, whose tooltip says why the picture is blurred: the words would stick out, or lie under the mark of a video in one column. */
+@container ((max-height: 52px) or ((max-height: 82px) and (max-width: 200px))) {
+    .sgrid-masonry .ga-not-checked {
+        display: none;
+    }
+}
+
 /* Only the button takes the mouse: a click on the words is one on the tile. */
 .ga-cover {
     position: absolute;
