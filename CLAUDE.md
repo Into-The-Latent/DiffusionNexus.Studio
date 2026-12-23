@@ -171,6 +171,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     checkbox; Ctrl+A, Esc, Ctrl+C; double-click opens; a click on empty space does nothing.
   - The grid gets the visible items (already through `ContentRules`) and calls `SetItems`, so hidden
     items leave the selection. Layouts: Grid, Showcase (masonry comes in slice 7).
+  - **Two callbacks for the module's own keys, both optional** (#79): `OnCopy` (Ctrl+C, only with a selection) and `OnOtherKey` (every key the
+    grid has no use for, without Ctrl or Alt: Delete, 1/2/3). A grid whose page passes neither does nothing for them. `OnOtherKey` comes for
+    every key that is held; a page with many tiles passes it an `EventCallback` without a receiver, as the Gallery does, or each one draws
+    the page. The grid hears the keys of everything inside it: a text box in a tile would need its Ctrl+C for itself.
   - Buttons inside a tile go in `TileTool`, so they never select the tile. A tile's buttons share one
     `TileTool` (with ~1,800 LoRA cards, one per button was ~5,400 components more).
   - The grid caches each item's click, double-click and checkbox handlers while the item is in `Items`
@@ -242,6 +246,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     no panel. A row only for what was read, never an "unknown"; blank text is nothing; `Note` is one sentence in place of all rows.
     CFG, guidance and denoise have up to three decimals and no zeros nobody wrote; `NaN` and infinities are no value
     (`GenerationInfo.IsNumber`). `GenerationLora.Weights` comes ready for the screen ("0.80").
+  - An item that is an `IDeletableItem` has "Delete…" and key Delete in the viewer (datasets, and the Gallery since #79). They only ask; the page's
+    dialog lies above the docked viewer, and for an undocked one the main window comes to the front.
   - `CopyButton` says "Copied", or "Not copied" when the clipboard throws: an error nobody catches in an event handler stops the window.
   - Key M and "Hide details" hide the side for as long as the viewer is open, in both windows (`ViewerSession.IsSideHidden`); nothing
     is saved. The side is only out of sight, so
@@ -253,7 +259,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - Grid and viewer follow each other. A different list (another dataset version) closes the viewer: the
     link lives in the component that owns the grid.
   - `ViewerSession` is shared by two Blazor sessions; events are marshalled with `InvokeAsync` (the link's
-    dispatcher). `ElectronDetection.IsActive` is the safe Electron check (the library's throws in tests).
+    dispatcher). `ElectronDetection.IsActive` is the safe Electron check (the library's throws in tests); it is about the build, not
+    about whether Electron runs (#79).
 - **Downloads in the shell** (#43): the footer's `DownloadsFooterCell` (what downloads, left, speed, "N failed"; it renders
   itself on the queue's events; it counts every job and every waitlist entry, #65) opens `DownloadsPanel`, a column right of `<main>` in `.body` (390 px, 340 px under
   1,100 px), per window through `DownloadsPanelState`. `MainLayout` renders the one `DownloadDialog` while `DownloadPrompt`
@@ -615,7 +622,33 @@ index file, and reading writes nothing into them.
   - "Favorites only" is a filter like the others: counted ("N without a star"), saved (`galleryView.favoritesOnly`), undone by "Show
     all". Only while it is on do the favorites belong to the `Basis`: otherwise a star arranges nothing anew.
   - The bar's button gives stars to a mixed selection (`FavoriteToggle`); "Select N favorites" selects those that are shown.
-- Not there yet: deleting and copying (#79), "Add to" (#80).
+- **Deleting** (#79, plan `docs/superpowers/plans/2026-12-22-gallery-delete-explorer-copy.md`) moves files to the Recycle Bin, one after the other,
+  and never deletes for good: `GalleryPage` asks (`GalleryDeleteDialog`), `GallerySession.DeleteAsync` takes only what is shown,
+  `IGalleryList.DeleteAsync` does it through `IRecycleBin`.
+  - **The list owns it**, for the reason it owns the favorites: a look that had listed a folder before must not bring a file back. The list notes for
+    each moved file how many looks had begun (`_moved`), and a look drops those that were moved since it began. A later file of the name
+    is shown by the next look.
+  - It gives the bin nothing that is not in `Current.Files` when its turn comes, and never a folder. What the bin refuses stays listed and is
+    returned. A file somebody else deleted meanwhile is neither: it is not "still in your gallery", and the look that follows takes it out.
+  - **What SFW mode or a filter hides is never deleted, also when it was selected a moment ago** (`GallerySession.OnlyShown`). The open question
+    follows the mode: its number is of the files that are still shown, and it goes when none is. In the sentence about what could not be
+    moved a hidden file has no name; it is counted in "and N more".
+  - The star and the NSFW mark go with the file, so the next one of that name starts clean; neither failing is said. The marks are taken back
+    after the call returned (an import may hold the library for seconds), and marks that were asked for before are saved first. The
+    tagger's rating stays: it belongs to a file's size and time.
+  - The session knows what it sent to the bin **before** it is sent: the viewer asks why a picture left while the call still runs.
+  - The answer's place is taken by "Cancel" and then "Close", so neither takes a click within 400 ms after it.
+- **"Show in Explorer"** (#79) opens one window per folder with the first selected file of it (`ExplorerWindows`); more than three only after a
+  question. **Ctrl+C** puts the selected files on Windows' clipboard (`IClipboard.SetFilesAsync`), and the page says how many, or that
+  they could not be copied, until the list or the selection changes.
+  - Electron's clipboard takes no files, so `WindowsFileClipboard` calls Windows itself: `CF_HDROP` and "Preferred DropEffect" = copy. The bytes
+    are made by functions with tests. **No test and no script ever calls `SetAsync`: the clipboard is the user's.** The same holds for the
+    real Recycle Bin.
+  - **Never press Ctrl+C in the Gallery in a headless check.** `ElectronDetection.IsActive` is true of every build for Electron, also when Electron does
+    not run: the page then gets the Electron classes, not the `Null…` ones. Their calls end nowhere, because nobody is at the other end, but
+    Windows' clipboard needs no Electron. `ElectronClipboard` therefore asks for a window of Studio's first. **Any new call that goes to Windows
+    itself needs the same guard.**
+- Not there yet: "Add to" (#80).
 
 ## Settings: folders and keys
 
