@@ -69,7 +69,7 @@ public class StudioLogTests
 
     // 5,000 lines with 16,000 characters each would be 160 MB.
     [Fact]
-    public void TheText_IsBounded_TheOldestGoFirst_AndTheCountsFollow()
+    public void TheText_IsBounded_DebugLinesGoFirst_ThenTheOldest_AndTheCountsFollow()
     {
         var log = new StudioLog(mostText: 10_000);
         log.Add(Now, LineLevel.Error, "A", "error", new string('x', 1995));
@@ -80,15 +80,20 @@ public class StudioLogTests
         log.Lines.Should().HaveCount(5, "that is just what fits");
 
         log.Add(Now, LineLevel.Info, "A", "x");
-        log.Lines.Select(l => l.Number).Should().Equal(2, 3, 4, 5, 6);
+        log.Lines.Select(l => l.Number).Should().Equal(1, 3, 4, 5, 6);
+        (log.Warnings, log.Errors).Should().Be((1, 1));
+
+        // Also when it is the newest: no number of them, and no length, pushes an error out.
+        log.Add(Now, LineLevel.Debug, "A", "y", new string('x', 9000));
+        log.Lines.Select(l => l.Number).Should().Equal(1, 3, 5, 6);
+        (log.Warnings, log.Errors).Should().Be((1, 1));
+
+        log.Add(Now, LineLevel.Info, "A", "y", new string('x', 4999));
+        log.Lines.Select(l => l.Number).Should().Equal(3, 5, 6, 8);
         (log.Warnings, log.Errors).Should().Be((1, 0));
 
-        log.Add(Now, LineLevel.Debug, "A", "y", new string('x', 3999));
-        log.Lines.Select(l => l.Number).Should().Equal(4, 5, 6, 7);
-        log.Warnings.Should().Be(0);
-
         log.Add(Now, LineLevel.Info, "A", "z", new string('x', 20_000));
-        log.Lines.Select(l => l.Number).Should().Equal([8], "the newest is always there");
+        log.Lines.Select(l => l.Number).Should().Equal([9], "the newest is always there");
 
         log.Clear();
         for (var i = 0; i < 5; i++) log.Add(Now, LineLevel.Info, "A", "again", new string('x', 1995));

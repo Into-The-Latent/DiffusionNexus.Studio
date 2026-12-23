@@ -13,7 +13,7 @@ public sealed class StudioLog
     /// <summary>The same for the Debug lines. They have a place of their own, so that no number of them pushes an error out.</summary>
     public const int MostDebug = 2000;
 
-    /// <summary>The text of all of them together, in characters of two bytes: 32 MB. Beyond it the oldest go, whichever they are.</summary>
+    /// <summary>The text of all of them together, in characters of two bytes: 32 MB. Beyond it the Debug lines go first, then the oldest of the others.</summary>
     public const long MostText = 16L * 1024 * 1024;
 
     private readonly long _mostText;
@@ -68,7 +68,7 @@ public sealed class StudioLog
             while (ring.Count > most)
                 Count(ring.Dequeue(), -1);
             while (_text > _mostText && _lines.Count + _debug.Count > 1)
-                Count(Oldest().Dequeue(), -1);
+                Count((_debug.Count > 0 ? _debug : _lines).Dequeue(), -1);
 
             // Under the lock, so the file has the lines in their order. It only puts the line into its queue.
             _writer?.Invoke(line);
@@ -109,10 +109,6 @@ public sealed class StudioLog
         if (line.Level == LineLevel.Error) _errors += by;
         _text += by * (line.Message.Length + (line.Detail?.Length ?? 0));
     }
-
-    /// <summary>The ring with the oldest line. One of them has a line.</summary>
-    private Queue<LogLine> Oldest() =>
-        !_debug.TryPeek(out var debug) || (_lines.TryPeek(out var line) && line.Number < debug.Number) ? _lines : _debug;
 
     // Both are in their order already.
     private LogLine[] Merged()
