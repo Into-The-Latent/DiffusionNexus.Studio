@@ -80,6 +80,39 @@ public class AppUpdateCheckerTests : IDisposable
         _studioLog.Line("The check for an update failed.").Detail.Should().Contain("did not answer");
     }
 
+    // The Preview channel asks for the list of releases first: offline, both fail.
+    [Theory]
+    [InlineData("throws")]
+    [InlineData("event")]
+    [InlineData("no answer")]
+    public async Task A_release_list_that_cannot_be_read_is_the_one_warning_of_its_check(string how)
+    {
+        _channels.Channel = UpdateChannel.Preview;
+        _feed.Failure = new HttpRequestException("no such host x.test");
+        if (how == "throws") _shell.CheckFailure = new InvalidOperationException("offline");
+        else _shell.CheckGate = new TaskCompletionSource();
+        var checker = Create(how == "no answer" ? TimeSpan.FromMilliseconds(50) : null);
+
+        var check = checker.CheckAsync();
+        if (how == "event")
+        {
+            SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+            _log.MarkFailed("offline");
+        }
+
+        await check.WaitAsync(TimeSpan.FromSeconds(5));
+        var line = _studioLog.Log.Lines.Should().ContainSingle().Subject;
+        (line.Level, line.Message).Should().Be((DiffusionNexus.Studio.Core.Logging.LineLevel.Warning, "The list of releases could not be read: the check looks at the newest one only."));
+        line.Detail.Should().Contain("no such host x.test");
+
+        // The next check has its own.
+        _feed.Failure = null;
+        _shell.CheckGate = null;
+        _shell.CheckFailure = new InvalidOperationException("offline");
+        await checker.CheckAsync();
+        _studioLog.Messages.Last().Should().Be("The check for an update failed.");
+    }
+
     [Fact]
     public async Task A_check_that_works_writes_no_warning()
     {

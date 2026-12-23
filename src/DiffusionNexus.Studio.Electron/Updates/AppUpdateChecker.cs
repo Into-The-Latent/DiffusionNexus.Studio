@@ -48,6 +48,9 @@ public sealed class AppUpdateChecker
     // A check is under way: an error the updater reports by itself is taken for that check's.
     private volatile bool _checking;
 
+    // This check has its warning already: offline, the release list of the Preview channel fails first and the check right after it.
+    private volatile bool _isWarned;
+
     // How long a check may hold its turn with no answer of any kind. Longer than electron-updater's own
     // 60 s request timeout: a slow or stalled GitHub then answers with an error first. Let go sooner, the
     // check runs on in Electron's main process, and the next one, perhaps on another channel, would
@@ -70,7 +73,16 @@ public sealed class AppUpdateChecker
         _answerLimit = answerLimit ?? TimeSpan.FromSeconds(90);
 
         // Offline, electron-updater answers with an error event and the call itself never fails. Never unsubscribed: both live as long as the app.
-        log.ErrorReported += error => _studioLog.Warning(_checking ? CheckFailedText : "The update of Studio failed.", error);
+        log.ErrorReported += error =>
+        {
+            if (_checking) WarnCheckFailed(error, null);
+            else _studioLog.Warning("The update of Studio failed.", error);
+        };
+    }
+
+    private void WarnCheckFailed(string? detail, Exception? exception)
+    {
+        if (!_isWarned) _studioLog.Warning(CheckFailedText, detail, exception);
     }
 
     // Whether the updater in Electron's main process is reading our pinned config. It keeps what
@@ -100,6 +112,7 @@ public sealed class AppUpdateChecker
         }
 
         await _oneAtATime.WaitAsync().ConfigureAwait(false);
+        _isWarned = false;
         try
         {
             // Resolved here, not read from the property: until something has read the settings
@@ -151,7 +164,7 @@ public sealed class AppUpdateChecker
         catch (Exception ex)
         {
             log.MarkCheckFailed(ex.Message);
-            _studioLog.Warning(CheckFailedText, exception: ex);
+            WarnCheckFailed(null, ex);
         }
         finally
         {
@@ -186,7 +199,7 @@ public sealed class AppUpdateChecker
             {
                 var unanswered = $"The update check did not answer within {_answerLimit.TotalSeconds:0} seconds.";
                 log.MarkCheckFailed(unanswered);
-                _studioLog.Warning(CheckFailedText, unanswered);
+                WarnCheckFailed(unanswered, null);
             }
         }
         finally
@@ -215,6 +228,7 @@ public sealed class AppUpdateChecker
             // The plain check still runs, and is right whenever no hotfix was cut after a Preview build.
             log.Append($"The release list could not be read ({ex.Message}); checking the newest release only.");
             _studioLog.Warning("The list of releases could not be read: the check looks at the newest one only.", exception: ex);
+            _isWarned = true;
             return null;
         }
     }
