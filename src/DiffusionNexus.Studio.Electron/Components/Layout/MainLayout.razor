@@ -10,6 +10,7 @@
 @inject DownloadPrompt Prompt
 @inject PageSearch Search
 @inject DownloadsPanelState PanelState
+@inject DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState Console
 @inject IContentModeService ContentModes
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
@@ -18,7 +19,7 @@
 
 @* One header row: the window's own title bar is hidden (MainWindowOptions) and Windows draws its
    caption buttons over the right end of this header, which stays draggable in CSS. *@
-<div class="app @(ShellSettings.SidebarCollapsed ? "collapsed" : null) @(DockedViewer.Session is not null ? "viewer-open" : null)">
+<div class="app @(ShellSettings.SidebarCollapsed ? "collapsed" : null) @(DockedViewer.Session is not null ? "viewer-open" : null) @(Console.IsOpen ? "console-open" : null)">
     <header class="bar">
         <div class="lead">
             <button class="burger" aria-label="Toggle sidebar" title="Toggle sidebar" @onclick="ToggleSidebarAsync">
@@ -52,6 +53,12 @@
             <DownloadsPanel />
         }
     </div>
+
+    @* The log (#99): the page above gets lower, and the docked viewer ends above it. *@
+    @if (Console.IsOpen)
+    {
+        <DiffusionNexus.Studio.Electron.Components.Console.ConsoleDrawer />
+    }
 
     @if (DockedViewer.Session is { } viewer)
     {
@@ -95,6 +102,7 @@
         DockedViewer.Changed += OnShellSettingsChanged;
         Prompt.Changed += OnShellSettingsChanged;
         PanelState.Changed += OnShellSettingsChanged;
+        Console.Changed += OnConsoleChanged;
 
         // Program.cs loads both before the first request, so these complete at once. Kept for safety: if
         // a load ever finishes later, its Changed event re-renders every part that shows the mode.
@@ -102,6 +110,17 @@
     }
 
     private void OnShellSettingsChanged() => _ = InvokeAsync(StateHasChanged);
+
+    // A level that is switched on or off is the drawer's own business: only opening and closing draws the layout.
+    private bool _consoleOpen;
+
+    private void OnConsoleChanged()
+    {
+        if (_consoleOpen == Console.IsOpen) return;
+
+        _consoleOpen = Console.IsOpen;
+        OnShellSettingsChanged();
+    }
 
     private Toast? _toast;
 
@@ -156,6 +175,7 @@
         DockedViewer.Changed -= OnShellSettingsChanged;
         Prompt.Changed -= OnShellSettingsChanged;
         PanelState.Changed -= OnShellSettingsChanged;
+        Console.Changed -= OnConsoleChanged;
 
         // The prerendered instance never got a circuit (no first OnAfterRender), and calling JS there
         // throws InvalidOperationException, not JSDisconnectedException.

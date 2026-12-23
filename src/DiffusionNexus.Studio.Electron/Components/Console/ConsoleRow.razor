@@ -1,0 +1,49 @@
+@using System.Globalization
+@using DiffusionNexus.Studio.Core.Logging
+
+@* One line of the console (#99). It draws again only when something of it changed: a thousand of them are on the page, up to four times a
+   second. Without ShowDetails nothing in its markup says what the details are, nor that there are any. *@
+<div class="con-line @Kind">
+    <div class="con-head">
+        <span class="con-time">@TimeZoneInfo.ConvertTime(Line.Time, Zone).ToString("HH:mm:ss", CultureInfo.InvariantCulture)</span>
+        <span class="con-lvl">@LogText.Short(Line.Level)</span>
+        <span class="con-src" title="@Line.Source">@Line.Source</span>
+        <span class="con-msg">@Line.Message</span>
+        @if (ShowDetails && Line.Detail is not null)
+        {
+            <button type="button" class="con-more" aria-expanded="@(IsOpen ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(Line.Number)">@(IsOpen ? "Hide details" : "Details")</button>
+        }
+    </div>
+    @if (ShowDetails && IsOpen && Line.Detail is { } detail)
+    {
+        <pre class="con-detail">@detail</pre>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public LogLine Line { get; set; } = default!;
+
+    [Parameter, EditorRequired] public TimeZoneInfo Zone { get; set; } = default!;
+
+    /// <summary>False in SFW mode: the details may hold names.</summary>
+    [Parameter] public bool ShowDetails { get; set; }
+
+    [Parameter] public bool IsOpen { get; set; }
+
+    /// <summary>The button of the details, with the line's number.</summary>
+    [Parameter] public EventCallback<long> OnToggle { get; set; }
+
+    private (LogLine?, bool, bool) _drawn;
+
+    private string? Kind => Line.Level switch
+    {
+        LineLevel.Error => "err",
+        LineLevel.Warning => "wrn",
+        LineLevel.Debug => "dbg",
+        _ => null
+    };
+
+    protected override bool ShouldRender() => _drawn != (Line, ShowDetails, IsOpen);
+
+    protected override void OnAfterRender(bool firstRender) => _drawn = (Line, ShowDetails, IsOpen);
+}

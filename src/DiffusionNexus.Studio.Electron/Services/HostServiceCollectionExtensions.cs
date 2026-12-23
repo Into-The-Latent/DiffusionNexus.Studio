@@ -86,6 +86,9 @@ public static class HostServiceCollectionExtensions
         services.AddScoped<Downloads.DownloadPrompt>();
         services.AddScoped<Downloads.DownloadsPanelState>();
 
+        // Whether the console's drawer is open in the window, and at which levels (#99).
+        services.AddScoped<Console.ConsolePanelState>();
+
         // Browse Civitai (#44): this window's filter, results and place, so coming back asks Civitai nothing. The base
         // models Civitai knows are read when the page first opens (the civitai repository, a week's cache in Studio's own
         // folder), never at app start.

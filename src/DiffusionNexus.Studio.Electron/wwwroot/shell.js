@@ -5,7 +5,7 @@
 //   Ctrl A inside a selectable grid only stops the browser from selecting the page's text; the grid
 //                                itself (C#) selects all its tiles;
 //   End inside a windowed grid   jumps to its last tile (windowGrid).
-// And what C# cannot do: scroll a marked row or a tile into view, keep a list's place, and find out which files were
+// And what C# cannot do: scroll a marked row or a tile into view, keep a list's place, follow the console's end, and find out which files were
 // dropped.
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
 window.dnShell = (() => {
@@ -490,6 +490,30 @@ window.dnShell = (() => {
                 state.held = null;
             }
             tile.scrollIntoView({ block: 'center' });
+        },
+
+        // The console's lines (#99): new ones are followed only while the list is at its end. Opened details are brought into view, and the
+        // list is at its end after that, or it is not: a long one must not be pushed away by the next line.
+        followEnd(list) {
+            if (!list || list.dnFollows) return;
+            list.dnFollows = true;
+            const isAtEnd = () => list.scrollHeight - list.scrollTop - list.clientHeight < 8;
+            let atEnd = true;
+            const follow = () => { if (atEnd) list.scrollTop = list.scrollHeight; };
+            list.addEventListener('scroll', () => { atEnd = isAtEnd(); }, { passive: true });
+            new MutationObserver(changes => {
+                if (changes.every(c => c.target !== list)) {
+                    changes[changes.length - 1].target.scrollIntoView({ block: 'nearest' });
+                    atEnd = isAtEnd();
+                    return;
+                }
+
+                // Cleared, or never full: there is no scrolling that would say it.
+                if (list.scrollHeight <= list.clientHeight) atEnd = true;
+                follow();
+            }).observe(list, { childList: true, subtree: true });
+            new ResizeObserver(follow).observe(list);
+            follow();
         },
 
         // A list that keeps its place when its page is left and opened again in the same window (Browse Civitai, #44):

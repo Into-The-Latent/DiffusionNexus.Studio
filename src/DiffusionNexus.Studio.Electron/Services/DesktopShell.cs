@@ -9,6 +9,9 @@ namespace DiffusionNexus.Studio.Electron.Services;
 /// </summary>
 public interface IDesktopShell
 {
+    /// <summary>Whether the file and folder dialogs can open at all: not in a browser during development, and not without a window.</summary>
+    bool HasDialogs => true;
+
     /// <summary>Opens Explorer with the file selected. Does nothing for an empty or relative path.</summary>
     Task ShowItemInFolderAsync(string path);
 
@@ -56,6 +59,8 @@ public static class DesktopShellRules
 /// <summary>Electron's shell and dialog, through Electron.NET's bridge.</summary>
 public sealed class ElectronDesktopShell : IDesktopShell
 {
+    public bool HasDialogs => ElectronDetection.HasWindow;
+
     public async Task ShowItemInFolderAsync(string path)
     {
         if (!DesktopShellRules.IsShowablePath(path))
@@ -196,6 +201,8 @@ public sealed class ElectronDesktopShell : IDesktopShell
 /// <summary>Outside Electron (a browser during development, tests): every action does nothing.</summary>
 public sealed class NullDesktopShell : IDesktopShell
 {
+    public bool HasDialogs => false;
+
     public Task ShowItemInFolderAsync(string path) => Task.CompletedTask;
 
     public Task OpenExternalAsync(string url) => Task.CompletedTask;

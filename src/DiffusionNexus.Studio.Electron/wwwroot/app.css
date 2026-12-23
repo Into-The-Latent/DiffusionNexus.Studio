@@ -1593,7 +1593,7 @@ html, body {
     top: 38px;
     left: 0;
     right: 0;
-    bottom: 22px;
+    bottom: calc(22px + var(--console, 0px)); /* above the footer, and above the open console */
     z-index: 35;
 }
 
@@ -3376,7 +3376,7 @@ html, body {
 .toast {
     position: fixed;
     left: 50%;
-    bottom: 40px;
+    bottom: calc(40px + var(--console, 0px));
     transform: translateX(-50%);
     z-index: 55; /* above the viewer, below a dialog: it must not cover the buttons */
     max-width: 70vw;
@@ -4700,6 +4700,232 @@ html, body {
     margin: 10px 0 6px;
 }
 
+/* ---------- The Unified Console (#99): the footer's button and counts, the drawer above the footer ---------- */
+
+/* The drawer's height; what is fixed to the window's lower edge ends above it. */
+.app.console-open {
+    --console: 250px;
+}
+
+.footer .con-cell,
+.footer .con-count {
+    height: 100%;
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.footer .con-count {
+    margin-left: -14px;
+}
+
+.footer .con-cell:hover,
+.footer .con-count:hover {
+    background: #262626;
+    color: #fff;
+}
+
+.footer .con-cell.on {
+    color: #9fe3d9;
+}
+
+.footer .con-count.wrn {
+    color: #ffd68a;
+}
+
+.footer .con-count.err {
+    color: #ff9b9b;
+}
+
+.console {
+    height: var(--console);
+    flex: none;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 12px;
+}
+
+.con-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--border);
+}
+
+.con-bar h2 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.con-levels,
+.con-tools {
+    flex: none;
+    display: flex;
+    gap: 4px;
+}
+
+.con-bar button {
+    padding: 2px 9px;
+    border: 1px solid #4a4a4a;
+    border-radius: 5px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.con-bar button:hover:not(:disabled) {
+    border-color: #777;
+}
+
+.con-bar button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+/* Off: only an outline, as in the old app. */
+.con-levels button {
+    border-color: #333;
+    color: var(--muted);
+}
+
+.con-levels button.on {
+    border-color: #5a5a5a;
+    background: #3c3c3c;
+    color: #fff;
+}
+
+.con-said {
+    color: #9fe3d9;
+}
+
+.con-sfw {
+    min-width: 0;
+    color: var(--muted);
+}
+
+.con-bar .con-close {
+    margin-left: auto;
+    border: 0;
+    color: var(--muted);
+}
+
+.con-bar .con-close:hover {
+    color: #fff;
+}
+
+.con-list {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 4px 0;
+    background: #1e1e1e;
+    outline: none;
+    user-select: text;
+}
+
+.con-list:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.con-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 1px 12px;
+    line-height: 17px;
+}
+
+.con-head:hover {
+    background: #262626;
+}
+
+.con-time,
+.con-lvl,
+.con-src {
+    flex: none;
+    color: var(--muted);
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11.5px;
+}
+
+.con-lvl {
+    font-weight: 700;
+}
+
+.con-src {
+    width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.con-msg {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.con-line.dbg .con-msg {
+    color: var(--muted);
+}
+
+.con-line.wrn .con-lvl,
+.con-line.wrn .con-msg {
+    color: #ffd68a;
+}
+
+.con-line.err .con-lvl,
+.con-line.err .con-msg {
+    color: #ff9b9b;
+}
+
+.con-more {
+    flex: none;
+    padding: 0 7px;
+    border: 1px solid #4a4a4a;
+    border-radius: 4px;
+    background: none;
+    color: #bbb;
+    font: inherit;
+    font-size: 11px;
+    line-height: 15px;
+    cursor: pointer;
+}
+
+.con-more:hover {
+    border-color: #777;
+    color: #fff;
+}
+
+.con-detail {
+    margin: 1px 12px 5px 92px;
+    padding: 5px 9px;
+    border-left: 2px solid #4a4a4a;
+    background: #181818;
+    color: #cfcfcf;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11.5px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.con-older,
+.con-empty {
+    margin: 0;
+    padding: 3px 12px;
+    color: var(--muted);
+}
+
 /* ---------- Downloads (#43): the footer's cell, the panel, the "New" mark, the setting ---------- */
 
 .footer .dlcell {
@@ -5093,7 +5319,7 @@ html, body {
 
 /* The layout's notice ("2 downloads added") sits above a page's, so both can show at once. */
 .toast.shell {
-    bottom: 84px;
+    bottom: calc(84px + var(--console, 0px));
 }
 
 /* ---------- Browse Civitai (#44): the toolbar, the notes, the cards ---------- */
@@ -6650,7 +6876,7 @@ button.rp-title:hover {
 .mock-note {
     position: fixed;
     left: 50%;
-    bottom: 34px;
+    bottom: calc(34px + var(--console, 0px));
     transform: translateX(-50%);
     padding: 8px 14px;
     border-radius: 8px;
