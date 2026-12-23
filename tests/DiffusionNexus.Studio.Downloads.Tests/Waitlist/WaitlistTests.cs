@@ -269,6 +269,17 @@ public sealed class WaitlistTests : IDisposable
     }
 
     [Fact]
+    public async Task Log_AnOldListThatCannotBeLookedFor_IsAWarning()
+    {
+        _f.OldFileFailure = new IOException("the settings are held");
+
+        await _f.StartedAsync();
+
+        var line = _f.Log.Line("The old app's waitlist could not be looked for. The next start tries again.");
+        (line.Level, line.Detail!.Contains("the settings are held")).Should().Be((DiffusionNexus.Studio.Core.Logging.LineLevel.Warning, true));
+    }
+
+    [Fact]
     public async Task Log_AStartThatCannotSave_IsAWarning()
     {
         WriteOldList(101);
