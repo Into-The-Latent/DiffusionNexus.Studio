@@ -232,10 +232,13 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
       seam there, and so have two walls that meet: after a jump and the whole way back up, one in all, and a big one (known limit, with its numbers
       in the design).
     - **A kept wall that is not on the page gives way to the wall coming down** (review round 1): when a block is laid out downward and reaches an older wall that does
-      not go on from it, that whole wall is forgotten and laid out anew from there. The page goes to its top after another layout, sort, filter or search, but
-      what was drawn before it is laid out at once, in the middle of the list. **A wall of which one block was drawn and stays drawn never gives way.**
+      not go on from it, that whole wall is forgotten and laid out anew from there. **A wall of which one block was drawn and stays drawn never gives way.**
     - So **from the top down there is no seam,** also past places that were seen before, with two exceptions: a wall that was still drawn when the one from above reached it,
       and a seam that was made on the way up (both its sides are laid out already, and nothing is laid out anew).
+    - **A list that starts anew is drawn from its first block** (`StartsAnew`, Masonry only): the page passes the identity it gives `keepScroll` (one place builds it),
+      and with another one the grid forgets every wall, instead of laying out the places it had drawn. The old place must not come back before `keepScroll` has
+      moved the page: it counts as another cut, so no report on its way is taken and what was being prepared is dropped, and the script goes to the top for the
+      new `data-anew` **in the same task as the markup**, before it measures or anything is painted. In Grid and Showcase the parameter does nothing.
     - A flat picture in one column is a quarter of a column high: **whatever is added to a Gallery tile needs a look at 120 px** (the `@container` rules in `app.css`).
     - **Only a drawn block follows another shape of its pictures.** One above the view that did would move what goes on from it in the view.
     - **The width comes from the script** (`NearAsync`'s fifth argument), and nothing is drawn before it is known. It is taken from a report of an older

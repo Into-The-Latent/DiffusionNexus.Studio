@@ -842,9 +842,6 @@ Known limits:
   top the wall from below meets the first blocks, which were laid out when the page was opened. The pictures cannot be fitted there without moving some that are on
   the screen, so two ragged edges face each other and it looks as if pictures were missing: up to 460 px free in one column in the full gallery, up to 846 px in a list of 992. It goes with the next other number of columns, width or list, not by scrolling down over it again.
   A meeting from above leaves no seam since review round 1, as long as the other wall is not drawn.
-- **A seam where the wall coming down meets one that is still drawn.** Seen with ten columns at 120 px: about 250 pictures down in Masonry, another sort; the page goes to its
-  top, and block 1, drawn there a moment ago, is within reach of the top and stays drawn. 169 px were free under block 0. It takes tiles so small that the second block
-  begins less than about two and a half screens below the top.
 - Leaving the Gallery page and coming back in the middle of the list lays the wall out anew: the first picture in view returns to its place, but its neighbours can sit in other columns.
 - After a change of the list, pictures never seen before are drawn as squares first, and the visible wall rearranges once their sizes are read.
 - A far block whose picture was replaced by one of another shape is laid out anew only when it is drawn again, and the blocks that went on from it with it.
@@ -864,6 +861,12 @@ Review round 1 (2026-12-23):
 - **A flat picture in one column is a quarter of a column high** (31 px at the smallest size), since not every landscape picture gets two. "Not checked" and "Show" stuck out of such a
   tile, the "NSFW" badge lay behind the star, and in a video of one column the words lay under "▶ video". Found while repeating the checks, not by the review. A low
   tile leaves out what has no room: the words (the button's tooltip says why), "MKV", and in the lowest the name (the tooltip has it); the badge stands beside the star.
+- **A masonry list that starts anew is drawn from its first block** (another layout, sort, filter or search; `StartsAnew`). With ten columns at 120 px, 270 pictures down, another sort,
+  block 1 of the old place was within reach of the top, stayed drawn and never gave way: 169 px were free under block 0. The grid now forgets the old place, and the
+  script goes to the top in the same task as the new markup. Seen frame by frame with visible scroll bars, five changes at 120 and 180 px: no frame with an empty wall, none away
+  from the top, nothing but the first blocks drawn. After another sort the pictures at the top changed places once, when the sizes of those never seen before were read.
+  Down from there past the old place, seven changes, the view never off and no seam: with ten columns the most free space at a boundary was 16 to 30 px (a quarter column is 32), with
+  seven 18 and 44 px (46).
 - A test goes through the list in random steps and holds that no tile on the page moves.
 
 ### #82 and #83

@@ -82,6 +82,8 @@ blur and the viewer work as in the other two. Scrolling down from the top shows 
      **Changed after review round 1:** a kept wall that is not drawn gives way to the wall coming down. When a block is laid out forward and the kept block after
      it does not go on from it, that block and those of the same older wall after it are forgotten, unless one of them is on the page. (After another layout or sort
      the grid laid out what it had drawn, in the middle of the list, before the page went to its top.) From below nothing gives way.
+     A masonry list that starts anew (another identity for `keepScroll`: layout, sort, filter, search) forgets every kept wall and is drawn from its first
+     blocks: with small tiles the old place was still drawn when the page was at its top, and never gave way.
    - The first block of a group always starts flat, also when the block after it is known.
    - A far block without a kept layout is as high as `count × perItem`, where `perItem` is the mean height per item of the
      blocks that have a layout (the script's `perItem` is not used in masonry; before any layout exists, the tile size).
