@@ -1181,7 +1181,9 @@ public sealed class AddToDatasetDialogTests : BunitContext
 
         Add(cut);
 
-        End(cut)!.Message.Should().Be("2 added · 1 moved to the Recycle Bin · 1 in this version already");
+        var end = End(cut)!;
+        end.Message.Should().Be("2 added · 1 moved to the Recycle Bin");
+        end.Problems.Should().Equal("1 file is in the dataset and still in your gallery.");
         File.Exists(second).Should().BeTrue();
         In("Robot", 1).Should().Equal("a.png", "old.png", "second.png");
         _sets.Bin.Asked.Select(Path.GetFileName).Should().Equal("a.png");
@@ -1269,6 +1271,82 @@ public sealed class AddToDatasetDialogTests : BunitContext
         InTheGallery("a.png");
         File.ReadAllBytes(path).Should().Equal(after);
         File.ReadAllBytes(_sets.PathOf("Robot", "V1", "a.png")).Should().Equal(before);
+    }
+
+    /// <summary>A move of a.png and b.png into an empty version, up to "Add".</summary>
+    private async Task<IRenderedComponent<AddToDatasetDialog>> OpenForAMoveAsync()
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "b.png");
+        Choose(cut, ".ad-dataset", "Tree");
+        Move(cut);
+        return cut;
+    }
+
+    // Nobody can say then which files are the version's own.
+    [Theory]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    [InlineData(typeof(IOException))]
+    public async Task Move_WhenTheVersionCannotBeLookedThrough_EveryOriginalStays(Type error)
+    {
+        var cut = await OpenForAMoveAsync();
+        cut.Instance.FilesIn = _ => throw (Exception)Activator.CreateInstance(error)!;
+
+        Add(cut);
+
+        var end = End(cut)!;
+        end.Message.Should().Be("2 added");
+        end.Problems.Should().Equal("2 files are in the dataset and still in your gallery.");
+        InTheGallery("a.png", "b.png");
+        _sets.Bin.Asked.Should().BeEmpty();
+    }
+
+    // Review round 2: "cannot tell" was taken for "another file".
+    [Fact]
+    public async Task Move_OfAFileNobodyCanIdentify_LeavesIt()
+    {
+        var cut = await OpenForAMoveAsync();
+        cut.Instance.IdentityOf = path => path.EndsWith("b.png", StringComparison.Ordinal) ? null : DiffusionNexus.Studio.Core.Files.FileIdentity.Of(path);
+
+        Add(cut);
+
+        var end = End(cut)!;
+        end.Message.Should().Be("2 added · 1 moved to the Recycle Bin");
+        end.Problems.Should().Equal("1 file is in the dataset and still in your gallery.");
+        InTheGallery("b.png");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Move_OfAFileWhoseSizeAndTimeCouldNotBeRead_LeavesIt(bool atAdd)
+    {
+        var cut = await OpenForAMoveAsync();
+        var asked = 0;
+        cut.Instance.StampOf = path => path.EndsWith("b.png", StringComparison.Ordinal) && (++asked == 1) == atAdd ? null : AddToDatasetDialog.Stamp.Of(path);
+
+        Add(cut);
+
+        var end = End(cut)!;
+        end.Message.Should().Be("2 added · 1 moved to the Recycle Bin");
+        end.Problems.Should().Equal("1 file changed while it was added and is still in your gallery.");
+        InTheGallery("b.png");
+    }
+
+    // Looking through a big version on a slow drive takes a while, and nothing was on screen.
+    [Fact]
+    public async Task Move_IsOnScreen_WhileTheVersionIsLookedThrough()
+    {
+        var cut = await OpenForAMoveAsync();
+        using var hold = new ManualResetEventSlim();
+        cut.Instance.FilesIn = folder => { hold.Wait(TimeSpan.FromSeconds(20)); return Directory.EnumerateFiles(folder); };
+
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+
+        Eventually(cut, () => Text(cut, ".dlg-busy").Should().Be("Moving 0 of 2…"));
+        _sets.Bin.Asked.Should().BeEmpty();
+        hold.Set();
+        End(cut)!.Message.Should().Be("2 added · 2 moved to the Recycle Bin");
     }
 
     // Review round 1: "1 file is in the dataset and still in your gallery" was said of a file that was not there any more.

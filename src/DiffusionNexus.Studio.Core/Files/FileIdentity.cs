@@ -12,7 +12,7 @@ namespace DiffusionNexus.Studio.Core.Files;
 /// <param name="Index">The file's own number on it.</param>
 public readonly record struct FileIdentity(uint Volume, ulong Index)
 {
-    /// <summary>Asks Windows. Null: the file is not there, or cannot be opened right now.</summary>
+    /// <summary>Asks Windows. Null: there is no such file, it is a folder, or Windows does not say.</summary>
     public static FileIdentity? Of(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -20,11 +20,12 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
 
         try
         {
+            // Without the right to read or write: so it opens also what another program holds for itself alone, which .NET's own way does not.
             // Shares everything: whoever writes, renames or deletes the file in this moment is not held up.
-            using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return Ask(file);
+            using var file = CreateFile(ForWindows(Path.GetFullPath(path)), NoAccess, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, BackupSemantics, 0);
+            return file.IsInvalid ? null : Ask(file);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
         {
             return null;
         }
@@ -42,7 +43,7 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
 
     [SupportedOSPlatform("windows")]
     private static FileIdentity? Ask(SafeFileHandle file) =>
-        GetFileInformationByHandle(file, out var info) ? new FileIdentity(info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow) : null;
+        GetFileInformationByHandle(file, out var info) && (info.Attributes & (uint)FileAttributes.Directory) == 0 ? new FileIdentity(info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow) : null;
 
     /// <summary><c>BY_HANDLE_FILE_INFORMATION</c>. The times are two 32-bit halves each: as one 64-bit number they would lie elsewhere.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -55,6 +56,20 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
         public uint Links;
         public uint FileIndexHigh, FileIndexLow;
     }
+
+    /// <summary>Windows takes a path of 260 characters or more only in its own spelling; .NET does the same for its files.</summary>
+    private static string ForWindows(string full) =>
+        full.Length < 260 || full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal) ? full
+        : full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..]
+        : @"\\?\" + full;
+
+    private const uint NoAccess = 0;
+
+    // Without it Windows opens no folder, and says for one the same as for a file that is not there.
+    private const uint BackupSemantics = 0x02000000;
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, nint security, FileMode mode, uint flags, nint template);
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
