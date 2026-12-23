@@ -312,6 +312,171 @@ public class MasonryGridTests : BunitContext
         static string WithoutTop(string? style) => Regex.Replace(style!, "top:[^;]*;", "");
     }
 
+    /// <summary>
+    /// What is free between two blocks beyond the gap, in the column where it is most: at a seam more than a hole beside a wide picture, a
+    /// quarter of a column (48 px).
+    /// </summary>
+    private static int FreeBetween(IRenderedComponent<IComponent> cut, int above)
+    {
+        var boxes = Boxes(cut);
+        IEnumerable<(int Left, int Top, int Width, int Height)> Of(int block) =>
+            cut.FindAll($".sgrid-block[data-b=\"{block}\"] > .sgrid-tile").Select(t => boxes[t.GetAttribute("aria-label")!]);
+        var (upper, lower) = (Of(above).ToList(), Of(above + 1).ToList());
+        return Enumerable.Range(0, 5).Select(c => (int)((c + .5) * Width / 5)).Max(x =>
+            lower.Where(t => t.Left < x && x < t.Left + t.Width).Min(t => t.Top) - upper.Where(t => t.Left < x && x < t.Left + t.Width).Max(t => t.Top + t.Height) - 8);
+    }
+
+    // Review round 1: the grid lays out what it drew before the change at once, the page then goes to its top, and the wall that came down from
+    // there met that older one. The page of the first case shows blocks 4 to 6 when "Masonry" is clicked.
+    [Theory]
+    [InlineData("another layout")]
+    [InlineData("another order")]
+    public async Task FromTheTopDown_NoSeam_WhereTheUserWasBefore(string change)
+    {
+        var cut = RenderGrid(Some(1200), layout: change == "another layout" ? GridLayout.Showcase : GridLayout.Masonry);
+        await Near(cut, 4, 6);
+        if (change == "another layout") cut.Render(p => p.Add(g => g.Layout, GridLayout.Masonry));
+        else cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)[.. Some(1200).Reverse()]));
+        RiseOf(cut, 4).Should().Be(0, "it was laid out at once, before the page went to its top");
+
+        await Near(cut, 0, 1);
+        Px(cut.Find(".sgrid-block[data-b=\"4\"]"), "margin-top").Should().NotBeNull("nothing has reached it yet");
+        await Near(cut, 1, 3);
+
+        // It is forgotten when the wall reaches it, with the two that went on from it: as high as the others on average.
+        var far = cut.FindAll(".sgrid-block").Skip(4).Take(3).Select(b => b.GetAttribute("style")).ToList();
+        var room = Enumerable.Range(0, 4).Sum(b => Px(cut.FindAll(".sgrid-block")[b], "height")!.Value - RiseOf(cut, b));
+        far.Should().Equal(Enumerable.Repeat($"height:{Math.Ceiling(120 * (room / 480.0))}px", 3));
+
+        await Near(cut, 2, 7);
+        Enumerable.Range(2, 5).Select(b => FreeBetween(cut, b)).Should().OnlyContain(free => free <= 49);
+        Enumerable.Range(3, 5).Select(b => RiseOf(cut, b)).Should().OnlyContain(rise => rise > 0);
+        AreOneWall(Boxes(cut));
+    }
+
+    // The same when it is reached, and drawn, in one step: a fast scroll. Its tiles were not on the page, so none of them moves.
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 2)]
+    public async Task AnOlderWallThatComesNearWithTheNewOne_GivesWayToo(int first, int last)
+    {
+        var cut = RenderGrid(Some(1200), layout: GridLayout.Showcase);
+        await Near(cut, 3, 5);
+        cut.Render(p => p.Add(g => g.Layout, GridLayout.Masonry));
+        await Near(cut, 9, 9); // another place, so that nothing of it is on the page
+        if (first > 0) await Near(cut, 0, first - 1);
+
+        await Near(cut, first, last + 3);
+
+        Enumerable.Range(first, last + 3 - first).Select(b => FreeBetween(cut, b)).Should().OnlyContain(free => free <= 49);
+        AreOneWall(Boxes(cut));
+    }
+
+    // Two older walls one after the other: only the one that is reached goes, until the other is reached too.
+    [Fact]
+    public async Task OnlyTheWallThatIsReached_IsForgotten()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 6, 7);
+        await Near(cut, 3, 4);
+        await Near(cut, 4, 5);
+        var (six, seven) = (cut.FindAll(".sgrid-block")[6].GetAttribute("style"), cut.FindAll(".sgrid-block")[7].GetAttribute("style"));
+
+        // Block 5 has reached 6 and 7 already; from the top 2 reaches 3 to 5.
+        six.Should().NotContain("margin");
+        seven.Should().NotContain("margin");
+        await Near(cut, 8, 9);
+        await Near(cut, 1, 2);
+        cut.FindAll(".sgrid-block").Skip(3).Take(3).Should().OnlyContain(b => !b.GetAttribute("style")!.Contains("margin"));
+        cut.FindAll(".sgrid-block")[8].GetAttribute("style").Should().Contain("margin", "it is of another wall");
+    }
+
+    // What is on the page stays, and with it the seam, also when only the end of that wall is there.
+    [Theory]
+    [InlineData(4)]
+    [InlineData(5)]
+    public async Task AWallThatIsOnThePage_NeverGivesWay(int first)
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 4, 6);
+        await Near(cut, first, 6);
+        var before = Enumerable.Range(first, 7 - first).Select(b => Block(cut, b)).ToList();
+
+        await Near(cut, 2, 6);
+
+        Enumerable.Range(first, 7 - first).Select(b => Block(cut, b)).Should().BeEquivalentTo(before, o => o.WithStrictOrdering());
+        RiseOf(cut, 4).Should().Be(0);
+        FreeBetween(cut, 3).Should().BeGreaterThan(49, "blocks 0 and 1 were known, so 3 came from above");
+        AreOneWall(Boxes(cut));
+    }
+
+    // What lies above the view and is not drawn must not be laid out anew: what goes on from it is in the view, and would move.
+    [Fact]
+    public async Task AnotherShapeInABlockThatIsNotDrawn_WaitsUntilItIsDrawnAgain()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 0, 3);
+        await Near(cut, 2, 3);
+        var before = Enumerable.Range(0, 4).Select(b => Block(cut, b)).ToList();
+
+        _shapes["i130"] = 0.45; // in block 1
+        cut.Render();
+
+        Enumerable.Range(0, 4).Select(b => Block(cut, b)).Should().BeEquivalentTo(before, o => o.WithStrictOrdering());
+
+        await Near(cut, 1, 3);
+        cut.FindAll(".sgrid-block")[1].GetAttribute("style").Should().NotBe(before[1].Style);
+        Block(cut, 2).Tiles.Should().NotEqual(before[2].Tiles, "it goes on from it");
+        AreOneWall(Boxes(cut));
+    }
+
+    [Fact]
+    public async Task WhatABlockStoodOn_GivesWay_WhenItGoesOnFromTheOneAboveInstead()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 6, 7);
+        await Near(cut, 4, 7);
+        await Near(cut, 4, 5);
+        var four = Block(cut, 4);
+
+        _shapes["i605"] = 0.45; // in block 5, which stood on 6
+        cut.Render();
+
+        Block(cut, 4).Should().BeEquivalentTo(four);
+        await Near(cut, 4, 7);
+        Enumerable.Range(4, 3).Select(b => FreeBetween(cut, b)).Should().OnlyContain(free => free <= 49);
+        AreOneWall(Boxes(cut));
+    }
+
+    // Any way through the list: no tile that is on the page moves in its block, and none comes closer to another than the gap.
+    [Fact]
+    public async Task HoweverTheUserMoves_NoTileOnThePageMoves()
+    {
+        for (var seed = 0; seed < 12; seed++)
+        {
+            var random = new Random(seed);
+            var cut = RenderGrid(Some(1200), p => p.Add(g => g.HeadingBefore, seed % 3 == 0 ? x => x is "i0" or "i500" ? "From " + x : null : null));
+            await Near(cut, 0, 1);
+            var first = 0;
+            for (var step = 0; step < 20; step++)
+            {
+                var before = Drawn(cut).ToDictionary(b => b, b => Block(cut, b));
+                first = Math.Clamp(random.Next(4) == 0 ? random.Next(10) : first + random.Next(-2, 3), 0, 9);
+                await Near(cut, first, first + random.Next(1, 4));
+
+                foreach (var b in Drawn(cut).Where(before.ContainsKey))
+                    (Block(cut, b).Style == before[b].Style && Block(cut, b).Tiles.SequenceEqual(before[b].Tiles)).Should().BeTrue($"seed {seed}, step {step}, block {b}");
+
+                var boxes = Boxes(cut).Values.OrderBy(t => t.Top).ToList();
+                foreach (var x in Enumerable.Range(0, 5).Select(c => (c + .5) * Width / 5))
+                {
+                    var column = boxes.Where(t => t.Left < x && x < t.Left + t.Width).ToList();
+                    column.Zip(column.Skip(1)).All(t => t.Second.Top - t.First.Top - t.First.Height >= 8).Should().BeTrue($"seed {seed}, step {step}");
+                }
+            }
+        }
+    }
+
     // Where two walls meet, the one from above goes on, and the other stays.
     [Fact]
     public async Task ABlockBetweenTwoThatAreKnown_GoesOnFromTheOneBefore()

@@ -661,6 +661,9 @@
     // By the block's number, the drawn ones and those that were: a far block keeps the very box it had, so swapping it moves nothing.
     private readonly Dictionary<int, Wall> _walls = [];
 
+    // The blocks whose tiles the last render put on the page.
+    private HashSet<int> _onThePage = [];
+
     // The list the walls are of.
     private IReadOnlyList<TItem>? _wallsOf;
 
@@ -735,6 +738,7 @@
             }
         }
 
+        _onThePage = [.. _blocks.Where(IsDrawn).Select(b => b.Index)];
         var items = _walls.Values.Sum(w => w.Shapes.Length);
         _perWallItem = items == 0 ? TileSize ?? DefaultTileSize : (double)_walls.Values.Sum(w => w.Laid.Height - w.Laid.Rise - w.Laid.Sink) / items;
     }
@@ -747,6 +751,39 @@
         var laid = after is null ? MasonryLayout.LayOut(columns, shapes, before) : MasonryLayout.LayOutBackward(columns, shapes, after);
         _walls[block.Index] = new Wall(laid, before, after, shapes);
         _tellScript = true;
+    }
+
+    /// <summary>
+    /// The wall coming down has reached a block that was laid out before and does not go on from it (a jump, another layout or sort in the
+    /// middle of the list): between them would be a seam. So that older wall is forgotten and laid out anew from here, unless some of it is on the
+    /// page: a tile that is there never moves.
+    /// </summary>
+    private void GiveWay(IReadOnlyList<Block> blocks, int from)
+    {
+        if (IsOnThePage(blocks, from)) return;
+
+        for (var b = EndOfWall(blocks, from); b >= from; b--) _walls.Remove(blocks[b].Index);
+    }
+
+    /// <summary>Tiles of the wall that begins with this block are on the page, and stay there.</summary>
+    private bool IsOnThePage(IReadOnlyList<Block> blocks, int from)
+    {
+        for (var b = from; b <= EndOfWall(blocks, from); b++)
+        {
+            if (IsDrawn(blocks[b]) && _onThePage.Contains(blocks[b].Index)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The last block of the wall that begins with this one: each was laid out from its neighbour. Less than it when there is none.</summary>
+    private int EndOfWall(IReadOnlyList<Block> blocks, int from)
+    {
+        if (WallOf(blocks, from) is not { } wall) return from - 1;
+
+        var end = from;
+        while (WallOf(blocks, end + 1) is { } next && (ReferenceEquals(next.Before, wall.Laid) || ReferenceEquals(wall.After, next.Laid))) (wall, end) = (next, end + 1);
+        return end;
     }
 
     /// <summary>
@@ -772,13 +809,17 @@
             var fits = wall.Before is not null || (before?.After is { } stoodOn && ReferenceEquals(stoodOn, wall.Laid));
             var after = !fits && wall.After is not null && ReferenceEquals(wall.After, WallOf(blocks, b + 1)?.Laid) ? wall.After : null;
             LayOut(columns, blocks[b], shapes, fits ? before!.Laid : null, after);
+
+            // What it stood on before does not fit any more.
+            if (fits && wall.After is not null) GiveWay(blocks, b + 1);
         }
     }
 
     /// <summary>
     /// The drawn blocks of one group that are not laid out yet, each run of them from its laid out neighbour: downward from the one before it,
     /// else upward from the one after it, so a wall grows in both directions from where the user landed. Without either the first of them
-    /// starts flat. So does always the first block of the group, whose upper edge is a straight line; there may be a seam under it.
+    /// starts flat. So does always the first block of the group, whose upper edge is a straight line; there may be a seam under it. Whatever
+    /// is laid out downward goes on through an older wall that is not on the page (<see cref="GiveWay"/>).
     /// </summary>
     private void LayOutNewBlocks(MasonryColumns columns, IReadOnlyList<Block> blocks)
     {
@@ -790,14 +831,19 @@
 
             var end = b;
             while (IsNew(end + 1)) end++;
-            if (WallOf(blocks, b - 1) is null)
+
+            // Not in a group's first blocks, when what is after them is only an older wall: they go down through it.
+            if (WallOf(blocks, b - 1) is null && (b > 0 || IsOnThePage(blocks, end + 1)))
             {
                 for (var up = end; up > 0 && up >= b && WallOf(blocks, up + 1) is { } after; up--)
                     LayOut(columns, blocks[up], ShapesOf(blocks[up]), after: after.Laid);
             }
 
-            for (; IsNew(b); b++) LayOut(columns, blocks[b], ShapesOf(blocks[b]), before: WallOf(blocks, b - 1)?.Laid);
-            b = end;
+            for (; IsNew(b); b++)
+            {
+                LayOut(columns, blocks[b], ShapesOf(blocks[b]), before: WallOf(blocks, b - 1)?.Laid);
+                GiveWay(blocks, b + 1);
+            }
         }
     }
 
