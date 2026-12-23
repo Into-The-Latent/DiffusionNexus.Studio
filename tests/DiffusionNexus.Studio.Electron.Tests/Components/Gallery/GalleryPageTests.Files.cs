@@ -375,4 +375,101 @@ public partial class GalleryPageTests
 
         grid.RenderCount.Should().Be(before);
     }
+
+    // ---------- Explorer ----------
+
+    /// <summary>Two files in each of so many folders, the newest folder first.</summary>
+    private IRenderedComponent<IComponent> RenderFolders(int folders)
+    {
+        for (var f = 1; f <= folders; f++)
+        {
+            _fixture.Picture($@"f{f}\one.png", minutes: 100 - 10 * f + 1);
+            _fixture.Picture($@"f{f}\two.png", minutes: 100 - 10 * f);
+        }
+
+        return RenderWithTiles(folders * 2);
+    }
+
+    private string InRoot(string relative) => Path.Combine(_fixture.Root, relative);
+
+    [Fact]
+    public void ShowInExplorer_IsOffWithoutASelection_AndShowsTheOneFile()
+    {
+        var cut = RenderFolders(1);
+        cut.Find(".ga-explorer").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".ga-explorer").TextContent.Should().Be("Show in Explorer");
+
+        SelectTile(cut, 1, 1);
+        Press(cut, ".ga-explorer");
+
+        _shell.ShownItems.Should().Equal(InRoot(@"f1\two.png"));
+        Selected.Should().Equal("two.png");
+    }
+
+    [Fact]
+    public void UpToThreeFolders_OpenAtOnce_EachOnce()
+    {
+        var cut = RenderFolders(3);
+        PressKey(cut, "a", ctrl: true);
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("6 selected"));
+
+        Press(cut, ".ga-explorer");
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+        _shell.ShownItems.Should().Equal(InRoot(@"f1\one.png"), InRoot(@"f2\one.png"), InRoot(@"f3\one.png"));
+        _shell.OpenedFolders.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MoreThanThreeFolders_AreOnlyOpenedAfterAQuestion(bool opens)
+    {
+        var cut = RenderFolders(4);
+        PressKey(cut, "a", ctrl: true);
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("8 selected"));
+
+        Press(cut, ".ga-explorer");
+
+        _shell.ShownItems.Should().BeEmpty();
+        (DialogTitle(cut), Dialog(cut)).Should().Be(
+            ("Open 4 Explorer windows?", "8 selected files are in 4 folders, and each folder opens a window of its own."));
+        cut.FindAll(".dlg-foot button").Select(b => b.TextContent).Should().Equal("Cancel", "Open");
+        Press(cut, opens ? ".dlg-go" : ".dlg-cancel");
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        _shell.ShownItems.Should().HaveCount(opens ? 4 : 0);
+    }
+
+    // The windows are about the files that are still shown.
+    [Fact]
+    public async Task TheQuestionAboutManyWindows_FollowsTheMode()
+    {
+        foreach (var f in Enumerable.Range(1, 4)) _marks.Rate(_fixture.Picture($@"f{f}\x.png"), f == 1 ? "general" : "explicit");
+        var cut = RenderWithTiles(4);
+        Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
+        PressKey(cut, "a", ctrl: true);
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("4 selected"));
+        Press(cut, ".ga-explorer");
+        DialogTitle(cut).Should().Be("Open 4 Explorer windows?");
+
+        await SwitchToSfw(cut);
+
+        DialogTitle(cut).Should().Be("Open 1 Explorer window?");
+        Press(cut, ".dlg-go");
+        _shell.ShownItems.Should().Equal(InRoot(@"f1\x.png"));
+
+        _marks.Rate(InRoot(@"f1\x.png"), "explicit");
+        await Switch(cut, ContentMode.Nsfw);
+        _marks.RaiseChanged();
+        Eventually(cut, () => Badged(cut).Should().HaveCount(4));
+        PressKey(cut, "a", ctrl: true);
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("4 selected"));
+        Press(cut, ".ga-explorer");
+        cut.FindAll(".dlg").Should().HaveCount(1);
+        await SwitchToSfw(cut);
+        cut.FindAll(".dlg").Should().BeEmpty();
+        await Switch(cut, ContentMode.Nsfw);
+        Eventually(cut, () => Names(cut).Should().HaveCount(4));
+        cut.FindAll(".dlg").Should().BeEmpty("a question that went does not come back");
+    }
 }

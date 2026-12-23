@@ -69,6 +69,7 @@
                         @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
                 <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
                                  WhyOff="@view.Knowledge.WhyNotKnown" />
+                <button type="button" class="ga-explorer" disabled="@(Session.Selection.Count == 0)" @onclick="ShowInExplorerAsync">Show in Explorer</button>
                 <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
             </SelectionBar>
             <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
@@ -103,6 +104,14 @@
 @if (_deleting is not null)
 {
     <GalleryDeleteDialog Items="_deleting" OnClose="EndDelete" />
+}
+@if (_exploring is not null && Session.OnlyShown(_exploring) is { Count: > 0 } toShow)
+{
+    var windows = WindowsFor(toShow);
+    <Dialog Title="@($"Open {LibraryText.Count(windows.Count, "Explorer window", "Explorer windows")}?")" ConfirmLabel="Open"
+            OnConfirm="() => OpenWindowsAsync(windows)" OnCancel="() => _exploring = null">
+        <p>@LibraryText.Count(toShow.Count, "selected file is", "selected files are") in @LibraryText.Count(windows.Count, "folder", "folders"), and each folder opens a window of its own.</p>
+    </Dialog>
 }
 
 @code {
@@ -425,6 +434,9 @@
             _listMode = view.Mode;
         }
 
+        // SFW mode took all of the files the question was about: it does not come back with them.
+        if (_exploring is not null && Session.OnlyShown(_exploring).Count == 0) _exploring = null;
+
         // A switch of the mode that hides nothing of the list changes no list, so nobody has told the viewer. Its note may be about a
         // picture that had left the list before, and that SFW mode hides now (review round 2 of #77).
         var mode = view is { Shown.Count: 0 } ? view.Mode : _drawn?.Mode;
@@ -551,6 +563,30 @@
 
         // The button that opened it is off without a selection, and cannot take the focus back.
         _focusGrid = true;
+    }
+
+    // ---------- Explorer (#79) ----------
+
+    // The files the question about many windows is about; null: there is none.
+    private IReadOnlyList<GalleryItem>? _exploring;
+
+    private static IReadOnlyList<string> WindowsFor(IReadOnlyList<GalleryItem> items) => ExplorerWindows.For(items.Select(i => i.Key));
+
+    /// <summary>One window per folder, with the first selected file of it selected there.</summary>
+    private Task ShowInExplorerAsync()
+    {
+        var items = Session.Selection.SelectedInOrder;
+        var windows = WindowsFor(items);
+        if (windows.Count <= ExplorerWindows.WithoutAsking) return OpenWindowsAsync(windows);
+
+        _exploring = items;
+        return Task.CompletedTask;
+    }
+
+    private async Task OpenWindowsAsync(IReadOnlyList<string> windows)
+    {
+        _exploring = null;
+        foreach (var file in windows) await Desktop.ShowItemInFolderAsync(file);
     }
 
     // ---------- the viewer ----------
