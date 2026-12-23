@@ -72,20 +72,24 @@ public class MasonryGridTests : BunitContext
         return (block.GetAttribute("style"), [.. block.Children.Select(t => t.GetAttribute("style"))]);
     }
 
+    private static int SinkOf(IRenderedComponent<IComponent> cut, int index) => -(Px(cut.Find($".sgrid-block[data-b=\"{index}\"]"), "margin-bottom") ?? 0);
+
     private static int RiseOf(IRenderedComponent<IComponent> cut, int index) => -Px(cut.Find($".sgrid-block[data-b=\"{index}\"]"), "margin-top")!.Value;
 
-    /// <summary>Every tile's box on the page, below the blocks before its own, by its item.</summary>
+    /// <summary>
+    /// Every tile's box on the page, below the blocks before its own, by its item. Of two negative margins that meet the browser takes the greater.
+    /// </summary>
     private static Dictionary<string, (int Left, int Top, int Width, int Height)> Boxes(IRenderedComponent<IComponent> cut)
     {
         var boxes = new Dictionary<string, (int, int, int, int)>();
-        var end = 0;
+        var (end, sink) = (0, 0);
         foreach (var block in cut.FindAll(".sgrid-block"))
         {
-            var top = end + (Px(block, "margin-top") ?? 0);
+            var top = end + Math.Min(sink, Px(block, "margin-top") ?? 0);
             foreach (var tile in block.Children)
                 boxes.Add(tile.GetAttribute("aria-label")!, (Px(tile, "left")!.Value, top + Px(tile, "top")!.Value, Px(tile, "width")!.Value, Px(tile, "height")!.Value));
 
-            end = top + Px(block, "height")!.Value;
+            (end, sink) = (top + Px(block, "height")!.Value, Px(block, "margin-bottom") ?? 0);
         }
 
         return boxes;
@@ -212,7 +216,6 @@ public class MasonryGridTests : BunitContext
             .Should().Equal($"height:{Math.Ceiling(120 * wall / 240.0)}px", $"height:{Math.Ceiling(120 * wall / 240.0)}px", $"height:{Math.Ceiling(20 * wall / 240.0)}px");
     }
 
-    // The known limit of the plan: a jump leaves one seam, and it is never closed under the user's eyes.
     [Fact]
     public async Task AJumpIntoTheMiddle_StartsFlat_AndABlockKnownLaterMovesNothing()
     {
@@ -228,6 +231,111 @@ public class MasonryGridTests : BunitContext
         Block(cut, 5).Should().BeEquivalentTo(five);
         Block(cut, 6).Should().BeEquivalentTo(six);
         AreOneWall(Boxes(cut));
+    }
+
+    // A seam at every block on the way up was the first build's limit: dragging the scroll bar is how a big gallery is used.
+    [Fact]
+    public async Task OnTheWayUp_EachBlockStandsOnTheOneAfterIt_AndItsBoxStays()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 6, 7);
+        await Near(cut, 5, 6);
+        var five = Block(cut, 5);
+
+        // Two at once: from below too.
+        await Near(cut, 3, 6);
+
+        Block(cut, 5).Should().BeEquivalentTo(five, "a drawn block keeps its box and its tiles when the one before it is laid out on it");
+        Enumerable.Range(3, 3).Select(b => SinkOf(cut, b)).Should().OnlyContain(s => s >= 0).And.Contain(s => s > 0);
+        AreOneWall(Boxes(cut));
+        var columns = MasonryLayout.ColumnsFor(Width, 180);
+        double[] Shapes(int block) => [.. All.Skip(block * 120).Take(120).Select(i => _shapes[i])];
+        var laid = MasonryLayout.LayOut(columns, Shapes(6));
+        for (var b = 5; b >= 3; b--)
+        {
+            laid = MasonryLayout.LayOutBackward(columns, Shapes(b), laid);
+            cut.FindAll($".sgrid-block[data-b=\"{b}\"] > .sgrid-tile").Select(t => (Px(t, "left"), Px(t, "top"), Px(t, "width"), Px(t, "height")))
+                .Should().Equal(laid.Tiles.Select(columns.BoxOf).Select(x => ((int?)x.Left, (int?)x.Top, (int?)x.Width, (int?)x.Height)));
+            SinkOf(cut, b).Should().Be(laid.Sink);
+        }
+
+        // Far, they take the same room.
+        var near = cut.FindAll(".sgrid-block").Skip(3).Take(3).Select(b => b.GetAttribute("style")).ToList();
+        await Near(cut, 8, 9);
+        cut.FindAll(".sgrid-block").Skip(3).Take(3).Select(b => b.GetAttribute("style")).Should().Equal(near);
+    }
+
+    // The one seam that is left in a group: the top of a list is a straight line.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AGroupsFirstBlock_IsFlat_AlsoWhenTheOneAfterItIsKnown(bool atOnce)
+    {
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.HeadingBefore, x => x switch { "i0" => "One", "i240" => "Two", _ => null }));
+        await Near(cut, 4, 5);
+        if (!atOnce) await Near(cut, 3, 5);
+        await Near(cut, 2, 5);
+
+        // Blocks 2 to 9 are the second group's.
+        cut.FindAll(".sgrid-block")[2].Children.Take(2).Select(t => Px(t, "top")).Should().Equal(0, 0);
+        (RiseOf(cut, 2), SinkOf(cut, 2)).Should().Be((0, 0));
+        var columns = MasonryLayout.ColumnsFor(Width, 180);
+        double[] Shapes(int block) => [.. All.Skip(block * 120).Take(120).Select(i => _shapes[i])];
+        var third = MasonryLayout.LayOutBackward(columns, Shapes(3), MasonryLayout.LayOut(columns, Shapes(4)));
+        SinkOf(cut, 3).Should().Be(third.Sink);
+        Px(cut.FindAll(".sgrid-block")[3].Children[0], "top").Should().Be(columns.BoxOf(third.Tiles[0]).Top);
+        AreOneWall(Boxes(cut));
+    }
+
+    // Where two walls meet, the one from above goes on, and the other stays.
+    [Fact]
+    public async Task ABlockBetweenTwoThatAreKnown_GoesOnFromTheOneBefore()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 0, 1);
+        await Near(cut, 4, 5);
+        var four = Block(cut, 4);
+
+        await Near(cut, 2, 4);
+
+        RiseOf(cut, 2).Should().BePositive();
+        RiseOf(cut, 3).Should().BePositive();
+        (SinkOf(cut, 2), SinkOf(cut, 3)).Should().Be((0, 0));
+        Block(cut, 4).Should().BeEquivalentTo(four);
+        AreOneWall(Boxes(cut));
+    }
+
+    [Theory]
+    [InlineData("another shape")]
+    [InlineData("a picture leaves")]
+    public async Task WhenTheBlockItStandsOnChanges_ABlockStays_AndThatOneGoesOnFromIt(string change)
+    {
+        var items = Some(1200);
+        var cut = RenderGrid(items);
+        await Near(cut, 7, 8);
+        await Near(cut, 4, 8);
+        var (four, five) = (Block(cut, 4), Block(cut, 5));
+        (SinkOf(cut, 5), RiseOf(cut, 6)).Should().Match<(int Sink, int Rise)>(x => x.Sink > 0 && x.Rise == 0);
+
+        if (change == "another shape")
+        {
+            _shapes["i725"] = 0.45; // in block 6
+            cut.Render();
+        }
+        else
+        {
+            cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)[.. items.Where(i => i != "i725")]));
+        }
+
+        Block(cut, 4).Should().BeEquivalentTo(four);
+        Block(cut, 5).Should().BeEquivalentTo(five);
+        RiseOf(cut, 6).Should().BeGreaterThanOrEqualTo(SinkOf(cut, 5));
+        AreOneWall(Boxes(cut));
+
+        // Nothing is left after it: it must not reach into what follows the group.
+        cut.Render(p => p.Add(g => g.Items, Some(720)));
+        Block(cut, 5).Tiles.Should().Equal(five.Tiles);
+        SinkOf(cut, 5).Should().Be(0);
     }
 
     [Fact]

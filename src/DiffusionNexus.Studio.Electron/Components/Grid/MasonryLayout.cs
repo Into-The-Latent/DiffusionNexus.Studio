@@ -30,11 +30,18 @@ public sealed record MasonryTile(int Column, int Span, double Top, double Height
 /// <summary>One block of a wall, laid out.</summary>
 /// <param name="Tiles">In the order of its items.</param>
 /// <param name="Skyline">
-/// Where the next tile of each column would start, from this block's top: what the block after it goes on from.
+/// Where the next tile of each column would start, from this block's top: what a block after it goes on from.
+/// </param>
+/// <param name="Roof">
+/// Where a tile above it would end in each column, from this block's top: what a block before it stands on. In a column it has no tile in, a
+/// block that was laid out forward ends at its own top (the column below belongs to what follows), one laid out backward where the one it
+/// stands on does.
 /// </param>
 /// <param name="Height">The block's box in whole px: every tile of it lies inside.</param>
 /// <param name="Rise">How far the box reaches up into the one before it, in whole px: its first tiles fill the notches there.</param>
-public sealed record MasonryBlock(IReadOnlyList<MasonryTile> Tiles, IReadOnlyList<double> Skyline, int Height, int Rise);
+/// <param name="Sink">How far the box reaches down into the one after it, in whole px, when it was laid out backward on that one.</param>
+public sealed record MasonryBlock(
+    IReadOnlyList<MasonryTile> Tiles, IReadOnlyList<double> Skyline, IReadOnlyList<double> Roof, int Height, int Rise, int Sink);
 
 /// <summary>
 /// The masonry layout (#84): columns of one width, each picture in its own proportions, a landscape one two columns wide. Worked out
@@ -86,18 +93,59 @@ public static class MasonryLayout
         for (var c = 0; c < tops.Length; c++) tops[c] = before is null ? 0 : before.Skyline[c] - start;
 
         var tiles = new MasonryTile[proportions.Count];
-        for (var i = 0; i < tiles.Length; i++)
+        var starts = Place(columns, tops, tiles, i => i, proportions);
+        return new MasonryBlock(tiles, tops, [.. starts.Select(s => s - columns.Gap)],
+            (int)Math.Ceiling(tops.Max() - Same), before is null ? 0 : before.Height - (int)start, 0);
+    }
+
+    /// <summary>
+    /// Lays out one block upward, from its last item to its first, on the upper edge of the block after it: the same placement upside down.
+    /// Its lower edge fits that block, which stays as it is, and its own upper edge is the ragged one.
+    /// </summary>
+    public static MasonryBlock LayOutBackward(MasonryColumns columns, IReadOnlyList<double> proportions, MasonryBlock after)
+    {
+        ArgumentNullException.ThrowIfNull(proportions);
+        ArgumentNullException.ThrowIfNull(after);
+
+        // Upside down everything is counted upwards from the ground, a whole number of px in the block after it.
+        var ground = Math.Ceiling(after.Roof.Max() - Same);
+        var tops = after.Roof.Select(r => ground - r).ToArray();
+        var mirrored = new MasonryTile[proportions.Count];
+        var starts = Place(columns, tops, mirrored, i => mirrored.Length - 1 - i, proportions);
+
+        // The box starts at the highest tile. Again a whole number of px, so the tiles of both blocks are rounded alike.
+        var highest = mirrored.Length == 0 ? 0 : Math.Floor(ground - mirrored.Max(t => t.Top + t.Height) + Same);
+        double[] skyline = [.. starts.Select(s => ground - s + columns.Gap - highest)];
+        var height = Math.Max((int)Math.Ceiling(skyline.Max() - Same), (int)-highest);
+        return new MasonryBlock(
+            [.. mirrored.Select(t => t with { Top = ground - t.Top - t.Height - highest })],
+            skyline, [.. tops.Select(t => ground - t - highest)], height, 0, height + (int)highest);
+    }
+
+    /// <summary>Places the items one after the other on the columns' ends, which grow by it.</summary>
+    /// <param name="itemAt">Which item is the first, the second and so on. Its tile gets the item's own place in <paramref name="tiles"/>.</param>
+    /// <returns>Where the first tile of each column starts; for a column that got none, where one would.</returns>
+    private static double[] Place(MasonryColumns columns, double[] tops, MasonryTile[] tiles, Func<int, int> itemAt, IReadOnlyList<double> proportions)
+    {
+        var starts = tops.ToArray();
+        var hasTile = new bool[tops.Length];
+        for (var n = 0; n < tiles.Length; n++)
         {
+            var i = itemAt(n);
             var ratio = double.IsFinite(proportions[i]) && proportions[i] > 0 ? proportions[i] : 1;
             var span = ratio >= Landscape && columns.Count >= 2 ? 2 : 1;
             var (column, top) = Lowest(tops, span);
             if (span == 2 && Math.Abs(tops[column] - tops[column + 1]) > columns.Width * HighestHole + Same) (span, (column, top)) = (1, Lowest(tops, 1));
             var height = columns.WidthOf(span) / Math.Clamp(ratio, Narrowest, Flattest);
             tiles[i] = new MasonryTile(column, span, top, height);
-            for (var c = column; c < column + span; c++) tops[c] = top + height + columns.Gap;
+            for (var c = column; c < column + span; c++)
+            {
+                if (!hasTile[c]) (hasTile[c], starts[c]) = (true, top);
+                tops[c] = top + height + columns.Gap;
+            }
         }
 
-        return new MasonryBlock(tiles, tops, (int)Math.Ceiling(tops.Max() - Same), before is null ? 0 : before.Height - (int)start);
+        return starts;
     }
 
     /// <summary>The place that is lowest on the wall for a tile of this many columns, the leftmost of equals, and the top it gets there.</summary>

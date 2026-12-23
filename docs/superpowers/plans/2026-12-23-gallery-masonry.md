@@ -72,7 +72,11 @@ blur and the viewer work as in the other two. Scrolling down from the top shows 
    - The block before it has no kept layout (a jump into the middle of the list, or the first block drawn after the width
      changed): the block starts flat (all columns at 0, no rise). That leaves a seam (a ragged edge, then a straight one)
      at that one place. It is a known limit, written down; scrolling down from the top never shows one.
-   - The first block of a group always starts flat.
+     **Changed after the first build:** then every block drawn on the way up from a jump would have had a seam. Such a block is laid out *backward* when
+     the block after it in its group has a kept layout: the same placement upside down, from its last picture to its first, on the upper edge of that
+     block, which stays as it is. Only without either neighbour does a block start flat. So a wall grows in both directions from where the user
+     landed. A seam is left under a group's first block (next point), and where two walls that grew from two places meet.
+   - The first block of a group always starts flat, also when the block after it is known.
    - A far block without a kept layout is as high as `count × perItem`, where `perItem` is the mean height per item of the
      blocks that have a layout (the script's `perItem` is not used in masonry; before any layout exists, the tile size).
      When its layout is made, its box gets its true height; what that does to the place in view is the same as in the

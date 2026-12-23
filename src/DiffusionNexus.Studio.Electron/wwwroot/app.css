@@ -1068,7 +1068,7 @@ html, body {
 }
 
 /* Masonry (#84): C# says where every tile lies (MasonryLayout), so each block is a real box, near or far. It rises into the notches of
-   the one before it by a negative margin. The boxes overlap there, so they take no mouse and their tiles do. */
+   the one before it, or sinks into those of the one after it, by a negative margin. The boxes overlap there, so they take no mouse and their tiles do. */
 .sgrid-masonry {
     /* The room for the scroll bar is always kept: a wall that just fits would lose it, grow with the width, get it back, and so on. */
     scrollbar-gutter: stable;

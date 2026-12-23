@@ -148,7 +148,10 @@ public class MasonryLayoutTests
 
     private static readonly double[] Common = [1, 1, 0.75, 2 / 3.0, 1.5, 16 / 9.0, 9 / 16.0, 0.2, 7, 1.25, 1.2];
 
-    /// <summary>Random walls: 1 to 12 columns, up to 300 tiles. Half of the shapes are the common ones, so that columns end at the same place.</summary>
+    /// <summary>
+    /// Random walls: 1 to 12 columns, up to 300 tiles. Half of the shapes are the common ones, so that columns end at the same place. In every
+    /// fifth wall all are landscape: then a column may stay without a tile.
+    /// </summary>
     private static IEnumerable<(int Seed, MasonryColumns Columns, double[] Shapes, Random Random)> Walls()
     {
         for (var seed = 0; seed < 300; seed++)
@@ -157,7 +160,8 @@ public class MasonryLayoutTests
             var tile = random.Next(6, 19) * 20;
             var columns = MasonryLayout.ColumnsFor(random.Next(100, 12 * tile), tile);
             var shapes = Enumerable.Range(0, random.Next(1, 300))
-                .Select(_ => random.Next(2) == 0 ? Common[random.Next(Common.Length)] : 0.3 + random.NextDouble() * 2.5).ToArray();
+                .Select(_ => random.Next(2) == 0 ? Common[random.Next(Common.Length)] : 0.3 + random.NextDouble() * 2.5)
+                .Select(shape => seed % 5 == 4 ? 1.25 + shape % 0.6 : shape).ToArray();
             yield return (seed, columns, shapes, random);
         }
     }
@@ -192,6 +196,122 @@ public class MasonryLayoutTests
                     }
                 }
             }
+        }
+    }
+
+    // ---------- upward from the block after it ----------
+
+    [Fact]
+    public void ABlockLaidOutBackward_FitsTheOneAfterIt_FromItsLastItemOn()
+    {
+        var after = LayOut(3, 1, 1, 0.8, 2);
+        after.Roof.Should().Equal(-10, -10, -10);
+
+        var block = MasonryLayout.LayOutBackward(Columns(3), [1, 0.5, 1, 2], after);
+
+        // From below: the wide one over the first two columns, 105 px high, and the square beside it. That column is the lowest then, so the high
+        // one goes there, and the last over the leftmost of the other two.
+        Places(block).Should().Equal((0, 1, 95, 100), (2, 1, 0, 200), (2, 1, 210, 100), (0, 2, 205, 105));
+        (block.Height, block.Rise, block.Sink).Should().Be((320, 0, 0));
+        block.Roof.Should().Equal(85, 195, -10);
+    }
+
+    [Fact]
+    public void ABlockLaidOutBackward_SinksIntoTheNotchesOfTheOneAfterIt()
+    {
+        var after = MasonryLayout.LayOutBackward(Columns(2), [1, 1 / 1.5], LayOut(2, 1, 1)); // the columns start at 50 and 0
+        after.Roof.Should().Equal(-10, 40);
+
+        var block = MasonryLayout.LayOutBackward(Columns(2), [1, 1], after);
+
+        Places(block).Should().Equal((0, 1, 0, 100), (1, 1, 50, 100));
+        (block.Height, block.Sink).Should().Be((160, 50));
+    }
+
+    // Laid out upward from a straight line it is the reversed list upside down.
+    [Fact]
+    public void Backward_IsForwardUpsideDown()
+    {
+        foreach (var (seed, columns, shapes, _) in Walls())
+        {
+            var line = MasonryLayout.LayOut(columns, [.. Enumerable.Repeat(1.0, columns.Count)]);
+            var forward = MasonryLayout.LayOut(columns, [.. shapes.Reverse()]);
+
+            var backward = MasonryLayout.LayOutBackward(columns, shapes, line);
+
+            backward.Tiles.Reverse().Select(t => (t.Column, t.Span, t.Height)).Should().Equal(forward.Tiles.Select(t => (t.Column, t.Span, t.Height)), $"seed {seed}");
+            (backward.Height, backward.Sink).Should().Be((forward.Height, 0), $"seed {seed}");
+            for (var i = 0; i < shapes.Length; i++)
+                (backward.Tiles[i].Top + backward.Tiles[i].Height + columns.Gap).Should().BeApproximately(backward.Height - forward.Tiles[^(i + 1)].Top, 1e-6, $"seed {seed}");
+        }
+    }
+
+    // Two blocks upward from one, and one downward from it: the wall a user sees who landed in the third and scrolled both ways.
+    [Fact]
+    public void AWallThatGrewInBothDirections_HasNoOverlap_AndNoSeam()
+    {
+        foreach (var (seed, columns, shapes, random) in Walls())
+        {
+            int[] cuts = [.. Enumerable.Range(0, 3).Select(_ => random.Next(shapes.Length + 1)).Order()];
+            var third = MasonryLayout.LayOut(columns, shapes[cuts[1]..cuts[2]]);
+            var second = MasonryLayout.LayOutBackward(columns, shapes[cuts[0]..cuts[1]], third);
+            var first = MasonryLayout.LayOutBackward(columns, shapes[..cuts[0]], second);
+            var fourth = MasonryLayout.LayOut(columns, shapes[cuts[2]..], third);
+
+            var tops = new List<int> { 0, first.Height - first.Sink };
+            tops.Add(tops[1] + second.Height - second.Sink);
+            tops.Add(tops[2] + third.Height - fourth.Rise);
+            IReadOnlyList<MasonryBlock> blocks = [first, second, third, fourth];
+            InTheirBoxes(columns, blocks, seed);
+            NothingTouches([.. blocks.Zip(tops).SelectMany(b => Boxes(columns, b.First, b.Second))], seed);
+            FitsTheOneAfterIt(columns, second, third, seed);
+            FitsTheOneAfterIt(columns, first, second, seed);
+
+            // The third leaves the list, and what comes after it goes on from the second, which stays.
+            var other = MasonryLayout.LayOut(columns, shapes[cuts[2]..], second);
+            other.Rise.Should().BeGreaterThanOrEqualTo(second.Sink, $"seed {seed}: the browser takes the greater of the two margins");
+            NothingTouches([.. Boxes(columns, first, 0), .. Boxes(columns, second, tops[1]), .. Boxes(columns, other, tops[1] + second.Height - other.Rise)], seed);
+        }
+    }
+
+    private static IEnumerable<(int Left, int Top, int Width, int Height)> Boxes(MasonryColumns columns, MasonryBlock block, int top) =>
+        block.Tiles.Select(columns.BoxOf).Select(b => b with { Top = b.Top + top });
+
+    private static void InTheirBoxes(MasonryColumns columns, IEnumerable<MasonryBlock> blocks, int seed)
+    {
+        var width = (int)Math.Round(columns.WidthOf(columns.Count));
+        foreach (var block in blocks)
+        {
+            block.Tiles.Select(columns.BoxOf).All(b => b.Top >= 0 && b.Top + b.Height <= block.Height && b.Left >= 0 && b.Left + b.Width <= width)
+                .Should().BeTrue($"seed {seed}");
+        }
+    }
+
+    private static void NothingTouches(IReadOnlyList<(int Left, int Top, int Width, int Height)> boxes, int seed)
+    {
+        for (var a = 0; a < boxes.Count; a++)
+        {
+            for (var b = a + 1; b < boxes.Count; b++)
+            {
+                if (boxes[a].Left < boxes[b].Left + boxes[b].Width + 8 && boxes[b].Left < boxes[a].Left + boxes[a].Width + 8
+                    && boxes[a].Top < boxes[b].Top + boxes[b].Height + 8 && boxes[b].Top < boxes[a].Top + boxes[a].Height + 8)
+                {
+                    Assert.Fail($"Seed {seed}: tiles {a} {boxes[a]} and {b} {boxes[b]} are closer than the gap.");
+                }
+            }
+        }
+    }
+
+    /// <summary>In every column that both have a tile in, the gap between them is the gap, or a hole the rule allows beside a wide tile.</summary>
+    private static void FitsTheOneAfterIt(MasonryColumns columns, MasonryBlock block, MasonryBlock after, int seed)
+    {
+        for (var c = 0; c < columns.Count; c++)
+        {
+            bool Covers(MasonryTile t) => t.Column <= c && c < t.Column + t.Span;
+            if (block.Tiles.Where(Covers).MaxBy(t => t.Top) is not { } above || after.Tiles.Where(Covers).MinBy(t => t.Top) is not { } below) continue;
+
+            var hole = block.Height - block.Sink + below.Top - (above.Top + above.Height) - columns.Gap;
+            hole.Should().BeInRange(-1e-6, above.Span == 1 ? 1e-6 : columns.Width / 4 + 0.002, $"seed {seed}, column {c}");
         }
     }
 
