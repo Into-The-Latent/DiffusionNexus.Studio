@@ -668,9 +668,11 @@ index file, and reading writes nothing into them.
     itself needs the same guard.**
 - **Dragging files out** (#81, plan `docs/superpowers/plans/2026-12-23-gallery-drag-out.md`): a tile dragged out of the grid (both layouts) hands the file
   itself to Explorer, ComfyUI or any program that takes files. `GalleryPage.DragOutAsync` works out the files, `DragPicture` makes the picture beside
-  the mouse, `IFileDrag` asks Electron. Nothing in the gallery changes by it, and nothing is ever said.
+  the mouse, `IFileDrag` asks Electron. Nothing in the gallery changes by it.
   - A selected tile takes the whole selection, its own file first; any other tile its file alone, and the selection stays. **Only what is shown**
     (`OnlyShown`), asked again when the picture is made: a switch to SFW mode in that moment stops the drag. The viewer has no drag.
+    - **First the files, then `IsBlurred`** (review round 1): only asking for the session's view brings the blur up to date after a switch in another
+      window. The other way round the sharp picture was beside the mouse in SFW mode.
   - **A blurred file is dragged, but its picture is never in the drag picture:** a plain sign stands for it, as for a file without a preview and for
     one whose preview is not there within 150 ms (the mouse button is down while it is made).
   - **The drag is Electron's `webContents.startDrag`, through a host hook** (`ElectronHostHook/`, Studio's only code in Electron's main process):
@@ -681,7 +683,13 @@ index file, and reading writes nothing into them.
     - **A message of more than 1,000,000 bytes to Electron ends the connection, and with it everything Studio asks of Electron.** `ElectronFileDrag`
       therefore starts nothing for more than 5,000 files or 900,000 bytes. Whoever sends Electron a list of any length needs such a limit.
     - It asks for a window of Studio's first (`ElectronDetection.HasWindow`, shared with the clipboard). **No test and no script starts a real drag.**
-  - A drag that does not start leaves no trace: Studio has no log. Only an error of `startDrag` itself is written, to Electron's own output.
+    - **Right before the call it asks Windows whether a mouse button is still down** (`MouseButtons`, review round 1): Chromium drops a drag that starts
+      with none down at once, on whatever is under the mouse. Nothing slow may come between that question and the call.
+    - **One drag at a time is only kept by the hook's call,** which holds Electron's main process for as long as the drag lasts: a second `startDrag` during
+      one would crash Electron. Whoever moves it out of there adds a guard. Every other call to Electron waits meanwhile.
+    - What the hook does is tested in plain Node (`HostHookTests` runs `TestData/HostHook/run-hook.js` with a stand-in for Electron).
+  - Only one reason for a drag that does not start is said: **too many files** (`FileDragResult.TooMany`, a note that goes as the one about Ctrl+C does), because
+    nobody could guess the limit after "Select all". Any other leaves no trace: Studio has no log. Only an error of `startDrag` itself is written, to Electron's own output.
 - **Adding to a dataset** (#80, plan `docs/superpowers/plans/2026-12-23-gallery-add-to-dataset.md`): "Add to dataset…" in the bar and "Send To… →
   Dataset" in the viewer open `AddToDatasetDialog`. It asks where (a dataset or a new one, a version or a new one) and whether to copy or to
   move; **the adding is the datasets' own `AddPicturesDialog` and `DatasetImport`, never a second way.** Only the pictures and videos are handed

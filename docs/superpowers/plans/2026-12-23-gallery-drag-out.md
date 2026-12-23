@@ -85,6 +85,8 @@ picture dragged into ComfyUI loads its workflow. A drag that starts on a selecte
    - Nothing is copied, moved or changed in the gallery by a drag. What the target program does with the files is its business:
      Explorer copies or moves by its own rules; a file that Explorer moved away shows as gone at the Gallery's next look, as
      any file that left.
+     **Corrected after review round 1 (2026-12-23):** Explorer cannot move them. Electron's file drag allows only a copy or a link, by its source,
+     so the files stay in the gallery, also with Shift.
 
 6. **The drag picture** is made in .NET with SkiaSharp (already a package of the project), new class
    `Services/Gallery/DragPicture.cs`: a PNG of 96×96 px.
