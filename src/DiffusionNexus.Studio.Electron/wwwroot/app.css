@@ -6407,6 +6407,12 @@ button.rp-title:hover {
     padding-top: 18%;
 }
 
+/* A percentage is one of the width, and a video covers two columns of a masonry wall: "MKV" would stand in the words (#84). */
+.sgrid-masonry .ga-blur .ds-film,
+.sgrid-masonry .ga-blur .ds-thumb .ds-nopic {
+    padding-top: 18cqh;
+}
+
 /* Only the button takes the mouse: a click on the words is one on the tile. */
 .ga-cover {
     position: absolute;

@@ -375,6 +375,7 @@ public class MasonryGridTests : BunitContext
     [InlineData(".sgrid-masonry .sgrid-block", "pointer-events: none")]
     [InlineData(".sgrid-masonry .sgrid-block > .sgrid-tile", "position: absolute")]
     [InlineData(".sgrid-masonry .sgrid-block > .sgrid-tile", "pointer-events: auto")]
+    [InlineData(".sgrid-masonry .ga-blur .ds-thumb .ds-nopic", "padding-top: 18cqh")]
     public void TheStyleSheet_PlacesTheBlocksAndTheirTiles(string selector, string declaration)
     {
         MasonryLayout.Gap.Should().Be(8, "the first line of these is the same number");
@@ -383,7 +384,7 @@ public class MasonryGridTests : BunitContext
         var css = File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "app.css"));
         css = Regex.Replace(css, @"/\*.*?\*/", "", RegexOptions.Singleline);
 
-        var rule = Regex.Match(css, @"(?:^|\})\s*" + Regex.Escape(selector).Replace(@"\ ", @"\s+") + @"\s*\{([^}]*)\}");
+        var rule = Regex.Match(css, @"(?:^|\}|,)\s*" + Regex.Escape(selector).Replace(@"\ ", @"\s+") + @"\s*\{([^}]*)\}");
 
         rule.Success.Should().BeTrue($"app.css has a rule for {selector}");
         rule.Groups[1].Value.Should().Contain(declaration + ";");
