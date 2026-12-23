@@ -28,6 +28,8 @@ public sealed class AddToDatasetDialogTests : BunitContext
     private readonly FakeGalleryMarks _marks = new();
     private readonly FakeStudioDatabase _database = new();
 
+    private HeldList _datasets = null!;
+
     /// <summary>What the dialog said at its end, one entry for each time.</summary>
     private readonly List<GalleryAdded?> _done = [];
 
@@ -52,7 +54,7 @@ public sealed class AddToDatasetDialogTests : BunitContext
         Services.AddSingleton<DatasetReader>();
         Services.AddSingleton<DatasetEditor>();
         Services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), Path.Combine(_sets.Other, "import")));
-        Services.AddSingleton<IDatasetList, DatasetList>();
+        Services.AddSingleton<IDatasetList>(sp => _datasets = new HeldList(ActivatorUtilities.CreateInstance<DatasetList>(sp)));
         Services.AddSingleton<Electron.Services.IDesktopShell>(new FakeDesktopShell());
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
@@ -399,26 +401,26 @@ public sealed class AddToDatasetDialogTests : BunitContext
         _mode.Mode = ContentMode.Sfw;
         var cut = await OpenAsync("a.png");
         Choose(cut, ".ad-version", "/new");
-        var first = _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _datasets.Holds.Enqueue(gate.Task);
         Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
         Eventually(cut, () => Text(cut, ".dlg-busy").Should().Be("Preparing"));
         cut.FindAll("select, input").Should().OnlyContain(e => e.HasAttribute("disabled"));
         Do(cut, () => cut.Find(".dlg-cancel").Click());
-        first.SetResult();
+        gate.SetResult();
         End(cut).Should().BeNull();
         _sets.Read("Robot").Versions.Should().HaveCount(2);
 
-        _settings.LoadGate = null;
         _done.Clear();
         cut = await OpenOnWhatIsThereAsync();
         Choose(cut, ".ad-version", "/new");
-        first = _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _datasets.Holds.Enqueue(Task.CompletedTask);
+        _datasets.Holds.Enqueue(gate.Task);
         Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
-        var second = _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        first.SetResult();
         await Wait.Until(() => _sets.Read("Robot").Versions.Count == 3, "the new version");
         Do(cut, () => cut.Find(".dlg-cancel").Click());
-        second.SetResult();
+        gate.SetResult();
 
         End(cut).Should().BeEquivalentTo(new GalleryAdded("Nothing added", [], "datasets/Robot?v=3&step=images", 0, WasMove: false));
         In("Robot", 3).Should().BeEmpty();
@@ -800,5 +802,25 @@ public sealed class AddToDatasetDialogTests : BunitContext
         end.Message.Should().Be("1 added · 1 replaced · 1 moved to the Recycle Bin");
         end.Problems.Should().Equal("1 file is in the dataset and still in your gallery.");
         InTheGallery("a.png");
+    }
+
+    /// <summary>The real list, whose next looks each wait for what a test puts here.</summary>
+    private sealed class HeldList(IDatasetList inner) : IDatasetList
+    {
+        public Queue<Task> Holds { get; } = [];
+
+        public DatasetListState Current => inner.Current;
+
+        public event Action? Changed
+        {
+            add => inner.Changed += value;
+            remove => inner.Changed -= value;
+        }
+
+        public async Task<DatasetListState> RefreshAsync(CancellationToken ct = default)
+        {
+            if (Holds.TryDequeue(out var hold)) await hold;
+            return await inner.RefreshAsync(ct);
+        }
     }
 }

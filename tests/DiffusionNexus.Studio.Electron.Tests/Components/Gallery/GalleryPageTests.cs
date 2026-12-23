@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using System.Text.RegularExpressions;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
@@ -77,6 +78,12 @@ public partial class GalleryPageTests : BunitContext
         // For the search box of the window's header, in the one test that draws it.
         Services.AddSingleton(new SearchIndex([]));
         Services.AddScoped<Electron.Services.Downloads.DownloadPrompt>();
+        // For "Add to dataset…" (#80): nobody asks for them before.
+        Services.AddSingleton<IRecycleBin>(_bin);
+        Services.AddSingleton<DatasetReader>();
+        Services.AddSingleton<DatasetEditor>();
+        Services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), _fixture.PathOf("import")));
+        Services.AddSingleton<IDatasetList, DatasetList>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -2654,7 +2661,7 @@ public partial class GalleryPageTests : BunitContext
     // ---------- the viewer ----------
 
     [Fact]
-    public async Task ADoubleClick_OpensTheViewer_WithTheFile_AndNothingToSendItTo()
+    public async Task ADoubleClick_OpensTheViewer_WithTheFile_AndOnlyADatasetToSendItTo()
     {
         _fixture.Picture("a.png", minutes: 1, width: 10, height: 20);
         _fixture.Picture("b.png", minutes: 2, width: 30, height: 10);
@@ -2669,7 +2676,7 @@ public partial class GalleryPageTests : BunitContext
         var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, session));
         var style = viewer.Find(".viewer-pic").GetAttribute("style");
         style.Should().Contain("aspect-ratio:3;", "its proportions were read before the viewer opened").And.Contain("?size=full");
-        viewer.FindAll(".dest-btn").Should().BeEmpty();
+        viewer.FindAll(".dest-btn").Should().ContainSingle().Which.TextContent.Should().Be("Send To… ▾", "a dataset (#80) is the one place");
         viewer.FindAll(".viewer-delete").Should().HaveCount(1);
 
         // The neighbour's proportions are there for the next step, and the grid follows.
