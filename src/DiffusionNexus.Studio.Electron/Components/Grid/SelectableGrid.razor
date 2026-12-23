@@ -11,7 +11,7 @@
    never handles selection clicks or keys itself. *@
 <div class="sgrid @LayoutClass @(Selection.Count > 0 ? "has-selection" : null)"
      role="listbox" aria-multiselectable="true" tabindex="0" style="@GridStyle" data-cut="@(_windowed ? Cut : null)"
-     @ref="_root" @onkeydown="OnKeyDownAsync">
+     @ref="_root" @onkeydown="OnKeyDownAsync" @onmousedown="@(OnDragOut.HasDelegate ? EventCallback.Factory.Create<MouseEventArgs>(this, _pressed) : default)">
     @if (Leading is not null)
     {
         <div class="sgrid-leading">@Leading</div>
@@ -113,6 +113,13 @@
     /// </summary>
     [Parameter] public Func<TItem, bool>? IgnoresClick { get; set; }
 
+    /// <summary>
+    /// The user drags this tile, selected or not, out of the grid (#81): the page hands the files over. Only with it can a tile be dragged at
+    /// all. The browser's own drag is cancelled, because it would take the small picture along; a drag selects and opens nothing. One that
+    /// starts on the checkbox is none, and neither is one on the tile's tools when their <see cref="TileTool"/> has <see cref="TileTool.InDraggedTile"/>.
+    /// </summary>
+    [Parameter] public EventCallback<TItem> OnDragOut { get; set; }
+
     /// <summary>Ctrl+C with something selected.</summary>
     [Parameter] public EventCallback OnCopy { get; set; }
 
@@ -186,20 +193,39 @@
     }
 
     /// <summary>One tile: the checkbox and outline around the module's tile. Its whitespace is the grid's markup of before.</summary>
+    /// <remarks>
+    /// The browser drags the next draggable element around the mouse: the checkbox has to be one itself, which cancels it, or a drag that starts
+    /// there would take the tile (#81).
+    /// </remarks>
     /// <param name="index">Its place in <see cref="Items"/>, for a windowed grid: the tiles around it may not be there to count.</param>
     private void RenderTile(RenderTreeBuilder __builder, TItem item, int? index = null)
     {
         var selected = Selection.IsSelected(item);
         var handlers = HandlersOf(item);
+        var drags = OnDragOut.HasDelegate;
         <div @key="item" class="sgrid-tile @(selected ? "sel" : null)" style="@TileStyle(item)"
              role="option" aria-selected="@(selected ? "true" : "false")" aria-label="@Title(item)"
              data-i="@index" aria-setsize="@(index is null ? null : Items.Count)" aria-posinset="@(index + 1)"
+             draggable="@(drags ? "true" : null)" @ondragstart="@(drags ? EventCallback.Factory.Create<DragEventArgs>(this, handlers.DragOut) : default)" @ondragstart:preventDefault="drags"
              @onclick="handlers.Click" @ondblclick="handlers.Open">
             <span class="sgrid-check @(selected ? "on" : null)" aria-hidden="true"
+                  draggable="@(drags ? "true" : null)" @ondragstart:preventDefault="drags" @ondragstart:stopPropagation="drags"
                   @onclick="handlers.Toggle" @onclick:stopPropagation="true"
                   @ondblclick:stopPropagation="true"></span>
             <div class="sgrid-body">@Tile(item)</div>
         </div>
+    }
+
+    // A drag has begun since the mouse was pressed last (#81). Set by the drag, taken back by the next press.
+    private bool _dragged;
+    private readonly Action _pressed;
+
+    public SelectableGrid() => _pressed = () => _dragged = false;
+
+    private Task OnDragOutAsync(TItem item)
+    {
+        _dragged = true;
+        return OnDragOut.InvokeAsync(item);
     }
 
     private ElementReference _root;
@@ -656,6 +682,8 @@
         public Func<Task> Open { get; } = () => grid.IgnoresClick?.Invoke(item) == true ? Task.CompletedTask : grid.OnOpen.InvokeAsync(item);
 
         public Action Toggle { get; } = () => grid.Selection.Toggle(item);
+
+        public Func<Task> DragOut { get; } = () => grid.OnDragOutAsync(item);
     }
 
     private string? TileStyle(TItem item)
@@ -670,6 +698,13 @@
 
     private async Task OnTileClickAsync(TItem item, MouseEventArgs e)
     {
+        // The end of a drag that never left the tile: the browser's own was cancelled, so it sends a click for it. That one alone.
+        if (_dragged)
+        {
+            _dragged = false;
+            return;
+        }
+
         if (IgnoresClick?.Invoke(item) == true) return;
 
         var ctrl = e.CtrlKey || e.MetaKey;

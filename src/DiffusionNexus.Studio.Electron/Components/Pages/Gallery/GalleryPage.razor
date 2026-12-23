@@ -17,6 +17,8 @@
 @inject IViewerWindowHost ViewerWindows
 @inject IDesktopShell Desktop
 @inject IClipboard Clipboard
+@inject IFileDrag FileDrag
+@inject DragPicture DragPictures
 @inject IJSRuntime JS
 @inject TimeProvider Clock
 
@@ -76,7 +78,7 @@
             </SelectionBar>
             <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="ForgetNotes"
                             Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
-                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync"
+                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync" OnDragOut="_dragOut"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
                     <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" OnShow="ShowOne" />
@@ -357,6 +359,7 @@
         _viewer.DeleteRequested += OnViewerDelete;
         _viewer.SendRequested += OnViewerSend;
         _gridKey = new EventCallback<KeyboardEventArgs>(null, OnGridKey);
+        _dragOut = new EventCallback<GalleryItem>(null, DragOutAsync);
         Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
@@ -678,6 +681,54 @@
         }
 
         _copied = (GalleryWords.CopiedText(items.Count, isCopied), view.Shown);
+    }
+
+    // ---------- dragging out (#81) ----------
+
+    // Without a receiver, as _gridKey: a drag changes nothing on the page.
+    private EventCallback<GalleryItem> _dragOut;
+
+    // One is on its way to Electron.
+    private bool _isStartingDrag;
+
+    /// <summary>
+    /// The user drags a tile: its file goes to whatever program it is dropped on, with the whole selection when it is selected. Nothing is
+    /// said, also when nothing could be started: a drag that does not start is its own message.
+    /// </summary>
+    private async Task DragOutAsync(GalleryItem item)
+    {
+        if (_isStartingDrag) return;
+
+        var files = DraggedWith(item);
+        if (files.Count == 0) return;
+
+        _isStartingDrag = true;
+        try
+        {
+            // First the file, then its blur: the session sets the blur before it puts another file into the item (#89).
+            var media = item.File.Media;
+            var isBlurred = item.IsBlurred;
+            var picture = await DragPictures.MakeAsync(media, isBlurred, files.Count);
+
+            // The picture took a moment. SFW mode may hide one of them by now, or blur the one that is in the picture.
+            if (_disposed || (item.IsBlurred && !isBlurred) || !DraggedWith(item).SequenceEqual(files)) return;
+
+            FileDrag.Start([.. files.Select(i => i.Key)], picture);
+        }
+        finally
+        {
+            _isStartingDrag = false;
+        }
+    }
+
+    /// <summary>
+    /// The file under the mouse, then the others of the selection it is part of, in the grid's order. Only what is shown right now; none when
+    /// that one is not. A blurred file is one of them: it is shown, and the user's.
+    /// </summary>
+    private IReadOnlyList<GalleryItem> DraggedWith(GalleryItem item)
+    {
+        var shown = Session.OnlyShown(Session.Selection.IsSelected(item) ? Session.Selection.SelectedInOrder : [item]);
+        return shown.Contains(item) ? [item, .. shown.Where(i => !ReferenceEquals(i, item))] : [];
     }
 
     // ---------- Explorer (#79) ----------

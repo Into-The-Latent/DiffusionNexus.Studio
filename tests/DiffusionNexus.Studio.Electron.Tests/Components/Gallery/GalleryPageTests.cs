@@ -37,6 +37,11 @@ public partial class GalleryPageTests : BunitContext
     private readonly FixtureBin _bin = new();
     private readonly FakeDesktopShell _shell = new();
     private readonly FakeClipboard _clipboard = new();
+    private readonly FakeFileDrag _drag = new();
+
+    // When set, the picture of a drag waits for it.
+    private TaskCompletionSource<string?>? _dragPreview;
+
     private readonly FakeStudioDatabase _database = new();
     private readonly GalleryList _list;
     private readonly LateFailures _saves;
@@ -73,6 +78,8 @@ public partial class GalleryPageTests : BunitContext
         Services.AddSingleton(new ViewerSessions(_clock));
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
         Services.AddSingleton<IClipboard>(_clipboard);
+        Services.AddSingleton<IFileDrag>(_drag);
+        Services.AddSingleton(sp => new DragPicture(m => _dragPreview?.Task ?? sp.GetRequiredService<DatasetPreviews>().GetAsync(m), _clock));
         Services.AddSingleton<IDesktopShell>(_shell);
 
         // For the search box of the window's header, in the one test that draws it.

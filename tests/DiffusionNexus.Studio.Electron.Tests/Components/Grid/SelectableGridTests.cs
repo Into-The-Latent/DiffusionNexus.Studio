@@ -658,4 +658,84 @@ public class SelectableGridTests : BunitContext
         }
         cut.FindAll("[role=option]").Should().HaveCount(4);
     }
+
+    // ---------- dragging a tile out (#81) ----------
+
+    private readonly List<string> _dragged = [];
+
+    private IRenderedComponent<SelectableGrid<string>> RenderDraggable() => Render<SelectableGrid<string>>(p => p
+        .Add(g => g.Items, Items)
+        .Add(g => g.Selection, _selection)
+        .Add(g => g.Tile, PlainTile)
+        .Add(g => g.Title, x => "Item " + x)
+        .Add(g => g.OnOpen, (string x) => _opened.Add(x))
+        .Add(g => g.OnDragOut, (string x) => _dragged.Add(x)));
+
+    [Theory]
+    [InlineData(GridLayout.Grid)]
+    [InlineData(GridLayout.Showcase)]
+    public void WithoutOnDragOut_NothingCanBeDragged(GridLayout layout)
+    {
+        var cut = RenderGrid(layout: layout, tile: TileWithTool);
+
+        cut.Markup.Should().NotContainEquivalentOf("drag").And.NotContain("onmousedown");
+        cut.Find(".sgrid-tile").Invoking(t => t.DragStart()).Should().Throw<MissingEventHandlerException>();
+    }
+
+    [Fact]
+    public void ADraggedTile_IsHandedOver_AndTheBrowsersOwnDragIsCancelled()
+    {
+        var cut = RenderDraggable();
+        cut.FindAll(".sgrid-tile")[0].Click();
+
+        cut.FindAll(".sgrid-tile")[2].DragStart();
+
+        _dragged.Should().Equal("c");
+        cut.FindAll(".sgrid-tile").Should().OnlyContain(t => t.GetAttribute("draggable") == "true" && t.HasAttribute("blazor:ondragstart:preventDefault"));
+        SelectedFlags(cut).Should().Equal(true, false, false, false);
+        _opened.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ADragOnTheCheckbox_IsNone()
+    {
+        var cut = RenderDraggable();
+        var check = cut.Find(".sgrid-check");
+
+        (check.GetAttribute("draggable"), check.HasAttribute("blazor:ondragstart:preventDefault")).Should().Be(("true", true));
+        check.Invoking(c => c.DragStart()).Should().Throw<MissingEventHandlerException>();
+
+        _dragged.Should().BeEmpty();
+    }
+
+    // Only the click that belongs to the drag: it is the first one, and there is none before the mouse is pressed again.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheClickOfADrag_IsIgnored_AndNoOther(bool browserSendsIt)
+    {
+        var cut = RenderDraggable();
+        cut.Find(".sgrid").MouseDown();
+        cut.FindAll(".sgrid-tile")[1].DragStart();
+        if (browserSendsIt) cut.FindAll(".sgrid-tile")[1].Click();
+        _selection.Count.Should().Be(0);
+
+        cut.Find(".sgrid").MouseDown();
+        cut.FindAll(".sgrid-tile")[1].Click();
+
+        SelectedFlags(cut).Should().Equal(false, true, false, false);
+    }
+
+    [Fact]
+    public void ADrag_DrawsNothing()
+    {
+        var cut = RenderDraggable();
+        var renders = cut.RenderCount;
+
+        cut.Find(".sgrid").MouseDown();
+        cut.FindAll(".sgrid-tile")[1].DragStart();
+
+        _dragged.Should().Equal("b");
+        cut.RenderCount.Should().Be(renders);
+    }
 }
