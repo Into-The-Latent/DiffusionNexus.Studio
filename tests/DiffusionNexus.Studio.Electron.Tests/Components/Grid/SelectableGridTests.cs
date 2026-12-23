@@ -708,6 +708,29 @@ public class SelectableGridTests : BunitContext
         _dragged.Should().BeEmpty();
     }
 
+    // The browser starts a drag on the tools' own wrapper then, and that one has to cancel it: its drag would take the page's markup along.
+    [Fact]
+    public void ADragOnATilesTools_IsNone_AndCancelledToo()
+    {
+        RenderFragment<string> tile = x => b =>
+        {
+            b.OpenComponent<TileTool>(0);
+            b.AddAttribute(1, nameof(TileTool.InDraggedTile), true);
+            b.AddAttribute(2, nameof(TileTool.ChildContent), (RenderFragment)(c => c.AddMarkupContent(0, "<button class=\"tool\">x</button>")));
+            b.CloseComponent();
+        };
+        var cut = Render<SelectableGrid<string>>(p => p
+            .Add(g => g.Items, Items).Add(g => g.Selection, _selection).Add(g => g.Tile, tile).Add(g => g.Title, x => x)
+            .Add(g => g.OnDragOut, (string x) => _dragged.Add(x)));
+
+        var tools = cut.Find(".tool").Closest("[draggable=true]")!;
+        tools.ClassList.Should().Contain("tile-tool");
+        tools.HasAttribute("blazor:ondragstart:preventDefault").Should().BeTrue();
+        cut.Find(".tool").Invoking(t => t.DragStart()).Should().Throw<MissingEventHandlerException>("the tile does not hear of it");
+
+        _dragged.Should().BeEmpty();
+    }
+
     // Only the click that belongs to the drag: it is the first one, and there is none before the mouse is pressed again.
     [Theory]
     [InlineData(true)]
