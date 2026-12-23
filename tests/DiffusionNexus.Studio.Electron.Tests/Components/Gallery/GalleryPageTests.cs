@@ -1478,6 +1478,27 @@ public partial class GalleryPageTests : BunitContext
         again.FindAll(".sgrid-tile").Should().HaveCount(2);
     }
 
+    // The grid starts anew for exactly what sends it to its top: another layout or sort does, another tile size does not.
+    [Fact]
+    public void TheGrid_StartsAnew_WithTheIdentityItsPlaceIsKeptBy()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        string? StartsAnew() => cut.FindComponent<SelectableGrid<GalleryItem>>().Instance.StartsAnew;
+        object? Kept() => JSInterop.Invocations["dnShell.keepScroll"].Last().Arguments[2];
+        Eventually(cut, () => StartsAnew().Should().Be("Showcase NewestFirst AllTime None All True False ").And.Be((string?)Kept()));
+
+        ChooseLayout(cut, "Masonry");
+        Eventually(cut, () => StartsAnew().Should().Be("Masonry NewestFirst AllTime None All True False ").And.Be((string?)Kept()));
+
+        Do(cut, () => cut.Find(".ga-sort").Change("NameAToZ"));
+        Eventually(cut, () => StartsAnew().Should().Be("Masonry NameAToZ AllTime None All True False ").And.Be((string?)Kept()));
+
+        Do(cut, () => cut.Find(".ga-size").Input("240"));
+        Eventually(cut, () => cut.Find(".sgrid").GetAttribute("style").Should().Contain("240px"));
+        StartsAnew().Should().Be("Masonry NameAToZ AllTime None All True False ");
+    }
+
     // Three columns of the slider's 180 px.
     private static Task SayWidthAsync(IRenderedComponent<IComponent> cut)
     {

@@ -10,7 +10,7 @@
    calls, draws the checkbox and outline around the module's tile, and lays the tiles out. A module
    never handles selection clicks or keys itself. *@
 <div class="sgrid @LayoutClass @(Selection.Count > 0 ? "has-selection" : null)"
-     role="listbox" aria-multiselectable="true" tabindex="0" style="@GridStyle" data-cut="@(_windowed ? Cut : null)"
+     role="listbox" aria-multiselectable="true" tabindex="0" style="@GridStyle" data-cut="@(_windowed ? Cut : null)" data-anew="@(IsMasonry && _anew > 0 ? _anew : null)"
      @ref="_root" @onkeydown="OnKeyDownAsync" @onmousedown="@(OnDragOut.HasDelegate ? EventCallback.Factory.Create<MouseEventArgs>(this, _pressed) : default)">
     @if (Leading is not null)
     {
@@ -168,6 +168,14 @@
     /// list hands over the drawn ones again, because an item may have changed; what is on the screen stays while that runs.
     /// </summary>
     [Parameter] public Func<IReadOnlyList<TItem>, CancellationToken, Task>? Prepare { get; set; }
+
+    /// <summary>
+    /// What this list is, apart from its items: its order, its filter, its layout (#84). Another value than at the last render: the page sends the
+    /// list to its top, as <c>dnShell.keepScroll</c> does for another identity. In Masonry the grid then forgets what it laid out, goes to its
+    /// top and draws its first blocks: those of the old place would stand in the way of the wall that comes down from there. The other layouts, and a list
+    /// without it (null), draw the places they drew before.
+    /// </summary>
+    [Parameter] public string? StartsAnew { get; set; }
 
     // A group's key among the tiles' keys (the items): of its own type, so it never equals an item.
     private sealed record GroupKey(string Text);
@@ -398,13 +406,16 @@
     /// </summary>
     internal int Cut { get; private set; }
 
+    // The last of the blocks a list is drawn with at its start, before the script has measured.
+    private const int LastAtTheStart = 1;
+
     // The blocks that hold tiles, first to last, and the height the others take per item.
     private int _first;
-    private int _last = 1;
+    private int _last = LastAtTheStart;
     private double _perItem = FirstPerItem;
 
     // The same as it was asked for last: another one than what is drawn while that is being prepared.
-    private (int First, int Last, double PerItem) _wanted = (0, 1, FirstPerItem);
+    private (int First, int Last, double PerItem) _wanted = (0, LastAtTheStart, FirstPerItem);
     private (GridLayout Layout, int? TileSize)? _laidOutFor;
 
     // The items Prepare was done for. Until that is true of the first blocks, none is drawn.
@@ -474,7 +485,11 @@
             }
         }
 
-        var isCut = !blocks.SequenceEqual(_blocks);
+        var isAnew = IsMasonry && _startedAs is not null && StartsAnew is not null && StartsAnew != _startedAs;
+        _startedAs = StartsAnew;
+
+        // One that starts anew is another cut also when its blocks are the same: a report of the old place that is on its way is not taken.
+        var isCut = isAnew || !blocks.SequenceEqual(_blocks);
         if (isCut) Cut++;
         _tellScript |= isCut || _laidOutFor != (Layout, TileSize);
         _laidOutFor = (Layout, TileSize);
@@ -483,9 +498,19 @@
         _sections = sections;
         DropWallsOfOtherItems(before);
         SetColumns();
-        (_first, _last) = SamePlaces(before, _first, _last);
-        var (first, last) = SamePlaces(before, _wanted.First, _wanted.Last);
-        _wanted = (first, last, _wanted.PerItem);
+        if (isAnew)
+        {
+            _anew++;
+            _walls.Clear();
+            (_first, _last) = Clamp(0, LastAtTheStart);
+            _wanted = (_first, _last, _wanted.PerItem);
+        }
+        else
+        {
+            (_first, _last) = SamePlaces(before, _first, _last);
+            var (first, last) = SamePlaces(before, _wanted.First, _wanted.Last);
+            _wanted = (first, last, _wanted.PerItem);
+        }
 
         if (!ReferenceEquals(_preparedFor, Items))
         {
@@ -503,7 +528,7 @@
         {
             _hasDrawn |= _blocks.Count > 0;
 
-            // Blocks that are still being prepared are wanted by their old numbers: asked for again by the new ones.
+            // Blocks that are still being prepared are wanted by their old numbers, or were wanted at the old place: asked for again.
             if (isCut && before.Count > 0) _ = ShowAsync(_wanted.First, _wanted.Last, _wanted.PerItem);
         }
     }
@@ -675,6 +700,10 @@
     private double _perWallItem;
 
     private bool IsMasonry => _windowed && Layout == GridLayout.Masonry;
+
+    // What StartsAnew was at the last render, and how often a wall has started anew by it: the script goes to the top for another number.
+    private string? _startedAs;
+    private int _anew;
 
     private void TakeWidth(double width)
     {

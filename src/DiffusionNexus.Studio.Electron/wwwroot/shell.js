@@ -440,6 +440,21 @@ window.dnShell = (() => {
                 state.ask();
             });
             state.sizes.observe(grid);
+
+            // A masonry wall that starts anew (StartsAnew) starts at its top: at once, before anything is measured or painted. Until keepScroll
+            // says so too the grid would still be at its old place, and that would be drawn again.
+            state.anew = grid.dataset.anew;
+            state.starts = new MutationObserver(() => {
+                const anew = grid.dataset.anew;
+                if (!anew || anew === state.anew) return;
+                state.anew = anew;
+                state.held = null;
+                state.atEnd = false;
+                grid.dnRestore = null;
+                scroller.scrollTop = 0;
+                state.ask();
+            });
+            state.starts.observe(grid, { attributes: true, attributeFilter: ['data-anew'] });
             if (scroller !== grid) state.sizes.observe(scroller);
             windowedGrids.set(grid, state);
             state.ask();
@@ -461,6 +476,7 @@ window.dnShell = (() => {
             grid.removeEventListener('keydown', state.toEnd);
             for (const name of ['wheel', 'pointerdown', 'keydown']) state.source.removeEventListener(name, state.letGo);
             state.sizes.disconnect();
+            state.starts.disconnect();
             if (state.frame) cancelAnimationFrame(state.frame);
         },
 

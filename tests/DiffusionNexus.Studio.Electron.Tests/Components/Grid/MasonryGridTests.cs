@@ -316,13 +316,13 @@ public class MasonryGridTests : BunitContext
     /// What is free between two blocks beyond the gap, in the column where it is most: at a seam more than a hole beside a wide picture, a
     /// quarter of a column (48 px).
     /// </summary>
-    private static int FreeBetween(IRenderedComponent<IComponent> cut, int above)
+    private static int FreeBetween(IRenderedComponent<IComponent> cut, int above, int columns = 5, double width = Width)
     {
         var boxes = Boxes(cut);
         IEnumerable<(int Left, int Top, int Width, int Height)> Of(int block) =>
             cut.FindAll($".sgrid-block[data-b=\"{block}\"] > .sgrid-tile").Select(t => boxes[t.GetAttribute("aria-label")!]);
         var (upper, lower) = (Of(above).ToList(), Of(above + 1).ToList());
-        return Enumerable.Range(0, 5).Select(c => (int)((c + .5) * Width / 5)).Max(x =>
+        return Enumerable.Range(0, columns).Select(c => (int)((c + .5) * width / columns)).Max(x =>
             lower.Where(t => t.Left < x && x < t.Left + t.Width).Min(t => t.Top) - upper.Where(t => t.Left < x && x < t.Left + t.Width).Max(t => t.Top + t.Height) - 8);
     }
 
@@ -352,6 +352,113 @@ public class MasonryGridTests : BunitContext
         Enumerable.Range(2, 5).Select(b => FreeBetween(cut, b)).Should().OnlyContain(free => free <= 49);
         Enumerable.Range(3, 5).Select(b => RiseOf(cut, b)).Should().OnlyContain(rise => rise > 0);
         AreOneWall(Boxes(cut));
+    }
+
+    // ---------- a list that starts anew ----------
+
+    // Ten columns of 126 px, as in the page: a block is so low that the second one is within reach of the top.
+    private const double TenColumns = 1336;
+
+    // Another sort about 260 pictures down, with ten columns: block 1 was drawn there, and stays drawn when the page is at its top. 169 px were free
+    // between it and block 0.
+    [Theory]
+    [InlineData("another order")]
+    [InlineData("another layout")]
+    public async Task AListThatStartsAnew_IsDrawnFromItsFirstBlock(string change)
+    {
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.TileSize, 120).Add(g => g.StartsAnew, "one"),
+            layout: change == "another layout" ? GridLayout.Showcase : GridLayout.Masonry);
+        await Near(cut, 1, 3, TenColumns);
+        var older = cut.Instance.Cut;
+
+        cut.Render(p =>
+        {
+            p.Add(g => g.StartsAnew, "two");
+            if (change == "another layout") p.Add(g => g.Layout, GridLayout.Masonry);
+            else p.Add(g => g.Items, (IReadOnlyList<string>)[.. Some(1200).Reverse()]);
+        });
+
+        Drawn(cut).Should().Equal(0, 1);
+        cut.FindAll(".sgrid-block").Skip(2).Should().OnlyContain(b => !b.GetAttribute("style")!.Contains("margin"), "nothing of the old place is kept");
+        cut.Find(".sgrid").GetAttribute("data-anew").Should().Be("1", "the script goes to the top for it, before it measures");
+        JSInterop.Invocations["dnShell.windowGridRendered"].Should().NotBeEmpty();
+        FreeBetween(cut, 0, 10, TenColumns).Should().BeLessThanOrEqualTo(32);
+
+        // The script had measured the old place before it heard of the change.
+        await cut.InvokeAsync(() => cut.Instance.NearAsync(older, 1, 3, 0, TenColumns));
+        Drawn(cut).Should().Equal(0, 1);
+
+        await Near(cut, 1, 4, TenColumns);
+        Enumerable.Range(1, 3).Select(b => FreeBetween(cut, b, 10, TenColumns)).Should().OnlyContain(free => free <= 32);
+    }
+
+    // The old place was asked for, and its pictures' sizes were still being read.
+    [Fact]
+    public async Task WhatWasBeingPreparedAtTheOldPlace_IsNotDrawn_WhenTheListStartsAnew()
+    {
+        var held = new List<(TaskCompletionSource Done, CancellationToken Token)>();
+        var holds = false;
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.StartsAnew, "one").Add(g => g.Prepare, (_, ct) =>
+        {
+            if (!holds) return Task.CompletedTask;
+            held.Add((new TaskCompletionSource(), ct));
+            return held[^1].Done.Task;
+        }));
+        await Near(cut, 0, 1);
+        holds = true;
+        var near = Near(cut, 5, 6);
+
+        // The same list in the same blocks: nothing else would ask for anything.
+        cut.Render(p => p.Add(g => g.StartsAnew, "two"));
+        held.Should().ContainSingle().Which.Token.IsCancellationRequested.Should().BeTrue();
+        await cut.InvokeAsync(() => held[0].Done.SetResult());
+        await near.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Drawn(cut).Should().Equal(0, 1);
+    }
+
+    [Fact]
+    public async Task TheSameList_TheFirstRender_AndNone_StartNothingAnew()
+    {
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.StartsAnew, "one"));
+        cut.Find(".sgrid").HasAttribute("data-anew").Should().BeFalse("the first render is no change");
+        await Near(cut, 4, 5);
+        var before = (cut.Instance.Cut, Block(cut, 4).Style);
+
+        cut.Render(p => p.Add(g => g.StartsAnew, "one"));
+        cut.Render(p => p.Add(g => g.StartsAnew, null));
+        cut.Render(p => p.Add(g => g.StartsAnew, "two"));
+
+        (cut.Instance.Cut, Block(cut, 4).Style).Should().Be(before);
+        Drawn(cut).Should().Equal(4, 5);
+        cut.Find(".sgrid").HasAttribute("data-anew").Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(GridLayout.Grid)]
+    [InlineData(GridLayout.Showcase)]
+    public async Task InTheOtherLayouts_StartsAnewChangesNothing(GridLayout layout)
+    {
+        static string Markup(IRenderedComponent<IComponent> cut) =>
+            Regex.Replace(Regex.Replace(cut.Markup, "blazor:elementReference=\"[^\"]*\"", ""), "(blazor:on\\w+)=\"\\d+\"", "$1");
+
+        var with = RenderGrid(Some(1200), p => p.Add(g => g.StartsAnew, "one"), layout: layout);
+        var without = RenderGrid(Some(1200), layout: layout);
+        Markup(with).Should().Be(Markup(without));
+        await Near(with, 4, 6);
+        await Near(without, 4, 6);
+
+        IReadOnlyList<string> other = [.. Some(1200).Reverse()];
+        with.Render(p => p.Add(g => g.StartsAnew, "two").Add(g => g.Items, other));
+        without.Render(p => p.Add(g => g.Items, other));
+
+        Drawn(with).Should().Equal(4, 5, 6);
+        Markup(with).Should().Be(Markup(without));
+        with.Instance.Cut.Should().Be(without.Instance.Cut);
+
+        // Another layout than Masonry is none either.
+        with.Render(p => p.Add(g => g.StartsAnew, "three").Add(g => g.Layout, layout == GridLayout.Grid ? GridLayout.Showcase : GridLayout.Grid));
+        Drawn(with).Should().Equal(4, 5, 6);
     }
 
     // The same when it is reached, and drawn, in one step: a fast scroll. Its tiles were not on the page, so none of them moves.
