@@ -1450,6 +1450,62 @@ public partial class GalleryPageTests : BunitContext
         RenderWithTiles(1).Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
     }
 
+    // #84: the wall is worked out for the grid's width, which the script says; here the test does.
+    [Fact]
+    public async Task Masonry_IsTheThirdLayout_AndIsRememberedToo()
+    {
+        _fixture.Picture("a.png", minutes: 1, width: 10, height: 20);
+        _fixture.Picture("b.png", minutes: 2, width: 30, height: 10);
+        var cut = RenderWithTiles(2);
+        cut.FindAll(".seg button").Select(b => b.TextContent).Should().Equal("Showcase", "Grid", "Masonry");
+        SelectTile(cut, 0, 1);
+
+        ChooseLayout(cut, "Masonry");
+
+        cut.FindAll(".seg button").Select(b => b.ClassList.Contains("on")).Should().Equal(false, false, true);
+        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-masonry");
+        cut.Find(".sbar-count").TextContent.Should().Be("1 selected");
+        _settings.SavedLayouts.Should().Equal(GalleryLayout.Masonry);
+        await SayWidthAsync(cut);
+        cut.FindAll(".sgrid-tile").Select(t => t.GetAttribute("style")).Should().Equal(
+            "left:0px;top:0px;width:368px;height:123px", "left:376px;top:0px;width:180px;height:360px");
+        cut.FindAll(".sgrid-tile")[0].ClassList.Should().Contain("sel");
+
+        await DisposeComponentsAsync();
+        var again = RenderPage();
+        Eventually(again, () => again.Find(".sgrid").ClassList.Should().Contain("sgrid-masonry"));
+        await SayWidthAsync(again);
+        again.FindAll(".sgrid-tile").Should().HaveCount(2);
+    }
+
+    // The grid starts anew for exactly what sends it to its top: another layout or sort does, another tile size does not.
+    [Fact]
+    public void TheGrid_StartsAnew_WithTheIdentityItsPlaceIsKeptBy()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        string? StartsAnew() => cut.FindComponent<SelectableGrid<GalleryItem>>().Instance.StartsAnew;
+        object? Kept() => JSInterop.Invocations["dnShell.keepScroll"].Last().Arguments[2];
+        Eventually(cut, () => StartsAnew().Should().Be("Showcase NewestFirst AllTime None All True False ").And.Be((string?)Kept()));
+
+        ChooseLayout(cut, "Masonry");
+        Eventually(cut, () => StartsAnew().Should().Be("Masonry NewestFirst AllTime None All True False ").And.Be((string?)Kept()));
+
+        Do(cut, () => cut.Find(".ga-sort").Change("NameAToZ"));
+        Eventually(cut, () => StartsAnew().Should().Be("Masonry NameAToZ AllTime None All True False ").And.Be((string?)Kept()));
+
+        Do(cut, () => cut.Find(".ga-size").Input("240"));
+        Eventually(cut, () => cut.Find(".sgrid").GetAttribute("style").Should().Contain("240px"));
+        StartsAnew().Should().Be("Masonry NameAToZ AllTime None All True False ");
+    }
+
+    // Three columns of the slider's 180 px.
+    private static Task SayWidthAsync(IRenderedComponent<IComponent> cut)
+    {
+        var grid = cut.FindComponent<SelectableGrid<GalleryItem>>();
+        return grid.InvokeAsync(() => grid.Instance.NearAsync(grid.Instance.Cut, 0, 0, 0, 556));
+    }
+
     [Fact]
     public void ALayoutThatCannotBeSaved_IsUsedAllTheSame()
     {

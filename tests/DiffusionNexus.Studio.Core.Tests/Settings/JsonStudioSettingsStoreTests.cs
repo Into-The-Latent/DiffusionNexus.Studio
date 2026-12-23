@@ -930,6 +930,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
     [Theory]
     [InlineData(GalleryLayout.Showcase)]
     [InlineData(GalleryLayout.Grid)]
+    [InlineData(GalleryLayout.Masonry)]
     public async Task GalleryLayout_round_trips(GalleryLayout layout)
     {
         await Store().SaveGalleryLayoutAsync(layout);
@@ -949,8 +950,9 @@ public class JsonStudioSettingsStoreTests : IDisposable
         load.WasReset.Should().BeFalse();
     }
 
+    // The first: a layout a later Studio adds, as "Masonry" (#84) was for the one before.
     [Theory]
-    [InlineData("\"Masonry\"")]
+    [InlineData("\"Mosaic\"")]
     [InlineData("\"grid\"")]
     [InlineData("\"1\"")]
     [InlineData("1")]

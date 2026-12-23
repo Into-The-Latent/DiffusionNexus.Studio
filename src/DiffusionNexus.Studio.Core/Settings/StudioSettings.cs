@@ -63,6 +63,9 @@ public enum GalleryLayout
 
     /// <summary>Squares in columns.</summary>
     Grid,
+
+    /// <summary>Columns of one width, each picture in its own proportions, a landscape one two columns wide (#84). Last: an older Studio takes it for Showcase.</summary>
+    Masonry,
 }
 
 /// <summary>

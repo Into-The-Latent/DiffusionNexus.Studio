@@ -10,7 +10,7 @@
    calls, draws the checkbox and outline around the module's tile, and lays the tiles out. A module
    never handles selection clicks or keys itself. *@
 <div class="sgrid @LayoutClass @(Selection.Count > 0 ? "has-selection" : null)"
-     role="listbox" aria-multiselectable="true" tabindex="0" style="@GridStyle" data-cut="@(_windowed ? Cut : null)"
+     role="listbox" aria-multiselectable="true" tabindex="0" style="@GridStyle" data-cut="@(_windowed ? Cut : null)" data-anew="@(IsMasonry && _anew > 0 ? _anew : null)"
      @ref="_root" @onkeydown="OnKeyDownAsync" @onmousedown="@(OnDragOut.HasDelegate ? EventCallback.Factory.Create<MouseEventArgs>(this, _pressed) : default)">
     @if (Leading is not null)
     {
@@ -19,6 +19,8 @@
 
     @if (_windowed)
     {
+        LayOutWalls();
+
         // Headings stay drawn, whatever is far; the blocks under one lie in its group.
         foreach (var section in _sections)
         {
@@ -73,7 +75,7 @@
 </div>
 
 @code {
-    // Showcase's row height without a TileSize.
+    // Showcase's row height, and the least width of a column in Masonry, without a TileSize.
     private const int DefaultTileSize = 180;
 
     /// <summary>How many items one block of a windowed grid holds.</summary>
@@ -95,12 +97,12 @@
     /// <summary>The item's name for assistive tools.</summary>
     [Parameter, EditorRequired] public Func<TItem, string> Title { get; set; } = default!;
 
-    /// <summary>Width / height, for Showcase. Null: square.</summary>
+    /// <summary>Width / height, for Showcase and Masonry. Null: square.</summary>
     [Parameter] public Func<TItem, double>? AspectRatio { get; set; }
 
     /// <summary>
     /// How big the tiles are, in px (#76: the Gallery's slider): the height of a row in Showcase, the least width of a column in
-    /// Grid. Null: 180 in Showcase, in Grid what the page's style sheet says; the grid then renders exactly as before.
+    /// Grid and in Masonry. Null: 180 in Showcase and Masonry, in Grid what the page's style sheet says; the grid then renders exactly as before.
     /// </summary>
     [Parameter] public int? TileSize { get; set; }
 
@@ -167,6 +169,14 @@
     /// </summary>
     [Parameter] public Func<IReadOnlyList<TItem>, CancellationToken, Task>? Prepare { get; set; }
 
+    /// <summary>
+    /// What this list is, apart from its items: its order, its filter, its layout (#84). Another value than at the last render: the page sends the
+    /// list to its top, as <c>dnShell.keepScroll</c> does for another identity. In Masonry the grid then forgets what it laid out, goes to its
+    /// top and draws its first blocks: those of the old place would stand in the way of the wall that comes down from there. The other layouts, and a list
+    /// without it (null), draw the places they drew before.
+    /// </summary>
+    [Parameter] public string? StartsAnew { get; set; }
+
     // A group's key among the tiles' keys (the items): of its own type, so it never equals an item.
     private sealed record GroupKey(string Text);
 
@@ -198,12 +208,13 @@
     /// there would take the tile (#81).
     /// </remarks>
     /// <param name="index">Its place in <see cref="Items"/>, for a windowed grid: the tiles around it may not be there to count.</param>
-    private void RenderTile(RenderTreeBuilder __builder, TItem item, int? index = null)
+    /// <param name="box">Its place on the wall, as a style: in Masonry only.</param>
+    private void RenderTile(RenderTreeBuilder __builder, TItem item, int? index = null, string? box = null)
     {
         var selected = Selection.IsSelected(item);
         var handlers = HandlersOf(item);
         var drags = OnDragOut.HasDelegate;
-        <div @key="item" class="sgrid-tile @(selected ? "sel" : null)" style="@TileStyle(item)"
+        <div @key="item" class="sgrid-tile @(selected ? "sel" : null)" style="@(box ?? TileStyle(item))"
              role="option" aria-selected="@(selected ? "true" : "false")" aria-label="@Title(item)"
              data-i="@index" aria-setsize="@(index is null ? null : Items.Count)" aria-posinset="@(index + 1)"
              draggable="@(drags ? "true" : null)" @ondragstart="@(drags ? EventCallback.Factory.Create<DragEventArgs>(this, handlers.DragOut) : default)" @ondragstart:preventDefault="drags"
@@ -241,11 +252,11 @@
     /// <summary>For the tests: how many items' handlers are kept.</summary>
     internal int CachedHandlerCount => _handlers.Count;
 
-    // Read by app.css. In both layouts: shell.js sees by it that the tiles have another size. Setting the attribute drops what the
+    // Read by app.css. In every layout: shell.js sees by it that the tiles have another size. Setting the attribute drops what the
     // script noted in it for the old size (--columns, --lead-…); it measures again.
     private string? GridStyle => TileSize is { } size ? string.Create(CultureInfo.InvariantCulture, $"--tile:{size}px") : null;
 
-    private string LayoutClass => Layout == GridLayout.Showcase ? "sgrid-showcase" : "sgrid-grid";
+    private string LayoutClass => Layout == GridLayout.Showcase ? "sgrid-showcase" : IsMasonry ? "sgrid-masonry" : "sgrid-grid";
 
     protected override void OnParametersSet()
     {
@@ -417,20 +428,22 @@
     // What the script measured is no longer true: it looks again after the render.
     private bool _tellScript;
 
-    private bool IsDrawn(Block block) => !_waiting && block.Index >= _first && block.Index <= _last;
+    private bool IsDrawn(Block block) => !_waiting && (!IsMasonry || _columns is not null) && block.Index >= _first && block.Index <= _last;
 
     private void RenderBlocks(RenderTreeBuilder __builder, Section section)
     {
-        foreach (var block in section.Blocks)
+        for (var b = 0; b < section.Blocks.Count; b++)
         {
+            var block = section.Blocks[b];
             var near = IsDrawn(block);
+            var wall = near ? _walls.GetValueOrDefault(block.Index) : null;
             <div @key="block.Index" class="sgrid-block @(near ? "near" : "far")" role="presentation" aria-hidden="@(near ? null : "true")"
-                 data-b="@block.Index" style="@(near ? NearStyle(block) : FarStyle(block))">
+                 data-b="@block.Index" style="@(IsMasonry ? WallStyle(block, isLast: b == section.Blocks.Count - 1) : near ? NearStyle(block) : FarStyle(block))">
                 @if (near)
                 {
                     for (var i = block.Start; i < block.Start + block.Count; i++)
                     {
-                        RenderTile(__builder, Items[i], i);
+                        RenderTile(__builder, Items[i], i, wall is null ? null : BoxStyle(wall.Laid.Tiles[i - block.Start]));
                     }
                 }
             </div>
@@ -469,16 +482,35 @@
             }
         }
 
-        var isCut = !blocks.SequenceEqual(_blocks);
+        var isAnew = IsMasonry && _startedAs is not null && StartsAnew is not null && StartsAnew != _startedAs;
+        _startedAs = StartsAnew;
+
+        // One that starts anew is another cut also when its blocks are the same: a report of the old place that is on its way is not taken.
+        var isCut = isAnew || !blocks.SequenceEqual(_blocks);
         if (isCut) Cut++;
         _tellScript |= isCut || _laidOutFor != (Layout, TileSize);
         _laidOutFor = (Layout, TileSize);
         var before = _blocks;
         _blocks = blocks;
         _sections = sections;
-        (_first, _last) = SamePlaces(before, _first, _last);
-        var (first, last) = SamePlaces(before, _wanted.First, _wanted.Last);
-        _wanted = (first, last, _wanted.PerItem);
+        DropWallsOfOtherItems(before);
+        SetColumns();
+        if (isAnew)
+        {
+            _anew++;
+            _walls.Clear();
+
+            // As many pictures as two whole blocks hold: grouped by day, two blocks may be two pictures, and the rest of the view would be blank until
+            // the script has measured.
+            (_first, _last) = Clamp(0, BlockAt(2 * BlockSize - 1));
+            _wanted = (_first, _last, _wanted.PerItem);
+        }
+        else
+        {
+            (_first, _last) = SamePlaces(before, _first, _last);
+            var (first, last) = SamePlaces(before, _wanted.First, _wanted.Last);
+            _wanted = (first, last, _wanted.PerItem);
+        }
 
         if (!ReferenceEquals(_preparedFor, Items))
         {
@@ -496,7 +528,7 @@
         {
             _hasDrawn |= _blocks.Count > 0;
 
-            // Blocks that are still being prepared are wanted by their old numbers: asked for again by the new ones.
+            // Blocks that are still being prepared are wanted by their old numbers, or were wanted at the old place: asked for again.
             if (isCut && before.Count > 0) _ = ShowAsync(_wanted.First, _wanted.Last, _wanted.PerItem);
         }
     }
@@ -566,16 +598,20 @@
     }
 
     /// <summary>
-    /// Called by shell.js: which blocks are near the view, and how high a tile is with its share of its row. It measures on every
-    /// scroll and change of size, and calls only when one of them is different.
+    /// Called by shell.js: which blocks are near the view, how high a tile is with its share of its row, and how wide the grid is. It
+    /// measures on every scroll and change of size, and calls only when something is different (the width alone only in Masonry).
     /// </summary>
     /// <param name="cut">
     /// The <see cref="Cut"/> it measured. Of an older one nothing is taken: twenty days' numbers were twenty blocks of 120 when the
     /// report of a scroll arrived after the grouping was switched off. The script is told of every cut and measures again.
     /// </param>
+    /// <param name="width">The grid's inner width in px (#84), which is true of every cut. Only Masonry needs it. None: the one before.</param>
     [JSInvokable]
-    public Task NearAsync(int cut, int first, int last, double perItem) =>
-        cut != Cut ? Task.CompletedTask : ShowAsync(first, last, double.IsFinite(perItem) && perItem > 0 ? perItem : _perItem);
+    public Task NearAsync(int cut, int first, int last, double perItem, double width = 0)
+    {
+        TakeWidth(width);
+        return cut != Cut ? Task.CompletedTask : ShowAsync(first, last, double.IsFinite(perItem) && perItem > 0 ? perItem : _perItem);
+    }
 
     /// <summary>Prepares the blocks that are not drawn yet, then draws these and no others, unless something newer was asked for meanwhile.</summary>
     private async Task ShowAsync(int first, int last, double perItem)
@@ -637,6 +673,230 @@
 
         _handlers = new Dictionary<TItem, TileHandlers>(
             _handlers.Where(h => drawn.Contains(h.Key) || Selection.IsSelected(h.Key)), _handlers.Comparer);
+    }
+
+    // ---------- masonry (#84): a windowed grid works out itself where every tile lies (MasonryLayout) ----------
+
+    /// <summary>A block that was laid out.</summary>
+    /// <param name="Before">The block before it, as it was when this one went on from it; null: it did not.</param>
+    /// <param name="After">The block after it, as it was when this one was laid out backward on it; null: it was not. Neither: it started flat.</param>
+    /// <param name="Shapes">The proportions it was laid out for.</param>
+    private sealed record Wall(MasonryBlock Laid, MasonryBlock? Before, MasonryBlock? After, double[] Shapes);
+
+    // By the block's number, the drawn ones and those that were: a far block keeps the very box it had, so swapping it moves nothing.
+    private readonly Dictionary<int, Wall> _walls = [];
+
+    // The blocks whose tiles the last render put on the page.
+    private HashSet<int> _onThePage = [];
+
+    // The list the walls are of.
+    private IReadOnlyList<TItem>? _wallsOf;
+
+    // Null: not Masonry, or the script has not said yet how wide the grid is.
+    private MasonryColumns? _columns;
+    private double? _width;
+
+    // What a block that was never laid out takes per item: as the others do on average.
+    private double _perWallItem;
+
+    private bool IsMasonry => _windowed && Layout == GridLayout.Masonry;
+
+    // What StartsAnew was at the last render, and how often a wall has started anew by it: the script goes to the top for another number.
+    private string? _startedAs;
+    private int _anew;
+
+    private void TakeWidth(double width)
+    {
+        if (!double.IsFinite(width) || width <= 0 || width == _width) return;
+
+        _width = width;
+        var before = _columns;
+        SetColumns();
+
+        // At once, with the blocks that are drawn: which are near the view by then is asked anew.
+        if (_columns != before) StateHasChanged();
+    }
+
+    /// <summary>
+    /// The columns for the width, the tile size and the layout as they are now. Others than before: every block is laid out anew. A tile
+    /// size that gives the same columns moves nothing.
+    /// </summary>
+    private void SetColumns()
+    {
+        var columns = IsMasonry && _width is { } width ? MasonryLayout.ColumnsFor(width, TileSize ?? DefaultTileSize) : (MasonryColumns?)null;
+        if (columns == _columns) return;
+
+        _columns = columns;
+        _walls.Clear();
+    }
+
+    /// <summary>
+    /// Another list: what lies before its first change stays as it is, so the pictures above a deleted one do not move. The rest is laid
+    /// out anew.
+    /// </summary>
+    /// <param name="before">The blocks the walls are of.</param>
+    private void DropWallsOfOtherItems(List<Block> before)
+    {
+        var items = _wallsOf;
+        _wallsOf = Items;
+        if (_walls.Count == 0 || (ReferenceEquals(items, Items) && _blocks.SequenceEqual(before))) return;
+
+        var same = 0;
+        while (same < _blocks.Count && same < before.Count && _blocks[same] == before[same] && HoldsTheSame(_blocks[same])) same++;
+        foreach (var index in _walls.Keys.Where(b => b >= same).ToList()) _walls.Remove(index);
+
+        bool HoldsTheSame(Block block) =>
+            Enumerable.Range(block.Start, block.Count).All(i => ItemComparer().Equals(items![i], Items[i]));
+    }
+
+    /// <summary>
+    /// Lays out the drawn blocks that are not yet, or whose pictures have other shapes than they had. In the render, because a picture may
+    /// get another shape without another list. A block that is there is never laid out anew because its neighbour became known, or the
+    /// tiles in view would move.
+    /// </summary>
+    private void LayOutWalls()
+    {
+        if (!IsMasonry) return;
+
+        if (_columns is { } columns)
+        {
+            foreach (var section in _sections)
+            {
+                FollowTheShapes(columns, section.Blocks);
+                LayOutNewBlocks(columns, section.Blocks);
+            }
+        }
+
+        _onThePage = [.. _blocks.Where(IsDrawn).Select(b => b.Index)];
+        var items = _walls.Values.Sum(w => w.Shapes.Length);
+        _perWallItem = items == 0 ? TileSize ?? DefaultTileSize : (double)_walls.Values.Sum(w => w.Laid.Height - w.Laid.Rise - w.Laid.Sink) / items;
+    }
+
+    private Wall? WallOf(IReadOnlyList<Block> blocks, int b) =>
+        b >= 0 && b < blocks.Count ? _walls.GetValueOrDefault(blocks[b].Index) : null;
+
+    private void LayOut(MasonryColumns columns, Block block, double[] shapes, MasonryBlock? before = null, MasonryBlock? after = null)
+    {
+        var laid = after is null ? MasonryLayout.LayOut(columns, shapes, before) : MasonryLayout.LayOutBackward(columns, shapes, after);
+        _walls[block.Index] = new Wall(laid, before, after, shapes);
+        _tellScript = true;
+    }
+
+    /// <summary>
+    /// The wall coming down has reached a block that was laid out before and does not go on from it (a jump, another layout or sort in the
+    /// middle of the list): between them would be a seam. So that older wall is forgotten and laid out anew from here, unless some of it is on the
+    /// page: a tile that is there never moves.
+    /// </summary>
+    private void GiveWay(IReadOnlyList<Block> blocks, int from)
+    {
+        if (IsOnThePage(blocks, from)) return;
+
+        for (var b = EndOfWall(blocks, from); b >= from; b--) _walls.Remove(blocks[b].Index);
+    }
+
+    /// <summary>Tiles of the wall that begins with this block are on the page, and stay there.</summary>
+    private bool IsOnThePage(IReadOnlyList<Block> blocks, int from)
+    {
+        var end = EndOfWall(blocks, from);
+        for (var b = from; b <= end; b++)
+        {
+            if (IsDrawn(blocks[b]) && _onThePage.Contains(blocks[b].Index)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The last block of the wall that begins with this one: each was laid out from its neighbour. Less than it when there is none.</summary>
+    private int EndOfWall(IReadOnlyList<Block> blocks, int from)
+    {
+        if (WallOf(blocks, from) is not { } wall) return from - 1;
+
+        var end = from;
+        while (WallOf(blocks, end + 1) is { } next && (ReferenceEquals(next.Before, wall.Laid) || ReferenceEquals(wall.After, next.Laid))) (wall, end) = (next, end + 1);
+        return end;
+    }
+
+    /// <summary>
+    /// The blocks of one group that are laid out already. One whose pictures have other shapes is laid out anew from where it was, but always
+    /// from the block before it when the two fit together: what lies above a change stays. Those that went on from it go.
+    /// </summary>
+    private void FollowTheShapes(MasonryColumns columns, IReadOnlyList<Block> blocks)
+    {
+        for (var b = 0; b < blocks.Count; b++)
+        {
+            if (WallOf(blocks, b) is not { } wall) continue;
+
+            var before = WallOf(blocks, b - 1);
+            if (wall.Before is not null && !ReferenceEquals(wall.Before, before?.Laid))
+            {
+                // What it went on from is another block by now.
+                _walls.Remove(blocks[b].Index);
+                continue;
+            }
+
+            if (!IsDrawn(blocks[b]) || ShapesOf(blocks[b]) is var shapes && shapes.AsSpan().SequenceEqual(wall.Shapes)) continue;
+
+            var fits = wall.Before is not null || (before?.After is { } stoodOn && ReferenceEquals(stoodOn, wall.Laid));
+            var after = !fits && wall.After is not null && ReferenceEquals(wall.After, WallOf(blocks, b + 1)?.Laid) ? wall.After : null;
+            LayOut(columns, blocks[b], shapes, fits ? before!.Laid : null, after);
+
+            // What it stood on before does not fit any more.
+            if (fits && wall.After is not null) GiveWay(blocks, b + 1);
+        }
+    }
+
+    /// <summary>
+    /// The drawn blocks of one group that are not laid out yet, each run of them from its laid out neighbour: downward from the one before it,
+    /// else upward from the one after it, so a wall grows in both directions from where the user landed. Without either the first of them
+    /// starts flat. So does always the first block of the group, whose upper edge is a straight line; there may be a seam under it. Whatever
+    /// is laid out downward goes on through an older wall that is not on the page (<see cref="GiveWay"/>).
+    /// </summary>
+    private void LayOutNewBlocks(MasonryColumns columns, IReadOnlyList<Block> blocks)
+    {
+        bool IsNew(int b) => b < blocks.Count && IsDrawn(blocks[b]) && WallOf(blocks, b) is null;
+
+        for (var b = 0; b < blocks.Count; b++)
+        {
+            if (!IsNew(b)) continue;
+
+            var end = b;
+            while (IsNew(end + 1)) end++;
+            if (WallOf(blocks, b - 1) is null)
+            {
+                for (var up = end; up > 0 && up >= b && WallOf(blocks, up + 1) is { } after; up--)
+                    LayOut(columns, blocks[up], ShapesOf(blocks[up]), after: after.Laid);
+            }
+
+            for (; IsNew(b); b++)
+            {
+                LayOut(columns, blocks[b], ShapesOf(blocks[b]), before: WallOf(blocks, b - 1)?.Laid);
+                GiveWay(blocks, b + 1);
+            }
+        }
+    }
+
+    private double[] ShapesOf(Block block)
+    {
+        var shapes = new double[block.Count];
+        for (var i = 0; i < shapes.Length; i++) shapes[i] = AspectRatio?.Invoke(Items[block.Start + i]) ?? 1.0;
+        return shapes;
+    }
+
+    /// <summary>
+    /// A block's own box, the same whether its tiles are drawn or not. Whole px, or the tiles below it would lie between two. One that was
+    /// laid out backward reaches down into the block after it by a margin of its own, so that one keeps its style. When a later list has another
+    /// block there, that one goes on from this and rises at least as far: of two margins that meet the browser takes the greater.
+    /// </summary>
+    /// <param name="isLast">Nothing of its group is after it: what it stood on has left the list.</param>
+    private string WallStyle(Block block, bool isLast) => _walls.TryGetValue(block.Index, out var wall)
+        ? string.Create(CultureInfo.InvariantCulture, $"height:{wall.Laid.Height}px;margin-top:{-wall.Laid.Rise}px")
+            + (wall.Laid.Sink > 0 && !isLast ? string.Create(CultureInfo.InvariantCulture, $";margin-bottom:{-wall.Laid.Sink}px") : null)
+        : string.Create(CultureInfo.InvariantCulture, $"height:{Math.Ceiling(block.Count * _perWallItem)}px");
+
+    private string BoxStyle(MasonryTile tile)
+    {
+        var (left, top, width, height) = _columns!.Value.BoxOf(tile);
+        return string.Create(CultureInfo.InvariantCulture, $"left:{left}px;top:{top}px;width:{width}px;height:{height}px");
     }
 
     private async ValueTask ScrollToBlockAsync(int index)

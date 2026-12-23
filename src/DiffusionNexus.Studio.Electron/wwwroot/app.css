@@ -977,6 +977,7 @@ html, body {
 
 .sgrid {
     padding: 12px 14px;
+    /* The same as MasonryLayout.Gap (Components/Grid/MasonryLayout.cs), which works a masonry wall out: change both. */
     gap: 8px;
     align-content: start;
     outline: none;
@@ -1064,6 +1065,35 @@ html, body {
     content: var(--break);
     flex-basis: 100%;
     height: 0;
+}
+
+/* Masonry (#84): C# says where every tile lies (MasonryLayout), so each block is a real box, near or far. It rises into the notches of
+   the one before it, or sinks into those of the one after it, by a negative margin. The boxes overlap there, so they take no mouse and their tiles do. */
+.sgrid-masonry {
+    /* The room for the scroll bar is always kept: a wall that just fits would lose it, grow with the width, get it back, and so on. */
+    scrollbar-gutter: stable;
+}
+
+.sgrid-masonry .sgrid-block {
+    display: block;
+    position: relative;
+    pointer-events: none;
+}
+
+.sgrid-masonry .sgrid-block > .sgrid-tile {
+    position: absolute;
+    pointer-events: auto;
+}
+
+/* No layout of the browser's with a gap here: each of them brings its own. */
+.sgrid-masonry .sgrid-heading {
+    margin-bottom: 8px;
+}
+
+.sgrid-masonry .sgrid-leading {
+    width: var(--tile, 180px);
+    height: var(--tile, 180px);
+    margin-bottom: 8px;
 }
 
 .sgrid-tile {
@@ -6375,6 +6405,54 @@ button.rp-title:hover {
 .ga-blur .ds-thumb .ds-nopic {
     align-items: flex-start;
     padding-top: 18%;
+}
+
+/* A percentage is one of the width, and a video covers two columns of a masonry wall: "MKV" would stand in the words (#84). */
+.sgrid-masonry .ga-blur .ds-film,
+.sgrid-masonry .ga-blur .ds-thumb .ds-nopic {
+    padding-top: 18cqh;
+}
+
+/* A flat picture that gets one column of the wall is as low as a quarter of it: 30 px at the smallest size. The parts of a tile that lie
+   one above the other elsewhere have no room for that. */
+.sgrid-masonry .ga-tile {
+    container-type: size;
+}
+
+/* "MKV" and "No preview" leave the room to the words and the button. The video's mark and the name stay. */
+@container (max-height: 125px) {
+    .sgrid-masonry .ga-blur .ds-film,
+    .sgrid-masonry .ga-blur .ds-thumb .ds-nopic {
+        visibility: hidden;
+    }
+}
+
+/* The name would stand on the checkbox. The tooltip has it. */
+@container (max-height: 40px) {
+    .sgrid-masonry .ga-name {
+        display: none;
+    }
+}
+
+/* The badge beside the star, not behind it. */
+@container (max-height: 52px) {
+    .sgrid-masonry .ga-tile .chip.nsfw {
+        right: 34px;
+    }
+}
+
+/* Only the button, whose tooltip says why the picture is blurred: the words would stick out. */
+@container (max-height: 52px) {
+    .sgrid-masonry .ga-not-checked {
+        display: none;
+    }
+}
+
+/* In a video of one column they would lie under its mark. */
+@container (max-height: 82px) and (max-width: 200px) {
+    .sgrid-masonry .ga-tile:has(.ds-video-mark) .ga-not-checked {
+        display: none;
+    }
 }
 
 /* Only the button takes the mouse: a click on the words is one on the tile. */

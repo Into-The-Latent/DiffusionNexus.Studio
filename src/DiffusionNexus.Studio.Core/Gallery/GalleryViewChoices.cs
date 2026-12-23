@@ -41,7 +41,7 @@ public enum GalleryKinds
 
 /// <summary>Everything the Gallery's toolbar holds (#76), as it is saved.</summary>
 /// <param name="FavoritesOnly">Files without a star are hidden (#77).</param>
-/// <param name="TileSize">How high a tile is in Showcase, and how wide one is at least in Grid, in px. Always one of the slider's steps.</param>
+/// <param name="TileSize">How high a tile is in Showcase, and how wide a column is at least in Grid and Masonry, in px. Always one of the slider's steps.</param>
 public sealed record GalleryViewSetting(
     GallerySort Sort, GalleryDateRange Date, GalleryGrouping Group, GalleryKinds Kinds, bool IncludeSubFolders, bool FavoritesOnly,
     int TileSize)

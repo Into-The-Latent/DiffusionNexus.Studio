@@ -63,9 +63,9 @@
         <GalleryToolbar Choices="Session.Choices" OnChange="Session.ChooseAsync" OnTileSize="Session.SetTileSize" OnTileSizeChosen="Session.SaveChoicesAsync" />
         @if (view.Shown.Count > 0)
         {
-            var showcase = Session.Layout == GalleryLayout.Showcase;
             if (_drawn is { } before && !ReferenceEquals(before.Shown, view.Shown)) _othersShownAt = Clock.GetTimestamp();
             _drawn = view;
+            _identity = IdentityOf(view);
             <SelectionBar Selection="Session.Selection">
                 <FavoriteToggle AllFavorite="IsAllFavorite" Disabled="Session.Selection.Count == 0" OnToggle="FavoriteSelectionAsync" />
                 <button type="button" class="ga-select-favorites" disabled="@(view.Favorites == 0)"
@@ -77,8 +77,8 @@
                 <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
             </SelectionBar>
             <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="ForgetNotes"
-                            Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
-                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync" OnDragOut="_dragOut"
+                            Layout="GridLayoutOf(Session.Layout)" Prepare="Session.PrepareAsync"
+                            TileSize="Session.Choices.TileSize" StartsAnew="@_identity" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync" OnDragOut="_dragOut"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
                     <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" OnShow="ShowOne" />
@@ -139,11 +139,21 @@
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
     private static readonly Func<GalleryItem, double> RatioOf = item => item.AspectRatio;
 
+    private static GridLayout GridLayoutOf(GalleryLayout layout) => layout switch
+    {
+        GalleryLayout.Grid => GridLayout.Grid,
+        GalleryLayout.Masonry => GridLayout.Masonry,
+        _ => GridLayout.Showcase
+    };
+
     private SelectableGrid<GalleryItem>? _grid;
     private (SelectableGrid<GalleryItem> Grid, string Identity)? _placeKeptFor;
 
     // The view the grid was given last. Its groups are asked for while it takes the list, when the session may have a newer one.
     private GalleryView? _drawn;
+
+    // What that list is, apart from its files: with another one the grid starts at its top.
+    private string _identity = "";
 
     // When the grid was given another list last; null: it still has its first one.
     private long? _othersShownAt;
@@ -198,6 +208,7 @@
             <div class="seg">
                 <button type="button" class="@(Session.Layout == GalleryLayout.Showcase ? "on" : null)" @onclick="() => Session.SetLayoutAsync(GalleryLayout.Showcase)">Showcase</button>
                 <button type="button" class="@(Session.Layout == GalleryLayout.Grid ? "on" : null)" @onclick="() => Session.SetLayoutAsync(GalleryLayout.Grid)">Grid</button>
+                <button type="button" class="@(Session.Layout == GalleryLayout.Masonry ? "on" : null)" @onclick="() => Session.SetLayoutAsync(GalleryLayout.Masonry)">Masonry</button>
             </div>
             <button type="button" class="ga-refresh" disabled="@Session.IsReading" @onclick="Session.RefreshAsync">Refresh</button>
         }
@@ -383,7 +394,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_disposed || _grid is not { } grid || _drawn is not { } drawn) return;
+        if (_disposed || _grid is not { } grid || _drawn is null) return;
 
         if (_focusGrid)
         {
@@ -398,10 +409,8 @@
             }
         }
 
-        // The grid keeps its place in this window: put back when it is shown again, noted as it scrolls. Another layout, order,
-        // grouping, filter or search is another list: it starts at its top. The tile size is not: the pictures stay in view.
-        var c = drawn.Choices;
-        var identity = $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {c.FavoritesOnly} {drawn.Search}";
+        // The grid keeps its place in this window: put back when it is shown again, noted as it scrolls.
+        var identity = _identity;
         if (_placeKeptFor == (grid, identity)) return;
 
         _placeKeptFor = (grid, identity);
@@ -413,6 +422,16 @@
         {
             // The window is closing.
         }
+    }
+
+    /// <summary>
+    /// Another layout, order, grouping, filter or search is another list: it starts at its top. The tile size is not: the pictures stay in
+    /// view.
+    /// </summary>
+    private string IdentityOf(GalleryView view)
+    {
+        var c = view.Choices;
+        return $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {c.FavoritesOnly} {view.Search}";
     }
 
     public void Dispose()

@@ -776,7 +776,110 @@ Review round 1 (2026-12-23):
   long."
 - What the hook does was only tested by hand, and that a tile's tools cancel their own drag was not tested at all.
 
-### #82 to #84
+### #84 Masonry layout
+
+Plan `docs/superpowers/plans/2026-12-23-gallery-masonry.md`. Parts: `MasonryLayout` (the geometry), `GridLayout.Masonry` in the shared windowed grid, the
+grid's width in `shell.js`, `GalleryLayout.Masonry` and its button.
+
+As built (2026-12-23): as planned, with these additions.
+
+- **Another list drops the layouts only from its first change on.** The plan said a new list lays out anew. Then every picture marked, starred away or deleted
+  in the middle of the list would have thrown the pictures above it about, and left a seam there.
+- **A block is laid out anew when one of its pictures has another shape**, and with it those that go on from it: a new file is drawn before its size is read,
+  and a changed one changes no list.
+- **The room for the scroll bar is always kept.** The wall grows with its width: one that just fits would lose the bar, grow, get it back, and so on.
+- **Columns count as equal within 0.001 px.** The same heights added in another order differ in the last digit; the wall in one piece and the same wall in
+  blocks then put a tile into different columns, and everything below it too. Found by the random walls of the tests.
+- A block starts a whole number of px below the one before it, so the tiles of both are rounded alike and the gap is 8 px across blocks too.
+- The width is taken from every report of the script, also of one whose blocks nobody takes any more.
+- "MKV" and "No preview" stand 18 % of the tile's height from its top there, not of its width: in a video's two columns they stood in "Not checked".
+
+Changed after the first two builds, which had been looked at:
+
+- **A picture is two columns wide only where no column of the wall ends more than a quarter column above its place there.** Two things are behind it:
+  - It starts at the lower end of its two columns, and the other one stays empty down to there: about 4 % of the wall was empty, in holes of up to 1,087 px.
+  - Landscape pictures alone fill the pairs from the left. With an odd number of columns nothing ever asked for the last one, and it stayed empty. Now 300
+    pictures of 3:2 in seven columns fill all seven (measured in the page): 181 are two columns wide, the 119 others are all in the last column, no hole, and
+    the columns end within 259 px of each other.
+
+  The price: fewer landscape pictures get two columns (of about 1,640 in the generated gallery):
+
+  | Columns | Empty part of the wall, first build (calculated) | Biggest hole | Empty now (measured in the page) | Biggest hole now | A quarter column | Two columns wide |
+  |---|---|---|---|---|---|---|
+  | 3 | 4.3 % | 1,087 px | 0.52 % | 98 px | 97.5 px | 512 |
+  | 5 | 4.5 % | 666 px | 0.56 % | 51 px | 51.3 px | 666 |
+  | 7 | 3.5 % | 334 px | 0.53 % | 46 px | 46.0 px | 711 |
+  | 10 | 2.6 % | 184 px | 0.55 % | 32 px | 31.5 px | 837 |
+
+- **A step of the slider that changes no column moves nothing.** It laid the wall out anew before.
+- **The wall grows upward too.** Every block that was drawn on the way up from a jump started flat, so there was a seam at every one. Such a block is laid out
+  backward now, on the upper edge of the block after it, and reaches down into its notches by a negative bottom margin of its own.
+
+Checked headless in a debug build (the built exe without Electron, scratch data, 6,000 generated pictures from 1:5 to 7:1 and 50 videos over 51 days, window 1600 × 1000 with
+seven columns unless said). Measured after review round 1, but for the first row and `NearAsync` (after the last change of the rule for two columns, as the table
+above):
+
+| | |
+|---|---|
+| From the top to the end | 379 steps of 600 px, 1,847 frames: no tile that stayed drawn moved in any frame, the view was never blank, 360 tiles drawn at most. In 63 looks no two tiles overlapped or were closer than 8 px, none lay outside the wall, and the columns filled the width. No block but the first started flat. Every gap that was not 8 px was above a wide picture |
+| Grouped by day, from the top | 261 steps, 1,226 frames: nothing moved, 311 tiles at most. Each group starts flat 8 px under its heading, and the next heading stands 8 px under its lowest tile |
+| End, and up to the top | One press reaches the last tile. 767 steps of 300 px: the view moved by the step alone each time, nothing overlapped, and there was **one seam in all** (blocks 2 and 3, up to 455 px of free space): the first blocks were known since the page was opened, so the next one went on from them and met the wall from below. After another tile size at the end nothing above is known, and the one seam is under the first block (992 pictures, up to 846 px, measured before the last change of the rule). Down again over the first 120,000 px of it nothing moved in 813 frames |
+| A jump into the middle, then 130 steps up and 260 down | The view was never off. 18 block boundaries, the biggest free space at one 40 px (a quarter column is 46): no seam |
+| Down after a jump into the middle | 90 steps each, plain and grouped: the view was never off, though the heights above it changed 5 and 9 times |
+| Another width | 1500, 1280, 1000, 1900, 2560 and 1600 px, one after the other in the middle of the list: the first picture in view stays, cut off by the same part of it |
+| The slider | From 180 to 360 px, to 120 and back: the same, and End reaches the last tile afterwards |
+| The list changes in the middle | A picture marked NSFW in SFW mode: all 17 pictures in view that stand before it in the list stayed where they were. A new file at the top of the list: 13 of 30 pictures were still in view, at other places |
+| `NearAsync` | 91 calls on the way down, with the reading of the sizes and the drawing: median 40 ms, 95 % under 72 ms, at most 128 ms |
+| Selecting, viewer, star, "Show", the mode, the three layouts | A click, Ctrl, Shift over blocks that are not drawn, Ctrl+A, Esc, a double-click and back: as in Grid. A star and "Show" move nothing |
+| The mouse where two blocks overlap | 5,706 points on tiles: each hit its own tile. 601 points beside them: each hit the grid. Every tile is `draggable`; none was dragged |
+| A tile's parts | Up to 90 looks through the list in each mode at 120, 180 and 360 px, down to tiles 31 px high: checkbox, star, badges, "▶ video", "MKV", "Not checked" and "Show" all inside their tile and clear of each other |
+| A wall about as high as the view | 31 window heights from 500 to 1,100 px: the grid came to rest at each |
+| The header at 1,000 px | Fits, with the third button |
+
+Known limits:
+
+- **A big seam where a wall grown upward meets one grown downward** (a meeting from below): once per such meeting. For example, open the page, press End and scroll all the way up: near the
+  top the wall from below meets the first blocks, which were laid out when the page was opened. The pictures cannot be fitted there without moving some that are on
+  the screen, so two ragged edges face each other and it looks as if pictures were missing: up to 460 px free in one column in the full gallery, up to 846 px in a list of 992. It goes with the next other number of columns, width or list, not by scrolling down over it again.
+  A meeting from above leaves no seam since review round 1, as long as the other wall is not drawn.
+- Leaving the Gallery page and coming back in the middle of the list lays the wall out anew: the first picture in view returns to its place, but its neighbours can sit in other columns.
+- After a change of the list, pictures never seen before are drawn as squares first, and the visible wall rearranges once their sizes are read.
+- A far block whose picture was replaced by one of another shape is laid out anew only when it is drawn again, and the blocks that went on from it with it.
+- Files that arrive at the top of the list have every block laid out anew, so what is in view shifts and the pictures change places.
+- The previews are 480 px on their long side: a wide picture is drawn larger than that from about 240 px of tile size on, and looks soft (889 px wide at 360 px).
+- The view stays in place when far blocks above it change their height because Chromium anchors it (seen in the headless one).
+
+- No test of the repository runs `shell.js` (as since #74): that a list which starts anew goes to its top before anything is measured or painted, and all else the script does for a wall, was
+  seen in a headless browser only.
+
+**Never exercised: Studio's real window,** a real mouse wheel or touch pad in it, and a real drag out of this layout.
+
+Review round 1 (2026-12-23):
+
+- **Scrolling down from the top could meet a seam** (133 to 329 px free) where the user had been before a change of the layout or the sort. The grid lays out what it had
+  drawn as soon as the change arrives, and only then does the page go to its top; the wall that came down from there met those blocks. A kept wall that is not on the page
+  now gives way to it. Seen in the page, 7 columns: 600 pictures down in Grid, "Masonry", and down again past that place: 104 steps, the view never off, the most free
+  space at a boundary 33 px (a quarter column is 46). The same with another sort: 18 px. Ten columns, from 620 pictures down: 24 px of 32.
+- That a block which is not drawn keeps its layout when a picture of it changes its shape was held by no test. It is needed: what goes on from such a block may be in the view.
+- **A flat picture in one column is a quarter of a column high** (31 px at the smallest size), since not every landscape picture gets two. "Not checked" and "Show" stuck out of such a
+  tile, the "NSFW" badge lay behind the star, and in a video of one column the words lay under "▶ video". Found while repeating the checks, not by the review. A low
+  tile leaves out what has no room: the words (the button's tooltip says why), "MKV", and in the lowest the name (the tooltip has it); the badge stands beside the star.
+- **A masonry list that starts anew is drawn from its first block** (another layout, sort, filter or search; `StartsAnew`). With ten columns at 120 px, 270 pictures down, another sort,
+  block 1 of the old place was within reach of the top, stayed drawn and never gave way: 169 px were free under block 0. The grid now forgets the old place, and the
+  script goes to the top in the same task as the new markup. Seen frame by frame with visible scroll bars, five changes at 120 and 180 px: no frame with an empty wall, none away
+  from the top, nothing but the first blocks drawn. After another sort the pictures at the top changed places once, when the sizes of those never seen before were read.
+  Down from there past the old place, seven changes, the view never off and no seam: with ten columns the most free space at a boundary was 16 to 30 px (a quarter column is 32), with
+  seven 18 and 44 px (46).
+- A test goes through the list in random steps and holds that no tile on the page moves.
+
+Review round 2 (2026-12-23):
+
+- **Grouped by day a new start left most of the view blank for a moment:** it drew two blocks, which are two days, however small (10 pictures where 75 had been). It draws as many first
+  blocks now as it takes to hold 240 pictures. In the page, days of 5 pictures, ten changes of the sort and the search at 120 and 180 px: before, one or two frames in eight of them in
+  which the pictures filled only 52 to 73 % of the view; now none.
+- "Not checked" was missing on pictures of one column 53 to 82 px high too, although only a video's mark is in its way there.
+
+### #82 and #83
 
 Designed when their turn comes; the issues hold scope and rules.
 
