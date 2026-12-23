@@ -78,6 +78,9 @@ public sealed class StartUpTests : IDisposable
     {
         StartUp.BeginLog(_services, @"X:\data");
 
+        // So much waits that the background alone would not be done when the handler returns.
+        for (var i = 0; i < 60_000; i++) _log.Log.Add(DateTimeOffset.UtcNow, LineLevel.Info, "Before", "x", "detail");
+
         _uncaught.OnUnhandled(null, new UnhandledExceptionEventArgs(new InvalidOperationException(@"broke at X:\secret name.png"), isTerminating: true));
 
         _log.Line("An error nobody caught ends Studio.").Level.Should().Be(LineLevel.Error);
@@ -89,6 +92,7 @@ public sealed class StartUpTests : IDisposable
     public void AnErrorOfWorkNobodyWaitedFor_IsWrittenAndChangesNothingElse()
     {
         StartUp.BeginLog(_services, @"X:\data");
+        for (var i = 0; i < 60_000; i++) _log.Log.Add(DateTimeOffset.UtcNow, LineLevel.Info, "Before", "x", "detail");
         var args = new UnobservedTaskExceptionEventArgs(new AggregateException(new IOException(@"X:\secret name.png")));
 
         _uncaught.OnUnobserved(null, args);
