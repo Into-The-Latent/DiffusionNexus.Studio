@@ -1,3 +1,5 @@
+using DiffusionNexus.Studio.Core.Logging;
+
 namespace DiffusionNexus.Studio.Core.Settings;
 
 /// <summary>The sites Studio keeps a key for (#42).</summary>
@@ -57,7 +59,8 @@ public interface IApiKeys
 /// <c>huggingfaceApiKeyProtected</c>). The plain key never goes into a message, a log line or <c>ToString()</c>: what
 /// this class throws comes from the store or the protector, which never see it in plain text or never print it.
 /// </summary>
-public sealed class ApiKeys(IStudioSettingsStore store, IKeyProtector protector) : IApiKeys
+/// <param name="secrets">Is told every plain key before anybody else gets it, so it can never get into the log (#99).</param>
+public sealed class ApiKeys(IStudioSettingsStore store, IKeyProtector protector, LogSecrets? secrets = null) : IApiKeys
 {
     public event Action? Changed;
 
@@ -89,13 +92,16 @@ public sealed class ApiKeys(IStudioSettingsStore store, IKeyProtector protector)
     public async Task<string?> GetAsync(ApiKeyKind kind, CancellationToken ct = default)
     {
         var protectedText = await ReadProtectedAsync(kind, ct).ConfigureAwait(false);
-        return protectedText is null ? null : protector.Unprotect(protectedText);
+        var plain = protectedText is null ? null : protector.Unprotect(protectedText);
+        secrets?.Register(plain);
+        return plain;
     }
 
     public async Task SaveAsync(ApiKeyKind kind, string plain, CancellationToken ct = default)
     {
         // The message names no part of the text: it may be a key with a typo.
         var clean = Clean(plain) ?? throw new ArgumentException("The key is empty.", nameof(plain));
+        secrets?.Register(clean);
         if (!IsPlausible(clean)) throw new ArgumentException("The key holds a character a key cannot have.", nameof(plain));
         await WriteAsync(kind, protector.Protect(clean), ct).ConfigureAwait(false);
         Changed?.Invoke();
