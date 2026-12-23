@@ -137,11 +137,20 @@ public sealed class GallerySessionTests : IDisposable
         await _session.PrepareAsync([item]);
         var address = item.Picture.Url;
 
+        // The session reads it by itself after the look, which may be quicker than this test.
+        using var hold = new ManualResetEventSlim();
+        var read = _session.SizeOf;
+        _session.SizeOf = media =>
+        {
+            hold.Wait(TimeSpan.FromSeconds(10));
+            return read(media);
+        };
         _fixture.Picture("a.png", width: 10, height: 20);
         await _session.RefreshAsync();
 
         (item.SizeKnown, item.AspectRatio).Should().Be((false, 3), "a square in between would move every tile after it");
         item.Picture.Url.Should().NotBe(address);
+        hold.Set();
         await _session.PrepareAsync([item]);
         (item.SizeKnown, item.AspectRatio).Should().Be((true, 0.5));
     }
@@ -2845,6 +2854,8 @@ public sealed class GallerySessionTests : IDisposable
         await Wait.Until(() => _session.View!.Knowledge.Status == GalleryKnowledgeStatus.Unreadable, "the last try");
 
         _session.View!.Shown.Should().BeEmpty();
+        // The view is new before the event is raised.
+        await Wait.Until(() => sharp is not null, "the event");
         sharp.Should().Equal("marked.png", "sensitive.png");
         _marks.ReadError = null;
         _marks.RaiseChanged();
