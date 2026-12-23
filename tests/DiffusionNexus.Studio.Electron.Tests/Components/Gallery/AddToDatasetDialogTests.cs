@@ -775,6 +775,95 @@ public sealed class AddToDatasetDialogTests : BunitContext
         Version("Robot", 1).IsNsfw.Should().BeTrue();
     }
 
+    // Review round 2: the version was judged before the originals went, and never again.
+    [Theory]
+    [InlineData(ContentMode.Nsfw)]
+    [InlineData(ContentMode.Sfw)]
+    public async Task AFileMarkedNsfwWhileTheOriginalsGo_MarksTheVersion(ContentMode mode)
+    {
+        Seed();
+        _mode.Mode = mode;
+        var cut = await OpenAsync("a.png", "b.png");
+        Choose(cut, ".ad-dataset", "Tree");
+        Move(cut);
+        _sets.Bin.Gate = new SemaphoreSlim(0);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => _sets.Bin.Asked.Count == 1, "the first file");
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("b.png")], true));
+        cut.Render();
+        Version("Tree", 1).IsNsfw.Should().BeFalse();
+        _sets.Bin.Gate.Release(5);
+
+        var end = End(cut)!;
+        (end.Message, end.Problems.Count, end.WasMarkedLate).Should().Be(("2 added · 2 moved to the Recycle Bin", 0, true));
+        end.Address.Should().Be(mode == ContentMode.Sfw ? null : "datasets/Tree?v=1&step=images");
+        Version("Tree", 1).IsNsfw.Should().BeTrue();
+    }
+
+    // Nobody sees the end of it, and the version is marked all the same.
+    [Fact]
+    public async Task AFileMarkedNsfwWhileTheOriginalsGo_MarksTheVersion_AlsoWhenThePageWasLeft()
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "b.png");
+        Choose(cut, ".ad-dataset", "Tree");
+        Move(cut);
+        _sets.Bin.Gate = new SemaphoreSlim(0);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => _sets.Bin.Asked.Count == 1, "the first file");
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("b.png")], true));
+
+        await DisposeComponentsAsync();
+        _sets.Bin.Gate.Release(5);
+
+        await Wait.Until(() => Version("Tree", 1).IsNsfw, "the mark");
+        _sets.Bin.Asked.Should().HaveCount(1, "the page was left");
+    }
+
+    // Review round 2: the file was away for a look, and has another item since: marks go to that one.
+    [Fact]
+    public async Task AFileThatWasAwayForALook_IsJudgedAsItIsListedNow()
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "old.png");
+        AskAboutNames(cut);
+        var (path, before) = (Path.Combine(_gallery.Root, "a.png"), Item("a.png"));
+        var bytes = File.ReadAllBytes(path);
+        var list = Services.GetRequiredService<IGalleryList>();
+        File.Delete(path);
+        await list.RefreshAsync();
+        File.WriteAllBytes(path, bytes);
+        await list.RefreshAsync();
+        Item("a.png").Should().NotBeSameAs(before);
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("a.png")], true));
+
+        Add(cut);
+
+        End(cut)!.Message.Should().Be("2 added");
+        Version("Robot", 1).IsNsfw.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ASwitchToSfwMode_TakesTheQuestionAway_AlsoForAFileThatWasAwayForALook()
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "old.png");
+        AskAboutNames(cut);
+        var path = Path.Combine(_gallery.Root, "a.png");
+        var bytes = File.ReadAllBytes(path);
+        var list = Services.GetRequiredService<IGalleryList>();
+        File.Delete(path);
+        await list.RefreshAsync();
+        File.WriteAllBytes(path, bytes);
+        await list.RefreshAsync();
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("a.png")], true));
+
+        Switch(cut, ContentMode.Sfw);
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+        End(cut).Should().BeNull();
+    }
+
     // Marked at "Add", and the mark on the picture taken back while it is added: it counts as it was, the safe way round.
     [Fact]
     public async Task AFileThatWasNsfwAtAdd_CountsAsSuch_WhateverIsSaidOfItLater()

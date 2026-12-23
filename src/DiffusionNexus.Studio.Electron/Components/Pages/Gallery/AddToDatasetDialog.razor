@@ -467,16 +467,20 @@ else
 
     // Asked with the mode as it is now: nothing may be shown or named of what it hides.
     private bool IsHidden(Work work) =>
-        ContentModes.Mode == ContentMode.Sfw && (work.IsNsfw || work.Items.Any(Session.IsHiddenInSfwMode));
+        ContentModes.Mode == ContentMode.Sfw && (work.IsNsfw || work.Items.Any(i => Session.IsHiddenInSfwMode(Session.AsListedNow(i))));
 
     /// <summary>
-    /// The version is marked when one of the files that arrived is NSFW, at "Add" or by now, and not when none is and it was safe before. Before
-    /// "Add" nobody may have known: the user marks a picture while the question about the names is open, or the library answers only then.
+    /// One of the files that arrived is NSFW, at "Add" or by now. At "Add" nobody may have known: the user marks a picture while the question
+    /// about the names is open, or the library answers only then.
     /// </summary>
+    private bool HoldsNsfw(Work work, IReadOnlyList<GalleryItem> arrived) =>
+        arrived.Any(i => work.Nsfw.Contains(i) || Session.AsListedNow(i).Verdict.IsNsfw);
+
+    /// <summary>The version is marked when it holds an NSFW file now, and not when it holds none and was safe before.</summary>
     /// <returns>Why that could not be written; null when all is as it should be. The reason may name the dataset's folder.</returns>
     private async Task<(string Sentence, string Reason)?> SettleMarkAsync(Work work, IReadOnlyList<GalleryItem> arrived)
     {
-        var isNsfw = arrived.Any(i => work.Nsfw.Contains(i) || i.Verdict.IsNsfw);
+        var isNsfw = HoldsNsfw(work, arrived);
         if (work.Version.IsNsfw || work.IsMarked == isNsfw) return null;
 
         try
@@ -501,8 +505,9 @@ else
         var paths = (result?.Arrived ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<GalleryItem> arrived = [.. work.Items.Where(i => paths.Contains(Path.GetFullPath(i.Key)))];
 
-        // Everything below asks the mark as it is after this.
+        // Before the originals go, which may take long.
         var notMarked = await SettleMarkAsync(work, arrived);
+        var target = new GalleryTarget(work.Dataset.Name, work.Version.Number, work.IsNsfw);
         GalleryMoveResult? move = null;
         var originals = _isMove && arrived.Count > 0 ? await Task.Run(() => Sort(work, arrived)) : new Originals([], 0, 0, 0);
         if (originals.ToTake.Count > 0 && !_disposed)
@@ -511,8 +516,18 @@ else
             StateHasChanged();
             _ = ShowWhenSlowAsync();
             var progress = new WorkProgress(InvokeAsync, text => { if (_moving is null) return; _moving = text; StateHasChanged(); }, MovingText);
-            move = await Session.TakeOriginalsAwayAsync(originals.ToTake, new GalleryTarget(work.Dataset.Name, work.Version.Number, work.IsNsfw), progress, _stop.Token);
+            move = await Session.TakeOriginalsAwayAsync(originals.ToTake, target, progress, _stop.Token);
             _moving = null;
+        }
+
+        // Once more, because the user may have marked one meanwhile (review round 2). This can only add a mark: what was NSFW before is so still.
+        // Everything below asks it as it is after this.
+        var wasMarkedLate = false;
+        if (move is not null && HoldsNsfw(work, arrived))
+        {
+            wasMarkedLate = !work.IsNsfw;
+            notMarked = await SettleMarkAsync(work, arrived);
+            target.IsNsfw = work.IsNsfw;
         }
 
         _ = List.RefreshAsync();
@@ -543,7 +558,7 @@ else
         var isNothing = result is null && problems.Count == 0 && !work.IsNew;
         await OnDone.InvokeAsync(isNothing ? null : new GalleryAdded(
             GalleryWords.AddedText(message, move?.Moved ?? 0, work.ThereAlready + originals.Own), problems,
-            isHidden ? null : DatasetLinks.Page(work.Dataset.Name, work.Version.Number, "images"), arrived.Count, _isMove) { ThereAlready = work.ThereAlready + originals.Own });
+            isHidden ? null : DatasetLinks.Page(work.Dataset.Name, work.Version.Number, "images"), arrived.Count, _isMove) { ThereAlready = work.ThereAlready + originals.Own, WasMarkedLate = wasMarkedLate });
     }
 
     private static string MovingText(FileProgress at) => $"Moving {LibraryText.Number(at.Done)} of {LibraryText.Number(at.Total)}…";

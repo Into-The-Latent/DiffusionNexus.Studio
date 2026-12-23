@@ -380,6 +380,29 @@ public partial class GalleryPageTests
         Eventually(cut, () => Added(cut).Should().Be("2 added · 1 moved to the Recycle Bin"));
     }
 
+    // Review round 2: one of the files is marked while they go, and the version only when all have gone. Until then the viewer may name it.
+    [Fact]
+    public async Task APlaceThatBecomesNsfwDuringTheMove_IsNotNamedInSfwMode()
+    {
+        ADataset();
+        var cut = RenderEight(ContentMode.Sfw);
+        SelectOnly(cut, "today.png", "first.png", "old video.mp4");
+        var first = Item("first.png");
+        Ask(cut);
+        var viewer = OpenViewer(cut, "first.png");
+        _bin.Gate = new SemaphoreSlim(0);
+        AddToAndGoOn(cut, 1);
+        await FirstFileAsync();
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("old video.mp4")], true));
+        _bin.Gate.Release(5);
+
+        Eventually(cut, () => cut.FindAll(".ga-added").Should().HaveCount(1));
+        IsNsfw(1).Should().BeTrue();
+        Eventually(viewer, () => (viewer.Markup + cut.Markup).Should().NotContain("Robot"));
+        Session.MovedTo(first)!.IsNsfw.Should().BeTrue();
+        cut.FindAll(".ga-open-dataset").Should().BeEmpty();
+    }
+
     // The click's work goes on while the bin holds the file: nobody waits for it.
     private static void AddToAndGoOn(IRenderedComponent<IComponent> cut, int version)
     {

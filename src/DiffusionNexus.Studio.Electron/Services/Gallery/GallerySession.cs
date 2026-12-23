@@ -70,7 +70,11 @@ public sealed record GalleryView(
 
 /// <summary>The version of a dataset that gallery files went into (#80).</summary>
 /// <param name="IsNsfw">SFW mode hides it, and nothing may name it there.</param>
-public sealed record GalleryTarget(string Dataset, int Version, bool IsNsfw);
+public sealed record GalleryTarget(string Dataset, int Version, bool IsNsfw)
+{
+    /// <summary>The version may be marked while the files are still on their way out: whoever asks where they went gets it as it is by then.</summary>
+    public bool IsNsfw { get; set; } = IsNsfw;
+}
 
 /// <summary>What became of originals whose copies are in a dataset.</summary>
 /// <param name="Moved">How many the Recycle Bin took.</param>
@@ -88,6 +92,9 @@ public sealed record GalleryMoveResult(int Moved, IReadOnlyList<GalleryItem> Ref
 /// <param name="WasMove">Their originals were to go.</param>
 public sealed record GalleryAdded(string Message, IReadOnlyList<string> Problems, string? Address, int Arrived, bool WasMove)
 {
+    /// <summary>The version was marked NSFW only after originals had gone: what the viewer said meanwhile may name it.</summary>
+    public bool WasMarkedLate { get; init; }
+
     /// <summary>How many of the files were in that version before, and were to be moved to where they are.</summary>
     public int ThereAlready { get; init; }
 }
@@ -467,7 +474,7 @@ public sealed class GallerySession(
         // A file that is no longer listed counts by what was known of it last; one nobody ever judged is hidden.
         bool IsHidden(GalleryItem item)
         {
-            var now = _items.GetValueOrDefault(item.Key) ?? item;
+            var now = AsListedNow(item);
             return !_knowledge.IsKnown || now.WhyNotKnown is not null || now.Verdict.IsNsfw;
         }
     }
@@ -781,6 +788,16 @@ public sealed class GallerySession(
 
     // Never disposed: it holds nothing, and a read may still give it back.
     private readonly SemaphoreSlim _generationTurn = new(1);
+
+    /// <summary>
+    /// The item the file at this path has by now, which is the one that is judged; the given one when the path is not listed. A file that was gone for
+    /// a look and came back has another item than before.
+    /// </summary>
+    public GalleryItem AsListedNow(GalleryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return Volatile.Read(ref _items).GetValueOrDefault(item.Key) ?? item;
+    }
 
     /// <summary>Whether the file of this item is still in the gallery folders.</summary>
     public bool IsListed(GalleryItem item)

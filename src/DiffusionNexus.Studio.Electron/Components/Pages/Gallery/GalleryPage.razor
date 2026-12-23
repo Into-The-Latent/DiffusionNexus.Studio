@@ -632,6 +632,9 @@
 
         _added = Session.View is { } view ? (added, view) : null;
 
+        // The same list again takes back why the last picture left, which may name a dataset that SFW mode hides since a moment ago.
+        if (added.WasMarkedLate) _viewer?.GiveItemsAgain();
+
         // The viewer covers the page's notes. Of a picture that was moved it says so itself (WhyGone).
         if (inViewer is not null) _followed?.ShowNote(GalleryWords.AddedInViewerText(inViewer.Title, added), inViewer);
     }
