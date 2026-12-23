@@ -20,7 +20,7 @@ public sealed class StartUpTests : IDisposable
 
     public StartUpTests()
     {
-        _file = new LogFile(_log.Log, _log.Secrets, _folder, TimeProvider.System);
+        _file = new LogFile(_log.Log, _log.Secrets, _folder, TimeProvider.System, new LogFileOptions { Interval = TimeSpan.FromHours(1) });
         _uncaught = new UncaughtErrors(_log.For<UncaughtErrors>(), _file);
         _services = new ServiceCollection()
             .AddSingleton<ILoggerFactory>(_log).AddSingleton(_file).AddSingleton(_uncaught).AddSingleton(TimeProvider.System)
