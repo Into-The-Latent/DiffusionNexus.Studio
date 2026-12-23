@@ -170,7 +170,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - Explorer clicks: click / Ctrl / Shift (replaces with the range) / Ctrl+Shift (adds); a hover
     checkbox; Ctrl+A, Esc, Ctrl+C; double-click opens; a click on empty space does nothing.
   - The grid gets the visible items (already through `ContentRules`) and calls `SetItems`, so hidden
-    items leave the selection. Layouts: Grid, Showcase (masonry comes in slice 7).
+    items leave the selection. Layouts: Grid, Showcase, and Masonry in a windowed grid ("Masonry" below).
   - **Two callbacks for the module's own keys, both optional** (#79): `OnCopy` (Ctrl+C, only with a selection) and `OnOtherKey` (every key the
     grid has no use for, without Ctrl or Alt: Delete, 1/2/3). A grid whose page passes neither does nothing for them. `OnOtherKey` comes for
     every key that is held; a page with many tiles passes it an `EventCallback` without a receiver, as the Gallery does, or each one draws
@@ -212,6 +212,25 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
       see any of it: check a change of it in a real browser, headless (the plan of #74, task 6).
     - `keepScroll` keeps a windowed grid's place by its first visible tile, not by the scroll offset.
     - A grid without `Windowed` renders exactly as before.
+  - **Masonry** (`GridLayout.Masonry`, #84, plan `docs/superpowers/plans/2026-12-23-gallery-masonry.md`; the Gallery's third layout): columns of one
+    width, each picture in its own proportions, one from 1.25 on two columns wide. Only a windowed grid draws it; any other draws Grid.
+    - **C# lays it out, not the browser** (`MasonryLayout`, pure): only then does the grid know how high a block is that it does not draw. A tile is
+      placed absolutely in its block. `MasonryLayout.Gap` and the `gap` of `.sgrid` are one number: change both.
+    - **A block is a real box here, with the same height and margin near and far**, so swapping blocks moves nothing. It goes on from the column ends
+      of the block before it (its skyline) and rises into that one's notches by a negative margin. The boxes overlap there: they take no
+      mouse (`pointer-events: none`), their tiles do.
+    - **A layout is kept** as long as the columns, the tile size and the list up to it stay the same, and is never made anew because a neighbour became known:
+      tiles in view must not move. Another list drops the layouts from the first block that holds something else (what is above a deleted picture
+      stays where it is); another shape of a picture (a new file is drawn before its size is read) those from its block on.
+    - A block whose predecessor was never laid out starts flat: a seam after a jump, and one at each block above it on the way back up. From the
+      top down there is none. A group's first block always starts flat.
+    - **The width comes from the script** (`NearAsync`'s fifth argument), and nothing is drawn before it is known. It is taken from a report of an older
+      cut too, because the script sends it once. Another width is held like another tile size: the first picture in view stays.
+    - Nothing is rounded inside the sums. A tile's edges are rounded when its style is written (`MasonryColumns.BoxOf`), and a block starts a whole number
+      of px below the one before it; columns that end within 0.001 px of each other are equal, or the last digit of a sum would pick the column.
+    - `scrollbar-gutter: stable`: a wall that just fits would lose its scroll bar, grow with the width, get it back, and so on for ever.
+    - What far blocks above the view are taken for changes as others are laid out; that the view stays put then is the browser's own scroll anchoring.
+      bunit sees none of it: check a change in a real browser, headless (the design's "As built" of #84 says what to measure).
   - **`TileSize`** (#76, px): the row height in Showcase, the least column width in Grid (`--tile` on the grid's element, read by
     `.sgrid-grid` and by the page's own rule for it). Null: as before. In a windowed grid the script takes another size, and another
     `keepScroll` identity, for another list to measure; it holds the first visible tile in view from the first change of the size
@@ -493,12 +512,13 @@ index file, and reading writes nothing into them.
 - **`GallerySession`** (scoped) holds the window's layout, selection and items. **One `GalleryItem` per path for as long as the file
   is listed; a changed file changes its item in place** (`File` is another instance then, and the tile draws again for that). So a
   picture that is changed on the disk stays selected and open in the viewer.
-  - A picture's size is read by `PrepareAsync` alone (eight at a time, once per file, off the page's thread), in both layouts.
+  - A picture's size is read by `PrepareAsync` alone (eight at a time, once per file, off the page's thread), in every layout.
     `GalleryItem.AspectRatio` never reads: a render asks it for hundreds of tiles. What the scroll brings into view is
     drawn when its size is known. Only a file that is new, or changed, among the tiles already drawn is drawn once before: a new one as a
     square, a changed one with its old proportions. A file that cannot be read right now (locked) keeps its size unknown, so a
     new list and the viewer ask again; `DatasetPreviews` keeps only answers that came from the file.
-  - The layout (`galleryLayout`) saves itself on change; one that cannot be saved is used all the same, and the page says so.
+  - The layout (`galleryLayout`: Showcase, Grid, Masonry) saves itself on change; one that cannot be saved is used all the same, and the page says so.
+    A name this build does not know is Showcase. In Masonry the slider is the least column width.
 - **What is NSFW** (#75, plan `docs/superpowers/plans/2026-12-22-gallery-sfw-marks.md`) is `GalleryNsfwRules.Judge` (Core): the
   user's mark, else a rating that still belongs to the file (same size, last-write time within one second; "general" and
   "sensitive" are safe, anything else is not), else **not checked, which counts as safe. That last rule is one constant,
@@ -666,7 +686,7 @@ index file, and reading writes nothing into them.
     not run: the page then gets the Electron classes, not the `Null…` ones. Their calls end nowhere, because nobody is at the other end, but
     Windows' clipboard needs no Electron. `ElectronClipboard` therefore asks for a window of Studio's first (`ElectronDetection.HasWindow`). **Any new call that goes to Windows
     itself needs the same guard.**
-- **Dragging files out** (#81, plan `docs/superpowers/plans/2026-12-23-gallery-drag-out.md`): a tile dragged out of the grid (both layouts) hands the file
+- **Dragging files out** (#81, plan `docs/superpowers/plans/2026-12-23-gallery-drag-out.md`): a tile dragged out of the grid (every layout) hands the file
   itself to Explorer, ComfyUI or any program that takes files. `GalleryPage.DragOutAsync` works out the files, `DragPicture` makes the picture beside
   the mouse, `IFileDrag` asks Electron. Nothing in the gallery changes by it.
   - A selected tile takes the whole selection, its own file first; any other tile its file alone, and the selection stays. **Only what is shown**

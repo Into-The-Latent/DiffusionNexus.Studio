@@ -776,7 +776,67 @@ Review round 1 (2026-12-23):
   long."
 - What the hook does was only tested by hand, and that a tile's tools cancel their own drag was not tested at all.
 
-### #82 to #84
+### #84 Masonry layout
+
+Plan `docs/superpowers/plans/2026-12-23-gallery-masonry.md`. Parts: `MasonryLayout` (the geometry), `GridLayout.Masonry` in the shared windowed grid, the
+grid's width in `shell.js`, `GalleryLayout.Masonry` and its button.
+
+As built (2026-12-23): as planned, with these additions.
+
+- **Another list drops the layouts only from its first change on.** The plan said a new list lays out anew. Then every picture marked, starred away or deleted
+  in the middle of the list would have thrown the pictures above it about, and left a seam there.
+- **A block is laid out anew when one of its pictures has another shape**, and with it those that go on from it: a new file is drawn before its size is read,
+  and a changed one changes no list.
+- **The room for the scroll bar is always kept.** The wall grows with its width: one that just fits would lose the bar, grow, get it back, and so on.
+- **Columns count as equal within 0.001 px.** The same heights added in another order differ in the last digit; the wall in one piece and the same wall in
+  blocks then put a tile into different columns, and everything below it too. Found by the random walls of the tests.
+- A block starts a whole number of px below the one before it, so the tiles of both are rounded alike and the gap is 8 px across blocks too.
+- The width is taken from every report of the script, also of one whose blocks nobody takes any more.
+- "MKV" and "No preview" stand 18 % of the tile's height from its top there, not of its width: in a video's two columns they stood in "Not checked".
+
+**What does not look like the goal ("one unbroken wall"): the holes above wide pictures.** A picture of two columns starts at the lower end of its two columns, so the other one
+stays empty down to it. That follows from the plan's placement (decision 2) and was built as decided. In the generated gallery (27 % of the pictures wide):
+
+| Columns | Tiles with a hole under them | Empty part of the wall | Biggest hole | The same, one column wide where the hole would be over a quarter column | The same, on the most even pair within one column width |
+|---|---|---|---|---|---|
+| 3 | 726 | 4.3 % | 1,087 px | 0.5 %, 110 px; 904 of 1,645 wide pictures are not wide | 3.0 %, 863 px |
+| 5 | 933 | 4.5 % | 666 px | 0.6 %, 66 px; 774 | 1.9 %, 551 px |
+| 7 | 863 | 3.5 % | 334 px | 0.6 %, 46 px; 658 | 1.2 %, 304 px |
+| 10 | 790 | 2.6 % | 184 px | 0.6 %, 32 px; 512 | 0.9 %, 179 px |
+
+The last two columns are a calculation only; neither is built. The question is the owner's.
+
+Checked headless in a debug build (the built exe without Electron, scratch data, 6,000 generated pictures from 1:5 to 7:1 and 50 videos over 51 days, window 1600 × 1000 with
+seven columns unless said):
+
+| | |
+|---|---|
+| From the top to the end | 474 steps of 600 px, 2,341 frames: no tile that stayed drawn moved in any frame, the view was never blank, 240 tiles drawn at most. In 79 looks no two tiles overlapped or were closer than 8 px, none lay outside the wall, and the columns filled the width. No block but the first started flat. Every gap that was not 8 px was above a wide picture |
+| Grouped by day, from the top | 260 steps, 1,207 frames: nothing moved, 300 tiles at most. Each group starts flat 8 px under its heading, and the next heading stands 8 px under its lowest tile |
+| End, and back up | One press reaches the last tile. 120 steps of 300 px up: the view moved by the step alone each time. A seam at each block boundary on the way (blocks 43 to 49), the free space above it 1 to 284 px more than the gap |
+| Down after a jump into the middle | 90 steps each, plain and grouped: the view was never off, though the heights above it changed 5 times |
+| Another width | 1500, 1280, 1000, 1900, 2560 and 1600 px, one after the other in the middle of the list: the first picture in view stays, cut off by the same part of it |
+| The slider | From 180 to 360 px, to 120 and back: the same, and End reaches the last tile afterwards |
+| The list changes in the middle | A picture marked NSFW in SFW mode: all 12 pictures in view that stand before it in the list stayed where they were. A new file at the top of the list: 18 of 22 pictures were still in view, at other places |
+| `NearAsync` | 97 calls on the way down, with the reading of the sizes and the drawing: median 33 ms, 95 % under 73 ms, at most 90 ms |
+| Selecting, viewer, star, "Show", the mode, the three layouts | A click, Ctrl, Shift over blocks that are not drawn, Ctrl+A, Esc, a double-click and back: as in Grid. A star and "Show" move nothing |
+| The mouse where two blocks overlap | 7,571 points on tiles: each hit its own tile. 1,105 points beside them: each hit the grid. Every tile is `draggable`; none was dragged |
+| A tile's parts | In the flattest (261 × 65) and the highest (127 × 316) at 120 px, and at 360 px: checkbox, star, badges, "Not checked" and "Show" all inside and clear of each other |
+| A wall about as high as the view | 31 window heights from 500 to 1,100 px: the grid came to rest at each |
+| The header at 1,000 px | Fits, with the third button |
+
+Known limits:
+
+- The holes, above.
+- A jump leaves a seam, and on the way up from it there is one more at every block (120 pictures), because each starts flat. It goes with the next other width, size or list.
+- Files that arrive at the top of the list have every block laid out anew, so what is in view shifts and the pictures change places.
+- The previews are 480 px on their long side: a wide picture is drawn larger than that from about 240 px of tile size on, and looks soft (889 px wide at 360 px).
+- A step of the slider that changes no column still lays the wall out anew (the plan's rule), so in the middle of the list the pictures change places for it.
+- The view stays in place when far blocks above it change their height because Chromium anchors it (seen in the headless one).
+
+**Never exercised: Studio's real window,** a real mouse wheel or touch pad in it, and a real drag out of this layout.
+
+### #82 and #83
 
 Designed when their turn comes; the issues hold scope and rules.
 
