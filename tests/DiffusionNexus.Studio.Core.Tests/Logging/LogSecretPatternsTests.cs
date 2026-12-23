@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -294,18 +293,30 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
         { "eyJa.", "eyJ" }, { "", "\\neyJ" }, { "", "\\u0022" }, { "", "\\" }, { "", "x-amz-" }, { "", "sig" }
     };
 
-    // Texts a pattern that goes back and forth takes minutes for. Each about 2 million characters: twice what LogSecrets lets through.
+    // Texts a pattern that goes back and forth takes minutes for, up to the million characters LogSecrets lets through. What is compared is the
+    // work for a text and for one 16 times as long: 16 times the work is right, and a pattern that looks at everything again and again takes 256
+    // times. The limit is in the middle, 64, because other programs share the caches and .NET collects its garbage in between. A time in seconds
+    // would only say how busy the PC is.
     [Theory]
     [MemberData(nameof(Hostile))]
-    public void ALongText_TakesNoTime(string first, string again)
+    public void ALongText_TakesNoMoreWorkThanItsLength(string first, string again)
     {
-        var text = new StringBuilder(first).Insert(first.Length, again, 2_000_000 / again.Length).Append(" Bearer a\n ?token=s3cr3t").ToString();
-        LogSecretPatterns.Redact("?token=warm-up");
-        var clock = Stopwatch.StartNew();
+        string Text(int length) => new StringBuilder(first).Insert(first.Length, again, length / again.Length).Append(" Bearer a\n ?token=s3cr3t").ToString();
+        static long Work(string text) => ThreadWork.Of(() => LogSecretPatterns.Redact(text));
 
-        LogSecretPatterns.Redact(text);
+        foreach (var length in new[] { 4_000, 62_500 })
+        {
+            var (text, longer) = (Text(length), Text(16 * length));
+            var (work, more) = (Enumerable.Range(0, 3).Min(_ => Work(text)), long.MaxValue);
 
-        output.WriteLine($"{clock.ElapsedMilliseconds} ms");
-        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+            for (var tries = 0; tries < 3 && more > Most(work); tries++)
+                more = Math.Min(more, Work(longer));
+
+            output.WriteLine($"{length:N0} characters: {work:N0} cycles, 16 times as many: {more:N0}, x{(double)more / work:F1}");
+            more.Should().BeLessThanOrEqualTo(Most(work), $"{16 * length:N0} characters are 16 times {length:N0}");
+        }
+
+        // So little (some 10 ms) is fast enough, however it grew.
+        static long Most(long work) => Math.Max(64 * work, 50_000_000);
     }
 }
