@@ -27,13 +27,14 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Gallery;
 
 /// <summary>The Gallery page (#74) on real folders in the temp folder.</summary>
 [SupportedOSPlatform("windows")]
-public class GalleryPageTests : BunitContext
+public partial class GalleryPageTests : BunitContext
 {
     private readonly GalleryFixture _fixture = new();
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeGalleryMarks _marks = new();
     private readonly FixtureBin _bin = new();
+    private readonly FakeDesktopShell _shell = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly GalleryList _list;
     private readonly LateFailures _saves;
@@ -70,6 +71,7 @@ public class GalleryPageTests : BunitContext
         Services.AddSingleton(new ViewerSessions(_clock));
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
         Services.AddSingleton<IClipboard>(new NullClipboard());
+        Services.AddSingleton<IDesktopShell>(_shell);
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -2657,7 +2659,7 @@ public class GalleryPageTests : BunitContext
         var style = viewer.Find(".viewer-pic").GetAttribute("style");
         style.Should().Contain("aspect-ratio:3;", "its proportions were read before the viewer opened").And.Contain("?size=full");
         viewer.FindAll(".dest-btn").Should().BeEmpty();
-        viewer.FindAll(".viewer-delete").Should().BeEmpty();
+        viewer.FindAll(".viewer-delete").Should().HaveCount(1);
 
         // The neighbour's proportions are there for the next step, and the grid follows.
         await viewer.InvokeAsync(session.Next);

@@ -15,6 +15,7 @@
 @inject ViewerSessions ViewerSessions
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
+@inject IDesktopShell Desktop
 @inject IJSRuntime JS
 @inject TimeProvider Clock
 
@@ -68,10 +69,11 @@
                         @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
                 <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
                                  WhyOff="@view.Knowledge.WhyNotKnown" />
+                <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
             </SelectionBar>
             <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
                             Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
-                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown"
+                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
                     <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" OnShow="ShowOne" />
@@ -97,6 +99,11 @@
         }
     }
 </div>
+
+@if (_deleting is not null)
+{
+    <GalleryDeleteDialog Items="_deleting" OnClose="EndDelete" />
+}
 
 @code {
     // The page's copy (plan of #74).
@@ -315,6 +322,8 @@
         _viewer.MarkRequested += OnMarkRequested;
         _viewer.FavoriteRequested += OnFavoriteRequested;
         _viewer.UnblurRequested += item => Session.Unblur([item]);
+        _viewer.DeleteRequested += OnViewerDelete;
+        _gridKey = new EventCallback<KeyboardEventArgs>(null, OnGridKey);
         Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
@@ -507,6 +516,43 @@
         else Session.BlurAgain(counted);
     }
 
+    // ---------- deleting (#79) ----------
+
+    // What the open dialog is about; null: there is none.
+    private IReadOnlyList<GalleryItem>? _deleting;
+
+    // Without a receiver: the page would draw itself, and the grid with it, for every key that is held.
+    private EventCallback<KeyboardEventArgs> _gridKey;
+
+    private void OnGridKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Delete") StartDelete(Session.Selection.SelectedInOrder);
+    }
+
+    /// <summary>Asks. A question that is open stays the one it is: from its own window the viewer can ask for another picture meanwhile.</summary>
+    private void StartDelete(IReadOnlyList<GalleryItem> items)
+    {
+        if (items.Count == 0 || _deleting is not null) return;
+
+        _deleting = items;
+        StateHasChanged();
+    }
+
+    private void OnViewerDelete(GalleryItem item)
+    {
+        // An undocked viewer is another window: the question is asked here.
+        if (_viewer?.Session?.Placement == ViewerPlacement.Undocked) _ = Desktop.FocusMainWindowAsync();
+        StartDelete([item]);
+    }
+
+    private void EndDelete()
+    {
+        _deleting = null;
+
+        // The button that opened it is off without a selection, and cannot take the focus back.
+        _focusGrid = true;
+    }
+
     // ---------- the viewer ----------
 
     private async Task OpenAsync(GalleryItem item)
@@ -569,12 +615,14 @@
         }
     }
 
-    /// <summary>Why a picture left the viewer: SFW mode hides it, the user's filters do, or the look at the folders did not find it.</summary>
+    /// <summary>Why a picture left the viewer: SFW mode hides it, the user's filters do, the user deleted it here, or the look at the
+    /// folders did not find it.</summary>
     private string WhyGone(IViewerItem item) =>
         item is GalleryItem file && Session.IsListed(file)
             ? ContentModes.Mode == ContentMode.Sfw && file.Verdict.IsNsfw
                 ? $"{item.Title} is hidden by SFW mode"
                 : $"{item.Title} is hidden by your filters."
+        : item is GalleryItem sent && Session.IsInRecycleBin(sent) ? $"{item.Title} is in the Recycle Bin now."
         : Session.View is { } view && IsIncomplete(view.State) ? $"{item.Title} is not shown any more: some gallery folders could not be read right now."
         : $"{item.Title} is no longer in your gallery folders";
 

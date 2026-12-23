@@ -157,6 +157,46 @@ public class SelectableGridTests : BunitContext
         _copies.Should().Be(1);
     }
 
+    // The other modules' grids: a key nobody asked for does nothing, and nothing throws (#79).
+    [Fact]
+    public void Delete_and_Ctrl_C_do_nothing_for_a_page_that_takes_neither()
+    {
+        var cut = Render<SelectableGrid<string>>(p => p
+            .Add(g => g.Items, Items)
+            .Add(g => g.Selection, _selection)
+            .Add(g => g.SelectionChanged, () => { })
+            .Add(g => g.Tile, item => b => b.AddContent(0, item))
+            .Add(g => g.Title, x => x));
+        cut.FindAll(".sgrid-tile")[0].Click();
+        var before = cut.Markup;
+
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "Delete" });
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "c", CtrlKey = true });
+
+        cut.Markup.Should().Be(before);
+        _selection.SelectedInOrder.Should().Equal(Items[0]);
+    }
+
+    [Fact]
+    public void Delete_reaches_the_page_only_as_a_plain_key()
+    {
+        var keys = new List<string>();
+        var cut = Render<SelectableGrid<string>>(p => p
+            .Add(g => g.Items, Items)
+            .Add(g => g.Selection, _selection)
+            .Add(g => g.SelectionChanged, () => { })
+            .Add(g => g.Tile, item => b => b.AddContent(0, item))
+            .Add(g => g.Title, x => x)
+            .Add(g => g.OnOtherKey, (KeyboardEventArgs e) => keys.Add(e.Key)));
+
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "Delete", CtrlKey = true });
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "Delete", AltKey = true });
+        keys.Should().BeEmpty();
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "Delete" });
+
+        keys.Should().Equal("Delete");
+    }
+
     [Fact]
     public void Double_click_opens_the_item()
     {

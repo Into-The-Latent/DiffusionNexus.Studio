@@ -8,7 +8,8 @@ namespace DiffusionNexus.Studio.Electron.Components.Shared;
 /// </summary>
 /// <param name="dispatch">The component's InvokeAsync.</param>
 /// <param name="show">Takes the text; runs on the component's dispatcher.</param>
-public sealed class WorkProgress(Func<Action, Task> dispatch, Action<string> show) : IProgress<FileProgress>
+/// <param name="textOf">The words; null: "12 of 160".</param>
+public sealed class WorkProgress(Func<Action, Task> dispatch, Action<string> show, Func<FileProgress, string>? textOf = null) : IProgress<FileProgress>
 {
     private FileProgress _newest = new(0, 0);
     private int _onItsWay;
@@ -22,7 +23,7 @@ public sealed class WorkProgress(Func<Action, Task> dispatch, Action<string> sho
         {
             Volatile.Write(ref _onItsWay, 0);
             var now = Volatile.Read(ref _newest);
-            show($"{now.Done} of {now.Total}");
+            show(textOf?.Invoke(now) ?? $"{now.Done} of {now.Total}");
         });
     }
 }

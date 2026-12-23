@@ -1,0 +1,378 @@
+using Bunit;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Electron.Components.Grid;
+using DiffusionNexus.Studio.Electron.Components.Viewer;
+using DiffusionNexus.Studio.Electron.Services.Gallery;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Gallery;
+
+/// <summary>What the page does with the files themselves (#79). The Recycle Bin is a stand-in that deletes the temp files of these tests.</summary>
+public partial class GalleryPageTests
+{
+    private static string? Dialog(IRenderedComponent<IComponent> cut) => cut.FindAll(".dlg .dlg-body p").SingleOrDefault()?.TextContent;
+
+    private static string? DialogTitle(IRenderedComponent<IComponent> cut) => cut.FindAll(".dlg h3").SingleOrDefault()?.TextContent;
+
+    private static void PressKey(IRenderedComponent<IComponent> cut, string key, string on = ".sgrid", bool ctrl = false) =>
+        cut.InvokeAsync(() => cut.Find(on).KeyDown(new KeyboardEventArgs { Key = key, CtrlKey = ctrl })).GetAwaiter().GetResult();
+
+    /// <summary>These tiles and no others.</summary>
+    private void SelectOnly(IRenderedComponent<IComponent> cut, params string[] titles)
+    {
+        cut.InvokeAsync(() => Session.Selection.Select(titles.Select(Item))).GetAwaiter().GetResult();
+        Eventually(cut, () => cut.Find(".sbar-count").TextContent.Should().Be($"{titles.Length} selected"));
+    }
+
+    private IEnumerable<string> Selected => Session.Selection.SelectedInOrder.Select(i => i.Title);
+
+    /// <summary>The answer to the question; nobody clicks the button that takes its place in the same moment.</summary>
+    private void ConfirmDelete(IRenderedComponent<IComponent> cut)
+    {
+        Press(cut, ".dlg-go");
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+    }
+
+    /// <summary>The elements the page gave the keyboard focus to, if nothing else had it.</summary>
+    private IEnumerable<string?> Focused() => JSInterop.Invocations["dnShell.focusIfNone"].Select(i => ((ElementReference)i.Arguments[0]!).Id);
+
+    // ---------- deleting ----------
+
+    [Theory]
+    [InlineData(1, 1, "a.png", "1 file could not be moved to the Recycle Bin and is still in your gallery: a.png")]
+    [InlineData(3, 3, "a.png", "3 files could not be moved to the Recycle Bin and are still in your gallery: a.png, a.png, a.png")]
+    [InlineData(5, 5, "x", "5 files could not be moved to the Recycle Bin and are still in your gallery: x, x, x, x, x")]
+    [InlineData(6, 6, "x", "6 files could not be moved to the Recycle Bin and are still in your gallery: x, x, x, x, x and 1 more")]
+    [InlineData(1717, 1717, "x", "1,717 files could not be moved to the Recycle Bin and are still in your gallery: x, x, x, x, x and 1,712 more")]
+    [InlineData(3, 1, "x", "3 files could not be moved to the Recycle Bin and are still in your gallery: x and 2 more")]
+    [InlineData(2, 0, "x", "2 files could not be moved to the Recycle Bin and are still in your gallery.")]
+    public void WhatCouldNotBeMoved_NamesFiveAtMost_AndTheNumbersAddUp(int count, int named, string name, string text) =>
+        GalleryWords.NotDeletedText(count, [.. Enumerable.Repeat(name, named)]).Should().Be(text);
+
+    [Fact]
+    public void WithoutASelection_NothingAsksToDelete()
+    {
+        var cut = RenderEight();
+
+        cut.Find(".ga-delete").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".ga-delete").TextContent.Should().Be("Delete…");
+        PressKey(cut, "Delete");
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void KeyDeleteAndTheButton_AskAboutTheSelection_AndCancelTouchesNothing(bool byKey)
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "old.png", "clip.mp4");
+
+        if (byKey) PressKey(cut, "Delete");
+        else Press(cut, ".ga-delete");
+
+        (DialogTitle(cut), Dialog(cut)).Should().Be(("Move to the Recycle Bin?", "2 pictures and 1 video will be moved to the Recycle Bin."));
+        cut.FindAll(".dlg-foot button").Select(b => b.TextContent).Should().Equal(["Cancel", "Move to Recycle Bin"], "the safe one is the first, which gets the focus");
+        cut.Find(".dlg-go").ClassList.Should().Contain("danger");
+
+        // Enter in the dialog itself is nothing; on the button that has the focus it is that button's click.
+        PressKey(cut, "Enter", ".dlg");
+        _bin.Asked.Should().BeEmpty();
+        Press(cut, ".dlg-cancel");
+        cut.FindAll(".dlg").Should().BeEmpty();
+        _bin.Asked.Should().BeEmpty();
+        Selected.Should().BeEquivalentTo("today.png", "old.png", "clip.mp4");
+    }
+
+    [Fact]
+    public void OneFile_IsNamedInTheQuestion_AndEscapeCancels()
+    {
+        var cut = RenderEight();
+        SelectTile(cut, 0, 1);
+        var name = Selected.Single();
+        PressKey(cut, "Delete");
+
+        Dialog(cut).Should().Be($"{name} will be moved to the Recycle Bin.");
+        PressKey(cut, "Escape", ".dlg");
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+        Selected.Should().Equal(name);
+    }
+
+    // The keys that are for the browser, and the grid's own.
+    [Theory]
+    [InlineData("Backspace")]
+    [InlineData("End")]
+    [InlineData("d")]
+    public void AnotherKey_AsksNothing(string key)
+    {
+        var cut = RenderEight();
+        SelectTile(cut, 0, 1);
+
+        PressKey(cut, key);
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WhatWasMoved_LeavesTheTilesAndTheSelection_AndTheDialogClosesByItself()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "old.png", "clip.mp4");
+        PressKey(cut, "Delete");
+
+        ConfirmDelete(cut);
+
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        Eventually(cut, () => Names(cut).Should().HaveCount(5).And.NotContain(["today.png", "old.png", "clip.mp4"]));
+        Eventually(cut, () => Note(cut, ".sbar-count").Should().Be("Nothing selected"));
+        Note(cut, ".sbar-all").Should().Be("Select all 5");
+        _bin.Taken.Should().HaveCount(3);
+        Session.Selection.Count.Should().Be(0);
+    }
+
+    [Fact]
+    public void WhatCouldNotBeMoved_IsNamed_AndStaysSelected()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "old.png", "clip.mp4");
+        _bin.Refused.UnionWith(["old.png", "clip.mp4"]);
+        PressKey(cut, "Delete");
+
+        ConfirmDelete(cut);
+
+        Eventually(cut, () => DialogTitle(cut).Should().Be("Could not be moved"));
+        Dialog(cut).Should().Be("2 files could not be moved to the Recycle Bin and are still in your gallery: old.png, clip.mp4");
+        cut.Find(".dlg .ga-not-moved").GetAttribute("role").Should().Be("alert");
+        cut.FindAll(".dlg-foot button").Select(b => b.TextContent).Should().Equal("Close");
+        Eventually(cut, () => Names(cut).Should().HaveCount(7).And.Contain(["old.png", "clip.mp4"]));
+        Selected.Should().BeEquivalentTo("old.png", "clip.mp4");
+
+        Press(cut, ".dlg-cancel");
+        cut.FindAll(".dlg").Should().BeEmpty();
+        _bin.Taken.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public void TheWork_SaysHowFarItIs_AndCancelStopsBeforeTheNextFile()
+    {
+        var cut = RenderEight();
+        PressKey(cut, "a", ctrl: true);
+        var asked = Session.Selection.SelectedInOrder;
+        _bin.Gate = new SemaphoreSlim(0);
+        PressKey(cut, "Delete");
+
+        ConfirmDelete(cut);
+
+        Eventually(cut, () => Note(cut, ".dlg-busy").Should().Be("Moving 0 of 8…"));
+        cut.FindAll(".dlg-foot button").Select(b => b.TextContent).Should().Equal("Cancel");
+        var text = Dialog(cut);
+        _bin.Gate.Release(2);
+        Eventually(cut, () => Note(cut, ".dlg-busy").Should().Be("Moving 2 of 8…"));
+        Dialog(cut).Should().Be(text);
+        Press(cut, ".dlg-cancel");
+        cut.FindAll(".dlg").Should().HaveCount(1, "the third file is on its way");
+        _bin.Gate.Release(8);
+
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        _bin.Taken.Should().Equal(asked.Take(3).Select(i => i.Key));
+        Eventually(cut, () => Names(cut).Should().HaveCount(5));
+        Selected.Should().Equal(asked.Skip(3).Select(i => i.Title), "nobody deleted them");
+    }
+
+    // Cancel, and then Close, come to where the button was that was just clicked.
+    [Fact]
+    public void ADoubleClickOnTheAnswer_NeitherStopsTheWork_NorClosesWhatNobodyHasRead()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "old.png");
+        _bin.Refused.Add("today.png");
+        PressKey(cut, "Delete");
+        Press(cut, ".dlg-go");
+        Press(cut, ".dlg-cancel");
+
+        Eventually(cut, () => DialogTitle(cut).Should().Be("Could not be moved"));
+        _bin.Asked.Should().HaveCount(2);
+        Press(cut, ".dlg-cancel");
+        cut.FindAll(".dlg").Should().HaveCount(1);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+        Press(cut, ".dlg-cancel");
+        cut.FindAll(".dlg").Should().BeEmpty();
+    }
+
+    // Another window, or Ctrl+Shift+N, switches the mode while the question is open.
+    [Fact]
+    public async Task ASwitchToSfwMode_TakesWhatItHidesOutOfTheQuestion_AndOutOfTheDeletion()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "night.png", "old.png", "today.png");
+        PressKey(cut, "Delete");
+        Dialog(cut).Should().StartWith("3 pictures ");
+        var hidden = Session.Selection.SelectedInOrder.Where(i => i.Verdict.IsNsfw).ToList();
+        hidden.Should().NotBeEmpty();
+
+        await SwitchToSfw(cut);
+
+        var left = 3 - hidden.Count;
+        Dialog(cut).Should().StartWith(left == 1 ? Selected.Single() : $"{left} pictures ");
+        ConfirmDelete(cut);
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        _bin.Asked.Should().HaveCount(left).And.NotContain(hidden.Select(i => i.Key));
+        hidden.Should().OnlyContain(i => File.Exists(i.Key));
+    }
+
+    [Fact]
+    public async Task WhenSfwModeHidesAllOfIt_TheQuestionGoes()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "night.png");
+        PressKey(cut, "Delete");
+        Dialog(cut).Should().StartWith("night.png");
+
+        await SwitchToSfw(cut);
+
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        cut.Markup.Should().NotContain("night.png");
+        _bin.Asked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhatCouldNotBeMoved_IsNotNamedInSfwMode_WhenThatHidesIt()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "night.png", "old.png");
+        _bin.Refused.UnionWith(["night.png", "old.png"]);
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+        Eventually(cut, () => Dialog(cut).Should().Contain("night.png"));
+
+        await SwitchToSfw(cut);
+
+        Dialog(cut).Should().Be("2 files could not be moved to the Recycle Bin and are still in your gallery: old.png and 1 more");
+    }
+
+    [Fact]
+    public void InSfwMode_ABlurredPicture_CanBeDeleted()
+    {
+        var cut = RenderFiveInSfwMode();
+        SelectOnly(cut, "new.png");
+        PressKey(cut, "Delete");
+        Dialog(cut).Should().Be("new.png will be moved to the Recycle Bin.");
+
+        ConfirmDelete(cut);
+
+        Eventually(cut, () => Names(cut).Should().Equal("sensitive.png", "clip.mp4"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheViewer_AsksInThePage_MovesOn_AndSaysWhereThePictureIs(bool byKey)
+    {
+        var cut = RenderEight();
+        var viewer = OpenViewer(cut, "today.png");
+        var place = Docked.Session!.Index;
+        var next = Docked.Session.Items[place + 1].Title;
+
+        Do(viewer, () =>
+        {
+            if (byKey) viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "Delete" });
+            else viewer.Find(".viewer-delete").Click();
+        });
+
+        Eventually(cut, () => Dialog(cut).Should().Be("today.png will be moved to the Recycle Bin."));
+        _shell.MainWindowFocused.Should().Be(0, "it is this window");
+        ConfirmDelete(cut);
+        Eventually(viewer, () => viewer.Find(".viewer-title").TextContent.Should().Be(next));
+        Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Be("today.png is in the Recycle Bin now."));
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse("the look after it is done"));
+        Docked.Session.HiddenNote.Should().Be("today.png is in the Recycle Bin now.");
+        Eventually(cut, () => Selected.Should().Equal(next));
+    }
+
+    [Fact]
+    public void APictureTheBinRefuses_StaysInTheViewer()
+    {
+        var cut = RenderEight();
+        var viewer = OpenViewer(cut, "today.png");
+        _bin.Refused.Add("today.png");
+        Do(viewer, () => viewer.Find(".viewer-delete").Click());
+        Eventually(cut, () => cut.FindAll(".dlg-go").Should().HaveCount(1));
+
+        ConfirmDelete(cut);
+
+        Eventually(cut, () => Dialog(cut).Should().EndWith("still in your gallery: today.png"));
+        (Docked.Session!.Current!.Title, Docked.Session.HiddenNote).Should().Be(("today.png", null));
+    }
+
+    // The question is in the main window, which comes to the front. It stays about the picture it was asked for.
+    [Fact]
+    public void AnUndockedViewer_AsksInTheMainWindow_OneQuestionAtATime()
+    {
+        var cut = RenderEight();
+        var viewer = OpenViewer(cut, "today.png");
+        Docked.Session!.Placement = ViewerPlacement.Undocked;
+
+        Do(viewer, () => viewer.Find(".viewer-delete").Click());
+        Eventually(cut, () => Dialog(cut).Should().StartWith("today.png"));
+        _shell.MainWindowFocused.Should().Be(1);
+        Do(viewer, () => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" }));
+        Do(viewer, () => viewer.Find(".viewer-delete").Click());
+
+        Eventually(cut, () => _shell.MainWindowFocused.Should().Be(2));
+        Dialog(cut).Should().StartWith("today.png");
+    }
+
+    // The button that asked is off without a selection: Ctrl+A and Esc have to reach the grid.
+    [Fact]
+    public async Task AfterADeletion_TheGridTakesTheFocus_IfNothingHasIt()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png");
+        Press(cut, ".ga-delete");
+        Focused().Should().BeEmpty();
+
+        ConfirmDelete(cut);
+
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        await Wait.Until(() => Focused().Any(), "the focus");
+        Focused().Should().Equal(cut.FindComponent<SelectableGrid<GalleryItem>>().Instance.Element.Id);
+    }
+
+    [Fact]
+    public void WhenTheLastFileIsDeleted_ThePageSaysThatThereIsNothing()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        SelectTile(cut, 0, 1);
+        PressKey(cut, "Delete");
+
+        ConfirmDelete(cut);
+
+        Eventually(cut, () => Note(cut, ".ga-empty").Should().Be("No pictures or videos in your gallery folders yet."));
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+    }
+
+    // Each key that is held would draw the page and with it every tile near the view.
+    [Fact]
+    public void AKeyTheGalleryHasNoUseFor_DrawsNothing()
+    {
+        var cut = RenderEight();
+        SelectTile(cut, 0, 1);
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        var grid = cut.FindComponent<SelectableGrid<GalleryItem>>();
+        var before = grid.RenderCount;
+
+        PressKey(cut, "PageDown");
+
+        grid.RenderCount.Should().Be(before);
+    }
+}

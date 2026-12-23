@@ -1183,7 +1183,8 @@ html, body {
     color: #9fe3b0;
 }
 
-.sbar .rate-trash {
+.sbar .rate-trash,
+.sbar .ga-delete {
     border-color: #7a2f2f;
     color: #ffb0b0;
 }
