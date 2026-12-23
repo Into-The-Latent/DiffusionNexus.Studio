@@ -1086,6 +1086,29 @@ public sealed class AddToDatasetDialogTests : BunitContext
         InTheGallery("y.png");
     }
 
+    // Review round 1: "1 file is in the dataset and still in your gallery" was said of a file that was not there any more.
+    [Fact]
+    public async Task Move_OfAFileThatSomebodyElseDeletedMeanwhile_SaysNothingOfIt()
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "b.png");
+        Choose(cut, ".ad-dataset", "Tree");
+        Move(cut);
+        _sets.Bin.Gate = new SemaphoreSlim(0);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => _sets.Bin.Asked.Count == 1, "the first file");
+        File.Delete(_sets.Bin.Asked[0] == Item("a.png").Key ? Item("b.png").Key : Item("a.png").Key);
+
+        // The look that follows waits, so the list is as the move left it.
+        _settings.LoadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _sets.Bin.Gate.Release(5);
+
+        var end = End(cut)!;
+        _settings.LoadGate.SetResult();
+        (end.Message, end.Problems.Count).Should().Be(("2 added · 1 moved to the Recycle Bin", 0));
+        In("Tree", 1).Should().Equal("a.png", "b.png");
+    }
+
     // What SFW mode hides is never deleted, also when it was shown at "Add".
     [Fact]
     public async Task Move_WhatIsHiddenBeforeItsTurn_StaysInTheGallery()

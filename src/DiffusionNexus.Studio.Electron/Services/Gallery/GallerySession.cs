@@ -74,8 +74,12 @@ public sealed record GalleryTarget(string Dataset, int Version, bool IsNsfw);
 
 /// <summary>What became of originals whose copies are in a dataset.</summary>
 /// <param name="Moved">How many are not in the gallery any more.</param>
-/// <param name="Refused">Those the Recycle Bin did not take. What was not tried, because it was hidden or the user stopped, is in neither.</param>
-public sealed record GalleryMoveResult(int Moved, IReadOnlyList<GalleryItem> Refused);
+/// <param name="Refused">Those the Recycle Bin did not take.</param>
+/// <param name="Left">
+/// How many others are still there: not tried, because they were hidden or the user stopped. A file that somebody else deleted meanwhile is in
+/// none of the three.
+/// </param>
+public sealed record GalleryMoveResult(int Moved, IReadOnlyList<GalleryItem> Refused, int Left);
 
 /// <summary>What the page says after files were added to a dataset.</summary>
 /// <param name="Problems">What went wrong, each as a sentence.</param>
@@ -557,7 +561,12 @@ public sealed class GallerySession(
         try
         {
             var refused = await DeleteAsync(items, progress, ct);
-            return new GalleryMoveResult(items.Count(i => !IsListed(i)), refused);
+            List<GalleryItem> listed = [.. items.Where(IsListed)];
+            string[] others = [.. listed.Except(refused, ReferenceEqualityComparer.Instance).OfType<GalleryItem>().Select(i => i.Key)];
+
+            // Off the window's thread: it asks the disk.
+            var left = await Task.Run(() => others.Count(File.Exists), CancellationToken.None);
+            return new GalleryMoveResult(items.Count - listed.Count, refused, left);
         }
         finally
         {

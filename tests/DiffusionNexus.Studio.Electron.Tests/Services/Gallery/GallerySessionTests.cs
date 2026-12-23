@@ -3187,7 +3187,7 @@ public sealed class GallerySessionTests : IDisposable
 
         var result = await _session.TakeOriginalsAwayAsync([a, b], Robot);
 
-        (result.Moved, result.Refused.Single()).Should().Be((1, b));
+        (result.Moved, result.Refused.Single(), result.Left).Should().Be((1, b, 0));
         asked.Should().NotBeEmpty().And.OnlyContain(t => t == Robot);
         (_session.MovedTo(a), _session.MovedTo(b)).Should().Be((Robot, null));
         _session.IsInRecycleBin(a).Should().BeTrue();
@@ -3206,7 +3206,7 @@ public sealed class GallerySessionTests : IDisposable
 
         var result = await _session.TakeOriginalsAwayAsync(items, Robot);
 
-        (result.Moved, result.Refused.Count).Should().Be((1, 0));
+        (result.Moved, result.Refused.Count, result.Left).Should().Be((1, 0, 1));
         _bin.Asked.Should().ContainSingle().Which.Should().EndWith("a.png");
         _session.MovedTo(items.Single(i => i.Title == "night.png")).Should().BeNull();
     }

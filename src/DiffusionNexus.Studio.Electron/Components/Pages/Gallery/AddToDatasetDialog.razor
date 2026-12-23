@@ -504,7 +504,7 @@ else
         if (move is not null)
         {
             if (move.Refused.Count > 0) problems.Add(GalleryWords.NotDeletedText(move.Refused.Count, [.. Session.OnlyShown(move.Refused).Select(i => i.Title)]));
-            left += originals.ToTake.Count - move.Moved - move.Refused.Count;
+            left += move.Left;
         }
 
         if (left > 0) problems.Add(GalleryWords.StillInGalleryText(left));
