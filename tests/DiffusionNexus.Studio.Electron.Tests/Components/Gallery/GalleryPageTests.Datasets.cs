@@ -358,6 +358,28 @@ public partial class GalleryPageTests
         cut.FindAll(".ga-open-dataset").Should().BeEmpty();
     }
 
+    // Review round 2: it waited for its turn, and somebody renamed it. The viewer said that it was moved to Robot.
+    [Fact]
+    public async Task APictureThatLeavesForAnotherReasonDuringAMove_IsNotSaidToBeInTheDataset()
+    {
+        ADataset();
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "first.png");
+        Ask(cut);
+        var viewer = OpenViewer(cut, "first.png");
+        _bin.Gate = new SemaphoreSlim(0);
+        AddToAndGoOn(cut, 1);
+        await FirstFileAsync();
+        _bin.Asked.Single().Should().EndWith("today.png");
+
+        File.Move(Item("first.png").Key, Item("first.png").Key + ".renamed.png");
+        await Refreshed(cut);
+        Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Be("first.png is no longer in your gallery folders"));
+        _bin.Gate.Release(5);
+
+        Eventually(cut, () => Added(cut).Should().Be("2 added · 1 moved to the Recycle Bin"));
+    }
+
     // The click's work goes on while the bin holds the file: nobody waits for it.
     private static void AddToAndGoOn(IRenderedComponent<IComponent> cut, int version)
     {

@@ -73,12 +73,17 @@ public interface IGalleryList
     /// </summary>
     /// <param name="paths">Full paths, as the files are listed.</param>
     /// <param name="done">How many of them are done, moved or not; after each.</param>
+    /// <param name="toBin">
+    /// Told of each file: true right before the Recycle Bin is asked to take it, and false when it did not. So whoever listens knows at every
+    /// moment which files the bin has from this call; one that merely leaves the list meanwhile is not among them. On the caller's thread.
+    /// </param>
     /// <param name="ct">Stops before the next file. That is no error: what was moved stays moved, and the answer is about what was tried.</param>
     /// <returns>
     /// The files that could not be moved. They are still there and still listed. One that was gone already is not among them: the look
     /// takes it out.
     /// </returns>
-    Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default);
+    Task<IReadOnlyList<string>> DeleteAsync(
+        IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default);
 }
 
 /// <inheritdoc />
@@ -217,7 +222,8 @@ public sealed class GalleryList : IGalleryList
             failed[0]);
     }
 
-    public async Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> DeleteAsync(
+        IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(paths);
 
@@ -241,6 +247,7 @@ public sealed class GalleryList : IGalleryList
             {
                 isTried = true;
                 var (hasStar, hasMark) = (Current.Favorites.Contains(path), marked.Contains(path));
+                toBin?.Invoke(path, true);
                 if (await MoveAsync(path))
                 {
                     isMoved = true;
@@ -249,9 +256,10 @@ public sealed class GalleryList : IGalleryList
                     if (hasStar || hasMark) isChanged |= await TakeOutAsync(hasStar ? path : null);
                     if (hasMark) await TakeMarkBackAsync(path);
                 }
-                else if (!IsGone(path))
+                else
                 {
-                    left.Add(path);
+                    toBin?.Invoke(path, false);
+                    if (!IsGone(path)) left.Add(path);
                 }
             }
 

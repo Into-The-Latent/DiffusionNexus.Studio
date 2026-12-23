@@ -836,7 +836,7 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default)
@@ -1586,8 +1586,8 @@ public sealed class GallerySessionTests : IDisposable
             await inner.SetFavoritesAsync(paths, favorite, ct);
         }
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
-            inner.DeleteAsync(paths, done, ct);
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
+            inner.DeleteAsync(paths, done, toBin, ct);
     }
 
     private static GalleryItem ItemOf(GallerySession session, string title) => session.View!.Items.Single(i => i.Title == title);
@@ -2234,7 +2234,7 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
@@ -3157,7 +3157,7 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
         public bool IsReading => false;

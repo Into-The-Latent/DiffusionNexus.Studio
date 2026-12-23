@@ -1205,6 +1205,41 @@ public sealed class AddToDatasetDialogTests : BunitContext
         In("Tree", 1).Should().Equal("a.png", "b.png");
     }
 
+    // Review round 2: whoever comes back to the window starts a look, and everything that had left the list by then was "moved to the Recycle Bin".
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Move_WhatLeavesTheListForAnotherReason_IsNotCountedAsMoved(bool isFolderAway)
+    {
+        Seed();
+        var second = Path.Combine(_sets.Other, "g2");
+        _settings.Settings = _settings.Settings with
+        {
+            Imported = _settings.Settings.Imported with { GalleryFolders = [new FolderSetting(_gallery.Root, true), new FolderSetting(second, true)] }
+        };
+        Directory.CreateDirectory(second);
+        File.SetCreationTimeUtc(_gallery.Picture("a.png"), new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc));
+        foreach (var name in new[] { "b.png", "c.png" }) File.Copy(Path.Combine(_gallery.Root, "a.png"), Path.Combine(second, name));
+        var cut = await OpenOnWhatIsThereAsync();
+        Choose(cut, ".ad-dataset", "Tree");
+        Move(cut);
+        _sets.Bin.Gate = new SemaphoreSlim(0);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => _sets.Bin.Asked.Count == 1, "the first file");
+        _sets.Bin.Asked.Single().Should().EndWith("a.png");
+
+        if (isFolderAway) Directory.Move(second, second + "-away");
+        else File.Move(Path.Combine(second, "c.png"), Path.Combine(second, "renamed.png"));
+        await Services.GetRequiredService<IGalleryList>().RefreshAsync();
+        _sets.Bin.Gate.Release(5);
+
+        var end = End(cut)!;
+        end.Message.Should().Be($"3 added · {(isFolderAway ? 1 : 2)} moved to the Recycle Bin");
+        end.Problems.Should().BeEmpty();
+        _sets.Bin.Taken.Should().HaveCount(isFolderAway ? 1 : 2);
+        In("Tree", 1).Should().Equal("a.png", "b.png", "c.png");
+    }
+
     // What SFW mode hides is never deleted, also when it was shown at "Add".
     [Fact]
     public async Task Move_WhatIsHiddenBeforeItsTurn_StaysInTheGallery()

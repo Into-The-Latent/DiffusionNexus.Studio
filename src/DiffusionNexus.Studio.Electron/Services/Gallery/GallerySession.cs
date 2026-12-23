@@ -73,11 +73,11 @@ public sealed record GalleryView(
 public sealed record GalleryTarget(string Dataset, int Version, bool IsNsfw);
 
 /// <summary>What became of originals whose copies are in a dataset.</summary>
-/// <param name="Moved">How many are not in the gallery any more.</param>
+/// <param name="Moved">How many the Recycle Bin took.</param>
 /// <param name="Refused">Those the Recycle Bin did not take.</param>
 /// <param name="Left">
-/// How many others are still there: not tried, because they were hidden or the user stopped. A file that somebody else deleted meanwhile is in
-/// none of the three.
+/// How many others are still in the gallery: not tried, because they were hidden or the user stopped. A file that somebody else deleted or
+/// renamed meanwhile, or whose folder went away, is in none of the three.
 /// </param>
 public sealed record GalleryMoveResult(int Moved, IReadOnlyList<GalleryItem> Refused, int Left);
 
@@ -472,8 +472,9 @@ public sealed class GallerySession(
         }
     }
 
-    // What this window sent to the Recycle Bin (#79), from before it is sent: the list says that a file is gone before the call that moved it
-    // returns, and whoever hears of it asks why. The items, not the paths: a later file of that name has another item. Under the lock.
+    // What this window sent to the Recycle Bin (#79), each from right before it is sent: the list says that a file is gone before the call that
+    // moved it returns, and whoever hears of it asks why. Not one that still waits for its turn: it may leave the list for another reason (review
+    // round 2 of #80). The items, not the paths: a later file of that name has another item. Under the lock.
     private readonly HashSet<GalleryItem> _sentToBin = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
@@ -500,12 +501,19 @@ public sealed class GallerySession(
     /// <param name="ct">Stops before the next file; no error.</param>
     /// <returns>Those that could not be moved. They are still shown. Not those a stop left out.</returns>
     public async Task<IReadOnlyList<GalleryItem>> DeleteAsync(
-        IReadOnlyList<GalleryItem> items, IProgress<FileProgress>? progress = null, CancellationToken ct = default)
+        IReadOnlyList<GalleryItem> items, IProgress<FileProgress>? progress = null, CancellationToken ct = default) =>
+        (await DeleteAsync(items, null, progress, ct)).Refused;
+
+    /// <param name="target">Where the files are by now, for whoever asks why they left; null: nowhere.</param>
+    /// <returns>What the Recycle Bin took in this call, and what it refused.</returns>
+    private async Task<(IReadOnlySet<GalleryItem> Taken, IReadOnlyList<GalleryItem> Refused)> DeleteAsync(
+        IReadOnlyList<GalleryItem> items, GalleryTarget? target, IProgress<FileProgress>? progress, CancellationToken ct)
     {
         var asked = OnlyShown(items);
-        if (asked.Count == 0) return [];
+        var taken = new HashSet<GalleryItem>(ReferenceEqualityComparer.Instance);
+        if (asked.Count == 0) return (taken, []);
 
-        lock (_gate) _sentToBin.UnionWith(asked);
+        var byPath = asked.DistinctBy(i => i.Key, StringComparer.OrdinalIgnoreCase).ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
         try
         {
             await Task.WhenAll(_marking, _starring).WaitAsync(ct);
@@ -513,16 +521,37 @@ public sealed class GallerySession(
             var done = progress is null ? null : new Counted(n => progress.Report(new FileProgress(n, paths.Length)));
 
             // Off the window's thread: it asks the disk.
-            var left = (await Task.Run(() => list.DeleteAsync(paths, done, ct), CancellationToken.None)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return [.. asked.Where(i => left.Contains(i.Key))];
+            var left = (await Task.Run(() => list.DeleteAsync(paths, done, OnBin, ct), CancellationToken.None)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return (taken, [.. asked.Where(i => left.Contains(i.Key))]);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return [];
+            return (taken, []);
         }
         finally
         {
             lock (_gate) _sentToBin.RemoveWhere(IsListed);
+        }
+
+        void OnBin(string path, bool isSent)
+        {
+            if (!byPath.TryGetValue(path, out var item)) return;
+
+            lock (_gate)
+            {
+                if (isSent)
+                {
+                    taken.Add(item);
+                    _sentToBin.Add(item);
+                    if (target is not null) _movedTo[item] = target;
+                }
+                else
+                {
+                    taken.Remove(item);
+                    _sentToBin.Remove(item);
+                    _movedTo.Remove(item);
+                }
+            }
         }
     }
 
@@ -542,7 +571,7 @@ public sealed class GallerySession(
         return modes.Mode == ContentMode.Sfw && (!_knowledge.IsKnown || item.WhyNotKnown is not null || item.Verdict.IsNsfw);
     }
 
-    // Where the files went that this window moved into a dataset (#80), from before their originals are deleted, as _sentToBin. Under the lock.
+    // Where the files went that this window moved into a dataset (#80), each from right before its original is deleted, as _sentToBin. Under the lock.
     private readonly Dictionary<GalleryItem, GalleryTarget> _movedTo = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
@@ -557,28 +586,13 @@ public sealed class GallerySession(
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(target);
 
-        lock (_gate)
-        {
-            foreach (var item in items) _movedTo[item] = target;
-        }
+        var (taken, refused) = await DeleteAsync(items, target, progress, ct);
+        var listed = Volatile.Read(ref _items);
+        string[] others = [.. items.Except(refused).Where(i => !taken.Contains(i) && listed.ContainsKey(i.Key)).Select(i => i.Key)];
 
-        try
-        {
-            var refused = await DeleteAsync(items, progress, ct);
-            List<GalleryItem> listed = [.. items.Where(IsListed)];
-            string[] others = [.. listed.Except(refused, ReferenceEqualityComparer.Instance).OfType<GalleryItem>().Select(i => i.Key)];
-
-            // Off the window's thread: it asks the disk.
-            var left = await Task.Run(() => others.Count(File.Exists), CancellationToken.None);
-            return new GalleryMoveResult(items.Count - listed.Count, refused, left);
-        }
-        finally
-        {
-            lock (_gate)
-            {
-                foreach (var item in items.Where(IsListed)) _movedTo.Remove(item);
-            }
-        }
+        // Off the window's thread: it asks the disk.
+        var left = await Task.Run(() => others.Count(File.Exists), CancellationToken.None);
+        return new GalleryMoveResult(taken.Count, refused, left);
     }
 
     /// <summary>The dataset this window moved the file into; null: none. Asked of one that is not listed any more.</summary>

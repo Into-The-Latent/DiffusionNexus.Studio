@@ -1918,8 +1918,8 @@ public partial class GalleryPageTests : BunitContext
             }
         }
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
-            inner.DeleteAsync(paths, done, ct);
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
+            inner.DeleteAsync(paths, done, toBin, ct);
     }
 
     // The look after the failure empties the viewer, and only then the viewer is told why the star failed.

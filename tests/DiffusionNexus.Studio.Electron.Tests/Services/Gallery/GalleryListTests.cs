@@ -742,7 +742,7 @@ public sealed class GalleryListTests : IDisposable
         using var stop = new CancellationTokenSource();
         var done = new Reports { OnReport = n => { if (n == 2) stop.Cancel(); } };
 
-        var left = await _list.DeleteAsync(paths, done, stop.Token);
+        var left = await _list.DeleteAsync(paths, done, ct: stop.Token);
 
         left.Should().Equal([paths[0]], "the others were not tried");
         _bin.Asked.Should().Equal(paths[..2]);
@@ -750,7 +750,7 @@ public sealed class GalleryListTests : IDisposable
         paths[2..].Should().OnlyContain(p => File.Exists(p));
 
         _bin.Asked.Clear();
-        (await _list.DeleteAsync(paths, null, stop.Token)).Should().BeEmpty();
+        (await _list.DeleteAsync(paths, null, ct: stop.Token)).Should().BeEmpty();
         _bin.Asked.Should().BeEmpty();
     }
 
