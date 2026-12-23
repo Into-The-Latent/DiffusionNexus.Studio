@@ -359,15 +359,21 @@ public class ViewerSessionTests
     }
 
     [Fact]
-    public void RequestSend_raises_with_the_current_item()
+    public void RequestSend_raises_for_the_picture_on_screen_and_for_no_other()
     {
         var session = Create(B);
         (Destination, IViewerItem)? sent = null;
         session.SendRequested += (d, i) => sent = (d, i);
 
-        session.RequestSend(Destinations.Captioning);
-
+        session.RequestSend(Destinations.Captioning, A);
+        sent.Should().BeNull();
+        session.RequestSend(Destinations.Captioning, B);
         sent.Should().Be((Destinations.Captioning, (IViewerItem)B));
+
+        sent = null;
+        session.Close();
+        session.RequestSend(Destinations.Captioning, B);
+        sent.Should().BeNull();
     }
 
     [Fact]

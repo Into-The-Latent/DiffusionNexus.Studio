@@ -617,7 +617,99 @@ Review round 1 (2026-12-23):
 - Windows' clipboard is let go of on every path, also when there is no memory for the list.
 - Four tests of the Gallery failed now and then; all four races were in the tests.
 
-### #80 to #84
+### #80 Add to a dataset
+
+Parts: `AddToDatasetDialog` (where, copy or move, the NSFW mark), the datasets' own `AddPicturesDialog` and `DatasetImport` (the adding, the
+question about names), `ImportResult.Arrived`, `GallerySession.TakeOriginalsAwayAsync` / `MovedTo` (a move), the page's note, and
+`Destinations.Dataset` in the viewer's "Send To…".
+
+As built (2026-12-23): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Its own copy and move code beside the datasets' import | The datasets' import and its question about names | One way into a dataset |
+| "New dataset" and "new version" as radio buttons; the dataset is made after the dialog | Entries of the two dropdowns; the new dataset comes back chosen | |
+| NSFW is not looked at: a safe version stays safe with an NSFW picture in it | The version is marked before the first file, and the dialog says why | Content made from NSFW content is NSFW |
+| "Move" moves the file (its rating goes along) | A copy, then the original goes to the Recycle Bin | A delete can be undone; the original goes only when the copy is there |
+| The number of files | "12 pictures and 3 videos", and afterwards what was added, replaced, ignored, moved and what was not | |
+| No way to the dataset | "Open dataset" | |
+| Only for the selection | Also for the picture in the viewer | |
+
+- The note stays when a look at the folders finds other files, and goes when the user changes the mode, the toolbar, the search or the selection. A look
+  follows every move: a picture that another program saved meanwhile would have taken away the sentence about what could not be moved.
+- "Add" reads the dataset folder once more. A version that is gone by then is said ("What was chosen is no longer there."), and one that the old app
+  marked NSFW meanwhile keeps its mark whatever becomes of the files.
+- While Studio's library cannot be asked, the dialog says that nobody can tell which of the files are NSFW, so the version is not marked for them.
+- A new dataset made for NSFW files keeps its mark also when none of them arrives: it was NSFW from its first moment.
+- "Move" into the version a file lies in already (a gallery folder may hold the datasets, or lead to one through a link) leaves that file alone and counts it: "1
+  in this version already". The viewer says "{name} is in that version already."
+- A move leaves an original whose size or time is not that of "Add" any more: "1 file changed while it was added and is still in your gallery." What is there now may
+  be in no dataset.
+- After a copy from the viewer it says "{name} was added to the dataset." there, without the dataset's name, because that note may outlast a switch to SFW
+  mode. Why something failed is on the page.
+- The arrow keys went to the grid behind the viewer after a dialog that was opened from its "Send To…" (found by the headless check).
+
+**Never exercised for real: the second half of a move, and "Override", which puts the replaced picture into the Recycle Bin.** The bin is only
+reached inside the Electron window. The tests use a stand-in that deletes temp files; in the headless check the real class refused every file.
+
+Checked headless in a debug build on 35 generated files and 4 generated datasets (63 checks), the numbers against the folders:
+
+| | |
+|---|---|
+| 20 files, 3 of them videos, into a version with 2 | 22 there, the 20 with the content of their originals; "Open dataset" shows 22 |
+| Into a new dataset / a new version | 4 / 5, and the version before it unchanged |
+| Four files, three names taken: Override, Rename, Ignore | 2 added, 1 ignored; the Override was refused by the bin and the old picture stayed |
+| "For all": Override, Rename, Ignore | 3 refused, 3 added, nothing |
+| Three files, two rated explicit, into a safe version | marked before the first file, and the dataset is hidden on the Datasets page in SFW mode |
+| The question about names answered with Cancel, or taken away by the switch to SFW mode | nothing added, and the mark is gone |
+| Move of 3 | 3 added, "3 files could not be moved to the Recycle Bin and are still in your gallery: …" |
+
+The names, sizes, times and contents of all gallery files were the same before and after.
+
+Known limits:
+
+- A move needs room for both files for a moment, also on one drive, and the originals can be found in the Recycle Bin.
+- The originals are looked at once, when all copies are there. One that is saved over after that, while the ones before it go to the Recycle Bin, goes there as it is
+  then, as with "Delete…".
+- A picture that is marked or rated NSFW after everything is done does not mark the version.
+- A mark that could not be written after the page was left is said nowhere: Studio has no log.
+- The library answers only while the originals go: a file that has left the list by then is never judged, so the version can stay unmarked. The dialog said before "Add"
+  that nobody can tell, and that the version is not marked for such files.
+- A caption file beside a gallery picture is not taken along, and stays behind when the picture is moved.
+- When Studio is closed while the question about names is open, the version keeps the mark that was made for it.
+- Two windows that add to one version at the same time: a mark that one of them takes back is gone for the other's files too.
+- "Training run" as a destination and the other "Send to" pages are not in this issue.
+
+Review round 1 (2026-12-23):
+
+- **A move emptied the version when the gallery showed its folder through a link.** By its path the version's picture looked like another file: "Override" wrote its
+  copy over it, and the move deleted that copy as the original. With "Rename" the version's own picture went to the Recycle Bin. Windows is asked now which file a
+  path leads to, in the import, in the dataset page's "Replace" and in the move, and once more right before the originals go.
+- **A version could hold an NSFW picture and stay safe:** one that was marked while the question about the names was open or while the files were added, or whose
+  rating the library knew only then. The files that arrived are judged again at the end.
+- **The newer picture went to the Recycle Bin** when one was saved over between its copy and its turn, and the dataset had the one before. It stays now.
+- In SFW mode the dialog still showed why adding to an NSFW dataset had failed, with its path, after a switch from NSFW mode.
+- A file that somebody else deleted during a move was said to be still in the gallery.
+- The viewer said "was not added" of a picture that is in that version already, and "Send To…" could be about the next picture when the user moved on in the same moment.
+
+Review round 2 (2026-12-23):
+
+- **"3 moved to the Recycle Bin" was said when the bin had taken one.** Whatever left the list during the move counted: a file somebody renamed, a gallery folder that
+  went away. The viewer said "was moved to {dataset}" of it, and after "Delete…" that it is in the Recycle Bin. Now each file is known by what the bin answered.
+- **The version stayed safe when one of its files was marked NSFW while the originals went,** or when the file had been away for one look at the folders: it has another
+  item in the Gallery then, and the marks go to that one. The files are judged once more at the very end, each as it is listed by then.
+- An original that Windows cannot identify was deleted; it stays. A file that another program holds for itself alone can be identified now.
+- A file of the version under another name (a hard link) was counted twice, as added and as "in this version already". Its original is "still in your gallery".
+- Nothing was on screen while a big version was looked through before the originals went.
+
+Review round 3 (2026-12-23):
+
+- The viewer said "was moved to {dataset}" of a picture that is in none: another program had written it under the name of one that had gone during the same move, and the
+  user deleted it later.
+- A version stayed safe when one of its files was marked NSFW while the version was looked through and then no original went, or the page was left.
+- "Moving 0 of 3…" could turn into "Moving 0 of 2…". There is no number until it is known how many go.
+
+### #81 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 

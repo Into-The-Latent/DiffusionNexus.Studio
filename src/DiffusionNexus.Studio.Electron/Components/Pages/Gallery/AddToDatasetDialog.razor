@@ -1,0 +1,594 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Files
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Gallery
+@inject GallerySession Session
+@inject IDatasetList List
+@inject DatasetEditor Editor
+@inject IContentModeService ContentModes
+@inject NavigationManager Navigation
+
+@* Adds gallery files to a dataset (#80). It asks where, and whether to copy or to move. The adding itself is the datasets' own
+   AddPicturesDialog, with its question about names that are taken: nothing here writes a picture into a dataset. A version that
+   gets an NSFW file is marked NSFW before the first one arrives. A move deletes the originals of what has arrived. *@
+@if (_work is { } work)
+{
+    @if (_moving is not null)
+    {
+        @if (_isSlow)
+        {
+            <Dialog @key="4" Title="Add to dataset" ConfirmLabel="" ShowConfirm="false" Busy="@_moving" OnConfirm="() => { }" OnCancel="() => _stop.Cancel()">
+                <p>The files are in the dataset. Their originals go to the Recycle Bin now. What is left when you cancel stays in your gallery.</p>
+            </Dialog>
+        }
+    }
+    else if (work is { IsStopped: false, IsEnded: false })
+    {
+        <AddPicturesDialog @ref="_pictures" Dataset="work.Dataset" Version="work.Version" Paths="work.Paths" OnResult="result => _result = result"
+                           OnDone="done => FinishAsync(_result, done.Message, done.Problem)" OnCancel="() => FinishAsync(null)" />
+    }
+}
+else if (_isCreating && List.Current is { Root: { } root } now)
+{
+    <NewDatasetDialog Root="@root" Taken="[.. (now.Datasets ?? []).Select(d => d.Name)]" Categories="now.Categories"
+                      MustBeNsfw="@Session.OnlyShown(Items).Any(i => i.Verdict.IsNsfw)" OnCreated="CreatedAsync" OnCancel="() => _isCreating = false" />
+}
+else if (!_hasLooked)
+{
+    <Dialog @key="1" Title="Add to dataset" ConfirmLabel="" ShowConfirm="false" OnConfirm="() => { }" OnCancel="CancelAsync">
+        <LibraryWaiting Class="ad-waiting" Text="@LibraryWaiting.LoadingText" />
+    </Dialog>
+}
+else if (WhyNoDatasets(List.Current) is { } why)
+{
+    <Dialog @key="2" Title="Add to dataset" ConfirmLabel="Open Settings" OnConfirm="@(() => Navigation.NavigateTo("settings"))" OnCancel="CancelAsync">
+        <p class="ad-no-folder">@why</p>
+    </Dialog>
+}
+else
+{
+    var asked = Session.OnlyShown(Items);
+    var datasets = Datasets;
+    var dataset = Chosen;
+    var versions = dataset is null ? new VisibleSet<DatasetVersion>([], 0) : VersionsOf(dataset);
+    // By the paths alone: nothing asks the disk while the page is drawn. "Add" looks closer.
+    var target = versions.Items.FirstOrDefault(v => v.Number == _version);
+    var handed = _isMove && !_isNewVersion && target is not null ? [.. asked.Where(i => !LiesIn(i, target))] : asked;
+    var nsfw = handed.Count(i => i.Verdict.IsNsfw);
+    <Dialog @key="3" Title="Add to dataset" ConfirmLabel="Add" Summary="@GalleryWords.CountText(asked)" Busy="@_busy" ConfirmDisabled="@(Source is null)"
+            OnConfirm="AddAsync" OnCancel="CancelAsync">
+        <label class="dlg-field">Dataset
+            @* A new element with other entries: a browser applies a select's value only until one option matches. *@
+            <select @key="@string.Join('/', datasets.Items.Select(d => d.Name))" class="ad-dataset" value="@(_dataset ?? "")" disabled="@(_busy is not null)" @onchange="ChooseDataset">
+                @if (datasets.Items.Count == 0)
+                {
+                    <option value="" disabled>Choose…</option>
+                }
+                @foreach (var one in datasets.Items)
+                {
+                    <option @key="one.Name" value="@one.Name">@one.Name</option>
+                }
+                <option @key="NewValue" value="@NewValue">New dataset…</option>
+            </select>
+        </label>
+        @if (dataset is not null && versions.Items.Count > 0)
+        {
+            var whyNoNew = DatasetEditor.WhyNoNewVersion(dataset);
+            <label class="dlg-field">Version
+                <select @key="@($"{dataset.Name}/{string.Join('/', versions.Items.Select(v => v.Number))}/{whyNoNew is null}")" class="ad-version" value="@(_isNewVersion ? NewValue : $"{_version}")"
+                        disabled="@(_busy is not null)" @onchange="ChooseVersion">
+                    @foreach (var version in versions.Items.OrderByDescending(v => v.Number))
+                    {
+                        <option @key="version.Number" value="@version.Number">@GalleryWords.VersionText(version)</option>
+                    }
+                    @if (whyNoNew is null)
+                    {
+                        <option @key="NewValue" value="@NewValue">New version (empty)</option>
+                    }
+                </select>
+            </label>
+            @if (whyNoNew is not null)
+            {
+                <p class="ad-note ad-no-version">@whyNoNew</p>
+            }
+        }
+        else if (dataset is not null)
+        {
+            <p class="ad-note ad-no-version">This dataset cannot be opened. @(dataset.SettingsError ?? "It has no versions.")</p>
+        }
+        <label class="dlg-check"><input type="radio" name="ad-how" value="copy" checked="@(!_isMove)" disabled="@(_busy is not null)" @onchange="() => _isMove = false" /> Copy</label>
+        <label class="dlg-check"><input type="radio" name="ad-how" value="move" checked="@_isMove" disabled="@(_busy is not null)" @onchange="() => _isMove = true" /> Move</label>
+        <p class="ad-how">The originals go to the Recycle Bin once they are in the dataset.</p>
+        @if (Source is { IsNsfw: false } && nsfw > 0)
+        {
+            <p class="ad-note ad-will-mark">@GalleryWords.WillBeMarkedText(nsfw, handed.Count)</p>
+        }
+        else if (Source is { IsNsfw: false } && handed.Select(i => i.WhyNotKnown).FirstOrDefault(w => w is not null) is { } notKnown)
+        {
+            <p class="ad-note ad-not-known">@notKnown So nobody can tell whether these files are NSFW, and the version is not marked for them.</p>
+        }
+        @if (Hidden(datasets.HiddenCount, versions.HiddenCount) is { Length: > 0 } hidden)
+        {
+            <p class="dv-hidden">@hidden hidden by SFW mode</p>
+        }
+        <p class="dlg-error" role="alert">@Error</p>
+    </Dialog>
+}
+
+@code {
+    internal const string NoFolderText = "The folder of your datasets is not set.";
+    internal const string GoneText = "What was chosen is no longer there.";
+    internal const string NewIsHiddenText = "The new dataset is marked NSFW, so SFW mode hides it here.";
+
+    // No name of a folder holds one.
+    private const string NewValue = "/new";
+
+    // A dialog that comes and goes within a moment is only a flicker: AddPicturesDialog's time.
+    private static readonly TimeSpan Moment = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>What the user chose. Only those of them count that are still shown.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<GalleryItem> Items { get; set; } = [];
+
+    /// <summary>It is over: what the page has to say; null: nothing.</summary>
+    [Parameter, EditorRequired] public EventCallback<GalleryAdded?> OnDone { get; set; }
+
+    /// <summary>What a file was when it was looked at. Another size or time: another content.</summary>
+    internal readonly record struct Stamp(long Length, DateTime LastWriteUtc)
+    {
+        /// <summary>Null: the file is not there, or cannot be asked.</summary>
+        public static Stamp? Of(string path)
+        {
+            try
+            {
+                var file = new FileInfo(path);
+                return file.Exists ? new Stamp(file.Length, file.LastWriteTimeUtc) : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>How a file's size and time are read. Tests let it fail.</summary>
+    internal Func<string, Stamp?> StampOf { get; set; } = Stamp.Of;
+
+    /// <summary>How the files of a version's folder are listed before originals are deleted. Tests hold it, or let it fail.</summary>
+    internal Func<string, IEnumerable<string>> FilesIn { get; set; } = Directory.EnumerateFiles;
+
+    /// <summary>How Windows is asked which file a path leads to, for the originals. Tests let it fail.</summary>
+    internal Func<string, FileIdentity?> IdentityOf { get; set; } = FileIdentity.Of;
+
+    /// <summary>One "Add": from the moment the files are handed over until all of it is done.</summary>
+    /// <param name="version">As it was before it was marked.</param>
+    /// <param name="nsfw">Those of the files that were NSFW at "Add". One may be marked, or its rating come, after that.</param>
+    /// <param name="thereAlready">How many files are left out, because they were to be moved to where they are.</param>
+    /// <param name="isNew">The version was made for this.</param>
+    /// <param name="stamps">Of a move: what each file was at "Add". Null for one that could not be asked.</param>
+    private sealed class Work(
+        Dataset dataset, DatasetVersion version, IReadOnlyList<GalleryItem> items, IReadOnlySet<GalleryItem> nsfw, int thereAlready, bool isNew,
+        IReadOnlyDictionary<GalleryItem, Stamp?> stamps)
+    {
+        public Dataset Dataset { get; } = dataset;
+
+        public DatasetVersion Version { get; } = version;
+
+        public IReadOnlyList<GalleryItem> Items { get; } = items;
+
+        public IReadOnlyList<string> Paths { get; } = [.. items.Select(i => i.Key)];
+
+        public IReadOnlySet<GalleryItem> Nsfw { get; } = nsfw;
+
+        public int ThereAlready { get; } = thereAlready;
+
+        public bool IsNew { get; } = isNew;
+
+        public IReadOnlyDictionary<GalleryItem, Stamp?> Stamps { get; } = stamps;
+
+        /// <summary>It was safe, and is marked NSFW for these files.</summary>
+        public bool IsMarked { get; set; }
+
+        public bool IsNsfw => Version.IsNsfw || IsMarked;
+
+        /// <summary>SFW mode hides part of it by now: nothing more is added, and nothing of it is shown.</summary>
+        public bool IsStopped { get; set; }
+
+        public bool IsEnded { get; set; }
+    }
+
+    private readonly CancellationTokenSource _stop = new();
+    private bool _hasLooked;
+    private bool _disposed;
+
+    // The choices. Names and numbers, never the objects: the folders may be read again while this is open.
+    private string? _dataset;
+    private int? _version;
+    private bool _isNewVersion;
+    private bool _isMove;
+    private bool _isCreating;
+
+    private string? _busy;
+    private bool _isCancelled;
+
+    // What went wrong, and the content mode it was asked for in: the sentence may name a dataset that another mode hides.
+    private (string Text, ContentMode Mode)? _error;
+
+    /// <summary>Gone for good with the mode, not only out of sight.</summary>
+    private string? Error
+    {
+        get
+        {
+            if (_error is { } error && error.Mode != ContentModes.Mode) _error = null;
+            return _error?.Text;
+        }
+    }
+
+    private Work? _work;
+    private AddPicturesDialog? _pictures;
+    private ImportResult? _result;
+    private string? _moving;
+    private bool _isSlow;
+
+    // The same two questions the Datasets page asks.
+    private VisibleSet<Dataset> Datasets => ContentRules.Filter(List.Current.Datasets ?? [], d => d.IsNsfw, ContentModes.Mode);
+
+    private VisibleSet<DatasetVersion> VersionsOf(Dataset dataset) => ContentRules.Filter(dataset.Versions, v => v.IsNsfw, ContentModes.Mode);
+
+    private Dataset? Chosen => Datasets.Items.FirstOrDefault(d => d.Name == _dataset);
+
+    /// <summary>The chosen version, or the one a new version counts as made from: its mark is the new one's. Null: nothing is chosen.</summary>
+    private DatasetVersion? Source => Chosen is not { } dataset ? null
+        : _isNewVersion ? VersionsOf(dataset).Items.MaxBy(v => v.Number)
+        : VersionsOf(dataset).Items.FirstOrDefault(v => v.Number == _version);
+
+    protected override async Task OnInitializedAsync()
+    {
+        List.Changed += OnListChanged;
+
+        // Waited for: a dropdown that is drawn anew under the user's hands loses the keyboard focus.
+        await List.RefreshAsync();
+        if (_disposed) return;
+
+        _hasLooked = true;
+        Settle();
+    }
+
+    // The page draws this again after a switch of the content mode, and after everything else that hides files.
+    protected override Task OnParametersSetAsync()
+    {
+        if (_work is { IsEnded: false, IsStopped: false } work)
+        {
+            if (!IsHidden(work)) return Task.CompletedTask;
+
+            // It goes from the screen at once. A running import stops before the next file, and says what has arrived.
+            work.IsStopped = true;
+            return _pictures?.IsAdding == true ? Task.CompletedTask : FinishAsync(null);
+        }
+
+        if (_work is not null || _busy is not null) return Task.CompletedTask;
+        if (Session.OnlyShown(Items).Count == 0) return OnDone.InvokeAsync(null);
+
+        Settle();
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        List.Changed -= OnListChanged;
+        _stop.Cancel();
+
+        // The question about the names goes with the page, and nobody answers it any more. A running import ends by itself.
+        if (_work is { IsEnded: false } && _pictures?.IsAdding != true) _ = FinishAsync(null);
+    }
+
+    private void OnListChanged() => _ = InvokeAsync(() =>
+    {
+        if (_disposed) return;
+
+        Settle();
+        StateHasChanged();
+    });
+
+    private static string? WhyNoDatasets(DatasetListState state) =>
+        state.Root is null ? NoFolderText
+        : state.Error is not null ? $"The datasets cannot be read. {state.Root}: {state.Error}"
+        : !state.RootFound || state.Datasets is null ? $"The dataset folder is not there. {state.Root} cannot be found. Its drive may be off."
+        : null;
+
+    private static string Hidden(int datasets, int versions) => string.Join(" and ", new[]
+    {
+        datasets > 0 ? DatasetText.Datasets(datasets) : null,
+        versions > 0 ? DatasetText.Versions(versions) : null
+    }.OfType<string>());
+
+    // What is chosen is always something that is there and shown. Not once "Add" was clicked: another choice would be made for the user
+    // then, and the files would go there.
+    private void Settle()
+    {
+        if (!_hasLooked || _work is not null || _busy is not null) return;
+
+        var chosen = Chosen;
+        if (chosen is null)
+        {
+            chosen = Datasets.Items.FirstOrDefault();
+            (_dataset, _version, _isNewVersion) = (chosen?.Name, null, false);
+            if (chosen is null) return;
+        }
+
+        var versions = VersionsOf(chosen).Items;
+        if (_isNewVersion && versions.Count > 0 && DatasetEditor.WhyNoNewVersion(chosen) is null) return;
+
+        _isNewVersion = false;
+        if (versions.All(v => v.Number != _version)) _version = versions.MaxBy(v => v.Number)?.Number;
+    }
+
+    private void ChooseDataset(ChangeEventArgs e)
+    {
+        _error = null;
+        if (e.Value?.ToString() is NewValue)
+        {
+            _isCreating = true;
+            return;
+        }
+
+        (_dataset, _version, _isNewVersion) = (e.Value?.ToString(), null, false);
+        Settle();
+    }
+
+    private void ChooseVersion(ChangeEventArgs e)
+    {
+        _error = null;
+        _isNewVersion = e.Value?.ToString() is NewValue;
+        if (!_isNewVersion && int.TryParse(e.Value?.ToString(), out var number)) _version = number;
+    }
+
+    private async Task CreatedAsync(Dataset dataset)
+    {
+        await List.RefreshAsync();
+        (_dataset, _version, _isNewVersion, _isCreating) = (dataset.Name, null, false, false);
+        var mode = ContentModes.Mode;
+        _error = Chosen is not null ? null : (mode == ContentMode.Sfw ? NewIsHiddenText : GoneText, mode);
+        Settle();
+    }
+
+    private static bool LiesIn(GalleryItem item, DatasetVersion version) => string.Equals(
+        Path.GetDirectoryName(Path.GetFullPath(item.Key)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(version.Folder)), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A file that is moved to where it is: its "original" is the version's own picture. The gallery may show the version's folder through a
+    /// link, so the paths alone do not say it (review round 1). Asks the disk.
+    /// </summary>
+    private static bool IsIn(GalleryItem item, DatasetVersion version) =>
+        LiesIn(item, version) || FileIdentity.IsSameFile(item.Key, Path.Combine(version.Folder, item.Title));
+
+    /// <summary>Which originals of a move may go to the Recycle Bin.</summary>
+    /// <param name="Changed">How many stay because they were saved over since "Add": what is there now may be in no dataset.</param>
+    /// <param name="Kept">How many stay because they are files of the version itself under another name, or because nobody can say that they are not.</param>
+    private sealed record Originals(IReadOnlyList<GalleryItem> ToTake, int Changed, int Kept);
+
+    /// <summary>
+    /// The last guard, asked when the copies are there: never a file of the version itself, under whatever name, and never one that is not the
+    /// file any more that was handed over. "Cannot tell" is a reason to keep it. Asks the disk.
+    /// </summary>
+    private Originals Sort(Work work, IReadOnlyList<GalleryItem> arrived)
+    {
+        var version = work.Version;
+        HashSet<FileIdentity> own = [];
+        try
+        {
+            own.UnionWith(FilesIn(version.Folder).Select(FileIdentity.Of).OfType<FileIdentity>());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new Originals([], 0, arrived.Count);
+        }
+
+        // One that is gone by now is nobody's: the gallery list knows what to do with it.
+        List<GalleryItem> others = [.. arrived.Where(i => !LiesIn(i, version) && (IdentityOf(i.Key) is { } file ? !own.Contains(file) : !File.Exists(i.Key)))];
+        List<GalleryItem> toTake = [.. others.Where(i => StampOf(i.Key) is { } now ? now == work.Stamps.GetValueOrDefault(i) : !File.Exists(i.Key))];
+        return new Originals(toTake, others.Count - toTake.Count, arrived.Count - others.Count);
+    }
+
+    private Task CancelAsync()
+    {
+        if (_busy is null) return OnDone.InvokeAsync(null);
+
+        _isCancelled = true;
+        return Task.CompletedTask;
+    }
+
+    private async Task AddAsync()
+    {
+        var asked = Session.OnlyShown(Items);
+        if (Source is null || asked.Count == 0) return;
+
+        _error = null;
+        var mode = ContentModes.Mode;
+        _busy = "Preparing";
+        StateHasChanged();
+        try
+        {
+            _work = await PrepareAsync(asked);
+        }
+        catch (DatasetFileException ex)
+        {
+            _error = (ex.Message, mode);
+        }
+        finally
+        {
+            _busy = null;
+        }
+
+        if (_work is not { } work)
+        {
+            Settle();
+            if (!_disposed && (_isCancelled || Session.OnlyShown(Items).Count == 0)) await OnDone.InvokeAsync(null);
+        }
+        else if (_disposed || _isCancelled || IsHidden(work))
+        {
+            await FinishAsync(null);
+        }
+        else if (work.Items.Count == 0)
+        {
+            await FinishAsync(new ImportResult(0, 0, 0, [], false), "Nothing to add");
+        }
+    }
+
+    /// <summary>Everything that has to be right before the first file arrives: the version is there, and marked when it has to be.</summary>
+    /// <returns>Null: the user cancelled before anything was changed.</returns>
+    private async Task<Work?> PrepareAsync(IReadOnlyList<GalleryItem> asked)
+    {
+        // As it is on the disk now: the old app may have marked the version, or deleted it, and only a mark that is made here is
+        // taken back.
+        await List.RefreshAsync();
+        if (_disposed || _isCancelled) return null;
+        if (Chosen is not { } dataset || Source is not { } version) throw new DatasetFileException(GoneText);
+
+        var isNew = _isNewVersion;
+        if (isNew)
+        {
+            // From here on it is the chosen one: a second try takes it, and makes no other.
+            var number = await Editor.AddVersionAsync(dataset, version, copy: null, progress: null);
+            (_version, _isNewVersion) = (number, false);
+            var state = await List.RefreshAsync();
+            dataset = state.Datasets?.FirstOrDefault(d => d.Name == dataset.Name) ?? throw new DatasetFileException(GoneText);
+            version = dataset.Versions.FirstOrDefault(v => v.Number == number) ?? throw new DatasetFileException(GoneText);
+        }
+
+        var handed = _isMove && !isNew ? await Task.Run(() => asked.Where(i => !IsIn(i, version)).ToList()) : asked;
+        var stamps = _isMove ? await Task.Run(() => handed.ToDictionary(i => i, i => StampOf(i.Key))) : [];
+        var work = new Work(dataset, version, handed, handed.Where(i => i.Verdict.IsNsfw).ToHashSet(), asked.Count - handed.Count, isNew, stamps);
+        if (work.Nsfw.Count > 0 && !version.IsNsfw)
+        {
+            await Editor.ChangeSettingsAsync(dataset, c => c.SetNsfw(version.Number, true));
+            work.IsMarked = true;
+        }
+
+        return work;
+    }
+
+    // Asked with the mode as it is now: nothing may be shown or named of what it hides.
+    private bool IsHidden(Work work) =>
+        ContentModes.Mode == ContentMode.Sfw && (work.IsNsfw || work.Items.Any(i => Session.IsHiddenInSfwMode(Session.AsListedNow(i))));
+
+    /// <summary>
+    /// One of the files that arrived is NSFW, at "Add" or by now. At "Add" nobody may have known: the user marks a picture while the question
+    /// about the names is open, or the library answers only then.
+    /// </summary>
+    private bool HoldsNsfw(Work work, IReadOnlyList<GalleryItem> arrived) =>
+        arrived.Any(i => work.Nsfw.Contains(i) || Session.AsListedNow(i).Verdict.IsNsfw);
+
+    /// <summary>The version is marked when it holds an NSFW file now, and not when it holds none and was safe before.</summary>
+    /// <returns>Why that could not be written; null when all is as it should be. The reason may name the dataset's folder.</returns>
+    private async Task<(string Sentence, string Reason)?> SettleMarkAsync(Work work, IReadOnlyList<GalleryItem> arrived)
+    {
+        var isNsfw = HoldsNsfw(work, arrived);
+        if (work.Version.IsNsfw || work.IsMarked == isNsfw) return null;
+
+        try
+        {
+            await Editor.ChangeSettingsAsync(work.Dataset, c => c.SetNsfw(work.Version.Number, isNsfw));
+            work.IsMarked = isNsfw;
+            return null;
+        }
+        catch (DatasetFileException ex)
+        {
+            return (isNsfw ? "The version holds an NSFW file and could not be marked NSFW." : "The version is still marked NSFW.", ex.Message);
+        }
+    }
+
+    /// <summary>The import is over, or never ran. Also when the page is gone: a mark made for nothing is taken back then too.</summary>
+    /// <param name="result">Null: nothing was added.</param>
+    private async Task FinishAsync(ImportResult? result, string message = "", string? problem = null)
+    {
+        if (_work is not { IsEnded: false } work) return;
+
+        work.IsEnded = true;
+        var paths = (result?.Arrived ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        IReadOnlyList<GalleryItem> arrived = [.. work.Items.Where(i => paths.Contains(Path.GetFullPath(i.Key)))];
+
+        // Before the originals go, which may take long.
+        var notMarked = await SettleMarkAsync(work, arrived);
+        var target = new GalleryTarget(work.Dataset.Name, work.Version.Number, work.IsNsfw);
+        GalleryMoveResult? move = null;
+        var originals = new Originals([], 0, 0);
+        if (_isMove && arrived.Count > 0)
+        {
+            // Shown from here on: a version with many files on a slow drive takes a while to be looked through.
+            // How many go is known only after that.
+            _moving = "Moving…";
+            if (!_disposed) StateHasChanged();
+            _ = ShowWhenSlowAsync();
+            originals = await Task.Run(() => Sort(work, arrived));
+        }
+
+        if (originals.ToTake.Count > 0 && !_disposed)
+        {
+            _moving = MovingText(new FileProgress(0, originals.ToTake.Count));
+            StateHasChanged();
+            var progress = new WorkProgress(InvokeAsync, text => { if (_moving is null) return; _moving = text; StateHasChanged(); }, MovingText);
+            move = await Session.TakeOriginalsAwayAsync(originals.ToTake, target, progress, _stop.Token);
+        }
+
+        _moving = null;
+
+        // Once more, because the user may have marked one meanwhile (review round 2), also when no original went or the page was left. This can only
+        // add a mark: what was NSFW before is so still. Everything below asks it as it is after this.
+        var wasMarkedLate = false;
+        if (_isMove && HoldsNsfw(work, arrived))
+        {
+            wasMarkedLate = !work.IsNsfw;
+            notMarked = await SettleMarkAsync(work, arrived);
+            target.IsNsfw = work.IsNsfw;
+        }
+
+        _ = List.RefreshAsync();
+        if (_disposed) return;
+
+        // The import's sentence and the editor's may hold a file's name or a path of the dataset.
+        var isHidden = IsHidden(work);
+        List<string> problems = [];
+        if (problem is not null)
+        {
+            problems.Add(!isHidden ? problem
+                : result is null ? "The files could not be added."
+                : $"{LibraryText.Count(result.Failed.Count, "file", "files")} could not be added.");
+        }
+
+        if (notMarked is { } why) problems.Add(isHidden ? why.Sentence : $"{why.Sentence} {why.Reason}");
+        var left = originals.Kept;
+        if (move is not null)
+        {
+            if (move.Refused.Count > 0) problems.Add(GalleryWords.NotDeletedText(move.Refused.Count, [.. Session.OnlyShown(move.Refused).Select(i => i.Title)]));
+            left += move.Left;
+        }
+
+        if (left > 0) problems.Add(GalleryWords.StillInGalleryText(left));
+        if (originals.Changed > 0) problems.Add(GalleryWords.ChangedText(originals.Changed));
+
+        // Stopped before anything happened: there is nothing to say.
+        var isNothing = result is null && problems.Count == 0 && !work.IsNew;
+        await OnDone.InvokeAsync(isNothing ? null : new GalleryAdded(
+            GalleryWords.AddedText(message, move?.Moved ?? 0, work.ThereAlready), problems,
+            isHidden ? null : DatasetLinks.Page(work.Dataset.Name, work.Version.Number, "images"), arrived.Count, _isMove) { ThereAlready = work.ThereAlready, WasMarkedLate = wasMarkedLate });
+    }
+
+    private static string MovingText(FileProgress at) => $"Moving {LibraryText.Number(at.Done)} of {LibraryText.Number(at.Total)}…";
+
+    private async Task ShowWhenSlowAsync()
+    {
+        await Task.Delay(Moment);
+        await InvokeAsync(() =>
+        {
+            if (_disposed || _moving is null) return;
+
+            _isSlow = true;
+            StateHasChanged();
+        });
+    }
+}

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using DiffusionNexus.Studio.Core.Files;
 using DiffusionNexus.Studio.Core.Selection;
 
 namespace DiffusionNexus.Studio.Core.Datasets;
@@ -83,6 +84,13 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         ];
     }
 
+    /// <summary>Why a dataset cannot get another version, as the sentence <see cref="AddVersionAsync"/> refuses with; null when it can.</summary>
+    public static string? WhyNoNewVersion(Dataset dataset)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        return dataset.SettingsError is { } error ? $"{error} A new version needs it." : null;
+    }
+
     /// <summary>
     /// Adds a version after the highest one and returns its number. It gets its name when it is complete: one that is
     /// cancelled or fails leaves nothing behind.
@@ -98,7 +106,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         return LockedAsync(dataset.Folder, () =>
         {
             var now = ReadAgain(dataset);
-            if (now.SettingsError is { } error) throw new DatasetFileException($"{error} A new version needs it.");
+            if (WhyNoNewVersion(now) is { } reason) throw new DatasetFileException(reason);
 
             // The version as it is on disk now: its folder changes when an old dataset gets its "V1".
             var source = copy is null ? null : Find(now, copy.From.Number);
@@ -251,7 +259,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             if (!DatasetFiles.IsMedia(newFile) || !File.Exists(newFile))
                 throw new DatasetFileException($"{Path.GetFileName(newFile)} is not a picture or video that can be used here.");
             ThrowIfMoved(version);
-            if (SamePath(newFile, old.Path)) return false;
+            if (FileIdentity.IsSameFile(newFile, old.Path)) return false;
 
             var name = DatasetFiles.BaseName(old.Name) + Path.GetExtension(newFile);
             var rating = RatingOf(version.Folder, old);
@@ -338,7 +346,8 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
     /// </summary>
     internal async Task ReplaceFileAsync(string oldPath, string newFile, string target, CancellationToken ct)
     {
-        if (!SamePath(target, oldPath) && File.Exists(target))
+        // By their names: another name in the folder is taken, also when both lead to one file.
+        if (!string.Equals(Path.GetFullPath(target), Path.GetFullPath(oldPath), StringComparison.OrdinalIgnoreCase) && File.Exists(target))
             throw new DatasetFileException($"There is already a file named {Path.GetFileName(target)} in this version.");
 
         // ".tmp": the reader does not take it for a picture while it is there.
@@ -369,9 +378,6 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             AtomicFile.TryDelete(temp);
         }
     }
-
-    internal static bool SamePath(string a, string b) =>
-        string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
 
     // The captions no picture uses any more, the old app's video previews and the ratings.
     private async Task DeleteWhatBelongsToAsync(

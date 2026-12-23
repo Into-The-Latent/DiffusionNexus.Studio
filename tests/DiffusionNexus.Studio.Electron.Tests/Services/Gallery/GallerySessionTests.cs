@@ -836,7 +836,7 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default)
@@ -1586,8 +1586,8 @@ public sealed class GallerySessionTests : IDisposable
             await inner.SetFavoritesAsync(paths, favorite, ct);
         }
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
-            inner.DeleteAsync(paths, done, ct);
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
+            inner.DeleteAsync(paths, done, toBin, ct);
     }
 
     private static GalleryItem ItemOf(GallerySession session, string title) => session.View!.Items.Single(i => i.Title == title);
@@ -2234,7 +2234,7 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
@@ -3157,7 +3157,7 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, Action<string, bool>? toBin = null, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
         public bool IsReading => false;
@@ -3167,5 +3167,91 @@ public sealed class GallerySessionTests : IDisposable
         public event Action? Changed;
 
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
+    }
+
+    // ---------- the originals of files that were moved into a dataset (#80) ----------
+
+    private static readonly GalleryTarget Robot = new("Robot", 2, IsNsfw: false);
+
+    // The viewer asks why its picture left in the moment it leaves, which is before the call returns.
+    [Fact]
+    public async Task OriginalsThatAreTakenAway_AreKnownToBeInTheDataset_FromTheMomentTheyLeave()
+    {
+        _fixture.Picture("a.png");
+        _fixture.Picture("b.png");
+        await _session.StartAsync();
+        var (a, b) = (_session.View!.Items.Single(i => i.Title == "a.png"), _session.View.Items.Single(i => i.Title == "b.png"));
+        _bin.Refused.Add("b.png");
+        List<GalleryTarget?> asked = [];
+        _session.Changed += () => { if (!_session.IsListed(a)) asked.Add(_session.MovedTo(a)); };
+
+        var result = await _session.TakeOriginalsAwayAsync([a, b], Robot);
+
+        (result.Moved, result.Refused.Single(), result.Left).Should().Be((1, b, 0));
+        asked.Should().NotBeEmpty().And.OnlyContain(t => t == Robot);
+        (_session.MovedTo(a), _session.MovedTo(b)).Should().Be((Robot, null));
+        _session.IsInRecycleBin(a).Should().BeTrue();
+        File.Exists(b.Key).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AnOriginalThatIsHidden_IsNotTakenAway()
+    {
+        _marks.Mark(_fixture.Picture("night.png"), true);
+        _fixture.Picture("a.png");
+        await _session.StartAsync();
+        await Wait.Until(() => _session.View!.Knowledge.IsKnown, "the library's answer");
+        var items = _session.View!.Items;
+        _mode.Mode = ContentMode.Sfw;
+
+        var result = await _session.TakeOriginalsAwayAsync(items, Robot);
+
+        (result.Moved, result.Refused.Count, result.Left).Should().Be((1, 0, 1));
+        _bin.Asked.Should().ContainSingle().Which.Should().EndWith("a.png");
+        _session.MovedTo(items.Single(i => i.Title == "night.png")).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ANewFileOfTheSameName_HasGoneNowhere()
+    {
+        var path = _fixture.Picture("a.png", minutes: 2);
+        _fixture.Picture("b.png", minutes: 1);
+        await _session.StartAsync();
+        var (a, b) = (Item("a.png"), Item("b.png"));
+        _bin.Gate = new SemaphoreSlim(0);
+        var move = _session.TakeOriginalsAwayAsync([a, b], Robot);
+        await Wait.Until(() => _bin.Asked.Count == 1, "the first file");
+        _bin.Gate.Release();
+        await Wait.Until(() => _bin.Asked.Count == 2, "the second file");
+        File.WriteAllText(path, "another picture");
+        await _session.RefreshAsync();
+        _bin.Gate.Release(5);
+        (await move).Moved.Should().Be(2);
+        Item("a.png").Should().BeSameAs(a, "the path never left the list");
+
+        await _session.DeleteAsync([a]);
+
+        (_session.IsListed(a), _session.IsInRecycleBin(a), _session.MovedTo(a), _session.MovedTo(b)).Should().Be((false, true, null, Robot));
+    }
+
+    // Somebody else was quicker, in the moment the bin was asked, and a look has taken the file out by the time the bin says no.
+    [Fact]
+    public async Task AFileSomebodyElseDeletedInItsOwnTurn_IsNeitherInTheBin_NorInTheDataset()
+    {
+        var path = _fixture.Picture("a.png");
+        await _session.StartAsync();
+        var a = Item("a.png");
+        _bin.Gate = new SemaphoreSlim(0);
+        var move = _session.TakeOriginalsAwayAsync([a], Robot);
+        await Wait.Until(() => _bin.Asked.Count == 1, "its turn");
+        File.Delete(path);
+        await _session.RefreshAsync();
+        _session.IsListed(a).Should().BeFalse();
+        _bin.Gate.Release();
+
+        var result = await move;
+
+        (result.Moved, result.Refused.Count, result.Left).Should().Be((0, 0, 0));
+        (_session.IsInRecycleBin(a), _session.MovedTo(a)).Should().Be((false, null));
     }
 }

@@ -234,6 +234,36 @@ public sealed class DatasetImportTests : IDisposable
         _folder.Snapshot().Should().Equal(before);
     }
 
+    // #80, review round 1: by a junction, a file is its own copy under a path that looks like another one's.
+    [Fact]
+    public async Task Clash_WithItself_ByAnotherPath_ChangesNothing_AndHasNotArrived()
+    {
+        _folder.Write(@"set\V1\cat.png", "old");
+        var link = _source.Junction("link", _folder.PathOf("set", "V1"));
+        using var plan = await Plan(Path.Combine(link, "cat.png"));
+        plan.Clashes.Single().Choice = NameClash.Override;
+        var before = _folder.Snapshot();
+
+        var result = await _import.RunAsync(Version, plan, null);
+
+        (result.Replaced, result.Ignored, result.Arrived.Count).Should().Be((0, 1, 0));
+        _folder.Snapshot().Should().Equal(before);
+        _bin.Taken.Should().BeEmpty();
+    }
+
+    // Asked for: a second one beside the first.
+    [Fact]
+    public async Task Clash_WithItself_ByAnotherPath_Rename_MakesTheSecondFile()
+    {
+        _folder.Write(@"set\V1\cat.png", "old");
+        var link = _source.Junction("link", _folder.PathOf("set", "V1"));
+        using var plan = await Plan(Path.Combine(link, "cat.png"));
+
+        (await _import.RunAsync(Version, plan, null)).Added.Should().Be(1);
+
+        Items.Select(i => InVersion(i.Media.Name)).Should().Equal("old", "old");
+    }
+
     [Fact]
     public async Task Clash_Override_RefusedByTheBin_KeepsTheOldPicture()
     {
@@ -431,6 +461,85 @@ public sealed class DatasetImportTests : IDisposable
 
         await run.Should().ThrowAsync<DatasetFileException>();
         File.Exists(_folder.PathOf("old", "n.png")).Should().BeFalse();
+    }
+
+    // ---------- what arrived (#80): whoever moves files deletes these originals ----------
+
+    [Fact]
+    public async Task Arrived_NamesTheOriginals_WhateverTheyAreCalledInTheVersion()
+    {
+        _folder.Write(@"set\V1\cat.png", "old cat");
+        _folder.Write(@"set\V1\dog.png", "old dog");
+        _folder.Write(@"set\V1\owl.png", "old owl");
+        var fresh = _source.Write("new.png");
+        var clip = _source.Write("clip.mp4");
+        var (cat, dog, owl) = (_source.Write("cat.png", "cat"), _source.Write("dog.jpg", "dog"), _source.Write("owl.png", "owl"));
+        using var plan = await Plan(fresh, clip, cat, dog, owl);
+        foreach (var clash in plan.Clashes)
+        {
+            clash.Choice = Path.GetFileName(clash.File.MediaPath) switch { "cat.png" => NameClash.Rename, "dog.jpg" => NameClash.Override, _ => NameClash.Ignore };
+        }
+
+        var result = await _import.RunAsync(Version, plan, null);
+
+        (result.Added, result.Replaced, result.Ignored).Should().Be((3, 1, 1));
+        result.Arrived.Should().BeEquivalentTo(fresh, clip, cat, dog);
+    }
+
+    [Fact]
+    public async Task Arrived_IsNotWhatFailed()
+    {
+        _folder.Write(@"set\V1\cat.png", "old");
+        var (bad, good, refused) = (_source.Write("bad.png"), _source.Write("good.png"), _source.Write("cat.png", "new"));
+        using var held = new FileStream(bad, FileMode.Open, FileAccess.Read, FileShare.None);
+        _bin.Refused.Add("cat.png");
+        using var plan = await Plan(bad, good, refused);
+        plan.Clashes.Single().Choice = NameClash.Override;
+
+        var result = await _import.RunAsync(Version, plan, null);
+
+        result.Failed.Should().HaveCount(2);
+        result.Arrived.Should().Equal(good);
+    }
+
+    [Fact]
+    public async Task Arrived_StopsWhereTheUserStoppedIt()
+    {
+        var files = Enumerable.Range(0, 5).Select(i => _source.Write($"{i}.png")).ToArray();
+        using var plan = await Plan(files);
+        using var cancel = new CancellationTokenSource();
+
+        var result = await _import.RunAsync(Version, plan, new Progress(p => { if (p.Done == 2) cancel.Cancel(); }), cancel.Token);
+
+        result.Cancelled.Should().BeTrue();
+        result.Arrived.Should().Equal(files.Take(2));
+    }
+
+    [Fact]
+    public async Task Arrived_NamesNoCaption()
+    {
+        _folder.Write(@"set\V1\a.png");
+        var picture = _source.Write("b.png");
+
+        var result = await Add(_source.Write("a.txt", "words for a"), picture, _source.Write("b.txt", "words for b"));
+
+        result.Added.Should().Be(2);
+        result.Arrived.Should().Equal(picture);
+    }
+
+    // The picture is there, only its caption is not: its original is no longer needed.
+    [Fact]
+    public async Task Arrived_HoldsAPicture_WhoseCaptionFailed()
+    {
+        var picture = _source.Write("a.png");
+        var caption = _source.Write("a.txt", "words");
+        using var plan = await Plan(picture, caption);
+        using var held = new FileStream(caption, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var result = await _import.RunAsync(Version, plan, null);
+
+        (result.Added, result.Failed.Count).Should().Be((1, 1));
+        result.Arrived.Should().Equal(picture);
     }
 
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>

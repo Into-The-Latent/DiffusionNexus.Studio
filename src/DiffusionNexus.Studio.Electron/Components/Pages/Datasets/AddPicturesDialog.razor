@@ -57,6 +57,12 @@ else if (_slow)
 
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
+    /// <summary>What the import itself said, right before <see cref="OnDone"/> (#80). Not when it could not run at all.</summary>
+    [Parameter] public Action<ImportResult>? OnResult { get; set; }
+
+    /// <summary>The import runs: also when this dialog is taken away now, <see cref="OnDone"/> comes. Before, neither may come.</summary>
+    public bool IsAdding => _busy is not null;
+
     private readonly CancellationTokenSource _cancel = new();
     private ImportPlan? _plan;
     private bool _choosing;
@@ -150,6 +156,7 @@ else if (_slow)
         {
             var progress = new WorkProgress(InvokeAsync, text => { _busy = text; StateHasChanged(); });
             var result = await Import.RunAsync(Version, plan, progress, _cancel.Token);
+            OnResult?.Invoke(result);
             await OnDone.InvokeAsync((Message(plan, result), result.Failed.Count == 0 ? null
                 : $"{(result.Failed.Count == 1 ? "1 file" : $"{result.Failed.Count} files")} could not be added: {string.Join("; ", result.Failed.Take(5))}{(result.Failed.Count > 5 ? "; …" : "")}"));
         }

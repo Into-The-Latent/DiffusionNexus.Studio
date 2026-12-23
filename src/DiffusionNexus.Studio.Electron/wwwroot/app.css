@@ -3283,6 +3283,18 @@ html, body {
     white-space: nowrap;
 }
 
+/* Adding gallery files to a dataset (#80). */
+.dlg-body p.ad-note {
+    color: #ffd68a;
+}
+
+.dlg-body p.ad-how {
+    margin: 0;
+    padding-left: 22px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
 .dlg-body p.dv-hidden {
     color: var(--muted);
     font-size: 12px;
@@ -6407,7 +6419,8 @@ button.rp-title:hover {
 
 /* A real button beside the sentence, not words of it. */
 .ga-unblur-all,
-.ga-blur-again {
+.ga-blur-again,
+.ga-open-dataset {
     margin-left: 6px;
     padding: 2px 9px;
     border: 1px solid #444;
@@ -6420,7 +6433,8 @@ button.rp-title:hover {
 }
 
 .ga-unblur-all:hover,
-.ga-blur-again:hover {
+.ga-blur-again:hover,
+.ga-open-dataset:hover {
     border-color: #6a6a6a;
 }
 
@@ -6521,6 +6535,7 @@ button.rp-title:hover {
 .ga-view-problem,
 .ga-mark-problem,
 .ga-favorite-problem,
+.ga-add-problem,
 .ga-no-marks,
 .ga-missing,
 .ga-not-read {

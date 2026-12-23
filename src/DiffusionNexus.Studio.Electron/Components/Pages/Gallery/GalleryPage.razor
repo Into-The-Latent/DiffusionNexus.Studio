@@ -70,10 +70,11 @@
                         @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
                 <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
                                  WhyOff="@view.Knowledge.WhyNotKnown" />
+                <button type="button" class="ga-add" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartAdd(Session.Selection.SelectedInOrder, inViewer: null)">Add to dataset…</button>
                 <button type="button" class="ga-explorer" disabled="@(Session.Selection.Count == 0)" @onclick="ShowInExplorerAsync">Show in Explorer</button>
                 <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
             </SelectionBar>
-            <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => _copied = null"
+            <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="ForgetNotes"
                             Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
                             TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
@@ -105,6 +106,10 @@
 @if (_deleting is not null)
 {
     <GalleryDeleteDialog Items="_deleting" OnClose="EndDelete" />
+}
+@if (_adding is { } adding)
+{
+    <AddToDatasetDialog Items="adding.Items" OnDone="EndAdd" />
 }
 @if (_exploring is not null && Session.OnlyShown(_exploring) is { Count: > 0 } toShow)
 {
@@ -233,6 +238,20 @@
         {
             <p class="ga-copied" role="status">@copied.Text</p>
         }
+        @if (AddedIn(view) is { } added)
+        {
+            <p class="ga-added" role="status">
+                @added.Message
+                @if (added.Address is { } address)
+                {
+                    <button type="button" class="ga-open-dataset" @onclick="() => Navigation.NavigateTo(address)">Open dataset</button>
+                }
+            </p>
+            @foreach (var notDone in added.Problems)
+            {
+                <p class="ga-add-problem" role="alert">@notDone</p>
+            }
+        }
         @if (state.Status == GalleryStatus.Ready && state.NotReachable.Count > 0)
         {
             <p class="ga-missing">@LibraryText.Number(state.NotReachable.Count) of your gallery folders could not be read right now: @string.Join(", ", state.NotReachable)</p>
@@ -330,13 +349,13 @@
         // The static prerender reads nothing: neither the settings nor the folders.
         if (!RendererInfo.IsInteractive) return;
 
-        // The real Gallery sends nowhere yet (#80): without a destination the viewer has no "Send To…".
-        _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [],
+        _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [Destinations.Dataset],
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
         _viewer.MarkRequested += OnMarkRequested;
         _viewer.FavoriteRequested += OnFavoriteRequested;
         _viewer.UnblurRequested += item => Session.Unblur([item]);
         _viewer.DeleteRequested += OnViewerDelete;
+        _viewer.SendRequested += OnViewerSend;
         _gridKey = new EventCallback<KeyboardEventArgs>(null, OnGridKey);
         Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
@@ -549,17 +568,25 @@
     /// <summary>Asks. A question that is open stays the one it is: from its own window the viewer can ask for another picture meanwhile.</summary>
     private void StartDelete(IReadOnlyList<GalleryItem> items)
     {
-        if (items.Count == 0 || _deleting is not null) return;
+        if (items.Count == 0 || IsAsking) return;
 
         _deleting = items;
         StateHasChanged();
     }
 
+    // One dialog at a time: two would lie on top of each other.
+    private bool IsAsking => _deleting is not null || _adding is not null || _exploring is not null;
+
     private void OnViewerDelete(GalleryItem item)
     {
-        // An undocked viewer is another window: the question is asked here.
-        if (_viewer?.Session?.Placement == ViewerPlacement.Undocked) _ = Desktop.FocusMainWindowAsync();
+        ComeToTheFront();
         StartDelete([item]);
+    }
+
+    // An undocked viewer is another window: the question is asked here.
+    private void ComeToTheFront()
+    {
+        if (_viewer?.Session?.Placement == ViewerPlacement.Undocked) _ = Desktop.FocusMainWindowAsync();
     }
 
     private void EndDelete()
@@ -569,6 +596,65 @@
         // The button that opened it is off without a selection, and cannot take the focus back.
         _focusGrid = true;
     }
+
+    // ---------- adding to a dataset (#80) ----------
+
+    // What the open dialog is about, and the viewer's picture when it was asked for there; null: there is none.
+    private (IReadOnlyList<GalleryItem> Items, GalleryItem? InViewer)? _adding;
+
+    // What came of the last one, and the view it was said in.
+    private (GalleryAdded Added, GalleryView View)? _added;
+
+    private void StartAdd(IReadOnlyList<GalleryItem> items, GalleryItem? inViewer)
+    {
+        if (items.Count == 0 || IsAsking) return;
+
+        (_adding, _added) = ((items, inViewer), null);
+        StateHasChanged();
+    }
+
+    private void OnViewerSend(Destination destination, GalleryItem item)
+    {
+        if (destination != Destinations.Dataset) return;
+
+        ComeToTheFront();
+        StartAdd([item], item);
+    }
+
+    private void EndAdd(GalleryAdded? added)
+    {
+        var inViewer = _adding?.InViewer;
+        _adding = null;
+
+        // As after a deletion: what was moved took the selection, and the button that opened the dialog is off.
+        _focusGrid = true;
+        if (added is null) return;
+
+        _added = Session.View is { } view ? (added, view) : null;
+
+        // The same list again takes back why the last picture left, which may name a dataset that SFW mode hides since a moment ago.
+        if (added.WasMarkedLate) _viewer?.GiveItemsAgain();
+
+        // The viewer covers the page's notes. Of a picture that was moved it says so itself (WhyGone).
+        if (inViewer is not null) _followed?.ShowNote(GalleryWords.AddedInViewerText(inViewer.Title, added), inViewer);
+    }
+
+    /// <summary>
+    /// The note about the last one, for as long as the user has changed nothing: not the mode, the toolbar, the search or the selection. Files
+    /// that come and go take it away no more than that: a look at the folders follows every move, and the note may say what went wrong.
+    /// </summary>
+    private GalleryAdded? AddedIn(GalleryView view)
+    {
+        if (_added is not { } last) return null;
+        if (last.View.Mode == view.Mode && last.View.Search == view.Search && last.View.Choices.ArrangesLike(view.Choices)) return last.Added;
+
+        // It does not come back with the mode.
+        _added = null;
+        return null;
+    }
+
+    // The selection is another one.
+    private void ForgetNotes() => (_copied, _added) = (null, null);
 
     // ---------- copying (#79) ----------
 
@@ -680,13 +766,15 @@
         }
     }
 
-    /// <summary>Why a picture left the viewer: SFW mode hides it, the user's filters do, the user deleted it here, or the look at the
-    /// folders did not find it.</summary>
+    /// <summary>Why a picture left the viewer: SFW mode hides it, the user's filters do, the user deleted it here or moved it into a
+    /// dataset, or the look at the folders did not find it.</summary>
     private string WhyGone(IViewerItem item) =>
         item is GalleryItem file && Session.IsListed(file)
             ? ContentModes.Mode == ContentMode.Sfw && file.Verdict.IsNsfw
                 ? $"{item.Title} is hidden by SFW mode"
                 : $"{item.Title} is hidden by your filters."
+        : item is GalleryItem moved && Session.MovedTo(moved) is { } target && ContentRules.IsVisible(target.IsNsfw, ContentModes.Mode)
+            ? $"{item.Title} was moved to {target.Dataset}, V{target.Version}."
         : item is GalleryItem sent && Session.IsInRecycleBin(sent) ? $"{item.Title} is in the Recycle Bin now."
         : Session.View is { } view && IsIncomplete(view.State) ? $"{item.Title} is not shown any more: some gallery folders could not be read right now."
         : $"{item.Title} is no longer in your gallery folders";

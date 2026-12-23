@@ -296,7 +296,7 @@ public class ViewerLinkTests
         link.Edited += i => edited = i;
         link.Open(B);
 
-        link.Session!.RequestSend(Destinations.Comparer);
+        link.Session!.RequestSend(Destinations.Comparer, link.Session.Current!);
         link.Session.NotifyEdited(B);
 
         sent.Should().Be((Destinations.Comparer, B));
@@ -388,7 +388,7 @@ public class ViewerLinkTests
         link.SendRequested += (_, _) => throw new InvalidOperationException("page failed");
         link.Open(A);
 
-        link.Session!.RequestSend(Destinations.Comparer);
+        link.Session!.RequestSend(Destinations.Comparer, link.Session.Current!);
         await Task.Yield();
 
         errors.Should().ContainSingle().Which.Message.Should().Be("page failed");

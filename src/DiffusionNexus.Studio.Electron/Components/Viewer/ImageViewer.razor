@@ -136,7 +136,7 @@
         }
         @if (Current is not null && Session.Destinations.Count > 0)
         {
-            <DestinationMenu Label="Send To…" Destinations="Session.Destinations" Count="1" OnPick="Session.RequestSend" />
+            <DestinationMenu Label="Send To…" Destinations="Session.Destinations" Count="1" OnPick="SendAsync" />
         }
     </div>
 </div>
@@ -252,6 +252,15 @@
         if (Current is not IRateableItem rateable) return;
         rateable.Rating = rating;
         Session.NotifyEdited(Current);
+    }
+
+    // The menu's entry is gone, and the keyboard focus with it. A dialog that the page opens gives the focus back to what has it then:
+    // to the viewer, or its keys would reach the grid behind it.
+    private async Task SendAsync(Destination destination)
+    {
+        var item = Current;
+        await _root.FocusAsync();
+        if (item is not null) Session.RequestSend(destination, item);
     }
 
     // Only asked for: the star changes when the page has saved it.

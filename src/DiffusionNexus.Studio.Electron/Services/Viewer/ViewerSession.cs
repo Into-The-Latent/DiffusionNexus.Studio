@@ -201,11 +201,11 @@ public sealed class ViewerSession
         Changed?.Invoke();
     }
 
-    public void RequestSend(Destination destination)
+    /// <summary>The user sends a picture on. Nothing happens when another one is on screen by now: he would be asked about one he did not mean.</summary>
+    /// <param name="item">The picture the click was made on.</param>
+    public void RequestSend(Destination destination, IViewerItem item)
     {
-        var current = Current;
-        if (current is null || IsClosed) return;
-        SendRequested?.Invoke(destination, current);
+        if (!IsClosed && ReferenceEquals(Current, item)) SendRequested?.Invoke(destination, item);
     }
 
     /// <summary>The user wants the picture on screen deleted. The page that opened the viewer asks and does it.</summary>

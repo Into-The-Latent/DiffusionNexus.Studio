@@ -68,6 +68,37 @@ public sealed record GalleryView(
     IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, GalleryFiltered Filtered, GalleryViewSetting Choices, string Search,
     IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites, int Blurred);
 
+/// <summary>The version of a dataset that gallery files went into (#80).</summary>
+/// <param name="IsNsfw">SFW mode hides it, and nothing may name it there.</param>
+public sealed record GalleryTarget(string Dataset, int Version, bool IsNsfw)
+{
+    /// <summary>The version may be marked while the files are still on their way out: whoever asks where they went gets it as it is by then.</summary>
+    public bool IsNsfw { get; set; } = IsNsfw;
+}
+
+/// <summary>What became of originals whose copies are in a dataset.</summary>
+/// <param name="Moved">How many the Recycle Bin took.</param>
+/// <param name="Refused">Those the Recycle Bin did not take.</param>
+/// <param name="Left">
+/// How many others are still in the gallery: not tried, because they were hidden or the user stopped. A file that somebody else deleted or
+/// renamed meanwhile, or whose folder went away, is in none of the three.
+/// </param>
+public sealed record GalleryMoveResult(int Moved, IReadOnlyList<GalleryItem> Refused, int Left);
+
+/// <summary>What the page says after files were added to a dataset.</summary>
+/// <param name="Problems">What went wrong, each as a sentence.</param>
+/// <param name="Address">The dataset's page with that version open; null while SFW mode hides it.</param>
+/// <param name="Arrived">How many of the files are in the version now.</param>
+/// <param name="WasMove">Their originals were to go.</param>
+public sealed record GalleryAdded(string Message, IReadOnlyList<string> Problems, string? Address, int Arrived, bool WasMove)
+{
+    /// <summary>The version was marked NSFW only after originals had gone: what the viewer said meanwhile may name it.</summary>
+    public bool WasMarkedLate { get; init; }
+
+    /// <summary>How many of the files were in that version before, and were to be moved to where they are.</summary>
+    public int ThereAlready { get; init; }
+}
+
 /// <summary>
 /// The Gallery page's state in one window (#74, scoped): the layout, the toolbar's choices, the selection, the items and what the
 /// content mode (#75), the filters and the search (#76) leave of them, in order. It lives as long as the window, so leaving the
@@ -443,13 +474,14 @@ public sealed class GallerySession(
         // A file that is no longer listed counts by what was known of it last; one nobody ever judged is hidden.
         bool IsHidden(GalleryItem item)
         {
-            var now = _items.GetValueOrDefault(item.Key) ?? item;
+            var now = AsListedNow(item);
             return !_knowledge.IsKnown || now.WhyNotKnown is not null || now.Verdict.IsNsfw;
         }
     }
 
-    // What this window sent to the Recycle Bin (#79), from before it is sent: the list says that a file is gone before the call that moved it
-    // returns, and whoever hears of it asks why. The items, not the paths: a later file of that name has another item. Under the lock.
+    // What this window sent to the Recycle Bin (#79), each from right before it is sent: the list says that a file is gone before the call that
+    // moved it returns, and whoever hears of it asks why. Not one that still waits for its turn: it may leave the list for another reason (review
+    // round 2 of #80). The items, not the paths: a later file of that name has another item. Under the lock.
     private readonly HashSet<GalleryItem> _sentToBin = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
@@ -476,12 +508,19 @@ public sealed class GallerySession(
     /// <param name="ct">Stops before the next file; no error.</param>
     /// <returns>Those that could not be moved. They are still shown. Not those a stop left out.</returns>
     public async Task<IReadOnlyList<GalleryItem>> DeleteAsync(
-        IReadOnlyList<GalleryItem> items, IProgress<FileProgress>? progress = null, CancellationToken ct = default)
+        IReadOnlyList<GalleryItem> items, IProgress<FileProgress>? progress = null, CancellationToken ct = default) =>
+        (await DeleteAsync(items, null, progress, ct)).Refused;
+
+    /// <param name="target">Where the files are by now, for whoever asks why they left; null: nowhere.</param>
+    /// <returns>What the Recycle Bin took in this call, and what it refused.</returns>
+    private async Task<(IReadOnlySet<GalleryItem> Taken, IReadOnlyList<GalleryItem> Refused)> DeleteAsync(
+        IReadOnlyList<GalleryItem> items, GalleryTarget? target, IProgress<FileProgress>? progress, CancellationToken ct)
     {
         var asked = OnlyShown(items);
-        if (asked.Count == 0) return [];
+        var taken = new HashSet<GalleryItem>(ReferenceEqualityComparer.Instance);
+        if (asked.Count == 0) return (taken, []);
 
-        lock (_gate) _sentToBin.UnionWith(asked);
+        var byPath = asked.DistinctBy(i => i.Key, StringComparer.OrdinalIgnoreCase).ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
         try
         {
             await Task.WhenAll(_marking, _starring).WaitAsync(ct);
@@ -489,16 +528,42 @@ public sealed class GallerySession(
             var done = progress is null ? null : new Counted(n => progress.Report(new FileProgress(n, paths.Length)));
 
             // Off the window's thread: it asks the disk.
-            var left = (await Task.Run(() => list.DeleteAsync(paths, done, ct), CancellationToken.None)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return [.. asked.Where(i => left.Contains(i.Key))];
+            var left = (await Task.Run(() => list.DeleteAsync(paths, done, OnBin, ct), CancellationToken.None)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return (taken, [.. asked.Where(i => left.Contains(i.Key))]);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return [];
+            return (taken, []);
         }
         finally
         {
-            lock (_gate) _sentToBin.RemoveWhere(IsListed);
+            lock (_gate)
+            {
+                // Another program may have written a file under the name since, without a look in between: the item is that one's now.
+                _sentToBin.RemoveWhere(IsListed);
+                foreach (var item in asked.Where(IsListed)) _movedTo.Remove(item);
+            }
+        }
+
+        void OnBin(string path, bool isSent)
+        {
+            if (!byPath.TryGetValue(path, out var item)) return;
+
+            lock (_gate)
+            {
+                if (isSent)
+                {
+                    taken.Add(item);
+                    _sentToBin.Add(item);
+                    if (target is not null) _movedTo[item] = target;
+                }
+                else
+                {
+                    taken.Remove(item);
+                    _sentToBin.Remove(item);
+                    _movedTo.Remove(item);
+                }
+            }
         }
     }
 
@@ -516,6 +581,36 @@ public sealed class GallerySession(
     {
         ArgumentNullException.ThrowIfNull(item);
         return modes.Mode == ContentMode.Sfw && (!_knowledge.IsKnown || item.WhyNotKnown is not null || item.Verdict.IsNsfw);
+    }
+
+    // Where the files went that this window moved into a dataset (#80), each from right before its original is deleted, as _sentToBin. Under the lock.
+    private readonly Dictionary<GalleryItem, GalleryTarget> _movedTo = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The second half of a move into a dataset (#80): these files are in <paramref name="target"/> now, and their originals go to the Recycle
+    /// Bin. It is <see cref="DeleteAsync"/> with all its rules, so an original that SFW mode or a filter hides by now stays. On the window's
+    /// own thread.
+    /// </summary>
+    /// <param name="items">Only files that have arrived.</param>
+    public async Task<GalleryMoveResult> TakeOriginalsAwayAsync(
+        IReadOnlyList<GalleryItem> items, GalleryTarget target, IProgress<FileProgress>? progress = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(target);
+
+        var (taken, refused) = await DeleteAsync(items, target, progress, ct);
+        var listed = Volatile.Read(ref _items);
+        string[] others = [.. items.Except(refused).Where(i => !taken.Contains(i) && listed.ContainsKey(i.Key)).Select(i => i.Key)];
+
+        // Off the window's thread: it asks the disk.
+        var left = await Task.Run(() => others.Count(File.Exists), CancellationToken.None);
+        return new GalleryMoveResult(taken.Count, refused, left);
+    }
+
+    /// <summary>The dataset this window moved the file into; null: none. Asked of one that is not listed any more.</summary>
+    public GalleryTarget? MovedTo(GalleryItem item)
+    {
+        lock (_gate) return _movedTo.GetValueOrDefault(item);
     }
 
     private sealed class Counted(Action<int> report) : IProgress<int>
@@ -698,6 +793,16 @@ public sealed class GallerySession(
 
     // Never disposed: it holds nothing, and a read may still give it back.
     private readonly SemaphoreSlim _generationTurn = new(1);
+
+    /// <summary>
+    /// The item the file at this path has by now, which is the one that is judged; the given one when the path is not listed. A file that was gone for
+    /// a look and came back has another item than before.
+    /// </summary>
+    public GalleryItem AsListedNow(GalleryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return Volatile.Read(ref _items).GetValueOrDefault(item.Key) ?? item;
+    }
 
     /// <summary>Whether the file of this item is still in the gallery folders.</summary>
     public bool IsListed(GalleryItem item)
