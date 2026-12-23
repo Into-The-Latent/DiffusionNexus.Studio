@@ -21,7 +21,7 @@ public class FileDragTests
     {
         string[] files = [@"D:\b ä.png", @"C:\a.png", @"C:\c.mp4"];
 
-        Drag().Start(files, Picture).Should().BeTrue();
+        Drag().Start(files, Picture).Should().Be(FileDragResult.Started);
 
         var call = _calls.Should().ContainSingle().Subject;
         call.Files.Should().Equal(files);
@@ -32,7 +32,7 @@ public class FileDragTests
     [Fact]
     public void WithoutAWindow_NothingIsCalled()
     {
-        Drag(hasWindow: false).Start([@"C:\a.png"], Picture).Should().BeFalse();
+        Drag(hasWindow: false).Start([@"C:\a.png"], Picture).Should().Be(FileDragResult.NotPossible);
 
         _calls.Should().BeEmpty();
         _asked.Should().Be(0, "the mouse is not Studio's to ask for either");
@@ -42,7 +42,7 @@ public class FileDragTests
     [Fact]
     public void WhenTheButtonIsUpByThen_NothingIsCalled()
     {
-        Drag(isButtonDown: false).Start([@"C:\a.png"], Picture).Should().BeFalse();
+        Drag(isButtonDown: false).Start([@"C:\a.png"], Picture).Should().Be(FileDragResult.NotPossible);
 
         _calls.Should().BeEmpty();
         _asked.Should().Be(1);
@@ -51,7 +51,7 @@ public class FileDragTests
     [Fact]
     public void WithoutAFile_NothingIsCalled()
     {
-        Drag().Start([], Picture).Should().BeFalse();
+        Drag().Start([], Picture).Should().Be(FileDragResult.NotPossible);
 
         _calls.Should().BeEmpty();
     }
@@ -59,8 +59,8 @@ public class FileDragTests
     [Fact]
     public void WhenTheBridgeIsGone_NothingWasStarted()
     {
-        new ElectronFileDrag(() => true, () => true, (_, _) => throw new InvalidOperationException("no bridge")).Start([@"C:\a.png"], Picture).Should().BeFalse();
-        new ElectronFileDrag(() => throw new InvalidOperationException("no bridge"), () => true, (_, _) => { }).Start([@"C:\a.png"], Picture).Should().BeFalse();
+        new ElectronFileDrag(() => true, () => true, (_, _) => throw new InvalidOperationException("no bridge")).Start([@"C:\a.png"], Picture).Should().Be(FileDragResult.NotPossible);
+        new ElectronFileDrag(() => throw new InvalidOperationException("no bridge"), () => true, (_, _) => { }).Start([@"C:\a.png"], Picture).Should().Be(FileDragResult.NotPossible);
     }
 
     // The hook takes no more than 5,000, and a message of more than 1,000,000 bytes ends Electron.NET's connection.
@@ -73,16 +73,21 @@ public class FileDragTests
     {
         var file = @"C:\" + new string('x', length - 3);
 
-        Drag().Start([.. Enumerable.Repeat(file, count)], Picture).Should().Be(isSent);
+        Drag().Start([.. Enumerable.Repeat(file, count)], Picture).Should().Be(isSent ? FileDragResult.Started : FileDragResult.TooMany);
 
         _calls.Should().HaveCount(isSent ? 1 : 0);
     }
 
+    // Nobody can drag anything there, few files or many: the page says nothing.
+    [Fact]
+    public void WithoutAWindow_TooManyIsNoAnswer() =>
+        Drag(hasWindow: false).Start([.. Enumerable.Repeat(@"C:\a.png", 5001)], Picture).Should().Be(FileDragResult.NotPossible);
+
     // Each of these letters may take six bytes on the way.
     [Fact]
     public void TheLengthThatCounts_IsTheOneOnTheWay() =>
-        Drag().Start([.. Enumerable.Repeat(@"C:\" + new string('ä', 200), 1000)], Picture).Should().BeFalse();
+        Drag().Start([.. Enumerable.Repeat(@"C:\" + new string('ä', 200), 1000)], Picture).Should().Be(FileDragResult.TooMany);
 
     [Fact]
-    public void OutsideElectron_NothingIsDragged() => new NullFileDrag().Start([@"C:\a.png"], Picture).Should().BeFalse();
+    public void OutsideElectron_NothingIsDragged() => new NullFileDrag().Start([@"C:\a.png"], Picture).Should().Be(FileDragResult.NotPossible);
 }

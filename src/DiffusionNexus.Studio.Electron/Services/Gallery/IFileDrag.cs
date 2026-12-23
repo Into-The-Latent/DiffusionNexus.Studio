@@ -2,14 +2,27 @@ using System.Text.Json;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 
+/// <summary>What came of asking for a drag.</summary>
+public enum FileDragResult
+{
+    /// <summary>Electron was asked. Whether it could is never known here.</summary>
+    Started,
+
+    /// <summary>The list is longer than one drag can take: the user can do something about it, so the page says it.</summary>
+    TooMany,
+
+    /// <summary>No window, no mouse button down any more, or no way to Electron. Nothing the user could do, and nothing is said.</summary>
+    NotPossible
+}
+
 /// <summary>Drags files out of Studio's window into another program (#81): the files themselves, as Explorer does.</summary>
 public interface IFileDrag
 {
     /// <summary>Starts the drag. The mouse button is down: it goes on from where the mouse is.</summary>
     /// <param name="paths">Full paths, in the order they are to have.</param>
     /// <param name="picturePng">The picture beside the mouse, a PNG.</param>
-    /// <returns>False: no drag was started. Never throws. True: Electron was asked; whether it could is never known here.</returns>
-    bool Start(IReadOnlyList<string> paths, byte[] picturePng);
+    /// <returns>Never throws.</returns>
+    FileDragResult Start(IReadOnlyList<string> paths, byte[] picturePng);
 }
 
 /// <summary>
@@ -42,33 +55,34 @@ public sealed class ElectronFileDrag : IFileDrag
     internal ElectronFileDrag(Func<bool> hasWindow, Func<bool> isButtonDown, Action<string[], string> call) =>
         (_hasWindow, _isButtonDown, _call) = (hasWindow, isButtonDown, call);
 
-    public bool Start(IReadOnlyList<string> paths, byte[] picturePng)
+    public FileDragResult Start(IReadOnlyList<string> paths, byte[] picturePng)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(picturePng);
-        if (paths.Count is 0 or > MostFiles) return false;
+        if (paths.Count == 0) return FileDragResult.NotPossible;
 
         try
         {
-            if (!_hasWindow()) return false;
+            if (!_hasWindow()) return FileDragResult.NotPossible;
+            if (paths.Count > MostFiles) return FileDragResult.TooMany;
 
             string[] files = [.. paths];
             var picture = "data:image/png;base64," + Convert.ToBase64String(picturePng);
 
             // As it is written on the way: a backslash takes two bytes there, a letter with an accent up to six.
-            if (JsonSerializer.SerializeToUtf8Bytes(files).Length + picture.Length > MostBytes) return false;
+            if (JsonSerializer.SerializeToUtf8Bytes(files).Length + picture.Length > MostBytes) return FileDragResult.TooMany;
 
             // Last, right before the call (review round 1): the way here took a moment. A drag that starts with no button down is dropped at
             // once, on whatever is under the mouse by then, where the user never meant to drop anything.
-            if (!_isButtonDown()) return false;
+            if (!_isButtonDown()) return FileDragResult.NotPossible;
 
             _call(files, picture);
-            return true;
+            return FileDragResult.Started;
         }
         catch (Exception)
         {
             // The bridge to Electron is gone.
-            return false;
+            return FileDragResult.NotPossible;
         }
     }
 
@@ -79,5 +93,5 @@ public sealed class ElectronFileDrag : IFileDrag
 /// <summary>Outside Electron (a browser during development, tests): nothing is dragged.</summary>
 public sealed class NullFileDrag : IFileDrag
 {
-    public bool Start(IReadOnlyList<string> paths, byte[] picturePng) => false;
+    public FileDragResult Start(IReadOnlyList<string> paths, byte[] picturePng) => FileDragResult.NotPossible;
 }

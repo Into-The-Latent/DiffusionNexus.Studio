@@ -240,6 +240,10 @@
         {
             <p class="ga-copied" role="status">@copied.Text</p>
         }
+        @if (_tooManyIn is { } tooManyIn && ReferenceEquals(tooManyIn, view.Shown))
+        {
+            <p class="ga-too-many" role="status">@GalleryWords.TooManyToDragText</p>
+        }
         @if (AddedIn(view) is { } added)
         {
             <p class="ga-added" role="status">
@@ -657,7 +661,7 @@
     }
 
     // The selection is another one.
-    private void ForgetNotes() => (_copied, _added) = (null, null);
+    private void ForgetNotes() => (_copied, _added, _tooManyIn) = (null, null, null);
 
     // ---------- copying (#79) ----------
 
@@ -688,12 +692,16 @@
     // Without a receiver, as _gridKey: a drag changes nothing on the page.
     private EventCallback<GalleryItem> _dragOut;
 
+    // The list in which the last drag was one of too many files; null: it was not. The note goes as the one about Ctrl+C does.
+    private IReadOnlyList<GalleryItem>? _tooManyIn;
+
     // One is on its way to Electron.
     private bool _isStartingDrag;
 
     /// <summary>
     /// The user drags a tile: its file goes to whatever program it is dropped on, with the whole selection when it is selected. Nothing is
-    /// said, also when nothing could be started: a drag that does not start is its own message.
+    /// said, also when nothing could be started: a drag that does not start is its own message. But for one of too many files: after "Select
+    /// all" it would look broken, and nobody could guess the limit (review round 1).
     /// </summary>
     private async Task DragOutAsync(GalleryItem item)
     {
@@ -714,7 +722,12 @@
             // blur: asking for them asks for the view, and only that brings the blur up to date after a switch in another window (review round 1).
             if (_disposed || !DraggedWith(item).SequenceEqual(files) || (item.IsBlurred && !isBlurred)) return;
 
-            FileDrag.Start([.. files.Select(i => i.Key)], picture);
+            var tooManyIn = FileDrag.Start([.. files.Select(i => i.Key)], picture) == FileDragResult.TooMany ? Session.View?.Shown : null;
+            if (ReferenceEquals(tooManyIn, _tooManyIn)) return;
+
+            // The grid's callback draws nothing by itself.
+            _tooManyIn = tooManyIn;
+            StateHasChanged();
         }
         finally
         {

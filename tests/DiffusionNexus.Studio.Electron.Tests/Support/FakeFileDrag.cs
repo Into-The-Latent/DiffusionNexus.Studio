@@ -7,12 +7,12 @@ internal sealed class FakeFileDrag : IFileDrag
 {
     public List<(IReadOnlyList<string> Paths, byte[] Picture)> Started { get; } = [];
 
-    /// <summary>When set, no drag can be started.</summary>
-    public bool Refuses { get; set; }
+    /// <summary>What the next ones are answered with.</summary>
+    public FileDragResult Answer { get; set; }
 
-    public bool Start(IReadOnlyList<string> paths, byte[] picturePng)
+    public FileDragResult Start(IReadOnlyList<string> paths, byte[] picturePng)
     {
         Started.Add((paths, picturePng));
-        return !Refuses;
+        return Answer;
     }
 }

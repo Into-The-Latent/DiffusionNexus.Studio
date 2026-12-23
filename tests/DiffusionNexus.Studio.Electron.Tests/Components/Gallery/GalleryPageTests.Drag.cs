@@ -181,7 +181,7 @@ public partial class GalleryPageTests
         Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
         var grid = cut.FindComponent<SelectableGrid<GalleryItem>>();
         var (markup, renders, shown, looks) = (cut.Markup, grid.RenderCount, Session.View!.Shown, _settings.LoadCalls);
-        _drag.Refuses = true;
+        _drag.Answer = FileDragResult.NotPossible;
 
         await Drag(cut, "old.png");
         await Drag(cut, "first.png");
@@ -193,6 +193,50 @@ public partial class GalleryPageTests
         shown.Should().OnlyContain(i => File.Exists(i.Key));
         Selected.Should().BeEquivalentTo("today.png", "old.png");
         Docked.Session.Should().BeNull();
+    }
+
+    // Review round 1: "Select all" and a drag in a big gallery did nothing and said nothing.
+    [Fact]
+    public async Task ADragOfTooManyFiles_SaysSo_UntilTheSelectionChanges()
+    {
+        var cut = RenderEight();
+        PressKey(cut, "a", ctrl: true);
+        _drag.Answer = FileDragResult.TooMany;
+
+        await Drag(cut, "old.png");
+
+        Eventually(cut, () => Note(cut, ".ga-too-many").Should().Be("Too many files for one drag. Select fewer: 5,000 at most, fewer when their paths are long."));
+        cut.Find(".ga-notes .ga-too-many").GetAttribute("role").Should().Be("status");
+        Selected.Should().HaveCount(8);
+        await Refreshed(cut);
+        await cut.InvokeAsync(() => { });
+        cut.FindAll(".ga-too-many").Should().ContainSingle("a look that finds nothing new leaves it");
+
+        Do(cut, () => cut.Find(".sgrid").MouseDown());
+        SelectTile(cut, 0, 1);
+        Eventually(cut, () => cut.FindAll(".ga-too-many").Should().BeEmpty());
+    }
+
+    [Fact]
+    public async Task TheNoteAboutTooMany_GoesWithADragThatStarts_AndWithAnotherList()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "clip.mp4");
+        _drag.Answer = FileDragResult.TooMany;
+        await Drag(cut, "today.png");
+        Eventually(cut, () => cut.FindAll(".ga-too-many").Should().ContainSingle());
+
+        _drag.Answer = FileDragResult.Started;
+        await Drag(cut, "old.png");
+        Eventually(cut, () => cut.FindAll(".ga-too-many").Should().BeEmpty());
+
+        _drag.Answer = FileDragResult.TooMany;
+        await Drag(cut, "today.png");
+        Eventually(cut, () => cut.FindAll(".ga-too-many").Should().ContainSingle());
+        _fixture.Created(_fixture.Picture("newest.png"), "2026-12-22 11:00");
+        await Refreshed(cut);
+        Eventually(cut, () => Names(cut).Should().Contain("newest.png"));
+        cut.FindAll(".ga-too-many").Should().BeEmpty();
     }
 
     // The button is let go of over the tile: the browser sends a click for it.

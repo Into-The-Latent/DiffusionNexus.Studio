@@ -18,7 +18,7 @@ public sealed class DragPicture
 
     private static readonly SKColor Dark = new(0x24, 0x28, 0x31);
     private static readonly SKColor Edge = new(0xFF, 0xFF, 0xFF, 0xB0);
-    
+
     // --accent of app.css.
     private static readonly SKColor Accent = new(0x1F, 0xB8, 0xA6);
 
