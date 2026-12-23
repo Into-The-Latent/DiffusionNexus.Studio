@@ -253,6 +253,29 @@ public partial class GalleryPageTests
         await Drag(cut, "sensitive.png");
     }
 
+    // Review round 1: another window switched the mode, and this one has not heard of it yet. The blur is only brought up to date by whoever asks
+    // for the view, and the page read it before: the sharp picture was beside the mouse in SFW mode.
+    [Fact]
+    public async Task ASwitchThisWindowHasNotHeardOf_StopsTheDragOfAFileNobodyHasChecked()
+    {
+        var preview = _dragPreview = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        FiveFiles();
+        var cut = RenderWithTiles(5);
+        Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
+        var (item, sharp) = (Item("new.png"), await Services.GetRequiredService<DatasetPreviews>().GetAsync(Item("new.png").File.Media));
+        await cut.InvokeAsync(() => Tile(cut, "new.png").DragStart());
+
+        // Without the event.
+        _mode.Mode = ContentMode.Sfw;
+        item.IsBlurred.Should().BeFalse("nobody has asked for the view since");
+        preview.SetResult(sharp);
+        await Task.Delay(200);
+        await cut.InvokeAsync(() => { });
+
+        _drag.Started.Should().BeEmpty();
+        item.IsBlurred.Should().BeTrue();
+    }
+
     [Theory]
     [InlineData(".ga-star")]
     [InlineData(".ga-show")]

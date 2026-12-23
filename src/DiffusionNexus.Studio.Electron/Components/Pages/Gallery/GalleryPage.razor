@@ -710,8 +710,9 @@
             var isBlurred = item.IsBlurred;
             var picture = await DragPictures.MakeAsync(media, isBlurred, files.Count);
 
-            // The picture took a moment. SFW mode may hide one of them by now, or blur the one that is in the picture.
-            if (_disposed || (item.IsBlurred && !isBlurred) || !DraggedWith(item).SequenceEqual(files)) return;
+            // The picture took a moment. SFW mode may hide one of them by now, or blur the one that is in the picture. First the files, then the
+            // blur: asking for them asks for the view, and only that brings the blur up to date after a switch in another window (review round 1).
+            if (_disposed || !DraggedWith(item).SequenceEqual(files) || (item.IsBlurred && !isBlurred)) return;
 
             FileDrag.Start([.. files.Select(i => i.Key)], picture);
         }
