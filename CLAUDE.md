@@ -358,7 +358,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     Electron starts the .NET part (the installed app); otherwise the pattern `electronAuthToken=` has to do. So whoever handles a secret
     registers it, and hands no foreign text to the log that may hold one.
   - A change of them is held by `LogSecretPatternsTests`: every form with every surrounding leaves nothing of the value, a table of ordinary
-    texts comes out unchanged, JSON stays JSON, and 2 million hostile characters take no time. `STUDIO_TESTS_ALL_SECRETS=1` tries all 30 million.
+    texts comes out unchanged, JSON stays JSON, and the work for a hostile text grows no faster than its length (in processor cycles, `ThreadWork`). `STUDIO_TESTS_ALL_SECRETS=1` tries all 30 million.
   - A text longer than a million characters is cut before it is looked through, and its end goes, where half a key may be left.
 - **Never log under a lock that a page may want,** though the log itself neither waits nor throws: it puts the line into memory, and a page
   draws it from a timer (`RedrawLimit`, at most four times a second), never on the thread that logged.
@@ -375,6 +375,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   listeners write on the caller's thread, one of them into Windows' event log.
 - **A test of a feature's lines** uses `TestLog` (one file, linked into every test project): the line is there, `NoMessageHolds(…)` the names,
   and the name is in the detail.
+- **No test of it counts on the PC's speed** (all projects run side by side): no limit in seconds as an assertion, no sleep for a background. A
+  `LogFile` in a test has `InBackground = false`, and the test takes the background's turns (`Turn`). Where a real background or a page has to
+  be waited for, the wait ends with what it waits for, and its limit (a minute or two) only ends a test that hangs (`PatientWaits`, `Wait.Until`).
 - **"Copy" cuts at 900,000 bytes:** a longer message ends the connection to Electron (#81).
 
 ## Library data

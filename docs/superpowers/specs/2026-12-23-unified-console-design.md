@@ -120,6 +120,16 @@ a file that survives a crash.
   - Electron's token is known by its value only when Electron starts the .NET part, as in the installed app. The other way round only the pattern
     `electronAuthToken=` covers it.
 
+### Tests on a busy PC
+
+- Two tests failed when all projects ran at once in Release. One had a limit of 3 seconds, which only said how busy the PC was. The other read the
+  file while the background had made its folder and not yet the file.
+- The long texts are measured by the work now: the processor cycles of the thread, for a text and for one 16 times as long. A limit of 64 times
+  lies in the middle between right (16) and "looks at everything again and again" (256). Counting the characters our own code looks at was the
+  other way; it would not see a pattern that goes back and forth.
+- The slowest hostile text (`eyJa.eyJeyJ…`) takes 318 ms for a million characters and 676 ms for two, alone in Release; the next one 291 and 606.
+- The tests of the file take the background's turns themselves (`LogFile.Turn`).
+
 ### Known limits
 
 - Decision 9's features have lines; the others get theirs when they are next touched.
