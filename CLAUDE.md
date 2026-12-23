@@ -247,7 +247,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     CFG, guidance and denoise have up to three decimals and no zeros nobody wrote; `NaN` and infinities are no value
     (`GenerationInfo.IsNumber`). `GenerationLora.Weights` comes ready for the screen ("0.80").
   - "Send To…" (#80) gives the viewer the keyboard focus before it asks the page: the menu's entry is gone by then, and a dialog gives the focus
-    back to what had it when it opened.
+    back to what had it when it opened. It is about the picture it was clicked on: when another one is on screen after that, nothing is sent.
   - An item that is an `IDeletableItem` has "Delete…" and key Delete in the viewer (datasets, and the Gallery since #79). They only ask; the page's
     dialog lies above the docked viewer, and for an undocked one the main window comes to the front.
   - `CopyButton` says "Copied", or "Not copied" when the clipboard throws: an error nobody catches in an event handler stops the window.
@@ -412,6 +412,9 @@ same format**: both apps work on them side by side. There is no database and no 
   - A change is whole or not at all. A new version is copied into `.new-version-…` and renamed when complete; an old dataset
     without version folders is moved into `V1` only after that.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
+  - **Whether two paths are one file is `FileIdentity.IsSameFile`'s answer** (`Core/Files`, #80: Windows' volume and file number), never a comparison of the
+    texts, wherever a file is replaced or deleted because there is another one: through a junction, a `subst` drive or a share one file has several
+    paths. A picture never takes its own place: "Override" of a file by itself counts as ignored. When a file cannot be opened the answer is no.
   - **`ImportResult.Arrived`** (#80) holds the source paths of the pictures and videos that are in the version now, whatever their name there: not
     what was ignored, failed or not reached. Whoever moves files deletes these originals and no others.
 - **Deleting and replacing go through `IRecycleBin`, never `File.Delete`** (Electron's `trashItem`: it refuses what the bin cannot
@@ -665,14 +668,20 @@ index file, and reading writes nothing into them.
   - After "Add" the folders are read once more before anything is changed, and the choice stays the one that was clicked: when it is gone, that is said, and
     nothing goes into another version. A new version is made then, not when it is picked; it counts as made from the newest one shown.
   - **A version that gets an NSFW file** (`GalleryItem.Verdict`: a mark or a rating; "not checked" is not) **is marked NSFW before the first file
-    arrives.** When it cannot be marked, nothing is added. When none of the NSFW files arrived, a mark made here is taken back, also when the
-    page was left; one that was there before never is, which is why the folders are read again first. A new dataset gets its mark in
+    arrives.** When it cannot be marked, nothing is added. **At the end the files that arrived are judged again** (`SettleMarkAsync`, review round 1): one
+    may have been marked, or its rating become known, only after "Add", and the version is marked then. A mark made here is taken back only when none
+    of them is NSFW, neither at "Add" nor by now, also when the page was left (it waits for an import that runs); one that was there before never is,
+    which is why the folders are read again first. A new dataset gets its mark in
     `NewDatasetDialog` (`MustBeNsfw`: the tick is set and fixed), and keeps it.
   - **A switch to SFW mode that hides one of the files, or the version, takes the dialog away at once.** An import that runs stops before its next
     file; what has arrived is counted, and neither named nor offered ("Open dataset").
   - **"Move" is a copy, then `GallerySession.TakeOriginalsAwayAsync` for exactly the files in `ImportResult.Arrived`:** `DeleteAsync` with all its
-    rules, so the star and the mark go with the original, and one that is hidden by then stays. Never a delete of its own. A file that lies in
-    the chosen version already is not handed over: its "original" is the version's own picture.
+    rules, so the star and the mark go with the original, and one that is hidden by then stays. Never a delete of its own.
+    - **An original is deleted only when it is another file than the version's own, and still the file that was handed over** (review round 1). A
+      gallery folder may lead to the version through a link: paths are no answer, `FileIdentity` is. A file that is in the version already is not handed
+      over, and right before the originals go they are compared with every file of the version's folder once more. One whose size or time is not that
+      of "Add" stays, and the note says so.
+  - What went wrong with "Add" is shown only in the content mode it was clicked in: the sentence may hold the path of a dataset another mode hides.
   - The page's note goes when the user changes something (the mode, the toolbar, the search, the selection), **not with another list of files:** a
     look follows every move, and the note may say what went wrong. The viewer says where a moved picture went (`MovedTo`, asked by `WhyGone`),
     but no dataset that SFW mode hides.

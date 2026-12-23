@@ -641,7 +641,10 @@ As built (2026-12-23): as planned. What differs from the old app:
   marked NSFW meanwhile keeps its mark whatever becomes of the files.
 - While Studio's library cannot be asked, the dialog says that nobody can tell which of the files are NSFW, so the version is not marked for them.
 - A new dataset made for NSFW files keeps its mark also when none of them arrives: it was NSFW from its first moment.
-- "Move" into the version a file lies in already (a gallery folder may hold the datasets) leaves that file alone and counts it: "1 in this version already".
+- "Move" into the version a file lies in already (a gallery folder may hold the datasets, or lead to one through a link) leaves that file alone and counts it: "1
+  in this version already". The viewer says "{name} is in that version already."
+- A move leaves an original whose size or time is not that of "Add" any more: "1 file changed while it was added and is still in your gallery." What is there now may
+  be in no dataset.
 - After a copy from the viewer it says "{name} was added to the dataset." there, without the dataset's name, because that note may outlast a switch to SFW
   mode. Why something failed is on the page.
 - The arrow keys went to the grid behind the viewer after a dialog that was opened from its "Send To…" (found by the headless check).
@@ -666,11 +669,26 @@ The names, sizes, times and contents of all gallery files were the same before a
 Known limits:
 
 - A move needs room for both files for a moment, also on one drive, and the originals can be found in the Recycle Bin.
-- An original that was saved over between its copy and its turn goes to the Recycle Bin as it is then; the dataset has the one before.
+- The originals are looked at once, when all copies are there. One that is saved over after that, while the ones before it go to the Recycle Bin, goes there as it is
+  then, as with "Delete…".
+- A file that another program holds open for itself alone cannot be asked which file it is: then its path alone says whether it is the version's own.
+- A picture that is marked or rated NSFW after everything is done does not mark the version.
 - A caption file beside a gallery picture is not taken along, and stays behind when the picture is moved.
 - When Studio is closed while the question about names is open, the version keeps the mark that was made for it.
 - Two windows that add to one version at the same time: a mark that one of them takes back is gone for the other's files too.
 - "Training run" as a destination and the other "Send to" pages are not in this issue.
+
+Review round 1 (2026-12-23):
+
+- **A move emptied the version when the gallery showed its folder through a link.** By its path the version's picture looked like another file: "Override" wrote its
+  copy over it, and the move deleted that copy as the original. With "Rename" the version's own picture went to the Recycle Bin. Windows is asked now which file a
+  path leads to, in the import, in the dataset page's "Replace" and in the move, and once more right before the originals go.
+- **A version could hold an NSFW picture and stay safe:** one that was marked while the question about the names was open or while the files were added, or whose
+  rating the library knew only then. The files that arrived are judged again at the end.
+- **The newer picture went to the Recycle Bin** when one was saved over between its copy and its turn, and the dataset had the one before. It stays now.
+- In SFW mode the dialog still showed why adding to an NSFW dataset had failed, with its path, after a switch from NSFW mode.
+- A file that somebody else deleted during a move was said to be still in the gallery.
+- The viewer said "was not added" of a picture that is in that version already, and "Send To…" could be about the next picture when the user moved on in the same moment.
 
 ### #81 to #84
 
