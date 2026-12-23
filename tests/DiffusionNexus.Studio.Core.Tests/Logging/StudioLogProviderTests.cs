@@ -132,7 +132,35 @@ public class StudioLogProviderTests
 
         logger.Invoking(l => l.Log(LogLevel.Error, default, "x", null, (_, _) => throw new InvalidOperationException())).Should().NotThrow();
         logger.Invoking(l => l.Error("x", new Unprintable())).Should().NotThrow();
-        (Line.Message, Line.Detail).Should().Be(("x", typeof(Unprintable).FullName), "that something failed is still said");
+        _log.Lines.Select(l => (l.Message, l.Detail)).Should().Equal(
+            [("A log line could not be written.", null), ("x", typeof(Unprintable).FullName)], "that something failed is still said");
+    }
+
+    // Whoever writes a line wrong does so again and again.
+    [Fact]
+    public void ALineThatCannotBeWritten_LeavesATrace_OnceAMinute()
+    {
+        var logger = Logger("Library.Thing");
+        void Fail() => logger.Log(LogLevel.Error, default, "secret name", null, (_, _) => throw new InvalidOperationException("secret name"));
+
+        for (var i = 0; i < 5; i++) Fail();
+        Line.Should().Be(new LogLine(1, _clock.GetUtcNow(), LineLevel.Warning, "Thing", "A log line could not be written."));
+
+        _clock.Now += TimeSpan.FromSeconds(59);
+        Fail();
+        _log.Lines.Should().HaveCount(1);
+        _clock.Now += TimeSpan.FromSeconds(1);
+        Fail();
+        _log.Lines.Should().HaveCount(2);
+    }
+
+    // A server's whole answer in an exception: a line says that something is missing, also when little is left of it.
+    [Fact]
+    public void AHugeDetail_IsSaidToBeCut()
+    {
+        Logger().Info("x", "api_key=" + new string('a', 2_000_000));
+
+        Line.Detail.Should().EndWith("… (cut)").And.NotContain("aaa");
     }
 
     // Windows' event log and the console listen too: Studio's names are not theirs.

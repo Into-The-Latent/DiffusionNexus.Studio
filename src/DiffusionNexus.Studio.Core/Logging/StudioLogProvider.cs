@@ -88,13 +88,37 @@ public sealed class StudioLogProvider(StudioLog log, LogSecrets secrets, TimePro
     {
         var line = LevelOf(level);
         var message = note is null ? ForeignMessage(category, line) : OneLine(secrets.Redact(note.Message));
-        var detail = secrets.Redact(Joined(note is null ? text : note.Detail, note?.Exception ?? exception));
+        var whole = Joined(note is null ? text : note.Detail, note?.Exception ?? exception);
+        var detail = secrets.Redact(whole);
 
         // Cut after the keys are gone: half a key would not be found.
         if (detail?.Length > LongestDetail)
             detail = string.Concat(detail.AsSpan(0, LongestDetail), "\n… (cut)");
+        else if (whole?.Length > LogSecrets.LongestText)
+            detail += "\n… (cut)";
 
         log.Add(clock.GetUtcNow(), line, ShortName(category), message, detail);
+    }
+
+    // A line that is missing leaves a trace, at most once a minute: whoever writes it wrong does so again and again.
+    private long _lostSaid;
+
+    private void SayLost(string category)
+    {
+        try
+        {
+            var now = clock.GetTimestamp();
+            var last = Interlocked.Read(ref _lostSaid);
+            if (last != 0 && clock.GetElapsedTime(last, now) < TimeSpan.FromMinutes(1)) return;
+
+            // Of two at once only one says it.
+            if (Interlocked.CompareExchange(ref _lostSaid, now, last) == last)
+                log.Add(clock.GetUtcNow(), LineLevel.Warning, ShortName(category), "A log line could not be written.");
+        }
+        catch (Exception)
+        {
+            // Then nothing can be said at all.
+        }
     }
 
     private static string OneLine(string message) => message.ReplaceLineEndings(" ");
@@ -140,6 +164,7 @@ public sealed class StudioLogProvider(StudioLog log, LogSecrets secrets, TimePro
             catch (Exception)
             {
                 // A text that cannot be made (a foreign ToString that throws) must not break the feature that logged it.
+                provider.SayLost(category);
             }
         }
     }

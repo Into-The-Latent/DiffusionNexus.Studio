@@ -58,6 +58,40 @@ public class LogSecretsTests
         _secrets.Redact("abc   def").Should().Be("abc   def");
     }
 
+    // The cut at a million characters may go right through a key. Wherever it does, no part of it is left.
+    [Theory]
+    [InlineData(20)]
+    [InlineData(700)]
+    [InlineData(3000)]
+    public void AKeyThatLiesAcrossTheCut_LeavesNothingOfItself(int length)
+    {
+        var key = string.Concat(Enumerable.Range(0, length).Select(i => (char)('A' + i % 26)));
+        _secrets.Register(key);
+        _secrets.Register("another key");
+        foreach (var before in new[] { 1, 5, 11, length / 2, length - 1, length })
+        {
+            var text = new string('.', LogSecrets.LongestText - before) + key + " and more";
+
+            var redacted = _secrets.Redact(text);
+
+            redacted.Should().NotContainAny("A", "B", "Z");
+            redacted.Length.Should().BeInRange(LogSecrets.LongestText - 2 * Math.Max(512, length) - 3, LogSecrets.LongestText);
+        }
+
+        _secrets.Redact(new string('.', LogSecrets.LongestText)).Should().HaveLength(LogSecrets.LongestText, "that one is not cut");
+    }
+
+    [Theory]
+    [InlineData("/electronAuthToken=s3cr3t-token")]
+    [InlineData("--electronauthtoken=s3cr3t-token")]
+    [InlineData("/electronAuthToken=\"s3cr3t-token\"")]
+    public void ElectronsToken_IsKnownByItsValue(string argument)
+    {
+        _secrets.RegisterFrom(["C:\\Studio.exe", "/electronPort=8000", argument]);
+
+        _secrets.Redact("refused s3cr3t-token at port 8000").Should().Be("refused *** at port 8000");
+    }
+
     [Fact]
     public void NoText_IsNoText()
     {
