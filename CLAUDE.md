@@ -246,6 +246,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     no panel. A row only for what was read, never an "unknown"; blank text is nothing; `Note` is one sentence in place of all rows.
     CFG, guidance and denoise have up to three decimals and no zeros nobody wrote; `NaN` and infinities are no value
     (`GenerationInfo.IsNumber`). `GenerationLora.Weights` comes ready for the screen ("0.80").
+  - "Send To…" (#80) gives the viewer the keyboard focus before it asks the page: the menu's entry is gone by then, and a dialog gives the focus
+    back to what had it when it opened.
   - An item that is an `IDeletableItem` has "Delete…" and key Delete in the viewer (datasets, and the Gallery since #79). They only ask; the page's
     dialog lies above the docked viewer, and for an undocked one the main window comes to the front.
   - `CopyButton` says "Copied", or "Not copied" when the clipboard throws: an error nobody catches in an event handler stops the window.
@@ -410,6 +412,8 @@ same format**: both apps work on them side by side. There is no database and no 
   - A change is whole or not at all. A new version is copied into `.new-version-…` and renamed when complete; an old dataset
     without version folders is moved into `V1` only after that.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
+  - **`ImportResult.Arrived`** (#80) holds the source paths of the pictures and videos that are in the version now, whatever their name there: not
+    what was ignored, failed or not reached. Whoever moves files deletes these originals and no others.
 - **Deleting and replacing go through `IRecycleBin`, never `File.Delete`** (Electron's `trashItem`: it refuses what the bin cannot
   take, where .NET's call deletes it for good). False means nothing was deleted. Deleting for good is a second question.
   - Electron.NET's answer does not name its item, so `ElectronRecycleBin` asks one at a time.
@@ -652,7 +656,26 @@ index file, and reading writes nothing into them.
     not run: the page then gets the Electron classes, not the `Null…` ones. Their calls end nowhere, because nobody is at the other end, but
     Windows' clipboard needs no Electron. `ElectronClipboard` therefore asks for a window of Studio's first. **Any new call that goes to Windows
     itself needs the same guard.**
-- Not there yet: "Add to" (#80).
+- **Adding to a dataset** (#80, plan `docs/superpowers/plans/2026-12-23-gallery-add-to-dataset.md`): "Add to dataset…" in the bar and "Send To… →
+  Dataset" in the viewer open `AddToDatasetDialog`. It asks where (a dataset or a new one, a version or a new one) and whether to copy or to
+  move; **the adding is the datasets' own `AddPicturesDialog` and `DatasetImport`, never a second way.** Only the pictures and videos are handed
+  over; a `.txt` beside one is not looked for.
+  - The datasets and versions offered are what `ContentRules.Filter` leaves of the one list, as on the Datasets page. Only the files that are shown
+    at "Add" are added.
+  - After "Add" the folders are read once more before anything is changed, and the choice stays the one that was clicked: when it is gone, that is said, and
+    nothing goes into another version. A new version is made then, not when it is picked; it counts as made from the newest one shown.
+  - **A version that gets an NSFW file** (`GalleryItem.Verdict`: a mark or a rating; "not checked" is not) **is marked NSFW before the first file
+    arrives.** When it cannot be marked, nothing is added. When none of the NSFW files arrived, a mark made here is taken back, also when the
+    page was left; one that was there before never is, which is why the folders are read again first. A new dataset gets its mark in
+    `NewDatasetDialog` (`MustBeNsfw`: the tick is set and fixed), and keeps it.
+  - **A switch to SFW mode that hides one of the files, or the version, takes the dialog away at once.** An import that runs stops before its next
+    file; what has arrived is counted, and neither named nor offered ("Open dataset").
+  - **"Move" is a copy, then `GallerySession.TakeOriginalsAwayAsync` for exactly the files in `ImportResult.Arrived`:** `DeleteAsync` with all its
+    rules, so the star and the mark go with the original, and one that is hidden by then stays. Never a delete of its own. A file that lies in
+    the chosen version already is not handed over: its "original" is the version's own picture.
+  - The page's note goes when the user changes something (the mode, the toolbar, the search, the selection), **not with another list of files:** a
+    look follows every move, and the note may say what went wrong. The viewer says where a moved picture went (`MovedTo`, asked by `WhyGone`),
+    but no dataset that SFW mode hides.
 
 ## Settings: folders and keys
 

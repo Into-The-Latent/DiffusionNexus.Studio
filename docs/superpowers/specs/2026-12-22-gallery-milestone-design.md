@@ -617,7 +617,62 @@ Review round 1 (2026-12-23):
 - Windows' clipboard is let go of on every path, also when there is no memory for the list.
 - Four tests of the Gallery failed now and then; all four races were in the tests.
 
-### #80 to #84
+### #80 Add to a dataset
+
+Parts: `AddToDatasetDialog` (where, copy or move, the NSFW mark), the datasets' own `AddPicturesDialog` and `DatasetImport` (the adding, the
+question about names), `ImportResult.Arrived`, `GallerySession.TakeOriginalsAwayAsync` / `MovedTo` (a move), the page's note, and
+`Destinations.Dataset` in the viewer's "Send To…".
+
+As built (2026-12-23): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Its own copy and move code beside the datasets' import | The datasets' import and its question about names | One way into a dataset |
+| "New dataset" and "new version" as radio buttons; the dataset is made after the dialog | Entries of the two dropdowns; the new dataset comes back chosen | |
+| NSFW is not looked at: a safe version stays safe with an NSFW picture in it | The version is marked before the first file, and the dialog says why | Content made from NSFW content is NSFW |
+| "Move" moves the file (its rating goes along) | A copy, then the original goes to the Recycle Bin | A delete can be undone; the original goes only when the copy is there |
+| The number of files | "12 pictures and 3 videos", and afterwards what was added, replaced, ignored, moved and what was not | |
+| No way to the dataset | "Open dataset" | |
+| Only for the selection | Also for the picture in the viewer | |
+
+- The note stays when a look at the folders finds other files, and goes when the user changes the mode, the toolbar, the search or the selection. A look
+  follows every move: a picture that another program saved meanwhile would have taken away the sentence about what could not be moved.
+- "Add" reads the dataset folder once more. A version that is gone by then is said ("What was chosen is no longer there."), and one that the old app
+  marked NSFW meanwhile keeps its mark whatever becomes of the files.
+- While Studio's library cannot be asked, the dialog says that nobody can tell which of the files are NSFW, so the version is not marked for them.
+- A new dataset made for NSFW files keeps its mark also when none of them arrives: it was NSFW from its first moment.
+- "Move" into the version a file lies in already (a gallery folder may hold the datasets) leaves that file alone and counts it: "1 in this version already".
+- After a copy from the viewer it says "{name} was added to the dataset." there, without the dataset's name, because that note may outlast a switch to SFW
+  mode. Why something failed is on the page.
+- The arrow keys went to the grid behind the viewer after a dialog that was opened from its "Send To…" (found by the headless check).
+
+**Never exercised for real: the second half of a move, and "Override", which puts the replaced picture into the Recycle Bin.** The bin is only
+reached inside the Electron window. The tests use a stand-in that deletes temp files; in the headless check the real class refused every file.
+
+Checked headless in a debug build on 35 generated files and 4 generated datasets (63 checks), the numbers against the folders:
+
+| | |
+|---|---|
+| 20 files, 3 of them videos, into a version with 2 | 22 there, the 20 with the content of their originals; "Open dataset" shows 22 |
+| Into a new dataset / a new version | 4 / 5, and the version before it unchanged |
+| Four files, three names taken: Override, Rename, Ignore | 2 added, 1 ignored; the Override was refused by the bin and the old picture stayed |
+| "For all": Override, Rename, Ignore | 3 refused, 3 added, nothing |
+| Three files, two rated explicit, into a safe version | marked before the first file, and the dataset is hidden on the Datasets page in SFW mode |
+| The question about names answered with Cancel, or taken away by the switch to SFW mode | nothing added, and the mark is gone |
+| Move of 3 | 3 added, "3 files could not be moved to the Recycle Bin and are still in your gallery: …" |
+
+The names, sizes, times and contents of all gallery files were the same before and after.
+
+Known limits:
+
+- A move needs room for both files for a moment, also on one drive, and the originals can be found in the Recycle Bin.
+- An original that was saved over between its copy and its turn goes to the Recycle Bin as it is then; the dataset has the one before.
+- A caption file beside a gallery picture is not taken along, and stays behind when the picture is moved.
+- When Studio is closed while the question about names is open, the version keeps the mark that was made for it.
+- Two windows that add to one version at the same time: a mark that one of them takes back is gone for the other's files too.
+- "Training run" as a destination and the other "Send to" pages are not in this issue.
+
+### #81 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 
