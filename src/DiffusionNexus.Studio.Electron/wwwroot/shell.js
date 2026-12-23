@@ -67,6 +67,16 @@ window.dnShell = (() => {
         if (!state.frame) state.frame = requestAnimationFrame(() => { state.frame = 0; checkGrid(state); });
     };
 
+    // A masonry wall (#84): C# places the tiles, so each block has a box of its own, and its tiles lie in no rows.
+    const isMasonry = grid => grid.classList.contains('sgrid-masonry');
+
+    // How wide the wall can be, which C# works it out from: the grid without its padding and its scroll bar. Whole px, rounded down: a
+    // wall that is a part of a px too wide would bring a scroll bar at the bottom.
+    const innerWidthOf = grid => {
+        const { paddingLeft, paddingRight } = getComputedStyle(grid);
+        return Math.floor(grid.getBoundingClientRect().width - (grid.offsetWidth - grid.clientWidth) - parseFloat(paddingLeft) - parseFloat(paddingRight));
+    };
+
     // A windowed grid keeps its place (keepScroll) by its tile and not by its scroll offset: the blocks that are not drawn are
     // only about as high as their tiles, so the same offset is another tile the next time. Put back in two steps, first the
     // tile's block, and once that is drawn the tile itself.
@@ -86,16 +96,31 @@ window.dnShell = (() => {
         if (tile || !block) grid.dnRestore = null;
     };
 
-    const notePlace = (grid, view) => {
-        // The tiles lie in rows, so their lower edges never go up again: the first one in the view is found by halving.
+    // The first tile, in the list's order, that is not above the view.
+    const firstInView = (grid, view) => {
+        const isInView = e => e.getBoundingClientRect().bottom > view.top;
+        if (isMasonry(grid)) {
+            // A later tile may end higher than an earlier one, so they are asked one by one: only those of the blocks that reach into the view.
+            for (const block of grid.querySelectorAll('.sgrid-block.near')) {
+                const tile = isInView(block) && Array.from(block.children).find(isInView);
+                if (tile) return tile;
+            }
+            return null;
+        }
+
+        // The tiles lie in rows, so their lower edges never go up again: found by halving.
         const tiles = grid.querySelectorAll('.sgrid-tile');
         let from = 0, to = tiles.length;
         while (from < to) {
             const middle = (from + to) >> 1;
-            if (tiles[middle].getBoundingClientRect().bottom > view.top) to = middle;
+            if (isInView(tiles[middle])) to = middle;
             else from = middle + 1;
         }
-        const first = tiles[from];
+        return tiles[from];
+    };
+
+    const notePlace = (grid, view) => {
+        const first = firstInView(grid, view);
         if (!first) return;
         const { top, height } = first.getBoundingClientRect();
         places.set(grid.dnKeep.key, {
@@ -136,6 +161,8 @@ window.dnShell = (() => {
             rows.clear();
             state.kind = kind;
         }
+        // C# knows where every tile of a wall lies.
+        if (isMasonry(grid)) return;
         const note = (name, value) => {
             rows.add(name);
             if (grid.style.getPropertyValue(name) !== value) grid.style.setProperty(name, value);
@@ -168,12 +195,16 @@ window.dnShell = (() => {
         // Bigger or smaller tiles put other pictures at the same scroll offset: the first one in the view stays there, for as long as
         // the size slider moves and nobody scrolls. Its place is the last check's, from before the first change; noted anew at each
         // step, it would be the first tile of its row by then, a few pictures earlier. A grid at its end follows the end instead.
-        const size = tileSizeOf(grid);
-        if (size !== state.size && state.size !== undefined && grid.dnKeep && !grid.dnRestore && !state.held && !state.atEnd && scroller.scrollTop > 0) {
+        // On a masonry wall another width does the same: every tile gets another height, and most of them another column.
+        const masonry = isMasonry(grid);
+        const [size, width] = [tileSizeOf(grid), innerWidthOf(grid)];
+        const isOther = (size !== state.size && state.size !== undefined) || (masonry && width !== state.width && state.width !== undefined);
+        if (isOther && grid.dnKeep && !grid.dnRestore && !state.held && !state.atEnd && scroller.scrollTop > 0) {
             const place = places.get(grid.dnKeep.key);
             if (place && place.identity === grid.dnKeep.identity) state.held = place;
         }
         state.size = size;
+        state.width = width;
         if (state.held) grid.dnRestore = state.held;
 
         if (grid.dnRestore) putPlaceBack(state, view);
@@ -181,10 +212,12 @@ window.dnShell = (() => {
 
         let first = -1, last = -1, nearFirst = -1, nearLast = -1, firstTile = null, lastTile = null, tiles = 0;
         for (const block of grid.querySelectorAll('.sgrid-block')) {
-            // A near block has no box of its own (display: contents): it reaches from its first tile to its last.
+            // A near block has no box of its own (display: contents): it reaches from its first tile to its last. On a masonry wall it has
+            // one, and its last tile is seldom its lowest.
             const near = block.classList.contains('near') && block.firstElementChild;
-            const top = (near ? block.firstElementChild : block).getBoundingClientRect().top;
-            const bottom = (near ? block.lastElementChild : block).getBoundingClientRect().bottom;
+            const byTiles = near && !masonry;
+            const top = (byTiles ? block.firstElementChild : block).getBoundingClientRect().top;
+            const bottom = (byTiles ? block.lastElementChild : block).getBoundingClientRect().bottom;
             const index = Number(block.dataset.b);
             if (near) {
                 if (nearFirst < 0) nearFirst = index;
@@ -208,20 +241,23 @@ window.dnShell = (() => {
         if (followEnd(state)) askCheck(state);
         if (grid.dnKeep && !grid.dnRestore && !state.held) notePlace(grid, view);
 
+        // C# knows the heights of a masonry wall, and needs the width instead.
         const gap = parseFloat(getComputedStyle(grid).rowGap) || 0;
-        const perItem = tiles === 0 ? 0
+        const perItem = tiles === 0 || masonry ? 0
             : (lastTile.getBoundingClientRect().bottom - firstTile.getBoundingClientRect().top + gap) / tiles;
 
         // What was asked for last; after a render, what is really drawn.
         const now = state.sent || { first: nearFirst, last: nearLast };
         const sameHeight = Math.abs(perItem - state.perItem) <= state.perItem * 0.02;
-        if (first === now.first && last === now.last && sameHeight) return;
+        const sameWidth = !masonry || width === state.sentWidth;
+        if (first === now.first && last === now.last && sameHeight && sameWidth) return;
 
         state.sent = { first, last };
         state.perItem = perItem;
+        state.sentWidth = width;
         // With the number of the cut the blocks are of: by the time this arrives the list may be cut elsewhere, and then nobody takes
         // it; windowGridRendered asks for the next look. Refused when the grid went meanwhile: nothing is left to draw then.
-        state.dotNetRef.invokeMethodAsync('NearAsync', Number(grid.dataset.cut), first, last, perItem).catch(() => { });
+        state.dotNetRef.invokeMethodAsync('NearAsync', Number(grid.dataset.cut), first, last, perItem, width).catch(() => { });
     };
 
     const dropAreas = new Map();

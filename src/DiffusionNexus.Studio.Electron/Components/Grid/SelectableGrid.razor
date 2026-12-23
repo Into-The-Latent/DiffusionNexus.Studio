@@ -572,8 +572,8 @@
     }
 
     /// <summary>
-    /// Called by shell.js: which blocks are near the view, and how high a tile is with its share of its row. It measures on every
-    /// scroll and change of size, and calls only when one of them is different.
+    /// Called by shell.js: which blocks are near the view, how high a tile is with its share of its row, and how wide the grid is. It
+    /// measures on every scroll and change of size, and calls only when something is different (the width alone only in Masonry).
     /// </summary>
     /// <param name="cut">
     /// The <see cref="Cut"/> it measured. Of an older one nothing is taken: twenty days' numbers were twenty blocks of 120 when the
