@@ -1,0 +1,394 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using AngleSharp.Dom;
+using Bunit;
+using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Electron.Components.Grid;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Grid;
+
+/// <summary>
+/// The shared grid's masonry layout (#84): what is written into the page. Where the tiles go is <see cref="MasonryLayoutTests"/>'; how
+/// wide the grid is and what is near the view is measured by shell.js, and said here by the test.
+/// </summary>
+public class MasonryGridTests : BunitContext
+{
+    // Five columns of 193.6 px.
+    private const double Width = 1000;
+
+    private static readonly string[] All = [.. Enumerable.Range(0, 1200).Select(i => "i" + i)];
+
+    private readonly SelectionModel<string> _selection = new();
+
+    // The pictures' shapes; a test may change one, as a file that changed does.
+    private readonly Dictionary<string, double> _shapes = All.Select((item, i) => (item, i)).ToDictionary(x => x.item, x => (x.i * 7 % 11) switch
+    {
+        0 or 1 => 1.0, 2 or 3 => 1.5, 4 or 5 => 2 / 3.0, 6 => 16 / 9.0, 7 => 9 / 16.0, 8 => 0.2, 9 => 6, _ => 1.2
+    });
+
+    public MasonryGridTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+    }
+
+    private static IReadOnlyList<string> Some(int count) => [.. All.Take(count)];
+
+    private IRenderedComponent<SelectableGrid<string>> RenderGrid(
+        IReadOnlyList<string> items, Action<ComponentParameterCollectionBuilder<SelectableGrid<string>>>? more = null, bool windowed = true,
+        GridLayout layout = GridLayout.Masonry) =>
+        Render<SelectableGrid<string>>(p =>
+        {
+            p.Add(g => g.Items, items)
+                .Add(g => g.Selection, _selection)
+                .Add(g => g.Layout, layout)
+                .Add(g => g.Tile, x => b => b.AddContent(0, x))
+                .Add(g => g.Title, x => x)
+                .Add(g => g.AspectRatio, x => _shapes[x])
+                .Add(g => g.Windowed, windowed)
+                .Add(g => g.SelectionChanged, () => { });
+            more?.Invoke(p);
+        });
+
+    private static Task Near(IRenderedComponent<SelectableGrid<string>> cut, int first, int last, double width = Width) =>
+        cut.InvokeAsync(() => cut.Instance.NearAsync(cut.Instance.Cut, first, last, 0, width));
+
+    /// <summary>A px value of an element's style; null when it is not there.</summary>
+    private static int? Px(IElement element, string name) =>
+        Regex.Match(element.GetAttribute("style") ?? "", $@"(?:^|;){name}:(-?[\d.]+)px") is { Success: true } m
+            ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)
+            : null;
+
+    private static IReadOnlyList<int> Drawn(IRenderedComponent<IComponent> cut) =>
+        [.. cut.FindAll(".sgrid-block.near").Select(b => int.Parse(b.GetAttribute("data-b")!))];
+
+    /// <summary>A block as the page has it: its own box and those of its tiles.</summary>
+    private static (string? Style, IReadOnlyList<string?> Tiles) Block(IRenderedComponent<IComponent> cut, int index)
+    {
+        var block = cut.Find($".sgrid-block[data-b=\"{index}\"]");
+        return (block.GetAttribute("style"), [.. block.Children.Select(t => t.GetAttribute("style"))]);
+    }
+
+    private static int RiseOf(IRenderedComponent<IComponent> cut, int index) => -Px(cut.Find($".sgrid-block[data-b=\"{index}\"]"), "margin-top")!.Value;
+
+    /// <summary>Every tile's box on the page, below the blocks before its own, by its item.</summary>
+    private static Dictionary<string, (int Left, int Top, int Width, int Height)> Boxes(IRenderedComponent<IComponent> cut)
+    {
+        var boxes = new Dictionary<string, (int, int, int, int)>();
+        var end = 0;
+        foreach (var block in cut.FindAll(".sgrid-block"))
+        {
+            var top = end + (Px(block, "margin-top") ?? 0);
+            foreach (var tile in block.Children)
+                boxes.Add(tile.GetAttribute("aria-label")!, (Px(tile, "left")!.Value, top + Px(tile, "top")!.Value, Px(tile, "width")!.Value, Px(tile, "height")!.Value));
+
+            end = top + Px(block, "height")!.Value;
+        }
+
+        return boxes;
+    }
+
+    private static void AreOneWall(Dictionary<string, (int Left, int Top, int Width, int Height)> boxes)
+    {
+        var all = boxes.ToList();
+        for (var a = 0; a < all.Count; a++)
+        {
+            for (var b = a + 1; b < all.Count; b++)
+            {
+                var (one, two) = (all[a].Value, all[b].Value);
+                (one.Left < two.Left + two.Width + 8 && two.Left < one.Left + one.Width + 8 && one.Top < two.Top + two.Height + 8 && two.Top < one.Top + one.Height + 8)
+                    .Should().BeFalse($"{all[a]} and {all[b]} do not touch");
+            }
+        }
+    }
+
+    // ---------- the width comes from the script ----------
+
+    [Fact]
+    public async Task NothingIsDrawn_BeforeTheWidthIsKnown()
+    {
+        var cut = RenderGrid(Some(300));
+
+        cut.Find(".sgrid").ClassList.Should().Contain("sgrid-masonry").And.NotContain("sgrid-grid");
+        cut.FindAll(".sgrid-tile").Should().BeEmpty();
+        cut.FindAll(".sgrid-block").Select(b => b.GetAttribute("style")).Should().Equal("height:21600px", "height:21600px", "height:10800px");
+
+        foreach (var none in new[] { 0, -5, double.NaN, double.PositiveInfinity })
+        {
+            await Near(cut, 0, 1, none);
+            cut.FindAll(".sgrid-tile").Should().BeEmpty();
+        }
+
+        await Near(cut, 0, 1);
+        cut.FindAll(".sgrid-tile").Should().HaveCount(240);
+
+        // Without one, the one before counts.
+        await Near(cut, 0, 0, 0);
+        cut.FindAll(".sgrid-tile").Should().HaveCount(120);
+        JSInterop.VerifyInvoke("dnShell.windowGridRendered", 2, "the script looks again at what lies elsewhere now");
+    }
+
+    [Fact]
+    public async Task EveryDrawnTile_HasItsPlaceOnTheWall_AndNoTwoOverlap()
+    {
+        var cut = RenderGrid(Some(500));
+        await Near(cut, 0, 4);
+
+        var boxes = Boxes(cut);
+
+        boxes.Should().HaveCount(500);
+        AreOneWall(boxes);
+        boxes.Values.Min(b => b.Left).Should().Be(0);
+        boxes.Values.Max(b => b.Left + b.Width).Should().Be(1000, "the columns fill the width");
+        boxes["i0"].Should().Be((0, 0, 194, 194));
+        boxes["i5"].Width.Should().Be(395, "a landscape picture covers two columns");
+
+        // The tiles of one layout of all of them: nobody sees where a block ends.
+        var columns = MasonryLayout.ColumnsFor(Width, 180);
+        var whole = MasonryLayout.LayOut(columns, [.. Some(500).Select(i => _shapes[i])]);
+        boxes.Values.Should().Equal(whole.Tiles.Select(columns.BoxOf));
+    }
+
+    // The width is true whatever the list was cut into: a report whose blocks nobody takes any more is the only one that tells it.
+    [Fact]
+    public async Task TheWidth_IsTakenFromAReportOfAnOlderCutToo()
+    {
+        var cut = RenderGrid(Some(300));
+
+        await cut.InvokeAsync(() => cut.Instance.NearAsync(cut.Instance.Cut - 1, 2, 2, 0, Width));
+
+        Drawn(cut).Should().Equal(0, 1);
+    }
+
+    [Fact]
+    public async Task AnotherLayoutAndBack_NeedsNoNewWidth()
+    {
+        var cut = RenderGrid(Some(300), layout: GridLayout.Showcase);
+        await Near(cut, 0, 1);
+        cut.FindAll(".sgrid-tile")[0].GetAttribute("style").Should().Be("width:180px;height:180px");
+
+        cut.Render(p => p.Add(g => g.Layout, GridLayout.Masonry));
+        cut.FindAll(".sgrid-tile")[0].GetAttribute("style").Should().Be("left:0px;top:0px;width:194px;height:194px");
+
+        cut.Render(p => p.Add(g => g.Layout, GridLayout.Grid));
+        cut.FindAll(".sgrid-tile")[0].HasAttribute("style").Should().BeFalse();
+        cut.Find(".sgrid-block.near").GetAttribute("style").Should().StartWith("--place:0;");
+    }
+
+    // ---------- the blocks' boxes ----------
+
+    [Fact]
+    public async Task ABlocksBox_IsTheSame_WhetherItIsDrawnOrNot()
+    {
+        var cut = RenderGrid(Some(700));
+        await Near(cut, 0, 3);
+        var near = cut.FindAll(".sgrid-block").Take(4).Select(b => b.GetAttribute("style")).ToList();
+        RiseOf(cut, 2).Should().BePositive("it goes on from the block before");
+
+        await Near(cut, 4, 5);
+
+        Drawn(cut).Should().Equal(4, 5);
+        cut.FindAll(".sgrid-block").Take(4).Select(b => b.GetAttribute("style")).Should().Equal(near);
+        var last = Block(cut, 4);
+
+        // And drawn again they are what they were, the block after them too.
+        await Near(cut, 0, 4);
+        cut.FindAll(".sgrid-block").Take(4).Select(b => b.GetAttribute("style")).Should().Equal(near);
+        Block(cut, 4).Should().BeEquivalentTo(last);
+    }
+
+    [Fact]
+    public async Task ABlockThatWasNeverDrawn_IsAsHighAsTheOthersAreOnAverage()
+    {
+        var cut = RenderGrid(Some(500));
+        await Near(cut, 0, 1);
+
+        var wall = Px(cut.FindAll(".sgrid-block")[0], "height")!.Value + Px(cut.FindAll(".sgrid-block")[1], "height")!.Value - RiseOf(cut, 1);
+
+        cut.FindAll(".sgrid-block.far").Select(b => b.GetAttribute("style"))
+            .Should().Equal($"height:{Math.Ceiling(120 * wall / 240.0)}px", $"height:{Math.Ceiling(120 * wall / 240.0)}px", $"height:{Math.Ceiling(20 * wall / 240.0)}px");
+    }
+
+    // The known limit of the plan: a jump leaves one seam, and it is never closed under the user's eyes.
+    [Fact]
+    public async Task AJumpIntoTheMiddle_StartsFlat_AndABlockKnownLaterMovesNothing()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 5, 6);
+        RiseOf(cut, 5).Should().Be(0, "nobody knows where the block before it ends");
+        RiseOf(cut, 6).Should().BePositive();
+        var (five, six) = (Block(cut, 5), Block(cut, 6));
+
+        await Near(cut, 4, 6);
+
+        Drawn(cut).Should().Equal(4, 5, 6);
+        Block(cut, 5).Should().BeEquivalentTo(five);
+        Block(cut, 6).Should().BeEquivalentTo(six);
+        AreOneWall(Boxes(cut));
+    }
+
+    [Fact]
+    public async Task AGroupsFirstBlock_StartsFlat_AndTheOthersGoOnFromIt()
+    {
+        var cut = RenderGrid(Some(390), p => p.Add(g => g.HeadingBefore, x => x switch { "i0" => "One", "i150" => "Two", _ => null }));
+
+        await Near(cut, 0, 4);
+
+        // 150 and 240 pictures: two blocks each.
+        Drawn(cut).Should().Equal(0, 1, 2, 3);
+        Enumerable.Range(0, 4).Select(b => RiseOf(cut, b) > 0).Should().Equal(false, true, false, true);
+        cut.FindAll(".sgrid-block")[2].Children.Take(2).Select(t => Px(t, "top")).Should().Equal(0, 0);
+    }
+
+    // ---------- what is kept, and for how long ----------
+
+    public static TheoryData<string> Changes => ["width", "tile size", "order", "groups"];
+
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task AnotherWidth_TileSize_OrList_LaysTheWallOutAnew(string change)
+    {
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.TileSize, 180));
+        await Near(cut, 0, 5);
+        await Near(cut, 4, 5);
+        var before = Block(cut, 4);
+        RiseOf(cut, 4).Should().BePositive();
+
+        if (change == "width") await Near(cut, 4, 5, 900);
+        if (change == "tile size") cut.Render(p => p.Add(g => g.TileSize, 260));
+        if (change == "order") cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)[.. Some(1200).Reverse()]));
+        if (change == "groups") cut.Render(p => p.Add(g => g.HeadingBefore, x => x == "i0" ? "One" : x == "i7" ? "Two" : null));
+
+        // Nobody knows the blocks above any more, but the one that is drawn first is known at once.
+        var first = Drawn(cut)[0];
+        first.Should().BeGreaterThan(2);
+        RiseOf(cut, first).Should().Be(0);
+        Block(cut, first).Tiles.Should().NotEqual(before.Tiles);
+        cut.FindAll(".sgrid-block").Take(first).Skip(1).Where(b => b.Children.Length == 0).Should().OnlyContain(b => Px(b, "margin-top") == null);
+        AreOneWall(Boxes(cut));
+    }
+
+    [Fact]
+    public async Task TheSameWidth_TileSize_AndList_KeepIt()
+    {
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.TileSize, 180));
+        await Near(cut, 0, 4);
+        await Near(cut, 4, 5);
+        var before = (Block(cut, 4), Block(cut, 5));
+
+        await Near(cut, 4, 5);
+        cut.Render(p => p.Add(g => g.TileSize, 180));
+        cut.Render(p => p.Add(g => g.Items, Some(1200))); // another list instance that holds the same
+        cut.FindAll(".sgrid-tile")[0].Click();
+
+        (Block(cut, 4), Block(cut, 5)).Should().BeEquivalentTo(before);
+        RiseOf(cut, 4).Should().BePositive();
+    }
+
+    // Deleting a picture, or marking it, must not throw the pictures above it about.
+    [Fact]
+    public async Task APictureThatLeaves_MovesNothingAboveItsBlock()
+    {
+        var items = Some(1200);
+        var cut = RenderGrid(items);
+        await Near(cut, 0, 5);
+        await Near(cut, 3, 5);
+        var above = Enumerable.Range(0, 4).Select(b => Block(cut, b)).ToList();
+        var tiles = Block(cut, 4).Tiles;
+
+        cut.Render(p => p.Add(g => g.Items, (IReadOnlyList<string>)[.. items.Where(i => i != "i500")]));
+
+        Enumerable.Range(0, 4).Select(b => Block(cut, b)).Should().BeEquivalentTo(above, o => o.WithStrictOrdering());
+        Block(cut, 4).Tiles.Take(20).Should().Equal(tiles.Take(20), "the ones before it in its own block neither");
+        Block(cut, 4).Tiles.Should().NotEqual(tiles);
+        RiseOf(cut, 5).Should().BePositive("the wall goes on");
+        AreOneWall(Boxes(cut));
+    }
+
+    // A new picture is drawn before its size is read, and a changed file changes no list: the block follows its shape.
+    [Fact]
+    public async Task APictureWithAnotherShape_LaysItsBlockOutAnew_AndThoseThatGoOnFromIt()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 0, 4);
+        await Near(cut, 1, 3);
+        var before = Enumerable.Range(0, 5).Select(b => Block(cut, b)).ToList();
+
+        _shapes["i250"] = 0.45; // in block 2
+        cut.Render();
+
+        Block(cut, 0).Style.Should().Be(before[0].Style);
+        Block(cut, 1).Should().BeEquivalentTo(before[1]);
+        Block(cut, 2).Tiles.Take(10).Should().Equal(before[2].Tiles.Take(10));
+        Block(cut, 2).Tiles.Should().NotEqual(before[2].Tiles);
+        Block(cut, 3).Tiles.Should().NotEqual(before[3].Tiles);
+        Block(cut, 4).Style.Should().NotContain("margin-top", "it went on from a block that is another one now");
+        AreOneWall(Boxes(cut));
+
+        // One that started flat still does: it had its place.
+        await Near(cut, 8, 9);
+        _shapes["i1000"] = _shapes["i1000"] == 1 ? 2 : 1;
+        await Near(cut, 7, 9);
+        RiseOf(cut, 8).Should().Be(0);
+    }
+
+    // ---------- only a windowed grid draws it, and nobody else notices ----------
+
+    [Fact]
+    public void WithoutWindowed_ItIsDrawnAsGrid()
+    {
+        static string Markup(IRenderedComponent<IComponent> cut) =>
+            Regex.Replace(Regex.Replace(cut.Markup, "blazor:elementReference=\"[^\"]*\"", ""), "(blazor:on\\w+)=\"\\d+\"", "$1");
+
+        var masonry = RenderGrid(Some(30), windowed: false);
+        var grid = RenderGrid(Some(30), windowed: false, layout: GridLayout.Grid);
+
+        masonry.Find(".sgrid").ClassList.Should().Contain("sgrid-grid");
+        Markup(masonry).Should().Be(Markup(grid));
+    }
+
+    [Fact]
+    public async Task ItsTiles_AreSelectedLikeAnyOther_AndTheLeadingTileIsNoPartOfTheWall()
+    {
+        var cut = RenderGrid(Some(500), p => p.Add(g => g.Leading, (RenderFragment)(b => b.AddContent(0, "+"))));
+        await Near(cut, 0, 0);
+
+        cut.Find(".sgrid").FirstElementChild!.ClassList.Should().Contain("sgrid-leading");
+        cut.FindAll(".sgrid-tile")[0].GetAttribute("style").Should().StartWith("left:0px;top:0px;");
+        cut.FindAll(".sgrid-tile")[3].Click();
+        await Near(cut, 3, 4);
+        cut.FindAll(".sgrid-tile")[2].Click(new MouseEventArgs { ShiftKey = true });
+        _selection.SelectedInOrder.Should().Equal(Some(363).Skip(3));
+        cut.Find(".sgrid").KeyDown(new KeyboardEventArgs { Key = "a", CtrlKey = true });
+        _selection.Count.Should().Be(500);
+    }
+
+    // The style sheet's half. What it does was seen in a browser (plan of #84, task 5).
+    [Theory]
+    [InlineData(".sgrid", "gap: 8px")]
+    [InlineData(".sgrid-masonry", "scrollbar-gutter: stable")]
+    [InlineData(".sgrid-masonry .sgrid-block", "position: relative")]
+    [InlineData(".sgrid-masonry .sgrid-block", "display: block")]
+    [InlineData(".sgrid-masonry .sgrid-block", "pointer-events: none")]
+    [InlineData(".sgrid-masonry .sgrid-block > .sgrid-tile", "position: absolute")]
+    [InlineData(".sgrid-masonry .sgrid-block > .sgrid-tile", "pointer-events: auto")]
+    public void TheStyleSheet_PlacesTheBlocksAndTheirTiles(string selector, string declaration)
+    {
+        MasonryLayout.Gap.Should().Be(8, "the first line of these is the same number");
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        var css = File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "app.css"));
+        css = Regex.Replace(css, @"/\*.*?\*/", "", RegexOptions.Singleline);
+
+        var rule = Regex.Match(css, @"(?:^|\})\s*" + Regex.Escape(selector).Replace(@"\ ", @"\s+") + @"\s*\{([^}]*)\}");
+
+        rule.Success.Should().BeTrue($"app.css has a rule for {selector}");
+        rule.Groups[1].Value.Should().Contain(declaration + ";");
+
+        // After the rule that takes a near block's box away: both are as specific.
+        css.IndexOf(".sgrid-masonry .sgrid-block {", StringComparison.Ordinal).Should().BeGreaterThan(css.IndexOf(".sgrid-block.near {", StringComparison.Ordinal));
+    }
+}

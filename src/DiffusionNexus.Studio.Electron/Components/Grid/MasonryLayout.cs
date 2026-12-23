@@ -19,8 +19,9 @@ public readonly record struct MasonryColumns(int Count, double Width, double Gap
         return (x, y, Whole(left + WidthOf(tile.Span)) - x, Whole(tile.Top + tile.Height) - y);
     }
 
-    // Always up from the half: Math.Round goes to the even one, and two edges with the same fraction would go apart.
-    private static int Whole(double px) => (int)Math.Floor(px + .5);
+    // Always up from the half, also when the sum's last digit is a little below it: Math.Round goes to the even one, and two edges with the
+    // same fraction would go apart.
+    private static int Whole(double px) => (int)Math.Floor(px + .5 + MasonryLayout.Same);
 }
 
 /// <summary>One tile's place: its first column, how many it covers, and its top and height in px, from its block's own top.</summary>
@@ -52,9 +53,9 @@ public static class MasonryLayout
     private const double Narrowest = 0.4;
     private const double Flattest = 4;
 
-    // Two columns that end at the same place by other sums differ in the last digit of a double. They count as equal, or the leftmost
-    // would not always win, and a wall cut into blocks would differ from the same wall in one piece.
-    private const double Same = 0.001;
+    // In px. Two columns that end at the same place by other sums differ in the last digit of a double. They count as equal, or the
+    // leftmost would not always win, and a wall cut into blocks would differ from the same wall in one piece.
+    internal const double Same = 0.001;
 
     /// <summary>As many columns of at least the tile size as fit, and as wide as it takes to fill the width.</summary>
     /// <param name="width">The width there is for tiles, in px.</param>
@@ -76,7 +77,7 @@ public static class MasonryLayout
 
         // The box starts at the lowest notch of the block before it. A whole number of px above it, so the tiles of both blocks are
         // rounded alike, and nothing is rounded inside the sums.
-        var start = before is null ? 0 : Math.Floor(before.Skyline.Min());
+        var start = before is null ? 0 : Math.Floor(before.Skyline.Min() + Same);
         var tops = new double[columns.Count];
         for (var c = 0; c < tops.Length; c++) tops[c] = before is null ? 0 : before.Skyline[c] - start;
 
@@ -91,7 +92,7 @@ public static class MasonryLayout
             for (var c = column; c < column + span; c++) tops[c] = top + height + columns.Gap;
         }
 
-        return new MasonryBlock(tiles, tops, (int)Math.Ceiling(tops.Max()), before is null ? 0 : before.Height - (int)start);
+        return new MasonryBlock(tiles, tops, (int)Math.Ceiling(tops.Max() - Same), before is null ? 0 : before.Height - (int)start);
     }
 
     /// <summary>The place that is lowest on the wall for a tile of this many columns, the leftmost of equals, and the top it gets there.</summary>

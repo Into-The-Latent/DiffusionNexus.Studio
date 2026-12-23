@@ -201,6 +201,7 @@ public class MasonryLayoutTests
                 (parts[i].Column, parts[i].Span).Should().Be((whole.Tiles[i].Column, whole.Tiles[i].Span), $"seed {seed}, tile {i}");
                 parts[i].Top.Should().BeApproximately(whole.Tiles[i].Top, 1e-6, $"seed {seed}, tile {i}");
                 parts[i].Height.Should().Be(whole.Tiles[i].Height);
+                columns.BoxOf(parts[i]).Should().Be(columns.BoxOf(whole.Tiles[i]), $"seed {seed}, tile {i}: rounded alike too");
             }
 
             (top + second.Height).Should().Be(whole.Height, $"seed {seed}");
