@@ -79,6 +79,9 @@ blur and the viewer work as in the other two. Scrolling down from the top shows 
      the block after it in its group has a kept layout: the same placement upside down, from its last picture to its first, on the upper edge of that
      block, which stays as it is. Only without either neighbour does a block start flat. So a wall grows in both directions from where the user
      landed. A seam is left under a group's first block (next point), and where two walls that grew from two places meet.
+     **Changed after review round 1:** a kept wall that is not drawn gives way to the wall coming down. When a block is laid out forward and the kept block after
+     it does not go on from it, that block and those of the same older wall after it are forgotten, unless one of them is on the page. (After another layout or sort
+     the grid laid out what it had drawn, in the middle of the list, before the page went to its top.) From below nothing gives way.
    - The first block of a group always starts flat, also when the block after it is known.
    - A far block without a kept layout is as high as `count × perItem`, where `perItem` is the mean height per item of the
      blocks that have a layout (the script's `perItem` is not used in masonry; before any layout exists, the tile size).

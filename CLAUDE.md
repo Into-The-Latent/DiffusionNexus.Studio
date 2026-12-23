@@ -230,7 +230,14 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
       stays where it is); another shape of a picture (a new file is drawn before its size is read) lays out its block anew, and those that went on from it.
     - **A group's first block always starts flat**, also when the block after it is known: its upper edge is a straight line. So a wall that grew up to it has a
       seam there, and so have two walls that meet: after a jump and the whole way back up, one in all, and a big one (known limit, with its numbers
-      in the design). From the top down there is none.
+      in the design).
+    - **A kept wall that is not on the page gives way to the wall coming down** (review round 1): when a block is laid out downward and reaches an older wall that does
+      not go on from it, that whole wall is forgotten and laid out anew from there. The page goes to its top after another layout, sort, filter or search, but
+      what was drawn before it is laid out at once, in the middle of the list. **A wall of which one block was drawn and stays drawn never gives way.**
+    - So **from the top down there is no seam,** also past places that were seen before, with two exceptions: a wall that was still drawn when the one from above reached it,
+      and a seam that was made on the way up (both its sides are laid out already, and nothing is laid out anew).
+    - A flat picture in one column is a quarter of a column high: **whatever is added to a Gallery tile needs a look at 120 px** (the `@container` rules in `app.css`).
+    - **Only a drawn block follows another shape of its pictures.** One above the view that did would move what goes on from it in the view.
     - **The width comes from the script** (`NearAsync`'s fifth argument), and nothing is drawn before it is known. It is taken from a report of an older
       cut too, because the script sends it once. Another width is held like another tile size: the first picture in view stays.
     - Nothing is rounded inside the sums. A tile's edges are rounded when its style is written (`MasonryColumns.BoxOf`), and a block starts a whole number
