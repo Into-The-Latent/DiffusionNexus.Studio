@@ -58,7 +58,7 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
     }
 
     /// <summary>Windows takes a path of 260 characters or more only in its own spelling; .NET does the same for its files.</summary>
-    private static string ForWindows(string full) =>
+    internal static string ForWindows(string full) =>
         full.Length < 260 || full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal) ? full
         : full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..]
         : @"\\?\" + full;

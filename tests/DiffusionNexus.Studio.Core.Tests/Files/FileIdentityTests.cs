@@ -72,6 +72,19 @@ public sealed class FileIdentityTests : IDisposable
         FileIdentity.Of(file).Should().NotBeNull();
     }
 
+    // Whether Windows takes a long path as it is depends on a setting of the PC, so the spelling is compared.
+    [Theory]
+    [InlineData(@"C:\", @"\\?\C:\")]
+    [InlineData(@"\\server\share\", @"\\?\UNC\server\share\")]
+    [InlineData(@"\\?\C:\", @"\\?\C:\")]
+    public void OnlyALongPath_GetsWindowsOwnSpelling(string root, string spelled)
+    {
+        var name = new string('d', 260);
+
+        FileIdentity.ForWindows(root + name).Should().Be(spelled + name);
+        FileIdentity.ForWindows(root + "a.png").Should().Be(root + "a.png");
+    }
+
     // Whoever writes the file, as ComfyUI does, is not in the way, and has nobody in his way.
     [Fact]
     public void AFileThatIsBeingWritten_IsRecognized()
