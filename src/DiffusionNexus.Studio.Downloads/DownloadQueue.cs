@@ -348,6 +348,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 Publish();
             }
 
+            _log.Failed(null, before, DownloadFailureKind.Other, sentence ?? InUse(path), null);
             Save();
             Raise();
             return;
@@ -449,6 +450,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                     Publish();
                 }
 
+                _log.HandedOver(job, sentence ?? "The file is no longer there.");
                 Save();
                 Raise();
                 return;
@@ -528,6 +530,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 Publish();
             }
 
+            _log.HandedOver(job, message ?? InUse(path));
             Save();
             Raise();
             return;
@@ -1202,15 +1205,19 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
     public Task ClearFinishedAsync(CancellationToken ct = default)
     {
+        List<DownloadJob> cleared;
         lock (_gate)
         {
             // A job whose file is not handed over yet stays: forgetting it would leave its file out of the library for good.
-            if (_entries.RemoveAll(e => e.Job.State == DownloadState.Done && !e.ArrivalPending) == 0)
+            static bool IsOver(Entry e) => e.Job.State == DownloadState.Done && !e.ArrivalPending;
+            cleared = [.. _entries.Where(IsOver).Select(e => e.Job)];
+            if (_entries.RemoveAll(IsOver) == 0)
                 return Task.CompletedTask;
 
             Publish();
         }
 
+        _log.Cleared(cleared);
         Save();
         Raise();
         return Task.CompletedTask;

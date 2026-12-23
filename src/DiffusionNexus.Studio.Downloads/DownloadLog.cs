@@ -58,6 +58,10 @@ internal sealed class DownloadLog(ILogger logger, TimeProvider clock)
         else logger.Error($"A download failed ({WordsOf(kind)})", exception, detail);
     }
 
+    /// <summary>"Clear finished": the rows go, the files stay.</summary>
+    public void Cleared(IReadOnlyList<DownloadJob> jobs) =>
+        logger.Info($"{LogText.Count(jobs.Count, "finished download was", "finished downloads were")} taken off the list", LogText.List(jobs.Select(About)));
+
     public void Removed(DownloadJob job) => logger.Info("A download was removed", About(job));
 
     public void NotRemoved(DownloadJob job, string? sentence, Exception? exception = null) =>

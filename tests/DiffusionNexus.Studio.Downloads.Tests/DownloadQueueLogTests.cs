@@ -99,6 +99,41 @@ public sealed partial class DownloadQueueTests
             l => l.Level == LineLevel.Warning && l.Detail!.Contains("the library is broken") && l.Detail.Contains("Plastic Toy World"));
     }
 
+    [Fact]
+    public async Task Log_ClearFinished_SaysHowMany()
+    {
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request("a", "a.safetensors"), Request("b", "b.safetensors")]);
+        (await _transport.FetchNumberAsync(1)).Complete();
+        await _transport.FetchNumberAsync(2);
+        _transport.Fetches[1].Complete();
+        await StateIs(queue, "a", DownloadState.Done);
+        await StateIs(queue, "b", DownloadState.Done);
+
+        await queue.ClearFinishedAsync();
+        await queue.ClearFinishedAsync();
+
+        var line = _log.Line("2 finished downloads were taken off the list");
+        line.Level.Should().Be(LineLevel.Info);
+        line.Detail.Should().Contain("a.safetensors").And.Contain("b.safetensors");
+        _log.Messages.Should().NotContain(m => m.StartsWith("0 finished"));
+    }
+
+    // Part of the start: a file that is held fails its job without the transfer's own way of saying so.
+    [Fact]
+    public async Task Log_AFileThatIsHeldAtTheStart_IsAnError()
+    {
+        var path = ListWithARunningJob(Request(size: "the bytes".Length, sha256: Wait.Sha256("the bytes")));
+        File.WriteAllText(path, "the bytes");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var queue = await StartedQueue();
+            await StateIs(queue, "civitai:file:1", DownloadState.Failed);
+        }
+
+        _log.Line("A download failed (another reason)").Detail.Should().Contain("in use by another program").And.Contain(path);
+    }
+
     [Theory]
     [InlineData("https://me:pw@x.test:8443/a/b.bin?token=1#f", "https://x.test:8443/a/b.bin")]
     [InlineData("not an address?token=1", "not an address")]
