@@ -1,0 +1,209 @@
+using DiffusionNexus.Studio.Electron.Components.Grid;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Grid;
+
+/// <summary>The geometry of the masonry layout (#84).</summary>
+public class MasonryLayoutTests
+{
+    // Columns of 100 px with a gap of 10: every number below can be worked out in the head.
+    private static MasonryColumns Columns(int count) => new(count, 100, 10);
+
+    private static MasonryBlock LayOut(int columns, params double[] proportions) => MasonryLayout.LayOut(Columns(columns), proportions);
+
+    private static IEnumerable<(int Column, int Span, double Top, double Height)> Places(MasonryBlock block) =>
+        block.Tiles.Select(t => (t.Column, t.Span, t.Top, t.Height));
+
+    // ---------- the columns ----------
+
+    [Theory]
+    [InlineData(556, 3)] // 3 × 180 + 2 × 8
+    [InlineData(555, 2)]
+    [InlineData(557, 3)]
+    [InlineData(180, 1)]
+    [InlineData(367, 1)]
+    [InlineData(368, 2)]
+    [InlineData(40, 1)] // narrower than one tile: one column all the same
+    public void AsManyColumnsAsFit_FillTheWidth(double width, int count)
+    {
+        var columns = MasonryLayout.ColumnsFor(width, 180);
+
+        columns.Count.Should().Be(count);
+        columns.Gap.Should().Be(8, "the grid's own gap");
+        columns.WidthOf(count).Should().BeApproximately(width, 1e-9);
+    }
+
+    // ---------- where a tile goes ----------
+
+    [Fact]
+    public void ATile_GoesIntoTheLowestColumn_AndTheLeftmostOfEquals()
+    {
+        // Squares fill the row from the left; then the lowest column is the second (0.8 is higher than a square, 1.2 lower).
+        Places(LayOut(3, 1, 1, 1, 1)).Should().Equal((0, 1, 0, 100), (1, 1, 0, 100), (2, 1, 0, 100), (0, 1, 110, 100));
+        LayOut(3, 0.8, 1.2, 1, 1, 1).Tiles.Select(t => t.Column).Should().Equal(0, 1, 2, 1, 2);
+    }
+
+    // Two sums of the same heights in another order differ in the last digit: the leftmost must win all the same.
+    [Fact]
+    public void ColumnsThatEndAtTheSamePlaceByOtherSums_AreEquals()
+    {
+        var block = LayOut(2, 0.75, 0.82, 0.75, 0.82, 1);
+
+        block.Tiles.Select(t => t.Column).Should().Equal(0, 1, 1, 0, 0);
+        block.Tiles[4].Top.Should().BeApproximately(100 / 0.75 + 100 / 0.82 + 20, 1e-9);
+    }
+
+    [Fact]
+    public void APictureFromFiveByFour_IsTwoColumnsWide()
+    {
+        Places(LayOut(3, 1.25)).Should().Equal((0, 2, 0, 168));
+        Places(LayOut(3, 1.24)).Select(t => t.Span).Should().Equal(1);
+    }
+
+    [Fact]
+    public void AWideTile_GoesOnThePairThatIsLowestForBoth_AndStartsAtItsHigherTop()
+    {
+        // The columns end at 210, 110, 135 and 110: the pairs at 210, 135 and 135. The leftmost of equals.
+        var block = LayOut(4, 0.5, 1, 0.8, 1, 2.1);
+        Places(block).Last().Should().Be((1, 2, 135, 100));
+
+        // The next one goes where the wall is lowest: the last column. The two under the wide tile end at one place.
+        block.Skyline.Should().Equal(210, 245, 245, 110);
+    }
+
+    [Fact]
+    public void WithOneColumn_NothingIsWide()
+    {
+        Places(LayOut(1, 2, 1)).Should().Equal((0, 1, 0, 50), (0, 1, 60, 100));
+    }
+
+    [Theory]
+    [InlineData(0.1, 250)]
+    [InlineData(0.4, 250)]
+    [InlineData(0.5, 200)]
+    [InlineData(4, 52.5)] // two columns: 210 wide
+    [InlineData(20, 52.5)]
+    [InlineData(0, 100)]
+    [InlineData(-1, 100)]
+    [InlineData(double.NaN, 100)]
+    [InlineData(double.PositiveInfinity, 100)]
+    public void TheProportions_AreHeldInBounds_AndASquareWhenUnknown(double proportions, double height)
+    {
+        LayOut(2, proportions).Tiles[0].Height.Should().BeApproximately(height, 1e-9);
+    }
+
+    // ---------- the box of a block ----------
+
+    [Fact]
+    public void AFlatStart_HasNoRise_AndTheBoxEndsUnderTheLastTile()
+    {
+        var block = LayOut(2, 0.9, 1);
+
+        block.Rise.Should().Be(0);
+        block.Tiles.Should().OnlyContain(t => t.Top == 0);
+        block.Height.Should().Be(122, "111.1 px and the gap, up to a whole px");
+    }
+
+    [Fact]
+    public void ABlock_RisesIntoTheNotchesOfTheOneBefore()
+    {
+        var before = LayOut(3, 0.5, 1, 1); // the columns end at 210, 110 and 110
+
+        var block = MasonryLayout.LayOut(Columns(3), [1, 1, 1], before);
+
+        (block.Rise, block.Height).Should().Be((100, 210));
+        Places(block).Should().Equal((1, 1, 0, 100), (2, 1, 0, 100), (0, 1, 100, 100));
+
+        // One that does not reach the lowest end of the one before is as high as that all the same.
+        MasonryLayout.LayOut(Columns(3), [4], before).Height.Should().Be(100);
+        MasonryLayout.LayOut(Columns(3), [], before).Height.Should().Be(100);
+    }
+
+    [Fact]
+    public void TheEdges_AreRounded_SoTheGapStaysTheGap()
+    {
+        var columns = MasonryLayout.ColumnsFor(1000, 180); // 5 columns of 193.6
+        var block = MasonryLayout.LayOut(columns, [1, 1, 1, 1, 1, 0.75]);
+
+        var boxes = block.Tiles.Select(columns.BoxOf).ToList();
+
+        boxes.Take(5).Select(b => (b.Left, b.Left + b.Width)).Should().Equal((0, 194), (202, 395), (403, 597), (605, 798), (806, 1000));
+        (boxes[5].Top - boxes[0].Height).Should().Be(8);
+    }
+
+    // ---------- rules for any wall ----------
+
+    private static readonly double[] Common = [1, 1, 0.75, 2 / 3.0, 1.5, 16 / 9.0, 9 / 16.0, 0.2, 7, 1.25, 1.2];
+
+    /// <summary>Random walls: 1 to 12 columns, up to 300 tiles. Half of the shapes are the common ones, so that columns end at the same place.</summary>
+    private static IEnumerable<(int Seed, MasonryColumns Columns, double[] Shapes, Random Random)> Walls()
+    {
+        for (var seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            var tile = random.Next(6, 19) * 20;
+            var columns = MasonryLayout.ColumnsFor(random.Next(100, 12 * tile), tile);
+            var shapes = Enumerable.Range(0, random.Next(1, 300))
+                .Select(_ => random.Next(2) == 0 ? Common[random.Next(Common.Length)] : 0.3 + random.NextDouble() * 2.5).ToArray();
+            yield return (seed, columns, shapes, random);
+        }
+    }
+
+    [Fact]
+    public void NoTwoTilesOverlap_AndNoneLeavesItsBlocksBox()
+    {
+        foreach (var (seed, columns, shapes, random) in Walls())
+        {
+            var cut = random.Next(shapes.Length + 1);
+            var first = MasonryLayout.LayOut(columns, shapes[..cut]);
+            var second = MasonryLayout.LayOut(columns, shapes[cut..], first);
+            var top = first.Height - second.Rise;
+
+            // As the page draws them, the second block's in the place its margin gives it.
+            var boxes = first.Tiles.Select(columns.BoxOf).Concat(second.Tiles.Select(columns.BoxOf).Select(b => b with { Top = b.Top + top })).ToList();
+
+            var width = (int)Math.Round(columns.WidthOf(columns.Count));
+            boxes.Should().OnlyContain(b => b.Left >= 0 && b.Left + b.Width <= width && b.Width > 0 && b.Height > 0, $"seed {seed}");
+            first.Tiles.Select(columns.BoxOf).All(b => b.Top >= 0 && b.Top + b.Height <= first.Height).Should().BeTrue($"seed {seed}");
+            second.Tiles.Select(columns.BoxOf).All(b => b.Top >= 0 && b.Top + b.Height <= second.Height).Should().BeTrue($"seed {seed}");
+            second.Rise.Should().BeInRange(0, first.Height, $"seed {seed}");
+            (top + second.Height).Should().BeGreaterThanOrEqualTo(first.Height, $"seed {seed}");
+            for (var a = 0; a < boxes.Count; a++)
+            {
+                for (var b = a + 1; b < boxes.Count; b++)
+                {
+                    if (boxes[a].Left < boxes[b].Left + boxes[b].Width + 8 && boxes[b].Left < boxes[a].Left + boxes[a].Width + 8
+                        && boxes[a].Top < boxes[b].Top + boxes[b].Height + 8 && boxes[b].Top < boxes[a].Top + boxes[a].Height + 8)
+                    {
+                        Assert.Fail($"Seed {seed}: tiles {a} {boxes[a]} and {b} {boxes[b]} are closer than the gap.");
+                    }
+                }
+            }
+        }
+    }
+
+    // One wall across blocks: whoever scrolls down sees no block end.
+    [Fact]
+    public void TwoBlocks_AreTheSameWallAsOneOfBoth()
+    {
+        foreach (var (seed, columns, shapes, random) in Walls())
+        {
+            var whole = MasonryLayout.LayOut(columns, shapes);
+            var cut = random.Next(shapes.Length + 1);
+            var first = MasonryLayout.LayOut(columns, shapes[..cut]);
+            var second = MasonryLayout.LayOut(columns, shapes[cut..], first);
+            var top = first.Height - second.Rise;
+
+            var parts = first.Tiles.Concat(second.Tiles.Select(t => t with { Top = t.Top + top })).ToList();
+            for (var i = 0; i < shapes.Length; i++)
+            {
+                (parts[i].Column, parts[i].Span).Should().Be((whole.Tiles[i].Column, whole.Tiles[i].Span), $"seed {seed}, tile {i}");
+                parts[i].Top.Should().BeApproximately(whole.Tiles[i].Top, 1e-6, $"seed {seed}, tile {i}");
+                parts[i].Height.Should().Be(whole.Tiles[i].Height);
+            }
+
+            (top + second.Height).Should().Be(whole.Height, $"seed {seed}");
+        }
+    }
+}
