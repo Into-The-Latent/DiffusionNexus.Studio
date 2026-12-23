@@ -17,7 +17,8 @@ a file that survives a crash.
 |---|---|
 | `Core/Logging/LoggerNotes.cs`, `LogStep` | The helpers on `ILogger`: message and detail apart, and steps with their time |
 | `Core/Logging/StudioLogProvider.cs` | From .NET's logging into the log; what did not come through the helpers is all detail |
-| `Core/Logging/LogSecrets.cs` | Takes keys out of message, detail and exception |
+| `Core/Logging/LogSecrets.cs` | Takes the keys Studio knows out of message, detail and exception, by their value |
+| `Core/Logging/LogSecretPatterns.cs` | The second net: what looks like a key by the name before it |
 | `Core/Logging/StudioLog.cs` | The last 5,000 lines from Info on, the last 2,000 Debug lines, the counts |
 | `Core/Logging/LogFile.cs` | The files, written in the background, only after `Start` |
 | `Core/Logging/LogText.cs`, `Core/DurationText.cs` | The one line format, lists, counts, durations |
@@ -60,14 +61,31 @@ a file that survives a crash.
 - `ApiKeys` and `ApiKeyCheck` cannot be made without the redactor, and the container's own are tested.
 - **Debug lines have a ring of their own** (2,000). The counts are those of the lines in memory: a flood that drops an error takes its number away.
 - An error of a task nobody waited for is a warning, and .NET's finalizer thread does not wait for the disk.
-- The redactor knows JSON, headers, signatures, values without their closing quote and lower-case `%2b`. 2 million hostile characters take it 76 ms
-  at most (Release; 358 ms in a Debug test run), and twice the text twice the time.
+- The redactor knows JSON, headers, signatures, values without their closing quote and lower-case `%2b` (its patterns were redone in round 2).
 - What waits for the file is bounded by its text too (32 MB).
 - **The switch to SFW mode made a list that was scrolled up jump to its end:** the vanishing "Details" buttons were taken for opened details. Seen in
   the headless page with the old script (from line 9,383 to 9,990), gone with the new one, also with an open detail above the view.
 
+### Review round 2
+
+- **The patterns of the redactor are redone.** They left the key in `Invalid API key: token="…"`, and blanked far too much: a word behind
+  "monkey:", the path in .NET's "same key" error, the values of `{"key":"Textures"}`. What counts is the value: every key Studio knows is
+  registered. The patterns are the second net, and their forms are exact now: whole names in a query, an assignment, JSON or a header, and the
+  schemes `Bearer`, `ApiKey`, `Basic`. A pattern finds where a value begins; code finds its end, by its quote and how deep the text is nested.
+  - Proof in place of examples: 8,585,850 built texts (every form, name, spelling and surrounding) with nothing of the value left; a test run
+    has 2.9 million of them. The property found two faults that no example had: a blank behind `?token=`, and a backslash at the end of a value in
+    JSON nested twice.
+  - 2 million hostile characters: 794 ms at most in a Release build, 985 ms in a Debug test run, and twice the text twice the time. A detail is
+    cut at 16,000. A line without such a name costs 0.05 µs.
+- **A downloaded file whose drive is away** is said once until it was there again, and all of them in one line.
+- The same error of work nobody waited for is written once a minute, with how many were left out.
+- The lines in memory are bounded by their text too: 32 MB, the oldest go first.
+- On the Preview channel an offline check writes one warning, not two.
+
 ### Known limits
 
+- "PublicKeyToken=…", "X-Auth-Token: …" and other names that only end in a listed one are not taken for keys; nor is `basic …` with a small b,
+  outside of an `Authorization`. A registered key goes in all of them.
 - Decision 9's features have lines; the others get theirs when they are next touched.
 - The Recycle Bin gives no reason of its own: a refusal says "the Recycle Bin did not take it", "a folder has this name now", "it was gone
   already", or the error.

@@ -342,10 +342,14 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Levels:** Error: what the user asked for failed. Warning: something did not work and Studio goes on. Info: a step the user would recognize.
   Debug: for finding a fault. **Never a line per file at Info:** one per batch or run, the refused ones listed in its detail (`LogText.List`
   cuts after 50). What is tried again and again (a save every 5 s, a picture per tile) says its first failure only (`FirstOfARow`).
-- **No key gets in.** `LogSecrets` replaces every key `ApiKeys` handed out or was given, and whatever stands behind a name that ends in `token`,
-  `key`, `signature` or `sig` (`=`, JSON, a header), `Authorization:`, `Bearer`, `ApiKey`, in message, detail and exception alike. `ApiKeys`
-  and `ApiKeyCheck` cannot be made without it. A pattern there never goes back over a text (`ALongText_TakesNoTime`). Whoever gets a secret from anywhere else registers it first. An
-  address is logged without its query all the same (`DownloadLog.WithoutQuery`).
+- **No key gets in, by its value:** `LogSecrets` replaces every key `ApiKeys` handed out or was given, wherever it stands in message, detail or
+  exception, also as an address or JSON writes it. `ApiKeys` and `ApiKeyCheck` cannot be made without it. Whoever gets a secret from anywhere
+  else registers it first. An address is logged without its query all the same (`DownloadLog.WithoutQuery`).
+  - **The patterns (`LogSecretPatterns`) are only the second net,** for a key nobody registered, and narrow (review round 2: wide ones blanked
+    paths and trigger words, and left a key in quotes): whole names (`token`, `api_key`, `sig`, …) in a query, an assignment, JSON or a header, and
+    `Bearer`, `ApiKey`, `Basic`. "key" alone counts in a query only; `token: x` in a sentence stays.
+  - A change of them is held by `LogSecretPatternsTests`: every form with every surrounding leaves nothing of the value, a table of ordinary
+    texts comes out unchanged, JSON stays JSON, and 2 million hostile characters take no time.
 - **Never log under a lock that a page may want,** though the log itself neither waits nor throws: it puts the line into memory, and a page
   draws it from a timer (`RedrawLimit`, at most four times a second), never on the thread that logged.
 - **In memory** are the last 5,000 lines from Info on and, apart from them, the last 2,000 Debug lines, so that no number of these pushes an error
@@ -354,7 +358,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   (`DependencyInjectionTests`), and the Electron tests run with a data folder of their own (`OwnDataFolder`). Never call `LogFile.Start` in a
   test on `StudioPaths`.
   - Studio is killed when its window closes: lines wait one second at most, an error for nothing. `UncaughtErrors` writes an error that ends
-    Studio before it returns; one of a task nobody waited for is a warning, and its thread (.NET's finalizer) waits for no disk.
+    Studio before it returns; one of a task nobody waited for is a warning, the same one once a minute, and its thread (.NET's finalizer) waits for no disk.
   - Lines that wait for a file that cannot be written are bounded (100,000 and 32 MB of text): the oldest go, and file and console say so.
   - A day goes on in `_2`, `_3`, … at 20 MB. At the start, files older than 7 days go, and the oldest beyond 200 MB.
 - **Studio's own lines go to the console alone** (the `DiffusionNexus` = None rule in `HostServiceCollectionExtensions`): .NET's default
