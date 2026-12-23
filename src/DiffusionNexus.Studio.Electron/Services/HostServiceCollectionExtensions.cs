@@ -112,6 +112,10 @@ public static class HostServiceCollectionExtensions
             : new NullViewerWindowHost());
         services.AddSingleton<IClipboard>(_ => ElectronDetection.IsActive ? new ElectronClipboard() : new NullClipboard());
 
+        // Dragging files out of the Gallery into another program (#81): Electron's own drag, and the picture beside the mouse.
+        services.AddSingleton<IFileDrag>(_ => ElectronDetection.IsActive ? new ElectronFileDrag() : new NullFileDrag());
+        services.AddSingleton(sp => new DragPicture(sp.GetRequiredService<DatasetPreviews>(), sp.GetRequiredService<TimeProvider>()));
+
         // Show in Explorer, open on Civitai, pick the old database: Electron's, or nothing outside it.
         services.AddSingleton<IDesktopShell>(_ => ElectronDetection.IsActive ? new ElectronDesktopShell() : new NullDesktopShell());
 

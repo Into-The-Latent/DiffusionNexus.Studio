@@ -20,4 +20,24 @@ public static class ElectronDetection
             }
         }
     }
+
+    /// <summary>
+    /// Whether Studio has a window on the screen. <b>Asked before every call that reaches the desktop by itself</b> (Windows' clipboard, a file
+    /// drag): <see cref="IsActive"/> only says that the app was built for Electron. Started without it, for a check in a headless browser, most
+    /// calls to Electron end nowhere, but the clipboard's wrote over that of whoever sat at the PC (#79).
+    /// </summary>
+    public static bool HasWindow
+    {
+        get
+        {
+            try
+            {
+                return ElectronNET.API.Electron.WindowManager.BrowserWindows.Count > 0;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+    }
 }

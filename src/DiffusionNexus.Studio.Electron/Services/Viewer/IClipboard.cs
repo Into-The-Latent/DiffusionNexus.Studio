@@ -20,7 +20,7 @@ public sealed class ElectronClipboard : IClipboard
     private readonly Func<IReadOnlyList<string>, Task<bool>> _setFiles;
 
     public ElectronClipboard()
-        : this(HasWindow, SetOnWindowsAsync)
+        : this(() => ElectronDetection.HasWindow, SetOnWindowsAsync)
     {
     }
 
@@ -37,22 +37,9 @@ public sealed class ElectronClipboard : IClipboard
 
     /// <summary>
     /// Electron has no call for files, so this one goes to Windows itself, and works without Electron too. <b>Therefore it asks for a window
-    /// first:</b> <see cref="ElectronDetection"/> only says that the app was built for Electron. Started without it, for a check in a
-    /// headless browser, every other call to Electron ends nowhere, and this one wrote over the clipboard of whoever sat at the PC (#79).
+    /// first</b> (<see cref="ElectronDetection.HasWindow"/>).
     /// </summary>
     public Task<bool> SetFilesAsync(IReadOnlyList<string> paths) => _hasWindow() ? _setFiles(paths) : Task.FromResult(false);
-
-    private static bool HasWindow()
-    {
-        try
-        {
-            return ElectronNET.API.Electron.WindowManager.BrowserWindows.Count > 0;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
 
     private static Task<bool> SetOnWindowsAsync(IReadOnlyList<string> paths) =>
         OperatingSystem.IsWindows() ? WindowsFileClipboard.SetAsync(paths) : Task.FromResult(false);

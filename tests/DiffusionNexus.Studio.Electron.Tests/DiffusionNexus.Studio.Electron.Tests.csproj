@@ -22,6 +22,10 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <!-- Run by HostHookTests in plain Node (#81). -->
+    <None Update="TestData/HostHook/run-hook.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/DiffusionNexus.Studio.Core/DiffusionNexus.Studio.Core.csproj" />
     <!-- bUnit renders the real pages, so the host project is a test dependency. -->
     <ProjectReference Include="../../src/DiffusionNexus.Studio.Electron/DiffusionNexus.Studio.Electron.csproj" />

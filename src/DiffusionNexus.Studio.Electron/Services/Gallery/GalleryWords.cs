@@ -65,6 +65,10 @@ internal static class GalleryWords
     public static string CopiedText(int count, bool isCopied) =>
         isCopied ? $"{LibraryText.Count(count, "file", "files")} copied." : $"The {(count == 1 ? "file" : "files")} could not be copied.";
 
+    /// <summary>Why a drag out of the grid did not start (#81), when the user can do something about it: <see cref="ElectronFileDrag.MostFiles"/>.</summary>
+    public static string TooManyToDragText { get; } =
+        $"Too many files for one drag. Select fewer: {LibraryText.Number(ElectronFileDrag.MostFiles)} at most, fewer when their paths are long.";
+
     /// <summary>What will be moved to the Recycle Bin (#79): one file by its name, several by their number.</summary>
     /// <param name="mayBeNamed">False: SFW mode or a filter hides it by now, and it is only counted.</param>
     public static string DeleteText(IReadOnlyList<GalleryItem> items, bool mayBeNamed) =>

@@ -89,7 +89,7 @@ public class StartUpScreenTests
     private static string ReadPage() =>
         File.ReadAllText(Path.Combine(ProjectFolder, "Assets", "Branding", "splash.html"));
 
-    private static string FindProjectFolder()
+    internal static string FindProjectFolder()
     {
         var root = AppContext.BaseDirectory;
         while (root is not null && !File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx")))

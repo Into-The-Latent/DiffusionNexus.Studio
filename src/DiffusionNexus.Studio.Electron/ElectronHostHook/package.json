@@ -1,0 +1,10 @@
+{
+  "name": "electron-host-hook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Studio's own part of Electron's main process: dragging files out of the window (#81).",
+  "main": "index.js",
+  "dependencies": {
+    "socket.io": "^4.8.1"
+  }
+}

@@ -61,6 +61,8 @@ public class DependencyInjectionTests
         typeof(GalleryFolderChanges),
         typeof(DiffusionNexus.Studio.Electron.Services.Gallery.IGalleryList),
         typeof(DiffusionNexus.Studio.Electron.Services.Gallery.GallerySession),
+        typeof(DiffusionNexus.Studio.Electron.Services.Gallery.IFileDrag),
+        typeof(DiffusionNexus.Studio.Electron.Services.Gallery.DragPicture),
         typeof(IDownloads),
         typeof(DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist),
         typeof(TimeProvider),

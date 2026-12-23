@@ -103,6 +103,20 @@
     <ElectronSplashScreen>Assets\Branding\splash.html</ElectronSplashScreen>
   </PropertyGroup>
 
+  <!--
+    Studio's own part of Electron's main process (#81): ElectronHostHook/ replaces Electron.NET's empty default hook. It starts
+    the file drag out of the Gallery, for which Electron.NET has no call.
+
+    TypeScriptCompileBlocked puts the package into its "committed JavaScript" mode: the build compiles nothing and packs the .js
+    files as they are, so neither the build nor GitHub needs a TypeScript compiler or another npm package. Without it the
+    package waits for a compiler to make the .js files and packs none. The .ts files have to be there all the same: the package
+    counts them to see that there is a hook, and silently ships its default without them. They are the .js files byte for byte
+    (HostHookTests). tsconfig.json is only there because its absence is the warning ELECTRON011.
+  -->
+  <PropertyGroup>
+    <TypeScriptCompileBlocked>true</TypeScriptCompileBlocked>
+  </PropertyGroup>
+
   <PropertyGroup>
     <!--
       electron-builder AUTO-PUBLISHES whenever the config carries a publish provider; it does
