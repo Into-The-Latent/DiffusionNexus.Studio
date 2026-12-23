@@ -55,8 +55,8 @@ public static class MasonryLayout
     // From these proportions (width / height) on a picture covers two columns.
     private const double Landscape = 1.25;
 
-    // But not over a hole higher than this part of a column's width: it starts at the lower end of its two columns, and the other one stays
-    // empty down to there.
+    // But only where no column of the wall ends higher up than this part of a column's width above its place. The other one of its two would stay
+    // empty down to there: a hole. And any other one would wait for ever in a gallery of landscape pictures, which only ask for pairs.
     private const double HighestHole = 0.25;
 
     // A very high picture is at most 2.5 columns high, a panorama no flatter than a quarter of its width: the tile crops the rest.
@@ -77,7 +77,8 @@ public static class MasonryLayout
 
     /// <summary>
     /// Lays out one block, item by item: each tile where the wall is lowest, a wide one on the two neighbouring columns where that is
-    /// lowest for both. Where those two end too far apart, it gets one column like any other, and no other pair is looked for.
+    /// lowest for both. Where some column of the wall ends much higher up than that, it gets one column like any other, and no other pair is
+    /// looked for.
     /// </summary>
     /// <param name="proportions">Width / height of each item, in the list's order. A number that is none counts as a square.</param>
     /// <param name="before">The block before it, whose tiles it goes on from. Null: it starts flat, with all columns at its top.</param>
@@ -133,7 +134,7 @@ public static class MasonryLayout
             var ratio = double.IsFinite(proportions[i]) && proportions[i] > 0 ? proportions[i] : 1;
             var span = ratio >= Landscape && columns.Count >= 2 ? 2 : 1;
             var (column, top) = Lowest(tops, span);
-            if (span == 2 && Math.Abs(tops[column] - tops[column + 1]) > columns.Width * HighestHole + Same) (span, (column, top)) = (1, Lowest(tops, 1));
+            if (span == 2 && top - tops.Min() > columns.Width * HighestHole + Same) (span, (column, top)) = (1, Lowest(tops, 1));
             var height = columns.WidthOf(span) / Math.Clamp(ratio, Narrowest, Flattest);
             tiles[i] = new MasonryTile(column, span, top, height);
             for (var c = column; c < column + span; c++) tops[c] = top + height + columns.Gap;

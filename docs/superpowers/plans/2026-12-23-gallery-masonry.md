@@ -50,6 +50,9 @@ blur and the viewer work as in the other two. Scrolling down from the top shows 
      **Changed after the first build:** it is two columns wide only where that leaves no hole higher than a quarter of the column width: the
      difference of the two columns' tops on the pair it would take, before it is placed. Else it gets one column by the one-column rule, and no other
      pair is looked for. Reason: a wall with holes reads as broken (about 4 % of it was empty, the biggest hole 1,087 px high).
+     **Changed after the second look:** it also gets one column where any column of the wall ends more than a quarter of the column width above the place it
+     would get on the pair. Reason: landscape pictures alone fill pairs from the left, and with an odd number of columns nothing ever asked for the last one:
+     it stayed empty from top to end. (The other column of the pair is one of the wall's, so this one condition is the first change's too.)
    - Its height is its width divided by its proportions, with the proportions held between 0.4 and 4 (a very high picture is
      at most 2.5 columns high, a panorama not flatter than a quarter of its width; the tile's picture is cropped to the box
      as in Grid). No proportions known: 1 (a square).

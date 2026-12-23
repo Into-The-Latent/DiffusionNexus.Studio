@@ -87,6 +87,49 @@ public class MasonryLayoutTests
         Places(LayOut(4, 1, 1 / 1.5, 1 / 1.62, 1 / 1.62, 2)).Last().Should().Be((0, 1, 110, 50));
     }
 
+    // Landscape pictures ask for pairs, and the third of three columns has no neighbour left.
+    [Fact]
+    public void ALandscapePicture_GetsTheColumnThatIsFarBehind()
+    {
+        // The pair ends at 115, the last column at 0, then at 60, then at 120.
+        Places(LayOut(3, 2, 2, 2, 2)).Should().Equal((0, 2, 0, 105), (2, 1, 0, 50), (2, 1, 60, 50), (0, 2, 115, 105));
+
+        // It may be 25 px behind the pair's place, not 26: the columns end at 110, 110 and 85, then at 110, 110 and 84.
+        Places(LayOut(3, 1, 1, 1 / 0.75, 2)).Last().Should().Be((0, 2, 110, 105));
+        Places(LayOut(3, 1, 1, 1 / 0.74, 2)).Last().Should().Be((2, 1, 84, 50));
+    }
+
+    // Two columns' widths: about the highest tile of such a list, 1.8 of them, which is how far a column can get ahead of the others.
+    [Theory]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(7)]
+    [InlineData(9)]
+    public void ANearlyAllLandscapeGallery_FillsEveryColumn(int count)
+    {
+        double[][] kinds = [[1.5], [16 / 9.0], [4 / 3.0], [1.5, 16 / 9.0], [1.25, 1.5, 1.9, 2.4]];
+        for (var seed = 0; seed < 200; seed++)
+        {
+            var random = new Random(seed);
+            var columns = new MasonryColumns(count, random.Next(120, 390), 8);
+            var (kind, others) = (kinds[random.Next(kinds.Length)], random.Next(3) * 0.025);
+            double[] shapes = [.. Enumerable.Range(0, random.Next(60, 300))
+                .Select(_ => random.NextDouble() < others ? 9 / 16.0 : kind[random.Next(kind.Length)])];
+
+            var down = MasonryLayout.LayOut(columns, shapes);
+            var up = MasonryLayout.LayOutBackward(columns, shapes, down);
+
+            foreach (var (block, ends) in new[] { (down, down.Skyline.ToArray()), (up, up.Roof.Select(r => -r).ToArray()) })
+            {
+                Enumerable.Range(0, count).Should().OnlyContain(c => block.Tiles.Any(t => t.Column <= c && c < t.Column + t.Span), $"seed {seed}");
+                block.Tiles.Should().Contain(t => t.Span == 2, $"seed {seed}");
+                var lowestPair = Enumerable.Range(0, count - 1).Min(c => Math.Max(ends[c], ends[c + 1]));
+                (lowestPair - ends.Min()).Should().BeLessThan(2 * columns.Width, $"seed {seed}");
+                (ends.Max() - ends.Min()).Should().BeLessThan(2 * columns.Width, $"seed {seed}");
+            }
+        }
+    }
+
     [Fact]
     public void WithOneColumn_NothingIsWide()
     {
@@ -231,15 +274,14 @@ public class MasonryLayoutTests
         (block.Height, block.Sink).Should().Be((160, 50));
     }
 
-    // Landscape pictures alone never ask for the last of three columns. What follows fills it, so what comes before must not.
+    // One landscape picture leaves the last of three columns without a tile. What follows fills it, so what comes before must not.
     [Fact]
     public void AColumnWithoutATile_BelongsToTheBlockThatFollows()
     {
-        var landscapes = LayOut(3, 2, 2, 2);
-        landscapes.Tiles.Should().OnlyContain(t => t.Column == 0 && t.Span == 2);
+        var landscape = LayOut(3, 2);
 
-        MasonryLayout.LayOutBackward(Columns(3), [1, 1, 1, 1], landscapes).Sink.Should().Be(0);
-        Places(MasonryLayout.LayOut(Columns(3), [1], landscapes)).Should().Equal((2, 1, 0, 100));
+        MasonryLayout.LayOutBackward(Columns(3), [1, 1, 1, 1], landscape).Sink.Should().Be(0);
+        Places(MasonryLayout.LayOut(Columns(3), [1], landscape)).Should().Equal((2, 1, 0, 100));
     }
 
     // Laid out upward from a straight line it is the reversed list upside down.
