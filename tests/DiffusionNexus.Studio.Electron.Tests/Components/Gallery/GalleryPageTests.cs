@@ -73,6 +73,10 @@ public partial class GalleryPageTests : BunitContext
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
         Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IDesktopShell>(_shell);
+
+        // For the search box of the window's header, in the one test that draws it.
+        Services.AddSingleton(new SearchIndex([]));
+        Services.AddScoped<Electron.Services.Downloads.DownloadPrompt>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 

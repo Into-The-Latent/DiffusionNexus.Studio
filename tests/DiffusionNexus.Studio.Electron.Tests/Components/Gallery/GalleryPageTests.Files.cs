@@ -10,7 +10,6 @@ using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
-using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Components.Gallery;
@@ -571,8 +570,6 @@ public partial class GalleryPageTests
     [Fact]
     public void CtrlCAndDelete_InTheSearchBox_AreTheBoxsOwn()
     {
-        Services.AddSingleton(new SearchIndex([]));
-        Services.AddScoped<Electron.Services.Downloads.DownloadPrompt>();
         var cut = RenderEight();
         SelectTile(cut, 0, 1);
         var box = Render<AppSearchBox>();
