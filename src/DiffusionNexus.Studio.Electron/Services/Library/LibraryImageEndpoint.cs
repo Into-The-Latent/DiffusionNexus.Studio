@@ -167,7 +167,8 @@ public static class LibraryImageEndpoint
     }
 
     /// <summary>
-    /// What the library knows of a picture. One that cannot be read (broken or locked file) shows "No preview", never an error page: null.
+    /// What the library knows of a picture. One that cannot be read (broken or locked file) shows "No preview", never an error page: null,
+    /// also when the request was cancelled at that moment, which writes no line. Only the cancel itself goes on to the caller.
     /// </summary>
     internal static async Task<PictureSource?> SourceAsync(
         ILoraLibrary library, int imageId, ILogger log, FirstOfARow unreadable, CancellationToken ct)
@@ -178,9 +179,9 @@ public static class LibraryImageEndpoint
             unreadable.Worked();
             return source;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            if (unreadable.Failed()) log.Warning("The library's pictures could not be read.", exception: ex);
+            if (!ct.IsCancellationRequested && unreadable.Failed()) log.Warning("The library's pictures could not be read.", exception: ex);
             return null;
         }
     }

@@ -59,6 +59,16 @@ public class LibraryImageEndpointTests
         await LibraryImageEndpoint.SourceAsync(library.Object, 8, logger, row, CancellationToken.None);
         log.Messages.Should().HaveCount(2);
 
+        // The reviewer's probe: another error at the moment of the cancel. No picture, no line, and nothing that escapes.
+        using var cancelled = new CancellationTokenSource();
+        library.Setup(l => l.GetPictureSourceAsync(10, It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            cancelled.Cancel();
+            return Task.FromException<PictureSource?>(new IOException("database is locked"));
+        });
+        (await LibraryImageEndpoint.SourceAsync(library.Object, 10, logger, new(), cancelled.Token)).Should().BeNull();
+        log.Messages.Should().HaveCount(2);
+
         using var gone = new CancellationTokenSource();
         await gone.CancelAsync();
         library.Setup(l => l.GetPictureSourceAsync(9, It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException(gone.Token));
