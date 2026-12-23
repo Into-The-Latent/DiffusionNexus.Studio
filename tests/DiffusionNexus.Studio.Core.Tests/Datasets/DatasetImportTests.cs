@@ -234,6 +234,36 @@ public sealed class DatasetImportTests : IDisposable
         _folder.Snapshot().Should().Equal(before);
     }
 
+    // #80, review round 1: by a junction, a file is its own copy under a path that looks like another one's.
+    [Fact]
+    public async Task Clash_WithItself_ByAnotherPath_ChangesNothing_AndHasNotArrived()
+    {
+        _folder.Write(@"set\V1\cat.png", "old");
+        var link = _source.Junction("link", _folder.PathOf("set", "V1"));
+        using var plan = await Plan(Path.Combine(link, "cat.png"));
+        plan.Clashes.Single().Choice = NameClash.Override;
+        var before = _folder.Snapshot();
+
+        var result = await _import.RunAsync(Version, plan, null);
+
+        (result.Replaced, result.Ignored, result.Arrived.Count).Should().Be((0, 1, 0));
+        _folder.Snapshot().Should().Equal(before);
+        _bin.Taken.Should().BeEmpty();
+    }
+
+    // Asked for: a second one beside the first.
+    [Fact]
+    public async Task Clash_WithItself_ByAnotherPath_Rename_MakesTheSecondFile()
+    {
+        _folder.Write(@"set\V1\cat.png", "old");
+        var link = _source.Junction("link", _folder.PathOf("set", "V1"));
+        using var plan = await Plan(Path.Combine(link, "cat.png"));
+
+        (await _import.RunAsync(Version, plan, null)).Added.Should().Be(1);
+
+        Items.Select(i => InVersion(i.Media.Name)).Should().Equal("old", "old");
+    }
+
     [Fact]
     public async Task Clash_Override_RefusedByTheBin_KeepsTheOldPicture()
     {

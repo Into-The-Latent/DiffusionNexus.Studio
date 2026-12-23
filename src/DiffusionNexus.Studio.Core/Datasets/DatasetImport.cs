@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Files;
 using DiffusionNexus.Studio.Core.Selection;
 
 namespace DiffusionNexus.Studio.Core.Datasets;
@@ -328,8 +329,11 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
             var steps = new List<Func<Task>>();
             steps.AddRange(plan.New.Select<ImportFile, Func<Task>>(f => () => AddAsync(f)));
             steps.AddRange(plan.CaptionsOnly.Select<ImportFile, Func<Task>>(f => () => WriteCaptionAsync(f, replace: false)));
-            steps.AddRange(plan.Clashes.Where(c => !IsIgnored(c)).Select<ImportClash, Func<Task>>(c => () => SolveAsync(c)));
-            _ignored = plan.Clashes.Count(IsIgnored);
+
+            // Asked before the first step: afterwards another file may lie where a picture was compared with itself.
+            var solved = plan.Clashes.Where(c => !IsIgnored(c)).ToList();
+            steps.AddRange(solved.Select<ImportClash, Func<Task>>(c => () => SolveAsync(c)));
+            _ignored = plan.Clashes.Count - solved.Count;
 
             // Asked between the pictures only: one that was begun is finished, so the result can name everything that arrived.
             var cancelled = false;
@@ -344,10 +348,12 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
             return new ImportResult(_added, _replacedCount, _ignored, _failed, cancelled) { Arrived = _arrived };
         }
 
+        // A picture never takes its own place, by whatever path it comes: the one that is there would go to the Recycle Bin for its copy, and
+        // whoever moves files would then delete that copy as the original.
         private static bool IsIgnored(ImportClash clash) =>
             clash.Choice == NameClash.Ignore
             || (clash.File.MediaPath is null && clash.Choice == NameClash.Rename)
-            || (clash.Choice == NameClash.Override && clash.File.MediaPath is { } path && DatasetEditor.SamePath(path, clash.Existing.Path));
+            || (clash.Choice == NameClash.Override && clash.File.MediaPath is { } path && FileIdentity.IsSameFile(path, clash.Existing.Path));
 
         private Task SolveAsync(ImportClash clash)
         {

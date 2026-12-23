@@ -383,6 +383,19 @@ public sealed class DatasetEditorTests : IDisposable
         _folder.Snapshot().Should().Equal(before);
     }
 
+    // #80, review round 1: a gallery folder may lead to the version through a junction.
+    [Fact]
+    public async Task Replace_WithItself_ByAnotherPath_ChangesNothing()
+    {
+        _folder.Write(@"set\V1\a.png", "old");
+        var link = _folder.Junction("link", _folder.PathOf("set", "V1"));
+
+        (await _editor.ReplaceAsync(Version(1), Media("a.png"), Path.Combine(link, "a.png"))).Should().BeFalse();
+
+        File.ReadAllText(_folder.PathOf("set", "V1", "a.png")).Should().Be("old");
+        _bin.Taken.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(@"set\V1\a.png", false)]
     [InlineData(@"elsewhere\notes.pdf", true)]

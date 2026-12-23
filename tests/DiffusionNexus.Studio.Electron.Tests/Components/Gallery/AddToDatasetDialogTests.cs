@@ -62,6 +62,7 @@ public sealed class AddToDatasetDialogTests : BunitContext
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
+        if (_junction is not null) Directory.Delete(_junction);
         _gallery.Dispose();
         _sets.Dispose();
     }
@@ -95,11 +96,11 @@ public sealed class AddToDatasetDialogTests : BunitContext
         return await OpenOnWhatIsThereAsync();
     }
 
-    private async Task<IRenderedComponent<AddToDatasetDialog>> OpenOnWhatIsThereAsync()
+    private async Task<IRenderedComponent<AddToDatasetDialog>> OpenOnWhatIsThereAsync(Func<GalleryItem, bool>? isChosen = null)
     {
         await Session.StartAsync();
         if (_database.Status == DatabaseStatus.Ready) await Wait.Until(() => Session.View?.Knowledge.IsKnown == true, "the library's answer");
-        IReadOnlyList<GalleryItem> items = [.. Session.View!.Shown.OrderBy(i => i.Title, StringComparer.Ordinal)];
+        IReadOnlyList<GalleryItem> items = [.. Session.View!.Shown.Where(isChosen ?? (_ => true)).OrderBy(i => i.Title, StringComparer.Ordinal)];
         var cut = Render<AddToDatasetDialog>(p => p.Add(d => d.Items, items).Add(d => d.OnDone, d => _done.Add(d)));
         Eventually(cut, () => cut.FindAll(".ad-waiting").Should().BeEmpty());
         return cut;
@@ -753,6 +754,102 @@ public sealed class AddToDatasetDialogTests : BunitContext
         End(cut)!.Message.Should().Be("1 added · 1 moved to the Recycle Bin · 1 in this version already");
         In("Robot", 1).Should().Equal("a.png", "old.png");
         _sets.Bin.Asked.Should().ContainSingle();
+    }
+
+    /// <summary>The gallery shows Robot's V1, with old.png in it, also as its folder "sets"; other.png is in both, two pictures of one name.</summary>
+    private async Task<IRenderedComponent<AddToDatasetDialog>> OpenOnAVersionBehindALinkAsync()
+    {
+        Seed();
+        _sets.Picture(@"Robot\V1\old.png", 3, 3);
+        _sets.Picture(@"Robot\V1\other.png", 5, 5);
+        _junction = Links.Junction(Path.Combine(_gallery.Root, "sets"), _sets.PathOf("Robot", "V1"));
+        _gallery.Picture("other.png", width: 7, height: 7);
+        var cut = await OpenOnWhatIsThereAsync(i => i.Title != "other.png" || Path.GetDirectoryName(i.Key) == _gallery.Root);
+        Choose(cut, ".ad-dataset", "Robot");
+        Choose(cut, ".ad-version", "1");
+        Text(cut, ".dlg-sum").Should().Be("2 pictures");
+        return cut;
+    }
+
+    // Removed first at the end: whoever deletes the gallery's folder must not go through it.
+    private string? _junction;
+
+    private byte[] Bytes(string file) => File.ReadAllBytes(_sets.PathOf("Robot", "V1", file));
+
+    // Review round 1: the picture took its own place, and the copy that had just been written was deleted as the original.
+    [Theory]
+    [InlineData("Override", "1 replaced · 1 moved to the Recycle Bin · 1 in this version already", new[] { "old.png", "other.png" })]
+    [InlineData("Rename", "1 added · 1 moved to the Recycle Bin · 1 in this version already", new[] { "old.png", "other.png", "other_1.png" })]
+    public async Task Move_OfAFileThatIsInThatVersionByAnotherPath_TouchesNothing(string choice, string message, string[] files)
+    {
+        var cut = await OpenOnAVersionBehindALinkAsync();
+        var old = Bytes("old.png");
+        Move(cut);
+        Add(cut);
+        Eventually(cut, () => cut.FindAll(".clash-name").Select(c => c.TextContent).Should().Equal("other.png"));
+        Do(cut, () => cut.FindAll(".clash-all button").Single(b => b.TextContent == choice).Click());
+
+        Add(cut);
+
+        End(cut)!.Message.Should().Be(message);
+        In("Robot", 1).Should().Equal(files);
+        Bytes("old.png").Should().Equal(old);
+        _sets.Bin.Asked.Should().NotContain(p => Path.GetFileName(p) == "old.png");
+    }
+
+    [Fact]
+    public async Task Move_OfOnlyAFileThatIsInThatVersionByAnotherPath_AsksNothing()
+    {
+        Seed();
+        _junction = Links.Junction(Path.Combine(_gallery.Root, "sets"), _sets.PathOf("Robot", "V1"));
+        var cut = await OpenOnWhatIsThereAsync();
+        Choose(cut, ".ad-dataset", "Robot");
+        Choose(cut, ".ad-version", "1");
+        Move(cut);
+
+        Add(cut);
+
+        var end = End(cut)!;
+        (end.Message, end.Problems.Count).Should().Be(("Nothing to add · 1 in this version already", 0));
+        In("Robot", 1).Should().Equal("old.png");
+        _sets.Bin.Asked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ACopyOverItself_ByAnotherPath_IsIgnored()
+    {
+        var cut = await OpenOnAVersionBehindALinkAsync();
+        var old = Bytes("old.png");
+        Add(cut);
+        Eventually(cut, () => cut.FindAll(".clash").Should().HaveCount(2));
+        Do(cut, () => cut.FindAll(".clash-all button").Single(b => b.TextContent == "Override").Click());
+
+        Add(cut);
+
+        End(cut)!.Message.Should().Be("1 replaced · 1 ignored");
+        In("Robot", 1).Should().Equal("old.png", "other.png");
+        Bytes("old.png").Should().Equal(old);
+        _sets.Bin.Asked.Select(Path.GetFileName).Should().Equal("other.png");
+    }
+
+    // The last guard: whatever was handed over, a file of the version is never the original that goes. Here one under two names.
+    [Fact]
+    public async Task Move_OfAFileOfTheVersionUnderAnotherName_LeavesIt()
+    {
+        Seed();
+        var second = Links.HardLink(Path.Combine(_gallery.Root, "second.png"), _sets.PathOf("Robot", "V1", "old.png"));
+        _gallery.Picture("a.png");
+        var cut = await OpenOnWhatIsThereAsync();
+        Choose(cut, ".ad-dataset", "Robot");
+        Choose(cut, ".ad-version", "1");
+        Move(cut);
+
+        Add(cut);
+
+        End(cut)!.Message.Should().Be("2 added · 1 moved to the Recycle Bin · 1 in this version already");
+        File.Exists(second).Should().BeTrue();
+        In("Robot", 1).Should().Equal("a.png", "old.png", "second.png");
+        _sets.Bin.Asked.Select(Path.GetFileName).Should().Equal("a.png");
     }
 
     [Fact]

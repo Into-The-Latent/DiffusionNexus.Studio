@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Text;
+using FluentAssertions;
 
 namespace DiffusionNexus.Studio.Core.Tests.Support;
 
@@ -27,6 +29,28 @@ internal sealed class DatasetFolder : IDisposable
         return path;
     }
 
+    /// <summary>A second way to a folder. mklink /J needs no elevation, unlike a symbolic link; a junction that cannot be made fails the test.</summary>
+    public string Junction(string relative, string target)
+    {
+        var link = PathOf(relative);
+        using var process = Process.Start(new ProcessStartInfo("cmd.exe")
+        {
+            ArgumentList = { "/c", "mklink", "/J", link, target },
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        })!;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        new DirectoryInfo(link).Attributes.HasFlag(FileAttributes.ReparsePoint).Should().BeTrue("the test needs the junction");
+        _links.Add(link);
+        return link;
+    }
+
+    private readonly List<string> _links = [];
+
     public void Settings(string dataset, string json) => Write(Path.Combine(dataset, ".dataset", "config.json"), json);
 
     /// <summary>Every file below the root with its size, its time and its content: equal before and after means untouched.</summary>
@@ -49,6 +73,8 @@ internal sealed class DatasetFolder : IDisposable
 
     public void Dispose()
     {
+        // First: emptying the folder through a link would empty what it leads to.
+        foreach (var link in _links) Directory.Delete(link);
         foreach (var file in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(Root, recursive: true);

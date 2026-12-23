@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Files
 @using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services.Datasets
@@ -54,7 +55,9 @@ else
     var datasets = Datasets;
     var dataset = Chosen;
     var versions = dataset is null ? new VisibleSet<DatasetVersion>([], 0) : VersionsOf(dataset);
-    var handed = Handed(asked, versions.Items.FirstOrDefault(v => v.Number == _version));
+    // By the paths alone: nothing asks the disk while the page is drawn. "Add" looks closer.
+    var target = versions.Items.FirstOrDefault(v => v.Number == _version);
+    var handed = _isMove && !_isNewVersion && target is not null ? [.. asked.Where(i => !LiesIn(i, target))] : asked;
     var nsfw = handed.Count(i => i.Verdict.IsNsfw);
     <Dialog @key="3" Title="Add to dataset" ConfirmLabel="Add" Summary="@GalleryWords.CountText(asked)" Busy="@_busy" ConfirmDisabled="@(Source is null)"
             OnConfirm="AddAsync" OnCancel="CancelAsync">
@@ -309,12 +312,39 @@ else
         Settle();
     }
 
-    /// <summary>What is handed to the import. A file that is moved to the folder it lies in is there already: its "original" is the version's own picture.</summary>
-    private IReadOnlyList<GalleryItem> Handed(IReadOnlyList<GalleryItem> asked, DatasetVersion? version) =>
-        _isMove && !_isNewVersion && version is not null ? [.. asked.Where(i => !IsIn(i, version))] : asked;
-
-    private static bool IsIn(GalleryItem item, DatasetVersion version) => string.Equals(
+    private static bool LiesIn(GalleryItem item, DatasetVersion version) => string.Equals(
         Path.GetDirectoryName(Path.GetFullPath(item.Key)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(version.Folder)), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A file that is moved to where it is: its "original" is the version's own picture. The gallery may show the version's folder through a
+    /// link, so the paths alone do not say it (review round 1). Asks the disk.
+    /// </summary>
+    private static bool IsIn(GalleryItem item, DatasetVersion version) =>
+        LiesIn(item, version) || FileIdentity.IsSameFile(item.Key, Path.Combine(version.Folder, item.Title));
+
+    /// <summary>Which originals of a move may go to the Recycle Bin.</summary>
+    /// <param name="Own">How many stay because they are files of the version itself.</param>
+    /// <param name="Kept">How many stay because nobody can say that they are not.</param>
+    private sealed record Originals(IReadOnlyList<GalleryItem> ToTake, int Own, int Kept);
+
+    /// <summary>
+    /// The last guard, asked when the copies are there: never a file of the version itself, under whatever name. Asks the disk.
+    /// </summary>
+    private static Originals Sort(IReadOnlyList<GalleryItem> arrived, DatasetVersion version)
+    {
+        HashSet<FileIdentity> own = [];
+        try
+        {
+            own.UnionWith(Directory.EnumerateFiles(version.Folder).Select(FileIdentity.Of).OfType<FileIdentity>());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new Originals([], 0, arrived.Count);
+        }
+
+        List<GalleryItem> toTake = [.. arrived.Where(i => !LiesIn(i, version) && !(FileIdentity.Of(i.Key) is { } file && own.Contains(file)))];
+        return new Originals(toTake, arrived.Count - toTake.Count, 0);
+    }
 
     private Task CancelAsync()
     {
@@ -381,7 +411,7 @@ else
             version = dataset.Versions.FirstOrDefault(v => v.Number == number) ?? throw new DatasetFileException(GoneText);
         }
 
-        var handed = Handed(asked, version);
+        var handed = _isMove && !isNew ? await Task.Run(() => asked.Where(i => !IsIn(i, version)).ToList()) : asked;
         var work = new Work(dataset, version, handed, handed.Where(i => i.Verdict.IsNsfw).ToHashSet(), asked.Count - handed.Count, isNew);
         if (work.Nsfw.Count > 0 && !version.IsNsfw)
         {
@@ -420,13 +450,14 @@ else
         }
 
         GalleryMoveResult? move = null;
-        if (_isMove && arrived.Count > 0 && !_disposed)
+        var originals = _isMove && arrived.Count > 0 ? await Task.Run(() => Sort(arrived, work.Version)) : new Originals([], 0, 0);
+        if (originals.ToTake.Count > 0 && !_disposed)
         {
-            _moving = MovingText(new FileProgress(0, arrived.Count));
+            _moving = MovingText(new FileProgress(0, originals.ToTake.Count));
             StateHasChanged();
             _ = ShowWhenSlowAsync();
             var progress = new WorkProgress(InvokeAsync, text => { if (_moving is null) return; _moving = text; StateHasChanged(); }, MovingText);
-            move = await Session.TakeOriginalsAwayAsync(arrived, new GalleryTarget(work.Dataset.Name, work.Version.Number, work.IsNsfw), progress, _stop.Token);
+            move = await Session.TakeOriginalsAwayAsync(originals.ToTake, new GalleryTarget(work.Dataset.Name, work.Version.Number, work.IsNsfw), progress, _stop.Token);
             _moving = null;
         }
 
@@ -443,16 +474,19 @@ else
                 : $"{LibraryText.Count(result.Failed.Count, "file", "files")} could not be added.");
         }
 
+        var left = originals.Kept;
         if (move is not null)
         {
             if (move.Refused.Count > 0) problems.Add(GalleryWords.NotDeletedText(move.Refused.Count, [.. Session.OnlyShown(move.Refused).Select(i => i.Title)]));
-            if (arrived.Count - move.Moved - move.Refused.Count is > 0 and var left) problems.Add(GalleryWords.StillInGalleryText(left));
+            left += originals.ToTake.Count - move.Moved - move.Refused.Count;
         }
+
+        if (left > 0) problems.Add(GalleryWords.StillInGalleryText(left));
 
         // Stopped before anything happened: there is nothing to say.
         var isNothing = result is null && problems.Count == 0 && !work.IsNew;
         await OnDone.InvokeAsync(isNothing ? null : new GalleryAdded(
-            GalleryWords.AddedText(message, move?.Moved ?? 0, work.ThereAlready), problems,
+            GalleryWords.AddedText(message, move?.Moved ?? 0, work.ThereAlready + originals.Own), problems,
             isHidden ? null : DatasetLinks.Page(work.Dataset.Name, work.Version.Number, "images"), arrived.Count, _isMove));
     }
 
