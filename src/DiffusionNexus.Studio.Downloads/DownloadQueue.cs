@@ -170,6 +170,12 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
         /// <summary>The running transfer in the log (#99); its first end is written, whoever says it.</summary>
         public LogStep? Step { get; set; }
+
+        /// <summary>The log has said that its file cannot be reached; not again before it was. Under the lock.</summary>
+        public bool IsSaidAway { get; set; }
+
+        /// <summary>At the start: its file was looked for, whatever came of it.</summary>
+        public TaskCompletionSource Looked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     /// <summary>
@@ -262,7 +268,14 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         foreach (var entry in handOvers)
             entry.Cold!.Start(TaskScheduler.Default);
 
-        _ = Task.Run(RetryArrivalsAsync);
+        // What cannot be reached is said in one line, when all of them were looked for.
+        var looked = Task.WhenAll(handOvers.Where(e => e.Arrived).Select(e => e.Looked.Task));
+        _ = Task.Run(async () =>
+        {
+            await RetryAllOpenAsync().ConfigureAwait(false);
+            await looked.ConfigureAwait(false);
+            SayAway();
+        });
         await PumpAsync().ConfigureAwait(false);
     }
 
@@ -380,13 +393,41 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         Raise();
     }
 
-    private Task RetryArrivalsAsync() => RetryOpenArrivalsAsync();
-
     /// <summary>
     /// Done jobs whose hand-over is open are handed over once more, one after the other: at the start, and when the host says
     /// the handler's target is ready (Studio's library opened).
     /// </summary>
     public async Task RetryOpenArrivalsAsync()
+    {
+        await RetryAllOpenAsync().ConfigureAwait(false);
+        SayAway();
+    }
+
+    // The files that were found out of reach and are not said yet. Under the lock.
+    private readonly List<(DownloadJob Job, string Sentence)> _away = [];
+
+    /// <summary>Under the lock: a file that cannot be reached is one for the next <see cref="SayAway"/>, unless the log has it.</summary>
+    private void NoteAway(Entry entry, DownloadJob job, string sentence)
+    {
+        if (entry.IsSaidAway) return;
+
+        entry.IsSaidAway = true;
+        _away.Add((job, sentence));
+    }
+
+    private void SayAway()
+    {
+        List<(DownloadJob, string)> away;
+        lock (_gate)
+        {
+            away = [.. _away];
+            _away.Clear();
+        }
+
+        _log.Away(away);
+    }
+
+    private async Task RetryAllOpenAsync()
     {
         List<Entry> pending;
         lock (_gate)
@@ -402,8 +443,10 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         lock (_gate)
             entry = Find(id) is { ArrivalPending: true, Job.State: DownloadState.Done } found ? found : null;
 
-        if (entry is not null)
-            await RetryAsync(entry).ConfigureAwait(false);
+        if (entry is null) return;
+
+        await RetryAsync(entry).ConfigureAwait(false);
+        SayAway();
     }
 
     private readonly SemaphoreSlim _retrying = new(1, 1);
@@ -447,14 +490,18 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                         ? entry.Job with { Message = sentence }
                         : entry.Job with { Message = $"The file is no longer there: {job.FinalPath}", Request = entry.Job.Request with { Payload = null } };
                     entry.ArrivalPending = check == FileCheck.NotNow;
+                    if (check == FileCheck.NotNow) NoteAway(entry, job, sentence ?? InUse(job.FinalPath!));
                     Publish();
                 }
 
-                _log.HandedOver(job, sentence ?? "The file is no longer there.");
+                if (check == FileCheck.NotOwn) _log.HandedOver(job, "The file is no longer there.");
                 Save();
                 Raise();
                 return;
             }
+
+            lock (_gate)
+                entry.IsSaidAway = false;
 
             var (message, stillPending) = await ArriveAsync(job, job.FinalPath!, job.FileSha256).ConfigureAwait(false);
             _log.HandedOver(job, message);
@@ -502,7 +549,22 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             job = entry.Job;
 
         var path = job.FinalPath!;
-        var (check, message) = await CheckFileAsync(job, path).ConfigureAwait(false);
+        FileCheck check;
+        string? message;
+        try
+        {
+            (check, message) = await CheckFileAsync(job, path).ConfigureAwait(false);
+            if (check == FileCheck.NotNow)
+            {
+                lock (_gate)
+                    NoteAway(entry, job, message ?? InUse(path));
+            }
+        }
+        finally
+        {
+            entry.Looked.TrySetResult();
+        }
+
         if (check == FileCheck.Own)
         {
             // Only a hash that was checked is passed on and recorded (the one recorded at the arrival).
@@ -530,7 +592,6 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 Publish();
             }
 
-            _log.HandedOver(job, message ?? InUse(path));
             Save();
             Raise();
             return;
@@ -730,7 +791,13 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
         // A done job whose hand-over is open, asked for again: its file goes to the handler once more.
         foreach (var entry in handOverAgain)
-            _ = Task.Run(() => RetryAsync(entry));
+        {
+            _ = Task.Run(async () =>
+            {
+                await RetryAsync(entry).ConfigureAwait(false);
+                SayAway();
+            });
+        }
 
         await PumpAsync().ConfigureAwait(false);
         return answer;

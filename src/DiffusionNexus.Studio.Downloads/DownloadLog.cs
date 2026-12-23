@@ -51,6 +51,17 @@ internal sealed class DownloadLog(ILogger logger, TimeProvider clock)
         else logger.Warning("A downloaded file is saved, but something is left to do.", $"{message}\n{About(job)}");
     }
 
+    /// <summary>
+    /// Files that arrived earlier and cannot be reached right now: their drive is away, or another program holds them. One line for all that are
+    /// found so at once.
+    /// </summary>
+    public void Away(IReadOnlyList<(DownloadJob Job, string Sentence)> files)
+    {
+        if (files.Count > 0)
+            logger.Warning($"{LogText.Count(files.Count, "downloaded file", "downloaded files")} cannot be reached right now. Studio tries again.",
+                LogText.List(files.Select(f => $"{f.Sentence} · {About(f.Job)}")));
+    }
+
     public void Failed(LogStep? step, DownloadJob job, DownloadFailureKind kind, string sentence, Exception? exception)
     {
         var detail = $"{sentence}\n{About(job)}";

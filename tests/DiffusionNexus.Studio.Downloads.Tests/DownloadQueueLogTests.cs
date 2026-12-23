@@ -119,6 +119,106 @@ public sealed partial class DownloadQueueTests
         _log.Messages.Should().NotContain(m => m.StartsWith("0 finished"));
     }
 
+    private const string AwayMessage = "* downloaded file* cannot be reached right now. Studio tries again.";
+
+    private async Task<DownloadQueue> ThreeDoneOnADriveThatGoes()
+    {
+        _limit = 3;
+        _handler.Answer = "not yet";
+        var queue = await StartedQueue();
+        await queue.AddAsync([Request("a", "a.safetensors"), Request("b", "b.safetensors"), Request("c", "c.safetensors")]);
+        await _transport.FetchNumberAsync(3);
+        foreach (var fetch in _transport.Fetches) fetch.Complete();
+        foreach (var key in new[] { "a", "b", "c" }) await Wait.Until(() => Job(queue, key).HandOverOpen, "the hand-over to stay open");
+        foreach (var file in Directory.GetFiles(Loras)) File.Move(file, file + ".away");
+        _reachable = _ => false;
+        _handler.Answer = null;
+        return queue;
+    }
+
+    private IEnumerable<LogLine> AwayLines => _log.Log.Lines.Where(l => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(AwayMessage, l.Message));
+
+    // The library reports itself Ready, the user clicks, the library is Ready again: the drive is still away.
+    [Fact]
+    public async Task Log_FilesOnADriveThatIsAway_AreOneLine_UntilTheyWereThereAgain()
+    {
+        var queue = await ThreeDoneOnADriveThatGoes();
+
+        await queue.RetryOpenArrivalsAsync();
+        await queue.RetryOpenArrivalsAsync();
+        await queue.RetryArrivalAsync(Job(queue, "b").Id);
+
+        var line = AwayLines.Should().ContainSingle().Subject;
+        (line.Level, line.Message).Should().Be((LineLevel.Warning, "3 downloaded files cannot be reached right now. Studio tries again."));
+        line.Detail!.Split('\n').Should().HaveCount(3).And.OnlyContain(l => l.StartsWith("The drive is not there right now: "));
+        line.Detail.Should().Contain("a.safetensors").And.Contain("b.safetensors").And.Contain("c.safetensors");
+
+        // One comes back, its hand-over stays open, and it goes again: that is news. The others are not.
+        File.Move(Path.Combine(Loras, "b.safetensors.away"), Path.Combine(Loras, "b.safetensors"));
+        _handler.Answer = "not yet";
+        await queue.RetryArrivalAsync(Job(queue, "b").Id);
+        File.Move(Path.Combine(Loras, "b.safetensors"), Path.Combine(Loras, "b.safetensors.away"));
+        await queue.RetryOpenArrivalsAsync();
+        AwayLines.Should().HaveCount(2);
+        AwayLines.Last().Message.Should().Be("1 downloaded file cannot be reached right now. Studio tries again.");
+        AwayLines.Last().Detail.Should().Contain("b.safetensors").And.NotContain("a.safetensors");
+    }
+
+    [Fact]
+    public async Task Log_AtTheStart_FilesThatAreAway_AreOneLineToo()
+    {
+        var before = await ThreeDoneOnADriveThatGoes();
+        before.Dispose();
+        _log.Log.Clear();
+
+        var queue = await StartedQueue();
+        await Wait.Until(() => AwayLines.Any(), "the line");
+        await queue.RetryOpenArrivalsAsync();
+
+        AwayLines.Should().ContainSingle().Which.Message.Should().StartWith("3 downloaded files");
+    }
+
+    // Studio was closed while the files were being handed over: another way through the start.
+    [Fact]
+    public async Task Log_AtTheStart_FilesThatHadArrived_AreOneLineToo()
+    {
+        _limit = 3;
+        _handler.Gate = new TaskCompletionSource().Task;
+        var before = await StartedQueue();
+        await before.AddAsync([Request("a", "a.safetensors"), Request("b", "b.safetensors")]);
+        await _transport.FetchNumberAsync(2);
+        foreach (var fetch in _transport.Fetches) fetch.Complete();
+        await Wait.Until(() => _handler.Arrived.Count == 2, "both to be handed over");
+        var list = File.ReadAllText(ListFile);
+        before.Dispose();
+        var other = Path.Combine(DataFolder, "after the kill.json");
+        File.WriteAllText(other, list);
+        foreach (var file in Directory.GetFiles(Loras)) File.Move(file, file + ".away");
+        _reachable = _ => false;
+        _log.Log.Clear();
+
+        var queue = await StartedQueue(listFile: other);
+        await Wait.Until(() => AwayLines.Any(), "the line");
+        await queue.RetryOpenArrivalsAsync();
+
+        var line = AwayLines.Should().ContainSingle().Subject;
+        line.Message.Should().StartWith("2 downloaded files");
+        line.Detail.Should().Contain("a.safetensors").And.Contain("b.safetensors");
+        Job(queue, "a").HandOverOpen.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Log_AFileThatIsGone_BeforeItWasHandedOver_IsSaid()
+    {
+        var queue = await ThreeDoneOnADriveThatGoes();
+        _reachable = _ => true;
+
+        await queue.RetryArrivalAsync(Job(queue, "a").Id);
+
+        _log.Log.Lines.Should().ContainSingle(l => l.Detail != null && l.Detail.StartsWith("The file is no longer there.")).Which.Level.Should().Be(LineLevel.Warning);
+        AwayLines.Should().BeEmpty();
+    }
+
     // Part of the start: a file that is held fails its job without the transfer's own way of saying so.
     [Fact]
     public async Task Log_AFileThatIsHeldAtTheStart_IsAnError()
