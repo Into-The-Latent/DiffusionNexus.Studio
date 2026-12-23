@@ -56,6 +56,26 @@ public class WindowsFileClipboardTests
     [Fact]
     public void TheEffect_IsACopy() => BitConverter.ToInt32(WindowsFileClipboard.CopyEffect()).Should().Be(1);
 
+    // A build for Electron that runs without it (a check in a headless browser) must leave the clipboard of whoever sits at the PC alone.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FilesAreOnlyCopied_WhileStudioHasAWindow(bool hasWindow)
+    {
+        var calls = new List<IReadOnlyList<string>>();
+        var clipboard = new ElectronClipboard(() => hasWindow, paths =>
+        {
+            calls.Add(paths);
+            return Task.FromResult(true);
+        });
+        string[] files = [@"C:\a.png", @"C:\b.png"];
+
+        (await clipboard.SetFilesAsync(files)).Should().Be(hasWindow);
+
+        calls.Should().HaveCount(hasWindow ? 1 : 0);
+        if (hasWindow) calls[0].Should().Equal(files);
+    }
+
     [Fact]
     public async Task OutsideElectron_NothingIsCopied() => (await new NullClipboard().SetFilesAsync([@"C:\a.png"])).Should().BeFalse();
 }
