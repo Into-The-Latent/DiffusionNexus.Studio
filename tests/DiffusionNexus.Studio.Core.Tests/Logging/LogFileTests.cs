@@ -334,11 +334,11 @@ public sealed class LogFileTests : IDisposable
     public async Task WhyTheFileCannotBeWritten_GoesThroughTheRedactorToo()
     {
         _secrets.Register("made-up-key");
-        _options = _options with { Interval = TimeSpan.FromMilliseconds(5), Write = (_, _) => throw new IOException("made-up-key was refused, token=abc") };
+        _options = _options with { Interval = TimeSpan.FromMilliseconds(5), Write = (_, _) => throw new IOException("made-up-key was refused, api_key=abc") };
         Started();
 
         await Until(() => _log.Warnings == 1, "it is said");
-        _log.Lines.Single(l => l.Message == "The log file cannot be written.").Detail.Should().Be("*** was refused, token=***");
+        _log.Lines.Single(l => l.Message == "The log file cannot be written.").Detail.Should().Be("*** was refused, api_key=***");
     }
 
     [Fact]

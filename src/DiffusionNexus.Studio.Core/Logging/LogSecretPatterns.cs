@@ -5,44 +5,49 @@ using System.Text.RegularExpressions;
 namespace DiffusionNexus.Studio.Core.Logging;
 
 /// <summary>
-/// Finds keys by the name that stands before them (#99, rules of review round 2): the second net behind the registered values of
-/// <see cref="LogSecrets"/>. Narrow on purpose, because whatever it hides wrongly is missing when a fault is looked for:
+/// Finds keys nobody registered (#99, rules of review round 3): the second net behind the registered values of <see cref="LogSecrets"/>.
+/// <b>Exact where the text has a structure, greedy where the name can mean nothing else,</b> and nothing for a name that is an ordinary word:
 /// <list type="bullet">
-/// <item>A name is a whole word: never the "key" in "monkey", and not "PublicKeyToken". The bare word "key" counts in an address's query only.</item>
-/// <item>In a query, <c>?token=…</c>, up to the next <c>&amp;</c> or <c>#</c>; also in an address that stands encoded inside another one.</item>
-/// <item>An assignment, <c>token = "…"</c>. A value in quotes goes whole, with them.</item>
-/// <item>JSON, <c>"token": "…"</c>, also inside a JSON string. The quotes stay, so it keeps its shape.</item>
-/// <item>The headers <c>Authorization:</c> and <c>X-Api-Key:</c> to the end of the line, and <c>Bearer</c>, <c>ApiKey</c> and <c>Basic</c> with
-/// what follows.</item>
+/// <item>Names that can only be a secret (<c>api_key</c>, <c>accessToken</c>, <c>Authorization</c>, …): behind <c>:</c>, <c>=</c> or <c>=&gt;</c>
+/// everything goes to the end of the line. In JSON only the value goes, so it keeps its shape.</item>
+/// <item>Names that are words elsewhere (<c>token</c>, <c>key</c>, <c>sig</c>, <c>password</c>, …): in an address's query only, <c>?token=…</c>,
+/// also when the address stands encoded inside another one. "token=sks woman" is a prompt and stays.</item>
+/// <item><c>Bearer</c> with a run of at least 16 characters of a token.</item>
+/// <item>Two shapes that are a key by themselves: a Hugging Face token and a JWT. A Civitai key looks like any hash.</item>
 /// </list>
-/// "token: something" in a sentence is no form of these and stays.
 /// </summary>
-/// <remarks>
-/// A pattern finds where a value begins; code finds where it ends, because that depends on the quote and on how deep the text is nested. Every
-/// place of the text is looked at a fixed number of times, so a long one takes no longer than its length.
-/// </remarks>
+/// <remarks>Every place of the text is looked at a fixed number of times, so a long one takes no longer than its length.</remarks>
 internal static partial class LogSecretPatterns
 {
-    private const string Names =
-        "(?:(?:access_|refresh_|id_)?token|(?:x-)?api[-_]?key|authorization|electronAuthToken|(?:x-amz-)?signature|sig|x-amz-security-token)";
+    private const string OnlySecrets =
+        "(?:(?:x[-_]?)?api[-_]?key|(?:access|refresh|id)[-_]?token|client[-_]?secret|(?:proxy[-_]?)?authorization|electron[-_]?auth[-_]?token)";
 
-    // Not the end of a longer word. "--token" is a word of its own, "X-Auth-Token" is another one.
-    private const string Word = @"(?<!\w|\w-)";
+    private const string WordsElsewhere = "(?:token|key|sig|signature|password|x-amz-(?:signature|security-token|credential))";
 
-    // The first that fits, from the left. Basic only with its capital: "basic" is an ordinary word.
+    // Not the end of a longer word. The letter of an escape ("\n", "\u0022", "%26") belongs to no word.
+    private const string Word = @"(?:(?<!\w)|(?<=\\[nrtbf]|\\u[0-9a-f]{4}|%[0-9a-f]{2}))";
+
+    // A blank within the line, whatever Unicode has for one, or as a JSON string writes it.
+    private const string Blank = @"(?:[\s\u200B\uFEFF-[\r\n]]|\\{1,7}(?:t|u00a0))";
+
+    // A quote as it may stand in a text, or in a JSON string: ", \", \u0022.
+    private const string QuoteSign = @"(?:\\{0,7}[""']|\\{1,7}u002[27])";
+
     [GeneratedRegex(
-        @"(?<query>(?:[?&]|&amp;|\\u0026)(?:" + Names + @"|key)==?(?![ \t]))"
-        + @"|(?<encoded>(?:%3F|%26)(?:" + Names + @"|key)%3D)"
-        + @"|(?<json>(?<quote>\\{0,7}[""']|\\{1,7}u002[27])" + Names + @"\k<quote>\s*(?<sign>[:=])\s*(?:\[\s*)?)"
-        + "|" + Word + @"(?:(?<header>(?:authorization|x-api-key)[ \t]*:)|(?<assignment>" + Names + @"[ \t]*==?[ \t]*)"
-        + @"|(?<scheme>(?:Bearer|ApiKey|(?-i:Basic))[ \t]+))",
+        @"(?<query>(?:[?&]|&amp;|\\u0026)" + WordsElsewhere + "=)"
+        + "|(?<encoded>%(?:3F|26|23)(?:" + WordsElsewhere + "|" + OnlySecrets + ")%3D)"
+        + "|" + Word + "(?:(?<secret>" + OnlySecrets + ")(?<close>" + QuoteSign + ")?(?<index>" + Blank + @"*\])?" + Blank + "*(?<sign>=>|[:=]+)" + Blank + "*"
+        + "|(?<bearer>Bearer" + Blank + @"+)(?=(?>(?:[a-z0-9._~+/=-]|\\{1,7}(?:u002b|/)){16})))"
+        + "|(?<hugging>(?-i:hf_[A-Za-z0-9]{20}))"
+        + "|(?<jwt>(?-i:eyJ))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex Heads();
 
-    // One of these is in every name. Most lines hold none, and looking for them costs next to nothing.
-    private static readonly SearchValues<string> Parts = SearchValues.Create(["token", "key", "auth", "sig", "bearer", "basic"], StringComparison.OrdinalIgnoreCase);
+    // One of these is in every head. Most lines hold none, and looking for them costs next to nothing.
+    private static readonly SearchValues<string> Parts = SearchValues.Create(
+        ["token", "key", "auth", "sig", "secret", "password", "x-amz-", "bearer", "hf_", "eyJ"], StringComparison.OrdinalIgnoreCase);
 
-    // More than stands before that part in the longest head: a quote with its backslashes, "x-amz-security-".
+    // More than stands before that part in the longest head.
     private const int LongestStart = 48;
 
     private static Match NextHead(string text, int at)
@@ -59,123 +64,130 @@ internal static partial class LogSecretPatterns
         var clean = new StringBuilder(text.Length);
         var copied = 0;
 
-        // The end of a value that another name was found in: that one's own value goes at least as far. (It holds no quote, so whatever is in
-        // quotes begins behind it.)
-        var atLeast = 0;
+        // Up to here no JWT begins: this run of its letters was looked at, and it is none. "eyJeyJeyJ…" would take for ever.
+        var noJwt = 0;
         while (head.Success)
         {
             var start = head.Index + head.Length;
-            var value = head.Groups["header"].Success ? RestOfLine(text, start)
-                : head.Groups["json"].Success ? InJson(text, start, head.Groups["sign"].ValueSpan[0] == '=', atLeast)
-                : ValueAt(text, start, EndsOf(head), atLeast);
-
-            // 'token=token="…"': the second name has its turn, with what stands before it hidden.
-            var next = NextHead(text, value.IsBare ? value.From : value.Next);
-            if (value.IsBare && next.Success && next.Index < value.To)
+            int from = start, to;
+            if (head.Groups["secret"].Success)
             {
-                Hide(value.From, next.Index);
-                atLeast = value.To;
+                (from, to) = IsJson(text, head) ? JsonValue(text, start) : (start, EndOfLine(text, start));
+            }
+            else if (head.Groups["query"].Success || head.Groups["encoded"].Success)
+            {
+                to = EndOfParameter(text, start, head.Groups["encoded"].Success);
+            }
+            else if (head.Groups["bearer"].Success)
+            {
+                to = EndOfToken(text, start);
+            }
+            else if (head.Groups["hugging"].Success)
+            {
+                from = head.Index;
+                to = start;
+                while (to < text.Length && char.IsAsciiLetterOrDigit(text[to])) to++;
             }
             else
             {
-                Hide(value.From, value.To);
-
-                // 'token=mytoken="…"': the quote belongs to the value.
-                if (value.IsBare && value.To > value.From && text[value.To - 1] == '=' && Quote.At(text, value.To) is { } quote)
-                {
-                    var after = quote.EndOf(text, value.To + quote.Length).After;
-                    Hide(value.To, after);
-                    next = NextHead(text, after);
-                }
+                from = head.Index;
+                to = head.Index < noJwt ? from : EndOfJwt(text, from, out noJwt);
             }
 
-            head = next;
+            // "Bearer x-api-key=…": what the second name says goes further, so that one has its turn, with what stands before it hidden.
+            var next = head.Groups["secret"].Success ? null : NextHead(text, start);
+            while (next is { Success: true } && next.Index < to && !next.Groups["secret"].Success) next = NextHead(text, next.Index + next.Length);
+            if (next is { Success: true } && next.Index < to) to = Math.Max(from, next.Index);
+            else next = null;
+
+            if (from < to)
+            {
+                clean.Append(text, copied, from - copied).Append(LogSecrets.Hidden);
+                copied = start = to;
+            }
+
+            head = next ?? NextHead(text, start);
         }
 
-        return clean.Append(text, copied, text.Length - copied).ToString();
-
-        void Hide(int from, int to)
-        {
-            if (from >= to) return;
-
-            // Two that touch are one.
-            if (from != copied || clean.Length == 0) clean.Append(text, copied, from - copied).Append(LogSecrets.Hidden);
-            copied = to;
-        }
+        return copied == 0 ? text : clean.Append(text, copied, text.Length - copied).ToString();
     }
 
-    private static string EndsOf(Match head) =>
-        head.Groups["query"].Success ? "&#"
-        : head.Groups["encoded"].Success ? "&#%"
-        : head.Groups["assignment"].Success ? "&,;"
-        : "";
-
-    /// <param name="Next">Where the next name may stand.</param>
-    /// <param name="IsBare">Without quotes: there may be a name in the value itself.</param>
-    private readonly record struct Value(int From, int To, int Next, bool IsBare = false);
-
-    private static Value RestOfLine(string text, int start)
+    private static int EndOfLine(string text, int at)
     {
-        start = AfterBlanks(text, start);
-        var end = start;
-        while (end < text.Length && text[end] is not ('\r' or '\n')) end++;
-        return new Value(start, end, end);
-    }
-
-    private static Value InJson(string text, int start, bool isAssigned, int atLeast)
-    {
-        if (Quote.At(text, start) is not { } quote)
-            // "token": null, or a number: no key. ["token"] = value is an assignment like any other.
-            return isAssigned ? ValueAt(text, start, "&,;", atLeast) : new Value(start, start, start);
-
-        var (end, after) = quote.EndOf(text, start + quote.Length);
-        return new Value(start + quote.Length, end, after);
-    }
-
-    /// <param name="atLeast">The value goes at least this far. Not looked through again: "token=token=token=…" would take for ever.</param>
-    private static Value ValueAt(string text, int start, string ends, int atLeast, bool isBehindScheme = false)
-    {
-        if (Quote.At(text, start) is { } quote)
-        {
-            var (end, after) = quote.EndOf(text, start + quote.Length);
-            return end == start + quote.Length ? new Value(start, start, after) : new Value(start, after, after);
-        }
-
-        var to = EndOfBare(text, Math.Max(start, atLeast), ends);
-
-        // "Authorization=basic abc": the scheme is not the value. (With its capital it is a name of its own.)
-        if (!isBehindScheme && text.AsSpan(start, to - start).Equals("basic", StringComparison.Ordinal) && AfterBlanks(text, to) is var second && second > to)
-        {
-            var behind = ValueAt(text, second, ends, atLeast, isBehindScheme: true);
-            return behind.From < behind.To ? behind with { From = start } : new Value(start, to, to);
-        }
-
-        return new Value(start, to, to, IsBare: true);
-    }
-
-    private static int AfterBlanks(string text, int at)
-    {
-        while (at < text.Length && text[at] is ' ' or '\t') at++;
+        while (at < text.Length && text[at] is not ('\r' or '\n')) at++;
         return at;
     }
 
-    /// <summary>The end of a value without quotes: a blank, a quote, however it is written, or one of <paramref name="ends"/> ("%": "%26", "%23").</summary>
-    private static int EndOfBare(string text, int at, string ends)
+    // "name" : …, the same quote on both sides, and no bracket: ["name"] = … is an assignment.
+    private static bool IsJson(string text, Match head) =>
+        head.Groups["close"].Success && !head.Groups["index"].Success && head.Groups["sign"].ValueSpan is ":"
+        && text.AsSpan(0, head.Groups["secret"].Index).EndsWith(head.Groups["close"].ValueSpan);
+
+    /// <summary>What goes of a JSON value: the text in its quotes, a list or an object as a whole, nothing of null, true, false or a number.</summary>
+    private static (int From, int To) JsonValue(string text, int start)
+    {
+        // It may stand on the next line.
+        while (start < text.Length && char.IsWhiteSpace(text[start])) start++;
+        if (start == text.Length) return (start, start);
+
+        if (Quote.At(text, start) is { } quote)
+        {
+            var from = start + quote.Length;
+            var (end, after) = quote.EndOf(text, from);
+
+            return (from, IsEndOfValue(text, after, quote.Sign) ? end : EndOfLine(text, from));
+        }
+
+        if (text[start] is '[' or '{') return (start, EndOfBrackets(text, start));
+
+        // A list that was hidden already.
+        if (text.AsSpan(start).StartsWith(LogSecrets.Hidden)) return (start, start);
+
+        var word = start;
+        while (word < text.Length && (char.IsAsciiLetterOrDigit(text[word]) || text[word] is '-' or '+' or '.')) word++;
+        var value = text.AsSpan(start, word - start);
+        var isPlain = value is "null" or "true" or "false" || double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out _);
+        return (start, isPlain && IsEndOfValue(text, word) ? start : EndOfLine(text, start));
+    }
+
+    // In JSON a comma or a bracket follows, or the text it is nested in ends. Anything else was no JSON, and its quotes mean something else.
+    private static bool IsEndOfValue(string text, int at, char quote = '\0')
+    {
+        while (at < text.Length && text[at] is ' ' or '\t') at++;
+        return at == text.Length || text[at] is '\r' or '\n' or ',' or '}' or ']' or '\\' || (text[at] is '"' or '\'' && text[at] != quote);
+    }
+
+    // Brackets in a text do not count. Without the last one everything goes.
+    private static int EndOfBrackets(string text, int at)
+    {
+        var depth = 0;
+        while (at < text.Length)
+        {
+            if (Quote.At(text, at) is { } quote)
+            {
+                at = quote.EndOf(text, at + quote.Length).After;
+                continue;
+            }
+
+            if (text[at] is '[' or '{') depth++;
+            if (text[at] is ']' or '}' && --depth == 0) return at + 1;
+
+            // A row of backslashes is one step: it was looked at as a whole.
+            do at++;
+            while (at < text.Length && text[at - 1] == '\\' && text[at] == '\\');
+        }
+
+        return at;
+    }
+
+    // Up to the next parameter, a blank or a quote, also as JSON writes them, or encoded.
+    private static int EndOfParameter(string text, int at, bool isEncoded)
     {
         while (at < text.Length)
         {
             var c = text[at];
-            if (char.IsWhiteSpace(c) || c is '"' or '\'') return at;
-
-            if (c == '%' && ends.Contains('%'))
-            {
-                if (text.AsSpan(at).StartsWith("%26") || text.AsSpan(at).StartsWith("%23")) return at;
-            }
-            else if (ends.Contains(c))
-            {
-                return at;
-            }
-
+            if (char.IsWhiteSpace(c) || c is '&' or '#' or '"' or '\'') return at;
+            if (isEncoded && c == '%' && text.AsSpan(at + 1) is ['2', '3' or '6', ..]) return at;
             if (c != '\\')
             {
                 at++;
@@ -190,6 +202,48 @@ internal static partial class LogSecretPatterns
             at = after;
         }
 
+        return at;
+    }
+
+    // A plus stands as "\u002B" in .NET's JSON, a slash as "\/" in others'.
+    private static int EndOfToken(string text, int at)
+    {
+        while (at < text.Length)
+        {
+            var c = text[at];
+            if (char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '~' or '+' or '/' or '=' or '-')
+            {
+                at++;
+                continue;
+            }
+
+            var after = at;
+            while (after < text.Length && text[after] == '\\') after++;
+            if (after > at && text.AsSpan(after) is ['u', '0', '0', '2', 'B' or 'b', ..]) at = after + 5;
+            else if (after > at && after < text.Length && text[after] == '/') at = after + 1;
+            else break;
+        }
+
+        return at;
+    }
+
+    /// <param name="noJwt">When it is none: the end of its first part. Whatever begins in that has the same second and third.</param>
+    /// <returns>The end; <paramref name="from"/>: it is none.</returns>
+    private static int EndOfJwt(string text, int from, out int noJwt)
+    {
+        noJwt = EndOfPart(text, from);
+        if (noJwt == text.Length || text[noJwt] != '.') return from;
+
+        var second = EndOfPart(text, noJwt + 1);
+        if (second == noJwt + 1 || second == text.Length || text[second] != '.') return from;
+
+        var third = EndOfPart(text, second + 1);
+        return third == second + 1 ? from : third;
+    }
+
+    private static int EndOfPart(string text, int at)
+    {
+        while (at < text.Length && (char.IsAsciiLetterOrDigit(text[at]) || text[at] is '_' or '-')) at++;
         return at;
     }
 

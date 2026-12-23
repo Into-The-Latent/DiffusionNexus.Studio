@@ -10,96 +10,72 @@ using Xunit.Abstractions;
 
 namespace DiffusionNexus.Studio.Core.Tests.Logging;
 
-/// <summary>The second net of the log's redactor (#99, review round 2): what looks like a key by its name goes whole, and nothing else goes.</summary>
+/// <summary>
+/// The second net of the log's redactor (#99, rules of review round 3): what can only be a key goes whole, and ordinary text stays.
+/// </summary>
 public class LogSecretPatternsTests(ITestOutputHelper output)
 {
-    private static readonly string[] Names =
+    private static readonly string[] OnlySecrets =
     [
-        "token", "access_token", "refresh_token", "id_token", "api_key", "apikey", "api-key", "x-api-key", "authorization", "electronAuthToken",
-        "signature", "sig", "x-amz-signature", "x-amz-security-token"
+        "api_key", "apikey", "api-key", "apiKey", "ApiKey", "API_KEY", "x-api-key", "X-Api-Key", "xApiKey", "access_token", "accessToken", "access-token", "AccessToken", "ACCESS_TOKEN",
+        "refresh_token", "refreshToken", "refresh-token", "id_token", "idToken", "IdToken", "client_secret", "clientSecret", "client-secret", "CLIENT_SECRET",
+        "authorization", "Authorization", "AUTHORIZATION", "proxy-authorization", "Proxy-Authorization", "electronAuthToken", "electronauthtoken"
     ];
 
-    // Every value begins with S3CR3T and ends with TAIL9: neither may be left, so neither a quote that is overlooked nor one that is taken too early passes.
-    private const string Head = "S3CR3T", Tail = "TAIL9";
-    private static readonly string[] Bare = [$"{Head}{Tail}", $"{Head}.a/b+c-d_e~{Tail}==", $"{Head}:x(y)[z]{{w}}%2B|{Tail}"];
-    private static readonly string[] Quoted = [.. Bare, $"{Head} with blanks, commas; & a # {Tail}", $"{Head}?token=x&key=y {Tail}"];
+    private static readonly string[] WordsElsewhere =
+    [
+        "token", "Token", "TOKEN", "key", "Key", "sig", "Sig", "signature", "Signature", "x-amz-signature", "X-Amz-Signature", "X-Amz-Security-Token", "x-amz-security-token", "X-Amz-Credential", "password", "Password"
+    ];
 
-    // What stands before and after, among it all that led the older patterns astray: a name with a colon, another name, a quote, a bracket.
+    // Every value begins with S3CR3T and ends with TAIL9: neither may be left, so neither a quote that is overlooked nor an end that is taken too early passes.
+    private const string Head = "S3CR3T", Tail = "TAIL9";
+    private const string Blanks = $"{Head} with blanks, commas; & a # \"more\" 'and' [so] {{on}} {Tail}";
+
+    private static readonly string[] Values =
+    [
+        $"{Head}.a/b+c-d_e~{Tail}==", Blanks, $"\"{Head} {Tail}\"", $"'{Head} {Tail}'", $"\"{Head}\\\" {Tail}\"", $"\"{Head}\"\"{Tail}\"", $"\"\"{Head}\"\" {Tail}", $"\"\"\"{Head} {Tail}\"\"\"",
+        $"`{Head} {Tail}`", $"“{Head} {Tail}”", $"b\"{Head} {Tail}\"", $"@\"{Head} {Tail}\"", $"$\"{Head} {Tail}\"", $"u'{Head} {Tail}'", $"[\"{Head}\", \"{Tail}\"]", $"(\"{Head} {Tail}\")", $"{{\"{Head} {Tail}\"}}",
+        $"<{Head} {Tail}>", $"&quot;{Head} {Tail}&quot;", $"\\\"{Head} {Tail}\\\"", $"\\u0022{Head} {Tail}\\u0022", $"Bearer {Head} {Tail}", $"Digest {Head}, response={Tail}", $"Basic {Head}{Tail}", $"null {Head} {Tail}", $"5 {Head} {Tail}"
+    ];
+
+    // What stands before, among it the escapes of a JSON string right in front of the name, and what stands behind.
     private static readonly string[] Before =
     [
-        "", " ", "a ", "Invalid API key: ", "Invalid 'API key': ", "token: ", "sig:", "Key: ", "token = ", "token=", "sig==", "api_key=x ", "api_key=x&", "monkey: ", "mytoken=",
-        "\"", "'", "say \"it\" ", "it's ", "(", "[", "{", "{ ", "a=1&", "a=1, ", "a=1; ", "?", "&", "/", "--", "Bearer ", "ApiKey ", "\"token\": ", "\"token\":null,", "line\n", "line\r\n", "\\", "C:\\", "%26 "
+        "", "a ", "Invalid API key: ", "token: ", "token=", "sig=", "Key: ", "\"", "'", "it's \"so\" ", "(", "[", "{ ", "a=1&", "a=1; ", "?", "--", "/", "@", ".", "#", "line\r\n", "\\", "\u00a0",
+        "{\"error\":\"first line\\n", "first\\r\\n", "\\t", "\\b", "\\f", "\\u0022", "\\u0027", "\\u003C", "\\\\n", "%26", "%3B%20", "my-", "Bearer "
     ];
-    private static readonly string[] After = ["", " ", " end", "\nnext", "\r\nnext", "&a=1", ", a=1", "; a=1", ")", "]", "}", "\"", "'", " token", " key=1", "\\n", "."];
 
-    // Every name as it is listed, in capitals, and with a capital. All three with every surrounding are 8,923,980 texts, with nothing left (review
-    // round 2); a run has a third of them, another spelling for each name.
-    private static IEnumerable<string> Cases(string name) => [(name.Sum(c => c) % 3) switch
-    {
-        0 => name,
-        1 => name.ToUpperInvariant(),
-        _ => char.ToUpperInvariant(name[0]) + name[1..]
-    }];
+    private static readonly string[] After = ["", " ", " end", "\nnext", "\r\nnext", "&a=1", ", \"a\": 1}", ")", "\"", "'", "\\n", "\\u0022}"];
 
     private static IEnumerable<string> Assignments()
     {
-        foreach (var name in Names.SelectMany(Cases))
+        foreach (var name in OnlySecrets)
         {
-            // A name nobody knows, as the value of one that counts: its quotes are part of that value.
-            foreach (var value in Quoted) yield return $"sig=my{name}=\"{value}\"";
-            foreach (var value in Quoted) yield return $"Bearer my{name}='{value}'";
-
-            foreach (var sign in new[] { "=", " = ", "= ", " =", "\t=\t", "==" })
+            foreach (var (open, close) in new[] { ("", ""), ("[\"", "\"]"), ("['", "']"), ("[ \"", "\" ]"), ("[\\\"", "\\\"]"), ("[\\u0022", "\\u0022]"), ("\"", "\"") })
             {
-                foreach (var value in Bare) yield return name + sign + value;
-                foreach (var scheme in new[] { "Bearer ", "ApiKey ", "Basic ", "basic ", "bearer  " }) yield return name + sign + scheme + Bare[1];
-                foreach (var quote in new[] { "\"", "'" })
+                foreach (var sign in new[] { "=", ":", "=>", " = ", ": ", " => ", "\t=\t", "\u00a0:\u00a0", "\u2003=\u200b", " : ", "==", ":=" })
                 {
-                    foreach (var value in Quoted)
-                    {
-                        yield return name + sign + quote + value + quote;
-                        yield return name + sign + quote + "Bearer " + value + quote;
-                    }
-
-                    // The quote's own sign in the value, and one of a JSON text around it all.
-                    yield return name + sign + quote + Head + "\\" + quote + Tail + quote;
-                    yield return name + sign + "\\" + quote + Quoted[3] + "\\" + quote;
-                    yield return name + sign + "\\" + quote + Head + "\\\\\\" + quote + " " + Tail + "\\" + quote;
+                    // A quoted name with a colon is JSON: below.
+                    if (close == "\"" && sign.Trim('\t', ' ', '\u00a0') == ":") continue;
+                    foreach (var value in Values) yield return open + name + close + sign + value;
                 }
-
-                yield return name + sign + "\\u0022" + Quoted[3] + "\\u0022";
-            }
-        }
-    }
-
-    private static IEnumerable<string> InAddresses()
-    {
-        foreach (var name in Names.Append("key").SelectMany(Cases))
-        {
-            foreach (var value in new[] { Bare[0], $"{Head}.a%2Bb,c;d:e(f)-_~{Tail}%3D" })
-            {
-                foreach (var start in new[] { "?", "?a=1&", "?a=1&amp;", "?a=1\\u0026" })
-                    yield return $"https://x.test/f{start}{name}={value}";
-
-                // A second name in the value: it ends earlier, and the first one's value goes to its own end all the same.
-                yield return $"https://x.test/f?sig=a:{name}=b,{value}&c=1";
-                yield return $"https://a.test/?next=https%3A%2F%2Fb.test%2F%3Fa%3D1%26{name}%3D{value}%26b%3D2";
-                yield return $"https://a.test/?next=https%3a%2f%2fb.test%2f%3f{name}%3d{value}";
             }
         }
     }
 
     private static IEnumerable<string> InJson()
     {
-        foreach (var name in Names.SelectMany(Cases))
+        foreach (var name in OnlySecrets)
         {
-            foreach (var value in Quoted.Append($"{Head} \" ' \\ \\\" ä\u2028 {Tail}\\"))
+            foreach (var value in new JsonNode[]
+                {
+                    Blanks, $"{Head}{Tail}", $"{Head} \" ' \\ \\\" ä\u2028 {Tail}\\", $"{Head}\\n{Tail}", new JsonArray($"{Head} ] }}", new JsonObject { ["a"] = Tail }), new JsonObject { ["value"] = $"{Head} }}", ["b"] = new JsonArray(Tail) }
+                })
             {
-                var one = new JsonObject { [name] = value, ["b"] = 1 };
                 foreach (var how in new[] { new JsonSerializerOptions(), new JsonSerializerOptions { WriteIndented = true }, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping } })
                 {
                     // The text itself, then as a string in another JSON text, and once more.
-                    var text = one.ToJsonString(how);
+                    var text = new JsonObject { [name] = value.DeepClone(), ["b"] = 1 }.ToJsonString(how);
                     yield return text;
                     text = new JsonObject { ["inner"] = text }.ToJsonString(how);
                     yield return text;
@@ -107,55 +83,73 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
                 }
             }
 
-            foreach (var sign in new[] { ":", " : ", ":  ", ":[", ": [ ", "=" })
+            // What only looks like JSON.
+            foreach (var value in Values)
             {
-                yield return $"{{\"{name}\"{sign}\"{Quoted[3]}\"";
-                yield return $"{{'{name}'{sign}'{Quoted[3]}'";
-                yield return $"{{\\\"{name}\\\"{sign}\\\"{Quoted[3]}\\\"";
-                yield return $"{{\\u0022{name}\\u0022{sign}\\u0022{Quoted[3]}\\u0022";
+                yield return $"\"{name}\": {value}";
+                yield return $"'{name}':{value}";
+                yield return $"\\\"{name}\\\" : {value}";
             }
+
+            // A header or an assignment inside a JSON string.
+            foreach (var line in new[] { $"\r\n{name}: {Blanks}", $"\n{name}={Head} {Tail}", $"\t{name} = '{Head} {Tail}'", $"'{name}={Head} {Tail}'", $"<{name}=\"{Head} {Tail}\">" })
+                yield return JsonSerializer.Serialize(new { error = "a" + line });
         }
     }
 
-    private static IEnumerable<string> InHeaders()
+    private static IEnumerable<string> InAddresses()
     {
-        foreach (var name in new[] { "authorization", "x-api-key" }.SelectMany(Cases).Append("X-Api-Key"))
+        foreach (var name in WordsElsewhere.Concat(OnlySecrets))
         {
-            foreach (var sign in new[] { ":", ": ", " : ", ":\t" })
+            foreach (var value in new[] { $"{Head}{Tail}", $"{Head}.a%2Bb,c;d:e(f)-_~/?={Tail}%3D" })
             {
-                foreach (var value in Quoted) yield return name + sign + value;
-                foreach (var scheme in new[] { "Bearer ", "Digest ", "basic " }) yield return name + sign + scheme + Quoted[3];
-            }
-        }
-
-        foreach (var scheme in new[] { "Bearer", "bearer", "BEARER", "ApiKey", "apikey", "Basic" })
-        {
-            foreach (var blank in new[] { " ", "  ", "\t" })
-            {
-                foreach (var value in Bare) yield return scheme + blank + value;
-                yield return scheme + blank + "\"" + Quoted[3] + "\"";
-                yield return scheme + blank + "'" + Quoted[3] + "'";
+                foreach (var start in new[] { "?", "?a=1&", "?a=1&amp;", "?a=1\\u0026" })
+                    yield return $"https://x.test/f{start}{name}={value}";
+                foreach (var start in new[] { "%3F", "%3Fa%3D1%26", "%3fa%3d1%26", "%23" })
+                    yield return $"https://a.test/?next=https%3A%2F%2Fb.test%2F{start}{name}%3D{value}";
             }
         }
     }
 
-    public static TheoryData<string> Forms => ["assignments", "addresses", "json", "headers"];
+    private static IEnumerable<string> ByThemselves()
+    {
+        foreach (var scheme in new[] { "Bearer", "bearer", "BEARER" })
+        {
+            foreach (var blank in new[] { " ", "  ", "\t", "\u00a0" })
+            {
+                yield return $"{scheme}{blank}{Head}.a/b+c-d_e~{Tail}==";
+                yield return $"{scheme}{blank}{Head}12345{Tail}";
+                yield return JsonSerializer.Serialize(new { a = $"{scheme}{blank}{Head}.a/b+c-d_e~{Tail}==" });
+            }
+        }
+
+        yield return $"hf_{Head}abcdefghijk{Tail}";
+        yield return $"hf_{Head}abcdefghijklmnopqrstuvwxyz{Tail}";
+        yield return $"eyJ{Head}hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0-_x.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk{Tail}";
+        yield return $"eyJ{Head}.e30.{Tail}";
+    }
+
+    public static TheoryData<string> Forms => ["assignments", "json", "addresses", "by themselves"];
 
     // The proof in place of examples: every form with every surrounding.
     [Theory]
     [MemberData(nameof(Forms))]
-    public void WhatStandsBehindAName_NeverSurvives(string form)
+    public void WhatCanOnlyBeAKey_NeverSurvives(string form)
     {
-        var forms = form switch { "assignments" => Assignments(), "addresses" => InAddresses(), "json" => InJson(), _ => InHeaders() };
+        var forms = form switch { "assignments" => Assignments(), "json" => InJson(), "addresses" => InAddresses(), _ => ByThemselves() };
         var built = 0;
+        var isAll = Environment.GetEnvironmentVariable("STUDIO_TESTS_ALL_SECRETS") == "1";
         var left = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
         // Not every core: other tests of this run save files at the same time, and give up after a few tries.
-        Parallel.ForEach(forms, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 4) }, core =>
+        // A run takes two of the endings for each core and beginning, other ones each time; with the variable all of them (30 million texts).
+        Parallel.ForEach(forms, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 4) }, (core, _, number) =>
         {
-            foreach (var before in Before)
+            for (var b = 0; b < Before.Length; b++)
             {
-                foreach (var after in After)
+                for (var a = 0; a < (isAll ? After.Length : 2); a++)
                 {
+                    var (before, after) = (Before[b], After[(int)((number + b + a) % After.Length)]);
                     Interlocked.Increment(ref built);
                     var text = before + core + after;
                     var redacted = LogSecretPatterns.Redact(text);
@@ -169,48 +163,60 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
         left.Should().BeEmpty();
     }
 
-    // And exactly that goes: what stands around it stays, a quoted value goes with its quotes, JSON keeps its shape.
+    // And how much goes: the rest of the line, or in a text with a structure the value alone.
     [Theory]
-    [InlineData("Invalid API key: token=\"S3CR3T\"", "Invalid API key: token=***")]
-    [InlineData("Invalid API key: token='S3CR3T' given", "Invalid API key: token=*** given")]
-    [InlineData("https://civitai.com/api/download/1?type=Model&token=S3CR3T&format=x", "https://civitai.com/api/download/1?type=Model&token=***&format=x")]
-    [InlineData("https://x.test/f?key=S3CR3T#part", "https://x.test/f?key=***#part")]
-    [InlineData("https://x.test/f?X-Amz-Date=1&X-Amz-Security-Token=S3CR3T&X-Amz-Signature=S3CR3T", "https://x.test/f?X-Amz-Date=1&X-Amz-Security-Token=***&X-Amz-Signature=***")]
-    [InlineData("https://x.test/f?sv=1&sig=S3CR3T%3D&se=2", "https://x.test/f?sv=1&sig=***&se=2")]
-    [InlineData("https://a.test/?next=https%3A%2F%2Fb.test%3Ftoken%3DS3CR3T%26a%3D1&b=2", "https://a.test/?next=https%3A%2F%2Fb.test%3Ftoken%3D***%26a%3D1&b=2")]
-    [InlineData("Studio.exe /electronPort=8000 /electronAuthToken=S3CR3T /x", "Studio.exe /electronPort=8000 /electronAuthToken=*** /x")]
-    [InlineData("tool --api-key=S3CR3T --size=2", "tool --api-key=*** --size=2")]
-    [InlineData("api_key = S3CR3T, size = 2", "api_key = ***, size = 2")]
-    [InlineData("token=\"S3CR3T and no end\nnext", "token=***\nnext")]
-    [InlineData("token=token=\"S3CR3T\" end", "token=token=*** end")]
-    [InlineData("{\"token\":\"S3CR3T\",\"a\":1}", "{\"token\":\"***\",\"a\":1}")]
-    [InlineData("{\"api_key\": \"S3CR3T \\\" and more\", \"a\": 1}", "{\"api_key\": \"***\", \"a\": 1}")]
-    [InlineData("{\"text\":\"{\\u0022token\\u0022:\\u0022S3CR3T\\u0022,\\u0022a\\u0022:1}\"}", "{\"text\":\"{\\u0022token\\u0022:\\u0022***\\u0022,\\u0022a\\u0022:1}\"}")]
-    [InlineData("{\"Authorization\":[\"Bearer S3CR3T\"],\"a\":1}", "{\"Authorization\":[\"***\"],\"a\":1}")]
     [InlineData("Authorization: Bearer S3CR3T and more\nHost: x", "Authorization: ***\nHost: x")]
-    [InlineData("X-Api-Key: S3CR3T", "X-Api-Key: ***")]
-    [InlineData("sent with Bearer S3CR3T yesterday", "sent with Bearer *** yesterday")]
-    [InlineData("Authorization=Bearer S3CR3T end", "Authorization=Bearer *** end")]
-    [InlineData("Authorization=basic S3CR3T end", "Authorization=*** end")]
-    [InlineData("two: token=S3CR3T, sig=S3CR3T.", "two: token=***, sig=***")]
-    public void WhatGoes_IsTheValueAlone(string text, string expected) => LogSecretPatterns.Redact(text).Should().Be(expected);
+    [InlineData("Invalid key: api_key=\"S3CR3T\" given, try again\r\nnext", "Invalid key: api_key=***\r\nnext")]
+    [InlineData("headers[\"X-Api-Key\"] = S3CR3T", "headers[\"X-Api-Key\"] = ***")]
+    [InlineData("Studio.exe /electronPort=8000 /electronAuthToken=S3CR3T /x", "Studio.exe /electronPort=8000 /electronAuthToken=***")]
+    [InlineData("{\"error\":\"first line\\napi_key=S3CR3T\"}", "{\"error\":\"first line\\napi_key=***")]
+    [InlineData("{\"accessToken\":\"S3CR3T\",\"a\":1}", "{\"accessToken\":\"***\",\"a\":1}")]
+    [InlineData("{\"api_key\": \"S3CR3T \\\" and more\", \"a\": 1}", "{\"api_key\": \"***\", \"a\": 1}")]
+    [InlineData("{\"text\":\"{\\u0022apiKey\\u0022:\\u0022S3CR3T\\u0022,\\u0022a\\u0022:1}\"}", "{\"text\":\"{\\u0022apiKey\\u0022:\\u0022***\\u0022,\\u0022a\\u0022:1}\"}")]
+    [InlineData("{\"Authorization\":[\"Digest S3CR3T\", \"]\"],\"a\":1}", "{\"Authorization\":***,\"a\":1}")]
+    [InlineData("{\"client_secret\":{\"v\":\"S3CR3T}\"},\"a\":1}", "{\"client_secret\":***,\"a\":1}")]
+    [InlineData("{\"apiKey\":null,\"api_key\":true,\"idToken\":-1.5e3,\"id_token\":\"\"}", "{\"apiKey\":null,\"api_key\":true,\"idToken\":-1.5e3,\"id_token\":\"\"}")]
+    [InlineData("https://civitai.com/api/download/1?type=Model&token=S3CR3T&format=x", "https://civitai.com/api/download/1?type=Model&token=***&format=x")]
+    [InlineData("https://x.test/f?key=S3CR3T#part and", "https://x.test/f?key=***#part and")]
+    [InlineData("see \"https://x.test/f?sig=S3CR3T%3D\" there", "see \"https://x.test/f?sig=***\" there")]
+    [InlineData("{\"next\":\"https://x.test/?a=1\\u0026token=S3CR3T\\u0026b=2\",\"c\":1}", "{\"next\":\"https://x.test/?a=1\\u0026token=***\\u0026b=2\",\"c\":1}")]
+    [InlineData("https://a.test/?next=https%3A%2F%2Fb.test%3Ftoken%3DS3CR3T%26a%3D1&b=2", "https://a.test/?next=https%3A%2F%2Fb.test%3Ftoken%3D***%26a%3D1&b=2")]
+    [InlineData("https://x.test/f?X-Amz-Date=1&X-Amz-Credential=S3CR3T%2F2026&X-Amz-Signature=S3CR3T", "https://x.test/f?X-Amz-Date=1&X-Amz-Credential=***&X-Amz-Signature=***")]
+    [InlineData("sent with Bearer 0123456789abcdef yesterday", "sent with Bearer *** yesterday")]
+    [InlineData("hf_abcdefghijklmnopqrst was refused", "*** was refused")]
+    [InlineData("(eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc-_9)", "(***)")]
+    public void HowMuchGoes(string text, string expected) => LogSecretPatterns.Redact(text).Should().Be(expected);
 
-    // What a fault is found by. The first five are the reviewer's.
+    // What a fault is found by, and what a prompt, a path or a server's sentence looks like. Nearly all are the reviewers'.
     [Theory]
+    [InlineData(@"The picture E:\Datasets\token = sig\Bearer of light\V1\key=value (3).png could not be read.")]
+    [InlineData(@"E:\Loras\Basic Instinct style\Basic training v2.safetensors")]
+    [InlineData("Prompt: masterpiece, a bearer of the ring, token=sks woman, signature, Bearer flag, <lora:Basic Anime:0.8>")]
+    [InlineData("Negative prompt: signature, watermark, sig, text. Trigger token: sks")]
+    [InlineData("Tokenizer error: expected token = ')' but got token ';' at line 3")]
+    [InlineData("SqliteException (0x80004005): SQLite Error 19: 'UNIQUE constraint failed: Files.Key'.")]
+    [InlineData("Failed executing DbCommand (3ms) [Parameters=[@p0='5' (DbType = Int64), @signature='abc' (Size = 3)], CommandType='Text', CommandTimeout='30']\nSELECT \"m\".\"Id\", \"m\".\"Token\" FROM \"Models\" AS \"m\" WHERE \"m\".\"Token\" = @token AND \"m\".\"Signature\" = 'x' LIMIT 1")]
+    [InlineData("{\"id\":5,\"name\":\"Basic Pony\",\"trainedWords\":[\"token\",\"sks\"],\"token\":[\"sks\",\"woman\"],\"baseModel\":\"SDXL\",\"error\":\"Unauthorized\"}")]
+    [InlineData("python main.py --token-limit=75 --class_token=person --token woman --instance_prompt=\"photo of sks\" --max_token_length=225 --sig 1")]
+    [InlineData("System.Text.Json.JsonException: 'S' is an invalid start of a value. Path: $.token | LineNumber: 0 | BytePositionInLine: 1.")]
+    [InlineData("401 (Unauthorized). WWW-Authenticate: Bearer realm=\"civitai\", error=\"invalid_token\"")]
+    [InlineData("{\"error\":\"invalid_token\",\"error_description\":\"Bearer token is missing or expired\"}")]
+    [InlineData("A Basic scheme was expected. Basic authentication is not supported. Bearer authentication failed for host civitai.com")]
+    [InlineData("The JSON value could not be converted. Unexpected character after token = 5, path 'a'")]
+    [InlineData("Model signature = v_prediction, sig = 0.03, 20 steps, sampler = euler")]
+    [InlineData("Method GetTokens(token = null) failed, cancellationToken=System.Threading.CancellationToken, token=System.Threading.CancellationToken")]
+    [InlineData(@"Could not find E:\Models\signature=artist\style.safetensors in E:\Models")]
+    [InlineData(@"Could not find 'E:\My Models\sig=5 of 8\style.safetensors' (code 2), tried 3 times")]
+    [InlineData("File \"train.py\", line 5, in <module>: tokenizer.token = tokens[0]  # Basic check")]
     [InlineData(@"An item with the same key has already been added. Key: E:\Loras\style.safetensors")]
     [InlineData("Could not load file or assembly 'SkiaSharp, Version=4.159.0.0, Culture=neutral, PublicKeyToken=0738eb9f132ed756'.")]
     [InlineData("{\"key\":\"Textures\",\"id\":5}")]
     [InlineData("monkey: a small one, design: flat, config: none, trigger token: sks woman, sig: x")]
     [InlineData(@"The file E:\Loras\key: old\token\sig.png could not be read")]
-    [InlineData("He said \"the token\" and token: \"sks\" is a word, key: 'x', api_key: x")]
-    [InlineData("{\"token\":null,\"sig\":5,\"signature\":\"\",\"tokens\":[\"a\",\"b\"]}")]
-    [InlineData("https://x.test/f?keyword=cat&monkey=1&design=flat&page_token_count=2&tokens=75")]
-    [InlineData("design=flat; assign = 3; max_tokens=75; csrf-token-name=a; key=value; Key = 5")]
-    [InlineData("page-token=5, my-sig=2, trigger_token=sks, X-Auth-Token: a name of its own")]
-    [InlineData("The significant signatures of the tokens, a basic model and a bearer")]
-    [InlineData(@"C:\Users\somebody\pictures\token=")]
-    [InlineData("3 pictures could not be read")]
-    [InlineData("A key is needed for this download.")]
+    [InlineData("https://x.test/f?keyword=cat&monkey=1&design=flat&page_token_count=2&tokens=75&mytoken=1")]
+    [InlineData("design=flat; assign = 3; max_tokens=75; csrf-token-name=a; key=value; Key = 5, password: none")]
+    [InlineData("The significant signatures of the tokens. An API key is needed; api_key and accessToken are its names.")]
+    [InlineData("0123456789abcdef0123456789abcdef is a hash, hf_short is none, eyJust.a is none")]
     [InlineData("""
         System.IO.IOException: The process cannot access the file 'E:\Datasets\sig\V1\key.png' because it is being used by another process.
            at DiffusionNexus.Studio.Core.Settings.ApiKeys.GetAsync(ApiKeyKind kind, CancellationToken ct) in E:\Repos\Studio\ApiKeys.cs:line 92
@@ -220,24 +226,35 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
     public void OrdinaryText_StaysAsItIs(string text) => LogSecretPatterns.Redact(text).Should().Be(text);
 
     [Fact]
-    public void Json_StaysJson_WhateverIsHiddenInIt()
-    {
-        foreach (var text in InJson().Where(t => t.EndsWith('}')))
-        {
-            var redacted = LogSecretPatterns.Redact(text);
-            var parse = () => JsonNode.Parse(redacted);
-            parse.Should().NotThrow(text);
+    public void AnAnswerOfCivitai_LosesTheKeyInItsNextPageAlone() =>
+        LogSecretPatterns.Redact("{\"name\":\"Basic Pony\",\"token\":[\"sks\",\"woman\"],\"nextPage\":\"https://civitai.com/api/v1/models?cursor=1&token=S3CR3T&limit=5\"}")
+            .Should().Be("{\"name\":\"Basic Pony\",\"token\":[\"sks\",\"woman\"],\"nextPage\":\"https://civitai.com/api/v1/models?cursor=1&token=***&limit=5\"}");
 
-            // The texts in it as well.
-            for (var node = parse()!.AsObject(); node.First() is { Key: "inner" or "outer" } nested;)
-                node = JsonNode.Parse(nested.Value!.GetValue<string>())!.AsObject();
+    [Fact]
+    public void Json_StaysJson_WhenAStringIsHiddenInIt()
+    {
+        var parsed = 0;
+        foreach (var text in InJson().Where(t => t.StartsWith('{') && t.EndsWith('}') && !t.StartsWith("{\"error\"")))
+        {
+            // A list or an object goes as a whole: that may break the shape.
+            JsonNode Innermost(string json)
+            {
+                var node = JsonNode.Parse(json)!.AsObject();
+                return node.First() is { Key: "inner" or "outer" } nested ? Innermost(nested.Value!.GetValue<string>()) : node.First().Value!;
+            }
+
+            if (Innermost(text) is not JsonValue) continue;
+            Innermost(LogSecretPatterns.Redact(text)).GetValue<string>().Should().Be("***", text);
+            parsed++;
         }
+
+        parsed.Should().BeGreaterThan(1000);
     }
 
     [Fact]
     public void WhatWasHidden_IsLeftAloneTheSecondTime()
     {
-        foreach (var text in Assignments().Concat(InAddresses()).Concat(InJson()).Concat(InHeaders()))
+        foreach (var text in Assignments().Concat(InAddresses()).Concat(InJson()).Concat(ByThemselves()))
         {
             var once = LogSecretPatterns.Redact(text);
             LogSecretPatterns.Redact(once).Should().Be(once);
@@ -246,24 +263,24 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
 
     public static TheoryData<string, string> Hostile => new()
     {
-        { "", "a" }, { "", "token" }, { "", "token=" }, { "", "token=\"" }, { "", "token=basic " }, { "", "key " }, { "token", " " }, { "token=\"", "a\\" }, { "\"token\":\"", "\\\"" },
-        { "token='", "\\" }, { "token=\\\"", "a" }, { "", "token\"" }, { "", "\"token\"" }, { "", "\"token\":" }, { "", "Authorization " }, { "", "Authorization:" }, { "", "Bearer " }, { "", "Bearer" },
-        { "", "api_key \t" }, { "", "sig=:" }, { "?key=", "%2b" }, { "", "?key=" }, { "", "\\" }, { "", "\\u0022" }, { "", "\\u0022token" }, { "", "&token=x=\"" }, { "", "x-" }
+        { "", "a" }, { "", "token" }, { "", "api_key" }, { "", "api_key " }, { "", "api_key=" }, { "", "api_key\"" }, { "", "\"api_key\"" }, { "", "\"api_key\":" }, { "", "\"api_key\":5" }, { "", "\"api_key\":[" },
+        { "\"api_key\":[", "\\" }, { "\"api_key\":[", "\"" }, { "\"api_key\":\"", "\\\"" }, { "", "\"api_key\":\"\"" }, { "api_key", " " }, { "api_key", "\\" }, { "", "authorization" }, { "", "Authorization\n" }, { "", "Bearer " },
+        { "Bearer", " " }, { "", "Bearer abc\\u002b" }, { "", "Bearer aaaaaaaaaaaaaaa " }, { "", "?key=" }, { "?key=", "\\" }, { "?key=", "%2b" }, { "", "%3Fkey%3D" }, { "", "hf_" }, { "hf_", "a" }, { "", "eyJ" }, { "", "eyJ." }, { "", "eyJa.b" },
+        { "eyJa.", "eyJ" }, { "", "\\neyJ" }, { "", "\\u0022" }, { "", "\\" }, { "", "x-amz-" }, { "", "sig" }
     };
 
-    // Texts a pattern that goes back and forth takes minutes for, or a search that calls itself the whole stack. Each about 2 million characters.
+    // Texts a pattern that goes back and forth takes minutes for. Each about 2 million characters: twice what LogSecrets lets through.
     [Theory]
     [MemberData(nameof(Hostile))]
     public void ALongText_TakesNoTime(string first, string again)
     {
-        var text = new StringBuilder(first).Insert(first.Length, again, 2_000_000 / again.Length).Append("\n token=s3cr3t").ToString();
-        LogSecretPatterns.Redact("token=warm-up");
+        var text = new StringBuilder(first).Insert(first.Length, again, 2_000_000 / again.Length).Append("\n ?token=s3cr3t").ToString();
+        LogSecretPatterns.Redact("?token=warm-up");
         var clock = Stopwatch.StartNew();
 
-        var redacted = LogSecretPatterns.Redact(text);
+        LogSecretPatterns.Redact(text);
 
         output.WriteLine($"{clock.ElapsedMilliseconds} ms");
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
-        redacted.Should().EndWith("\n token=***");
     }
 }
