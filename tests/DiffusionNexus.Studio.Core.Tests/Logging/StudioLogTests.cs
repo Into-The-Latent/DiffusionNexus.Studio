@@ -38,7 +38,51 @@ public class StudioLogTests
 
         _log.Lines.Should().HaveCount(5000);
         _log.Lines[0].Number.Should().Be(4);
-        _log.Warnings.Should().Be(5003);
+    }
+
+    // The reviewer's probe: the error was gone, and the footer still said "1 error".
+    [Fact]
+    public void DebugLines_PushNothingElseOut()
+    {
+        _log.Add(Now, LineLevel.Error, "A", "the error");
+        for (var i = 0; i < 6000; i++) _log.Add(Now, LineLevel.Debug, "A", "x");
+
+        _log.Lines.Should().HaveCount(2001);
+        _log.Lines[0].Message.Should().Be("the error");
+        _log.Lines[1].Number.Should().Be(4002);
+        _log.Errors.Should().Be(1);
+    }
+
+    [Fact]
+    public void TheDebugLines_StandAmongTheOthersInTheOrderTheyWereWritten()
+    {
+        foreach (var level in new[] { LineLevel.Debug, LineLevel.Info, LineLevel.Debug, LineLevel.Debug, LineLevel.Error, LineLevel.Info, LineLevel.Debug })
+            _log.Add(Now, level, "A", "x");
+        List<long> written = [];
+
+        _log.WriteTo(l => written.Add(l.Number));
+
+        _log.Lines.Select(l => l.Number).Should().Equal(1, 2, 3, 4, 5, 6, 7);
+        _log.Lines.Select(l => l.Level).Should().Equal(LineLevel.Debug, LineLevel.Info, LineLevel.Debug, LineLevel.Debug, LineLevel.Error, LineLevel.Info, LineLevel.Debug);
+        written.Should().Equal(1, 2, 3, 4, 5, 6, 7);
+    }
+
+    // The footer's number opens the drawer: what it counts has to be there.
+    [Fact]
+    public void TheCounts_AreAlwaysThoseOfTheLinesThatCanBeShown()
+    {
+        var level = new Random(99);
+        for (var i = 0; i < 12_000; i++)
+        {
+            _log.Add(Now, (LineLevel)level.Next(4), "A", "x");
+            if (i % 500 == 0) Agree();
+        }
+
+        for (var i = 0; i < StudioLog.Most; i++) _log.Add(Now, LineLevel.Info, "A", "x");
+        Agree();
+        (_log.Warnings, _log.Errors).Should().Be((0, 0));
+
+        void Agree() => (_log.Warnings, _log.Errors).Should().Be((_log.Lines.Count(l => l.Level == LineLevel.Warning), _log.Lines.Count(l => l.Level == LineLevel.Error)));
     }
 
     [Fact]
