@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
@@ -50,5 +51,37 @@ internal static class GalleryWords
             (filtered.BySearch, $"{LibraryText.Number(filtered.BySearch)} by the search"),
         ];
         return $"Your filters hide {LibraryText.Number(filtered.Total)}: {string.Join(", ", parts.Where(p => p.Count > 0).OrderByDescending(p => p.Count).Select(p => p.Text))}.";
+    }
+
+    /// <summary>"12 pictures and 3 videos". A kind there is none of is left out.</summary>
+    public static string CountText(IReadOnlyList<GalleryItem> items)
+    {
+        var videos = items.Count(i => i.File.Media.IsVideo);
+        return GalleryPage.CountText(items.Count - videos, videos, " and ");
+    }
+
+    /// <summary>What became of Ctrl+C (#79).</summary>
+    public static string CopiedText(int count, bool isCopied) =>
+        isCopied ? $"{LibraryText.Count(count, "file", "files")} copied." : $"The {(count == 1 ? "file" : "files")} could not be copied.";
+
+    /// <summary>What will be moved to the Recycle Bin (#79): one file by its name, several by their number.</summary>
+    /// <param name="mayBeNamed">False: SFW mode or a filter hides it by now, and it is only counted.</param>
+    public static string DeleteText(IReadOnlyList<GalleryItem> items, bool mayBeNamed) =>
+        $"{(items.Count == 1 && mayBeNamed ? items[0].Title : CountText(items))} will be moved to the Recycle Bin.";
+
+    /// <summary>How many of the files that could not be moved are named.</summary>
+    internal const int NamesAtMost = 5;
+
+    /// <summary>
+    /// "3 files could not be moved to the Recycle Bin and are still in your gallery: a.png, b.png, c.png". Whatever has no name here,
+    /// because there are too many or because it is not to be named, is "and 12 more"; the numbers add up.
+    /// </summary>
+    /// <param name="names">Those that may be named: never one that SFW mode hides.</param>
+    public static string NotDeletedText(int count, IReadOnlyList<string> names)
+    {
+        var said = names.Take(NamesAtMost).ToList();
+        var more = said.Count < count ? $" and {LibraryText.Number(count - said.Count)} more" : "";
+        return $"{LibraryText.Count(count, "file", "files")} could not be moved to the Recycle Bin and {(count == 1 ? "is" : "are")} still in your gallery"
+            + (said.Count == 0 ? "." : $": {string.Join(", ", said)}{more}");
     }
 }

@@ -109,12 +109,20 @@ internal sealed class FixtureBin : IRecycleBin
 
     public List<string> Taken { get; } = [];
 
+    /// <summary>Everything it was given, also what it refused.</summary>
+    public List<string> Asked { get; } = [];
+
+    /// <summary>Set: it throws it for these names, as if the way to Electron were gone.</summary>
+    public HashSet<string> Broken { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Set: every item waits for a release, so a test can act while a deletion is under way.</summary>
     public SemaphoreSlim? Gate { get; set; }
 
     public async Task<bool> MoveAsync(string path, CancellationToken ct = default)
     {
+        Asked.Add(path);
         if (Gate is not null) await Gate.WaitAsync(CancellationToken.None);
+        if (Broken.Contains(Path.GetFileName(path))) throw new InvalidOperationException("The bridge is gone.");
         if (Refused.Contains(Path.GetFileName(path))) return false;
         if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
         else if (File.Exists(path)) File.Delete(path);

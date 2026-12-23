@@ -1,7 +1,9 @@
 using System.Globalization;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 
@@ -36,7 +38,7 @@ public sealed record GalleryListState(
 /// <summary>
 /// The one list of the gallery's pictures and videos (#74). The folders are the data: nothing is kept in a database, and
 /// nothing is read before somebody asks. It owns the favorites too (#77), reads and writes: so every window shows the same stars, and
-/// a look that began earlier takes none back that was saved meanwhile.
+/// a look that began earlier takes none back that was saved meanwhile. And it owns the deleting (#79), for the same two reasons.
 /// </summary>
 /// <remarks>All events are raised on any thread: a component marshals to its own dispatcher.</remarks>
 public interface IGalleryList
@@ -61,14 +63,33 @@ public interface IGalleryList
     /// <exception cref="GalleryFileException">Some could not be saved. The message is a sentence for the user.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/>, looked at only before anything is written.</exception>
     Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default);
+
+    /// <summary>
+    /// Moves these files to the Recycle Bin, one after the other; nothing is ever deleted for good. Only what is in <see cref="Current"/>
+    /// when its turn comes, and never a folder. When this returns, <see cref="Current"/> is without the files that went, and
+    /// <see cref="Changed"/> was raised once for all of them; a look at the folders begins, which nobody waits for. A star and an NSFW mark
+    /// are taken back right after their file went, before the next one is tried: whatever is said of the next file of that name later stays.
+    /// Neither failing is an error. Asks the disk on the caller's thread.
+    /// </summary>
+    /// <param name="paths">Full paths, as the files are listed.</param>
+    /// <param name="done">How many of them are done, moved or not; after each.</param>
+    /// <param name="ct">Stops before the next file. That is no error: what was moved stays moved, and the answer is about what was tried.</param>
+    /// <returns>
+    /// The files that could not be moved. They are still there and still listed. One that was gone already is not among them: the look
+    /// takes it out.
+    /// </returns>
+    Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default);
 }
 
 /// <inheritdoc />
 public sealed class GalleryList : IGalleryList
 {
     private readonly IStudioSettingsStore _settings;
+    private readonly IRecycleBin _bin;
+    private readonly IGalleryMarks _marks;
     private readonly Func<IReadOnlyList<string>, GalleryRead> _read;
     private readonly Func<string, GalleryFavorites.Loaded> _readFavorites;
+    private readonly Func<string, IReadOnlyCollection<string>, bool, IReadOnlySet<string>> _setFavorites;
 
     private readonly Lock _gate = new();
     private GalleryListState _current = new(GalleryStatus.NotRead, [], 0, 0, [], 0, null);
@@ -98,20 +119,30 @@ public sealed class GalleryList : IGalleryList
     // By folder. Only with the turn.
     private readonly Dictionary<string, KnownFavorites> _favorites = new(StringComparer.OrdinalIgnoreCase);
 
-    public GalleryList(IStudioSettingsStore settings, GalleryFolderChanges folders)
-        : this(settings, folders, paths => GalleryFiles.Read(paths))
+    // How many looks have begun to list the folders, and for each file that was moved to the Recycle Bin that number at the moment it was
+    // gone: a look that had begun by then may still have seen it. Under the lock.
+    private int _listings;
+    private readonly Dictionary<string, int> _moved = new(StringComparer.OrdinalIgnoreCase);
+
+    public GalleryList(IStudioSettingsStore settings, GalleryFolderChanges folders, IRecycleBin bin, IGalleryMarks marks)
+        : this(settings, folders, bin, marks, paths => GalleryFiles.Read(paths))
     {
     }
 
     /// <param name="read">How the folders are read. Tests hold it, or let it fail.</param>
     /// <param name="readFavorites">How a folder's favorites are read; null: from its file. Tests count it.</param>
+    /// <param name="setFavorites">How they are changed; null: <see cref="GalleryFavorites.Set(string, IReadOnlyCollection{string}, bool)"/>. Tests count it.</param>
     internal GalleryList(
-        IStudioSettingsStore settings, GalleryFolderChanges folders, Func<IReadOnlyList<string>, GalleryRead> read,
-        Func<string, GalleryFavorites.Loaded>? readFavorites = null)
+        IStudioSettingsStore settings, GalleryFolderChanges folders, IRecycleBin bin, IGalleryMarks marks,
+        Func<IReadOnlyList<string>, GalleryRead> read, Func<string, GalleryFavorites.Loaded>? readFavorites = null,
+        Func<string, IReadOnlyCollection<string>, bool, IReadOnlySet<string>>? setFavorites = null)
     {
         _settings = settings;
+        _bin = bin;
+        _marks = marks;
         _read = read;
         _readFavorites = readFavorites ?? GalleryFavorites.Load;
+        _setFavorites = setFavorites ?? GalleryFavorites.Set;
 
         // Never unsubscribed: both are singletons and live as long as the app.
         folders.Changed += OnFoldersChanged;
@@ -159,7 +190,7 @@ public sealed class GalleryList : IGalleryList
             {
                 try
                 {
-                    var names = GalleryFavorites.Set(folder.Key, [.. folder.Select(p => Path.GetFileName(p))], favorite);
+                    var names = _setFavorites(folder.Key, [.. folder.Select(p => Path.GetFileName(p))], favorite);
                     _favorites[folder.Key] = new KnownFavorites(names, null);
                 }
                 catch (Exception ex)
@@ -184,6 +215,167 @@ public sealed class GalleryList : IGalleryList
                 ? $"The favorites could not be saved: {failed[0].Message}"
                 : string.Create(CultureInfo.InvariantCulture, $"The favorites of {failed.Count:N0} folders could not be saved. The first reason: {failed[0].Message}"),
             failed[0]);
+    }
+
+    public async Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+
+        var marked = await MarkedAsync(paths, ct);
+        var left = new List<string>();
+        var (isTried, isMoved, isChanged, count) = (false, false, false, 0);
+        IReadOnlyList<GalleryFile>? files = null;
+        HashSet<string> listed = [];
+        foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (ct.IsCancellationRequested) break;
+
+            // Asked again for each file: a long deletion outlives a look at the folders.
+            if (Current.Files is var now && !ReferenceEquals(now, files))
+            {
+                files = now;
+                listed = now.Select(f => f.Media.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+
+            if (listed.Contains(path))
+            {
+                isTried = true;
+                var (hasStar, hasMark) = (Current.Favorites.Contains(path), marked.Contains(path));
+                if (await MoveAsync(path))
+                {
+                    isMoved = true;
+
+                    // It leaves the list in the same step: without its mark it would count as a file nobody has checked, which SFW mode shows.
+                    if (hasStar || hasMark) isChanged |= await TakeOutAsync(hasStar ? path : null);
+                    if (hasMark) await TakeMarkBackAsync(path);
+                }
+                else if (!IsGone(path))
+                {
+                    left.Add(path);
+                }
+            }
+
+            done?.Report(++count);
+        }
+
+        if (isMoved) isChanged |= await TakeOutAsync(starOf: null);
+        if (isChanged) RaiseChanged();
+        if (isTried) _ = RefreshAsync(CancellationToken.None);
+        return left;
+    }
+
+    /// <summary>False: the file is where it was. A path that is a folder by now is left alone, with everything in it.</summary>
+    private async Task<bool> MoveAsync(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path) || !await _bin.MoveAsync(path, CancellationToken.None)) return false;
+        }
+        catch (Exception)
+        {
+            // Nobody knows what became of it: "not moved" is the safe thing to say, and the look says what is true.
+            return false;
+        }
+
+        lock (_gate) _moved[path] = _listings;
+        return true;
+    }
+
+    /// <summary>Its folder is there and the file is not: somebody else was quicker. Not true when the folder, or its drive, is away.</summary>
+    private static bool IsGone(string path)
+    {
+        try
+        {
+            _ = File.GetAttributes(path);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            return ex is FileNotFoundException;
+        }
+    }
+
+    /// <summary>Which of these have a mark, asked once for a whole deletion. None when the library cannot be asked: then none can be taken back.</summary>
+    private async Task<IReadOnlySet<string>> MarkedAsync(IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        var marked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (paths.Count == 0 || ct.IsCancellationRequested) return marked;
+
+        try
+        {
+            var marks = (await _marks.GetAsync(ct)).Marks;
+            marked.UnionWith(paths.Where(marks.ContainsKey));
+        }
+        catch (Exception)
+        {
+            // Not open, not readable, or the user stopped, which the caller sees next.
+        }
+
+        return marked;
+    }
+
+    /// <summary>Takes what was moved out of <see cref="Current"/>, without a word: that comes at the end of the deletion.</summary>
+    /// <param name="starOf">A moved file whose star goes in the same turn; null: none. A star that stays behind goes with the next change in its folder.</param>
+    /// <returns>Whether <see cref="Current"/> is another one now.</returns>
+    private async Task<bool> TakeOutAsync(string? starOf)
+    {
+        await _turn.WaitAsync(CancellationToken.None);
+        try
+        {
+            if (starOf is not null)
+            {
+                var folder = Path.GetDirectoryName(starOf) ?? "";
+                try
+                {
+                    _favorites[folder] = new KnownFavorites(_setFavorites(folder, [Path.GetFileName(starOf)], false), null);
+                }
+                catch (Exception)
+                {
+                    // The file is in the Recycle Bin all the same.
+                }
+            }
+
+            return Replace(WithoutMoved(Current));
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
+
+    private async Task TakeMarkBackAsync(string path)
+    {
+        try
+        {
+            await _marks.SetMarkAsync([path], null, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Known limit: it would count for a later file of the same name.
+        }
+    }
+
+    /// <summary>
+    /// The state less what was moved to the Recycle Bin and may still be in it. With the turn, so whatever is moved from now on is taken
+    /// out of <see cref="Current"/> after this.
+    /// </summary>
+    /// <param name="listing">Of a look's own state: which look it was, counted as they begin to list the folders.</param>
+    private GalleryListState WithoutMoved(GalleryListState state, int listing = 0)
+    {
+        List<GalleryFile> files;
+        lock (_gate)
+        {
+            // This look, and every later one, saw the folder without them. One of that name now is another file.
+            foreach (var path in _moved.Where(m => m.Value < listing).Select(m => m.Key).ToList()) _moved.Remove(path);
+            if (_moved.Count == 0) return state;
+
+            files = [.. state.Files.Where(f => !_moved.ContainsKey(f.Media.Path))];
+        }
+
+        if (files.Count == state.Files.Count) return state;
+
+        var videos = files.Count(f => f.Media.IsVideo);
+        return state with { Files = files, Pictures = files.Count - videos, Videos = videos };
     }
 
     private void OnFoldersChanged()
@@ -223,7 +415,7 @@ public sealed class GalleryList : IGalleryList
     /// <returns>Whether <see cref="Current"/> is another one now.</returns>
     private async Task<bool> LookAsync()
     {
-        var (state, lists, error) = await ReadAsync();
+        var (state, lists, listing, error) = await ReadAsync();
         await _turn.WaitAsync();
         try
         {
@@ -237,7 +429,7 @@ public sealed class GalleryList : IGalleryList
             }
 
             // The files of the last good look stay after one that failed: it says nothing about them.
-            return Replace(state ?? Current with { Error = error });
+            return Replace(state is null ? Current with { Error = error } : WithoutMoved(state, listing));
         }
         finally
         {
@@ -247,8 +439,9 @@ public sealed class GalleryList : IGalleryList
 
     /// <summary>Lists the folders. Never throws.</summary>
     /// <returns>Without its favorites what was found, or why the look failed as a whole.</returns>
-    private async Task<(GalleryListState? State, IReadOnlyList<GalleryFavoriteList> Lists, string? Error)> ReadAsync()
+    private async Task<(GalleryListState? State, IReadOnlyList<GalleryFavoriteList> Lists, int Listing, string? Error)> ReadAsync()
     {
+        var listing = 0;
         try
         {
             var load = await _settings.LoadAsync();
@@ -257,12 +450,12 @@ public sealed class GalleryList : IGalleryList
             // A settings file that cannot be read loads as an empty one: "no folder is set" would be wrong, and the tiles
             // would go for it.
             if (load.WasReset && folders is null)
-                return (null, [], "Studio's settings could not be read, so the gallery folders are not known.");
+                return (null, [], listing, "Studio's settings could not be read, so the gallery folders are not known.");
 
             var paths = (folders ?? []).Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path).ToList();
             var isSame = AreSame(paths, _lastRead);
             _lastRead = paths;
-            if (paths.Count == 0) return (new GalleryListState(GalleryStatus.NoFolders, [], 0, 0, [], 0, null), [], null);
+            if (paths.Count == 0) return (new GalleryListState(GalleryStatus.NoFolders, [], 0, 0, [], 0, null), [], listing, null);
 
             // Other folders than before: "no folder is set", or that there is nothing in them, is not true of these. A state with
             // files stays; it shows something while the look runs.
@@ -281,14 +474,15 @@ public sealed class GalleryList : IGalleryList
                 RaiseChanged();
             }
 
+            lock (_gate) listing = ++_listings;
             var read = _read(paths);
             return (new GalleryListState(
                 read.NotReachable.Count == paths.Count ? GalleryStatus.NoneReachable : GalleryStatus.Ready,
-                read.Files, read.Pictures, read.Videos, read.NotReachable, read.FoldersNotRead, null), read.FavoriteLists, null);
+                read.Files, read.Pictures, read.Videos, read.NotReachable, read.FoldersNotRead, null), read.FavoriteLists, listing, null);
         }
         catch (Exception ex)
         {
-            return (null, [], ex.Message);
+            return (null, [], listing, ex.Message);
         }
     }
 

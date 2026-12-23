@@ -1,0 +1,98 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Gallery
+@inject GallerySession Session
+@inject TimeProvider Clock
+
+@* Moves gallery files to the Recycle Bin (#79). Nothing is ever deleted for good here. One dialog in three states: the question, the work,
+   and what could not be moved. The safe button is the first one, so it has the keyboard focus, and Enter moves nothing. *@
+<Dialog Title="@(_left.Count == 0 ? "Move to the Recycle Bin?" : "Could not be moved")" ConfirmLabel="Move to Recycle Bin" Danger="true"
+        ShowConfirm="@(_left.Count == 0)" CancelLabel="@(_left.Count == 0 ? "Cancel" : "Close")" Busy="@_busy" OnConfirm="MoveAsync" OnCancel="CancelAsync">
+    @if (_left.Count == 0)
+    {
+        var asked = _confirmed ?? Session.OnlyShown(Items);
+        <p>@GalleryWords.DeleteText(asked, mayBeNamed: asked.Count == 1 && MayBeNamed(asked[0]))</p>
+    }
+    else
+    {
+        <p class="ga-not-moved" role="alert">@GalleryWords.NotDeletedText(_left.Count, [.. Session.OnlyShown(_left).Select(i => i.Title)])</p>
+    }
+</Dialog>
+
+@code {
+    /// <summary>What the user chose. The question is only about those of them that are still shown.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<GalleryItem> Items { get; set; } = [];
+
+    /// <summary>There is nothing more to ask or to say.</summary>
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource _stop = new();
+
+    // What the question was about when it was answered; null: it was not yet. The files leave the view while the work ends.
+    private IReadOnlyList<GalleryItem>? _confirmed;
+
+    // When a button came to the place of another one last: at the answer, and when the sentence about what stayed appears.
+    private long? _buttonsChangedAt;
+    private IReadOnlyList<GalleryItem> _left = [];
+    private string? _busy;
+    private bool _disposed;
+
+    // SFW mode hid all of it meanwhile: there is no question any more.
+    protected override Task OnParametersSetAsync() =>
+        _confirmed is null && Session.OnlyShown(Items).Count == 0 ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _stop.Cancel();
+    }
+
+    private async Task MoveAsync()
+    {
+        var asked = Session.OnlyShown(Items);
+        if (_confirmed is not null || asked.Count == 0) return;
+
+        _confirmed = asked;
+        _buttonsChangedAt = Clock.GetTimestamp();
+        _busy = TextOf(new FileProgress(0, asked.Count));
+        StateHasChanged();
+        try
+        {
+            var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); }, TextOf);
+            _left = await Session.DeleteAsync(asked, progress, _stop.Token);
+            if (_left.Count > 0) _buttonsChangedAt = Clock.GetTimestamp();
+        }
+        finally
+        {
+            _busy = null;
+        }
+
+        if (_left.Count == 0 && !_disposed) await OnClose.InvokeAsync();
+    }
+
+    // Whether the text named the one file when it was drawn last.
+    private bool _isNamed;
+
+    /// <summary>
+    /// Asked at every draw, also while it works: a name that SFW mode or a filter hides by now is not said (review round 1). A file this
+    /// very work has moved is not shown either, and that is no reason: the text stays as it was drawn last (review round 2).
+    /// </summary>
+    private bool MayBeNamed(GalleryItem item) =>
+        _isNamed = Session.OnlyShown([item]).Count == 1 || (_isNamed && !Session.IsListed(item) && Session.IsInRecycleBin(item) && !Session.IsHiddenInSfwMode(item));
+
+    private static string TextOf(FileProgress at) => $"Moving {LibraryText.Number(at.Done)} of {LibraryText.Number(at.Total)}…";
+
+    /// <summary>
+    /// While it works it stops before the next file, and the work ends the dialog. "Cancel" takes the place of the answer that was just
+    /// clicked, and "Close" that of "Cancel": the second click of a double-click would stop the work, or close the sentence nobody has read.
+    /// </summary>
+    private Task CancelAsync()
+    {
+        if (_buttonsChangedAt is { } at && Clock.GetElapsedTime(at) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+        if (_busy is null) return OnClose.InvokeAsync();
+
+        _stop.Cancel();
+        return Task.CompletedTask;
+    }
+}

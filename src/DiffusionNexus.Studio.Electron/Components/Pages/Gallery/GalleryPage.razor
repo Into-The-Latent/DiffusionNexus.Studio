@@ -15,6 +15,8 @@
 @inject ViewerSessions ViewerSessions
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
+@inject IDesktopShell Desktop
+@inject IClipboard Clipboard
 @inject IJSRuntime JS
 @inject TimeProvider Clock
 
@@ -68,10 +70,12 @@
                         @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
                 <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
                                  WhyOff="@view.Knowledge.WhyNotKnown" />
+                <button type="button" class="ga-explorer" disabled="@(Session.Selection.Count == 0)" @onclick="ShowInExplorerAsync">Show in Explorer</button>
+                <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
             </SelectionBar>
-            <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => { }"
+            <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="() => _copied = null"
                             Layout="@(showcase ? GridLayout.Showcase : GridLayout.Grid)" Prepare="Session.PrepareAsync"
-                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown"
+                            TileSize="Session.Choices.TileSize" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync"
                             HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
                 <Tile Context="item">
                     <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" OnShow="ShowOne" />
@@ -97,6 +101,19 @@
         }
     }
 </div>
+
+@if (_deleting is not null)
+{
+    <GalleryDeleteDialog Items="_deleting" OnClose="EndDelete" />
+}
+@if (_exploring is not null && Session.OnlyShown(_exploring) is { Count: > 0 } toShow)
+{
+    var windows = WindowsFor(toShow);
+    <Dialog Title="@($"Open {LibraryText.Count(windows.Count, "Explorer window", "Explorer windows")}?")" ConfirmLabel="Open"
+            OnConfirm="() => OpenWindowsAsync(windows)" OnCancel="() => _exploring = null">
+        <p>@LibraryText.Count(toShow.Count, "selected file is", "selected files are") in @LibraryText.Count(windows.Count, "folder", "folders"), and each folder opens a window of its own.</p>
+    </Dialog>
+}
 
 @code {
     // The page's copy (plan of #74).
@@ -212,6 +229,10 @@
         {
             <p class="ga-favorite-problem" role="alert">@noStar</p>
         }
+        @if (_copied is { } copied && ReferenceEquals(copied.Shown, view.Shown))
+        {
+            <p class="ga-copied" role="status">@copied.Text</p>
+        }
         @if (state.Status == GalleryStatus.Ready && state.NotReachable.Count > 0)
         {
             <p class="ga-missing">@LibraryText.Number(state.NotReachable.Count) of your gallery folders could not be read right now: @string.Join(", ", state.NotReachable)</p>
@@ -315,6 +336,8 @@
         _viewer.MarkRequested += OnMarkRequested;
         _viewer.FavoriteRequested += OnFavoriteRequested;
         _viewer.UnblurRequested += item => Session.Unblur([item]);
+        _viewer.DeleteRequested += OnViewerDelete;
+        _gridKey = new EventCallback<KeyboardEventArgs>(null, OnGridKey);
         Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
         Focus.Returned += OnReturned;
@@ -416,6 +439,9 @@
             _listMode = view.Mode;
         }
 
+        // SFW mode took all of the files the question was about: it does not come back with them.
+        if (_exploring is not null && Session.OnlyShown(_exploring).Count == 0) _exploring = null;
+
         // A switch of the mode that hides nothing of the list changes no list, so nobody has told the viewer. Its note may be about a
         // picture that had left the list before, and that SFW mode hides now (review round 2 of #77).
         var mode = view is { Shown.Count: 0 } ? view.Mode : _drawn?.Mode;
@@ -507,6 +533,91 @@
         else Session.BlurAgain(counted);
     }
 
+    // ---------- deleting (#79) ----------
+
+    // What the open dialog is about; null: there is none.
+    private IReadOnlyList<GalleryItem>? _deleting;
+
+    // Without a receiver: the page would draw itself, and the grid with it, for every key that is held.
+    private EventCallback<KeyboardEventArgs> _gridKey;
+
+    private void OnGridKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Delete") StartDelete(Session.Selection.SelectedInOrder);
+    }
+
+    /// <summary>Asks. A question that is open stays the one it is: from its own window the viewer can ask for another picture meanwhile.</summary>
+    private void StartDelete(IReadOnlyList<GalleryItem> items)
+    {
+        if (items.Count == 0 || _deleting is not null) return;
+
+        _deleting = items;
+        StateHasChanged();
+    }
+
+    private void OnViewerDelete(GalleryItem item)
+    {
+        // An undocked viewer is another window: the question is asked here.
+        if (_viewer?.Session?.Placement == ViewerPlacement.Undocked) _ = Desktop.FocusMainWindowAsync();
+        StartDelete([item]);
+    }
+
+    private void EndDelete()
+    {
+        _deleting = null;
+
+        // The button that opened it is off without a selection, and cannot take the focus back.
+        _focusGrid = true;
+    }
+
+    // ---------- copying (#79) ----------
+
+    // What became of the last Ctrl+C, and the list it was made in: it goes with the next change of the list or of the selection.
+    private (string Text, IReadOnlyList<GalleryItem> Shown)? _copied;
+
+    /// <summary>Ctrl+C in the grid: the selected files, to paste them in Explorer or another program. The grid asks only with a selection.</summary>
+    private async Task CopyAsync()
+    {
+        var items = Session.Selection.SelectedInOrder;
+        if (items.Count == 0 || Session.View is not { } view) return;
+
+        bool isCopied;
+        try
+        {
+            isCopied = await Clipboard.SetFilesAsync([.. items.Select(i => i.Key)]);
+        }
+        catch (Exception)
+        {
+            isCopied = false;
+        }
+
+        _copied = (GalleryWords.CopiedText(items.Count, isCopied), view.Shown);
+    }
+
+    // ---------- Explorer (#79) ----------
+
+    // The files the question about many windows is about; null: there is none.
+    private IReadOnlyList<GalleryItem>? _exploring;
+
+    private static IReadOnlyList<string> WindowsFor(IReadOnlyList<GalleryItem> items) => ExplorerWindows.For(items.Select(i => i.Key));
+
+    /// <summary>One window per folder, with the first selected file of it selected there.</summary>
+    private Task ShowInExplorerAsync()
+    {
+        var items = Session.Selection.SelectedInOrder;
+        var windows = WindowsFor(items);
+        if (windows.Count <= ExplorerWindows.WithoutAsking) return OpenWindowsAsync(windows);
+
+        _exploring = items;
+        return Task.CompletedTask;
+    }
+
+    private async Task OpenWindowsAsync(IReadOnlyList<string> windows)
+    {
+        _exploring = null;
+        foreach (var file in windows) await Desktop.ShowItemInFolderAsync(file);
+    }
+
     // ---------- the viewer ----------
 
     private async Task OpenAsync(GalleryItem item)
@@ -569,12 +680,14 @@
         }
     }
 
-    /// <summary>Why a picture left the viewer: SFW mode hides it, the user's filters do, or the look at the folders did not find it.</summary>
+    /// <summary>Why a picture left the viewer: SFW mode hides it, the user's filters do, the user deleted it here, or the look at the
+    /// folders did not find it.</summary>
     private string WhyGone(IViewerItem item) =>
         item is GalleryItem file && Session.IsListed(file)
             ? ContentModes.Mode == ContentMode.Sfw && file.Verdict.IsNsfw
                 ? $"{item.Title} is hidden by SFW mode"
                 : $"{item.Title} is hidden by your filters."
+        : item is GalleryItem sent && Session.IsInRecycleBin(sent) ? $"{item.Title} is in the Recycle Bin now."
         : Session.View is { } view && IsIncomplete(view.State) ? $"{item.Title} is not shown any more: some gallery folders could not be read right now."
         : $"{item.Title} is no longer in your gallery folders";
 

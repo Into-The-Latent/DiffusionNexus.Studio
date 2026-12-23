@@ -552,7 +552,72 @@ Review round 2 (2026-12-22):
 - The viewer's stage was empty without a word when a picture could not be loaded, in every module. It says so now.
 - The viewer read the blur before the picture. The other order is pinned by a test whose item changes in the middle of the render.
 
-### #79 to #84
+### #79 Delete, show in Explorer, copy files
+
+Parts: `IGalleryList.DeleteAsync`, `GallerySession.DeleteAsync` / `OnlyShown`, `GalleryDeleteDialog`, `ExplorerWindows`,
+`IClipboard.SetFilesAsync` with `WindowsFileClipboard`.
+
+As built (2026-12-23): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| "X" on a tile and "Delete Selected" delete for good (`File.Delete`) | "Delete…" for the selection (button, key Delete) and in the viewer, to the Recycle Bin | Anti-goal: a delete that cannot be undone |
+| The tile goes also when its file could not be deleted, without a word | It stays, stays selected, and is named | Anti-goal: a tile that vanishes while its file is still there |
+| A long deletion says nothing and cannot be stopped | "Moving 37 of 300…", and Cancel stops before the next file | |
+| The star and the row of the tag index go with the file | The star and the NSFW mark go; the tagger's rating stays in Studio's library | It counts only for a file of the same size and time |
+| "Open Folder" selects the file only when one is selected | Each folder's window selects the first selected file of it | More than three windows need a question, there as here |
+| Ctrl+C copies the selected files | The same, and the page says how many, or that it did not work | |
+
+- The dialog takes no "Cancel" within 400 ms after "Move to Recycle Bin", and no "Close" within 400 ms after its sentence came: each comes to
+  the place of the button that was just clicked.
+- After a stop the dialog names only what was tried and refused. The rest is still selected.
+- A file that somebody else deleted in the meantime is not named among those that are "still in your gallery".
+- The question about many Explorer windows follows the content mode too.
+- When SFW mode hides one of the files that could not be moved while the sentence is open, it is counted there and not named.
+
+**Never exercised for real: the Recycle Bin and Explorer.** They are only reached inside the Electron window. The tests use stand-ins (a bin that
+deletes temp files, a shell and a clipboard that remember their calls), and in the headless browser both calls end nowhere. **The clipboard:**
+the bytes are compared with bytes written by hand from Windows' documentation. Its Win32 calls ran twice by accident (next point) and Windows took the
+files; nobody has pasted them, so that pasting copies is not shown.
+
+- **The plan was wrong about the app without Electron:** it does not get the `Null…` stand-ins. `ElectronDetection.IsActive` says that the app was
+  *built* for Electron, which is true of the exe in the headless check too. The bin and Explorer are asked through Electron, so nothing happens there. The
+  file clipboard goes to Windows itself: the first headless run wrote over the owner's clipboard. Now it asks first whether Studio has a
+  window. That is tested with stand-ins only; no headless check presses Ctrl+C in the Gallery any more.
+
+Checked headless in a debug build on generated pictures, with a bin that refuses everything: 45 files in 5 folders (38 checks: the dialog's states,
+the focus, the keys, the viewer, the switch to SFW mode while the question is open, the question about five windows, a window of 1,000 px),
+and 20,000 files: the question is there 0.1 s after the key, all of them were asked for in 5.5 s, and Cancel stopped a second run after 1,310. The names,
+sizes, times and contents of all files were the same before and after.
+
+Known limits:
+
+- A file on a drive without a Recycle Bin (some network drives, some removable media) is refused, not deleted for good.
+- A mark that could not be taken back when its file was deleted counts for a later file of the same name. So does one that another window set
+  after the deletion had begun, and one the library could not be asked for.
+- A star that the old app wrote since the last look is not taken back with its file; it goes with the next change in that folder.
+- Each file with a star or a mark costs a write of its own: during an import the progress stands still for it. Measured with stand-ins for the bin
+  and the library, 300 files deleted: with 5 stars and 5 marks 0.2 s in a gallery of 300 files and 0.6 s in one of 32,000, all in one folder;
+  with a star and a mark on every one of them 3.4 s and 29 s. A library that takes 0.2 s for each write adds 1 s for 5 marks.
+- Each file is one call to the Recycle Bin. How long 300 of them take was not measured.
+- A picture that was saved over since the last look is moved as it is now, not as it was shown. It is in the Recycle Bin then.
+- Files in a folder that was deleted meanwhile are said to be "still in your gallery" until the look that follows: nobody can tell that folder
+  from a drive that is away.
+- The preview picture the old app made of a video stays in `.thumbnails` when the video is deleted, as in the old app.
+- Files are copied by their paths, as in Explorer: one that is deleted before it is pasted cannot be pasted.
+
+Review round 1 (2026-12-23):
+
+- **While it worked, the dialog went on naming a file that SFW mode hid by then.** Each draw asks again now. What was shown when the user
+  answered is still moved.
+- A double-click on "Cancel" closed the sentence about what could not be moved before anybody had read it.
+- Cancel had no effect while a mark or a star from before was still being saved.
+- **A new file of the same name that came during a long deletion lost its own star and mark,** and wore the old file's until the run ended. Both are
+  taken back right after each file now, and nothing is on its way any more when the deletion reports.
+- Windows' clipboard is let go of on every path, also when there is no memory for the list.
+- Four tests of the Gallery failed now and then; all four races were in the tests.
+
+### #80 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 
