@@ -6441,9 +6441,16 @@ button.rp-title:hover {
     }
 }
 
-/* Only the button, whose tooltip says why the picture is blurred: the words would stick out, or lie under the mark of a video in one column. */
-@container ((max-height: 52px) or ((max-height: 82px) and (max-width: 200px))) {
+/* Only the button, whose tooltip says why the picture is blurred: the words would stick out. */
+@container (max-height: 52px) {
     .sgrid-masonry .ga-not-checked {
+        display: none;
+    }
+}
+
+/* In a video of one column they would lie under its mark. */
+@container (max-height: 82px) and (max-width: 200px) {
+    .sgrid-masonry .ga-tile:has(.ds-video-mark) .ga-not-checked {
         display: none;
     }
 }

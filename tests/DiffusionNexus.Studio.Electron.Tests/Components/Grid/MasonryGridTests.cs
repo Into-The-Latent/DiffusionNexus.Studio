@@ -405,6 +405,24 @@ public class MasonryGridTests : BunitContext
         cut.FindAll(".sgrid-block").Skip(2).Should().OnlyContain(b => !b.GetAttribute("style")!.Contains("margin"));
     }
 
+    // Review round 2: grouped by day two blocks are two days, however small, and ten pictures were drawn where 75 had been.
+    [Theory]
+    [InlineData(5, 1200, 240)]
+    [InlineData(7, 1200, 245)] // the group the 240th picture is in, to its end
+    [InlineData(0, 1200, 240)]
+    [InlineData(5, 100, 100)]
+    [InlineData(0, 100, 100)]
+    public async Task AListThatStartsAnew_IsDrawnWithTwoBlocksWorthOfPictures(int perGroup, int count, int drawn)
+    {
+        var cut = RenderGrid(Some(count), p => p.Add(g => g.StartsAnew, "one")
+            .Add(g => g.HeadingBefore, perGroup == 0 ? null : x => int.Parse(x[1..], CultureInfo.InvariantCulture) % perGroup == 0 ? "From " + x : null));
+        await Near(cut, 0, 14);
+
+        cut.Render(p => p.Add(g => g.StartsAnew, "two"));
+
+        cut.FindAll(".sgrid-tile").Select(t => t.GetAttribute("aria-label")).Should().Equal(Some(drawn));
+    }
+
     // The old place was asked for, and its pictures' sizes were still being read.
     [Fact]
     public async Task WhatWasBeingPreparedAtTheOldPlace_IsNotDrawn_WhenTheListStartsAnew()
@@ -824,7 +842,8 @@ public class MasonryGridTests : BunitContext
         css.Should().Contain(".sgrid-masonry .ga-tile { container-type: size; }")
             .And.Contain("@container (max-height: 40px) { .sgrid-masonry .ga-name { display: none; } }")
             .And.Contain("@container (max-height: 52px) { .sgrid-masonry .ga-tile .chip.nsfw { right: 34px; } }")
-            .And.Contain("@container ((max-height: 52px) or ((max-height: 82px) and (max-width: 200px))) { .sgrid-masonry .ga-not-checked { display: none; } }")
+            .And.Contain("@container (max-height: 52px) { .sgrid-masonry .ga-not-checked { display: none; } }")
+            .And.Contain("@container (max-height: 82px) and (max-width: 200px) { .sgrid-masonry .ga-tile:has(.ds-video-mark) .ga-not-checked { display: none; } }")
             .And.Contain("@container (max-height: 125px) { .sgrid-masonry .ga-blur .ds-film, .sgrid-masonry .ga-blur .ds-thumb .ds-nopic { visibility: hidden; } }");
     }
 

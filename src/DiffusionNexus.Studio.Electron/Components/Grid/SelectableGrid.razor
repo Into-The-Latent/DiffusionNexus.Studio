@@ -406,16 +406,13 @@
     /// </summary>
     internal int Cut { get; private set; }
 
-    // The last of the blocks a list is drawn with at its start, before the script has measured.
-    private const int LastAtTheStart = 1;
-
     // The blocks that hold tiles, first to last, and the height the others take per item.
     private int _first;
-    private int _last = LastAtTheStart;
+    private int _last = 1;
     private double _perItem = FirstPerItem;
 
     // The same as it was asked for last: another one than what is drawn while that is being prepared.
-    private (int First, int Last, double PerItem) _wanted = (0, LastAtTheStart, FirstPerItem);
+    private (int First, int Last, double PerItem) _wanted = (0, 1, FirstPerItem);
     private (GridLayout Layout, int? TileSize)? _laidOutFor;
 
     // The items Prepare was done for. Until that is true of the first blocks, none is drawn.
@@ -502,7 +499,10 @@
         {
             _anew++;
             _walls.Clear();
-            (_first, _last) = Clamp(0, LastAtTheStart);
+
+            // As many pictures as two whole blocks hold: grouped by day, two blocks may be two pictures, and the rest of the view would be blank until
+            // the script has measured.
+            (_first, _last) = Clamp(0, BlockAt(2 * BlockSize - 1));
             _wanted = (_first, _last, _wanted.PerItem);
         }
         else
@@ -797,7 +797,8 @@
     /// <summary>Tiles of the wall that begins with this block are on the page, and stay there.</summary>
     private bool IsOnThePage(IReadOnlyList<Block> blocks, int from)
     {
-        for (var b = from; b <= EndOfWall(blocks, from); b++)
+        var end = EndOfWall(blocks, from);
+        for (var b = from; b <= end; b++)
         {
             if (IsDrawn(blocks[b]) && _onThePage.Contains(blocks[b].Index)) return true;
         }
