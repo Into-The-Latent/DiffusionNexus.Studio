@@ -149,7 +149,8 @@ public class LogSecretPatternsTests(ITestOutputHelper output)
         var forms = form switch { "assignments" => Assignments(), "addresses" => InAddresses(), "json" => InJson(), _ => InHeaders() };
         var built = 0;
         var left = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        Parallel.ForEach(forms, core =>
+        // Not every core: other tests of this run save files at the same time, and give up after a few tries.
+        Parallel.ForEach(forms, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 4) }, core =>
         {
             foreach (var before in Before)
             {
