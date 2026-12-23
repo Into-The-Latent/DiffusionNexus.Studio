@@ -144,7 +144,7 @@ public class MasonryGridTests : BunitContext
         boxes.Values.Min(b => b.Left).Should().Be(0);
         boxes.Values.Max(b => b.Left + b.Width).Should().Be(1000, "the columns fill the width");
         boxes["i0"].Should().Be((0, 0, 194, 194));
-        boxes["i5"].Width.Should().Be(395, "a landscape picture covers two columns");
+        boxes["i2"].Width.Should().Be(395, "a landscape picture covers two columns");
 
         // The tiles of one layout of all of them: nobody sees where a block ends.
         var columns = MasonryLayout.ColumnsFor(Width, 180);

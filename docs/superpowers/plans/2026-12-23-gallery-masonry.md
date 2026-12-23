@@ -47,6 +47,9 @@ blur and the viewer work as in the other two. Scrolling down from the top shows 
      the same value in the style sheet, with a comment on each that names the other).
    - A picture is **two columns wide** when its proportions (width / height) are 1.25 or more and `C ≥ 2`; then its width is
      `2W + gap`. Otherwise one column.
+     **Changed after the first build:** it is two columns wide only where that leaves no hole higher than a quarter of the column width: the
+     difference of the two columns' tops on the pair it would take, before it is placed. Else it gets one column by the one-column rule, and no other
+     pair is looked for. Reason: a wall with holes reads as broken (about 4 % of it was empty, the biggest hole 1,087 px high).
    - Its height is its width divided by its proportions, with the proportions held between 0.4 and 4 (a very high picture is
      at most 2.5 columns high, a panorama not flatter than a quarter of its width; the tile's picture is cropped to the box
      as in Grid). No proportions known: 1 (a square).

@@ -72,6 +72,18 @@ public class MasonryLayoutTests
         block.Skyline.Should().Equal(210, 245, 245, 110);
     }
 
+    // The columns are 100 px wide: a hole of 25 px is allowed (the test above has one), a higher one is not.
+    [Fact]
+    public void APictureThatWouldLeaveAHighHole_GetsOneColumn_AndNoOtherPairIsTried()
+    {
+        // The columns end at 110 and 135.0001, then at 110 and 136.
+        Places(LayOut(2, 1, 1 / 1.250001, 2)).Last().Span.Should().Be(2, "a lost last digit is no hole");
+        Places(LayOut(2, 1, 1 / 1.26, 2)).Last().Should().Be((0, 1, 110, 50));
+
+        // The columns end at 110, 160, 172 and 172: the first pair is the lowest and leaves 50 px. The last would leave none, but is not asked.
+        Places(LayOut(4, 1, 1 / 1.5, 1 / 1.62, 1 / 1.62, 2)).Last().Should().Be((0, 1, 110, 50));
+    }
+
     [Fact]
     public void WithOneColumn_NothingIsWide()
     {
