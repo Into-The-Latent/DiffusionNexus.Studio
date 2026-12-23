@@ -633,7 +633,8 @@ index file, and reading writes nothing into them.
   - **What SFW mode or a filter hides is never deleted, also when it was selected a moment ago** (`GallerySession.OnlyShown`). The open question
     follows the mode: its number is of the files that are still shown, and it goes when none is. Once it was answered, what was shown then is
     moved. **The dialog names a file only if it is shown at that very draw,** also while it works, which may take seconds (review round 1); a
-    hidden one is counted ("1 picture", "and N more").
+    hidden one is counted ("1 picture", "and N more"). Only the one file this very work has moved keeps its name until the dialog closes, unless
+    SFW mode hides it (`IsHiddenInSfwMode`).
   - **The star and the NSFW mark are taken back right after their file went, before the next one is tried, and awaited** (review round 1): at the
     end of a long run they would be those of a new file of that name. The library is asked once per run which files have a mark. Such a file
     leaves `Current` in the same step, without a word: without its mark it would count as not checked, and SFW mode would show it. A

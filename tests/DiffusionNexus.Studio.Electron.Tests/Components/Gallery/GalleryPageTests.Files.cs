@@ -239,6 +239,64 @@ public partial class GalleryPageTests
         _bin.Taken.Should().HaveCount(1);
     }
 
+    // Review round 2: "night.png will be moved…", "1 picture will be moved…", and the dialog was gone.
+    [Fact]
+    public void TheOneFile_IsNamedUntilTheDialogCloses()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "night.png");
+        PressKey(cut, "Delete");
+        List<string?> drawn = [];
+        cut.OnMarkupUpdated += (_, _) => { if (drawn.LastOrDefault() != Dialog(cut)) drawn.Add(Dialog(cut)); };
+
+        ConfirmDelete(cut);
+
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        drawn.Should().Equal("night.png will be moved to the Recycle Bin.", null);
+    }
+
+    // It has left the list, and its mark is still being taken back: the dialog is open.
+    [Fact]
+    public async Task AMovedFile_KeepsItsName_ButNotInSfwMode()
+    {
+        _marks.Mark(Path.Combine(_fixture.Root, "night.png"), true);
+        var cut = RenderEight();
+        SelectOnly(cut, "night.png");
+        var gate = new TaskCompletionSource();
+        _marks.SaveGate = gate.Task;
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+        await Wait.Until(() => _marks.SavesStarted == 1, "its mark");
+        await Refreshed(cut);
+        Eventually(cut, () => Names(cut).Should().HaveCount(7));
+        Dialog(cut).Should().Be("night.png will be moved to the Recycle Bin.");
+
+        await SwitchToSfw(cut);
+
+        Dialog(cut).Should().Be("1 picture will be moved to the Recycle Bin.");
+        cut.Markup.Should().NotContain("night.png");
+        await Switch(cut, ContentMode.Nsfw);
+        gate.SetResult();
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+    }
+
+    [Fact]
+    public async Task AMovedFile_IsNotNamedInSfwMode_WhileTheDialogSaysWhatStayed()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "night.png", "old.png");
+        _bin.Refused.Add("old.png");
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+        const string said = "1 file could not be moved to the Recycle Bin and is still in your gallery: old.png";
+        Eventually(cut, () => Dialog(cut).Should().Be(said));
+
+        await SwitchToSfw(cut);
+
+        Dialog(cut).Should().Be(said);
+        cut.Markup.Should().NotContain("night.png");
+    }
+
     [Fact]
     public async Task WhenSfwModeHidesAllOfItWhileItWorks_TheDialogStays_AndSaysWhatStayed_WithoutNames()
     {

@@ -11,9 +11,8 @@
         ShowConfirm="@(_left.Count == 0)" CancelLabel="@(_left.Count == 0 ? "Cancel" : "Close")" Busy="@_busy" OnConfirm="MoveAsync" OnCancel="CancelAsync">
     @if (_left.Count == 0)
     {
-        @* Asked at every draw, also while it works: a name that SFW mode hides by now is not said (review round 1). *@
         var asked = _confirmed ?? Session.OnlyShown(Items);
-        <p>@GalleryWords.DeleteText(asked, mayBeNamed: Session.OnlyShown(asked).Count == asked.Count)</p>
+        <p>@GalleryWords.DeleteText(asked, mayBeNamed: asked.Count == 1 && MayBeNamed(asked[0]))</p>
     }
     else
     {
@@ -71,6 +70,16 @@
 
         if (_left.Count == 0 && !_disposed) await OnClose.InvokeAsync();
     }
+
+    // Whether the text named the one file when it was drawn last.
+    private bool _isNamed;
+
+    /// <summary>
+    /// Asked at every draw, also while it works: a name that SFW mode or a filter hides by now is not said (review round 1). A file this
+    /// very work has moved is not shown either, and that is no reason: the text stays as it was drawn last (review round 2).
+    /// </summary>
+    private bool MayBeNamed(GalleryItem item) =>
+        _isNamed = Session.OnlyShown([item]).Count == 1 || (_isNamed && !Session.IsListed(item) && Session.IsInRecycleBin(item) && !Session.IsHiddenInSfwMode(item));
 
     private static string TextOf(FileProgress at) => $"Moving {LibraryText.Number(at.Done)} of {LibraryText.Number(at.Total)}…";
 

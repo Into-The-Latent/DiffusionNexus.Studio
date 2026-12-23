@@ -1429,6 +1429,40 @@ public sealed class GallerySessionTests : IDisposable
         _bin.Asked.Should().BeEmpty();
     }
 
+    // Review round 2: a file with a star leaves the list early and without a word. When it is the last one, that word must still come from
+    // the deletion, not from the look after it.
+    [Fact]
+    public async Task AStarredFile_HasLeftTheView_WhenTheDeletionReports()
+    {
+        var a = _fixture.Picture("a.png", minutes: 1);
+        _fixture.Picture("b.png");
+        GalleryFavorites.Set(_fixture.Root, ["a.png"], favorite: true);
+        using var looks = new SemaphoreSlim(1);
+        var begun = 0;
+        var list = new GalleryList(_settings, new GalleryFolderChanges(), _bin, _marks, paths =>
+        {
+            Interlocked.Increment(ref begun);
+            looks.Wait(TimeSpan.FromSeconds(30));
+            return GalleryFiles.Read(paths);
+        });
+        using var session = NewSession(list);
+        await session.StartAsync();
+        await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
+        var item = ItemOf(session, "a.png");
+        item.Favorite.Should().BeTrue();
+
+        // A look is under way, and stays so: the one the deletion asks for waits behind it, and not even its beginning is heard of.
+        _ = list.RefreshAsync();
+        await Wait.Until(() => Volatile.Read(ref begun) == 2, "the look that is held");
+
+        (await session.DeleteAsync([item])).Should().BeEmpty();
+
+        list.IsReading.Should().BeTrue();
+        session.View!.Shown.Select(i => i.Title).Should().Equal("b.png");
+        (session.IsListed(item), File.Exists(a)).Should().Be((false, false));
+        looks.Release(10);
+    }
+
     // Whoever hears that the file has left asks why at once, before the call that moved it returns.
     [Fact]
     public async Task ThatAFileIsInTheBin_IsKnownByTheTimeItLeaves()

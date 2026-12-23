@@ -508,6 +508,16 @@ public sealed class GallerySession(
         lock (_gate) return _sentToBin.Contains(item);
     }
 
+    /// <summary>
+    /// SFW mode hides the file, by what was known of it last; also one that is not listed any more. As long as nobody can tell which files
+    /// are NSFW it hides every one.
+    /// </summary>
+    public bool IsHiddenInSfwMode(GalleryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return modes.Mode == ContentMode.Sfw && (!_knowledge.IsKnown || item.WhyNotKnown is not null || item.Verdict.IsNsfw);
+    }
+
     private sealed class Counted(Action<int> report) : IProgress<int>
     {
         public void Report(int value) => report(value);
