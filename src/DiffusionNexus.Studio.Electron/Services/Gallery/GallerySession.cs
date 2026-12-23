@@ -469,7 +469,8 @@ public sealed class GallerySession(
     /// <summary>
     /// Moves these files to the Recycle Bin (#79), those of them that are shown right now: what SFW mode or a filter hides is never deleted,
     /// also when it was selected a moment ago. The view and <see cref="Changed"/> have followed when this returns. The marks and stars that
-    /// were asked for before are saved first, or one of them would come back for the next file of that name. On the window's own thread.
+    /// were asked for before are saved first, or one of them would come back for the next file of that name; a stop meanwhile means that
+    /// nothing was tried. On the window's own thread.
     /// </summary>
     /// <param name="progress">How many of them are done.</param>
     /// <param name="ct">Stops before the next file; no error.</param>
@@ -483,13 +484,17 @@ public sealed class GallerySession(
         lock (_gate) _sentToBin.UnionWith(asked);
         try
         {
-            await Task.WhenAll(_marking, _starring);
+            await Task.WhenAll(_marking, _starring).WaitAsync(ct);
             string[] paths = [.. asked.Select(i => i.Key)];
             var done = progress is null ? null : new Counted(n => progress.Report(new FileProgress(n, paths.Length)));
 
             // Off the window's thread: it asks the disk.
             var left = (await Task.Run(() => list.DeleteAsync(paths, done, ct), CancellationToken.None)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             return [.. asked.Where(i => left.Contains(i.Key))];
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return [];
         }
         finally
         {

@@ -65,8 +65,9 @@ internal static class GalleryWords
         isCopied ? $"{LibraryText.Count(count, "file", "files")} copied." : $"The {(count == 1 ? "file" : "files")} could not be copied.";
 
     /// <summary>What will be moved to the Recycle Bin (#79): one file by its name, several by their number.</summary>
-    public static string DeleteText(IReadOnlyList<GalleryItem> items) =>
-        $"{(items.Count == 1 ? items[0].Title : CountText(items))} will be moved to the Recycle Bin.";
+    /// <param name="mayBeNamed">False: SFW mode or a filter hides it by now, and it is only counted.</param>
+    public static string DeleteText(IReadOnlyList<GalleryItem> items, bool mayBeNamed) =>
+        $"{(items.Count == 1 && mayBeNamed ? items[0].Title : CountText(items))} will be moved to the Recycle Bin.";
 
     /// <summary>How many of the files that could not be moved are named.</summary>
     internal const int NamesAtMost = 5;

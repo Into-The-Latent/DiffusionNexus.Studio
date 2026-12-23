@@ -835,7 +835,7 @@ public sealed class GalleryListTests : IDisposable
 
         OnTheDisk().Should().BeEquivalentTo("b.png");
         _list.Current.Favorites.Should().BeEquivalentTo(b);
-        await Wait.Until(() => _marks.Saved.Count == 1, "the mark");
+        _marks.Saved.Should().HaveCount(1);
         _marks.Saved[0].IsNsfw.Should().BeNull();
         _marks.Saved[0].Paths.Should().Equal(a);
         (await _marks.GetAsync()).Marks.Keys.Should().Equal(b);
@@ -848,6 +848,7 @@ public sealed class GalleryListTests : IDisposable
         var a = _fixture.Picture("a.png", minutes: 1);
         _fixture.Picture("b.png");
         WriteFavorites("", """["a.png"]""");
+        _marks.Mark(a, true);
         _marks.SaveError = new InvalidOperationException("The library is not open.");
         await _list.RefreshAsync();
 
@@ -855,24 +856,140 @@ public sealed class GalleryListTests : IDisposable
             (await _list.DeleteAsync([a])).Should().BeEmpty();
 
         Names(_list.Current).Should().Equal("b.png");
-        await Wait.Until(() => _marks.SavesStarted == 1, "the mark");
+        _marks.SavesStarted.Should().Be(1);
         (_list.Current.Error, File.Exists(a)).Should().Be((null, false));
     }
 
-    // During an import a write to the library takes seconds.
+    // Not open, or not readable: which files have a mark is not known, and they are moved all the same.
     [Fact]
-    public async Task ADeletion_DoesNotWaitForTheLibrary()
+    public async Task ALibraryThatCannotBeAsked_DoesNotFailTheDeletion()
     {
         var a = _fixture.Picture("a.png");
-        var gate = new TaskCompletionSource();
-        _marks.SaveGate = gate.Task;
+        _marks.Mark(a, true);
+        _marks.ReadError = new InvalidOperationException("The library is not open.");
         await _list.RefreshAsync();
 
-        (await _list.DeleteAsync([a]).WaitAsync(TimeSpan.FromSeconds(10))).Should().BeEmpty();
+        (await _list.DeleteAsync([a])).Should().BeEmpty();
 
         _list.Current.Files.Should().BeEmpty();
+        _marks.SavesStarted.Should().Be(0);
+    }
+
+    // Review round 1: the clean-up came at the end of the run and took the new file's star and mark. Until then it wore the old file's.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANewFileOfTheName_DuringALongDeletion_HasItsOwnStarAndMark_AndNotTheOldOnes(bool isStarredAndMarked)
+    {
+        var a = _fixture.Picture("a.png", minutes: 2);
+        var b = _fixture.Picture("b.png", minutes: 1);
+        if (!isStarredAndMarked)
+        {
+            WriteFavorites("", """["a.png"]""");
+            _marks.Mark(a, true);
+        }
+
+        await _list.RefreshAsync();
+        _bin.Gate = new SemaphoreSlim(1);
+        var delete = Task.Run(() => _list.DeleteAsync([a, b]));
+        await Wait.Until(() => _bin.Asked.Count == 2, "the second file");
+        _fixture.Picture("a.png", minutes: 5);
+        await _list.RefreshAsync();
+        (Names(_list.Current).Contains("a.png"), _list.Current.Favorites.Count, (await _marks.GetAsync()).Marks.Count).Should().Be((true, 0, 0));
+        if (isStarredAndMarked)
+        {
+            await _list.SetFavoritesAsync([a], true);
+            await _marks.SetMarkAsync([a], true);
+        }
+
+        _bin.Gate.Release();
+        await delete;
+
+        Names(_list.Current).Should().Equal("a.png");
+        await _list.RefreshAsync();
+        var one = isStarredAndMarked ? 1 : 0;
+        (_list.Current.Favorites.Count, OnTheDisk().Count, (await _marks.GetAsync()).Marks.Count).Should().Be((one, one, one));
+    }
+
+    // No clean-up is on its way any more when the deletion reports.
+    [Fact]
+    public async Task AMarkSetRightAfterADeletion_ForANewFileOfTheName_Stays()
+    {
+        var a = _fixture.Picture("a.png");
+        _marks.Mark(a, true);
+        await _list.RefreshAsync();
+        var gate = new TaskCompletionSource();
+        _marks.SaveGate = gate.Task;
+
+        var delete = Task.Run(() => _list.DeleteAsync([a]));
+        await Wait.Until(() => _marks.SavesStarted == 1, "the clean-up");
+        await Task.Delay(50);
+        delete.IsCompleted.Should().BeFalse();
+        Names(_list.Current).Should().BeEmpty("without its mark it would count as a file nobody has checked");
         gate.SetResult();
-        await Wait.Until(() => _marks.Saved.Count == 1, "the mark");
+        await delete;
+        _fixture.Picture("a.png");
+        await _marks.SetMarkAsync([a], false);
+        await Task.Delay(50);
+
+        (await _marks.GetAsync()).Marks.Should().ContainSingle().Which.Value.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ALongDeletion_AsksTheLibraryOnce_AndWritesOnlyForWhatHasAStarOrAMark()
+    {
+        var paths = Enumerable.Range(0, 300).Select(i => _fixture.Picture($"{i:000}.png", minutes: i)).ToList();
+        WriteFavorites("", """["000.png", "050.png", "100.png", "150.png", "200.png"]""");
+        foreach (var i in new[] { 25, 75, 100, 125, 299 }) _marks.Mark(paths[i], i % 2 == 0);
+        var stars = 0;
+        var list = new GalleryList(_settings, _folders, _bin, _marks, folders => GalleryFiles.Read(folders), null, (folder, names, favorite) =>
+        {
+            stars++;
+            return GalleryFavorites.Set(folder, names, favorite);
+        });
+        await list.RefreshAsync();
+        var heard = 0;
+        list.Changed += () => { if (!list.IsReading) heard++; };
+        var reads = _marks.Reads;
+
+        (await list.DeleteAsync(paths)).Should().BeEmpty();
+
+        (_marks.Reads - reads, _marks.Saved.Count, stars).Should().Be((1, 5, 5));
+        _marks.Saved.Should().OnlyContain(s => s.IsNsfw == null && s.Paths.Length == 1);
+        (list.Current.Files.Count, list.Current.Favorites.Count, OnTheDisk().Count, (await _marks.GetAsync()).Marks.Count).Should().Be((0, 0, 0, 0));
+        heard.Should().BeGreaterThan(0);
+    }
+
+    // As a star that is saved: whoever replaces the state waits for the look that reads the lists.
+    [Fact]
+    public async Task ADeletion_WaitsWhileALookReadsTheLists()
+    {
+        var a = _fixture.Picture("a.png");
+        _fixture.Picture("b.png");
+        WriteFavorites("", """["b.png"]""");
+        using var hold = new SemaphoreSlim(1);
+        using var read = new SemaphoreSlim(0);
+        var list = new GalleryList(_settings, _folders, _bin, _marks, paths => GalleryFiles.Read(paths), folder =>
+        {
+            var loaded = GalleryFavorites.Load(folder);
+            read.Release();
+            hold.Wait();
+            return loaded;
+        });
+        await list.RefreshAsync();
+        await read.WaitAsync();
+        WriteFavorites("", """["b.png", "x.png"]""");
+
+        var look = list.RefreshAsync();
+        await read.WaitAsync();
+        var delete = Task.Run(() => list.DeleteAsync([a]));
+        await Wait.Until(() => _bin.Taken.Count == 1, "the bin");
+        await Task.WhenAny(delete, Task.Delay(300));
+        (delete.IsCompleted, list.Current.Files.Count).Should().Be((false, 2), "the look has not replaced the state yet");
+        hold.Release(10);
+        await Task.WhenAll(look, delete);
+
+        Names(list.Current).Should().Equal("b.png");
     }
 
     [Fact]

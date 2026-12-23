@@ -43,6 +43,17 @@ public partial class GalleryPageTests
     /// <summary>The elements the page gave the keyboard focus to, if nothing else had it.</summary>
     private IEnumerable<string?> Focused() => JSInterop.Invocations["dnShell.focusIfNone"].Select(i => ((ElementReference)i.Arguments[0]!).Id);
 
+    /// <summary>"Close", once the sentence has been there for a moment.</summary>
+    private void CloseDialog(IRenderedComponent<IComponent> cut)
+    {
+        _clock.Advance(TimeSpan.FromMilliseconds(400));
+        Press(cut, ".dlg-cancel");
+        cut.FindAll(".dlg").Should().BeEmpty();
+    }
+
+    /// <summary>The bin was given the first file, and holds it. Asked again and again: nothing is drawn for it, and "Eventually" only looks when something is.</summary>
+    private Task FirstFileAsync() => Wait.Until(() => _bin.Asked.Count == 1, "the first file");
+
     // ---------- deleting ----------
 
     [Theory]
@@ -156,13 +167,12 @@ public partial class GalleryPageTests
         Eventually(cut, () => Names(cut).Should().HaveCount(7).And.Contain(["old.png", "clip.mp4"]));
         Selected.Should().BeEquivalentTo("old.png", "clip.mp4");
 
-        Press(cut, ".dlg-cancel");
-        cut.FindAll(".dlg").Should().BeEmpty();
+        CloseDialog(cut);
         _bin.Taken.Should().HaveCount(1);
     }
 
     [Fact]
-    public void TheWork_SaysHowFarItIs_AndCancelStopsBeforeTheNextFile()
+    public async Task TheWork_SaysHowFarItIs_AndCancelStopsBeforeTheNextFile()
     {
         var cut = RenderEight();
         PressKey(cut, "a", ctrl: true);
@@ -178,6 +188,7 @@ public partial class GalleryPageTests
         _bin.Gate.Release(2);
         Eventually(cut, () => Note(cut, ".dlg-busy").Should().Be("Moving 2 of 8…"));
         Dialog(cut).Should().Be(text);
+        await Wait.Until(() => _bin.Asked.Count == 3, "the third file");
         Press(cut, ".dlg-cancel");
         cut.FindAll(".dlg").Should().HaveCount(1, "the third file is on its way");
         _bin.Gate.Release(8);
@@ -186,6 +197,127 @@ public partial class GalleryPageTests
         _bin.Taken.Should().Equal(asked.Take(3).Select(i => i.Key));
         Eventually(cut, () => Names(cut).Should().HaveCount(5));
         Selected.Should().Equal(asked.Skip(3).Select(i => i.Title), "nobody deleted them");
+    }
+
+    // Review round 1. Seconds may pass until the work ends: a file that is slow to move, or a mark that is still being saved.
+    [Fact]
+    public async Task AFileThatSfwModeHidesWhileItIsMoved_IsNotNamedAnyMore()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "night.png");
+        _bin.Gate = new SemaphoreSlim(0);
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+        await FirstFileAsync();
+        Dialog(cut).Should().Be("night.png will be moved to the Recycle Bin.");
+
+        await SwitchToSfw(cut);
+
+        (Dialog(cut), Note(cut, ".dlg-busy")).Should().Be(("1 picture will be moved to the Recycle Bin.", "Moving 0 of 1…"));
+        cut.Markup.Should().NotContain("night.png");
+        _bin.Gate.Release();
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        _bin.Taken.Should().HaveCount(1, "it was shown when the user said yes");
+    }
+
+    [Fact]
+    public async Task AFileThatSfwModeHidesWhileAnEarlierMarkIsSaved_IsNotNamedAnyMore()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "old.png");
+        var gate = new TaskCompletionSource();
+        _marks.SaveGate = gate.Task;
+        await cut.InvokeAsync(() => { _ = Session.MarkAsync([Item("old.png")], true); });
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+
+        await SwitchToSfw(cut);
+
+        (Dialog(cut), _bin.Asked.Count).Should().Be(("1 picture will be moved to the Recycle Bin.", 0));
+        gate.SetResult();
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        _bin.Taken.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task WhenSfwModeHidesAllOfItWhileItWorks_TheDialogStays_AndSaysWhatStayed_WithoutNames()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "night.png", "older.png");
+        _bin.Refused.UnionWith(["night.png", "older.png"]);
+        _bin.Gate = new SemaphoreSlim(0);
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+        await FirstFileAsync();
+
+        await SwitchToSfw(cut);
+
+        Dialog(cut).Should().Be("2 pictures will be moved to the Recycle Bin.");
+        _bin.Gate.Release(2);
+        Eventually(cut, () => Dialog(cut).Should().Be("2 files could not be moved to the Recycle Bin and are still in your gallery."));
+        cut.Markup.Should().NotContain("night.png").And.NotContain("older.png");
+    }
+
+    // Review round 1: "Close" comes to where "Cancel" was.
+    [Fact]
+    public async Task ADoubleClickOnCancel_DoesNotCloseWhatNobodyHasRead()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "old.png");
+        _bin.Refused.Add("today.png");
+        _bin.Gate = new SemaphoreSlim(0);
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+        await FirstFileAsync();
+        _clock.Advance(TimeSpan.FromSeconds(3));
+        Press(cut, ".dlg-cancel");
+        _bin.Gate.Release(5);
+        Eventually(cut, () => DialogTitle(cut).Should().Be("Could not be moved"));
+
+        Press(cut, ".dlg-cancel");
+        cut.FindAll(".dlg").Should().HaveCount(1, "the sentence came a moment ago");
+
+        CloseDialog(cut);
+    }
+
+    // Review round 1: it stood at "Moving 0 of 2…" until the mark was saved.
+    [Fact]
+    public async Task CancelWhileAnEarlierMarkIsSaved_EndsTheDialog_AndTouchesNothing()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "old.png", "today.png");
+        var gate = new TaskCompletionSource();
+        _marks.SaveGate = gate.Task;
+        await cut.InvokeAsync(() => { _ = Session.MarkAsync([Item("old.png")], false); });
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+        Note(cut, ".dlg-busy").Should().Be("Moving 0 of 2…");
+
+        Press(cut, ".dlg-cancel");
+
+        Eventually(cut, () => cut.FindAll(".dlg").Should().BeEmpty());
+        gate.SetResult();
+        await Wait.Until(() => _marks.Saved.Count == 1, "the mark");
+        await cut.InvokeAsync(() => { });
+        (_bin.Asked.Count, Selected.Count(), cut.FindAll(".dlg").Count).Should().Be((0, 2, 0));
+    }
+
+    // Nobody can stop it any more, and nobody sees how far it is.
+    [Fact]
+    public async Task WhenThePageIsLeft_TheWorkStopsBeforeTheNextFile()
+    {
+        var cut = RenderEight();
+        SelectOnly(cut, "today.png", "old.png", "first.png");
+        _bin.Gate = new SemaphoreSlim(0);
+        PressKey(cut, "Delete");
+        ConfirmDelete(cut);
+        await FirstFileAsync();
+
+        await DisposeComponentsAsync();
+        _bin.Gate.Release(5);
+
+        await Wait.Until(() => _list.Current.Files.Count == 7 && !_list.IsReading, "the end of the work");
+        _bin.Asked.Should().HaveCount(1);
     }
 
     // Cancel, and then Close, come to where the button was that was just clicked.
@@ -317,7 +449,7 @@ public partial class GalleryPageTests
 
     // The question is in the main window, which comes to the front. It stays about the picture it was asked for.
     [Fact]
-    public void AnUndockedViewer_AsksInTheMainWindow_OneQuestionAtATime()
+    public async Task AnUndockedViewer_AsksInTheMainWindow_OneQuestionAtATime()
     {
         var cut = RenderEight();
         var viewer = OpenViewer(cut, "today.png");
@@ -329,7 +461,7 @@ public partial class GalleryPageTests
         Do(viewer, () => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" }));
         Do(viewer, () => viewer.Find(".viewer-delete").Click());
 
-        Eventually(cut, () => _shell.MainWindowFocused.Should().Be(2));
+        await Wait.Until(() => _shell.MainWindowFocused == 2, "the main window");
         Dialog(cut).Should().StartWith("today.png");
     }
 

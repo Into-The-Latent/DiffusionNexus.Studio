@@ -11,7 +11,9 @@
         ShowConfirm="@(_left.Count == 0)" CancelLabel="@(_left.Count == 0 ? "Cancel" : "Close")" Busy="@_busy" OnConfirm="MoveAsync" OnCancel="CancelAsync">
     @if (_left.Count == 0)
     {
-        <p>@GalleryWords.DeleteText(_confirmed ?? Session.OnlyShown(Items))</p>
+        @* Asked at every draw, also while it works: a name that SFW mode hides by now is not said (review round 1). *@
+        var asked = _confirmed ?? Session.OnlyShown(Items);
+        <p>@GalleryWords.DeleteText(asked, mayBeNamed: Session.OnlyShown(asked).Count == asked.Count)</p>
     }
     else
     {
@@ -30,7 +32,9 @@
 
     // What the question was about when it was answered; null: it was not yet. The files leave the view while the work ends.
     private IReadOnlyList<GalleryItem>? _confirmed;
-    private long _confirmedAt;
+
+    // When a button came to the place of another one last: at the answer, and when the sentence about what stayed appears.
+    private long? _buttonsChangedAt;
     private IReadOnlyList<GalleryItem> _left = [];
     private string? _busy;
     private bool _disposed;
@@ -51,13 +55,14 @@
         if (_confirmed is not null || asked.Count == 0) return;
 
         _confirmed = asked;
-        _confirmedAt = Clock.GetTimestamp();
+        _buttonsChangedAt = Clock.GetTimestamp();
         _busy = TextOf(new FileProgress(0, asked.Count));
         StateHasChanged();
         try
         {
             var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); }, TextOf);
             _left = await Session.DeleteAsync(asked, progress, _stop.Token);
+            if (_left.Count > 0) _buttonsChangedAt = Clock.GetTimestamp();
         }
         finally
         {
@@ -70,12 +75,12 @@
     private static string TextOf(FileProgress at) => $"Moving {LibraryText.Number(at.Done)} of {LibraryText.Number(at.Total)}…";
 
     /// <summary>
-    /// While it works it stops before the next file, and the work ends the dialog. The other button takes the place of the one that was just
-    /// clicked: the second click of a double-click would stop the work, or close the sentence nobody has read.
+    /// While it works it stops before the next file, and the work ends the dialog. "Cancel" takes the place of the answer that was just
+    /// clicked, and "Close" that of "Cancel": the second click of a double-click would stop the work, or close the sentence nobody has read.
     /// </summary>
     private Task CancelAsync()
     {
-        if (_confirmed is not null && Clock.GetElapsedTime(_confirmedAt) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+        if (_buttonsChangedAt is { } at && Clock.GetElapsedTime(at) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
         if (_busy is null) return OnClose.InvokeAsync();
 
         _stop.Cancel();

@@ -72,10 +72,13 @@ internal static class WindowsFileClipboard
         {
             if (!OpenClipboard(window)) return null;
 
-            // Before the clipboard is emptied: without memory it keeps what it holds.
-            var (list, effect) = (GlobalOf(files), GlobalOf(CopyEffect()));
+            // From here on CloseClipboard has to come, whatever happens: a clipboard that stays open is closed to every other program.
+            nint list = 0, effect = 0;
             try
             {
+                // Before the clipboard is emptied: without memory it keeps what it holds.
+                list = GlobalOf(files);
+                effect = GlobalOf(CopyEffect());
                 if (list == 0 || !EmptyClipboard()) return false;
 
                 // What Windows took is Windows' to free. Without the effect pasting copies too: that is what Explorer does by itself.
@@ -91,9 +94,9 @@ internal static class WindowsFileClipboard
             }
             finally
             {
+                CloseClipboard();
                 if (list != 0) GlobalFree(list);
                 if (effect != 0) GlobalFree(effect);
-                CloseClipboard();
             }
         }
         finally

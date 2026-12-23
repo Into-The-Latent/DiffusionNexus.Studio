@@ -631,13 +631,16 @@ index file, and reading writes nothing into them.
   - It gives the bin nothing that is not in `Current.Files` when its turn comes, and never a folder. What the bin refuses stays listed and is
     returned. A file somebody else deleted meanwhile is neither: it is not "still in your gallery", and the look that follows takes it out.
   - **What SFW mode or a filter hides is never deleted, also when it was selected a moment ago** (`GallerySession.OnlyShown`). The open question
-    follows the mode: its number is of the files that are still shown, and it goes when none is. In the sentence about what could not be
-    moved a hidden file has no name; it is counted in "and N more".
-  - The star and the NSFW mark go with the file, so the next one of that name starts clean; neither failing is said. The marks are taken back
-    after the call returned (an import may hold the library for seconds), and marks that were asked for before are saved first. The
-    tagger's rating stays: it belongs to a file's size and time.
+    follows the mode: its number is of the files that are still shown, and it goes when none is. Once it was answered, what was shown then is
+    moved. **The dialog names a file only if it is shown at that very draw,** also while it works, which may take seconds (review round 1); a
+    hidden one is counted ("1 picture", "and N more").
+  - **The star and the NSFW mark are taken back right after their file went, before the next one is tried, and awaited** (review round 1): at the
+    end of a long run they would be those of a new file of that name. The library is asked once per run which files have a mark. Such a file
+    leaves `Current` in the same step, without a word: without its mark it would count as not checked, and SFW mode would show it. A
+    failure of either is not said. The tagger's rating stays: it belongs to a file's size and time.
+  - Marks and stars that were asked for before are saved first. A stop while that lasts means that nothing was tried.
   - The session knows what it sent to the bin **before** it is sent: the viewer asks why a picture left while the call still runs.
-  - The answer's place is taken by "Cancel" and then "Close", so neither takes a click within 400 ms after it.
+  - The answer's place is taken by "Cancel", and that one's by "Close": neither takes a click within 400 ms after it came there.
 - **"Show in Explorer"** (#79) opens one window per folder with the first selected file of it (`ExplorerWindows`); more than three only after a
   question. **Ctrl+C** puts the selected files on Windows' clipboard (`IClipboard.SetFilesAsync`), and the page says how many, or that
   they could not be copied, until the list or the selection changes.

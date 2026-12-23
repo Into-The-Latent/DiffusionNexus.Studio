@@ -115,10 +115,14 @@ Each task: `dotnet build DiffusionNexus.Studio.slnx` (0 warnings, 0 errors), the
 - The recipe of the issues before (read `…\scratchpad\g89\drive`, else `g78\drive`): the built exe from a copy of the build
   output, `DIFFUSIONNEXUS_STUDIO_DATA` set for that one process to a new scratch folder `…\scratchpad\g79`, generated
   pictures only, playwright-core. Never `dotnet run`, never an Electron window, never the owner's settings or folders.
-- **What the headless page can and cannot show:** without the Electron shell there is no Recycle Bin, no Explorer and no
-  clipboard (`NullRecycleBin`, `NullDesktopShell`, `NullClipboard`), by design. So check there: the dialog in its states;
-  that with the null bin every file "could not be moved" and stays, with the right numbers and names; the buttons' and keys'
-  on/off states; the "could not be copied" note; the Explorer question above three folders; that nothing on disk changed
+- **Corrected on 2026-12-23: the headless app does NOT use the `Null…` stand-ins,** as this plan first said. `ElectronDetection.IsActive`
+  is true of every build for Electron, so `ElectronRecycleBin`, `ElectronDesktopShell` and `ElectronClipboard` are registered. The
+  calls to the bin and to Explorer go to Electron, which does not run, and end nowhere: every file "could not be moved". The file clipboard goes
+  to Windows itself: the first check wrote over the owner's clipboard. Since then it asks for a window of Studio's first, which is
+  tested with stand-ins only. **So no headless check presses Ctrl+C in the Gallery;** the two notes are left to the page's tests.
+- **What the headless page can show:** the dialog in its states;
+  that with a bin that is not there every file "could not be moved" and stays, with the right numbers and names; the buttons' and keys'
+  on/off states; the Explorer question above three folders; that nothing on disk changed
   (compare a listing before and after). Say plainly in the report and in the design's "As built" that the real Recycle Bin,
   Explorer and clipboard were never exercised, only their fakes in the tests.
 - Screenshots (generated pictures) into `…\scratchpad\g79\shots`: the dialog before, while and after; the selection bar.

@@ -1454,6 +1454,50 @@ public sealed class GallerySessionTests : IDisposable
         _session.IsInRecycleBin(cat).Should().BeFalse("somebody else deleted it");
     }
 
+    // The same of a star: its write would bring it back.
+    [Fact]
+    public async Task ADeletion_WaitsForTheStarsThatWereAskedForBefore()
+    {
+        TenFiles();
+        var list = new HeldList(_list) { Hold = new TaskCompletionSource() };
+        using var session = NewSession(list);
+        await session.StartAsync();
+        var fox = ItemOf(session, "fox 1.png");
+        var star = session.FavoriteAsync([fox], true);
+
+        var delete = session.DeleteAsync([fox]);
+        await Task.Delay(50);
+        _bin.Asked.Should().BeEmpty();
+        list.Hold.SetResult();
+        await delete;
+
+        (await star).Should().BeNull();
+        (_bin.Taken.Count, list.Current.Favorites.Count).Should().Be((1, 0));
+        GalleryFavorites.Load(_fixture.Root).Names.Should().BeEmpty();
+    }
+
+    // Review round 1: a stop had no effect as long as an earlier mark was being saved.
+    [Fact]
+    public async Task ADeletionThatIsStoppedWhileItWaitsForAnEarlierMark_TriesNothing()
+    {
+        TenFiles();
+        await StartedAsync();
+        var fox = Item("fox 1.png");
+        var gate = new TaskCompletionSource();
+        _marks.SaveGate = gate.Task;
+        var mark = _session.MarkAsync([fox], false);
+        using var stop = new CancellationTokenSource();
+
+        var delete = _session.DeleteAsync([fox], null, stop.Token);
+        stop.Cancel();
+
+        (await delete.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeEmpty();
+        gate.SetResult();
+        (await mark).Should().BeNull();
+        (_bin.Asked.Count, _session.IsInRecycleBin(fox)).Should().Be((0, false));
+        Shown.Should().Contain("fox 1.png");
+    }
+
     // A mark that is still being saved would come after the one the deletion takes back, and count for the next file of that name.
     [Fact]
     public async Task ADeletion_WaitsForTheMarksThatWereAskedForBefore()
