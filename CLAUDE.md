@@ -348,10 +348,15 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - **The patterns (`LogSecretPatterns`) are only the second net,** for a key nobody registered (rules of review round 3): behind a name that can
     only be a secret (`api_key`, `accessToken`, `client_secret`, `Authorization`, …, whole words) everything goes to the end of the line, in JSON the
     value alone. Ordinary words (`token`, `key`, `sig`, `password`, …) count in an address's query and nowhere else: `token=sks woman` is a
-    prompt. Then `Bearer` with 16 characters or more, a Hugging Face token (`hf_…`) and a JWT.
+    prompt. Then a Hugging Face token (`hf_…`), a JWT, and `Bearer` with 16 characters or more, but only where a value begins (the start of a
+    line, or behind a quote, `,`, `[`, `(`, `:`, `=`): "Shield Bearer Illustrious_v2" is a file.
   - **It has gaps, and they are known:** cookies, connection strings, `user:pass@host`, a command-line switch without a sign (`--api-key x`), XML,
-    `[X-Api-Key, x]`, a name inside a longer one (`CIVITAI_API_KEY`), and any other key by its shape (a Civitai key looks like a hash). So whoever
-    handles a secret registers it, and hands no foreign text to the log that may hold one.
+    `[X-Api-Key, x]`, a name inside a longer one (`CIVITAI_API_KEY`), and any other key by its shape (a Civitai key looks like a hash).
+    Also `Bearer x` in the middle of a sentence or in lower-case letters alone, a line break between a JSON name and its colon, blanks as JSON
+    escapes other than tab and non-breaking space, terminal colour codes around a name (**strip them before Studio logs another program's
+    output**), and a secret with more than 512 characters before the cut of a huge text. Electron's token is registered by its value only when
+    Electron starts the .NET part (the installed app); otherwise the pattern `electronAuthToken=` has to do. So whoever handles a secret
+    registers it, and hands no foreign text to the log that may hold one.
   - A change of them is held by `LogSecretPatternsTests`: every form with every surrounding leaves nothing of the value, a table of ordinary
     texts comes out unchanged, JSON stays JSON, and 2 million hostile characters take no time. `STUDIO_TESTS_ALL_SECRETS=1` tries all 30 million.
   - A text longer than a million characters is cut before it is looked through, and its end goes, where half a key may be left.

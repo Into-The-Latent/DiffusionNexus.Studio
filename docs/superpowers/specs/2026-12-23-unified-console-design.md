@@ -103,6 +103,23 @@ a file that survives a crash.
   243 ms at most.
 - A line that could not be written leaves "A log line could not be written.", once a minute.
 
+### Review round 4 (the redactor)
+
+- **`Bearer` counts only where a value begins:** at the start of a line, or behind a quote, `,`, `[`, `(`, `:` or `=`. It took the last word of
+  `Shield Bearer Illustrious_v2.safetensors`. What follows must hold a digit or a capital letter: "Bearer authentication/authorization is not
+  supported" is a sentence.
+- What still stands behind a registered value in JSON (`"Authorization": *** rest`) goes with it.
+- A message that was cut says so, as a detail does. Electron's token is registered from 16 characters on.
+- 30,863,556 built texts with nothing of the value left.
+- **More gaps, all known:**
+  - `Bearer x` in the middle of a sentence ("sent with Bearer x"), and one of lower-case letters alone.
+  - A line break between a JSON name and its colon.
+  - Blanks that stand as JSON escapes, other than the tab and the non-breaking space.
+  - Terminal colour codes around a name. That matters once Studio logs another program's output.
+  - At the cut of a huge text: a secret nobody registered, when more than 512 characters of it stand before the cut.
+  - Electron's token is known by its value only when Electron starts the .NET part, as in the installed app. The other way round only the pattern
+    `electronAuthToken=` covers it.
+
 ### Known limits
 
 - Decision 9's features have lines; the others get theirs when they are next touched.
