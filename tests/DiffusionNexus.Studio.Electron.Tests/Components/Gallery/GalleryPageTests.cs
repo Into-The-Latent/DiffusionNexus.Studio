@@ -33,6 +33,7 @@ public class GalleryPageTests : BunitContext
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly FakeGalleryMarks _marks = new();
+    private readonly FixtureBin _bin = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly GalleryList _list;
     private readonly LateFailures _saves;
@@ -46,7 +47,7 @@ public class GalleryPageTests : BunitContext
     public GalleryPageTests()
     {
         _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
-        _list = new GalleryList(_settings, new GalleryFolderChanges(), paths =>
+        _list = new GalleryList(_settings, new GalleryFolderChanges(), _bin, _marks, paths =>
         {
             _hold?.Wait(TimeSpan.FromSeconds(10));
             return GalleryFiles.Read(paths);
@@ -1901,6 +1902,9 @@ public class GalleryPageTests : BunitContext
                 throw;
             }
         }
+
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+            inner.DeleteAsync(paths, done, ct);
     }
 
     // The look after the failure empties the viewer, and only then the viewer is told why the star failed.

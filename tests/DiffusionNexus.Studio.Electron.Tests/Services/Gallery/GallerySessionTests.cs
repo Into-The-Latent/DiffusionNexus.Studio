@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
@@ -18,6 +19,7 @@ public sealed class GallerySessionTests : IDisposable
     private readonly GalleryFixture _fixture = new();
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly FakeGalleryMarks _marks = new();
+    private readonly FixtureBin _bin = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly ManualClock _clock = new(LocalNoon);
@@ -30,7 +32,7 @@ public sealed class GallerySessionTests : IDisposable
     public GallerySessionTests()
     {
         _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
-        _list = new GalleryList(_settings, new GalleryFolderChanges());
+        _list = new GalleryList(_settings, new GalleryFolderChanges(), _bin, _marks);
         _session = NewSession(_list);
     }
 
@@ -67,7 +69,7 @@ public sealed class GallerySessionTests : IDisposable
     public async Task AListThatWasReadAlready_ShowsAtOnce_AndIsReadAgain()
     {
         using var hold = new SemaphoreSlim(1);
-        var list = new GalleryList(_settings, new GalleryFolderChanges(), paths =>
+        var list = new GalleryList(_settings, new GalleryFolderChanges(), _bin, _marks, paths =>
         {
             hold.Wait();
             return GalleryFiles.Read(paths);
@@ -825,6 +827,9 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
 
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default)
         {
             Interlocked.Increment(ref _looks);
@@ -1347,6 +1352,121 @@ public sealed class GallerySessionTests : IDisposable
         (view.HiddenBySfw, view.Filtered.Total).Should().Be((5, 4));
     }
 
+    // ---------- deleting (#79) ----------
+
+    [Fact]
+    public async Task ADeletion_TakesTheFilesOutOfTheView_AndAnswersWithWhatStayed()
+    {
+        TenFiles();
+        await StartedAsync();
+        var asked = new[] { Item("fox 1.png"), Item("dog.mp4"), Item("cat 1.png") };
+        _bin.Refused.Add("dog.mp4");
+        var progress = new List<FileProgress>();
+
+        var left = await _session.DeleteAsync(asked, new Sync<FileProgress>(progress.Add));
+
+        left.Should().Equal(asked[1]);
+        _session.View!.Items.Should().HaveCount(8).And.Contain(asked[1]);
+        Shown.Should().NotContain(["fox 1.png", "cat 1.png"]);
+        progress.Should().Equal(new FileProgress(1, 3), new FileProgress(2, 3), new FileProgress(3, 3));
+        asked.Select(_session.IsInRecycleBin).Should().Equal(true, false, true);
+        await _session.RefreshAsync();
+        Item("dog.mp4").Should().BeSameAs(asked[1]);
+    }
+
+    private sealed class Sync<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
+    // Selected in NSFW mode, and confirmed after the switch; and the same with a filter.
+    [Fact]
+    public async Task WhatSfwModeOrAFilterHidesMeanwhile_IsNeverDeleted()
+    {
+        TenFiles();
+        await StartedAsync();
+        var (fox, cat, clip) = (Item("fox 1.png"), Item("cat 1.png"), Item("fox 4.mp4"));
+        IReadOnlyList<GalleryItem> asked = [fox, cat, clip];
+        _session.OnlyShown(asked).Should().BeSameAs(asked);
+
+        _mode.Mode = ContentMode.Sfw;
+        _session.OnlyShown(asked).Should().Equal(cat, clip);
+        await _session.ChooseAsync(Default with { Kinds = GalleryKinds.Pictures });
+        _session.OnlyShown(asked).Should().Equal(cat);
+        var progress = new List<FileProgress>();
+        (await _session.DeleteAsync(asked, new Sync<FileProgress>(progress.Add))).Should().BeEmpty();
+
+        _bin.Asked.Should().Equal(cat.Key);
+        progress.Should().Equal(new FileProgress(1, 1));
+        (File.Exists(fox.Key), File.Exists(clip.Key)).Should().Be((true, true));
+        (await _session.DeleteAsync([fox])).Should().BeEmpty();
+        _bin.Asked.Should().HaveCount(1);
+    }
+
+    // The library cannot be asked: SFW mode shows nothing, so nothing can be meant.
+    [Fact]
+    public async Task InSfwMode_WithoutTheLibrary_NothingIsDeleted()
+    {
+        TenFiles();
+        await StartedAsync();
+        var fox = Item("fox 1.png");
+        _mode.Mode = ContentMode.Sfw;
+        _database.Status = DatabaseStatus.Unavailable;
+        _database.RaiseChanged();
+        await Wait.Until(() => _session.View!.Shown.Count == 0, "the library to be gone");
+
+        await _session.DeleteAsync([fox]);
+
+        _bin.Asked.Should().BeEmpty();
+    }
+
+    // Whoever hears that the file has left asks why at once, before the call that moved it returns.
+    [Fact]
+    public async Task ThatAFileIsInTheBin_IsKnownByTheTimeItLeaves()
+    {
+        TenFiles();
+        await StartedAsync();
+        var fox = Item("fox 1.png");
+        var said = new List<bool>();
+        _session.Changed += () => { if (!_session.IsListed(fox)) said.Add(_session.IsInRecycleBin(fox)); };
+
+        await _session.DeleteAsync([fox]);
+
+        said.Should().NotBeEmpty().And.OnlyContain(s => s);
+
+        // A new file of that name is another picture, and nobody put it into the bin.
+        _fixture.Picture("fox 1.png");
+        await _session.RefreshAsync();
+        Item("fox 1.png").Should().NotBeSameAs(fox);
+        _session.IsInRecycleBin(Item("fox 1.png")).Should().BeFalse();
+        File.Delete(Item("cat 1.png").Key);
+        var cat = Item("cat 1.png");
+        await _session.RefreshAsync();
+        _session.IsInRecycleBin(cat).Should().BeFalse("somebody else deleted it");
+    }
+
+    // A mark that is still being saved would come after the one the deletion takes back, and count for the next file of that name.
+    [Fact]
+    public async Task ADeletion_WaitsForTheMarksThatWereAskedForBefore()
+    {
+        TenFiles();
+        await StartedAsync();
+        var fox = Item("fox 1.png");
+        var gate = new TaskCompletionSource();
+        _marks.SaveGate = gate.Task;
+        var mark = _session.MarkAsync([fox], false);
+
+        var delete = _session.DeleteAsync([fox]);
+        await Task.Delay(50);
+        _bin.Asked.Should().BeEmpty();
+        gate.SetResult();
+        await delete;
+
+        await mark;
+        await Wait.Until(() => _marks.Saved.Count == 2, "both saves");
+        _marks.Saved.Select(s => s.IsNsfw).Should().Equal(false, null);
+    }
+
     // ---------- the favorites (#77) ----------
 
     /// <summary>The real list; its saves can be held, or fail.</summary>
@@ -1378,6 +1498,9 @@ public sealed class GallerySessionTests : IDisposable
 
             await inner.SetFavoritesAsync(paths, favorite, ct);
         }
+
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+            inner.DeleteAsync(paths, done, ct);
     }
 
     private static GalleryItem ItemOf(GallerySession session, string title) => session.View!.Items.Single(i => i.Title == title);
@@ -2023,6 +2146,9 @@ public sealed class GallerySessionTests : IDisposable
         public void Swap(GalleryRead read) => Current = new(GalleryStatus.Ready, read.Files, read.Pictures, read.Videos, [], 0, null);
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+            throw new NotSupportedException();
 
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
     }
@@ -2941,6 +3067,9 @@ public sealed class GallerySessionTests : IDisposable
         public GalleryListState Current { get; } = new(GalleryStatus.NoFolders, [], 0, 0, [], 0, null);
 
         public Task SetFavoritesAsync(IReadOnlyCollection<string> paths, bool favorite, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> paths, IProgress<int>? done = null, CancellationToken ct = default) =>
+            throw new NotSupportedException();
 
         public bool IsReading => false;
 

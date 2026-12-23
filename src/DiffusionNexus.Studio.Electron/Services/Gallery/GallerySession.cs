@@ -448,6 +448,66 @@ public sealed class GallerySession(
         }
     }
 
+    // What this window sent to the Recycle Bin (#79), from before it is sent: the list says that a file is gone before the call that moved it
+    // returns, and whoever hears of it asks why. The items, not the paths: a later file of that name has another item. Under the lock.
+    private readonly HashSet<GalleryItem> _sentToBin = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The ones of these that the page shows right now, in their order. A question that stays open for a while is about them: what SFW mode or
+    /// a filter hides meanwhile is no longer meant.
+    /// </summary>
+    public IReadOnlyList<GalleryItem> OnlyShown(IReadOnlyList<GalleryItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (items.Count == 0 || View is not { } view) return [];
+
+        var asked = items.ToHashSet(ReferenceEqualityComparer.Instance);
+        asked.IntersectWith(view.Shown);
+        return asked.Count == items.Count ? items : [.. items.Where(asked.Contains)];
+    }
+
+    /// <summary>
+    /// Moves these files to the Recycle Bin (#79), those of them that are shown right now: what SFW mode or a filter hides is never deleted,
+    /// also when it was selected a moment ago. The view and <see cref="Changed"/> have followed when this returns. The marks and stars that
+    /// were asked for before are saved first, or one of them would come back for the next file of that name. On the window's own thread.
+    /// </summary>
+    /// <param name="progress">How many of them are done.</param>
+    /// <param name="ct">Stops before the next file; no error.</param>
+    /// <returns>Those that could not be moved. They are still shown. Not those a stop left out.</returns>
+    public async Task<IReadOnlyList<GalleryItem>> DeleteAsync(
+        IReadOnlyList<GalleryItem> items, IProgress<FileProgress>? progress = null, CancellationToken ct = default)
+    {
+        var asked = OnlyShown(items);
+        if (asked.Count == 0) return [];
+
+        lock (_gate) _sentToBin.UnionWith(asked);
+        try
+        {
+            await Task.WhenAll(_marking, _starring);
+            string[] paths = [.. asked.Select(i => i.Key)];
+            var done = progress is null ? null : new Counted(n => progress.Report(new FileProgress(n, paths.Length)));
+
+            // Off the window's thread: it asks the disk.
+            var left = (await Task.Run(() => list.DeleteAsync(paths, done, ct), CancellationToken.None)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return [.. asked.Where(i => left.Contains(i.Key))];
+        }
+        finally
+        {
+            lock (_gate) _sentToBin.RemoveWhere(IsListed);
+        }
+    }
+
+    /// <summary>This window moved the file to the Recycle Bin. Asked of one that is not listed any more.</summary>
+    public bool IsInRecycleBin(GalleryItem item)
+    {
+        lock (_gate) return _sentToBin.Contains(item);
+    }
+
+    private sealed class Counted(Action<int> report) : IProgress<int>
+    {
+        public void Report(int value) => report(value);
+    }
+
     /// <summary>
     /// The user wants to see these files that SFW mode blurs, and no others: there is no "all", because he only ever decides about what he
     /// is shown. Nothing for one that is not blurred, or not for that reason.
