@@ -213,8 +213,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     - `keepScroll` keeps a windowed grid's place by its first visible tile, not by the scroll offset.
     - A grid without `Windowed` renders exactly as before.
   - **Masonry** (`GridLayout.Masonry`, #84, plan `docs/superpowers/plans/2026-12-23-gallery-masonry.md`; the Gallery's third layout): columns of one
-    width, each picture in its own proportions, one from 1.25 on two columns wide, but only where that leaves no hole higher than a quarter column under it
-    (else one column; no other pair of columns is tried). Only a windowed grid draws it; any other draws Grid.
+    width, each picture in its own proportions, one from 1.25 on two columns wide, but only where no column of the wall ends more than a quarter column above its
+    place there: a hole beside it, or a column landscape pictures alone would never ask for (else one column; no other pair is tried). Only a windowed grid draws it; any other draws Grid.
     - **C# lays it out, not the browser** (`MasonryLayout`, pure): only then does the grid know how high a block is that it does not draw. A tile is
       placed absolutely in its block. `MasonryLayout.Gap` and the `gap` of `.sgrid` are one number: change both.
     - **A block is a real box here, with the same height and margin near and far**, so swapping blocks moves nothing. The boxes overlap where one fills the
@@ -229,7 +229,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
       tiles in view must not move. Another list drops the layouts from the first block that holds something else (what is above a deleted picture
       stays where it is); another shape of a picture (a new file is drawn before its size is read) lays out its block anew, and those that went on from it.
     - **A group's first block always starts flat**, also when the block after it is known: its upper edge is a straight line. So a wall that grew up to it has a
-      seam there, and so have two walls that meet: after a jump and the whole way back up, one in all. From the top down there is none.
+      seam there, and so have two walls that meet: after a jump and the whole way back up, one in all, and a big one (known limit, with its numbers
+      in the design). From the top down there is none.
     - **The width comes from the script** (`NearAsync`'s fifth argument), and nothing is drawn before it is known. It is taken from a report of an older
       cut too, because the script sends it once. Another width is held like another tile size: the first picture in view stays.
     - Nothing is rounded inside the sums. A tile's edges are rounded when its style is written (`MasonryColumns.BoxOf`), and a block starts a whole number

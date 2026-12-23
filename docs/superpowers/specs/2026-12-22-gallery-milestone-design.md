@@ -794,43 +794,42 @@ As built (2026-12-23): as planned, with these additions.
 - The width is taken from every report of the script, also of one whose blocks nobody takes any more.
 - "MKV" and "No preview" stand 18 % of the tile's height from its top there, not of its width: in a video's two columns they stood in "Not checked".
 
-Changed after the first build, which had been looked at:
+Changed after the first two builds, which had been looked at:
 
-- **A picture is two columns wide only where that leaves no hole higher than a quarter column.** It starts at the lower end of its two columns, and the other
-  one stays empty down to there: about 4 % of the wall was empty, in holes of up to 1,087 px. The price: of 1,645 landscape pictures about 740 to 1,120 still
-  get two columns.
+- **A picture is two columns wide only where no column of the wall ends more than a quarter column above its place there.** Two things are behind it:
+  - It starts at the lower end of its two columns, and the other one stays empty down to there: about 4 % of the wall was empty, in holes of up to 1,087 px.
+  - Landscape pictures alone fill the pairs from the left. With an odd number of columns nothing ever asked for the last one, and it stayed empty. Now 300
+    pictures of 3:2 in seven columns fill all seven (measured in the page): 181 are two columns wide, the 119 others are all in the last column, no hole, and
+    the columns end within 259 px of each other.
 
-  | Columns | Empty part of the wall, first build (calculated) | Biggest hole | Empty now (measured in the page) | Biggest hole now | A quarter column |
-  |---|---|---|---|---|---|
-  | 3 | 4.3 % | 1,087 px | 0.50 % | 98 px | 97.5 px |
-  | 5 | 4.5 % | 666 px | 0.62 % | 52 px | 51.3 px |
-  | 7 | 3.5 % | 334 px | 0.63 % | 46 px | 46.0 px |
-  | 10 | 2.6 % | 184 px | 0.62 % | 32 px | 31.5 px |
+  The price: fewer landscape pictures get two columns (of about 1,640 in the generated gallery):
+
+  | Columns | Empty part of the wall, first build (calculated) | Biggest hole | Empty now (measured in the page) | Biggest hole now | A quarter column | Two columns wide |
+  |---|---|---|---|---|---|---|
+  | 3 | 4.3 % | 1,087 px | 0.52 % | 98 px | 97.5 px | 512 |
+  | 5 | 4.5 % | 666 px | 0.56 % | 51 px | 51.3 px | 666 |
+  | 7 | 3.5 % | 334 px | 0.53 % | 46 px | 46.0 px | 711 |
+  | 10 | 2.6 % | 184 px | 0.55 % | 32 px | 31.5 px | 837 |
 
 - **A step of the slider that changes no column moves nothing.** It laid the wall out anew before.
 - **The wall grows upward too.** Every block that was drawn on the way up from a jump started flat, so there was a seam at every one. Such a block is laid out
   backward now, on the upper edge of the block after it, and reaches down into its notches by a negative bottom margin of its own.
 
-**A column can stay empty for good (open, for the owner):** in a gallery of landscape pictures alone, or nearly so, with an odd number of columns. The pictures fill the
-pairs from the left, the pair that is lowest leaves no hole, and nothing ever asks for the last column: of 300 pictures of 3:2 in seven columns the 120 that
-were drawn left the seventh empty (seen in the page). The rule of the holes looks only at the two columns a picture would take. A second condition would close it: one column also
-where the lowest column of the wall is more than a quarter column higher up than the place on the pair. Calculated for 600 such pictures in seven columns: all columns
-end within 260 px of each other, 362 of the 600 are two columns wide. Not built.
-
 Checked headless in a debug build (the built exe without Electron, scratch data, 6,000 generated pictures from 1:5 to 7:1 and 50 videos over 51 days, window 1600 × 1000 with
-seven columns unless said):
+seven columns unless said). After the last change of the rule for two columns these were repeated: the way down, the way up, the jump into the middle, `NearAsync`
+and the table above; the other rows are from the build before it:
 
 | | |
 |---|---|
-| From the top to the end | 403 steps of 600 px, 1,979 frames: no tile that stayed drawn moved in any frame, the view was never blank, 360 tiles drawn at most. In 67 looks no two tiles overlapped or were closer than 8 px, none lay outside the wall, and the columns filled the width. No block but the first started flat. Every gap that was not 8 px was above a wide picture |
+| From the top to the end | 379 steps of 600 px, 1,847 frames: no tile that stayed drawn moved in any frame, the view was never blank, 360 tiles drawn at most. In 63 looks no two tiles overlapped or were closer than 8 px, none lay outside the wall, and the columns filled the width. No block but the first started flat. Every gap that was not 8 px was above a wide picture |
 | Grouped by day, from the top | 261 steps, 1,230 frames: nothing moved, 311 tiles at most. Each group starts flat 8 px under its heading, and the next heading stands 8 px under its lowest tile |
-| End, and up to the top | One press reaches the last tile. 808 steps of 300 px: the view moved by the step alone each time, nothing overlapped, and there was **one seam in all** (blocks 1 and 2, up to 370 px of free space): the first block was known since the page was opened, so the next one went on from it and met the wall from below. After another tile size at the end nothing above is known, and the one seam is under the first block (992 pictures, up to 846 px). Down again over the first 120,000 px of it nothing moved in 795 frames |
-| A jump into the middle, then 130 steps up and 260 down | The view was never off. 17 block boundaries, the biggest free space at one 31 px (a quarter column is 46): no seam |
+| End, and up to the top | One press reaches the last tile. 764 steps of 300 px: the view moved by the step alone each time, nothing overlapped, and there was **one seam in all** (blocks 2 and 3, up to 460 px of free space): the first blocks were known since the page was opened, so the next one went on from them and met the wall from below. After another tile size at the end nothing above is known, and the one seam is under the first block (992 pictures, up to 846 px, measured before the last change of the rule). Down again over the first 120,000 px of it nothing moved in 800 frames |
+| A jump into the middle, then 130 steps up and 260 down | The view was never off. 18 block boundaries, the biggest free space at one 43 px (a quarter column is 46): no seam |
 | Down after a jump into the middle | 90 steps each, plain and grouped: the view was never off, though the heights above it changed 6 and 8 times |
 | Another width | 1500, 1280, 1000, 1900, 2560 and 1600 px, one after the other in the middle of the list: the first picture in view stays, cut off by the same part of it |
 | The slider | From 180 to 360 px, to 120 and back: the same, and End reaches the last tile afterwards |
 | The list changes in the middle (first build) | A picture marked NSFW in SFW mode: all 12 pictures in view that stand before it in the list stayed where they were. A new file at the top of the list: 18 of 22 pictures were still in view, at other places |
-| `NearAsync` | 70 calls on the way down, with the reading of the sizes and the drawing: median 54 ms, 95 % under 68 ms, at most 115 ms (the PC was busy) |
+| `NearAsync` | 91 calls on the way down, with the reading of the sizes and the drawing: median 40 ms, 95 % under 72 ms, at most 128 ms |
 | Selecting, viewer, star, "Show", the mode, the three layouts | A click, Ctrl, Shift over blocks that are not drawn, Ctrl+A, Esc, a double-click and back: as in Grid. A star and "Show" move nothing |
 | The mouse where two blocks overlap | 6,660 points on tiles: each hit its own tile. 677 points beside them: each hit the grid. Every tile is `draggable`; none was dragged |
 | A tile's parts (first build) | In the flattest (261 × 65) and the highest (127 × 316) at 120 px, and at 360 px: checkbox, star, badges, "Not checked" and "Show" all inside and clear of each other |
@@ -839,9 +838,10 @@ seven columns unless said):
 
 Known limits:
 
-- The column that can stay empty, above.
-- One seam in a group where a wall that grew upward meets its first block, or a wall that grew from another place. Both of its edges are ragged, so it is a wide one:
-  up to 846 px of free space in one column was seen. Who opens the page, jumps to the end and goes all the way up meets one. It goes with the next other width, number of columns or list.
+- **A big seam where a wall grown upward meets one grown downward:** once per such meeting. For example, open the page, press End and scroll all the way up: near the
+  top the wall from below meets the first blocks, which were laid out when the page was opened. The pictures cannot be fitted there without moving some that are on
+  the screen, so two ragged edges face each other and it looks as if pictures were missing: up to 460 px free in one column in the full gallery (370 px before
+  the last change of the rule), up to 846 px in a list of 992. It goes with the next other number of columns, width or list.
 - Files that arrive at the top of the list have every block laid out anew, so what is in view shifts and the pictures change places.
 - The previews are 480 px on their long side: a wide picture is drawn larger than that from about 240 px of tile size on, and looks soft (889 px wide at 360 px).
 - The view stays in place when far blocks above it change their height because Chromium anchors it (seen in the headless one).
