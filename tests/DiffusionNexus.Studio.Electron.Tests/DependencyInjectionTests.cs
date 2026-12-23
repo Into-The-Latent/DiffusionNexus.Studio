@@ -259,7 +259,7 @@ public class DependencyInjectionTests
 
     // ---------- the Unified Console (#99) ----------
 
-    // Only Program.cs starts the file. Every service there is, made and logging, and time for a background that must not run.
+    // Only Program.cs starts the file. Every service there is, made and logging, and no background that could write later.
     [Fact]
     public async Task Resolving_every_service_and_logging_writes_no_log_file_and_makes_no_folder()
     {
@@ -275,7 +275,7 @@ public class DependencyInjectionTests
         provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Console.UncaughtErrors>().Should().NotBeNull();
         provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Error("An error, which the file would write at once");
         provider.GetRequiredService<LogFile>().Flush();
-        await Task.Delay(1500);
+        provider.GetRequiredService<LogFile>().Background.Should().BeNull();
 
         provider.GetRequiredService<StudioLog>().Errors.Should().Be(1);
         await provider.DisposeAsync();

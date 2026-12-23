@@ -15,13 +15,19 @@ public sealed class StartUpTests : IDisposable
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"dn-studio-start-{Guid.NewGuid():N}");
     private readonly TestLog _log = new();
     private readonly DiffusionNexus.Studio.Electron.Tests.Support.ManualClock _clock = new(new DateTimeOffset(2026, 12, 23, 14, 0, 0, TimeSpan.Zero));
-    private readonly LogFile _file;
-    private readonly UncaughtErrors _uncaught;
-    private readonly ServiceProvider _services;
 
-    public StartUpTests()
+    // Ends a test that would hang. No test counts on it: how busy the PC is must not matter.
+    private static readonly TimeSpan Guard = TimeSpan.FromMinutes(2);
+
+    private LogFile _file = null!;
+    private UncaughtErrors _uncaught = null!;
+    private ServiceProvider _services = null!;
+
+    public StartUpTests() => Build(new LogFileOptions { InBackground = false });
+
+    private void Build(LogFileOptions options)
     {
-        _file = new LogFile(_log.Log, _log.Secrets, _folder, TimeProvider.System, new LogFileOptions { Interval = TimeSpan.FromHours(1) });
+        _file = new LogFile(_log.Log, _log.Secrets, _folder, TimeProvider.System, options);
         _uncaught = new UncaughtErrors(_log.For<UncaughtErrors>(), _file, _clock);
         _services = new ServiceCollection()
             .AddSingleton<ILoggerFactory>(_log).AddSingleton(_log.Secrets).AddSingleton(_file).AddSingleton(_uncaught).AddSingleton(TimeProvider.System)
@@ -32,6 +38,7 @@ public sealed class StartUpTests : IDisposable
     {
         _uncaught.Dispose();
         _file.Dispose();
+        _file.Background?.Wait(Guard);
         if (Directory.Exists(_folder)) Directory.Delete(_folder, recursive: true);
     }
 
@@ -84,14 +91,17 @@ public sealed class StartUpTests : IDisposable
     {
         _uncaught.Listen();
         LetGoOfAFailedTask();
-        for (var i = 0; i < 50 && !_log.Messages.Any(m => m.StartsWith("Work in")); i++)
+
+        // Its own error: .NET tells this listener of what other tests left behind, too.
+        bool IsHeard() => _log.Log.Lines.Any(l => l.Message.StartsWith("Work in") && l.Detail!.Contains("made-up, nobody waits"));
+        for (var clock = System.Diagnostics.Stopwatch.StartNew(); !IsHeard() && clock.Elapsed < Guard;)
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
             await Task.Delay(20);
         }
 
-        _log.Log.Lines.Should().Contain(l => l.Message.StartsWith("Work in") && l.Detail!.Contains("made-up, nobody waits"));
+        IsHeard().Should().BeTrue();
 
         System.Runtime.ExceptionServices.ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent(new InvalidOperationException("made-up, nobody caught"));
         _log.Log.Lines.Should().ContainSingle(l => l.Message.StartsWith("An error nobody caught")).Which.Detail.Should().Contain("made-up, nobody caught");
@@ -184,14 +194,11 @@ public sealed class StartUpTests : IDisposable
     [Fact]
     public void AnErrorNobodyCaught_IsInTheFileAtOnce()
     {
+        // Without a background only the handler itself can have written it.
         StartUp.BeginLog(_services, @"X:\data", []);
-
-        // So much waits that the background alone would not be done when the handler returns.
-        for (var i = 0; i < 60_000; i++) _log.Log.Add(DateTimeOffset.UtcNow, LineLevel.Info, "Before", "x", "detail");
 
         _uncaught.OnUnhandled(null, new UnhandledExceptionEventArgs(new InvalidOperationException(@"broke at X:\secret name.png"), isTerminating: true));
 
-        // Read first: every other check gives the background time.
         var written = Written();
         _log.Line("An error nobody caught ends Studio.").Level.Should().Be(LineLevel.Error);
         _log.NoMessageHolds("secret");
@@ -201,6 +208,7 @@ public sealed class StartUpTests : IDisposable
     [Fact]
     public async Task WorkNobodyWaitedFor_IsAWarning_AndIsWrittenSoonWithoutHoldingAnybodyUp()
     {
+        Build(new LogFileOptions { Interval = TimeSpan.FromHours(1) });
         StartUp.BeginLog(_services, @"X:\data", []);
         var args = new UnobservedTaskExceptionEventArgs(new AggregateException(new IOException(@"X:\secret name.png")));
 
@@ -210,7 +218,7 @@ public sealed class StartUpTests : IDisposable
 
         // Not by the counts: .NET tells this listener of what other tests left behind, too.
         _log.Log.Lines.Single(l => l.Detail?.Contains("secret name") == true).Level.Should().Be(LineLevel.Warning, "nothing the user asked for failed");
-        for (var i = 0; i < 250 && !Written().Contains("secret name"); i++) await Task.Delay(20);
+        for (var clock = System.Diagnostics.Stopwatch.StartNew(); !Written().Contains("secret name") && clock.Elapsed < Guard;) await Task.Delay(20);
         Written().Should().Contain("WRN [UncaughtErrors] Work in the background failed, and nobody waited for it.").And.Contain(@"X:\secret name.png");
         _log.NoMessageHolds("secret");
     }

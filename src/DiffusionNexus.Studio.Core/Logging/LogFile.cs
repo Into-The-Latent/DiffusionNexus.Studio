@@ -29,6 +29,12 @@ internal sealed record LogFileOptions
 
     /// <summary>Puts the bytes at the file's end. Tests replace it: a full drive takes a part of them and throws.</summary>
     public Action<FileStream, byte[]> Write { get; init; } = static (file, bytes) => file.Write(bytes);
+
+    /// <summary>How long <see cref="LogFile.Flush"/> waits for a batch that is on its way to the disk.</summary>
+    public TimeSpan LongestFlush { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>False in tests that take the background's turns themselves (<see cref="LogFile.Turn"/>): what is written when is then theirs.</summary>
+    public bool InBackground { get; init; } = true;
 }
 
 /// <summary>
@@ -95,6 +101,9 @@ public sealed partial class LogFile : IDisposable
     /// <summary>Where the files are. It may not be there yet.</summary>
     public string Folder { get; }
 
+    /// <summary>The background, which ends after <see cref="Dispose"/>; null before <see cref="Start"/>.</summary>
+    internal Task? Background { get; private set; }
+
     /// <summary>
     /// Begins to write, in the background: the start's header, what was logged so far, and every line from now on. Called once by
     /// <c>Program.cs</c>; a second call does nothing.
@@ -111,16 +120,16 @@ public sealed partial class LogFile : IDisposable
         var now = _clock.GetUtcNow();
         Put(new Entry(now, null, Header(version, Local(now))));
         _log.WriteTo(line => Put(new Entry(line.Time, line, null)));
-        _ = Task.Run(RunAsync);
+        if (_options.InBackground) Background = Task.Run(RunAsync);
     }
 
     /// <summary>
-    /// Writes what waits, on this thread, before it returns: for an error that ends Studio. It gives up after 2 seconds when the file is
-    /// being written by the background right now. Never throws, and does nothing before <see cref="Start"/>.
+    /// Writes what waits, on this thread, before it returns: for an error that ends Studio. It gives up after 2 seconds
+    /// (<see cref="LogFileOptions.LongestFlush"/>) when the file is being written by the background right now. Never throws, and does nothing before <see cref="Start"/>.
     /// </summary>
     public void Flush()
     {
-        if (!_writing.TryEnter(TimeSpan.FromSeconds(2)))
+        if (!_writing.TryEnter(_options.LongestFlush))
             return;
 
         try
@@ -203,7 +212,7 @@ public sealed partial class LogFile : IDisposable
 
     private async Task RunAsync()
     {
-        lock (_writing) CleanUp();
+        CleanUp();
 
         try
         {
@@ -212,10 +221,7 @@ public sealed partial class LogFile : IDisposable
                 await _something.WaitAsync(_closing.Token).ConfigureAwait(false);
                 await _urgent.WaitAsync(_options.Interval, _closing.Token).ConfigureAwait(false);
 
-                bool written;
-                lock (_writing) written = WriteWaiting();
-                SayLost();
-                if (written) continue;
+                if (Turn()) continue;
 
                 // They wait for the next try, in a while and also when nothing new comes.
                 await Task.Delay(_options.Interval, _closing.Token).ConfigureAwait(false);
@@ -226,6 +232,15 @@ public sealed partial class LogFile : IDisposable
         {
             // Closed.
         }
+    }
+
+    /// <summary>What the background does each time it wakes up. False: something still waits, because the file cannot be written.</summary>
+    internal bool Turn()
+    {
+        bool written;
+        lock (_writing) written = WriteWaiting();
+        SayLost();
+        return written;
     }
 
     // Once per run, from the background only.
@@ -356,9 +371,16 @@ public sealed partial class LogFile : IDisposable
 
     private int LastPartOf(DateOnly day) => Math.Max(1, FilesOf(Folder).Where(f => f.Day == day).Select(f => f.Part).DefaultIfEmpty(1).Max());
 
-    // Under _writing, at the start: what is older than the days kept, then the oldest until the rest is small enough. Only files with the
-    // log's own names, and never the one that is written next.
-    private void CleanUp()
+    /// <summary>
+    /// Once, when the background begins: what is older than the days kept goes, then the oldest until the rest is small enough. Only files with
+    /// the log's own names, and never the one that is written next.
+    /// </summary>
+    internal void CleanUp()
+    {
+        lock (_writing) CleanUpNow();
+    }
+
+    private void CleanUpNow()
     {
         try
         {

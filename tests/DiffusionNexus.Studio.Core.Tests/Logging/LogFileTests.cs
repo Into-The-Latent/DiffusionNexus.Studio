@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Tests.Support;
@@ -14,8 +15,14 @@ public sealed class LogFileTests : IDisposable
     private readonly LogSecrets _secrets = new();
     private readonly StepClock _clock = new();
 
-    // Nothing is written by itself in these tests unless one says so: they call Flush.
-    private LogFileOptions _options = new() { Interval = TimeSpan.FromHours(1) };
+    // Ends a test that would hang. No test counts on it: how busy the PC is must not matter.
+    private static readonly TimeSpan Guard = TimeSpan.FromMinutes(2);
+
+    // Nothing is written by itself in these tests unless one says so (Alone): they call Flush, or take the background's turns.
+    private LogFileOptions _options = new() { InBackground = false, LongestFlush = Guard };
+
+    /// <summary>The background runs, as in the app.</summary>
+    private LogFileOptions Alone(TimeSpan interval) => _options with { InBackground = true, Interval = interval };
 
     private string Folder => Path.Combine(_root, "logs");
 
@@ -24,7 +31,12 @@ public sealed class LogFileTests : IDisposable
     public void Dispose()
     {
         // Or its background would make the folder again.
-        foreach (var file in _opened) file.Dispose();
+        foreach (var file in _opened)
+        {
+            file.Dispose();
+            file.Background?.Wait(Guard);
+        }
+
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
@@ -60,22 +72,26 @@ public sealed class LogFileTests : IDisposable
         File.WriteAllBytes(Path.Combine(Folder, name), new byte[bytes]);
     }
 
+    // The background makes the folder a moment before the file.
+    private bool IsWritten(string text) => File.Exists(Path.Combine(Folder, "studio-2026-12-23.log")) && Read("studio-2026-12-23.log").Contains(text);
+
     private static async Task Until(Func<bool> condition, string what)
     {
-        for (var i = 0; i < 1000 && !condition(); i++)
+        for (var clock = Stopwatch.StartNew(); !condition() && clock.Elapsed < Guard;)
             await Task.Delay(10);
         condition().Should().BeTrue(what);
     }
 
     [Fact]
-    public async Task BeforeTheStart_NothingIsWrittenAndNoFolderIsMade()
+    public void BeforeTheStart_NothingIsWrittenAndNoFolderIsMade()
     {
-        _options = new LogFileOptions { Interval = TimeSpan.FromMilliseconds(1) };
+        _options = new LogFileOptions();
         var file = New();
         Add("one", level: LineLevel.Error);
         file.Flush();
-        await Task.Delay(100);
+        file.Turn();
 
+        file.Background.Should().BeNull();
         Directory.Exists(_root).Should().BeFalse();
     }
 
@@ -161,6 +177,7 @@ public sealed class LogFileTests : IDisposable
     [Fact]
     public async Task AtTheStart_FilesOlderThanAWeekGo_AndNoOtherFile()
     {
+        _options = Alone(TimeSpan.FromHours(1));
         foreach (var name in new[] { "studio-2026-12-15.log", "studio-2026-12-15_2.log", "studio-2026-12-16.log", "studio-2026-12-22.log", "studio-2020-01-01.txt", "studio-other.log", "notes.log" })
             Place(name);
 
@@ -171,51 +188,52 @@ public sealed class LogFileTests : IDisposable
     }
 
     [Fact]
-    public async Task AtTheStart_TheOldestGoUntilTheRestIsSmallEnough()
+    public void AtTheStart_TheOldestGoUntilTheRestIsSmallEnough()
     {
         _options = _options with { LargestFolder = 250 };
         foreach (var name in new[] { "studio-2026-12-20.log", "studio-2026-12-21.log", "studio-2026-12-22.log", "studio-2026-12-22_2.log" })
             Place(name, 100);
 
-        Started();
+        Started().CleanUp();
 
-        await Until(() => Files.Count() == 2, "two are enough");
         Files.Should().Equal("studio-2026-12-22.log", "studio-2026-12-22_2.log");
     }
 
     [Fact]
     public async Task ALine_IsWrittenByItself_WithinTheInterval()
     {
-        _options = _options with { Interval = TimeSpan.FromMilliseconds(50) };
+        _options = Alone(TimeSpan.FromMilliseconds(50));
         Started();
         Add("by itself");
 
-        await Until(() => File.Exists(Path.Combine(Folder, "studio-2026-12-23.log")) && Read("studio-2026-12-23.log").Contains("by itself"), "the background writes it");
+        await Until(() => IsWritten("by itself"), "the background writes it");
     }
 
     // The process is ended at once when the window closes, and an error is what is looked for afterwards.
     [Fact]
     public async Task AnError_WaitsForNothing()
     {
+        _options = Alone(TimeSpan.FromHours(1));
         Started();
-        await Task.Delay(50);
         Add("it broke", level: LineLevel.Error);
 
-        await Until(() => File.Exists(Path.Combine(Folder, "studio-2026-12-23.log")) && Read("studio-2026-12-23.log").Contains("it broke"), "an hour is the interval here");
+        await Until(() => IsWritten("it broke"), "an hour is the interval here");
     }
 
     [Fact]
-    public async Task AFolderThatCannotBeWritten_IsSaidOnce_AndTheConsoleGoesOn()
+    public void AFolderThatCannotBeWritten_IsSaidOnce_AndTheConsoleGoesOn()
     {
         Directory.CreateDirectory(_root);
         File.WriteAllText(Folder, "a file has the folder's name");
-        _options = _options with { Interval = TimeSpan.FromMilliseconds(5) };
-        Started();
+        var file = Started();
         Add("one");
 
-        await Until(() => _log.Warnings == 1, "the console says it");
-        await Task.Delay(200);
+        file.Turn().Should().BeFalse();
+        file.Turn().Should().BeFalse();
+        _log.Warnings.Should().Be(0, "another program may hold it for a moment");
+        for (var i = 0; i < 5; i++) file.Turn();
         Add("two");
+        file.Turn();
 
         _log.Lines.Should().ContainSingle(l => l.Message == "The log file cannot be written.")
             .Which.Should().Match<LogLine>(l => l.Level == LineLevel.Warning && l.Detail != null);
@@ -224,22 +242,36 @@ public sealed class LogFileTests : IDisposable
 
     // A virus scanner, or an editor, may hold the file for a while.
     [Fact]
-    public async Task WhatCouldNotBeWritten_ComesLater_OnceAndInItsOrder()
+    public void WhatCouldNotBeWritten_ComesLater_OnceAndInItsOrder()
     {
-        _options = _options with { Interval = TimeSpan.FromMilliseconds(10) };
         Place("studio-2026-12-23.log", 0);
-        var path = Path.Combine(Folder, "studio-2026-12-23.log");
-        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        LogFile file;
+        using (new FileStream(Path.Combine(Folder, "studio-2026-12-23.log"), FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            Started();
+            file = Started();
             Add("one");
-            await Until(() => _log.Warnings == 1, "it is refused");
+            for (var i = 0; i < 3; i++) file.Turn().Should().BeFalse("it is refused");
             Add("two");
         }
 
-        await Until(() => Read("studio-2026-12-23.log").Contains("two"), "the file is free again");
+        file.Turn().Should().BeTrue("the file is free again");
+        file.Turn().Should().BeTrue();
         var lines = Read("studio-2026-12-23.log").Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => !l.StartsWith(' ')).Select(l => l.TrimEnd().Split(' ')[^1]);
         lines.Should().Equal("=====", "one", "written.", "two");
+    }
+
+    [Fact]
+    public async Task TheBackground_TriesAgainByItself_AlsoWhenNothingNewComes()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Folder, "in the way");
+        _options = Alone(TimeSpan.FromMilliseconds(5));
+        Started();
+
+        await Until(() => _log.Warnings == 1, "it was refused three times");
+        File.Delete(Folder);
+
+        await Until(() => IsWritten("DiffusionNexus Studio 1.2.3"), "the drive is back");
     }
 
     [Fact]
@@ -261,25 +293,25 @@ public sealed class LogFileTests : IDisposable
 
     // Long details, and a drive that is away for hours: the lines that wait may not eat the memory.
     [Fact]
-    public async Task TheTextThatWaits_IsBounded_AndTheConsoleSaysOnceThatLinesAreMissing()
+    public void TheTextThatWaits_IsBounded_AndTheConsoleSaysOnceThatLinesAreMissing()
     {
         Directory.CreateDirectory(_root);
         File.WriteAllText(Folder, "in the way");
-        _options = _options with { Interval = TimeSpan.FromMilliseconds(5), MostWaitingText = 100_000 };
+        _options = _options with { MostWaitingText = 100_000 };
         var file = Started();
-        for (var i = 0; i < 50; i++) Add($"line {i:000}", new string('x', 10_000));
+        for (var i = 0; i < 100; i++)
+        {
+            Add($"line {i:000}", new string('x', 10_000));
+            if (i % 20 == 19) file.Turn().Should().BeFalse();
+        }
 
-        await Until(() => _log.Lines.Any(l => l.Message.StartsWith("Lines are missing")), "the console says it");
-        for (var i = 50; i < 100; i++) Add($"line {i:000}", new string('x', 10_000));
-        await Task.Delay(100);
         _log.Lines.Should().ContainSingle(l => l.Message == "Lines are missing in the log file: more came than it could take." && l.Level == LineLevel.Warning);
 
         File.Delete(Folder);
-        await Until(() => Directory.Exists(Folder) && Read("studio-2026-12-23.log").Contains("line 099"), "the drive is back");
-        file.Dispose();
+        file.Turn().Should().BeTrue("the drive is back");
         var text = Read("studio-2026-12-23.log");
-        text.Length.Should().BeLessThan(130_000);
-        text.Should().MatchRegex(@"^===== \d+ lines are missing here =====").And.NotContain("line 080");
+        text.Length.Should().BeInRange(80_000, 100_000);
+        text.Should().MatchRegex(@"^===== \d+ lines are missing here =====").And.Contain("line 099").And.NotContain("line 080");
     }
 
     // A drive that fills up takes a part of a batch.
@@ -316,28 +348,39 @@ public sealed class LogFileTests : IDisposable
     {
         using var writing = new ManualResetEventSlim();
         using var goOn = new ManualResetEventSlim();
-        _options = _options with { Write = (file, bytes) => { writing.Set(); goOn.Wait(TimeSpan.FromSeconds(10)); file.Write(bytes); } };
+        var isDone = false;
+        _options = Alone(TimeSpan.FromHours(1)) with
+        {
+            Write = (file, bytes) =>
+            {
+                writing.Set();
+                goOn.Wait(TimeSpan.FromSeconds(30));
+                Volatile.Write(ref isDone, true);
+                file.Write(bytes);
+            }
+        };
         var file = Started();
         file.FlushSoon();
-        writing.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("an hour is the interval here");
+        writing.Wait(Guard).Should().BeTrue("an hour is the interval here");
 
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // The disk goes on after this only: whoever waits for it comes back when it is done.
         Add("while the disk is slow");
         file.FlushSoon();
-        clock.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(500), "the disk is still writing");
+        Volatile.Read(ref isDone).Should().BeFalse("the disk is still writing");
 
         goOn.Set();
-        await Until(() => Read("studio-2026-12-23.log").Contains("while the disk is slow"), "it is written then");
+        await Until(() => IsWritten("while the disk is slow"), "it is written then");
     }
 
     [Fact]
-    public async Task WhyTheFileCannotBeWritten_GoesThroughTheRedactorToo()
+    public void WhyTheFileCannotBeWritten_GoesThroughTheRedactorToo()
     {
         _secrets.Register("made-up-key");
-        _options = _options with { Interval = TimeSpan.FromMilliseconds(5), Write = (_, _) => throw new IOException("made-up-key was refused, api_key=abc") };
-        Started();
+        _options = _options with { Write = (_, _) => throw new IOException("made-up-key was refused, api_key=abc") };
+        var file = Started();
 
-        await Until(() => _log.Warnings == 1, "it is said");
+        for (var i = 0; i < 3; i++) file.Turn();
+
         _log.Lines.Single(l => l.Message == "The log file cannot be written.").Detail.Should().Be("*** was refused, api_key=***");
     }
 
