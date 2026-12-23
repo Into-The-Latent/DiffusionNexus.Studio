@@ -138,7 +138,7 @@ else
 
     /// <summary>One "Add": from the moment the files are handed over until all of it is done.</summary>
     /// <param name="version">As it was before it was marked.</param>
-    /// <param name="nsfw">Those of the files that are NSFW.</param>
+    /// <param name="nsfw">Those of the files that were NSFW at "Add". One may be marked, or its rating come, after that.</param>
     /// <param name="thereAlready">How many files are left out, because they were to be moved to where they are.</param>
     /// <param name="isNew">The version was made for this.</param>
     private sealed class Work(
@@ -158,7 +158,7 @@ else
 
         public bool IsNew { get; } = isNew;
 
-        /// <summary>It was safe, and was marked NSFW for these files.</summary>
+        /// <summary>It was safe, and is marked NSFW for these files.</summary>
         public bool IsMarked { get; set; }
 
         public bool IsNsfw => Version.IsNsfw || IsMarked;
@@ -426,6 +426,28 @@ else
     private bool IsHidden(Work work) =>
         ContentModes.Mode == ContentMode.Sfw && (work.IsNsfw || work.Items.Any(Session.IsHiddenInSfwMode));
 
+    /// <summary>
+    /// The version is marked when one of the files that arrived is NSFW, at "Add" or by now, and not when none is and it was safe before. Before
+    /// "Add" nobody may have known: the user marks a picture while the question about the names is open, or the library answers only then.
+    /// </summary>
+    /// <returns>Why that could not be written; null when all is as it should be. The reason may name the dataset's folder.</returns>
+    private async Task<(string Sentence, string Reason)?> SettleMarkAsync(Work work, IReadOnlyList<GalleryItem> arrived)
+    {
+        var isNsfw = arrived.Any(i => work.Nsfw.Contains(i) || i.Verdict.IsNsfw);
+        if (work.Version.IsNsfw || work.IsMarked == isNsfw) return null;
+
+        try
+        {
+            await Editor.ChangeSettingsAsync(work.Dataset, c => c.SetNsfw(work.Version.Number, isNsfw));
+            work.IsMarked = isNsfw;
+            return null;
+        }
+        catch (DatasetFileException ex)
+        {
+            return (isNsfw ? "The version holds an NSFW file and could not be marked NSFW." : "The version is still marked NSFW.", ex.Message);
+        }
+    }
+
     /// <summary>The import is over, or never ran. Also when the page is gone: a mark made for nothing is taken back then too.</summary>
     /// <param name="result">Null: nothing was added.</param>
     private async Task FinishAsync(ImportResult? result, string message = "", string? problem = null)
@@ -433,22 +455,11 @@ else
         if (_work is not { IsEnded: false } work) return;
 
         work.IsEnded = true;
-        List<string> problems = [];
         var paths = (result?.Arrived ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<GalleryItem> arrived = [.. work.Items.Where(i => paths.Contains(Path.GetFullPath(i.Key)))];
-        if (work.IsMarked && !arrived.Any(work.Nsfw.Contains))
-        {
-            try
-            {
-                await Editor.ChangeSettingsAsync(work.Dataset, c => c.SetNsfw(work.Version.Number, false));
-                work.IsMarked = false;
-            }
-            catch (DatasetFileException ex)
-            {
-                problems.Add($"The version is still marked NSFW. {ex.Message}");
-            }
-        }
 
+        // Everything below asks the mark as it is after this.
+        var notMarked = await SettleMarkAsync(work, arrived);
         GalleryMoveResult? move = null;
         var originals = _isMove && arrived.Count > 0 ? await Task.Run(() => Sort(arrived, work.Version)) : new Originals([], 0, 0);
         if (originals.ToTake.Count > 0 && !_disposed)
@@ -466,14 +477,15 @@ else
 
         // The import's sentence and the editor's may hold a file's name or a path of the dataset.
         var isHidden = IsHidden(work);
-        if (isHidden && problems.Count > 0) problems = ["The version is still marked NSFW."];
+        List<string> problems = [];
         if (problem is not null)
         {
-            problems.Insert(0, !isHidden ? problem
+            problems.Add(!isHidden ? problem
                 : result is null ? "The files could not be added."
                 : $"{LibraryText.Count(result.Failed.Count, "file", "files")} could not be added.");
         }
 
+        if (notMarked is { } why) problems.Add(isHidden ? why.Sentence : $"{why.Sentence} {why.Reason}");
         var left = originals.Kept;
         if (move is not null)
         {

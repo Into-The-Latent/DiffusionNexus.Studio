@@ -647,6 +647,143 @@ public sealed class AddToDatasetDialogTests : BunitContext
         End(cut)!.Message.Should().Be("2 added");
     }
 
+    private GalleryItem Item(string title) => Session.View!.Items.Single(i => i.Title == title);
+
+    /// <summary>"Add" on V1 of Robot, up to the question about old.png.</summary>
+    private static void AskAboutNames(IRenderedComponent<AddToDatasetDialog> cut)
+    {
+        Choose(cut, ".ad-dataset", "Robot");
+        Choose(cut, ".ad-version", "1");
+        Add(cut);
+        Eventually(cut, () => cut.FindAll(".clash").Should().HaveCount(1));
+    }
+
+    /// <summary>The answer "Override" to all, while the bin holds the picture that is replaced.</summary>
+    private async Task OverrideUpToTheBinAsync(IRenderedComponent<AddToDatasetDialog> cut)
+    {
+        Do(cut, () => cut.FindAll(".clash-all button").Single(b => b.TextContent == "Override").Click());
+        _sets.Bin.Gate = new SemaphoreSlim(0);
+        Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
+        await Wait.Until(() => _sets.Bin.Asked.Count == 1, "the picture that is replaced");
+    }
+
+    // Review round 1: what is NSFW was only asked at "Add". From its own window the viewer marks while the question is open.
+    [Fact]
+    public async Task AFileMarkedNsfwWhileTheNamesAreAsked_MarksTheVersion()
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "old.png");
+        AskAboutNames(cut);
+        Version("Robot", 1).IsNsfw.Should().BeFalse();
+
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("a.png")], true));
+        Add(cut);
+
+        var end = End(cut)!;
+        (end.Message, end.Problems.Count).Should().Be(("2 added", 0));
+        Version("Robot", 1).IsNsfw.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AFileMarkedNsfwWhileItIsAdded_InSfwMode_StopsTheRest_AndMarksTheVersion()
+    {
+        Seed();
+        _sets.Picture(@"Robot\V1\x.png");
+        _mode.Mode = ContentMode.Sfw;
+        var cut = await OpenAsync("a.png", "old.png", "x.png");
+        Choose(cut, ".ad-dataset", "Robot");
+        Add(cut);
+        Eventually(cut, () => cut.FindAll(".clash").Should().HaveCount(2));
+        await OverrideUpToTheBinAsync(cut);
+
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("a.png")], true));
+        cut.Render();
+        cut.FindAll(".dlg").Should().BeEmpty();
+        _sets.Bin.Gate!.Release(5);
+
+        var end = End(cut)!;
+        end.Message.Should().Be("1 added · 1 replaced · stopped");
+        end.Address.Should().BeNull("SFW mode hides V1 now");
+        Version("Robot", 1).IsNsfw.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WhenTheLibraryAnswersOnlyAfterAdd_TheVersionIsMarkedAllTheSame()
+    {
+        Seed();
+        _database.Status = DatabaseStatus.Opening;
+        var cut = await OpenAsync("night.png", "old.png");
+        AskAboutNames(cut);
+        Version("Robot", 1).IsNsfw.Should().BeFalse();
+
+        _database.Status = DatabaseStatus.Ready;
+        _database.RaiseChanged();
+        await Wait.Until(() => Item("night.png").Verdict.IsNsfw, "the library's answer");
+        Add(cut);
+
+        End(cut)!.Message.Should().Be("2 added");
+        Version("Robot", 1).IsNsfw.Should().BeTrue();
+    }
+
+    // Marked at "Add", and the mark on the picture taken back while it is added: it counts as it was, the safe way round.
+    [Fact]
+    public async Task AFileThatWasNsfwAtAdd_CountsAsSuch_WhateverIsSaidOfItLater()
+    {
+        Seed();
+        var cut = await OpenAsync("night.png", "old.png");
+        AskAboutNames(cut);
+
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("night.png")], null));
+        Add(cut);
+
+        End(cut)!.Message.Should().Be("2 added");
+        Version("Robot", 1).IsNsfw.Should().BeTrue();
+    }
+
+    /// <summary>The settings of Robot can be read by all, and written by nobody.</summary>
+    private FileStream SettingsHeld() => new(_sets.PathOf("Robot", ".dataset", "config.json"), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+    [Theory]
+    [InlineData(ContentMode.Nsfw)]
+    [InlineData(ContentMode.Sfw)]
+    public async Task AVersionThatCannotBeMarkedAfterwards_IsSaid_InSfwModeWithoutThePlace(ContentMode mode)
+    {
+        Seed();
+        var cut = await OpenAsync("a.png", "old.png");
+        AskAboutNames(cut);
+        await OverrideUpToTheBinAsync(cut);
+        await cut.InvokeAsync(() => Session.MarkAsync([Item("a.png")], true));
+        using var held = SettingsHeld();
+        if (mode == ContentMode.Sfw) Switch(cut, mode);
+        _sets.Bin.Gate!.Release(5);
+
+        var problem = End(cut)!.Problems.Should().ContainSingle().Subject;
+        if (mode == ContentMode.Sfw) problem.Should().Be("The version holds an NSFW file and could not be marked NSFW.");
+        else problem.Should().StartWith("The version holds an NSFW file and could not be marked NSFW. The settings of this dataset could not be saved: ");
+        In("Robot", 1).Should().Contain("a.png");
+    }
+
+    [Theory]
+    [InlineData(ContentMode.Nsfw)]
+    [InlineData(ContentMode.Sfw)]
+    public async Task AMarkThatCannotBeTakenBack_IsSaid_InSfwModeWithoutThePlace(ContentMode mode)
+    {
+        Seed();
+        var cut = await OpenAsync("night.png", "old.png");
+        AskAboutNames(cut);
+        using var held = SettingsHeld();
+
+        if (mode == ContentMode.Sfw) Switch(cut, mode);
+        else Do(cut, () => cut.Find(".dlg-cancel").Click());
+
+        var end = End(cut)!;
+        end.Message.Should().Be("Nothing added");
+        var problem = end.Problems.Should().ContainSingle().Subject;
+        if (mode == ContentMode.Sfw) problem.Should().Be("The version is still marked NSFW.");
+        else problem.Should().StartWith("The version is still marked NSFW. The settings of this dataset could not be saved: ");
+        Version("Robot", 1).IsNsfw.Should().BeTrue();
+    }
+
     // The adding is under way: what has arrived stays and is counted, and nothing of it is named.
     [Fact]
     public async Task ASwitchToSfwMode_WhileItAdds_StopsIt_AndSaysHowMuchArrived()
