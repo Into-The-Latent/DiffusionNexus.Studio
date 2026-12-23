@@ -214,7 +214,9 @@ public sealed class LogFileTests : IDisposable
     public async Task AnError_WaitsForNothing()
     {
         _options = Alone(TimeSpan.FromHours(1));
-        Started();
+        Started().FlushSoon();
+        await Until(() => IsWritten("DiffusionNexus Studio 1.2.3"), "the background waits for the next line from here on");
+
         Add("it broke", level: LineLevel.Error);
 
         await Until(() => IsWritten("it broke"), "an hour is the interval here");
@@ -258,6 +260,33 @@ public sealed class LogFileTests : IDisposable
         file.Turn().Should().BeTrue();
         var lines = Read("studio-2026-12-23.log").Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => !l.StartsWith(' ')).Select(l => l.TrimEnd().Split(' ')[^1]);
         lines.Should().Equal("=====", "one", "written.", "two");
+    }
+
+    [Fact]
+    public void WhatComesWhileAWriteFails_StandsBehindWhatWaited()
+    {
+        var isFirst = true;
+        _options = _options with
+        {
+            Write = (file, bytes) =>
+            {
+                if (isFirst)
+                {
+                    isFirst = false;
+                    Add("two");
+                    throw new IOException("the drive went away");
+                }
+
+                file.Write(bytes);
+            }
+        };
+        var file = Started();
+        Add("one");
+
+        file.Turn().Should().BeFalse();
+        file.Turn().Should().BeTrue();
+
+        Read("studio-2026-12-23.log").Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')[^1]).Should().Equal("=====", "one", "two");
     }
 
     [Fact]
