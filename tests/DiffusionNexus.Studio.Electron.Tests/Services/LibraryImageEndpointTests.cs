@@ -39,6 +39,33 @@ public class LibraryImageEndpointTests
 
     private static readonly Func<string, bool> NothingExists = _ => false;
 
+    // #99: a page of LoRAs asks for hundreds of pictures. A library that cannot be read is one line, until it can be again.
+    [Fact]
+    public async Task ALibraryThatCannotBeRead_IsSaidOnce_AndACancelIsNotSaid()
+    {
+        var log = new DiffusionNexus.Studio.Tests.Support.TestLog();
+        var logger = log.CreateLogger("DiffusionNexus.Studio.LibraryImageEndpoint");
+        var row = new DiffusionNexus.Studio.Core.Logging.FirstOfARow();
+        var library = new Mock<ILoraLibrary>();
+        library.Setup(l => l.GetPictureSourceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException(@"X:\secret name is locked"));
+
+        for (var i = 0; i < 300; i++)
+            (await LibraryImageEndpoint.SourceAsync(library.Object, i, logger, row, CancellationToken.None)).Should().BeNull();
+        log.Line("The library's pictures could not be read.").Detail.Should().Contain("secret name");
+        log.NoMessageHolds("secret");
+
+        library.Setup(l => l.GetPictureSourceAsync(7, It.IsAny<CancellationToken>())).ReturnsAsync((PictureSource?)null);
+        await LibraryImageEndpoint.SourceAsync(library.Object, 7, logger, row, CancellationToken.None);
+        await LibraryImageEndpoint.SourceAsync(library.Object, 8, logger, row, CancellationToken.None);
+        log.Messages.Should().HaveCount(2);
+
+        using var gone = new CancellationTokenSource();
+        await gone.CancelAsync();
+        library.Setup(l => l.GetPictureSourceAsync(9, It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException(gone.Token));
+        await FluentActions.Awaiting(() => LibraryImageEndpoint.SourceAsync(library.Object, 9, logger, new(), gone.Token)).Should().ThrowAsync<OperationCanceledException>();
+        log.Messages.Should().HaveCount(2);
+    }
+
     // --- thumb ---
 
     [Fact]

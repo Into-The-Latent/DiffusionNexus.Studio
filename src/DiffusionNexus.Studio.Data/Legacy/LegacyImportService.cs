@@ -1,8 +1,11 @@
 using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Data.Legacy;
 
@@ -62,6 +65,7 @@ public sealed class LegacyImportService : ILegacyImportService
     private readonly int _batchSize;
     private readonly Action _galleryChanged;
     private readonly UserWrites _userWrites;
+    private readonly ILogger _log;
 
     // Guards the start of a run and its end: _run is set while a run is active, so only one starts.
     private readonly Lock _gate = new();
@@ -77,7 +81,8 @@ public sealed class LegacyImportService : ILegacyImportService
         IStudioDatabase database,
         int batchSize = 100,
         Action? galleryChanged = null,
-        UserWrites? userWrites = null)
+        UserWrites? userWrites = null,
+        ILogger<LegacyImportService>? logger = null)
     {
         _factory = factory;
         _options = options;
@@ -86,6 +91,7 @@ public sealed class LegacyImportService : ILegacyImportService
         _batchSize = batchSize;
         _galleryChanged = galleryChanged ?? (() => { });
         _userWrites = userWrites ?? new UserWrites();
+        _log = logger ?? NullLogger<LegacyImportService>.Instance;
     }
 
     public ImportProgress Current => Volatile.Read(ref _current);
@@ -180,6 +186,7 @@ public sealed class LegacyImportService : ILegacyImportService
             // The importer reports its own failures; this is what it could not: a run whose log row could not be
             // written. That run failed, also when it was cancelled: its end is nowhere on record.
             end = Current with { Phase = ImportPhase.Failed, Message = StudioDatabase.Describe(ex) };
+            _log.Error("The import from the old app ended, and its end could not be put on record.", ex);
         }
 
         // The end state and the free slot together: a Start() right after sees the end, and its own run's first
@@ -203,11 +210,15 @@ public sealed class LegacyImportService : ILegacyImportService
         // Still opening: the file may be mid-backup or mid-migration, or not created yet. The run writes no log row and
         // opens no context; it only says why it stopped.
         if (status.IsOpening())
+        {
+            _log.Warning("The import from the old app did not start: the library is still opening.");
             return Current with { Phase = ImportPhase.Failed, Message = "Studio's library is still opening." };
+        }
 
         if (status != DatabaseStatus.Ready)
         {
             var message = $"Studio's library could not be opened: {_database.Error}";
+            _log.Error("The import from the old app did not start: the library could not be opened.", detail: _database.Error);
             return await EndBeforeTheImporterAsync(startedAt, Current with { Phase = ImportPhase.Failed, Message = message });
         }
 
@@ -219,13 +230,15 @@ public sealed class LegacyImportService : ILegacyImportService
         catch (Exception ex)
         {
             // A cancel right after Start, or a settings file that cannot be read.
+            if (ct.IsCancellationRequested) _log.Info("The import from the old app was cancelled before it began");
+            else _log.Error("The import from the old app did not start: the settings could not be read.", ex);
             var end = ct.IsCancellationRequested
                 ? Current with { Phase = ImportPhase.Cancelled, Message = null }
                 : Current with { Phase = ImportPhase.Failed, Message = StudioDatabase.Describe(ex) };
             return await EndBeforeTheImporterAsync(startedAt, end);
         }
 
-        var importer = new LegacyImporter(_factory, _options, _settings, _batchSize) { UserWrites = _userWrites };
+        var importer = new LegacyImporter(_factory, _options, _settings, _batchSize) { UserWrites = _userWrites, Log = _log };
         var summary = await importer.RunAsync(source, new Reporter(this), () => Raise(BatchCommitted), _galleryChanged, ct);
 
         return summary.Outcome switch
@@ -264,6 +277,7 @@ public sealed class LegacyImportService : ILegacyImportService
         }
         catch (Exception ex)
         {
+            _log.Warning("The import's end could not be put on record.", exception: ex);
             return end.Phase == ImportPhase.Failed ? end : end with { Phase = ImportPhase.Failed, Message = StudioDatabase.Describe(ex) };
         }
     }
@@ -282,7 +296,7 @@ public sealed class LegacyImportService : ILegacyImportService
     /// Calls each handler on its own: one that throws (a page that went away) must not stop the import or keep the
     /// others from hearing about it.
     /// </summary>
-    private static void Raise(Action? handlers)
+    private void Raise(Action? handlers)
     {
         if (handlers is null)
             return;
@@ -293,9 +307,10 @@ public sealed class LegacyImportService : ILegacyImportService
             {
                 ((Action)handler)();
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // The import goes on; the page that threw has its own error handling.
+                _log.Warning("A page could not follow the import.", exception: ex);
             }
         }
     }

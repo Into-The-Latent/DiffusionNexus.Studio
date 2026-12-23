@@ -56,6 +56,29 @@ public class FileDragTests
         _calls.Should().BeEmpty();
     }
 
+    // ---------- the log (#99) ----------
+
+    [Fact]
+    public void Log_ADrag_SaysHowManyFiles_OrWhyNot()
+    {
+        var log = new DiffusionNexus.Studio.Tests.Support.TestLog();
+        ElectronFileDrag With(bool window = true, bool button = true, Action<string[], string>? call = null) =>
+            new(() => window, () => button, call ?? ((_, _) => { }), log.For<ElectronFileDrag>());
+
+        With().Start([@"C:\a.png", @"C:\b.png"], Picture);
+        With(window: false).Start([@"C:\a.png"], Picture);
+        With(button: false).Start([@"C:\a.png"], Picture);
+        With().Start([.. Enumerable.Range(0, 5001).Select(i => $@"C:\{i}.png")], Picture);
+        With(call: (_, _) => throw new InvalidOperationException("no bridge")).Start([@"C:\a.png"], Picture);
+
+        log.Messages.Should().Equal(
+            "2 files dragged out", "1 file not dragged out: Studio has no window", "1 file not dragged out: the mouse button was let go",
+            "5,001 files not dragged out: too many files", "1 file could not be dragged out.");
+        log.Log.Lines[0].Detail.Should().Be("C:\\a.png\nC:\\b.png");
+        log.Log.Lines[4].Detail.Should().Contain("no bridge");
+        log.NoMessageHolds("a.png");
+    }
+
     [Fact]
     public void WhenTheBridgeIsGone_NothingWasStarted()
     {

@@ -1,4 +1,7 @@
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Downloads;
 
@@ -56,6 +59,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     private readonly IReadOnlyList<IDownloadKindHandler> _handlers;
     private readonly DownloadsOptions _options;
     private readonly DownloadsFile _file;
+    private readonly DownloadLog _log;
 
     private readonly object _gate = new();
     private readonly List<Entry> _entries = [];
@@ -89,8 +93,10 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         IStudioSettingsStore settings,
         IApiKeys keys,
         IEnumerable<IDownloadKindHandler> handlers,
-        DownloadsOptions options)
+        DownloadsOptions options,
+        ILogger<DownloadQueue>? logger = null)
     {
+        _log = new DownloadLog(logger ?? NullLogger<DownloadQueue>.Instance, options.Clock);
         _transport = transport;
         _settings = settings;
         _keys = keys;
@@ -162,6 +168,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         /// <summary>Its handler is at work on the arrived file: no transfer, no slot, no pause; a removal waits for it.</summary>
         public bool HandingOver { get; set; }
 
+        /// <summary>The running transfer in the log (#99); its first end is written, whoever says it.</summary>
+        public LogStep? Step { get; set; }
     }
 
     /// <summary>
@@ -187,6 +195,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     {
         Disk("the list's file");
         var read = _file.Read();
+        _log.Read(read.List.Jobs.Count, read.Notice);
 
         // What the disk says, read before the lock: removals to finish, what each part holds, files a kill left unmarked.
         List<Entry> loaded = [];
@@ -446,6 +455,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
 
             var (message, stillPending) = await ArriveAsync(job, job.FinalPath!, job.FileSha256).ConfigureAwait(false);
+            _log.HandedOver(job, message);
             lock (_gate)
             {
                 if (!_entries.Contains(entry))
@@ -680,6 +690,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         var keys = requests.Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
         List<DownloadJob>? answer = null;
         List<Entry> handOverAgain = [];
+        List<DownloadJob> added = [];
         while (answer is null)
         {
             // Whether the done jobs with these keys still have their files: read before the lock.
@@ -696,7 +707,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 {
                     answer = new List<DownloadJob>(requests.Count);
                     foreach (var request in requests)
-                        answer.Add(AddOne(request, files, handOverAgain));
+                        answer.Add(AddOne(request, files, handOverAgain, added));
 
                     Publish();
                 }
@@ -710,6 +721,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 ct.ThrowIfCancellationRequested();
         }
 
+        _log.Added(added);
         Save();
         Raise();
 
@@ -755,7 +767,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             .All(e => files.TryGetValue(e, out var file) && string.Equals(file.Path, e.Job.FinalPath, StringComparison.Ordinal));
 
     /// <summary>The same-key rule, under the lock, on what the disk said before it.</summary>
-    private DownloadJob AddOne(DownloadRequest request, Dictionary<Entry, DoneFile> files, List<Entry> handOverAgain)
+    private DownloadJob AddOne(DownloadRequest request, Dictionary<Entry, DoneFile> files, List<Entry> handOverAgain, List<DownloadJob> added)
     {
         var existing = _entries.FirstOrDefault(e => e.Job.Request.Key == request.Key && !e.Removing);
         if (existing is not null)
@@ -767,6 +779,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
                 case DownloadState.Failed:
                     existing.Job = existing.Job with { State = DownloadState.Queued, Failure = DownloadFailureKind.None, Message = null };
+                    added.Add(existing.Job);
                     return Shown(existing);
 
                 // Its own file is still there (the size and hash it left): the done job is the answer. Its hand-over, when
@@ -796,17 +809,20 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             Guid.NewGuid(), request, DownloadState.Queued, 0, request.SizeBytes, 0, DownloadFailureKind.None, null, null,
             _options.Clock.GetUtcNow(), null);
         _entries.Add(new Entry(job));
+        added.Add(job);
         return job;
     }
 
     public void Pause(Guid id)
     {
         CancellationTokenSource? cancel = null;
+        DownloadJob job;
         lock (_gate)
         {
             if (Find(id) is not { } entry)
                 return;
 
+            job = entry.Job;
             if (entry.Job.State == DownloadState.Running && !entry.HandingOver)
             {
                 // The intent counts a version: the list says "paused" from now on (see Save), also when Studio closes
@@ -827,6 +843,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
         }
 
+        _log.Paused(job);
+
         // Saved before the transfer is stopped, as a removal is.
         Save();
         if (cancel is not null)
@@ -840,10 +858,13 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
     public void Resume(Guid id)
     {
+        DownloadJob job;
         lock (_gate)
         {
             if (Find(id) is not { } entry)
                 return;
+
+            job = entry.Job;
 
             // Still unwinding from a pause a moment ago: it goes on when the run has ended (and the list says "running" again).
             if (entry.Job.State == DownloadState.Running && entry.Stop == StopReason.Pause && !entry.HandingOver)
@@ -863,6 +884,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
         }
 
+        _log.Resumed(job);
         Save();
         Raise();
         _ = PumpAsync();
@@ -891,6 +913,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             Publish();
         }
 
+        _log.AllPaused();
         Save();
         Raise();
         cancels.ForEach(Cancel);
@@ -912,6 +935,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             Publish();
         }
 
+        _log.AllResumed();
         Save();
         Raise();
         _ = PumpAsync();
@@ -974,6 +998,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 }
             }
 
+            _log.NotRemoved(entry.Job, "It ended unexpectedly.", ex);
             Save();
             Raise();
         }
@@ -1070,7 +1095,16 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
                 Publish();
             }
 
+            _log.NotRemoved(entry.Job, sentence);
             Save();
+        }
+        else if (reason is null)
+        {
+            _log.Removed(entry.Job);
+        }
+        else
+        {
+            _log.NotRemoved(entry.Job, NotDeleted(reason));
         }
 
         Raise();
@@ -1083,6 +1117,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     private async Task RefuseRemovalAsync(Entry entry, string why)
     {
         var sentence = $"It could not be removed: the list of downloads could not be saved: {why} \"Remove\" tries again.";
+        _log.NotRemoved(entry.Job, sentence);
         CancellationTokenSource? cancel = null;
         Task? handOver = null;
         lock (_gate)
@@ -1216,6 +1251,9 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             Publish();
         }
 
+        foreach (var entry in started)
+            entry.Step = _log.Started(entry.Job);
+
         Save();
         Changed?.Invoke();
         foreach (var entry in started)
@@ -1247,6 +1285,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            entry.Step?.Stopped();
+
             // What the part holds now (the transfer saved it before it gave up), read before the lock.
             var (path, bytes) = PartOf(entry);
             StopReason stop;
@@ -1279,7 +1319,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
         catch (Exception ex)
         {
-            Fail(entry, DownloadFailureKind.Other, DownloadFailure.Text(DownloadFailureKind.Other, entry.Job.Request.Auth, ex.Message));
+            Fail(entry, DownloadFailureKind.Other, DownloadFailure.Text(DownloadFailureKind.Other, entry.Job.Request.Auth, ex.Message), ex);
         }
         finally
         {
@@ -1537,12 +1577,16 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             Publish();
         }
 
+        _log.Arrived(entry.Step, job);
+        entry.Step = null;
+
         // Saved before the handler runs: Studio closed meanwhile must never download the file a second time. The slot is
         // free from here on: the next job starts while the handler works.
         Save();
         Raise();
 
         var (message, pending) = await ArriveAsync(job, finalPath, sha256).ConfigureAwait(false);
+        _log.HandedOver(job, message);
 
         lock (_gate)
         {
@@ -1586,8 +1630,11 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
     }
 
-    private void Fail(Entry entry, DownloadFailureKind kind, string message)
+    private void Fail(Entry entry, DownloadFailureKind kind, string message, Exception? exception = null)
     {
+        _log.Failed(entry.Step, entry.Job, kind, message, exception);
+        entry.Step = null;
+
         // What the part holds, read before the lock.
         var (path, bytes) = PartOf(entry);
         lock (_gate)
@@ -1736,6 +1783,13 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// nothing of this session is then on the disk, so null.
     /// </summary>
     private string? Save()
+    {
+        var problem = SaveCore();
+        _log.Saved(problem);
+        return problem;
+    }
+
+    private string? SaveCore()
     {
         DownloadsFile.Stored list;
         long version;

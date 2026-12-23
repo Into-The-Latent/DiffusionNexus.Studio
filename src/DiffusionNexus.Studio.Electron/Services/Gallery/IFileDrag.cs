@@ -1,4 +1,6 @@
 using System.Text.Json;
+using DiffusionNexus.Studio.Core.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 
@@ -43,17 +45,19 @@ public sealed class ElectronFileDrag : IFileDrag
     private readonly Func<bool> _hasWindow;
     private readonly Func<bool> _isButtonDown;
     private readonly Action<string[], string> _call;
+    private readonly ILogger _log;
 
-    public ElectronFileDrag()
-        : this(() => ElectronDetection.HasWindow, MouseButtons.IsOneDown, CallTheHook)
+    public ElectronFileDrag(ILogger<ElectronFileDrag>? logger = null)
+        : this(() => ElectronDetection.HasWindow, MouseButtons.IsOneDown, CallTheHook, logger)
     {
     }
 
     /// <param name="hasWindow">Whether Studio has a window on the screen.</param>
     /// <param name="isButtonDown">Whether the user still holds a mouse button. Asked only when there is a window.</param>
     /// <param name="call">Gets the paths and the picture as a data URL. Tests replace it: a real drag has the user's mouse.</param>
-    internal ElectronFileDrag(Func<bool> hasWindow, Func<bool> isButtonDown, Action<string[], string> call) =>
-        (_hasWindow, _isButtonDown, _call) = (hasWindow, isButtonDown, call);
+    internal ElectronFileDrag(
+        Func<bool> hasWindow, Func<bool> isButtonDown, Action<string[], string> call, ILogger<ElectronFileDrag>? logger = null) =>
+        (_hasWindow, _isButtonDown, _call, _log) = (hasWindow, isButtonDown, call, logger ?? NullLogger<ElectronFileDrag>.Instance);
 
     public FileDragResult Start(IReadOnlyList<string> paths, byte[] picturePng)
     {
@@ -63,28 +67,40 @@ public sealed class ElectronFileDrag : IFileDrag
 
         try
         {
-            if (!_hasWindow()) return FileDragResult.NotPossible;
-            if (paths.Count > MostFiles) return FileDragResult.TooMany;
+            if (!_hasWindow()) return NotStarted(paths, "Studio has no window", FileDragResult.NotPossible);
+            if (paths.Count > MostFiles) return NotStarted(paths, "too many files", FileDragResult.TooMany);
 
             string[] files = [.. paths];
             var picture = "data:image/png;base64," + Convert.ToBase64String(picturePng);
 
             // As it is written on the way: a backslash takes two bytes there, a letter with an accent up to six.
-            if (JsonSerializer.SerializeToUtf8Bytes(files).Length + picture.Length > MostBytes) return FileDragResult.TooMany;
+            if (JsonSerializer.SerializeToUtf8Bytes(files).Length + picture.Length > MostBytes)
+                return NotStarted(paths, "the list of files is too long", FileDragResult.TooMany);
 
             // Last, right before the call (review round 1): the way here took a moment. A drag that starts with no button down is dropped at
             // once, on whatever is under the mouse by then, where the user never meant to drop anything.
-            if (!_isButtonDown()) return FileDragResult.NotPossible;
+            if (!_isButtonDown()) return NotStarted(paths, "the mouse button was let go", FileDragResult.NotPossible);
 
+            // Nothing between that question and the call: the line comes after it.
             _call(files, picture);
+            _log.Info($"{Files(paths)} dragged out", LogText.List(paths));
             return FileDragResult.Started;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // The bridge to Electron is gone.
+            _log.Warning($"{Files(paths)} could not be dragged out.", LogText.List(paths), ex);
             return FileDragResult.NotPossible;
         }
     }
+
+    private FileDragResult NotStarted(IReadOnlyList<string> paths, string why, FileDragResult result)
+    {
+        _log.Info($"{Files(paths)} not dragged out: {why}", LogText.List(paths));
+        return result;
+    }
+
+    private static string Files(IReadOnlyList<string> paths) => LogText.Count(paths.Count, "file", "files");
 
     // Never CallAsync: the hook answers nothing, and whoever waited would wait for ever.
     private static void CallTheHook(string[] files, string picture) => ElectronNET.API.Electron.HostHook.Call("dnx-start-drag", files, picture);

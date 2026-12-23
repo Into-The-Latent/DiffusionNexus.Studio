@@ -1,5 +1,8 @@
+using DiffusionNexus.Studio.Core.Logging;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Data.Store;
 
@@ -68,8 +71,10 @@ public interface IStudioDatabase
 /// taken) and the file is put back from this run's copy when the migration throws. A backup never replaces
 /// another, and nothing is pruned. Nothing is ever stamped and no column is added by hand.
 /// </summary>
-internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory, StudioDataOptions options) : IStudioDatabase
+internal sealed class StudioDatabase(
+    IDbContextFactory<StudioDbContext> factory, StudioDataOptions options, ILogger<StudioDatabase>? logger = null) : IStudioDatabase
 {
+    private readonly ILogger _log = logger ?? NullLogger<StudioDatabase>.Instance;
     private readonly string _file = Path.GetFullPath(options.DatabaseFile);
 
     // Guards the start of the opening: _opening is set while one runs or after it ended, so only one runs.
@@ -127,15 +132,19 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
     /// <summary>The opening itself. Never throws: its end is the task of <paramref name="opening"/>.</summary>
     private async Task OpenAsync(TaskCompletionSource opening, CancellationToken ct)
     {
+        var step = _log.Step("Opening the library", _file);
         SetStatus(DatabaseStatus.Opening, error: null);
         try
         {
             await CreateOrMigrateAsync(ct);
+            step.Done();
             SetStatus(DatabaseStatus.Ready, error: null);
             opening.SetResult();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            step.Stopped();
+
             // Nothing was opened: a later call may start again. The status is set before the slot is given up, both under
             // the lock: an opening that starts in the slot must never have its status overwritten by this one's end.
             lock (_gate)
@@ -149,12 +158,13 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
                 await released();
 
             // Outside the lock, like every raise: the handlers read the status as it is now.
-            Raise(Changed);
+            Raise(Changed, _log);
             opening.SetCanceled(ct);
         }
         catch (Exception ex)
         {
             // The app still starts; the pages that need the library show this message instead.
+            step.Failed(ex, _file);
             SetStatus(DatabaseStatus.Unavailable, Describe(ex));
             opening.SetResult();
         }
@@ -164,14 +174,14 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
     {
         _error = error;
         _status = status;
-        Raise(Changed);
+        Raise(Changed, _log);
     }
 
     /// <summary>
     /// Calls each handler on its own: one that throws (a page that went away) must not stop the opening or keep the
     /// others from hearing about it. The pattern of <c>LegacyImportService.Raise</c>.
     /// </summary>
-    internal static void Raise(Action? handlers)
+    internal static void Raise(Action? handlers, ILogger? log = null)
     {
         if (handlers is null)
             return;
@@ -182,16 +192,16 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
             {
                 ((Action)handler)();
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // The opening goes on; the page that threw has its own error handling.
+                log?.Warning("A page could not follow a change of the library.", exception: ex);
             }
         }
     }
 
     /// <summary>
-    /// The message and every inner message that adds something, without stack traces. The app has no log, so
-    /// this text is all that is left of a failure in the field.
+    /// The message and every inner message that adds something, without stack traces: what a page shows. The stack is in the log (#99).
     /// </summary>
     internal static string Describe(Exception error)
     {
@@ -219,23 +229,27 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
 
         if (pending.Count > 0)
         {
+            _log.Info($"The library needs {LogText.Count(pending.Count, "migration", "migrations")}", LogText.List(pending));
+
             // A brand-new file has nothing worth keeping, so it gets no backup.
             var backup = existed ? NewBackupPath(pending[0]) : null;
             if (backup is not null)
-                await CopyDatabaseAsync(_file, backup, overwrite: false, ct);
+                await MeasuredAsync("Backing up the library before its migration", backup, () => CopyDatabaseAsync(_file, backup, overwrite: false, ct), ct);
 
+            var migration = _log.Step("Migrating the library");
             try
             {
                 // Disposed before the catch runs, so its connection is back in the pool when the restore clears it.
                 await using var ctx = await factory.CreateDbContextAsync(ct);
                 await ctx.Database.MigrateAsync(ct);
+                migration.Done();
             }
-            catch (Exception migrateError) when (backup is not null)
+            catch (Exception migrateError) when (Ended(migration, migrateError, ct) && backup is not null)
             {
                 try
                 {
                     // This run's backup, never an older one: that may hold an even older state.
-                    await RestoreAsync(backup);
+                    await MeasuredAsync("Putting back the library's backup", backup, () => RestoreAsync(backup), CancellationToken.None);
                 }
                 catch (Exception restoreError)
                 {
@@ -257,7 +271,30 @@ internal sealed class StudioDatabase(IDbContextFactory<StudioDbContext> factory,
         {
             // WAL only lets reads run beside a write. Without it the migrated database still works, so it stays
             // Ready; the next start tries again.
+            _log.Warning("The library works without its write-ahead log until the next start: a read may have to wait for a write.", _file, ex);
         }
+    }
+
+    private async Task MeasuredAsync(string name, string detail, Func<Task> work, CancellationToken ct)
+    {
+        var step = _log.Step(name, detail);
+        try
+        {
+            await work();
+            step.Done(detail: detail);
+        }
+        catch (Exception ex) when (Ended(step, ex, ct))
+        {
+            throw;
+        }
+    }
+
+    /// <summary>Writes how a step ended that threw. Always true, for a filter: the exception goes on as it came.</summary>
+    private static bool Ended(LogStep step, Exception error, CancellationToken ct)
+    {
+        if (error is OperationCanceledException && ct.IsCancellationRequested) step.Stopped();
+        else step.Failed(error);
+        return true;
     }
 
     /// <summary>

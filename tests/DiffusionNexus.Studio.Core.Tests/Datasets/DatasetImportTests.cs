@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Core.Tests.Support;
 using FluentAssertions;
@@ -16,10 +17,11 @@ public sealed class DatasetImportTests : IDisposable
     private readonly FakeRecycleBin _bin = new();
     private readonly DatasetReader _reader = new();
     private readonly DatasetImport _import;
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
     public DatasetImportTests()
     {
-        _import = new DatasetImport(new DatasetEditor(_reader, _bin), _temp.Root);
+        _import = new DatasetImport(new DatasetEditor(_reader, _bin), _temp.Root, _log.For<DatasetImport>());
         _folder.Folder(@"set\V1");
     }
 
@@ -29,6 +31,39 @@ public sealed class DatasetImportTests : IDisposable
         _source.Dispose();
         _temp.Dispose();
         _bin.Dispose();
+    }
+
+    // ---------- the log (#99) ----------
+
+    [Fact]
+    public async Task Log_AnImport_SaysWhatWasPlannedAndWhatCame()
+    {
+        File.WriteAllText(_source.PathOf("secret name.png"), "a");
+        File.WriteAllText(_source.PathOf("broken.zip"), "no archive");
+
+        await Add(_source.PathOf("secret name.png"), _source.PathOf("broken.zip"), _source.PathOf("not there.png"));
+
+        var planned = _log.Line("Looking at files for a dataset: done in * (1 new, 0 with a name that is taken, 0 captions alone, 0 left out, 2 not readable)");
+        planned.Level.Should().Be(LineLevel.Warning);
+        planned.Detail.Should().Contain("broken.zip: ").And.Contain("not there.png: not there");
+        _log.Line("Adding files to a dataset: done in * (1 added, 0 replaced, 0 ignored, 0 failed)").Should().Match<LogLine>(
+            l => l.Level == LineLevel.Info && l.Detail!.EndsWith("V1"));
+        _log.NoMessageHolds("secret", "broken", "V1");
+    }
+
+    [Fact]
+    public async Task Log_AFileThatCannotBeAdded_IsNamedInTheDetail()
+    {
+        var path = _source.PathOf("secret name.png");
+        File.WriteAllText(path, "a");
+        using var plan = await Plan(path);
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            await _import.RunAsync(Version, plan, progress: null);
+
+        var line = _log.Line("Adding files to a dataset: done in * (0 added, 0 replaced, 0 ignored, 1 failed)");
+        line.Level.Should().Be(LineLevel.Warning);
+        line.Detail.Should().Contain("secret name.png: ");
+        _log.NoMessageHolds("secret");
     }
 
     private DatasetVersion Version => _reader.Read(_folder.Root, "set")!.Versions.Single();

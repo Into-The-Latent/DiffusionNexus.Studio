@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Data.Tests.Support;
 using FluentAssertions;
@@ -12,6 +13,7 @@ public class StudioDatabaseTests : IDisposable
 {
     private readonly TempDir _dir = new();
     private readonly List<ServiceProvider> _providers = [];
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
     public void Dispose()
     {
@@ -30,6 +32,7 @@ public class StudioDatabaseTests : IDisposable
     {
         var provider = new ServiceCollection()
             .AddStudioData(new StudioDataOptions(databaseFile ?? DbFile, _dir.File("thumbnails")))
+            .AddSingleton<Microsoft.Extensions.Logging.ILogger<StudioDatabase>>(_log.For<StudioDatabase>())
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         _providers.Add(provider);
         return provider;
@@ -163,6 +166,59 @@ public class StudioDatabaseTests : IDisposable
         (await ScalarAsync(backup, "SELECT Added FROM LegacyImports")).Should().Be("5");
         (await ScalarAsync(DbFile, "SELECT Added || ',' || GalleryChecks FROM LegacyImports")).Should().Be("5,0");
         (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM GalleryMarks")).Should().Be("0");
+    }
+
+    // ---------- the log (#99) ----------
+
+    [Fact]
+    public async Task Log_ANewLibrary_SaysTheMigrationsAndTheTime()
+    {
+        await InitializedAsync();
+
+        _log.Line("The library needs * migrations").Detail.Should().Contain("_AddGalleryChecksAndMarks");
+        _log.Line("Migrating the library: done in *").Level.Should().Be(LineLevel.Info);
+        _log.Line("Opening the library: started").Detail.Should().Be(DbFile);
+        _log.Line("Opening the library: done in *").Level.Should().Be(LineLevel.Info);
+        _log.Messages.Should().NotContain(m => m.Contains("Backing up"));
+        _log.NoMessageHolds("studio.db", "_Add");
+    }
+
+    [Fact]
+    public async Task Log_AFailedMigration_SaysTheBackupTheReasonAndTheRestore()
+    {
+        var migrationId = await PendingMigrationThatFailsAsync();
+
+        var database = await InitializedAsync();
+
+        _log.Line("Backing up the library before its migration: done in *").Detail.Should().EndWith($"studio.db.before-{migrationId}.bak");
+        _log.Line("Migrating the library: failed after *").Should().Match<LogLine>(l => l.Level == LineLevel.Error && l.Detail!.Contains("Exception"));
+        _log.Line("Putting back the library's backup: done in *").Level.Should().Be(LineLevel.Info);
+        var failed = _log.Line("Opening the library: failed after *");
+        failed.Detail.Should().Contain(database.Error).And.Contain("   at ", "the page shows the sentence, the log the stack");
+        _log.NoMessageHolds("studio.db", migrationId);
+    }
+
+    [Fact]
+    public async Task Log_AFileThatIsNoDatabase_SaysWhy()
+    {
+        await File.WriteAllTextAsync(DbFile, "this is no database, and it is long enough to be looked at");
+
+        await InitializedAsync();
+
+        _log.Line("Opening the library: failed after *").Detail.Should().Contain("studio.db").And.Contain("not a database");
+        _log.NoMessageHolds("studio.db");
+    }
+
+    [Fact]
+    public async Task Log_APageThatThrowsAtTheChange_IsAWarning()
+    {
+        var database = Container().GetRequiredService<IStudioDatabase>();
+        database.Changed += () => throw new InvalidOperationException("Fixture: a page that went away.");
+
+        await database.InitializeAsync();
+
+        _log.Log.Lines.Where(l => l.Message == "A page could not follow a change of the library.").Should().HaveCount(2)
+            .And.OnlyContain(l => l.Level == LineLevel.Warning && l.Detail!.Contains("went away"));
     }
 
     [Fact]

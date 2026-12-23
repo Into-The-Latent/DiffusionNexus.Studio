@@ -22,6 +22,7 @@ public sealed partial class DownloadQueueTests : IDisposable
     private readonly FakeHandler _handler = new();
     private readonly FakeClock _clock = new();
     private readonly List<DownloadQueue> _queues = [];
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
     private int _limit = 2;
     private Func<string, long?> _freeSpace = _ => 1_000_000 * MB;
@@ -45,6 +46,9 @@ public sealed partial class DownloadQueueTests : IDisposable
 
         // Switched on for the whole project (DiskUnderLockGuard): no queue asked the disk while it held its lock.
         DiskUnderLockGuard.AssertNone();
+
+        // Whatever a test does, no line of the log names a download outside its detail (#99).
+        if (_log.Log.Lines.Count > 0) _log.NoMessageHolds("Plastic", ".safetensors", "civitai");
 
         try { Directory.Delete(_root, recursive: true); }
         catch (IOException) { }
@@ -71,7 +75,7 @@ public sealed partial class DownloadQueueTests : IDisposable
             Saved = path => _saved?.Invoke(path),
             BeforeSave = path => _beforeSave?.Invoke(path),
             HeldFileRetry = _heldRetry,
-        });
+        }, _log.For<DownloadQueue>());
         _queues.Add(queue);
         return queue;
     }

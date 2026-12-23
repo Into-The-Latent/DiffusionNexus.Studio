@@ -43,7 +43,9 @@ public sealed class GallerySessionTests : IDisposable
     }
 
     private GallerySession NewSession(IGalleryList list) =>
-        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, _clock);
+        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, _clock, _log.For<GallerySession>());
+
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
     private IEnumerable<string> Titles => _session.View!.Items.Select(i => i.Title);
 
@@ -3195,6 +3197,12 @@ public sealed class GallerySessionTests : IDisposable
         (_session.MovedTo(a), _session.MovedTo(b)).Should().Be((Robot, null));
         _session.IsInRecycleBin(a).Should().BeTrue();
         File.Exists(b.Key).Should().BeTrue();
+
+        // #99: how many, and in the detail which.
+        var line = _log.Line("The originals of a move into a dataset: 2 asked, 1 moved to the Recycle Bin, 1 refused, 0 left");
+        line.Level.Should().Be(DiffusionNexus.Studio.Core.Logging.LineLevel.Warning);
+        line.Detail.Should().Be($"Into: Robot\nRefused: {b.Key}");
+        _log.NoMessageHolds("Robot", "a.png", "b.png");
     }
 
     [Fact]

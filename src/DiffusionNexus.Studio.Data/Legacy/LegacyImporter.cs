@@ -1,9 +1,13 @@
+using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Data.Store.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Data.Legacy;
 
@@ -40,6 +44,9 @@ internal sealed class LegacyImporter(
     /// <summary>The user's own writes, which go before the next batch.</summary>
     internal UserWrites UserWrites { get; init; } = new();
 
+    /// <summary>Where the run says what it does: each phase with its counts and its time, and the end (#99).</summary>
+    internal ILogger Log { get; init; } = NullLogger.Instance;
+
     /// <summary>
     /// Runs the import and returns what it did, also when it failed or was cancelled: the batches saved by then stay,
     /// and the counts are what was saved. Throws only when the run's own <c>LegacyImports</c> row cannot be written.
@@ -64,8 +71,14 @@ internal sealed class LegacyImporter(
         // folder is stale.
         SweepStaleSnapshots();
 
+        // The phase it is in, for the line at its end: one failure is one error in the log.
+        var import = Log.Step("The import from the old app", sourcePath, startLevel: LogLevel.Information);
+        var during = "copying the old database";
+        Exception? cause = null;
+
         try
         {
+            var phase = Log.Step("Copying the old database");
             progress.Report(new ImportProgress(ImportPhase.CopyingDatabase, 0, 0, null));
             var snapshot = await CopyAsync(sourcePath, snapshotFolder, ct);
 
@@ -75,13 +88,24 @@ internal sealed class LegacyImporter(
             // run reports knows how many models there are.
             var ids = await legacy.Models.OrderBy(m => m.Id).Select(m => m.Id).ToListAsync(ct);
             run.Total = ids.Count;
+            phase.Done(LogText.Count(run.Total, "model in it", "models in it"));
 
             // A failing settings step fails the run here, before any model is brought over; a retry starts again.
             progress.Report(new ImportProgress(ImportPhase.ImportingSettings, run.Done, run.Total, null));
+            during = "bringing over the settings";
+            phase = Log.Step("Bringing over the settings");
             settingsWritten = await ImportSettingsAsync(legacy, ct);
+            phase.Done($"{settingsWritten.Count} new", LogText.List(settingsWritten));
 
+            during = "bringing over the models";
+            phase = Log.Step("Bringing over the models");
             await ImportModelsAsync(legacy, ids, run, progress, batchCommitted, ct);
+            phase.Done(ModelCounts(run));
+
+            during = "bringing over the gallery's ratings and marks";
+            phase = Log.Step("Bringing over the gallery's ratings and marks");
             await ImportGalleryAsync(snapshot, run, progress, galleryChanged, ct);
+            phase.Done(LogText.Count(run.GalleryRatings, "rating", "ratings"));
             outcome = ImportOutcomes.Completed;
         }
         catch (Exception) when (ct.IsCancellationRequested)
@@ -93,10 +117,19 @@ internal sealed class LegacyImporter(
         {
             outcome = ImportOutcomes.Failed;
             error = StudioDatabase.Describe(ex);
+            cause = ex;
         }
         finally
         {
             DeleteFolder(snapshotFolder);
+        }
+
+        var counts = $"{ModelCounts(run)}, {LogText.Count(run.GalleryRatings, "rating", "ratings")}";
+        switch (outcome)
+        {
+            case ImportOutcomes.Completed: import.Done(counts); break;
+            case ImportOutcomes.Cancelled: import.Stopped($"while {during}; {counts}"); break;
+            default: import.Failed(cause, sourcePath, $"while {during}; {counts}"); break;
         }
 
         var summary = new ImportRunSummary(
@@ -105,6 +138,10 @@ internal sealed class LegacyImporter(
         await WriteRunAsync(factory, summary);
         return summary;
     }
+
+    private static string ModelCounts(RunCounts run) => string.Join(", ",
+        LogText.Count(run.Added, "model added", "models added"), LogText.Count(run.Skipped, "skipped", "skipped"),
+        LogText.Count(run.Pictures, "picture", "pictures"), LogText.Count(run.Thumbnails, "preview", "previews"));
 
     /// <summary>Copies the old database and checks the copy has every column the import reads. Returns the copy.</summary>
     private static async Task<string> CopyAsync(string sourcePath, string snapshotFolder, CancellationToken ct)

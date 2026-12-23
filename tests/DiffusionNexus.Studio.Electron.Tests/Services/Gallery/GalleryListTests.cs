@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services.Gallery;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -18,14 +19,66 @@ public sealed class GalleryListTests : IDisposable
     private readonly FixtureBin _bin = new();
     private readonly FakeGalleryMarks _marks = new();
     private readonly GalleryList _list;
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
     public GalleryListTests()
     {
         _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
-        _list = new GalleryList(_settings, _folders, _bin, _marks);
+        _list = new GalleryList(_settings, _folders, _bin, _marks, _log.For<GalleryList>());
     }
 
     public void Dispose() => _fixture.Dispose();
+
+    // ---------- the log (#99) ----------
+
+    [Fact]
+    public async Task Log_ALook_SaysWhatItFound_AndTheFoldersAreADetail()
+    {
+        _fixture.Picture("secret name.png");
+        _fixture.Video("clip.mp4");
+        var away = Path.Combine(_fixture.Root, "not there");
+        _settings.Settings = GalleryFixture.SettingsWith([new FolderSetting(_fixture.Root, true), new(away, true)]);
+
+        await _list.RefreshAsync();
+
+        _log.Line("Looking at the gallery folders: started").Level.Should().Be(LineLevel.Debug);
+        var line = _log.Line("Looking at the gallery folders: done in * (1 picture, 1 video, 1 folder not read)");
+        line.Level.Should().Be(LineLevel.Info);
+        line.Detail.Should().Contain(_fixture.Root).And.Contain($"Not read: {away}");
+        _log.NoMessageHolds("secret", "clip", "not there");
+    }
+
+    [Fact]
+    public async Task Log_ALookThatFails_HasTheReasonAsDetail()
+    {
+        var list = new GalleryList(_settings, _folders, _bin, _marks, _ => throw new IOException(@"X:\secret name broke"), logger: _log.For<GalleryList>());
+
+        await list.RefreshAsync();
+
+        _log.Line("Looking at the gallery folders: failed after *").Should().Match<LogLine>(
+            l => l.Level == LineLevel.Error && l.Detail!.Contains("secret name broke") && l.Detail.Contains("IOException"));
+        _log.NoMessageHolds("secret");
+    }
+
+    // The reason of each refusal was thrown away before.
+    [Fact]
+    public async Task Log_ADeletion_CountsAndSaysWhyEachWasRefused()
+    {
+        var (a, b, c, d) = (_fixture.Picture("a.png"), _fixture.Picture("b.png"), _fixture.Picture("c.png"), _fixture.Picture("d.png"));
+        _bin.Refused.Add("b.png");
+        _bin.Broken.Add("c.png");
+        await _list.RefreshAsync();
+        File.Delete(d);
+        Directory.CreateDirectory(d);
+
+        await _list.DeleteAsync([a, b, c, d]);
+
+        _log.Line("Moving files to the Recycle Bin: started").Detail.Should().Contain(a);
+        var line = _log.Line("Moving files to the Recycle Bin: done in * (4 asked, 1 taken, 3 refused)");
+        line.Level.Should().Be(LineLevel.Warning);
+        line.Detail.Should().Be($"{b}: the Recycle Bin did not take it\n{c}: The bridge is gone.\n{d}: a folder has this name now");
+        _log.NoMessageHolds("a.png", "b.png", "c.png");
+    }
 
     private static IEnumerable<string> Names(GalleryListState state) => state.Files.Select(f => f.Media.Name);
 

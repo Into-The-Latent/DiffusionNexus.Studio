@@ -6,6 +6,7 @@ using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Downloads.Waitlist;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace DiffusionNexus.Studio.Downloads;
 
@@ -49,7 +50,8 @@ public static class DownloadsServiceCollectionExtensions
                 sp.GetRequiredService<IStudioSettingsStore>(),
                 sp.GetRequiredService<IApiKeys>(),
                 sp.GetServices<IDownloadKindHandler>(),
-                new DownloadsOptions(StudioPaths.DownloadsFile));
+                new DownloadsOptions(StudioPaths.DownloadsFile),
+                sp.GetService<ILogger<DownloadQueue>>());
 
             // A LoRA that arrived while Studio's library could not take it goes in as soon as the library is open, in the
             // same session. Both singletons: never unsubscribed.

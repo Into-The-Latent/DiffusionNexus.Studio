@@ -47,7 +47,8 @@ public static class HostServiceCollectionExtensions
         // each other in it.
         services.AddSingleton<DatasetReader>();
         services.AddSingleton<DatasetEditor>();
-        services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder));
+        services.AddSingleton(sp => new DatasetImport(
+            sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder, sp.GetRequiredService<ILogger<DatasetImport>>()));
         services.AddSingleton<DatasetExport>();
         services.AddSingleton<IDatasetList, DatasetList>();
         services.AddSingleton<DatasetMediaKeys>();
@@ -118,14 +119,20 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<IClipboard>(_ => ElectronDetection.IsActive ? new ElectronClipboard() : new NullClipboard());
 
         // Dragging files out of the Gallery into another program (#81): Electron's own drag, and the picture beside the mouse.
-        services.AddSingleton<IFileDrag>(_ => ElectronDetection.IsActive ? new ElectronFileDrag() : new NullFileDrag());
+        services.AddSingleton<IFileDrag>(sp => ElectronDetection.IsActive
+            ? new ElectronFileDrag(sp.GetRequiredService<ILogger<ElectronFileDrag>>())
+            : new NullFileDrag());
         services.AddSingleton(sp => new DragPicture(sp.GetRequiredService<DatasetPreviews>(), sp.GetRequiredService<TimeProvider>()));
 
         // Show in Explorer, open on Civitai, pick the old database: Electron's, or nothing outside it.
-        services.AddSingleton<IDesktopShell>(_ => ElectronDetection.IsActive ? new ElectronDesktopShell() : new NullDesktopShell());
+        services.AddSingleton<IDesktopShell>(sp => ElectronDetection.IsActive
+            ? new ElectronDesktopShell(sp.GetRequiredService<ILogger<ElectronDesktopShell>>())
+            : new NullDesktopShell());
 
         // How Studio deletes the user's files: to the Recycle Bin or not at all.
-        services.AddSingleton<IRecycleBin>(_ => ElectronDetection.IsActive ? new ElectronRecycleBin() : new NullRecycleBin());
+        services.AddSingleton<IRecycleBin>(sp => ElectronDetection.IsActive
+            ? new ElectronRecycleBin(sp.GetRequiredService<ILogger<ElectronRecycleBin>>())
+            : new NullRecycleBin());
 
         // EF Core writes every SQL command to the log at Information, and one import of a real library runs
         // tens of thousands of them (279,000 log lines in the check of 2026-12-11). Nobody reads that stream
