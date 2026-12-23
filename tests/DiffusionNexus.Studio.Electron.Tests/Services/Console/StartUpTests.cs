@@ -36,7 +36,10 @@ public sealed class StartUpTests : IDisposable
 
     private string Written()
     {
-        using var stream = new FileStream(Directory.GetFiles(_folder).Single(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        // The folder is there a moment before the file.
+        if (!Directory.Exists(_folder) || Directory.GetFiles(_folder) is not [var file]) return "";
+
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         return new StreamReader(stream).ReadToEnd();
     }
 
@@ -126,8 +129,10 @@ public sealed class StartUpTests : IDisposable
         _uncaught.OnUnobserved(null, args);
 
         args.Observed.Should().BeFalse();
-        (_log.Log.Warnings, _log.Log.Errors).Should().Be((1, 0), "nothing the user asked for failed");
-        for (var i = 0; i < 100 && !(Directory.Exists(_folder) && Written().Contains("secret name")); i++) await Task.Delay(20);
+
+        // Not by the counts: .NET tells this listener of what other tests left behind, too.
+        _log.Log.Lines.Single(l => l.Detail?.Contains("secret name") == true).Level.Should().Be(LineLevel.Warning, "nothing the user asked for failed");
+        for (var i = 0; i < 250 && !Written().Contains("secret name"); i++) await Task.Delay(20);
         Written().Should().Contain("WRN [UncaughtErrors] Work in the background failed, and nobody waited for it.").And.Contain(@"X:\secret name.png");
         _log.NoMessageHolds("secret");
     }
