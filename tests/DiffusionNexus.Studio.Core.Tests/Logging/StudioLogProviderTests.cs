@@ -163,6 +163,16 @@ public class StudioLogProviderTests
         Line.Detail.Should().EndWith("… (cut)").And.NotContain("aaa");
     }
 
+    [Fact]
+    public void AHugeMessage_IsSaidToBeCut()
+    {
+        Logger().Info(new string('a', LogSecrets.LongestText + 1), "x");
+        Logger().Info(new string('a', LogSecrets.LongestText), "x");
+
+        _log.Lines[0].Message.Should().EndWith("a … (cut)");
+        _log.Lines[1].Message.Should().EndWith("aa");
+    }
+
     // Windows' event log and the console listen too: Studio's names are not theirs.
     [Fact]
     public void AnotherListener_IsGivenTheMessageAlone()

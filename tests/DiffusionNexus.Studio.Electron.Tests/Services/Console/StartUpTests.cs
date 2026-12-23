@@ -47,8 +47,8 @@ public sealed class StartUpTests : IDisposable
     [Fact]
     public void BeginLog_StartsTheFile_AndSaysTheVersionAndTheFolder()
     {
-        StartUp.BeginLog(_services, @"X:\data of somebody", ["/electronPort=8000", "/electronAuthToken=s3cr3t-token"]);
-        _log.For<StartUpTests>().Info("Refused", "by s3cr3t-token");
+        StartUp.BeginLog(_services, @"X:\data of somebody", ["/electronPort=8000", "/electronAuthToken=s3cr3t-token-016"]);
+        _log.For<StartUpTests>().Info("Refused", "by s3cr3t-token-016");
         _file.Flush();
 
         var line = _log.Line("DiffusionNexus Studio * is starting");

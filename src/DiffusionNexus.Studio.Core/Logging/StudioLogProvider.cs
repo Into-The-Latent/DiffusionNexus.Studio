@@ -88,6 +88,7 @@ public sealed class StudioLogProvider(StudioLog log, LogSecrets secrets, TimePro
     {
         var line = LevelOf(level);
         var message = note is null ? ForeignMessage(category, line) : OneLine(secrets.Redact(note.Message));
+        if (note?.Message.Length > LogSecrets.LongestText) message += " … (cut)";
         var whole = Joined(note is null ? text : note.Detail, note?.Exception ?? exception);
         var detail = secrets.Redact(whole);
 

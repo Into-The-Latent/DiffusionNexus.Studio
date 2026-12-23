@@ -81,15 +81,46 @@ public class LogSecretsTests
         _secrets.Redact(new string('.', LogSecrets.LongestText)).Should().HaveLength(LogSecrets.LongestText, "that one is not cut");
     }
 
+    // Nobody registered this one, and cut through it has no shape any more.
     [Theory]
-    [InlineData("/electronAuthToken=s3cr3t-token")]
-    [InlineData("--electronauthtoken=s3cr3t-token")]
-    [InlineData("/electronAuthToken=\"s3cr3t-token\"")]
+    [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r")]
+    [InlineData("hf_ABCDEFGHIJKLMNOPQRSTUVWXYZ")]
+    public void AnUnknownKeyThatLiesAcrossTheCut_LeavesNothingOfItself(string key)
+    {
+        for (var before = 1; before < key.Length; before++)
+            _secrets.Redact(new string('.', LogSecrets.LongestText - before - 1) + " " + key).Should().NotContainAny("e", "h", "A");
+    }
+
+    [Theory]
+    [InlineData("/electronAuthToken=true")]
+    [InlineData("/electronAuthToken=")]
+    [InlineData("/electronAuthToken=\" 0123456789abcde \"")]
+    public void WhatIsTooShortForElectronsToken_IsNotRegistered(string argument)
+    {
+        _secrets.RegisterFrom([argument]);
+
+        _secrets.Redact("true, 0123456789abcde").Should().Be("true, 0123456789abcde");
+    }
+
+    [Theory]
+    [InlineData("/electronAuthToken=s3cr3t-token-016")]
+    [InlineData("--electronauthtoken=s3cr3t-token-016")]
+    [InlineData("/electronAuthToken=\"s3cr3t-token-016\"")]
     public void ElectronsToken_IsKnownByItsValue(string argument)
     {
         _secrets.RegisterFrom(["C:\\Studio.exe", "/electronPort=8000", argument]);
 
-        _secrets.Redact("refused s3cr3t-token at port 8000").Should().Be("refused *** at port 8000");
+        _secrets.Redact("refused s3cr3t-token-016 at port 8000").Should().Be("refused *** at port 8000");
+    }
+
+    // The registered half is hidden first: the pattern must not take what is left for something hidden.
+    [Fact]
+    public void WhatStandsBehindARegisteredValue_GoesWithIt()
+    {
+        _secrets.Register("abc123def");
+
+        _secrets.Redact("{\"Authorization\": abc123def S3CTAIL}").Should().Be("{\"Authorization\": ***");
+        _secrets.Redact("{\"Authorization\": abc123def, \"a\": 1}").Should().Be("{\"Authorization\": ***, \"a\": 1}");
     }
 
     [Fact]

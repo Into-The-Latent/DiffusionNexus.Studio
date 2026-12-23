@@ -22,6 +22,9 @@ public sealed partial class LogSecrets
     /// </summary>
     public const int LongestText = 1_000_000;
 
+    // Electron.NET sends 32 hexadecimal characters. "true" is no token, and hiding it would leave no line readable.
+    private const int ShortestElectronToken = 16;
+
     // At least so much goes from the end of a text that was cut.
     private const int LongestRest = 512;
 
@@ -84,7 +87,10 @@ public sealed partial class LogSecrets
         foreach (var argument in arguments)
         {
             var option = argument.TrimStart('/', '-');
-            if (option.StartsWith(name, StringComparison.OrdinalIgnoreCase)) Register(option[name.Length..].Trim('"'));
+            if (!option.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
+
+            var token = option[name.Length..].Trim('"').Trim();
+            if (token.Length >= ShortestElectronToken) Register(token);
         }
     }
 
