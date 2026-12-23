@@ -3168,4 +3168,46 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task<GalleryListState> RefreshAsync(CancellationToken ct = default) => Task.FromResult(Current);
     }
+
+    // ---------- the originals of files that were moved into a dataset (#80) ----------
+
+    private static readonly GalleryTarget Robot = new("Robot", 2, IsNsfw: false);
+
+    // The viewer asks why its picture left in the moment it leaves, which is before the call returns.
+    [Fact]
+    public async Task OriginalsThatAreTakenAway_AreKnownToBeInTheDataset_FromTheMomentTheyLeave()
+    {
+        _fixture.Picture("a.png");
+        _fixture.Picture("b.png");
+        await _session.StartAsync();
+        var (a, b) = (_session.View!.Items.Single(i => i.Title == "a.png"), _session.View.Items.Single(i => i.Title == "b.png"));
+        _bin.Refused.Add("b.png");
+        List<GalleryTarget?> asked = [];
+        _session.Changed += () => { if (!_session.IsListed(a)) asked.Add(_session.MovedTo(a)); };
+
+        var result = await _session.TakeOriginalsAwayAsync([a, b], Robot);
+
+        (result.Moved, result.Refused.Single()).Should().Be((1, b));
+        asked.Should().NotBeEmpty().And.OnlyContain(t => t == Robot);
+        (_session.MovedTo(a), _session.MovedTo(b)).Should().Be((Robot, null));
+        _session.IsInRecycleBin(a).Should().BeTrue();
+        File.Exists(b.Key).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AnOriginalThatIsHidden_IsNotTakenAway()
+    {
+        _marks.Mark(_fixture.Picture("night.png"), true);
+        _fixture.Picture("a.png");
+        await _session.StartAsync();
+        await Wait.Until(() => _session.View!.Knowledge.IsKnown, "the library's answer");
+        var items = _session.View!.Items;
+        _mode.Mode = ContentMode.Sfw;
+
+        var result = await _session.TakeOriginalsAwayAsync(items, Robot);
+
+        (result.Moved, result.Refused.Count).Should().Be((1, 0));
+        _bin.Asked.Should().ContainSingle().Which.Should().EndWith("a.png");
+        _session.MovedTo(items.Single(i => i.Title == "night.png")).Should().BeNull();
+    }
 }

@@ -68,6 +68,22 @@ public sealed record GalleryView(
     IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, GalleryFiltered Filtered, GalleryViewSetting Choices, string Search,
     IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites, int Blurred);
 
+/// <summary>The version of a dataset that gallery files went into (#80).</summary>
+/// <param name="IsNsfw">SFW mode hides it, and nothing may name it there.</param>
+public sealed record GalleryTarget(string Dataset, int Version, bool IsNsfw);
+
+/// <summary>What became of originals whose copies are in a dataset.</summary>
+/// <param name="Moved">How many are not in the gallery any more.</param>
+/// <param name="Refused">Those the Recycle Bin did not take. What was not tried, because it was hidden or the user stopped, is in neither.</param>
+public sealed record GalleryMoveResult(int Moved, IReadOnlyList<GalleryItem> Refused);
+
+/// <summary>What the page says after files were added to a dataset.</summary>
+/// <param name="Problems">What went wrong, each as a sentence.</param>
+/// <param name="Address">The dataset's page with that version open; null while SFW mode hides it.</param>
+/// <param name="Arrived">How many of the files are in the version now.</param>
+/// <param name="WasMove">Their originals were to go.</param>
+public sealed record GalleryAdded(string Message, IReadOnlyList<string> Problems, string? Address, int Arrived, bool WasMove);
+
 /// <summary>
 /// The Gallery page's state in one window (#74, scoped): the layout, the toolbar's choices, the selection, the items and what the
 /// content mode (#75), the filters and the search (#76) leave of them, in order. It lives as long as the window, so leaving the
@@ -516,6 +532,46 @@ public sealed class GallerySession(
     {
         ArgumentNullException.ThrowIfNull(item);
         return modes.Mode == ContentMode.Sfw && (!_knowledge.IsKnown || item.WhyNotKnown is not null || item.Verdict.IsNsfw);
+    }
+
+    // Where the files went that this window moved into a dataset (#80), from before their originals are deleted, as _sentToBin. Under the lock.
+    private readonly Dictionary<GalleryItem, GalleryTarget> _movedTo = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// The second half of a move into a dataset (#80): these files are in <paramref name="target"/> now, and their originals go to the Recycle
+    /// Bin. It is <see cref="DeleteAsync"/> with all its rules, so an original that SFW mode or a filter hides by now stays. On the window's
+    /// own thread.
+    /// </summary>
+    /// <param name="items">Only files that have arrived.</param>
+    public async Task<GalleryMoveResult> TakeOriginalsAwayAsync(
+        IReadOnlyList<GalleryItem> items, GalleryTarget target, IProgress<FileProgress>? progress = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(target);
+
+        lock (_gate)
+        {
+            foreach (var item in items) _movedTo[item] = target;
+        }
+
+        try
+        {
+            var refused = await DeleteAsync(items, progress, ct);
+            return new GalleryMoveResult(items.Count(i => !IsListed(i)), refused);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                foreach (var item in items.Where(IsListed)) _movedTo.Remove(item);
+            }
+        }
+    }
+
+    /// <summary>The dataset this window moved the file into; null: none. Asked of one that is not listed any more.</summary>
+    public GalleryTarget? MovedTo(GalleryItem item)
+    {
+        lock (_gate) return _movedTo.GetValueOrDefault(item);
     }
 
     private sealed class Counted(Action<int> report) : IProgress<int>

@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
@@ -84,4 +85,34 @@ internal static class GalleryWords
         return $"{LibraryText.Count(count, "file", "files")} could not be moved to the Recycle Bin and {(count == 1 ? "is" : "are")} still in your gallery"
             + (said.Count == 0 ? "." : $": {string.Join(", ", said)}{more}");
     }
+
+    // ---------- adding to a dataset (#80) ----------
+
+    /// <summary>"V3 (12 pictures and 1 video)", for the dropdown.</summary>
+    public static string VersionText(DatasetVersion version) =>
+        $"V{version.Number} ({(version.Media == 0 ? "empty" : GalleryPage.CountText(version.Pictures, version.Videos, " and "))})";
+
+    /// <summary>Why the version the files go into will be marked.</summary>
+    public static string WillBeMarkedText(int nsfw, int all) =>
+        $"This version will be marked NSFW, because {(all == 1 ? "the file is" : $"{LibraryText.Number(nsfw)} of the files {(nsfw == 1 ? "is" : "are")}")}.";
+
+    /// <summary>"12 added · 1 ignored · 11 moved to the Recycle Bin".</summary>
+    /// <param name="imported">What the import said.</param>
+    /// <param name="thereAlready">How many files were to be moved to where they are.</param>
+    public static string AddedText(string imported, int moved, int thereAlready) => string.Join(" · ", new[]
+    {
+        imported.Length == 0 ? "Nothing added" : imported,
+        moved > 0 ? $"{LibraryText.Number(moved)} moved to the Recycle Bin" : null,
+        thereAlready > 0 ? $"{LibraryText.Number(thereAlready)} in this version already" : null
+    }.OfType<string>());
+
+    /// <summary>Of files that were to be moved, and whose originals nobody tried to delete: SFW mode or a filter hid them, or the user stopped.</summary>
+    public static string StillInGalleryText(int count) =>
+        $"{LibraryText.Count(count, "file", "files")} {(count == 1 ? "is" : "are")} in the dataset and still in your gallery.";
+
+    /// <summary>What the viewer says of its picture, unless that was moved. No name of the dataset: the note may outlast a switch to SFW mode.</summary>
+    public static string AddedInViewerText(string title, bool isAdded, bool wasToMove) =>
+        !isAdded ? $"{title} was not added to the dataset."
+        : wasToMove ? $"{title} was added to the dataset, and is still in your gallery."
+        : $"{title} was added to the dataset.";
 }

@@ -25,7 +25,7 @@
             </select>
         </label>
     </div>
-    <label class="dlg-check"><input type="checkbox" @bind="_nsfw" /> Contains NSFW content</label>
+    <label class="dlg-check"><input type="checkbox" checked="@IsNsfw" disabled="@MustBeNsfw" @onchange="e => _nsfw = e.Value is true" /> Contains NSFW content</label>
 </Dialog>
 
 @code {
@@ -40,6 +40,9 @@
 
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
+    /// <summary>What goes into it is NSFW (#80): the tick is set and cannot be taken away.</summary>
+    [Parameter] public bool MustBeNsfw { get; set; }
+
     private Dialog? _dialog;
     private string _name = "";
     private bool _touched;
@@ -47,6 +50,8 @@
     private DatasetType _type = DatasetType.Image;
     private bool _nsfw;
     private string? _error;
+
+    private bool IsNsfw => MustBeNsfw || _nsfw;
 
     private string? Reason => DatasetNames.WhyNot(_name.Trim(), Taken);
 
@@ -65,7 +70,7 @@
     {
         try
         {
-            await OnCreated.InvokeAsync(await Editor.CreateAsync(Root, _name.Trim(), _category, _type, _nsfw));
+            await OnCreated.InvokeAsync(await Editor.CreateAsync(Root, _name.Trim(), _category, _type, IsNsfw));
         }
         catch (DatasetFileException ex)
         {

@@ -83,6 +83,13 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         ];
     }
 
+    /// <summary>Why a dataset cannot get another version, as the sentence <see cref="AddVersionAsync"/> refuses with; null when it can.</summary>
+    public static string? WhyNoNewVersion(Dataset dataset)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+        return dataset.SettingsError is { } error ? $"{error} A new version needs it." : null;
+    }
+
     /// <summary>
     /// Adds a version after the highest one and returns its number. It gets its name when it is complete: one that is
     /// cancelled or fails leaves nothing behind.
@@ -98,7 +105,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         return LockedAsync(dataset.Folder, () =>
         {
             var now = ReadAgain(dataset);
-            if (now.SettingsError is { } error) throw new DatasetFileException($"{error} A new version needs it.");
+            if (WhyNoNewVersion(now) is { } reason) throw new DatasetFileException(reason);
 
             // The version as it is on disk now: its folder changes when an old dataset gets its "V1".
             var source = copy is null ? null : Find(now, copy.From.Number);
