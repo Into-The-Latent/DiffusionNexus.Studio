@@ -68,7 +68,14 @@ public sealed class ImportPlan : IDisposable
 /// <param name="Replaced">Pictures and captions that took the place of another.</param>
 /// <param name="Failed">What could not be added, each with its reason.</param>
 /// <param name="Cancelled">The user stopped it. What is counted has arrived and stays.</param>
-public sealed record ImportResult(int Added, int Replaced, int Ignored, IReadOnlyList<string> Failed, bool Cancelled);
+public sealed record ImportResult(int Added, int Replaced, int Ignored, IReadOnlyList<string> Failed, bool Cancelled)
+{
+    /// <summary>
+    /// The source paths of the pictures and videos that are in the version now, under whatever name: added, or in the place of another.
+    /// Whoever moves files takes away these and no others (#80). Not what was ignored, failed or not reached, and no caption.
+    /// </summary>
+    public IReadOnlyList<string> Arrived { get; init; } = [];
+}
 
 /// <summary>Adds pictures to a version in two steps: look what would clash, then do it. The originals are only read.</summary>
 /// <param name="tempRoot">Studio's own folder ZIP files are unpacked in.</param>
@@ -310,6 +317,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
         private readonly HashSet<string> _replaced = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ImageRating> _unrated = new();
         private readonly List<string> _failed = [];
+        private readonly List<string> _arrived = [];
         private int _added, _replacedCount, _ignored, _done;
 
         public async Task<ImportResult> RunAsync(CancellationToken ct)
@@ -333,7 +341,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
             }
 
             ClearRatings();
-            return new ImportResult(_added, _replacedCount, _ignored, _failed, cancelled);
+            return new ImportResult(_added, _replacedCount, _ignored, _failed, cancelled) { Arrived = _arrived };
         }
 
         private static bool IsIgnored(ImportClash clash) =>
@@ -360,6 +368,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
             AtomicFile.Copy(file.MediaPath!, target);
             if (DatasetFiles.IsVideo(target)) DatasetFiles.DeleteVideoPreviews(target);
             _added++;
+            _arrived.Add(file.MediaPath!);
             _unrated[name] = ImageRating.None;
             if (file.CaptionPath is { } caption) await PutCaptionAsync(caption, DatasetFiles.CaptionPath(target));
         });
@@ -370,6 +379,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
             var target = Path.Combine(folder, name);
             await editor.ReplaceFileAsync(clash.Existing.Path, clash.File.MediaPath!, target, CancellationToken.None);
             _replacedCount++;
+            _arrived.Add(clash.File.MediaPath!);
 
             // The rating judged the other picture.
             _unrated[name] = ImageRating.None;
