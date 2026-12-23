@@ -100,7 +100,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - The input uses `@bind:get` / `@bind:set`, never `value` + `@oninput`: only a bind tells the renderer what the
     browser shows, so a late answer cannot put an older text back. A key renders the box alone. The prerendered box is
     disabled: the circuit's first render replaces it, and what was typed into it would be lost.
-- **`wwwroot/shell.js` is the only JavaScript file:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
+- **`wwwroot/shell.js` is the pages' only JavaScript file** (Electron's main process has `ElectronHostHook/`, #81)**:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
   a tile into view, keeping a list's scroll place per window (`keepScroll`: Browse Civitai, Recipes, Gallery), measuring a windowed
   grid (#74), dropped files, a dialog's
@@ -175,6 +175,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     grid has no use for, without Ctrl or Alt: Delete, 1/2/3). A grid whose page passes neither does nothing for them. `OnOtherKey` comes for
     every key that is held; a page with many tiles passes it an `EventCallback` without a receiver, as the Gallery does, or each one draws
     the page. The grid hears the keys of everything inside it: a text box in a tile would need its Ctrl+C for itself.
+  - **Dragging a tile out** (`OnDragOut`, #81, optional): only with it does a tile carry `draggable="true"`; without it the grid's markup is as
+    before. The browser's own drag is always cancelled (it would take the small preview along), and the page hands the files over ("Gallery"
+    below). A drag selects and opens nothing: the click the browser sends at its end is ignored, that one alone.
+    - The browser gives a drag to the **next draggable element around the mouse**, not to what was pressed. So what must not start one has to be
+      draggable itself and cancel it: the checkbox is, and a tile's tools are with `TileTool InDraggedTile="true"`.
   - Buttons inside a tile go in `TileTool`, so they never select the tile. A tile's buttons share one
     `TileTool` (with ~1,800 LoRA cards, one per button was ~5,400 components more).
   - The grid caches each item's click, double-click and checkbox handlers while the item is in `Items`
@@ -659,8 +664,24 @@ index file, and reading writes nothing into them.
     real Recycle Bin.
   - **Never press Ctrl+C in the Gallery in a headless check.** `ElectronDetection.IsActive` is true of every build for Electron, also when Electron does
     not run: the page then gets the Electron classes, not the `Null…` ones. Their calls end nowhere, because nobody is at the other end, but
-    Windows' clipboard needs no Electron. `ElectronClipboard` therefore asks for a window of Studio's first. **Any new call that goes to Windows
+    Windows' clipboard needs no Electron. `ElectronClipboard` therefore asks for a window of Studio's first (`ElectronDetection.HasWindow`). **Any new call that goes to Windows
     itself needs the same guard.**
+- **Dragging files out** (#81, plan `docs/superpowers/plans/2026-12-23-gallery-drag-out.md`): a tile dragged out of the grid (both layouts) hands the file
+  itself to Explorer, ComfyUI or any program that takes files. `GalleryPage.DragOutAsync` works out the files, `DragPicture` makes the picture beside
+  the mouse, `IFileDrag` asks Electron. Nothing in the gallery changes by it, and nothing is ever said.
+  - A selected tile takes the whole selection, its own file first; any other tile its file alone, and the selection stays. **Only what is shown**
+    (`OnlyShown`), asked again when the picture is made: a switch to SFW mode in that moment stops the drag. The viewer has no drag.
+  - **A blurred file is dragged, but its picture is never in the drag picture:** a plain sign stands for it, as for a file without a preview and for
+    one whose preview is not there within 150 ms (the mouse button is down while it is made).
+  - **The drag is Electron's `webContents.startDrag`, through a host hook** (`ElectronHostHook/`, Studio's only code in Electron's main process):
+    Electron.NET has no call for it. **Nothing compiles that folder:** the `.js` files ship as they are (`TypeScriptCompileBlocked`), and the `.ts`
+    files are the same bytes, there only because Electron.NET counts them. `HostHookTests` compares them: change both.
+    - The hook checks everything itself: a window that has the focus, 1 to 5,000 absolute paths, each a file right now. Electron.NET 0.7.0 sends the
+      arguments of `HostHook.Call` as **one array**. Never `CallAsync`: the hook answers nothing.
+    - **A message of more than 1,000,000 bytes to Electron ends the connection, and with it everything Studio asks of Electron.** `ElectronFileDrag`
+      therefore starts nothing for more than 5,000 files or 900,000 bytes. Whoever sends Electron a list of any length needs such a limit.
+    - It asks for a window of Studio's first (`ElectronDetection.HasWindow`, shared with the clipboard). **No test and no script starts a real drag.**
+  - A drag that does not start leaves no trace: Studio has no log. Only an error of `startDrag` itself is written, to Electron's own output.
 - **Adding to a dataset** (#80, plan `docs/superpowers/plans/2026-12-23-gallery-add-to-dataset.md`): "Add to dataset…" in the bar and "Send To… →
   Dataset" in the viewer open `AddToDatasetDialog`. It asks where (a dataset or a new one, a version or a new one) and whether to copy or to
   move; **the adding is the datasets' own `AddPicturesDialog` and `DatasetImport`, never a second way.** Only the pictures and videos are handed

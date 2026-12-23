@@ -709,7 +709,53 @@ Review round 3 (2026-12-23):
 - A version stayed safe when one of its files was marked NSFW while the version was looked through and then no original went, or the page was left.
 - "Moving 0 of 3…" could turn into "Moving 0 of 2…". There is no number until it is known how many go.
 
-### #81 to #84
+### #81 Drag files out into other programs
+
+Plan `docs/superpowers/plans/2026-12-23-gallery-drag-out.md`. Parts: `SelectableGrid.OnDragOut`, `TileTool.InDraggedTile`,
+`GalleryPage.DragOutAsync`, `DragPicture`, `IFileDrag` (`ElectronFileDrag`), and `ElectronHostHook/`, Studio's own code in Electron's main process.
+
+As built (2026-12-23): as planned. What differs from the old app:
+
+| Old app | Studio | Why |
+|---|---|---|
+| Starts the drag itself, through Windows | Electron's own `webContents.startDrag`, called through a host hook | The .NET part is another process than the window that has the mouse |
+| The selection, in its order | The selection, the file under the mouse first | It is the one in the picture, and the one a program that takes a single file gets |
+| A window of its own follows the mouse with the thumbnail | One picture of 96 px, with the number of files | |
+| The thumbnail, whatever is in it | A plain sign for a file that SFW mode blurs | Nobody has checked it |
+
+- **A tile's tools needed a rule of their own.** The browser starts a drag on the next draggable element around the mouse, so a drag on the star
+  would have taken the tile whatever the star did about it. The tools' wrapper and the checkbox are draggable themselves and cancel the drag.
+- The click the browser sends when a drag ends over its own tile would have selected that tile alone. It is ignored, and only that one: pressing
+  the mouse again makes the next click count.
+- After the picture is made (up to 150 ms), the files are worked out once more. When they are others by then, or the file is blurred since, nothing is
+  dragged.
+- **Electron.NET 0.7.0 sends the arguments of `HostHook.Call` as one array,** not one by one as its documentation reads. Found by running its real .NET
+  part against the real hook in plain Node. The hook takes both forms.
+- **A message of more than 1,000,000 bytes ends the connection to Electron** (the default limit of its socket; shown the same way: 890 KB arrive, 1,100 KB
+  cut it). A selection of thousands of files with long paths would have cut Studio off from its window. More than 5,000 files or 900,000
+  bytes are not sent, so nothing is dragged.
+- `ElectronHostHook/` also holds a `tsconfig.json` that nothing uses: without it the build warns (`ELECTRON011`).
+
+**Never exercised for real: the drag itself,** neither in Studio's window nor into Explorer nor into ComfyUI. What was shown:
+
+| | |
+|---|---|
+| The hook is in the build | In `.electron/ElectronHostHook` and `.electron/node_modules/electron-host-hook` (a link to it), Debug and Release; and in the `app.asar` of a package made in a scratch folder |
+| What the hook does | In plain Node with a stand-in for Electron: only existing files, in order; a relative path, a folder, a missing file are left out; no window with the focus, nothing; an error of `startDrag` does not get out |
+| The way from .NET to the hook | Electron.NET's real `HostHook.Call` over a real socket, the stand-in for Electron at its end |
+| The page | Headless in a debug build, on 25 generated files, both layouts, with the headless browser's own mouse: a drag on a tile reaches .NET once, the browser's own is cancelled, and the selection, the stars, the list and the address stay as they were, also when the mouse lets go over the same tile; one on the star, "Show" or the checkbox reaches nobody. There is no window there, so nobody was asked for a drag. A dataset's grid has nothing draggable; the LoRA Viewer's and the Recipes page's had no tiles there, so for them only the grid's own test speaks |
+
+Known limits:
+
+- A drag that does not start says nothing and leaves no trace: Studio has no log. That includes a selection that is too long.
+- What the other program does with the files is its business. A file it moved away is gone at the Gallery's next look.
+- The hook looks at each file on Electron's main thread before the drag starts: on a drive that does not answer, the window waits for it.
+- The viewer has no drag: its picture is panned with the mouse.
+- A press on the star or on "Show" that is let go elsewhere on the same tile is a click on the tile, and selects it. Every grid with tools does that, also
+  without a drag (seen in a dataset's grid); it is not of this issue.
+- Only the window that has the focus can start one.
+
+### #82 to #84
 
 Designed when their turn comes; the issues hold scope and rules.
 
