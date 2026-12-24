@@ -112,23 +112,27 @@ public sealed class TaggerFilesOnTheQueueTests : IDisposable
         await get.WaitAsync(PatientWaits.Guard);
     }
 
-    // The model got another name because a damaged file had its own, and then its job went.
+    // It got another name because a damaged file had its own, and then its job went.
     [Fact]
     public async Task AFileWithASuffix_IsFoundWithoutItsJob()
     {
         Directory.CreateDirectory(Folder);
-        System.IO.File.WriteAllText(Path.Combine(Folder, "tagger.onnx"), "damaged!!");
-        System.IO.File.WriteAllText(Path.Combine(Folder, "tagger-tags.csv"), Words);
+        System.IO.File.WriteAllText(Path.Combine(Folder, "tagger-tags.csv"), "w0rds");
         var get = GetAsync();
-        var fetch = await FetchOf(".onnx");
-        fetch.Request.DestinationPath.Should().NotEndWith("tagger.onnx");
-        fetch.Complete(Model);
-        await get.WaitAsync(PatientWaits.Guard);
+        var words = await FetchOf(".csv");
+        words.Request.DestinationPath.Should().NotEndWith("tagger-tags.csv");
+        words.Complete(Words);
+        await IsDone("tags.csv");
         await _queue.ClearFinishedAsync();
-        Jobs.Should().Be(0);
 
-        (await GetAsync().WaitAsync(PatientWaits.Guard)).Model.Should().Be(fetch.Request.DestinationPath);
-        _transport.Fetches.Should().ContainSingle("nothing is fetched twice");
+        (await FetchOf("tagger.onnx")).Complete(Model);
+
+        (await get.WaitAsync(PatientWaits.Guard)).Words.Should().Be(words.Request.DestinationPath);
+
+        // Nor does the next run ask the queue for anything.
+        await _queue.ClearFinishedAsync();
+        (await GetAsync().WaitAsync(PatientWaits.Guard)).Words.Should().Be(words.Request.DestinationPath);
+        Jobs.Should().Be(0);
     }
 
     [Fact]
