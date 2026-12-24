@@ -9,8 +9,8 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 /// what is transparent is white, and the numbers are blue, green, red from 0 to 255 (not 0 to 1).
 /// </summary>
 /// <remarks>
-/// Two differences to the old app: the picture is turned the way its camera held it, and a JPEG is decoded at a fraction of its size when that is
-/// still at least twice what is needed.
+/// Two differences to the old app: the picture is turned the way its camera held it, and one whose format offers smaller sizes (JPEG, WebP) is decoded
+/// at the smallest of them that is still twice what is needed (<see cref="SizeToDecode"/>).
 /// </remarks>
 internal static class TaggerPicture
 {
@@ -62,10 +62,7 @@ internal static class TaggerPicture
         using var codec = SKCodec.Create(stream) ?? throw new InvalidDataException("The file is no picture that can be read.");
         origin = codec.EncodedOrigin;
 
-        // Only a JPEG has smaller sizes to offer; for any other the answer is the picture's own.
-        var full = codec.Info.Size;
-        var scaled = codec.GetScaledDimensions(Math.Min(1f, 2f * size / Math.Max(full.Width, full.Height)));
-        if (Math.Max(scaled.Width, scaled.Height) < size) scaled = full;
+        var scaled = SizeToDecode(codec, size);
 
         // Premultiplied: the filters below would mix the colour of what is transparent into its neighbours.
         var info = codec.Info.WithSize(scaled.Width, scaled.Height).WithColorType(SKColorType.Rgba8888)
@@ -78,6 +75,22 @@ internal static class TaggerPicture
 
         bitmap.Dispose();
         throw new InvalidDataException($"The picture could not be decoded ({result}).");
+    }
+
+    /// <summary>
+    /// The smallest eighth of the picture's size whose longer side is at least twice <paramref name="size"/>, else its full size. A JPEG can be decoded in
+    /// eighths and a WebP at any size; every other format has only its own. Skia answers with the nearest size it has, which may be a smaller one than was
+    /// asked for, so its answer is what is measured.
+    /// </summary>
+    internal static SKSizeI SizeToDecode(SKCodec codec, int size)
+    {
+        for (var eighths = 1; eighths < 8; eighths++)
+        {
+            var offered = codec.GetScaledDimensions(eighths / 8f);
+            if (Math.Max(offered.Width, offered.Height) >= size * 2) return offered;
+        }
+
+        return codec.Info.Size;
     }
 
     private static SKBitmap Resize(SKBitmap source, int width, int height)

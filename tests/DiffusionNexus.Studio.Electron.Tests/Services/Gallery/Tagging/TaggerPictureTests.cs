@@ -99,6 +99,34 @@ public sealed class TaggerPictureTests : IDisposable
         (IsRed(square.GetPixel(2, 16)), IsBlue(square.GetPixel(29, 16)), IsWhite(square.GetPixel(16, 2))).Should().Be((true, true, true));
     }
 
+    // Review round 1: Skia answers with the nearest size it has. The first of these was decoded at 750 × 500, 1.7 times the square.
+    [Theory]
+    [InlineData(6000, 4000, SKEncodedImageFormat.Jpeg, 1500)]
+    [InlineData(4779, 3186, SKEncodedImageFormat.Jpeg, 1195)]
+    [InlineData(4000, 6000, SKEncodedImageFormat.Jpeg, 1500)]
+    [InlineData(7168, 100, SKEncodedImageFormat.Jpeg, 896)] // An eighth is exactly twice the square.
+    [InlineData(6000, 4000, SKEncodedImageFormat.Webp, 1500)]
+    [InlineData(1100, 800, SKEncodedImageFormat.Webp, 963)]
+    [InlineData(800, 600, SKEncodedImageFormat.Jpeg, 800)] // Smaller than twice the square: in full.
+    [InlineData(800, 600, SKEncodedImageFormat.Webp, 800)]
+    [InlineData(400, 300, SKEncodedImageFormat.Jpeg, 400)]
+    [InlineData(3000, 2000, SKEncodedImageFormat.Png, 3000)] // Has no smaller size.
+    public void APicture_IsDecodedSmaller_OnlyWhenThatIsTwiceTheSquare(int width, int height, SKEncodedImageFormat format, int longSide)
+    {
+        var path = Save("a", width, height, SKColors.Red, format);
+        using (var codec = SKCodec.Create(new MemoryStream(File.ReadAllBytes(path))))
+        {
+            var size = TaggerPicture.SizeToDecode(codec, 448);
+            Math.Max(size.Width, size.Height).Should().Be(longSide);
+        }
+
+        // And what is decoded at that size is the whole picture.
+        using var square = TaggerPicture.Square(path, 448);
+        IsRed(square.GetPixel(224, 224)).Should().BeTrue();
+        var (across, down) = width > height ? (447, 224) : (224, 447);
+        (IsRed(square.GetPixel(across == 447 ? 2 : 224, down == 447 ? 2 : 224)), IsRed(square.GetPixel(across - 2, down - 2))).Should().Be((true, true));
+    }
+
     [Fact]
     public void AFileThatIsNoPicture_IsSaid()
     {
