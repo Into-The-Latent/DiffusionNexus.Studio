@@ -78,6 +78,7 @@ public class LegacyGalleryImportTests : IDisposable
         var known = await marks.GetAsync();
         known.Checks.Keys.Should().BeEquivalentTo(A, B, C);
         known.Checks[A].Should().Be(new GalleryCheck("explicit", 0.75, 1234, Written, null));
+        known.Checks.Values.Should().OnlyContain(c => c.IsStill == null, "the old app never asked whether a picture moves (#101)");
         known.Marks.Should().BeEquivalentTo(new Dictionary<string, bool> { [B] = true, [@"X:\Fixture\Gallery\never rated.png"] = false });
         (await marks.GetTagsAsync(A)).Should().Equal(new GalleryTag("outdoor", 0.875), new GalleryTag("dog", 0.5));
         (await marks.GetTagsAsync(B)).Should().Equal(new GalleryTag("dog", 0.25));
@@ -114,6 +115,27 @@ public class LegacyGalleryImportTests : IDisposable
         (await marks.GetTagsAsync(B)).Should().Equal(new GalleryTag("dog", 0.75));
         await using var ctx = studio.CreateDbContext();
         (await ctx.GalleryTags.CountAsync()).Should().Be(1, "the word of the first run is used again");
+    }
+
+    // Looked at once, whatever is imported again (#101).
+    [Fact]
+    public async Task ASecondRun_LeavesWhetherAPictureIsStillAsItIs()
+    {
+        var path = Fixture(b =>
+        {
+            b.AddGalleryRating(A, "general", 0.75, 1234, Written);
+            b.AddGalleryRating(B, "general", 0.75, 1234, Written);
+            b.AddGalleryRating(C, "general", 0.75, 1234, Written);
+        });
+        var studio = await StudioAsync();
+        await ImportAsync(studio, path);
+        var marks = MarksOf(studio);
+        await marks.SetStillAsync([new StillFound(A, 1234, Written, true), new StillFound(B, 1234, Written, false)]);
+
+        await ImportAsync(studio, path);
+
+        var known = await marks.GetAsync();
+        (known.Checks[A].IsStill, known.Checks[B].IsStill, known.Checks[C].IsStill).Should().Be((true, false, null));
     }
 
     // Studio's own tagger may run at the same time (#82) and has the same vocabulary: the words the import knew at its start are not all there are.

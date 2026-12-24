@@ -101,7 +101,7 @@ public class StudioDatabaseTests : IDisposable
         database.Error.Should().BeNull();
         File.Exists(DbFile).Should().BeTrue();
         Backups().Should().BeEmpty("a brand-new file has nothing worth keeping");
-        (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM __EFMigrationsHistory")).Should().Be("2");
+        (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM __EFMigrationsHistory")).Should().Be("3");
     }
 
     [Fact]
@@ -166,6 +166,40 @@ public class StudioDatabaseTests : IDisposable
         (await ScalarAsync(backup, "SELECT Added FROM LegacyImports")).Should().Be("5");
         (await ScalarAsync(DbFile, "SELECT Added || ',' || GalleryChecks FROM LegacyImports")).Should().Be("5,0");
         (await ScalarAsync(DbFile, "SELECT COUNT(*) FROM GalleryMarks")).Should().Be("0");
+    }
+
+    // #101: nobody has looked at the ratings that are there, whoever made them.
+    [Fact]
+    public async Task ALibraryWithRatings_IsMigrated_WithABackup_AndNobodyHasLookedAtThem()
+    {
+        var factory = Container().GetRequiredService<IDbContextFactory<StudioDbContext>>();
+        string[] migrations;
+        await using (var ctx = await factory.CreateDbContextAsync())
+        {
+            migrations = [.. ctx.Database.GetMigrations()];
+            await ctx.Database.MigrateAsync(migrations[1]);
+        }
+
+        SqliteConnection.ClearAllPools();
+        await ExecuteAsync(DbFile, """
+            INSERT INTO GalleryChecks (PathKey, FilePath, FileSize, FileLastWriteUtcTicks, RatingLabel, RatingScore, CheckedAt, Source)
+            VALUES ('X:\A.PNG', 'X:\a.png', 5, 6, 'general', 0.5, 7, 'DiffusionNexus'), ('X:\B.PNG', 'X:\b.png', 5, 6, 'explicit', 0.5, 7, 'Studio');
+            INSERT INTO GalleryTags (Name) VALUES ('dog');
+            INSERT INTO GalleryCheckTags (CheckId, TagId, Confidence) VALUES (1, 1, 0.5);
+            INSERT INTO GalleryMarks (PathKey, FilePath, IsNsfw, MarkedAt) VALUES ('X:\A.PNG', 'X:\a.png', 1, 7);
+            """);
+        migrations[2].Should().EndWith("_AddGalleryCheckIsStill");
+
+        var database = await InitializedAsync();
+
+        database.Status.Should().Be(DatabaseStatus.Ready, database.Error);
+        var backup = $"{DbFile}.before-{migrations[2]}.bak";
+        Backups().Should().Equal(backup);
+        (await ScalarAsync(backup, "SELECT COUNT(*) FROM pragma_table_info('GalleryChecks') WHERE name = 'IsStill'")).Should().Be("0", "the backup is the state before");
+        (await ScalarAsync(backup, "SELECT COUNT(*) FROM GalleryChecks")).Should().Be("2");
+        (await ScalarAsync(DbFile, "SELECT group_concat(Id || ' ' || FilePath || ' ' || RatingLabel || ' ' || ifnull(IsStill, 'null'), ', ') FROM GalleryChecks"))
+            .Should().Be(@"1 X:\a.png general null, 2 X:\b.png explicit null");
+        (await ScalarAsync(DbFile, "SELECT (SELECT COUNT(*) FROM GalleryCheckTags) || ',' || (SELECT COUNT(*) FROM GalleryMarks)")).Should().Be("1,1");
     }
 
     // ---------- the log (#99) ----------

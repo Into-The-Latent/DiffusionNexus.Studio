@@ -30,6 +30,12 @@ internal sealed class GalleryFileCheck
 
     public double RatingScore { get; set; }
 
+    /// <summary>
+    /// Whether the file is a still picture (#101), found once for the file as this row has it. Null: nobody has looked. False: it moves, or it
+    /// is no picture Studio can tell. What follows from it is <c>GalleryNsfwRules.Counts</c>' answer.
+    /// </summary>
+    public bool? IsStill { get; set; }
+
     public DateTimeOffset CheckedAt { get; set; }
 
     /// <summary>Who rated it.</summary>

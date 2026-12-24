@@ -76,12 +76,13 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
     public List<(string[] Paths, bool? IsNsfw)> Saved { get; } = [];
 
     /// <summary>A rating of the file at <paramref name="path"/> as it is on the disk now. Tell the listeners with <see cref="RaiseChanged"/>.</summary>
-    public void Rate(string path, string label)
+    /// <param name="isStill">Null: nobody has looked, as after the import (#101).</param>
+    public void Rate(string path, string label, bool? isStill = true)
     {
         var file = new FileInfo(path);
         lock (_gate)
         {
-            _checks[path] = new GalleryCheck(label, 0.9, file.Length, file.LastWriteTimeUtc, true);
+            _checks[path] = new GalleryCheck(label, 0.9, file.Length, file.LastWriteTimeUtc, isStill);
             _numbers[path] = ++_lastNumber;
         }
     }
@@ -206,6 +207,54 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         }
 
         RaiseChanged();
+    }
+
+    /// <summary>The next calls of <see cref="SetStillAsync"/> throw it, and nothing changes.</summary>
+    public Exception? StillError { get; set; }
+
+    /// <summary>When set, a batch of what is still waits for one release of it before anything changes, or before it fails.</summary>
+    public SemaphoreSlim? StillHold { get; set; }
+
+    /// <summary>Every batch of what is still that was asked for, in its order.</summary>
+    public StillFound[][] StillBatches
+    {
+        get
+        {
+            lock (_gate) return [.. _stillBatches];
+        }
+    }
+
+    private readonly List<StillFound[]> _stillBatches = [];
+
+    /// <summary>What is known about a rated file being still; also null for a file without a rating.</summary>
+    public bool? IsStill(string path)
+    {
+        lock (_gate) return _checks.GetValueOrDefault(path)?.IsStill;
+    }
+
+    public async Task SetStillAsync(IReadOnlyCollection<StillFound> found, CancellationToken ct = default)
+    {
+        lock (_gate) _stillBatches.Add([.. found]);
+        if (StillHold is { } hold) await hold.WaitAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        if (StillError is { } error) throw error;
+
+        var isChanged = false;
+        lock (_gate)
+        {
+            foreach (var one in found)
+            {
+                if (_checks.GetValueOrDefault(one.Path) is not { IsStill: null } check || check.FileSize != one.FileSize || check.FileLastWriteUtc != one.FileLastWriteUtc)
+                    continue;
+
+                // Its number stays: the tags are not read again.
+                _checks[one.Path] = check with { IsStill = one.IsStill };
+                isChanged = true;
+            }
+        }
+
+        // As the real one: nothing noted is no news.
+        if (isChanged) RaiseChanged();
     }
 
     public async Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default)

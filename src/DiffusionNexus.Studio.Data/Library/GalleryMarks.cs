@@ -43,10 +43,17 @@ public interface IGalleryMarks
 
     /// <summary>
     /// Saves what Studio's tagger found (#82): each path's rating and tags take the place of those that were there. One transaction: all
-    /// of them or none. The user's marks are never touched. Raises <see cref="Changed"/> once. Throws
-    /// <see cref="LibraryNotOpenException"/> while the library is not ready.
+    /// of them or none. They are ratings of still pictures: the tagger is shown no others (#101). The user's marks are
+    /// never touched. Raises <see cref="Changed"/> once. Throws <see cref="LibraryNotOpenException"/> while the library is not ready.
     /// </summary>
     Task SaveChecksAsync(IReadOnlyCollection<PictureCheck> checks, CancellationToken ct = default);
+
+    /// <summary>
+    /// Notes which rated pictures are still (#101): only on a rating of that very size and time, and only where nobody has noted it yet. The
+    /// rating, its tags and its number stay as they are, and so do the user's marks. One transaction: all of them or none. Raises
+    /// <see cref="Changed"/> once, and only when something was noted. Throws <see cref="LibraryNotOpenException"/> while the library is not ready.
+    /// </summary>
+    Task SetStillAsync(IReadOnlyCollection<StillFound> found, CancellationToken ct = default);
 }
 
 /// <inheritdoc />
@@ -71,10 +78,10 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
         // somebody edited by hand must still not break the page.
         var checks = new Dictionary<string, GalleryCheck>(StringComparer.OrdinalIgnoreCase);
         await foreach (var c in context.GalleryChecks.AsNoTracking()
-                           .Select(c => new { c.FilePath, c.RatingLabel, c.RatingScore, c.FileSize, c.FileLastWriteUtcTicks })
+                           .Select(c => new { c.FilePath, c.RatingLabel, c.RatingScore, c.FileSize, c.FileLastWriteUtcTicks, c.IsStill })
                            .AsAsyncEnumerable().WithCancellation(ct))
         {
-            checks.TryAdd(c.FilePath, new GalleryCheck(c.RatingLabel, c.RatingScore, c.FileSize, new DateTime(c.FileLastWriteUtcTicks, DateTimeKind.Utc), null));
+            checks.TryAdd(c.FilePath, new GalleryCheck(c.RatingLabel, c.RatingScore, c.FileSize, new DateTime(c.FileLastWriteUtcTicks, DateTimeKind.Utc), c.IsStill));
         }
 
         var marks = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -250,6 +257,9 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
                 FileLastWriteUtcTicks = check.FileLastWriteUtc.Ticks,
                 RatingLabel = check.Said.RatingLabel,
                 RatingScore = check.Said.RatingScore,
+
+                // The run has just seen it, before the tagger did.
+                IsStill = true,
                 CheckedAt = now,
                 Source = GalleryFileCheck.FromStudio,
             };
@@ -266,5 +276,47 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
 
         // Not cancellable: once it runs, the checks are saved, and the caller hears of it.
         await transaction.CommitAsync(CancellationToken.None);
+    }
+
+    public async Task SetStillAsync(IReadOnlyCollection<StillFound> found, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(found);
+        LibraryNotOpenException.ThrowUnlessReady(database);
+        if (found.Count == 0) return;
+
+        // The last one of a path counts.
+        var asked = new Dictionary<string, StillFound>(found.Count, StringComparer.Ordinal);
+        foreach (var one in found) asked[GalleryPathKey.Of(one.Path)] = one;
+
+        // As a batch of checks: a mark the user has just set goes first, and an import that runs lets both go before its next batch.
+        await userWrites.LetThemGoFirstAsync(ct);
+        using (userWrites.Begin())
+        await using (var context = await factory.CreateDbContextAsync(ct))
+        // Takes the write lock at once: a rating that is replaced after this is asked is replaced after this is written, too.
+        await using (var transaction = await context.Database.BeginTransactionAsync(ct))
+        {
+            var isChanged = false;
+            foreach (var keys in asked.Keys.Chunk(PathsAtOnce))
+            {
+                foreach (var row in await context.GalleryChecks.Where(c => keys.Contains(c.PathKey) && c.IsStill == null).ToListAsync(ct))
+                {
+                    var one = asked[row.PathKey];
+                    if (row.FileSize != one.FileSize || row.FileLastWriteUtcTicks != one.FileLastWriteUtc.Ticks) continue;
+
+                    // The row itself, never a new one: by its number the filter by tags knows what it has read (#83).
+                    row.IsStill = one.IsStill;
+                    isChanged = true;
+                }
+            }
+
+            if (!isChanged) return;
+
+            await context.SaveChangesAsync(ct);
+
+            // Not cancellable: once it runs, it is saved, and the caller hears of it.
+            await transaction.CommitAsync(CancellationToken.None);
+        }
+
+        RaiseChanged();
     }
 }

@@ -477,6 +477,7 @@ internal sealed class LegacyImporter(
             // Without the file's time nobody could ever tell whether the rating is still the file's.
             if (rating.FileLastWriteUtc is not { } written || !held.Add(GalleryPathKey.Of(rating.FilePath))) continue;
 
+            // Nothing about whether the picture is still (IsStill): the old app never asked, and its rating is of the first frame alone (#101).
             var check = new GalleryFileCheck
             {
                 PathKey = GalleryPathKey.Of(rating.FilePath),
