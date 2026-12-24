@@ -107,6 +107,10 @@ internal sealed class OnnxPictureTagger : IPictureTagger, IDisposable
                 ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
                 IntraOpNumThreads = threads,
             };
+
+            // A thread that waits for the others sleeps instead of turning in circles. That leaves the PC more, and while other programs work it
+            // is faster too: 0.5 to 0.8 s for a picture in place of 0.7 to 2.1 s (measured on a processor with cores of two speeds, #82).
+            options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
             var session = new InferenceSession(modelFile, options);
             try
             {
