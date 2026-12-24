@@ -60,7 +60,7 @@ internal sealed class StillLook : IStillLook, IDisposable
 
     // The rest belongs to the one pass that runs.
 
-    // Where each picture stands in the list. By the list's files, which stay the same instance until they change.
+    // Where each file stands in the list. By the list's files, which stay the same instance until they change.
     private (IReadOnlyList<GalleryFile> Files, Dictionary<string, int> Places)? _places;
 
     // What the last pass could not look at: the same again is no news.
@@ -156,7 +156,7 @@ internal sealed class StillLook : IStillLook, IDisposable
         else _notRead.Clear();
     }
 
-    /// <summary>A listed picture whose rating belongs to it, and nobody has looked at it.</summary>
+    /// <summary>A listed picture whose rating belongs to it (no rating belongs to a video), and nobody has looked at it.</summary>
     private readonly record struct Due(DatasetMedia Media, GalleryCheck Check);
 
     /// <summary>In the list's order: what a page shows first is known first.</summary>
@@ -177,10 +177,7 @@ internal sealed class StillLook : IStillLook, IDisposable
         if (_places is { } known && ReferenceEquals(known.Files, files)) return known.Places;
 
         var places = new Dictionary<string, int>(files.Count, StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < files.Count; i++)
-        {
-            if (!files[i].Media.IsVideo) places.TryAdd(files[i].Media.Path, i);
-        }
+        for (var i = 0; i < files.Count; i++) places.TryAdd(files[i].Media.Path, i);
 
         _places = (files, places);
         return places;

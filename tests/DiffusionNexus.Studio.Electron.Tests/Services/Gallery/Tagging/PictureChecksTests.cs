@@ -446,7 +446,7 @@ public sealed class PictureChecksTests : IDisposable
         _marks.Rate(Pictures(1)[0], "general", isStill: null);
         _stills.Look = () => new TaskCompletionSource().Task;
 
-        (await _checks.PlanAsync()).Unchecked.Should().Be(1);
+        (await _checks.PlanAsync().WaitAsync(PatientWaits.Guard)).Unchecked.Should().Be(1);
 
         _stills.Calls.Should().Be(0);
     }

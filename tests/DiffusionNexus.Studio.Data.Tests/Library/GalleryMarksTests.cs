@@ -583,6 +583,21 @@ public class GalleryMarksTests : IAsyncLifetime
         (_raised, _writes.Waiting).Should().Be((0, 0));
     }
 
+    // An import that runs leaves a gap for it, as for a mark.
+    [Fact]
+    public async Task WhatWasFound_SaysThatItWaits_UntilItEnded()
+    {
+        await SeedAsync(Check(A, "general"));
+        var seen = new List<int>();
+        var watched = new StudioTestDb(_studio.File, new OnSave(() => seen.Add(_writes.Waiting)));
+        var database = new Mock<IStudioDatabase>();
+        database.SetupGet(d => d.Status).Returns(DatabaseStatus.Ready);
+
+        await new GalleryMarks(watched, database.Object, _writes).SetStillAsync([Still(A)]);
+
+        (seen.Single(), _writes.Waiting).Should().Be((1, 0));
+    }
+
     [Fact]
     public async Task AMarkThatWaits_GoesBeforeWhatWasFound()
     {
