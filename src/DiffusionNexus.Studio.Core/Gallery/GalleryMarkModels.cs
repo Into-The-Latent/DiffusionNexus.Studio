@@ -8,6 +8,9 @@ namespace DiffusionNexus.Studio.Core.Gallery;
 /// <param name="FileLastWriteUtc">The file's last-write time when it was rated.</param>
 public sealed record GalleryCheck(string RatingLabel, double RatingScore, long FileSize, DateTime FileLastWriteUtc);
 
+/// <summary>What Studio's own tagger found for one picture (#82), and the file as it was when it was read.</summary>
+public sealed record PictureCheck(string Path, long FileSize, DateTime FileLastWriteUtc, PictureTags Said);
+
 /// <summary>Everything Studio knows about the gallery's files, by full path, case ignored (#75).</summary>
 /// <param name="Checks">The tagger's ratings.</param>
 /// <param name="Marks">The user's own marks: true is NSFW, false is safe.</param>

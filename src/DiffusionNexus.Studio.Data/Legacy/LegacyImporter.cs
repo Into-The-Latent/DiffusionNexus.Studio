@@ -464,6 +464,14 @@ internal sealed class LegacyImporter(
         var held = (await context.GalleryChecks.Where(c => keys.Contains(c.PathKey)).Select(c => c.PathKey).ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
 
+        // Words that came in since the import began: Studio's own tagger may be running (#82).
+        string[] unknown = [.. batch.SelectMany(r => tags[r.Id]).Select(t => t.Name).Where(n => !tagIds.ContainsKey(n)).Distinct(StringComparer.Ordinal)];
+        foreach (var names in unknown.Chunk(500))
+        {
+            foreach (var word in await context.GalleryTags.AsNoTracking().Where(t => names.Contains(t.Name)).ToListAsync(ct))
+                tagIds[word.Name] = word.Id;
+        }
+
         foreach (var rating in batch)
         {
             // Without the file's time nobody could ever tell whether the rating is still the file's.

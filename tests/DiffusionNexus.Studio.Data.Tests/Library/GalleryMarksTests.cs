@@ -229,6 +229,150 @@ public class GalleryMarksTests : IAsyncLifetime
         }
     }
 
+    // ---------- Studio's own tagger (#82) ----------
+
+    private static PictureCheck Found(string path, string label, params (string Name, double Confidence)[] tags) =>
+        new(path, 4321, Written.AddDays(1), new PictureTags(label, 0.6, [.. tags.Select(t => new GalleryTag(t.Name, t.Confidence))]));
+
+    [Fact]
+    public async Task ACheck_IsSavedWithItsTags_AsStudios()
+    {
+        await _marks.SaveChecksAsync([Found(A, "general", ("dog", 0.9), ("outdoor", 0.5)), Found(B, "explicit", ("dog", 0.4))]);
+
+        var known = await _marks.GetAsync();
+        known.Checks[A].Should().Be(new GalleryCheck("general", 0.6, 4321, Written.AddDays(1)));
+        known.Checks[B].RatingLabel.Should().Be("explicit");
+        (await _marks.GetTagsAsync(A)).Should().Equal(new GalleryTag("dog", 0.9), new GalleryTag("outdoor", 0.5));
+        (await _marks.GetTagsAsync(B)).Should().Equal(new GalleryTag("dog", 0.4));
+        _raised.Should().Be(1, "once per batch");
+
+        await using var ctx = _studio.CreateDbContext();
+        (await ctx.GalleryChecks.Select(c => c.Source).Distinct().SingleAsync()).Should().Be("Studio");
+        (await ctx.GalleryTags.CountAsync()).Should().Be(2, "a word is there once");
+    }
+
+    [Theory]
+    [InlineData(@"X:\Fixture\Bilder\a.png", @"x:\fixture\BILDER\A.PNG")]
+    [InlineData(@"X:\Fixture\Küste\grün.png", @"X:\FIXTURE\KÜSTE\GRÜN.PNG")]
+    public async Task ANewCheck_TakesTheOldOnesPlace_InAnyCase(string path, string other)
+    {
+        await SeedAsync(Check(path, "general", (new GalleryTagName { Name = "dog" }, 0.4), (new GalleryTagName { Name = "cat" }, 0.4)), Check(B, "general"));
+
+        await _marks.SaveChecksAsync([Found(other, "explicit", ("dog", 0.8))]);
+
+        var known = await _marks.GetAsync();
+        known.Checks.Should().HaveCount(2);
+        known.Checks[path].Should().Be(new GalleryCheck("explicit", 0.6, 4321, Written.AddDays(1)));
+        known.Checks[B].RatingLabel.Should().Be("general", "it was not asked for");
+        (await _marks.GetTagsAsync(path)).Should().Equal([new GalleryTag("dog", 0.8)], "the old tags are gone");
+    }
+
+    [Fact]
+    public async Task TheUsersMarks_StayAsTheyAre()
+    {
+        await _marks.SetMarkAsync([A], false);
+
+        await _marks.SaveChecksAsync([Found(A, "explicit"), Found(B, "explicit")]);
+
+        (await MarksAsync()).Should().BeEquivalentTo(new Dictionary<string, bool> { [A] = false });
+    }
+
+    [Fact]
+    public async Task APathThatIsInABatchTwice_AndATagThatIsInACheckTwice_AreSavedOnce()
+    {
+        await _marks.SaveChecksAsync([Found(A, "general"), Found(A.ToUpperInvariant(), "explicit", ("dog", 0.8), ("dog", 0.4))]);
+
+        (await _marks.GetAsync()).Checks.Should().ContainSingle().Which.Value.RatingLabel.Should().Be("explicit", "the last one counts");
+        (await _marks.GetTagsAsync(A)).Should().Equal(new GalleryTag("dog", 0.8));
+    }
+
+    [Fact]
+    public async Task ThatThereIsNothingToSave_IsNoNews()
+    {
+        await _marks.SaveChecksAsync([]);
+
+        _raised.Should().Be(0);
+    }
+
+    // SQLite tells it by the unique name. The word is put in on the same connection, right before the save: another one would wait for the lock.
+    [Fact]
+    public async Task AWordAnotherWriterAddedMeanwhile_IsReadAgain_AndTheBatchIsSaved()
+    {
+        var marks = RacedBy(tries: 1, out var tried);
+
+        await marks.SaveChecksAsync([Found(A, "general", ("dog", 0.9))]);
+
+        tried().Should().Be(2, "it was tried once more");
+        (await _marks.GetTagsAsync(A)).Should().Equal(new GalleryTag("dog", 0.9));
+        _writes.Waiting.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AWordThatIsInTheWayTwice_IsTheCallersError_AndTheOldCheckStays()
+    {
+        await SeedAsync(Check(A, "sensitive", (new GalleryTagName { Name = "cat" }, 0.4)));
+        var marks = RacedBy(tries: 9, out var tried);
+        var raised = 0;
+        marks.Changed += () => raised++;
+
+        await ((Func<Task>)(() => marks.SaveChecksAsync([Found(A, "general", ("dog", 0.9))]))).Should().ThrowAsync<DbUpdateException>();
+
+        (tried(), raised, _writes.Waiting).Should().Be((2, 0, 0));
+        (await _marks.GetAsync()).Checks[A].RatingLabel.Should().Be("sensitive", "all of a batch or nothing");
+        (await _marks.GetTagsAsync(A)).Should().Equal(new GalleryTag("cat", 0.4));
+    }
+
+    private GalleryMarks RacedBy(int tries, out Func<int> tried)
+    {
+        var count = 0;
+        tried = () => count;
+        var raced = new StudioTestDb(_studio.File, new BeforeSave(async context =>
+        {
+            if (++count <= tries) await context.Database.ExecuteSqlRawAsync("INSERT INTO GalleryTags (Name) VALUES ('dog')");
+        }));
+        var database = new Mock<IStudioDatabase>();
+        database.SetupGet(d => d.Status).Returns(DatabaseStatus.Ready);
+        return new GalleryMarks(raced, database.Object, _writes);
+    }
+
+    private sealed class BeforeSave(Func<DbContext, Task> action) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            await action(eventData.Context!);
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task ACancelledBatch_SavesNothing()
+    {
+        await ((Func<Task>)(() => _marks.SaveChecksAsync([Found(A, "general")], new CancellationToken(canceled: true)))).Should().ThrowAsync<OperationCanceledException>();
+
+        (await _marks.GetAsync()).Checks.Should().BeEmpty();
+        (_raised, _writes.Waiting).Should().Be((0, 0));
+    }
+
+    // The mark's own click is waited for by the user, the batch by nobody.
+    [Fact]
+    public async Task AMarkThatWaits_GoesBeforeABatch()
+    {
+        var writes = new UserWrites { Limit = TimeSpan.FromMinutes(5) };
+        var database = new Mock<IStudioDatabase>();
+        database.SetupGet(d => d.Status).Returns(DatabaseStatus.Ready);
+        var turn = writes.Begin();
+        var save = new GalleryMarks(_studio, database.Object, writes).SaveChecksAsync([Found(A, "general")]);
+
+        save.IsCompleted.Should().BeFalse();
+        writes.Waiting.Should().Be(1, "the batch has not asked for the lock");
+
+        turn.Dispose();
+        await save;
+        (await _marks.GetAsync()).Checks.Should().ContainSingle();
+    }
+
     // ---------- the library is not open ----------
 
     [Theory]
@@ -239,7 +383,7 @@ public class GalleryMarksTests : IAsyncLifetime
     {
         _status = status;
 
-        foreach (var call in new Func<Task>[] { () => _marks.GetAsync(), () => _marks.SetMarkAsync([A], true), () => _marks.GetTagsAsync(A) })
+        foreach (var call in new Func<Task>[] { () => _marks.GetAsync(), () => _marks.SetMarkAsync([A], true), () => _marks.GetTagsAsync(A), () => _marks.SaveChecksAsync([Found(A, "general")]) })
             (await call.Should().ThrowAsync<LibraryNotOpenException>()).Which.Message.Should().Be(message);
 
         _status = DatabaseStatus.Ready;
