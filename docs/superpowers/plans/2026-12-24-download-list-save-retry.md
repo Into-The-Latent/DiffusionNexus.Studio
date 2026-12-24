@@ -138,21 +138,25 @@ All ten decisions are built as written. What the plan left open, or what came ou
 - **Decision 6:** `Dispose` waits for a write under way (five tries at most) and then makes its own (five tries at most): about 0.6 s at worst,
   not 0.3 s. It saves only when a save is owed.
 - **Tests:** the retry's tests move the queue's clock by hand (`ManualClock`). The guarantee tests run with a retry of 5 ms, so
-  retries land between their calls. One existing test had to change: `ARemovalWhoseSaveFails_DoesNotForgetSilently` read the list after it had
+  retries land between their calls. One existing test had to change for the retry: `ARemovalWhoseSaveFails_DoesNotForgetSilently` read the list after it had
   let go of the file; it now takes the killed Studio's copy while the file is still held.
 - **The recipe folder** has a test seam (`moving` of `OldAppRecipes.CopyAsync`): the test opens a file in the staging folder before the first
   try and lets go before the second.
 
-**Ten runs of all five test projects side by side.** The three tests named at the top were green in all ten, and so was
-`OldAppRecipesTests`. The Downloads project as a whole was not green in any of them, because of the first of these:
+**Ten runs of all five test projects side by side**, on `a1560aa` (after it only this document changed). The Downloads project was green in
+all ten, with the three tests named at the top; so were Civitai, Data and Electron. Core was green in nine: in run 6
+`DatasetEditorTests.DeleteForGood_AlsoTakesReadOnlyFiles` failed ("Expected … Deleted to be 1, but found 0"), one of the dataset folder tests that
+are out of scope above.
 
-| Test | Failed in | Message | Cause |
-|---|---|---|---|
-| `SdkFileTransportTests.Fetch_WhileTheJobsEarlierTransferStillRuns_WaitsForIt_InsteadOfFailing` | runs 1 to 10 | "This file is already being downloaded." | Not this change: the code before it failed the same way in a run on the same day. The test gives the first transfer 19 waits of 20 ms to finish, which counts on the PC's speed. |
-| `DownloadQueueTests.AKillDuringARemoval_DoesNotBringTheDownloadBack` | run 5 | the list never said `"jobs": []` | The test copies the list right before the removal's last save. When that save is refused, the job stays in the list, failed, as decided for #43, and the test does not expect it (concluded from the code; the run kept no trace). |
-| `DatasetEditorTests.DeleteVersions_AllOfThem_TakesTheDatasetsFolder` (Core) | run 4 | "Access to the path … is denied." | A dataset folder deleted while another program has a file in it open: out of scope above. |
+A first round of ten, before two tests were put right, was green for the three tests too, and showed two others in the Downloads project:
 
-Civitai, Data and Electron were green in all ten.
+- `SdkFileTransportTests.Fetch_WhileTheJobsEarlierTransferStillRuns_WaitsForIt_InsteadOfFailing` (all ten runs, and the code before this change
+  too): it gave the first transfer 19 waits of 20 ms to finish. It now waits for that transfer itself (the commit comes from #82's branch).
+- `DownloadQueueTests.AKillDuringARemoval_DoesNotBringTheDownloadBack` (one run): it copied the list right before the removal's last save, which was then
+  refused, so the job stayed, failed, "It was removed, but the list of downloads could not be saved: …", as decided for #43. Holding the list
+  over that save gave the same failure every time. The test's fault: it now reads while the removal is held, and lets it go on once a save has
+  worked again (`NobodyHoldsTheListAsync`). The other tests with a read before such a save were changed the same way: two more of removals, the pause
+  before closing, and the pauses and the removal of the kill points.
 
 **Known limits**
 
