@@ -57,6 +57,23 @@ Accepted so far (2026-12-07):
 - 7-Zip's `nsis7z.dll` inside the setup program (LGPL-2.1, an unmodified separate plugin, licence text
   shipped).
 
+Accepted on 2026-12-23 (#82), for Microsoft's ONNX Runtime, which runs the Gallery's "Check my pictures":
+- Eigen (MPL-2.0), named in the notices of `Microsoft.ML.OnnxRuntime`;
+- the Intel Math Kernel Library (Intel Simplified Software License), named in the same notices up to version 1.31.0.
+  **The notices of 1.32.0, the version Studio uses, do not name it any more** (checked 2026-12-24), so the inventory has no
+  row for it and the exception covers nothing right now. It is the owner's to keep or to remove.
+
+What follows from the two licences:
+- the notices and the licence texts are shipped (`THIRD-PARTY-NOTICES.txt`, sections 3 and 4; `LicensesPageTests`);
+- no text, start-up screen or website of Studio says "powered by Intel" or uses Intel's name as an endorsement;
+- Studio uses `onnxruntime.dll` as Microsoft built it and changes no file of Intel's or of Eigen's. A changed Eigen file would
+  have to be published under the MPL.
+- **Only the plain package `Microsoft.ML.OnnxRuntime`** (the processor alone) is covered. DirectML or any other execution
+  provider needs the owner's own word.
+
+**Look at `ThirdPartyNotices.txt` again when this package is updated:** the gate sees what `supplements.json` says of it, not what
+the file names.
+
 ## Regenerating
 
 ```powershell
