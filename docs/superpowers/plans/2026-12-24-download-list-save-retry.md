@@ -132,7 +132,7 @@ All tasks' checks pass; Release build with 0 warnings; the branch is pushed, the
 
 ## As built
 
-All ten decisions are built as written. What the plan left open, or what came out differently:
+Decision 8 was replaced after review round 1 (below); the others are built as written. What the plan left open, or what came out differently:
 
 - **Decision 2:** a refused save notes its version (`_refused`) under `_fileGate` and starts the retry when none is under way
   (`_savingAgain`). After each try the retry decides under the same lock whether `_written < _refused` still holds, and lets go of
@@ -141,8 +141,9 @@ All ten decisions are built as written. What the plan left open, or what came ou
   write; with a retry that ends on its own success it fails.
 - **Decision 5:** the retry looks at its token under `_fileGate`, and `Dispose` takes that lock after it cancelled the token: a write of the
   retry that is under way ends before `Dispose` returns, and none comes after it.
-- **Decision 6:** `Dispose` waits for a write under way (five tries at most) and then makes its own (five tries at most): about 0.6 s at worst,
-  not 0.3 s. It saves only when a save is owed.
+- **Decision 6:** `Dispose` saves only when a save is owed. It takes the file's lock like every save, so it waits for the one under way and for those
+  that wait already, and then makes its own. While the file is held each takes about 0.3 s: 0.3 to 0.6 s as a rule, and longer the more saves wait
+  (1.5 s was measured with four).
 - **Tests:** the retry's tests move the queue's clock by hand (`ManualClock`). The guarantee tests run with a retry of 5 ms, so
   retries land between their calls. One existing test had to change for the retry: `ARemovalWhoseSaveFails_DoesNotForgetSilently` read the list after it had
   let go of the file; it now takes the killed Studio's copy while the file is still held.
@@ -169,5 +170,5 @@ A first round of ten, before two tests were put right, was green for the three t
 - A Studio that is killed within the second before the retry still starts from the old list.
 - `Dispose` runs only when the app's services are disposed. A Studio that is killed when its window closes does not come to it; there only
   the retry helps.
-- A list that can never be written (a read-only folder, a full drive) is tried once a second for as long as Studio runs; a change made during such
-  a try waits for it (about 0.3 s).
+- A list that can never be written is tried once a second for as long as Studio runs. A read-only folder or a full drive fails at once, with the temp
+  file. A file that is held or read-only takes the five tries, and a change made meanwhile waits for them (about 0.3 s).

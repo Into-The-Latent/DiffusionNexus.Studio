@@ -1970,7 +1970,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
         cancels.ForEach(Cancel);
 
-        // The retry ends. One that is writing this moment is waited for: nothing of it reaches the disk after this.
+        // The retry ends. One that is writing this moment is waited for (with every other save that waits for the file's lock already):
+        // nothing of it reaches the disk after this.
         _closing.Cancel();
         bool owed;
         lock (_fileGate)
