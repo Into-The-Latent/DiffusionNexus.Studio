@@ -145,12 +145,12 @@ Decision 8 was replaced after review round 1 (below); the others are built as wr
   that wait already, and then makes its own. While the file is held each takes about 0.3 s: 0.3 to 0.6 s as a rule, and longer the more saves wait
   (1.5 s was measured with four).
 - **Tests:** the retry's tests move the queue's clock by hand (`ManualClock`). The guarantee tests run with a retry of 5 ms, so
-  retries land between their calls. One existing test had to change for the retry: `ARemovalWhoseSaveFails_DoesNotForgetSilently` read the list after it had
-  let go of the file; it now takes the killed Studio's copy while the file is still held.
+  retries land between their calls. `ARemovalWhoseSaveFails_DoesNotForgetSilently` had to change for the retry, and gave way to the tests of the
+  new decision 8 in review round 1.
 - **The recipe folder** has a test seam (`moving` of `OldAppRecipes.CopyAsync`): the test opens a file in the staging folder before the first
   try and lets go before the second.
 
-**Ten runs of all five test projects side by side**, on `a1560aa` (after it only this document changed). The Downloads project was green in
+**Ten runs of all five test projects side by side**, on `a1560aa` (before review round 1; its own runs are below). The Downloads project was green in
 all ten, with the three tests named at the top; so were Civitai, Data and Electron. Core was green in nine: in run 6
 `DatasetEditorTests.DeleteForGood_AlsoTakesReadOnlyFiles` failed ("Expected … Deleted to be 1, but found 0"), one of the dataset folder tests that
 are out of scope above.
@@ -160,7 +160,7 @@ A first round of ten, before two tests were put right, was green for the three t
 - `SdkFileTransportTests.Fetch_WhileTheJobsEarlierTransferStillRuns_WaitsForIt_InsteadOfFailing` (all ten runs, and the code before this change
   too): it gave the first transfer 19 waits of 20 ms to finish. It now waits for that transfer itself (the commit comes from #82's branch).
 - `DownloadQueueTests.AKillDuringARemoval_DoesNotBringTheDownloadBack` (one run): it copied the list right before the removal's last save, which was then
-  refused, so the job stayed, failed, "It was removed, but the list of downloads could not be saved: …", as decided for #43. Holding the list
+  refused, so the job stayed, failed, "It was removed, but the list of downloads could not be saved: …", as decided for #43 (until review round 1). Holding the list
   over that save on purpose gave the same failure. The test's fault: it now reads while the removal is held, and lets it go on once a save has
   worked again (`NobodyHoldsTheListAsync`). The other tests with a read before such a save were changed the same way: two more of removals, the pause
   before closing, and the pauses and the removal of the kill points.
@@ -172,3 +172,24 @@ A first round of ten, before two tests were put right, was green for the three t
   the retry helps.
 - A list that can never be written is tried once a second for as long as Studio runs. A read-only folder or a full drive fails at once, with the temp
   file. A file that is held or read-only takes the five tries, and a change made meanwhile waits for them (about 0.3 s).
+
+## Review round 1
+
+Two medium and four small findings; all are built.
+
+- **M1, M2: the removal's last step.** Decision 8 is replaced (see there). M1 came with this branch: the retry, or `Dispose`, wrote the put-back job
+  without its mark. M2 is older: while the last save was tried the job's name was free, another job could take it, and the put-back job
+  then held it too. No guarantee of the queue needs the put-back: every list saved between the mark and the job's leaving holds the mark, so
+  a kill always finishes the removal. `KillReplay` had an exception for the put-back row (a failed job may be fetched from zero after its Remove was
+  pressed); it is gone, and the kill tests hold without it. Tests: `ARemovalWhoseLastSaveIsRefused_…` (three: done at once and killed, closed, after the
+  retry), `AKillRightAfterARemovalsRefusedLastSave_IsFinishedFromTheMark`, `AJobThatTakesTheNameOfARemovedOne_…`. All five fail on the code before.
+- **S1: the guarantee tests' count of refused saves** counted one under way too, and gave false alarms. A flag says how the last save ended. With 8 of
+  100 saves refused after the hook, in scratch copies: 4 of 8 runs of the random tests failed with the count, none of 8 with the flag.
+- **S3: an unexpected exception in the retry** ended all retries of the session. It now takes `_savingAgain` off and writes one warning; the next
+  refused save begins a new retry (`ARetryThatEndsUnexpectedly_SaysSo_AndTheNextRefusedSaveIsTriedAgain`).
+- **S4:** the test seam `moving` is on an internal overload; the public `OldAppRecipes.CopyAsync` is as it was.
+- **S2:** the times above say what closing and a list that cannot be written really take.
+- `AListThatMustNotBeWrittenOver_IsNotRetriedEither` says that it guards the rule, not the retry; `GoesOnSavingAgain` says why it may read `_writable`.
+
+**The runs after it**, on `c1074af` (after it only this document changed): the Downloads project alone green three times in a row (1,849 tests), and
+all five test projects side by side green in all five runs, Core included.
