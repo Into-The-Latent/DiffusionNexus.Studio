@@ -2,7 +2,7 @@ using System.Collections.Frozen;
 
 namespace DiffusionNexus.Studio.Core.Gallery;
 
-/// <summary>What the old app's tagger found for a picture, and the file as it was then (#75).</summary>
+/// <summary>What a tagger found for a picture, and the file as it was then (#75): the old app's, or Studio's own (#82).</summary>
 /// <param name="RatingLabel">"general", "sensitive", "questionable", "explicit", or whatever the tagger's own list says.</param>
 /// <param name="FileSize">The file's size when it was rated: a file that changed since is not checked any more.</param>
 /// <param name="FileLastWriteUtc">The file's last-write time when it was rated.</param>

@@ -31,8 +31,9 @@ else if (_shown.IsEnd)
 
     protected override void OnInitialized()
     {
-        _shown = Checks.Current;
+        // Listens before it looks: a run that ended between the two would stand here for ever.
         if (RendererInfo.IsInteractive) Checks.Changed += OnChanged;
+        _shown = Checks.Current;
     }
 
     private void OnChanged()

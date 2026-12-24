@@ -232,6 +232,19 @@ public sealed class PictureChecksTests : IDisposable
         _marks.SavedCheckPaths.Should().Equal(paths[1]);
     }
 
+    [Fact]
+    public async Task AFileThatIsGoneBeforeItsTurn_IsNotEvenShownToTheTagger()
+    {
+        var paths = Pictures(2);
+        File.Delete(paths[0]);
+
+        var end = await RunAsync();
+
+        (end.Done, end.NotChecked).Should().Be((1, 1));
+        _tagger.Asked.Should().Equal(paths[1]);
+        _marks.SavedCheckPaths.Should().Equal(paths[1]);
+    }
+
     // A run takes hours: the file may be another one than when it was listed. What is saved is what was seen.
     [Fact]
     public async Task AFileThatChangedSinceItWasListed_IsSavedAsItIsNow()
