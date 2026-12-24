@@ -44,6 +44,30 @@ internal sealed class GalleryFixture : IDisposable
         return path;
     }
 
+    /// <summary>A JPEG whose pixels are half one colour, half the other, side by side, with the camera's word on how it was held (6: a quarter turn).</summary>
+    public string TurnedPhoto(string relative, int width, int height, SKColor left, SKColor right, byte orientation = 6)
+    {
+        using var bitmap = new SKBitmap(width, height);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(left);
+            using var paint = new SKPaint { Color = right };
+            canvas.DrawRect(width / 2f, 0, width / 2f, height, paint);
+        }
+
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Jpeg, 95);
+        var jpeg = data.ToArray();
+        byte[] exif =
+        [
+            0xFF, 0xE1, 0x00, 0x22, (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0, 0,
+            (byte)'M', (byte)'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0
+        ];
+        var path = Path.Combine(Root, relative);
+        File.WriteAllBytes(path, [.. jpeg[..2], .. exif, .. jpeg[2..]]);
+        return path;
+    }
+
     /// <summary>A file that only has a video's name.</summary>
     public string Video(string relative, int minutes = 0)
     {
