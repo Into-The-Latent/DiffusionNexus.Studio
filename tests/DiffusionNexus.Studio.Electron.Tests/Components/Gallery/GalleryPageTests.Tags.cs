@@ -131,6 +131,9 @@ public partial class GalleryPageTests
         await cut.InvokeAsync(Session.RefreshAsync);
         Eventually(cut, () => cut.FindAll(".ga-tags").Should().BeEmpty());
         TaggedFiles();
+
+        // They are other files by their time: the ratings made of them have to be read, or they count only when all of this took less than a second.
+        _marks.RaiseChanged();
         await cut.InvokeAsync(Session.RefreshAsync);
         Eventually(cut, () => cut.FindAll(".ga-tag").Should().NotBeEmpty());
         await cut.InvokeAsync(() => { });
