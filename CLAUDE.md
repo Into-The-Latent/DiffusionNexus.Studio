@@ -628,7 +628,9 @@ index file, and reading writes nothing into them.
   - That a picture was looked at makes no other rating of one that counted before: `GalleryItem.Judge` keeps the instance, so its tags stay and nothing is arranged anew.
   - Known limits: during the one pass after the update (8,000 files: 3 s) "safe" ratings do not count yet, and the question of "Check my pictures" may name more pictures than the run looks at. A
     rated picture that cannot be read is tried by every pass, which every focus of the window makes; as long as there is one, every pass reads all ratings (50,000: 0.2 s). A picture a cloud
-    folder keeps online only is such a one: it stays "not checked" until it is on the PC. An animated picture whose first frame is safe and a later one NSFW is "not checked", not NSFW.
+    folder keeps online only is such a one: it stays "not checked" until it is on the PC, and every pass asks the disk for its attributes once and ends its log step at Debug. **A file link
+    is not followed** (`FileInfo` gives the link's own attributes): a link in a gallery folder to an online-only file looks as if it were here and is opened. No real cloud folder was tried.
+    An animated picture whose first frame is safe and a later one NSFW is "not checked", not NSFW.
 - **What nobody has checked is blurred in SFW mode** (#89, plan `docs/superpowers/plans/2026-12-22-gallery-blur-unchecked.md`).
   `GallerySession.Blur` is the one place that decides it and sets `GalleryItem.IsBlurred`, which the tile and the viewer draw: SFW mode,
   the library known, verdict `NotChecked`, and not unblurred by the user. Never blurred: what has a rating that counts or a mark, and anything in

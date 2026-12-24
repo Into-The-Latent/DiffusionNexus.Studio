@@ -740,6 +740,10 @@ public sealed class StillLookTests : IDisposable
         await LookAsync();
         _marks.IsStill(path).Should().BeTrue();
 
+        // What was saved is a change, so one more pass is owed (review round 2): it must have ended before the next failure is set up, or it would
+        // take that one for itself, whenever its thread comes late.
+        await LookAsync();
+
         // After one that worked, the next failure is news.
         Rate("general", path);
         _marks.StillError = new IOException("Fixture: the disk is full.");

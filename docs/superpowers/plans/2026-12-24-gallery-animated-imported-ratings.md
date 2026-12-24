@@ -268,3 +268,14 @@ An idle pass over the real library, in a release build, 30 of them, before and a
 | 50,000 | 182 ms, 27.9 MB | 24 ms, 64 KB |
 
 As long as one picture cannot be read, or is not on this PC, every pass has something to look at and is a full one.
+
+### Review round 2
+
+No big finding; no hole found in the idle pass (random sequences of new and replaced ratings, other file lists and passes at once, on the fake and on the real library).
+
+| Finding | What was done |
+|---|---|
+| A test changed in round 1, `WhatCannotBeSaved_IsSaidOnce_AndLookedAtAgain`, counted on scheduling: the pass that is owed after a save could take the next failure for itself. Shown with a delay of 40 ms before the next pass. | The test waits for the owed pass before it sets the next failure up. |
+| A file link to an online-only file is opened: `FileInfo` gives the link's own attributes. Read only; a link could not be made on the reviewer's PC. | Named as a limit in `CLAUDE.md`. Not changed: it could not be tested here, and a link to a file in a cloud folder inside a gallery folder is rare. |
+| What an online-only picture costs was only half said. | `CLAUDE.md`: besides the full read, one question to the disk per such file and pass, and a log step that ends at Debug. |
+| Windows may show a cloud file as an ordinary one to some programs, for compatibility. | Named: no real cloud folder was tried. |
