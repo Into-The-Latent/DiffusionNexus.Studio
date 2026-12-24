@@ -154,7 +154,7 @@ A first round of ten, before two tests were put right, was green for the three t
   too): it gave the first transfer 19 waits of 20 ms to finish. It now waits for that transfer itself (the commit comes from #82's branch).
 - `DownloadQueueTests.AKillDuringARemoval_DoesNotBringTheDownloadBack` (one run): it copied the list right before the removal's last save, which was then
   refused, so the job stayed, failed, "It was removed, but the list of downloads could not be saved: …", as decided for #43. Holding the list
-  over that save gave the same failure every time. The test's fault: it now reads while the removal is held, and lets it go on once a save has
+  over that save on purpose gave the same failure. The test's fault: it now reads while the removal is held, and lets it go on once a save has
   worked again (`NobodyHoldsTheListAsync`). The other tests with a read before such a save were changed the same way: two more of removals, the pause
   before closing, and the pauses and the removal of the kill points.
 
