@@ -1,0 +1,125 @@
+# A refused save of the download list is tried again (#102)
+
+Plan for issue #102. Branch `bugfix/102-download-list-save-retry`, started from `main` (`7b164ec`). One pull request.
+
+## The defect, proven
+
+`DownloadQueue.SaveCore` (`src/DiffusionNexus.Studio.Downloads/DownloadQueue.cs`) writes `downloads.json` after every change. `AtomicFile.WriteAllText`
+tries five times, 60 ms apart. When another program holds the file for longer (a virus scanner that scans it because somebody just read it, a backup, a sync
+tool), the write throws, `SaveCore` returns the message, the log gets one warning, **and nothing writes again until the next change.** `Dispose` does not save
+either. When the refused save was the last change, the file stays old; a Studio that is closed or killed then starts from the old list: a finished download
+is fetched again as a second copy, a pause is forgotten, cleared rows come back.
+
+It was found through the tests. On a developer PC whose scanner scans a file as soon as it is read, `ListSaysWhatTheQueueSays`
+(`tests/DiffusionNexus.Studio.Downloads.Tests/DownloadQueueGuaranteeTests.cs`) reads the list while the queue's last save is under way; the scan blocks all five
+tries; the test then waits a minute for a list that is never written. With all five test projects side by side the Downloads project failed in 5 of 5 runs
+(`DownloadQueueRandomOperationWith(out)KillsTests.RandomCalls_KeepEveryGuarantee`, `ModelDownloadTests.AToolsFile_EndsDone_AndIsStillKnownAfterARestart`).
+
+A second defect of the same family, harmless: `OldAppRecipes` (`src/DiffusionNexus.Studio.Downloads/Recipes/OldAppRecipes.cs`, about line 433) moves a
+recipe's folder with one `Directory.Move`. Windows moves no folder with an open file in it; the recipe is then owed until the next start
+(`OldAppRecipesTests` fail on it now and then).
+
+## Decisions
+
+1. **The queue repeats a refused save by itself**, about once a second, until what is on the disk is the current list or the queue is disposed. Reason: the
+   file is free again a moment later, and no user action should be needed for the list to be true.
+2. **One retry at a time, and no version is forgotten.** The rule that must hold, decided under `_fileGate`: the retry ends only when the version on the disk
+   (`_written`) is at least the newest version whose save was refused. A save of a newer list that is refused while a retry is waiting or writing must not be
+   lost because that retry then ends. Never an older list after a newer one (as today: `version <= _written` writes nothing).
+3. **The retry is an ordinary save.** It goes through `SaveCore` with everything that belongs to it: `_writable`, the hooks `BeforeSave` and `Saved` of
+   `DownloadsOptions`, the `Disk(...)` call. So the tests' ways of refusing a save and of modelling a killed Studio (`BeforeSave` throws) hold for it
+   unchanged: a killed queue's retry writes nothing.
+4. **The wait between two tries is an option:** `DownloadsOptions.SaveRetry`, a `TimeSpan`, default one second, documented like `HeldFileRetry`. The wait uses
+   the options' clock (`Task.Delay(delay, _options.Clock, token)`), so a test with its own `TimeProvider` decides when a try happens.
+5. **Disposing ends the retry** (its token is cancelled; no write after that from it). A queue that was disposed must never write into a folder a test has
+   deleted meanwhile (`DownloadsFile.Write` creates the folder).
+6. **`Dispose` makes one more attempt when a save is owed**, after it has cancelled the transfers: one `SaveCore`, its problem logged as any other. Reason:
+   closing Studio right after a refused save is exactly the case that loses the state. It may block for the five tries (about 0.3 s), no longer. It runs
+   outside `_gate`. If the kill tests need it otherwise (a killed queue must write nothing: the hook already throws for it), keep the hook as the one
+   place that says so.
+7. **The log stays as it is:** `DownloadLog.Saved` says a held file once and nothing more until a save works again (`FirstOfARow`). A retry that fails adds
+   no line; the one that works ends the row silently, as today. No new message is needed; if you add one, it is at Debug level and holds no path in its
+   message.
+8. **`Save()`'s answer to its callers does not change.** A removal still says at once that it could not be saved (`RemoveAsync` reads the returned
+   sentence); the retry may write the list a second later, and that is fine: the sentence says what was true when it was said. Do not make any caller wait
+   for the retry.
+9. **The recipe folder is moved patiently:** `AtomicFile.Patiently(() => Directory.Move(staging, target))`, as `DatasetEditor.cs` (about line 125) does. If
+   it still fails, the behaviour is today's (owed, next start).
+10. **Tests only, same theme:** `KillReplay.SettleAsync` (`tests/DiffusionNexus.Studio.Downloads.Tests/Support/KillReplay.cs`, about line 312) gives up after
+    8 seconds of wall-clock time. The repo's rule is "no test counts on the PC's speed": its limit becomes the patient one the other waits use (the same
+    length as `Wait.Until`'s; it still ends as soon as everything has settled). `ListSaysWhatTheQueueSays` stays as it is: with decision 1 its read no longer
+    leaves the list stale, and a user's backup tool reads the file the same way.
+
+## Out of scope
+
+- A note on the page that the list could not be saved.
+- The waitlist's file and every other file Studio writes (they have their own rules; look, and name in the report any that has the same defect, but change
+  none).
+- Other tests that fail now and then in other areas for the same outside reason (a dataset folder moved or deleted while a scanner has a file open).
+- The pull request, a merge, a release.
+
+## Tasks
+
+Each task: build (`dotnet build DiffusionNexus.Studio.slnx -c Release`, 0 warnings), run its check, commit, push.
+
+### Task 1: the test that shows the defect
+
+Depends on nothing. In `tests/DiffusionNexus.Studio.Downloads.Tests` (beside the other tests of the file, e.g. `DownloadQueueTests`, "The file"):
+
+- A test that makes the last save fail through the `BeforeSave` hook, then lets saves through again, changes nothing more, and expects the current list on
+  the disk. It must not sleep: use a `TimeProvider` of the test for the retry's wait if the fixture allows it, otherwise a short `SaveRetry` and a wait for the
+  file's content (`Wait.Until`).
+- The same with a real held file (a handle that refuses the replace, as `TheFile_IsWrittenAtomically` holds one), released after the save was refused.
+- **Check:** both fail on the code as it is ("the list on the disk is the old one"). Commit them together with task 2 if your commit rule needs a green
+  build per commit; say in the report that you saw them fail first.
+
+### Task 2: the retry
+
+Depends on task 1. `DownloadQueue.cs` and `DownloadsOptions` only.
+
+- Decisions 1 to 5, 7, 8.
+- Tests, besides task 1's:
+  - a newer list refused while a retry is under way is written too (decision 2), made certain with the hooks, not with timing;
+  - a retry never writes an older list over a newer one;
+  - after `Dispose` nothing is written by the retry, also when the hook lets saves through again (the folder is not created again);
+  - a refused save is said once in the log however often the retry fails, and a later refusal after a success is said again
+    (`DownloadQueueLogTests.Log_AListThatCannotBeSaved_IsSaidOnce_UntilASaveWorksAgain` must stay true as written);
+  - while `_writable` is false nothing is retried.
+- Go through **every** test that refuses a save on purpose (`BeforeSave` throwing, a held file: `DownloadQueueTests`, `DownloadQueueLogTests`,
+  `DownloadQueueRound3Tests`, `DownloadQueueLeftoversTests`, the guarantee tests' `refusing`, `KillReplay`) and make sure none of them now depends on whether a
+  retry happened to run: a test that expects "the file is still the old one" must hold the refusal for as long as it expects that.
+- **Check:** the whole Downloads test project is green alone, three times in a row.
+
+### Task 3: closing saves once more
+
+Depends on task 2. Decision 6. Tests: a save refused, then allowed, then `Dispose` with no change between → the current list is on the disk when `Dispose`
+returns; a killed queue (the hook throws for it) writes nothing in `Dispose`; `Dispose` twice is still harmless. **Check:** the guarantee tests
+(`FullyQualifiedName~DownloadQueueRandom` and the other kill tests) green, ten times in a row.
+
+### Task 4: the recipe folder
+
+Depends on nothing. Decision 9, one line in `OldAppRecipes.cs`. Test: a file inside the staging folder is held open while the move is asked for and released
+a moment later by the test itself (released by an event the test controls, not by a sleep: e.g. the holder lets go when it sees the first refused try, if
+there is a seam for that; if there is none, say so and hold the test to "a move that is refused once and then works", with the smallest seam that allows
+it). **Check:** `FullyQualifiedName~OldAppRecipes` green ten times in a row.
+
+### Task 5: the tests' own limit
+
+Depends on nothing. Decision 10. **Check:** the guarantee tests green.
+
+### Task 6: the proof, and the documents
+
+Depends on all.
+
+- Run all five test projects **side by side** (each its own `dotnet test <project> -c Release --no-build` process, started together), **ten times**. Write
+  down per run what failed. The Downloads project must be green in all ten for the three tests named at the top; any other failure is listed with its
+  message and its cause as far as you can tell, and not fixed here unless it is caused by this change.
+- `CLAUDE.md`: in the part on the download queue, the rule in two or three sentences (a refused save is repeated until it is written or the queue is
+  disposed; closing tries once more; the retry is an ordinary save, so the hooks hold for it) and, where the recipes' import is described, that the folder
+  is moved patiently.
+- This plan gets a section "As built": what differs, the numbers of the ten runs, known limits (a Studio that is killed within the second before the retry
+  still starts from the old list).
+
+## What "done" means
+
+All tasks' checks pass; Release build with 0 warnings; the branch is pushed, the tree clean, HEAD = upstream; no pull request opened.
