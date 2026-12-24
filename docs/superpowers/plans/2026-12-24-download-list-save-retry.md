@@ -193,3 +193,19 @@ Two medium and four small findings; all are built.
 
 **The runs after it**, on `c1074af` (after it only this document changed): the Downloads project alone green three times in a row (1,849 tests), and
 all five test projects side by side green in all five runs, Core included.
+
+## Review round 2
+
+No big finding. The new decision 8 was walked through every state a job can be in when Remove is pressed and every point where Studio can end or a
+save can be refused, with what the next start does: right in all of them. The old put-back, built into a copy again, fails all five tests named above;
+the kill and random tests do not notice it, so those five are what holds M1.
+
+- **A new test counted on the PC's speed:** in `AJobThatTakesTheNameOfARemovedOne_WhoseLastSaveIsRefused_IsTheOnlyOneWithIt` the other job could pick its
+  name before the removed one had left the list (shown with a pause of 300 ms put in at that spot). The save of "b runs" is now held until a has left:
+  b's transfer starts only after that save has returned.
+- **The flag of the guarantee tests has one case left** (seen once in 118 runs with refusals put in on purpose, never again in about 250 more): the
+  comment at `Paused` says which, so a later failure is recognised. The queue is right in that case.
+- **Left as it is:** a save that is refused in the very moment in which a retry ends unexpectedly starts no new retry; it waits for the next change or
+  for the closing. Nothing in the app throws there, only a test's hook can.
+- **Older than this branch, found by reading, not changed:** a kill after a removal's mark was saved, while its transfer is just completing or its handler
+  is at work, leaves the complete file in the folder, in no list and not in the library.

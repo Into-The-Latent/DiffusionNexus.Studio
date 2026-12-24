@@ -75,7 +75,10 @@ public abstract class DownloadQueueRandomOperationTests
         // point right after the press (the transfer may still be unwinding). A job whose Remove was pressed is left out: while
         // its removal runs, a pause does nothing (and its row looks the same). A real program may refuse its save too: a virus
         // scanner, set on the list by the kill points' own reads (#102). Saves come one at a time, so a flag says how the last one
-        // ended; while one is under way the pause is left out too.
+        // ended; while one is under way the pause is left out too. One case is left, seen once in 118 runs with refusals put in on
+        // purpose: the pause's own save is refused by a real program, and a save that took its list before the pause and was already
+        // waiting works right after it and clears the flag. The pause then counts as saved though the disk lacks it, and this says
+        // "was paused, and after the kill it … (the list said Queued)". The queue is right there: that list is owed and tried again.
         void Paused(DownloadJob? before, bool saving)
         {
             if (saving && !Volatile.Read(ref saveOpen) && before is not null && !Busy(adding, before.Request.Key) && !removePressed.Contains(before.Id)

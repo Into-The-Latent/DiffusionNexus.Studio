@@ -317,7 +317,15 @@ public sealed partial class DownloadQueueTests
             var jobs = queue.Current.Jobs;
             if (jobs.Any(j => j.Request.Key == "a"))
             {
-                if (jobs.Any(j => j.Request.Key == "b" && j.State == DownloadState.Running)) _transport.DiskGate!.Set();
+                if (jobs.Any(j => j.Request.Key == "b" && j.State == DownloadState.Running))
+                {
+                    // b's transfer starts only after the save of "b runs" has returned, and that save is this one or waits behind it.
+                    // So it is held here until a has left the list: b then finds the name free, however slow the PC is. a leaves
+                    // before its removal asks for the file's lock, so nothing waits for anything here.
+                    _transport.DiskGate!.Set();
+                    SpinWait.SpinUntil(() => queue.Current.Jobs.All(j => j.Request.Key != "a"), Wait.Limit);
+                }
+
                 return;
             }
 
