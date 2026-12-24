@@ -1,0 +1,87 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Gallery
+@using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging
+@inject IPictureChecks Checks
+
+@* What "Check my pictures" will do, in numbers, before it does it (#82). *@
+<Dialog Title="Check my pictures" ConfirmLabel="Start" ConfirmDisabled="@(ToCheck == 0)" OnConfirm="StartAsync" OnCancel="OnClose">
+    @if (_problem is { } problem)
+    {
+        <p class="dlg-error" role="alert">@problem</p>
+    }
+    else if (_plan is not { } plan)
+    {
+        <p class="gc-counting" role="status">Counting your pictures…</p>
+    }
+    else
+    {
+        @if (ToCheck == 0)
+        {
+            <p class="gc-what">@GalleryWords.NothingToCheckText(plan.All == 0, plan.Unread)</p>
+        }
+        else
+        {
+            <p class="gc-what">Studio looks at <b>@LibraryText.Count(ToCheck, "picture", "pictures")</b> in all your gallery folders, not only at those shown here, and finds out which are NSFW and what is in them.</p>
+            @if (GalleryWords.MarkedText(_isAll ? plan.AllMarked : plan.UncheckedMarked, ToCheck) is { } marked)
+            {
+                <p class="gc-marked">@marked</p>
+            }
+            @if (plan.BytesToFetch > 0)
+            {
+                <p class="gc-fetch">The picture tagger is downloaded first: @SizeText.Of(plan.BytesToFetch), once.</p>
+            }
+            <p>It runs on your processor and can take long. You can go on working and stop it at any time: what was checked stays.</p>
+            <p class="gc-left-out">@GalleryWords.LeftOutText</p>
+        }
+        @* In no folder's name: SFW mode shows this too. *@
+        @if (GalleryWords.UnreadText(plan.Unread) is { } unread)
+        {
+            <p class="gc-unread">@unread</p>
+        }
+        <label class="dlg-check">
+            <input type="checkbox" class="gc-all" checked="@_isAll" @onchange="e => _isAll = e.Value is true" />
+            <span>Check all pictures again</span>
+            <span class="dlg-count">@LibraryText.Count(plan.All, "picture", "pictures")</span>
+        </label>
+    }
+</Dialog>
+
+@code {
+    /// <summary>It was answered, one way or the other.</summary>
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource _closed = new();
+    private PictureCheckPlan? _plan;
+    private string? _problem;
+    private bool _isAll;
+
+    private int ToCheck => _plan is not { } plan ? 0 : _isAll ? plan.All : plan.Unchecked;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // It asks the library and the disk: never on the window's thread.
+            _plan = await Task.Run(() => Checks.PlanAsync(_closed.Token), _closed.Token);
+        }
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+        {
+            // Closed before it was counted.
+        }
+        catch (Exception)
+        {
+            // Its reason may hold a path, and SFW mode shows this too.
+            _problem = "Studio's library could not be asked right now. Try again in a moment.";
+        }
+    }
+
+    private Task StartAsync()
+    {
+        Checks.Start(_isAll);
+        return OnClose.InvokeAsync();
+    }
+
+    public void Dispose() => _closed.Cancel();
+}

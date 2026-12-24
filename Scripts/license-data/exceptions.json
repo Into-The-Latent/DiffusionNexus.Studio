@@ -16,6 +16,14 @@
       "reason": "Unpacks the app inside the setup.exe; an unmodified separate plugin of electron-builder's NSIS resources, licence text shipped.",
       "decidedBy": "owner",
       "date": "2026-12-07"
+    },
+    {
+      "package": "Eigen, named in the notices of Microsoft.ML.OnnxRuntime",
+      "version": "*",
+      "license": "MPL-2.0",
+      "reason": "Bundled by Microsoft in its ONNX Runtime package, used unchanged for the Gallery's \"Check my pictures\"; its notices are shipped.",
+      "decidedBy": "owner",
+      "date": "2026-12-23"
     }
   ]
 }

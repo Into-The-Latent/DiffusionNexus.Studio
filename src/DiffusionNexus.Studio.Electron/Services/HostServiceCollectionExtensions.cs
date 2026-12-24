@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services.Accounts;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Gallery;
+using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -58,6 +59,11 @@ public static class HostServiceCollectionExtensions
         // The gallery's files (#74): the folders themselves are the data, read into memory at the first visit of the page. Their
         // pictures go through the datasets' three media parts above, which only know "a file".
         services.AddSingleton<IGalleryList, GalleryList>();
+
+        // "Check my pictures" (#82): one run for the whole app, and Studio's own tagger behind it. Resolving them loads and fetches nothing.
+        services.AddSingleton<IPictureTagger, OnnxPictureTagger>();
+        services.AddSingleton<ITaggerFiles, TaggerFiles>();
+        services.AddSingleton<IPictureChecks, PictureChecks>();
 
         // The Civitai and Hugging Face keys (#42): DPAPI in the old app's format. The check has its own HttpClient with a
         // 15 s timeout until the downloads (#43) bring the shared gateway. Studio runs on Windows only; the check is for the

@@ -2,11 +2,14 @@ using System.Collections.Frozen;
 
 namespace DiffusionNexus.Studio.Core.Gallery;
 
-/// <summary>What the old app's tagger found for a picture, and the file as it was then (#75).</summary>
+/// <summary>What a tagger found for a picture, and the file as it was then (#75): the old app's, or Studio's own (#82).</summary>
 /// <param name="RatingLabel">"general", "sensitive", "questionable", "explicit", or whatever the tagger's own list says.</param>
 /// <param name="FileSize">The file's size when it was rated: a file that changed since is not checked any more.</param>
 /// <param name="FileLastWriteUtc">The file's last-write time when it was rated.</param>
 public sealed record GalleryCheck(string RatingLabel, double RatingScore, long FileSize, DateTime FileLastWriteUtc);
+
+/// <summary>What Studio's own tagger found for one picture (#82), and the file as it was when it was read.</summary>
+public sealed record PictureCheck(string Path, long FileSize, DateTime FileLastWriteUtc, PictureTags Said);
 
 /// <summary>Everything Studio knows about the gallery's files, by full path, case ignored (#75).</summary>
 /// <param name="Checks">The tagger's ratings.</param>

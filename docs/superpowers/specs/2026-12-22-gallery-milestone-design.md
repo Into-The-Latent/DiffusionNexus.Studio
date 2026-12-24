@@ -59,7 +59,7 @@ Read from the old app's code (`GenerationGalleryViewModel`, `GenerationGalleryVi
 | "Open Folder"; Ctrl+C copies the files | #79 |
 | "Add Selected To… → Dataset" | #80 |
 | Drag out to other programs | #81 |
-| "Build Tag Index" / "Cancel" / "Rebuild" (WD14 through ONNX) | #82 (needs the owner's OK for the new libraries and the model) |
+| "Build Tag Index" / "Cancel" / "Rebuild" (WD14 through ONNX) | #82: "Check my pictures" / "Stop" / "Check all pictures again" |
 | Tag cloud filter, "Filtered by" strip | #83 |
 | Selection: click, Ctrl, Shift, Ctrl+A, Esc, "Select All", "Clear Selection" | already Studio's shared grid and bar |
 | Home / End / PgUp / PgDn scroll | the browser's own, in a windowed list whose scroll bar covers everything |
@@ -879,9 +879,13 @@ Review round 2 (2026-12-23):
   which the pictures filled only 52 to 73 % of the view; now none.
 - "Not checked" was missing on pictures of one column 53 to 82 px high too, although only a video's mark is in its way there.
 
-### #82 and #83
+### #82 Check my pictures
 
-Designed when their turn comes; the issues hold scope and rules.
+Decided and built as in its plan, `docs/superpowers/plans/2026-12-23-gallery-check-pictures.md` ("As built" at its end).
+
+### #83
+
+Designed when its turn comes; the issue holds scope and rules.
 
 ## Open questions to the owner
 
@@ -889,4 +893,5 @@ Designed when their turn comes; the issues hold scope and rules.
    **Answered on 2026-12-22: blurred, with a way to show them and a hint why** (#89).
 2. **#82's licences:** ONNX Runtime and the tagger model `wd-vit-tagger-v3` are new dependencies. Their licences are
    to be read from the sources before #82 is planned (expected: MIT and Apache-2.0, not verified here).
+   **Answered on 2026-12-23: yes, the plain package**, with two exceptions for what its notices name (`docs/third-party-licenses.md`).
 3. **Video previews with FFmpeg** (left out above): wanted as an exception, or not?

@@ -109,6 +109,43 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         if (isChanged) RaiseChanged();
     }
 
+    /// <summary>The next batches of checks throw it, and nothing changes.</summary>
+    public Exception? CheckSaveError { get; set; }
+
+    /// <summary>When set, a batch of checks waits for one release of it before anything changes, or before it fails.</summary>
+    public SemaphoreSlim? CheckSaveHold { get; set; }
+
+    /// <summary>Every batch of checks that was saved, in its order.</summary>
+    public List<PictureCheck[]> SavedChecks { get; } = [];
+
+    /// <summary>The paths of all checks that were saved, in their order.</summary>
+    public string[] SavedCheckPaths
+    {
+        get
+        {
+            lock (_gate) return [.. SavedChecks.SelectMany(b => b).Select(c => c.Path)];
+        }
+    }
+
+    public async Task SaveChecksAsync(IReadOnlyCollection<PictureCheck> checks, CancellationToken ct = default)
+    {
+        if (CheckSaveHold is { } hold) await hold.WaitAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        if (CheckSaveError is { } error) throw error;
+
+        lock (_gate)
+        {
+            SavedChecks.Add([.. checks]);
+            foreach (var check in checks)
+            {
+                _checks[check.Path] = new GalleryCheck(check.Said.RatingLabel, check.Said.RatingScore, check.FileSize, check.FileLastWriteUtc);
+                Tags[check.Path] = check.Said.Tags;
+            }
+        }
+
+        RaiseChanged();
+    }
+
     public async Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default)
     {
         var tags = Tags.GetValueOrDefault(path) ?? [];

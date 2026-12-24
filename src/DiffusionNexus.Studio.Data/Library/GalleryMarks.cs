@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Data.Store.Entities;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace DiffusionNexus.Studio.Data.Library;
@@ -32,6 +33,13 @@ public interface IGalleryMarks
     /// <see cref="LibraryNotOpenException"/> while the library is not ready.
     /// </summary>
     Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default);
+
+    /// <summary>
+    /// Saves what Studio's tagger found (#82): each path's rating and tags take the place of those that were there. One transaction: all
+    /// of them or none. The user's marks are never touched. Raises <see cref="Changed"/> once. Throws
+    /// <see cref="LibraryNotOpenException"/> while the library is not ready.
+    /// </summary>
+    Task SaveChecksAsync(IReadOnlyCollection<PictureCheck> checks, CancellationToken ct = default);
 }
 
 /// <inheritdoc />
@@ -139,5 +147,82 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
             .OrderByDescending(t => t.Confidence).ThenBy(t => t.Tag!.Name)
             .Select(t => new GalleryTag(t.Tag!.Name, t.Confidence))
             .ToListAsync(ct);
+    }
+
+    public async Task SaveChecksAsync(IReadOnlyCollection<PictureCheck> checks, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(checks);
+        LibraryNotOpenException.ThrowUnlessReady(database);
+        if (checks.Count == 0) return;
+
+        // The last one of a path counts.
+        var asked = new Dictionary<string, PictureCheck>(checks.Count, StringComparer.Ordinal);
+        foreach (var check in checks) asked[GalleryPathKey.Of(check.Path)] = check;
+
+        // A mark the user has just set goes first, and an import that runs lets both go before its next batch.
+        await userWrites.LetThemGoFirstAsync(ct);
+        using (userWrites.Begin())
+        {
+            try
+            {
+                await ReplaceChecksAsync(asked, ct);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteErrorCode: SqliteConstraint })
+            {
+                // Another writer added one of the words meanwhile. It is read this time. A second refusal is the caller's.
+                await ReplaceChecksAsync(asked, ct);
+            }
+        }
+
+        RaiseChanged();
+    }
+
+    private const int SqliteConstraint = 19;
+
+    private async Task ReplaceChecksAsync(Dictionary<string, PictureCheck> asked, CancellationToken ct)
+    {
+        await using var context = await factory.CreateDbContextAsync(ct);
+
+        // Takes the write lock at once: the words read below are all there are until this is saved.
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+
+        var words = new Dictionary<string, GalleryTagName>(StringComparer.Ordinal);
+        foreach (var names in asked.Values.SelectMany(c => c.Said.Tags).Select(t => t.Name).Distinct(StringComparer.Ordinal).Chunk(PathsAtOnce))
+        {
+            foreach (var word in await context.GalleryTags.Where(t => names.Contains(t.Name)).ToListAsync(ct))
+                words.Add(word.Name, word);
+        }
+
+        // Their tags go with them.
+        foreach (var keys in asked.Keys.Chunk(PathsAtOnce))
+            await context.GalleryChecks.Where(c => keys.Contains(c.PathKey)).ExecuteDeleteAsync(ct);
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (key, check) in asked)
+        {
+            var row = new GalleryFileCheck
+            {
+                PathKey = key,
+                FilePath = check.Path,
+                FileSize = check.FileSize,
+                FileLastWriteUtcTicks = check.FileLastWriteUtc.Ticks,
+                RatingLabel = check.Said.RatingLabel,
+                RatingScore = check.Said.RatingScore,
+                CheckedAt = now,
+                Source = GalleryFileCheck.FromStudio,
+            };
+            foreach (var tag in check.Said.Tags.DistinctBy(t => t.Name, StringComparer.Ordinal))
+            {
+                if (!words.TryGetValue(tag.Name, out var word)) words[tag.Name] = word = new GalleryTagName { Name = tag.Name };
+                row.Tags.Add(new GalleryFileCheckTag { Tag = word, Confidence = tag.Confidence });
+            }
+
+            context.GalleryChecks.Add(row);
+        }
+
+        await context.SaveChangesAsync(ct);
+
+        // Not cancellable: once it runs, the checks are saved, and the caller hears of it.
+        await transaction.CommitAsync(CancellationToken.None);
     }
 }

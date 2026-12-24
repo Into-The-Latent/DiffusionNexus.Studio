@@ -30,6 +30,9 @@ public static class DownloadsServiceCollectionExtensions
         foreach (var kind in ModelKinds.All)
             services.AddSingleton<IDownloadKindHandler>(new ModelFileHandler(kind));
 
+        // Nor does a file of Studio's own tools (#82): the tool looks for it when it needs it.
+        services.AddSingleton<IDownloadKindHandler, StudioToolHandler>();
+
         // A pasted Hugging Face file link (#46): one HEAD per dialog, on a client of its own that never follows a redirect
         // (the key goes to huggingface.co only) and gives up after 15 s, as the key check does.
         services.AddSingleton<IHuggingFaceOffers>(sp => new HuggingFaceOffers(

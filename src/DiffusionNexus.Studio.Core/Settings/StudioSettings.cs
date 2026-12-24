@@ -308,6 +308,12 @@ public static class StudioPaths
     /// <summary><c>…\cache\import</c>: ZIP files that are being added to a dataset, unpacked.</summary>
     public static string DatasetImportFolder { get; } = Path.Combine(Folder, "cache", "import");
 
+    /// <summary>
+    /// <c>…\models</c>: the files Studio's own tools work with (#82: the Gallery's tagger, in <c>tagger</c>), fetched once. No cache: nothing
+    /// deletes them. Never one of the user's model folders.
+    /// </summary>
+    public static string ToolModelsFolder { get; } = Path.Combine(Folder, "models");
+
     /// <summary><c>…\logs</c>: the Unified Console's files (#99), one per day. Only the running app writes there, never a resolved service.</summary>
     public static string LogsFolder { get; } = Path.Combine(Folder, "logs");
 }

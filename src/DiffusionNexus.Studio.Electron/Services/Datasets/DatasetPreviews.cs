@@ -195,11 +195,13 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null)
         return target;
     }
 
-    private static bool IsTurned(SKEncodedOrigin origin) =>
+    internal static bool IsTurned(SKEncodedOrigin origin) =>
         origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
 
-    // A camera stores the pixels as the sensor lay and how to turn them. Null: they are the right way up already.
-    private static SKBitmap? Upright(SKBitmap bitmap, SKEncodedOrigin origin)
+    /// <summary>
+    /// A camera stores the pixels as the sensor lay and how to turn them. Null: they are the right way up already. The Gallery's tagger asks too (#82).
+    /// </summary>
+    internal static SKBitmap? Upright(SKBitmap bitmap, SKEncodedOrigin origin)
     {
         if (origin is SKEncodedOrigin.TopLeft) return null;
 
@@ -226,8 +228,8 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null)
         return turned;
     }
 
-    // Shared as far as possible: a preview being made must not stop the user from deleting or replacing the picture.
-    private static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    /// <summary>Shared as far as possible: a picture being read must not stop the user from deleting or replacing it.</summary>
+    internal static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
     // Once a day is enough for a limit of 90.
     private static void MarkUsed(string path)

@@ -23,9 +23,9 @@ public static class ModelKinds
     public static IReadOnlyList<DownloadKind> All { get; } =
         [DownloadKind.Checkpoint, DownloadKind.DiffusionModel, DownloadKind.Vae, DownloadKind.TextEncoder];
 
-    public static bool IsModel(DownloadKind kind) => kind != DownloadKind.Lora && Enum.IsDefined(kind);
+    public static bool IsModel(DownloadKind kind) => All.Contains(kind);
 
-    /// <summary>"Checkpoint", "Diffusion model", "VAE", "Text encoder"; "LoRA".</summary>
+    /// <summary>"Checkpoint", "Diffusion model", "VAE", "Text encoder"; "LoRA"; "Studio tool".</summary>
     public static string Name(DownloadKind kind) => kind switch
     {
         DownloadKind.Lora => "LoRA",
@@ -33,6 +33,7 @@ public static class ModelKinds
         DownloadKind.DiffusionModel => "Diffusion model",
         DownloadKind.Vae => "VAE",
         DownloadKind.TextEncoder => "Text encoder",
+        DownloadKind.StudioTool => "Studio tool",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a kind this build knows."),
     };
 

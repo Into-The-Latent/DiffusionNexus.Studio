@@ -30,11 +30,28 @@ public sealed class ModelKindsTests
     }
 
     [Fact]
-    public void IsModel_IsEveryKindButALora()
+    public void IsModel_IsEveryKindButALora_AndStudiosOwnTools()
     {
         ModelKinds.IsModel(DownloadKind.Lora).Should().BeFalse();
+        ModelKinds.IsModel(DownloadKind.StudioTool).Should().BeFalse();
         ModelKinds.All.Should().OnlyContain(k => ModelKinds.IsModel(k));
+        Enum.GetValues<DownloadKind>().Count(ModelKinds.IsModel).Should().Be(4);
     }
+
+    // #82: the dialog's select lists ModelKinds.All, and no folder of the user's gets a tool's file.
+    [Fact]
+    public void AStudioTool_IsNoModel()
+    {
+        ModelKinds.All.Should().NotContain(DownloadKind.StudioTool);
+        ModelKinds.Name(DownloadKind.StudioTool).Should().Be("Studio tool");
+        ((Action)(() => ModelKinds.TargetDirectory(WithModelFolder(@"X:\Models"), DownloadKind.StudioTool, TargetChoice.AsSet))).Should().Throw<ArgumentException>();
+        ((Action)(() => _ = new ModelFileHandler(DownloadKind.StudioTool))).Should().Throw<ArgumentException>();
+    }
+
+    // The list of downloads stores the names: an older list must still be read.
+    [Fact]
+    public void TheKinds_AreOnlyEverAppended() =>
+        Enum.GetNames<DownloadKind>().Should().Equal("Lora", "Checkpoint", "DiffusionModel", "Vae", "TextEncoder", "StudioTool");
 
     [Fact]
     public void TargetDirectory_AsSet_IsTheModelFolder()

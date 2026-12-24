@@ -135,11 +135,24 @@
   <ItemGroup>
     <PackageReference Include="ElectronNET.Core" Version="0.7.0" />
     <PackageReference Include="ElectronNET.Core.AspNet" Version="0.7.0" />
+    <!-- Runs the Gallery's picture tagger on the processor (Services/Gallery/Tagging, #82). Only this plain package: the owner's licence
+         exception covers no other execution provider (docs/third-party-licenses.md). -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <!-- The small previews of dataset pictures (Services/Datasets/DatasetPreviews.cs). -->
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <!-- The Civitai and Hugging Face keys, protected with DPAPI as the old app does (Services/Accounts/DpapiKeyProtector.cs). -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
+
+  <!--
+    ONNX Runtime's package puts the import libraries for C++ programs beside its DLLs (22 MB, most of it an execution provider Studio
+    does not use). NuGet would copy them into the app like the DLLs.
+  -->
+  <Target Name="LeaveOutImportLibraries" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Extension)' == '.lib'" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <ProjectReference Include="..\DiffusionNexus.Studio.Civitai\DiffusionNexus.Studio.Civitai.csproj" />

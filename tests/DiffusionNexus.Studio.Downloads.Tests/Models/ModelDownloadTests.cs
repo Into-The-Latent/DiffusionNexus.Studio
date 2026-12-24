@@ -81,6 +81,63 @@ public sealed class ModelDownloadTests : IDisposable
         _database.VerifyNoOtherCalls();
     }
 
+    // #82: a file of one of Studio's own tools, also after a restart: the list stores the kind's name.
+    [Fact]
+    public async Task AToolsFile_EndsDone_AndIsStillKnownAfterARestart()
+    {
+        var settings = new Mock<IStudioSettingsStore>();
+        settings.Setup(s => s.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SettingsLoad(new StudioSettings(UpdateChannel.Stable), WasReset: false));
+        DownloadQueue Queue() => new(_transport, settings.Object, new FakeKeys(), RegisteredHandlers(), new DownloadsOptions(Path.Combine(_root, "downloads.json"))
+        {
+            FreeSpace = _ => long.MaxValue / 4,
+            Reachable = _ => true,
+        });
+        _queue = Queue();
+        await _queue.StartAsync();
+        await _queue.AddAsync([new DownloadRequest
+        {
+            Key = "studio-tool:fixture",
+            Title = "Picture tagger",
+            Detail = "model",
+            Kind = DownloadKind.StudioTool,
+            Url = "https://huggingface.co/fixture/tagger/resolve/abc/model.onnx",
+            FileName = "tagger.onnx",
+            TargetDirectory = Path.Combine(_root, "tools", "tagger"),
+            AskedBy = "Gallery",
+        }]);
+        var fetch = await _transport.FetchNumberAsync(1);
+        fetch.Request.BearerToken.Should().BeNull("the file is public");
+        fetch.Complete();
+        await Wait.Until(() => _queue.Current.Jobs.Single().State == DownloadState.Done, "the job to be done");
+
+        var job = _queue.Current.Jobs.Single();
+        (job.Message, job.HandOverOpen, job.FinalPath).Should().Be((null, false, Path.Combine(_root, "tools", "tagger", "tagger.onnx")));
+
+        // The list is saved after the job is done in memory.
+        await Wait.Until(() => IsDoneOnDisk(Path.Combine(_root, "downloads.json")), "the list to be saved");
+        _queue.Dispose();
+        _queue = Queue();
+        await _queue.StartAsync();
+
+        _queue.Current.Notice.Should().BeNull();
+        _queue.Current.Jobs.Should().ContainSingle(j => j.Request.Kind == DownloadKind.StudioTool && j.State == DownloadState.Done);
+    }
+
+    private static bool IsDoneOnDisk(string list)
+    {
+        try
+        {
+            using var stream = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd().Contains("\"Done\"", StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     [Fact]
     public async Task AHuggingFaceTransfer_Refused_FailsWithHuggingFacesSentence()
     {

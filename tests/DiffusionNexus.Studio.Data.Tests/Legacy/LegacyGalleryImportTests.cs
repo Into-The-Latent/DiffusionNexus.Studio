@@ -116,6 +116,29 @@ public class LegacyGalleryImportTests : IDisposable
         (await ctx.GalleryTags.CountAsync()).Should().Be(1, "the word of the first run is used again");
     }
 
+    // Studio's own tagger may run at the same time (#82) and has the same vocabulary: the words the import knew at its start are not all there are.
+    [Fact]
+    public async Task AWordStudiosTaggerAddsWhileTheImportRuns_StopsNothing()
+    {
+        var path = Fixture(b =>
+        {
+            b.AddGalleryRating(A, "general");
+            b.AddGalleryRating(B, "general", tags: [(b.AddGalleryTag("dog"), 0.75)]);
+        });
+        var studio = await StudioAsync();
+        var marks = MarksOf(studio);
+
+        var run = await ImportAsync(studio, path, batchSize: 1, changed: () =>
+        {
+            if (_changed == 1)
+                marks.SaveChecksAsync([new PictureCheck(C, 1, Written, new PictureTags("general", 1, [new GalleryTag("dog", 0.5)]))]).GetAwaiter().GetResult();
+        });
+
+        run.Should().BeEquivalentTo(new { Outcome = ImportOutcomes.Completed, GalleryRatings = 2 });
+        (await marks.GetTagsAsync(B)).Should().Equal(new GalleryTag("dog", 0.75));
+        (await marks.GetTagsAsync(C)).Should().Equal(new GalleryTag("dog", 0.5));
+    }
+
     [Fact]
     public async Task WhatStudioHas_IsNotReplaced_InAnyCase()
     {

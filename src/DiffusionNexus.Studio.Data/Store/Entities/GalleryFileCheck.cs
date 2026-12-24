@@ -9,6 +9,9 @@ internal sealed class GalleryFileCheck
     /// <summary>The <see cref="Source"/> of a rating the import brought over from the old app.</summary>
     public const string FromTheOldApp = "DiffusionNexus";
 
+    /// <summary>The <see cref="Source"/> of a rating Studio's own tagger made (#82).</summary>
+    public const string FromStudio = "Studio";
+
     public int Id { get; set; }
 
     /// <summary><see cref="GalleryPathKey.Of"/> of the path; unique.</summary>

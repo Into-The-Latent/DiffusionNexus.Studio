@@ -32,5 +32,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\DiffusionNexus.Studio.Core.Tests\Support\TestLog.cs" Link="Support\TestLog.cs" />
+    <!-- The transport the queue's own tests hold (#82: the tagger's files on the real queue). -->
+    <Compile Include="..\DiffusionNexus.Studio.Downloads.Tests\Support\Fakes.cs" Link="Support\DownloadFakes.cs" />
   </ItemGroup>
 </Project>

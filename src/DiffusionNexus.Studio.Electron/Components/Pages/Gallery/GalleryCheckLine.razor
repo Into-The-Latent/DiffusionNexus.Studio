@@ -1,0 +1,63 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Services.Gallery
+@using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging
+@inject IPictureChecks Checks
+
+@* A run of "Check my pictures" (#82): how far it is, and what came of it. A line of its own, because it changes several times a second and the
+   page around it is large. It is about the app's one run: every window shows the same. No text names a file, so SFW mode shows them too. *@
+@if (_shown.IsRunning)
+{
+    <div class="lv-progress ga-checking" role="status">
+        <span class="lv-progress-count">@GalleryWords.CheckingText(_shown)</span>
+        @if (GalleryWords.CheckLeftText(_shown) is { } left)
+        {
+            <span class="lv-progress-phase">@left</span>
+        }
+        <button type="button" class="ga-check-stop" @onclick="Checks.Stop">Stop</button>
+    </div>
+}
+else if (_shown.IsEnd)
+{
+    <div class="lv-progress ga-check-end" role="@(_shown.Phase == PictureCheckPhase.Failed ? "alert" : "status")">
+        <span class="lv-progress-count">@GalleryWords.CheckedText(_shown)</span>
+        <button type="button" class="ga-check-close" @onclick="Checks.Forget">Close</button>
+    </div>
+}
+
+@code {
+    // One instance for a whole draw: the run goes on meanwhile.
+    private PictureCheckProgress _shown = new(PictureCheckPhase.Idle);
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        // Listens before it looks: a run that ended between the two would stand here for ever.
+        if (RendererInfo.IsInteractive) Checks.Changed += OnChanged;
+        _shown = Checks.Current;
+    }
+
+    private void OnChanged()
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (_disposed || ReferenceEquals(_shown, Checks.Current)) return;
+                _shown = Checks.Current;
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Checks.Changed -= OnChanged;
+    }
+}

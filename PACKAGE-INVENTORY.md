@@ -70,6 +70,8 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.Extensions.Validation | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.JSInterop.WebAssembly | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
+| Microsoft.ML.OnnxRuntime | 1.32.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| Microsoft.ML.OnnxRuntime.Managed | 1.32.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | Microsoft.NET.Test.Sdk | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.TestPlatform.ObjectModel | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.TestPlatform.TestHost | 18.13.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
@@ -105,6 +107,7 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | System.Drawing.Common | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests | no | allowed |
 | System.Drawing.Common | 8.0.22 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | System.Management | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
+| System.Numerics.Tensors | 9.0.0 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | System.Security.Cryptography.ProtectedData | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Electron, DiffusionNexus.Studio.Electron.Tests | yes | allowed |
 | System.Security.Cryptography.ProtectedData | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests | no | allowed |
 | System.Security.Permissions | 6.0.0 | MIT | nuget | DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests | no | allowed |
@@ -158,6 +161,7 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | ws | 8.23.1 | MIT | npm | DiffusionNexus.Studio.Electron (app.asar) | yes | allowed |
 | .NET 10 runtime, ASP.NET Core shared framework and base class libraries | 10 | MIT | bundled | the installed app | yes | allowed |
 | Chromium and Node.js components in Electron | * | various (see LICENSES.chromium.html) | bundled | the installed app | yes | exception: Shipped inside the Electron runtime; electron-builder installs their complete notices beside the exe. |
+| Eigen, named in the notices of Microsoft.ML.OnnxRuntime | * | MPL-2.0 | bundled | the installed app | yes | exception: Bundled by Microsoft in its ONNX Runtime package, used unchanged for the Gallery's "Check my pictures"; its notices are shipped. |
 | Electron | 44.10.0 | MIT | bundled | the installed app | yes | allowed |
 | 7-Zip nsis7z plugin | * | LGPL-2.1-only | setup.exe | the setup program | yes | exception: Unpacks the app inside the setup.exe; an unmodified separate plugin of electron-builder's NSIS resources, licence text shipped. |
 | NSIS | 3.0.4.1 | Zlib | setup.exe | the setup program | yes | allowed |

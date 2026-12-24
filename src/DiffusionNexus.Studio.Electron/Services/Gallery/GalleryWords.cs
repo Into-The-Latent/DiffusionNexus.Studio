@@ -1,7 +1,10 @@
+using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
+using DiffusionNexus.Studio.Electron.Services.Downloads;
+using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 
@@ -88,6 +91,74 @@ internal static class GalleryWords
         var more = said.Count < count ? $" and {LibraryText.Number(count - said.Count)} more" : "";
         return $"{LibraryText.Count(count, "file", "files")} could not be moved to the Recycle Bin and {(count == 1 ? "is" : "are")} still in your gallery"
             + (said.Count == 0 ? "." : $": {string.Join(", ", said)}{more}");
+    }
+
+    // ---------- "Check my pictures" (#82): never the name of a file ----------
+
+    /// <summary>What a run is doing: "Checking 120 of 5,300…".</summary>
+    public static string CheckingText(PictureCheckProgress at) => at.Phase switch
+    {
+        PictureCheckPhase.Fetching => $"Downloading the picture tagger: {SizeText.Of(at.Bytes.There)} of {SizeText.Of(at.Bytes.All)}",
+        PictureCheckPhase.Loading => "Loading the picture tagger…",
+        PictureCheckPhase.Checking => $"Checking {LibraryText.Number(Math.Min(at.Done + 1, at.Total))} of {LibraryText.Number(at.Total)}…",
+        _ => "Getting ready to check your pictures…",
+    };
+
+    /// <summary>"about 1 h 20 min left"; null as long as nobody knows, and when nothing is left.</summary>
+    public static string? CheckLeftText(PictureCheckProgress at) =>
+        at.Left is { } left && left > TimeSpan.Zero ? $"about {DownloadText.Duration(left.TotalSeconds)} left" : null;
+
+    /// <summary>"2 of your gallery folders could not be read": the page's note goes on with their names, which no other text may say.</summary>
+    public static string NotReachableText(int folders) => $"{LibraryText.Number(folders)} of your gallery folders could not be read";
+
+    /// <summary>"1 folder inside your gallery folders could not be read".</summary>
+    public static string FoldersNotReadText(int folders) => $"{LibraryText.Count(folders, "folder", "folders")} inside your gallery folders could not be read";
+
+    /// <summary>Both in sentences, "2 of your gallery folders could not be read. 1 folder inside …"; null when all were read.</summary>
+    public static string? UnreadText(UnreadFolders unread) => !unread.Any ? null : string.Join(" ", new[]
+    {
+        unread.GalleryFolders > 0 ? NotReachableText(unread.GalleryFolders) + "." : null,
+        unread.Inside > 0 ? FoldersNotReadText(unread.Inside) + "." : null
+    }.OfType<string>());
+
+    /// <summary>That there is nothing to check, and never "every picture" when there may be some nobody could read.</summary>
+    public static string NothingToCheckText(bool foundNone, UnreadFolders unread) =>
+        foundNone ? unread.Any ? "Studio found no picture to check." : "There is no picture in your gallery folders."
+        : unread.Any ? "Every picture Studio could read is checked."
+        : "Every picture in your gallery folders is checked.";
+
+    /// <summary>Why a run looks at more pictures than the page counts as not checked; null when it does not.</summary>
+    /// <param name="marked">How many of them the user marked himself.</param>
+    /// <param name="all">How many the run looks at.</param>
+    public static string? MarkedText(int marked, int all)
+    {
+        if (marked == 0) return null;
+
+        var them = marked == 1 ? "it" : "them";
+        var which = marked == all ? $"You marked {them} yourself." : $"{LibraryText.Number(marked)} of them you marked yourself.";
+        return $"{which} Your mark stays; Studio adds what is in {them}.";
+    }
+
+    /// <summary>What a run never looks at, and why. The tagger sees one frame.</summary>
+    public const string LeftOutText = "Animated pictures and videos are left out: Studio looks at still pictures only.";
+
+    /// <summary>What came of a run, in its numbers.</summary>
+    public static string CheckedText(PictureCheckProgress end)
+    {
+        var of = $"{LibraryText.Number(end.Done)} of {LibraryText.Count(end.Total, "picture", "pictures")}";
+        var text = end.Phase switch
+        {
+            PictureCheckPhase.Completed when end.Total == 0 => NothingToCheckText(end.FoundNone, end.Unread),
+            PictureCheckPhase.Completed when end.NotChecked + end.Animated == 0 => $"{LibraryText.Count(end.Total, "picture", "pictures")} checked.",
+            PictureCheckPhase.Completed => $"{of} checked.",
+            PictureCheckPhase.Stopped when end.Done == 0 => "Stopped before the first picture was checked.",
+            PictureCheckPhase.Stopped => $"Stopped. {of} checked, and that is saved.",
+            _ => end.Message + (end.Done == 0 ? "" : $" {of} checked by then, and that is saved."),
+        };
+        if (end.NotChecked > 0) text += $" {LibraryText.Number(end.NotChecked)} could not be checked.";
+        if (end.Animated > 0)
+            text += $" {LibraryText.Number(end.Animated)} {(end.Animated == 1 ? "is animated and was" : "are animated and were")} left out: Studio looks at still pictures only.";
+        return UnreadText(end.Unread) is { } unread ? $"{text} {unread}" : text;
     }
 
     // ---------- adding to a dataset (#80) ----------

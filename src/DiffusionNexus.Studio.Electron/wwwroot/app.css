@@ -6751,6 +6751,36 @@ button.rp-title:hover {
     border-color: #6a6a6a;
 }
 
+/* "Check my pictures" (#82): the button beside the line that counts the unchecked files, and the line of a run above them. */
+.ga-check-pictures,
+.ga-check-stop,
+.ga-check-close {
+    padding: 2px 9px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #222;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.ga-check-pictures:hover,
+.ga-check-stop:hover,
+.ga-check-close:hover {
+    border-color: #6a6a6a;
+}
+
+.ga-check > span {
+    margin-right: 6px;
+}
+
+.gallery-page > .lv-progress {
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+}
+
 .ga-count {
     align-self: center;
     margin-left: 10px;
