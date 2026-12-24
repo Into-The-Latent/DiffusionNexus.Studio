@@ -191,8 +191,8 @@ What differs from the decisions above, or was found out while building.
 ### The package
 
 - **`Microsoft.ML.OnnxRuntime` 1.32.0.** Its `ThirdPartyNotices.txt` **names the Intel Math Kernel Library no more** (1.31.0 did; ggml, MIT, stands in its
-  place). Both exceptions of decision 10 are in `exceptions.json`, but only Eigen has a row in the inventory and a text in the notices: a row for
-  Intel's library would say something untrue. The entry for it covers nothing right now; whether it stays is the owner's to say.
+  place). So of the two exceptions of decision 10 only Eigen's is in `exceptions.json`, with a row in the inventory and a text in the notices. The
+  one for Intel's library covered nothing, and the owner took it out again on 2026-12-24; a version that names the library again is a new question for him.
 - The gate does not read what a package's notices name. Besides Eigen they name parts under licences without copyleft that are not on the allow-list either
   (Boost, LLVM's old licence, Pillow's). Those were there when the exceptions were decided, and SkiaSharp's notices are in the same position.
 - **The telemetry:** the package's `Privacy.md` says that an event may already be out before `DisableTelemetryEvents()` can be called, and that

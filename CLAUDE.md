@@ -1678,8 +1678,8 @@ the details.
   `Scripts/license-data/allowed-licenses.json`.
 - A licence URL may be mapped in `license-urls.json` when it serves an allowed licence.
 - **Any exception (`exceptions.json`) is the owner's decision: stop and ask.**
-- **ONNX Runtime** (#82) is allowed as the plain package `Microsoft.ML.OnnxRuntime` alone, with the owner's exceptions for what its notices name
-  (Eigen; Intel MKL, which 1.32.0 names no more). DirectML or any other provider is not covered. The gate does not read the package's
+- **ONNX Runtime** (#82) is allowed as the plain package `Microsoft.ML.OnnxRuntime` alone, with the owner's exception for Eigen, which its notices name.
+  There is none for Intel MKL: 1.32.0 names it no more, and a version that names it again is a new question for the owner. DirectML or any other provider is not covered. The gate does not read the package's
   `ThirdPartyNotices.txt`: read what changed in it at every update.
 - Dependabot PRs get their inventory regenerated and committed by `dependabot-inventory.yml` (#16);
   an Electron.NET update still needs `-RefreshNpm` and an on-screen check by hand.
