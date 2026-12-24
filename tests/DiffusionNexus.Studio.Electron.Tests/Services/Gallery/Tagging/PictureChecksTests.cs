@@ -375,15 +375,70 @@ public sealed class PictureChecksTests : IDisposable
         _tagger.Unloads.Should().Be(1);
     }
 
+    /// <summary>The run waits before it tries its last batch again; the clock is the test's.</summary>
+    private async Task LetItTryAgain(int time)
+    {
+        await Wait.Until(() => _clock.Timers == 1, $"the wait before try {time + 1}");
+        _log.Messages.Count(m => m == "What was found could not be saved. Studio tries again.").Should().Be(time);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+    }
+
+    // No other batch follows that could take it along.
     [Fact]
     public async Task ALastBatchThatCannotBeSaved_IsAFailure()
     {
-        Pictures(3);
-        _marks.CheckSaveError = new IOException("the disk is full");
+        Pictures(28);
+        _tagger.Say = _ =>
+        {
+            if (_tagger.Asked.Length == 26) _marks.CheckSaveError = new IOException("the disk is full");
+            return new PictureTags("general", 1, []);
+        };
+        _checks.Start(allAgain: false);
+        await LetItTryAgain(1);
+        await LetItTryAgain(2);
 
-        var end = await RunAsync();
+        var end = await EndAsync();
 
-        (end.Phase, end.Done, end.Total).Should().Be((PictureCheckPhase.Failed, 0, 3));
+        (end.Phase, end.Done, end.Total, end.Message).Should().Be((PictureCheckPhase.Failed, 25, 28, PictureChecks.NotSavedText));
+        _marks.SavedCheckPaths.Should().HaveCount(25, "only what was saved counts as checked");
+        _clock.Timers.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALastBatchThatIsRefusedTwice_IsSavedAtTheThirdTry(bool isStopped)
+    {
+        var paths = Pictures(4);
+        _marks.CheckSaveError = new IOException("database is locked");
+        if (isStopped) _tagger.Hold = new SemaphoreSlim(3);
+        _checks.Start(allAgain: false);
+        if (isStopped)
+        {
+            await Wait.Until(() => _tagger.Asked.Length == 4, "the picture it is stopped at");
+            _checks.Stop();
+        }
+
+        await LetItTryAgain(1);
+        await Wait.Until(() => _clock.Timers == 1, "the second wait");
+        _marks.CheckSaveError = null;
+        await LetItTryAgain(2);
+        var end = await EndAsync();
+
+        var saved = isStopped ? 3 : 4;
+        (end.Phase, end.Done, end.Message).Should().Be((isStopped ? PictureCheckPhase.Stopped : PictureCheckPhase.Completed, saved, null));
+        _marks.SavedCheckPaths.Should().Equal(paths[..saved]);
+    }
+
+    [Fact]
+    public async Task ALibraryThatIsClosedAtTheEnd_IsNotAskedAgain()
+    {
+        Pictures(1);
+        _marks.CheckSaveError = new LibraryNotOpenException("closed");
+
+        (await RunAsync()).Message.Should().Be(PictureChecks.LibraryNotOpenText);
+
+        _clock.Timers.Should().Be(0);
     }
 
     [Fact]

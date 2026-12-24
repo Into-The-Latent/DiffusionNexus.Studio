@@ -35,6 +35,9 @@ internal sealed class PictureChecks : IPictureChecks
     // A database that is busy for a moment must not end a run of hours.
     private const int SavesUntilItFails = 3;
 
+    // Between the tries for the last batch, which no other one follows.
+    private static readonly TimeSpan BetweenLastSaves = TimeSpan.FromSeconds(1);
+
     private static readonly PictureCheckProgress Idle = new(PictureCheckPhase.Idle);
 
     private readonly IGalleryList _list;
@@ -293,7 +296,7 @@ internal sealed class PictureChecks : IPictureChecks
         {
             try
             {
-                await batch.SaveAsync();
+                await batch.SaveTheLastAsync();
             }
             catch (Exception ex)
             {
@@ -396,12 +399,36 @@ internal sealed class PictureChecks : IPictureChecks
 
                 // They are kept, and go with the next batch.
                 _since = clock.GetTimestamp();
-                log.Warning("What was found could not be saved. Studio tries again.", exception: ex);
+                SayItTriesAgain(ex);
             }
         }
 
+        /// <summary>
+        /// What is left when the run is over or was stopped. No other batch follows that could take it along, so it is tried like three batches would
+        /// be, a second apart. A library that was closed is not asked again.
+        /// </summary>
+        public async Task SaveTheLastAsync()
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await SaveAsync();
+                    return;
+                }
+                catch (Exception ex) when (ex is not LibraryNotOpenException && attempt < SavesUntilItFails)
+                {
+                    SayItTriesAgain(ex);
+                }
+
+                await Task.Delay(BetweenLastSaves, clock);
+            }
+        }
+
+        private void SayItTriesAgain(Exception ex) => log.Warning("What was found could not be saved. Studio tries again.", exception: ex);
+
         /// <summary>Not cancellable: a stop keeps what was done.</summary>
-        public async Task SaveAsync()
+        private async Task SaveAsync()
         {
             if (_checks.Count == 0) return;
 
