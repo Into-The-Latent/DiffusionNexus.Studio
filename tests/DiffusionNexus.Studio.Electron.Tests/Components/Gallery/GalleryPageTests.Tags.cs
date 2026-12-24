@@ -414,6 +414,32 @@ public partial class GalleryPageTests
         Session.Ticked.Names.Should().Equal("smile");
     }
 
+    // Review round 1: what was typed to find the tag stayed in the box.
+    [Fact]
+    public async Task ATagsNameThatWasTyped_LeavesTheBoxWithTheSwitchToSfwMode_AndWithNoOtherChange()
+    {
+        var cut = RenderWithPanel();
+        string? Typed() => cut.Find(".ga-tags-text").GetAttribute("value");
+        Do(cut, () => cut.Find(".ga-tags-text").Input("nude"));
+        Eventually(cut, () => TagRows(cut).Should().Equal("nude 2"));
+        TickRow(cut, "nude");
+        Eventually(cut, () => Names(cut).Should().Equal("night.png", "bare.png"));
+        Typed().Should().Be("nude");
+
+        await Switch(cut, ContentMode.Sfw);
+
+        Eventually(cut, () => Strip(cut).Should().Equal("Remove 1 tag not named in SFW mode", "Clear tags"));
+        Typed().Should().BeNullOrEmpty();
+        cut.Markup.Should().NotContain("nude").And.NotContain("night").And.NotContain("bare");
+
+        PressInStrip(cut, "Clear tags");
+        Eventually(cut, () => TagRows(cut).Should().Equal("long_hair 2", "smile 2", "beach 1"));
+        Do(cut, () => cut.Find(".ga-tags-text").Input("long"));
+        await Switch(cut, ContentMode.Nsfw);
+        Eventually(cut, () => TagRows(cut).Should().Equal("long_hair 3"));
+        Typed().Should().Be("long");
+    }
+
     [Theory]
     [InlineData(1, "1 tag not named in SFW mode")]
     [InlineData(3, "3 tags not named in SFW mode")]

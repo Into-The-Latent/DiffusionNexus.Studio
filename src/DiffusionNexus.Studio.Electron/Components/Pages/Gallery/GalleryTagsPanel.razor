@@ -1,3 +1,4 @@
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Gallery
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services.Gallery
@@ -100,6 +101,9 @@
     private IReadOnlyList<GalleryTagCount> _matches = [];
     private IReadOnlyList<GalleryTagCount>? _matchesOf;
 
+    // The content mode of the view that was drawn last; null: none yet.
+    private ContentMode? _mode;
+
     // What had the focus may be gone after the next render: the row of this tag, or something else ("").
     private string? _focusAfter;
     private bool _isTryingAgain;
@@ -109,6 +113,9 @@
 
     protected override void OnParametersSet()
     {
+        // What was typed may be the name of a tag that SFW mode does not name (review round 1).
+        if (_mode == ContentMode.Nsfw && View.Mode == ContentMode.Sfw) Narrow("");
+        _mode = View.Mode;
         if (!ReferenceEquals(View.Tags.List, _matchesOf)) Pick();
         if (!_isTryingAgain || View.Tags.Status == GalleryTagsStatus.Unreadable) return;
 
