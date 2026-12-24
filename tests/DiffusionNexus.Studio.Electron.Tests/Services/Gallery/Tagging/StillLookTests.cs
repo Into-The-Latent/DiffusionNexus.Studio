@@ -556,11 +556,40 @@ public sealed class StillLookTests : IDisposable
         await LookAsync();
         await LookAsync();
         _log.Line("Which rated pictures are still could not be saved.*").Level.Should().Be(LineLevel.Warning);
-        _log.Messages.Count(m => m.StartsWith(Name + ": stopped after", StringComparison.Ordinal)).Should().Be(2);
+        Stopped().Should().Equal(LineLevel.Info, LineLevel.Debug);
 
         _marks.StillError = null;
         await LookAsync();
         _marks.IsStill(path).Should().BeTrue();
+
+        // After one that worked, the next failure is news.
+        Rate("general", path);
+        _marks.StillError = new IOException("Fixture: the disk is full.");
+        await LookAsync();
+        Stopped().Should().Equal(LineLevel.Info, LineLevel.Debug, LineLevel.Info);
+        _log.Log.Lines.Count(l => l.Level == LineLevel.Warning).Should().Be(2);
+    }
+
+    private IEnumerable<LineLevel> Stopped() =>
+        _log.Log.Lines.Where(l => l.Message.StartsWith(Name + ": stopped after", StringComparison.Ordinal)).Select(l => l.Level);
+
+    // A pass that had nothing to save says nothing about saving.
+    [Fact]
+    public async Task APassThatSavedNothing_DoesNotMakeTheNextRefusalNews()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+        _marks.StillError = new IOException("Fixture: the disk is full.");
+        await LookAsync();
+        _during = _ => throw new IOException("the file is in use");
+        await LookAsync();
+        _during = null;
+
+        await LookAsync();
+
+        Stopped().Should().Equal(LineLevel.Info, LineLevel.Debug);
+        _log.Log.Lines.Count(l => l.Level == LineLevel.Warning).Should().Be(1);
     }
 
     [Fact]

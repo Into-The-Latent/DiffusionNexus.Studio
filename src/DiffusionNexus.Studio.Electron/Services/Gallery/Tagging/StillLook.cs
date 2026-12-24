@@ -209,7 +209,6 @@ internal sealed class StillLook : IStillLook, IDisposable
             }
 
             if (waiting.Count > 0) await SaveAsync();
-            _saves.Worked();
         }
         catch (Exception ex)
         {
@@ -231,14 +230,16 @@ internal sealed class StillLook : IStillLook, IDisposable
             return;
         }
 
-        // What was not saved is looked at again by the next pass.
-        if (!_life.IsCancellationRequested && error is not LibraryNotOpenException && _saves.Failed())
-            _log.Warning("Which rated pictures are still could not be saved. Studio tries again with the next change.", exception: error);
-        step.Stopped(result, detail);
+        // What was not saved is looked at again by the next pass. A library that refuses for hours is said once.
+        var isFault = !_life.IsCancellationRequested && error is not LibraryNotOpenException;
+        var isFirst = isFault && _saves.Failed();
+        if (isFirst) _log.Warning("Which rated pictures are still could not be saved. Studio tries again with the next change.", exception: error);
+        step.Stopped(result, detail, isFault && !isFirst ? LogLevel.Debug : LogLevel.Information);
 
         async Task SaveAsync()
         {
             await _marks.SetStillAsync(waiting, _life.Token);
+            _saves.Worked();
             var stillOnes = waiting.Count(f => f.IsStill);
             (still, notStill) = (still + stillOnes, notStill + waiting.Count - stillOnes);
             waiting.Clear();
