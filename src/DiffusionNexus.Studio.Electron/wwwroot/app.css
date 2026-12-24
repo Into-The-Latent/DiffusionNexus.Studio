@@ -6968,7 +6968,13 @@ button.rp-title:hover {
     flex-direction: column;
     border-left: 1px solid var(--border);
     background: var(--panel);
+    outline: none;
     font-size: 12.5px;
+}
+
+.ga-tags:focus-visible {
+    outline: 1px dashed #4a4a4a;
+    outline-offset: -4px;
 }
 
 .ga-tags-text {

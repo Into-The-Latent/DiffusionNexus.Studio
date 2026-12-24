@@ -9,7 +9,7 @@
 @* The tags of the pictures the Gallery shows (#83), a column beside the grid. Not a dialog: the grid stays usable. ✕ closes it, and so does Esc
    while the focus is in it. The session counts, once per change; this only draws, narrows its list by what is typed, and reports ticks. The text
    box is always there: it takes the keyboard focus when the row or the button that had it goes. *@
-<aside class="ga-tags" aria-label="Tags" @onkeydown="OnKeyDownAsync">
+<aside class="ga-tags" aria-label="Tags" tabindex="-1" @onkeydown="OnKeyDownAsync" @onfocusout="_focusLeft">
     <header class="lv-detail-head">
         <h2 class="lv-detail-name">Tags</h2>
         <button type="button" class="lv-detail-close" aria-label="Close the tags" title="Close" @onclick="OnClose">✕</button>
@@ -54,7 +54,7 @@
                 var isTicked = Ticked.Contains(tag.Name);
                 @* bind, as in the search box: whatever the view becomes, the box shows what is ticked. *@
                 <label @key="tag.Name" class="ga-tag @(isTicked ? "on" : null)">
-                    <input @ref="_boxes[tag.Name]" type="checkbox" @bind:get="isTicked" @bind:set="on => TickAsync(tag.Name, on)" />
+                    <input @ref="_boxes[tag.Name]" type="checkbox" @onfocusin="FocusCame(tag.Name)" @bind:get="isTicked" @bind:set="on => TickAsync(tag.Name, on)" />
                     <span class="ga-tag-name">@tag.Name</span>
                     <span class="ga-tag-count">@LibraryText.Number(tag.Count)</span>
                 </label>
@@ -63,7 +63,7 @@
             {
                 <div class="ga-tags-more">
                     <span>@LibraryText.Count(_matches.Count - _rows, "more tag", "more tags")</span>
-                    <button type="button" @onclick="ShowMore">Show @LibraryText.Number(Math.Min(RowsAtOnce, _matches.Count - _rows)) more</button>
+                    <button type="button" @onfocusin="@(FocusCame(""))" @onclick="ShowMore">Show @LibraryText.Number(Math.Min(RowsAtOnce, _matches.Count - _rows)) more</button>
                 </div>
             }
         </div>
@@ -104,6 +104,10 @@
     // The content mode of the view that was drawn last; null: none yet.
     private ContentMode? _mode;
 
+    // What has the focus in the list: the row of this tag, or its button (""); null: neither.
+    private string? _focused;
+    private EventCallback<FocusEventArgs> _focusLeft;
+
     // What had the focus may be gone after the next render: the row of this tag, or something else ("").
     private string? _focusAfter;
     private bool _isTryingAgain;
@@ -111,12 +115,25 @@
     // The box that was ticked last, and when.
     private (string Tag, long At)? _last;
 
+    protected override void OnInitialized() => _focusLeft = new EventCallback<FocusEventArgs>(null, (FocusEventArgs _) => { _focused = null; });
+
+    // Without a receiver, as the one above: the panel would draw all its rows for every step with the Tab key.
+    private EventCallback<FocusEventArgs> FocusCame(string at) => new(null, (FocusEventArgs _) => { _focused = at; });
+
     protected override void OnParametersSet()
     {
         // What was typed may be the name of a tag that SFW mode does not name (review round 1).
-        if (_mode == ContentMode.Nsfw && View.Mode == ContentMode.Sfw) Narrow("");
+        var hides = _mode == ContentMode.Nsfw && View.Mode == ContentMode.Sfw;
+        if (hides) (_narrowedBy, _rows) = ("", RowsAtOnce);
         _mode = View.Mode;
-        if (!ReferenceEquals(View.Tags.List, _matchesOf)) Pick();
+        if (hides || !ReferenceEquals(View.Tags.List, _matchesOf))
+        {
+            // The row with the focus may go or move, whoever changed the list: a switch of the mode, a batch of the tagger, the search in the
+            // header (review round 1). Without the focus in here Esc would not close the panel.
+            _focusAfter ??= _focused;
+            Pick();
+        }
+
         if (!_isTryingAgain || View.Tags.Status == GalleryTagsStatus.Unreadable) return;
 
         // It worked, and the button is gone.

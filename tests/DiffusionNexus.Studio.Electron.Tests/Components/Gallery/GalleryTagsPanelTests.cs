@@ -190,6 +190,61 @@ public class GalleryTagsPanelTests : BunitContext
         Focused.Last().Should().Be(text);
     }
 
+    // Review round 1: a switch of the mode, a batch of the tagger and the header's search change the list too, and the row with the focus may go or move.
+    [Fact]
+    public async Task WhoeverChangesTheList_TheFocusStaysInThePanel()
+    {
+        var cut = RenderPanel(ViewOf(Listed(Row("smile", 3), Row("beach", 1), Row("nude", 1))));
+        var box = cut.FindAll(".ga-tag input")[1].GetAttribute("blazor:elementreference");
+        var text = cut.Find(".ga-tags-text").GetAttribute("blazor:elementreference");
+        Give(cut, ViewOf(Listed(Row("beach", 4), Row("smile", 3), Row("nude", 1))));
+        Focused.Should().BeEmpty("nothing in the list had it");
+
+        // Another row is first by now: the browser drops the focus of one that is moved.
+        cut.FindAll(".ga-tag input")[0].FocusIn();
+        Give(cut, ViewOf(Listed(Row("smile", 5), Row("beach", 4), Row("nude", 1))));
+        await Wait.Until(() => Focused.Count() == 1, "the focus");
+        Focused.Last().Should().Be(box);
+
+        // The user went on to the next one.
+        cut.FindAll(".ga-tag input")[1].FocusOut();
+        cut.FindAll(".ga-tag input")[2].FocusIn();
+        Give(cut, ViewOf(Listed(Row("smile", 5), Row("beach", 4))));
+        await Wait.Until(() => Focused.Count() == 2, "the focus");
+        Focused.Last().Should().Be(text, "the row is gone");
+
+        // He left the list: whatever changes in it takes no focus.
+        cut.FindAll(".ga-tag input")[0].FocusIn();
+        cut.FindAll(".ga-tag input")[0].FocusOut();
+        Give(cut, ViewOf(Listed(Row("beach", 4))));
+        await cut.InvokeAsync(() => { });
+        Focused.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task WhenTheListGoesAltogether_TheTextBoxHasTheFocus()
+    {
+        var cut = RenderPanel(ViewOf(Listed([.. Enumerable.Range(0, 300).Select(i => Row($"tag_{i:000}", 1000 - i))])));
+        var text = cut.Find(".ga-tags-text").GetAttribute("blazor:elementreference");
+
+        cut.Find(".ga-tags-more button").FocusIn();
+        Give(cut, ViewOf(Told(GalleryTagsStatus.Unreadable)));
+
+        await Wait.Until(() => Focused.Any(), "the focus");
+        Focused.Should().Equal(text);
+    }
+
+    // A click on the heading, or beside the rows, has to leave the focus in here: Esc closes the panel from there.
+    [Fact]
+    public void ThePanelItself_CanHaveTheFocus()
+    {
+        var panel = RenderPanel(ViewOf(Listed(Row("smile", 3)))).Find("aside.ga-tags");
+
+        panel.GetAttribute("tabindex").Should().Be("-1");
+        panel.KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        _closed.Should().Be(1);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

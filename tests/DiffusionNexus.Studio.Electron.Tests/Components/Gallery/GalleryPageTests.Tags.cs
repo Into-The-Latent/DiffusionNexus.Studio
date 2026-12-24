@@ -414,6 +414,22 @@ public partial class GalleryPageTests
         Session.Ticked.Names.Should().Equal("smile");
     }
 
+    // Review round 1: its row goes with the switch, and the keyboard focus went with it.
+    [Fact]
+    public async Task ARowWithTheFocus_ThatSfwModeTakesAway_LeavesItToTheTextBox()
+    {
+        var cut = RenderWithPanel();
+        IEnumerable<string?> Focused() => JSInterop.Invocations["dnShell.focusIfNone"].Select(i => ((ElementReference)i.Arguments[0]!).Id);
+        await Wait.Until(() => FocusedByItself().Any(), "the text box, which has the focus of the opening");
+        var text = FocusedByItself().Single();
+        Do(cut, () => cut.FindAll(".ga-tag").Single(r => r.TextContent.Contains("nude")).QuerySelector("input")!.FocusIn());
+
+        await Switch(cut, ContentMode.Sfw);
+
+        await Wait.Until(() => Focused().Any(), "the focus");
+        Focused().Should().Equal(text);
+    }
+
     // Review round 1: what was typed to find the tag stayed in the box.
     [Fact]
     public async Task ATagsNameThatWasTyped_LeavesTheBoxWithTheSwitchToSfwMode_AndWithNoOtherChange()
