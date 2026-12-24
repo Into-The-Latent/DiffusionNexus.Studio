@@ -510,6 +510,32 @@ public sealed partial class GallerySessionTests
         Rows.Should().Equal("* smile 3", "long_hair 3", "beach 1", "nude 1");
     }
 
+    // Each hears of the library by itself, and the index may hear of it a moment later than the window: the ratings are known by then. Everything is
+    // hidden meanwhile, so the page has to have a reason for it.
+    [Fact]
+    public async Task AnIndexThatHasNotHeardOfTheOpenLibraryYet_IsStillReading()
+    {
+        TaggedFiles();
+        var opening = new FakeStudioDatabase { Status = DatabaseStatus.Opening };
+        using var index = new GalleryTagIndex(_marks, opening);
+        using var session = new GallerySession(
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, index, _database, _mode, _clock);
+        await session.StartAsync();
+        await Wait.Until(() => session.View!.Knowledge.IsKnown, "the ratings");
+        await session.TickAsync("smile", true);
+        await Wait.Until(() => index.Current.Status == GalleryTagsStatus.LibraryNotOpen, "what the index knows");
+
+        // The view follows the index, and then nothing else changes: a look brings it here if it has not yet.
+        await session.RefreshAsync();
+        var view = session.View!;
+        (view.Tags.Status, view.Shown.Count).Should().Be((GalleryTagsStatus.Reading, 0));
+        GalleryWords.TagsNoteText(view.Tags.Status, view.Knowledge).Should().Be("Reading the tags…");
+
+        opening.SetStatus(DatabaseStatus.Ready);
+        await Wait.Until(() => session.View!.Shown.Count == 3, "the tags");
+        GalleryWords.TagsNoteText(session.View!.Tags.Status, session.View.Knowledge).Should().BeNull();
+    }
+
     // Without the ratings nobody can tell whose tags count, however well those are known.
     [Fact]
     public async Task RatingsThatCannotBeRead_AreTagsThatCannotBeTold()
