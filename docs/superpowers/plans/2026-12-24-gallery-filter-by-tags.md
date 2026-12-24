@@ -218,3 +218,51 @@ Each task: `dotnet build DiffusionNexus.Studio.slnx` (0 warnings), the tests nam
 ## Open points
 
 None. If a decision turns out not to fit the code, stop and report instead of improvising.
+
+## As built (2026-12-24)
+
+All twelve decisions as written. What they left open, or what was found out while building.
+
+### The data and the index
+
+- `IGalleryMarks.GetTagsAfterAsync(int afterCheckId)` answers with `GalleryTagsRead` (files with their tag numbers, the names, the highest number). When nothing is
+  new it reads no names. The names are always all of them: some ten thousand short words.
+- `GalleryTagIndex.Current` is one immutable value (`GalleryTagsKnown`: status, version, files, names) that is replaced as a whole, so a view is never made of half a
+  read. A read that brings something copies the table of files, about a millisecond for 30,000.
+- A read that fails is said once in the log, not for every further try (the pattern of `FirstOfARow`), and once more when it works again.
+- What was read before a failure is kept for the next try, but nobody relies on it until then: the status is "could not be read", and ticked tags hide
+  everything (decision 10), also when only the newest batch is missing.
+
+### The session
+
+- `GalleryTagsView` is the part of the view about tags, and the only place that knows whose tags count, what the numbers are and what may be named. The two states "the
+  ratings cannot be read" and "the library is not open" are states of the tags too: without the ratings no tag counts.
+- `RefreshAsync` (Refresh, and the focus coming back) asks for tags that could not be read once more, as it does for the ratings.
+- Two choices with the same tags ticked in another order are two values, because the page shows them in that order; `GalleryTagChoice.Identity` is the same for both,
+  so the grid keeps its place.
+
+### The page
+
+- What the plan had no words for: "No picture is shown." where the list would count over nothing; "14 of 312 tags in the …" while a text narrows it; and
+  while the library is not open the note says that the tag filter hides everything for that reason.
+- The last button says how many it shows ("Show 50 more").
+- **A double-click takes one tag.** A ticked row goes to the top and another one slides under the mouse, and so it is in the strip. Within 400 ms no other row and no
+  other button of the strip takes a click, the Gallery's rule for stars.
+- **A tick moves its row, and the browser drops the focus of an element that is moved.** So the focus is given back to the row, not only (decision 8) to the text
+  box when the row is gone. After a tag is taken off the strip it goes to the grid, unless something else has it.
+- The box in a row shows what is ticked by now, not what the view was made for: it would flicker while the view is worked out.
+- No JavaScript was needed: `dnShell.focusIfNone` was there.
+
+### Measured, headless, on generated files
+
+The built exe (Release) without Electron, 30,000 pictures and 40 videos; 29,500 pictures with 25 tags each (737,500), 10,413 words, 3,000 rated NSFW. The
+library was written through `IGalleryMarks`.
+
+- **The first read: 1.4, 1.5 and 1.8 s** in three starts (the log's own line); 1.9 s from the click on "Tags" until the list stands.
+- **A tick until the grid has followed: 92 to 212 ms** in 20 ticks and unticks, from the click to the first frame with the new number. A switch to SFW mode with two tags ticked and
+  the panel open: 81 ms.
+- The panel is 320 px wide in a window of 1,600 px and 312 px in one of 1,000 px (the grid is 468 px then); nothing scrolls sideways. Showcase and Masonry
+  take the new width by themselves.
+- A real run of "Check my pictures" on 63 other generated pictures, with the panel open and one tag ticked: the grid and the numbers followed each batch by themselves.
+- Known limits: with the panel open and tens of thousands of files a mark and a switch of the mode work the numbers out on the window's own thread, as they do
+  everything else. The list jumps to its top when a tick reorders it.
