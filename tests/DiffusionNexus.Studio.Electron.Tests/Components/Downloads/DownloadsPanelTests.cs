@@ -602,7 +602,7 @@ public sealed class DownloadsPanelTests : BunitContext
     [Fact]
     public void SfwMode_AFinishedMaskedJobsMessage_WithoutAHandOver_IsTheNeutralSentence()
     {
-        // "The file is no longer there: {path}", "It was removed, but the list … could not be saved: …": not "saved".
+        // "The file is no longer there: {path}", "It could not be removed: …": not "saved".
         _mode.Mode = ContentMode.Sfw;
         Jobs(Job(Plain(), DownloadState.Done, finalPath: PlainFolder + @"\mihaila_krea_v3.safetensors", finishedAt: DateTimeOffset.UtcNow,
             message: Hostile));

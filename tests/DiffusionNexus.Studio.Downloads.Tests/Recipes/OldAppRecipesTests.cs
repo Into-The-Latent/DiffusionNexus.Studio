@@ -144,6 +144,37 @@ public sealed class OldAppRecipesTests : IDisposable
     }
 
     [Fact]
+    public async Task AFileOpenInTheCopiedFolder_ForAMoment_LeavesNothingOwed()
+    {
+        OldRecipe(1);
+        FileStream? scanner = null;
+        var tries = 0;
+        try
+        {
+            // Another program (a virus scanner) opens the new file before the first try to move its folder, and lets go once
+            // that try was refused.
+            var result = await OldAppRecipes.CopyAsync(_old, _new, moving: staging =>
+            {
+                tries++;
+                scanner?.Dispose();
+                if (tries == 1)
+                    scanner = new FileStream(Path.Combine(staging, "original.png"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            });
+
+            tries.Should().BeGreaterThan(1, "Windows refuses the first try");
+            result.OwedReasons.Should().BeEmpty();
+            Counts(result).Should().Be((1, 0, 0));
+        }
+        finally
+        {
+            scanner?.Dispose();
+        }
+
+        File.ReadAllBytes(Path.Combine(_new, "1", "original.png")).Should().Equal(1, 2, 3, 4, 5);
+        File.ReadAllText(Marker).Should().BeEmpty("nothing is left to bring over");
+    }
+
+    [Fact]
     public async Task TheOldFolder_IsNotChanged()
     {
         OldRecipe(1, kept: true);
