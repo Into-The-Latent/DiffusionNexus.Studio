@@ -291,7 +291,7 @@
         {
             <p class="hidden-note">@LibraryText.Number(view.HiddenBySfw) hidden by SFW mode</p>
         }
-        @if (GalleryWords.FilteredText(view.Filtered, view.Choices) is { } filtered)
+        @if (GalleryWords.FilteredText(view.Filtered, view.Choices, view.Tags.Ticked.Count) is { } filtered)
         {
             <p class="ga-filtered">@filtered <button type="button" class="text-button ga-show-all" @onclick="ShowAllAsync">Show all</button></p>
         }
@@ -448,13 +448,13 @@
     }
 
     /// <summary>
-    /// Another layout, order, grouping, filter or search is another list: it starts at its top. The tile size is not: the pictures stay in
+    /// Another layout, order, grouping, filter, ticked tag or search is another list: it starts at its top. The tile size is not: the pictures stay in
     /// view.
     /// </summary>
     private string IdentityOf(GalleryView view)
     {
         var c = view.Choices;
-        return $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {c.FavoritesOnly} {view.Search}";
+        return $"{Session.Layout} {c.Sort} {c.Date} {c.Group} {c.Kinds} {c.IncludeSubFolders} {c.FavoritesOnly} {view.Search}" + (view.Tags.Ticked.Count > 0 ? "\n" + view.Tags.Ticked.Identity : "");
     }
 
     public void Dispose()
@@ -486,10 +486,10 @@
     private Task ShowAllAsync()
     {
         Search.Clear();
-        return Session.ChooseAsync(Session.Choices with
+        return Task.WhenAll(Session.ClearTagsAsync(), Session.ChooseAsync(Session.Choices with
         {
             Date = GalleryDateRange.AllTime, Kinds = GalleryKinds.All, IncludeSubFolders = true, FavoritesOnly = false
-        });
+        }));
     }
 
     private void OnModeChanged() => OnSessionChanged();
@@ -735,13 +735,14 @@
     }
 
     /// <summary>
-    /// The note about the last one, for as long as the user has changed nothing: not the mode, the toolbar, the search or the selection. Files
+    /// The note about the last one, for as long as the user has changed nothing: not the mode, the toolbar, the ticked tags, the search or the selection. Files
     /// that come and go take it away no more than that: a look at the folders follows every move, and the note may say what went wrong.
     /// </summary>
     private GalleryAdded? AddedIn(GalleryView view)
     {
         if (_added is not { } last) return null;
-        if (last.View.Mode == view.Mode && last.View.Search == view.Search && last.View.Choices.ArrangesLike(view.Choices)) return last.Added;
+        if (last.View.Mode == view.Mode && last.View.Search == view.Search && last.View.Choices.ArrangesLike(view.Choices)
+            && last.View.Tags.Ticked.Equals(view.Tags.Ticked)) return last.Added;
 
         // It does not come back with the mode.
         _added = null;

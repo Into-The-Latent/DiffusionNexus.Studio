@@ -40,7 +40,8 @@ internal static class GalleryWords
     /// "Your filters hide 29,208: 29,000 older than Last 30 days, 208 videos." The one that hides most comes first, and the numbers
     /// add up to the first one. Null when they hide nothing.
     /// </summary>
-    public static string? FilteredText(GalleryFiltered filtered, GalleryViewSetting choices)
+    /// <param name="tickedTags">How many tags are ticked (#83).</param>
+    public static string? FilteredText(GalleryFiltered filtered, GalleryViewSetting choices, int tickedTags)
     {
         if (filtered.Total == 0) return null;
 
@@ -52,6 +53,7 @@ internal static class GalleryWords
                 : LibraryText.Count(filtered.OfTheOtherKind, "video", "videos")),
             (filtered.Older, $"{LibraryText.Number(filtered.Older)} older than {Dates.First(d => d.Value == choices.Date).Name}"),
             (filtered.NotFavorites, $"{LibraryText.Number(filtered.NotFavorites)} without a star"),
+            (filtered.WithoutTheTags, $"{LibraryText.Number(filtered.WithoutTheTags)} without the ticked {(tickedTags == 1 ? "tag" : "tags")}"),
             (filtered.BySearch, $"{LibraryText.Number(filtered.BySearch)} by the search"),
         ];
         return $"Your filters hide {LibraryText.Number(filtered.Total)}: {string.Join(", ", parts.Where(p => p.Count > 0).OrderByDescending(p => p.Count).Select(p => p.Text))}.";

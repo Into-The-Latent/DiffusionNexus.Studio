@@ -64,10 +64,12 @@ public sealed record GalleryKnowledgeState(GalleryKnowledgeStatus Status, string
 /// <param name="Pictures">How many of the shown ones are pictures; the rest are <paramref name="Videos"/>.</param>
 /// <param name="Favorites">How many of the shown ones have a star (#77).</param>
 /// <param name="Blurred">How many of the shown ones are drawn blurred (#89): in SFW mode those that are not checked, less what the user unblurred.</param>
+/// <param name="Tags">The ticked tags, and the Tags panel's list while it is open (#83).</param>
 public sealed record GalleryView(
     GalleryListState State, IReadOnlyList<GalleryItem> Items, GalleryKnowledgeState Knowledge, ContentMode Mode,
     IReadOnlyList<GalleryItem> Shown, int HiddenBySfw, GalleryFiltered Filtered, GalleryViewSetting Choices, string Search,
-    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites, int Blurred);
+    IReadOnlyDictionary<GalleryItem, GalleryGroup> Groups, int PicturesNotChecked, int VideosNotChecked, int Pictures, int Videos, int Favorites, int Blurred,
+    GalleryTagsView Tags);
 
 /// <summary>The version of a dataset that gallery files went into (#80).</summary>
 /// <param name="IsNsfw">SFW mode hides it, and nothing may name it there.</param>
@@ -108,7 +110,7 @@ public sealed record GalleryAdded(string Message, IReadOnlyList<string> Problems
 /// </summary>
 public sealed class GallerySession(
     IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews,
-    IGalleryMarks marks, IStudioDatabase database, IContentModeService modes, TimeProvider clock,
+    IGalleryMarks marks, IGalleryTagIndex tagIndex, IStudioDatabase database, IContentModeService modes, TimeProvider clock,
     ILogger<GallerySession>? logger = null) : IDisposable
 {
     /// <summary>Why favorites could not be saved, while one of the files is hidden by SFW mode: no name and no path.</summary>
@@ -135,6 +137,11 @@ public sealed class GallerySession(
     private volatile string _search = "";
     private volatile string? _choicesProblem;
 
+    // The tags the user ticked, and whether the panel that lists them is open (#83): this window's for as long as it lives, never saved.
+    // Leaving the page keeps both.
+    private volatile GalleryTagChoice _ticked = GalleryTagChoice.None;
+    private volatile bool _isTagsOpen;
+
     // Until the saved choices were read once, those not made in this window are only the first start's: never to be saved.
     private bool _choicesRead;
     private int _choicesSaves;
@@ -142,9 +149,11 @@ public sealed class GallerySession(
     /// <summary>Everything the shown list follows from, besides the items themselves: the same again is nothing to work out.</summary>
     /// <param name="Verdicts">How often a verdict changed.</param>
     /// <param name="Favorites">Null unless only favorites are shown: otherwise a star filters, sorts and groups nothing.</param>
+    /// <param name="CountsTags">The Tags panel is open.</param>
+    /// <param name="Tags">Null unless tags are ticked or listed: otherwise another tag filters and counts nothing.</param>
     private readonly record struct Basis(
         IReadOnlyList<GalleryFile> Files, GalleryKnowledgeState Knowledge, ContentMode Mode, int Verdicts, GalleryViewSetting Choices, string Search,
-        DateTime Day, IReadOnlySet<string>? Favorites);
+        DateTime Day, IReadOnlySet<string>? Favorites, GalleryTagChoice Ticked, bool CountsTags, GalleryTagsKnown? Tags);
 
     // Under the lock.
     private Basis _basis;
@@ -250,6 +259,12 @@ public sealed class GallerySession(
     /// <summary>What the page is narrowed by; empty for nothing. The view follows a moment later, as after a choice.</summary>
     public string Search => _search;
 
+    /// <summary>The tags the page is filtered by (#83). The view follows a moment later, as after a choice.</summary>
+    public GalleryTagChoice Ticked => _ticked;
+
+    /// <summary>The Tags panel is open in this window (#83).</summary>
+    public bool IsTagsOpen => _isTagsOpen;
+
     /// <summary>Why the choices made last could not be saved; null when they were.</summary>
     public string? ChoicesProblem => _choicesProblem;
 
@@ -314,6 +329,7 @@ public sealed class GallerySession(
         list.Changed += OnListChanged;
         marks.Changed += AskTheLibrary;
         database.Changed += AskTheLibrary;
+        tagIndex.Changed += OnTagsChanged;
         lock (_gate)
         {
             _knowledge = KnowledgeWithoutAnAnswer();
@@ -332,9 +348,15 @@ public sealed class GallerySession(
     {
         // Never the lock on this thread: the page calls this before its first render, and an arrangement may hold it. Asking the
         // library takes it.
-        if (_knowledge.Status == GalleryKnowledgeStatus.Unreadable && database.Status == DatabaseStatus.Ready) _ = Task.Run(AskTheLibrary);
+        AskAnUnreadableLibrary();
+        if (_isTagsOpen || _ticked.Count > 0) tagIndex.Ask();
 
         return list.RefreshAsync();
+    }
+
+    private void AskAnUnreadableLibrary()
+    {
+        if (_knowledge.Status == GalleryKnowledgeStatus.Unreadable && database.Status == DatabaseStatus.Ready) _ = Task.Run(AskTheLibrary);
     }
 
     /// <summary>
@@ -932,6 +954,82 @@ public sealed class GallerySession(
         return ArrangeAsync();
     }
 
+    // ---------- the tags (#83) ----------
+
+    /// <summary>
+    /// Ticks a tag, or takes that back: the page shows the files that carry every ticked one. The view is worked out on the thread pool, and
+    /// the task ends with it. On the window's own thread.
+    /// </summary>
+    public Task TickAsync(string tag, bool isTicked)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        return FilterByAsync(isTicked ? _ticked.With(tag) : _ticked.Without([tag]));
+    }
+
+    /// <summary>Takes these ticks back, and no others. On the window's own thread.</summary>
+    public Task UntickAsync(IReadOnlyList<string> tags)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+        return FilterByAsync(_ticked.Without(tags));
+    }
+
+    /// <summary>No tag is ticked any more. On the window's own thread.</summary>
+    public Task ClearTagsAsync() => FilterByAsync(GalleryTagChoice.None);
+
+    private Task FilterByAsync(GalleryTagChoice ticked)
+    {
+        if (ticked.Equals(_ticked)) return Task.CompletedTask;
+
+        _ticked = ticked;
+        logger?.Debug($"The tag filter changed ({LogText.Count(ticked.Count, "tag", "tags")})", LogText.List(ticked.Names));
+        if (ticked.Count > 0) tagIndex.Ask();
+        return ArrangeAsync();
+    }
+
+    /// <summary>Opens or closes the Tags panel of this window. The tags are counted only while it is open. On the window's own thread.</summary>
+    public Task ShowTagsAsync(bool isOpen)
+    {
+        if (isOpen == _isTagsOpen) return Task.CompletedTask;
+
+        _isTagsOpen = isOpen;
+        if (isOpen) tagIndex.Ask();
+        return ArrangeAsync();
+    }
+
+    /// <summary>"Try again": the tags could not be read, or the library's ratings, without which no tag counts.</summary>
+    public void ReadTagsAgain()
+    {
+        tagIndex.Ask();
+        AskAnUnreadableLibrary();
+    }
+
+    // On any thread: more tags are known, or they cannot be read any more.
+    private void OnTagsChanged()
+    {
+        bool isChanged;
+        lock (_gate)
+        {
+            if (_disposed || _view is null) return;
+
+            isChanged = Rebuild();
+        }
+
+        if (isChanged) Raise();
+    }
+
+    /// <summary>
+    /// Whether the tags can be told, for the page. A file's tags count only with its rating, so without the ratings nobody knows any. Under
+    /// the lock.
+    /// </summary>
+    private GalleryTagsStatus StatusOf(GalleryTagsKnown? tags) => _knowledge.Status switch
+    {
+        // The index hears of the library a moment later than this window may.
+        GalleryKnowledgeStatus.Known => tags is null or { Status: GalleryTagsStatus.LibraryNotOpen } ? GalleryTagsStatus.Reading : tags.Status,
+        GalleryKnowledgeStatus.NotRead => GalleryTagsStatus.Reading,
+        GalleryKnowledgeStatus.Unreadable => GalleryTagsStatus.Unreadable,
+        _ => GalleryTagsStatus.LibraryNotOpen
+    };
+
     // Two changes in a row: whoever comes second finds the view made of both.
     private Task ArrangeAsync() => Task.Run(() =>
     {
@@ -1053,7 +1151,10 @@ public sealed class GallerySession(
 
         // Another tile size, or a setting that says the same again, is no other arrangement.
         var choices = _view is not null && _choices.ArrangesLike(_view.Choices) ? _view.Choices : _choices;
-        var basis = new Basis(state.Files, _knowledge, mode, _verdicts, choices, _search, now.Date, choices.FavoritesOnly ? state.Favorites : null);
+        var (ticked, countsTags) = (_ticked, _isTagsOpen);
+        var tags = countsTags || ticked.Count > 0 ? tagIndex.Current : null;
+        var basis = new Basis(
+            state.Files, _knowledge, mode, _verdicts, choices, _search, now.Date, choices.FavoritesOnly ? state.Favorites : null, ticked, countsTags, tags);
         if (_view is not null && basis == _basis)
         {
             // Only something about the look itself may be new, such as why it failed, or the stars.
@@ -1073,7 +1174,12 @@ public sealed class GallerySession(
         var visible = mode == ContentMode.Sfw && !_knowledge.IsKnown
             ? new VisibleSet<GalleryItem>([], 0)
             : ContentRules.Filter(items, i => i.Verdict.IsNsfw, mode);
-        var arranged = GalleryArrange.Arrange(visible.Items, static i => i.File, static i => i.Favorite, null, choices, basis.Search, now, clock.LocalTimeZone);
+
+        // Tags that cannot be told hide everything: showing it all would show what the user filtered away.
+        var tagsStatus = StatusOf(tags);
+        if (tagsStatus != GalleryTagsStatus.Known) tags = null;
+        var arranged = GalleryArrange.Arrange(
+            visible.Items, static i => i.File, static i => i.Favorite, GalleryTagsView.Filter(ticked, tags), choices, basis.Search, now, clock.LocalTimeZone);
         var shown = _view is { } before && before.Shown.SequenceEqual(arranged.Items) ? before.Shown : arranged.Items;
         IReadOnlyDictionary<GalleryItem, GalleryGroup> groups = arranged.Groups.ToDictionary(g => arranged.Items[g.Start]);
         if (_view is not null && _view.Groups.Count == groups.Count && _view.Groups.All(g => groups.TryGetValue(g.Key, out var group) && group == g.Value))
@@ -1089,9 +1195,12 @@ public sealed class GallerySession(
             else picturesNotChecked++;
         }
 
+        var tagsView = basis.Tags is null
+            ? GalleryTagsView.NotAsked
+            : GalleryTagsView.Make(tagsStatus, ticked, tags, mode, visible.Items, shown, countsTags, _view?.Tags);
         var view = new GalleryView(
             state, items, _knowledge, mode, shown, visible.HiddenCount, arranged.Filtered, choices, basis.Search, groups,
-            picturesNotChecked, videosNotChecked, shown.Count - videos, videos, shown.Count(i => i.Favorite), blurred);
+            picturesNotChecked, videosNotChecked, shown.Count - videos, videos, shown.Count(i => i.Favorite), blurred, tagsView);
         if (view == _view) return changed;
 
         Volatile.Write(ref _view, view);
@@ -1233,6 +1342,7 @@ public sealed class GallerySession(
         _life.Cancel();
         list.Changed -= OnListChanged;
         marks.Changed -= AskTheLibrary;
+        tagIndex.Changed -= OnTagsChanged;
         database.Changed -= AskTheLibrary;
     }
 }

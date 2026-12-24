@@ -44,6 +44,7 @@ public sealed class AddToDatasetDialogTests : BunitContext
         Services.AddSingleton<IStudioSettingsStore>(_settings);
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IGalleryMarks>(_marks);
+        Services.AddSingleton<IGalleryTagIndex, GalleryTagIndex>();
         Services.AddSingleton<IStudioDatabase>(_database);
         Services.AddSingleton<IRecycleBin>(_sets.Bin);
         Services.AddSingleton<IGalleryList>(new GalleryList(_settings, new GalleryFolderChanges(), _sets.Bin, _marks));

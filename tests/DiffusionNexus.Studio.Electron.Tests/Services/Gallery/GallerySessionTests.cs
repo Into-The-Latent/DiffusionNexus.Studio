@@ -14,7 +14,7 @@ using Xunit;
 namespace DiffusionNexus.Studio.Electron.Tests.Services.Gallery;
 
 /// <summary>The Gallery's state in one window (#74): the items that stay while their files do, their sizes, the layout.</summary>
-public sealed class GallerySessionTests : IDisposable
+public sealed partial class GallerySessionTests : IDisposable
 {
     private readonly GalleryFixture _fixture = new();
     private readonly FakeStudioSettingsStore _settings = new();
@@ -23,6 +23,7 @@ public sealed class GallerySessionTests : IDisposable
     private readonly FakeStudioDatabase _database = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly ManualClock _clock = new(LocalNoon);
+    private readonly GalleryTagIndex _index;
     private readonly GalleryList _list;
     private readonly GallerySession _session;
 
@@ -33,17 +34,19 @@ public sealed class GallerySessionTests : IDisposable
     {
         _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
         _list = new GalleryList(_settings, new GalleryFolderChanges(), _bin, _marks);
+        _index = new GalleryTagIndex(_marks, _database, _log.For<GalleryTagIndex>());
         _session = NewSession(_list);
     }
 
     public void Dispose()
     {
         _session.Dispose();
+        _index.Dispose();
         _fixture.Dispose();
     }
 
     private GallerySession NewSession(IGalleryList list) =>
-        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, _clock, _log.For<GallerySession>());
+        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, _clock, _log.For<GallerySession>());
 
     private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
@@ -1937,7 +1940,7 @@ public sealed class GallerySessionTests : IDisposable
         TenFiles();
         var clock = new HeldClock();
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
         var before = session.View;
@@ -3071,7 +3074,7 @@ public sealed class GallerySessionTests : IDisposable
         _mode.Mode = ContentMode.Sfw;
         var marks = new WatchedMarks(_marks);
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _database, _mode, _clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _index, _database, _mode, _clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
         var item = session.View!.Items.Single();
