@@ -108,6 +108,9 @@ internal sealed class GalleryTagIndex(IGalleryMarks marks, IStudioDatabase datab
 
     public event Action? Changed;
 
+    /// <summary>For the tests: how many windows listen. This lives as long as the app, and they do not.</summary>
+    internal int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
     public void Ask()
     {
         lock (_gate)

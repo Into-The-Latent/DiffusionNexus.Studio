@@ -385,7 +385,9 @@ public sealed partial class GallerySessionTests
         await WithTagsAsync();
         var heard = 0;
         _session.Changed += () => heard++;
+        _index.Listeners.Should().Be(1);
         _session.Dispose();
+        _index.Listeners.Should().Be(0);
 
         _marks.RateWith(Path.Combine(_fixture.Root, "plain.png"), "general", "cat");
         _marks.RaiseChanged();
