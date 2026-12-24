@@ -2,7 +2,7 @@ namespace DiffusionNexus.Studio.Downloads;
 
 /// <summary>
 /// What a downloaded file is, so the queue knows which handler takes it when it has arrived. The list of downloads stores
-/// the name: new kinds are appended, never renamed. Every kind but <see cref="Lora"/> is a model (#46,
+/// the name: new kinds are appended, never renamed. The four behind <see cref="Lora"/> are models (#46,
 /// <see cref="Models.ModelKinds"/>): a file in a subfolder of the model folder, with no library entry.
 /// </summary>
 public enum DownloadKind
@@ -12,6 +12,12 @@ public enum DownloadKind
     DiffusionModel,
     Vae,
     TextEncoder,
+
+    /// <summary>
+    /// A file one of Studio's own tools works with (#82: the Gallery's tagger), in Studio's data folder. No model of the user's: no dialog offers
+    /// the kind, and none of his folders gets such a file.
+    /// </summary>
+    StudioTool,
 }
 
 /// <summary>Which key the transfer may send. The key itself is read when the transfer starts, never kept with the job.</summary>

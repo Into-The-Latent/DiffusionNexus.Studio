@@ -35,6 +35,8 @@ internal sealed class FakeDownloads : IDownloads
     public Task<IReadOnlyList<DownloadJob>> AddAsync(IReadOnlyList<DownloadRequest> requests, CancellationToken ct = default)
     {
         Added.Add(requests);
+        if (Answer is { } answer) return Task.FromResult(answer(requests));
+
         IReadOnlyList<DownloadJob> jobs = [.. requests.Select(r => Job(r))];
         Current = Current with { Jobs = [.. Current.Jobs, .. jobs] };
         Changed?.Invoke();
@@ -43,7 +45,17 @@ internal sealed class FakeDownloads : IDownloads
 
     public void Pause(Guid id) => Calls.Add(("Pause", id));
 
-    public void Resume(Guid id) => Calls.Add(("Resume", id));
+    /// <summary>When set, an add answers with these jobs, which are listed already.</summary>
+    public Func<IReadOnlyList<DownloadRequest>, IReadOnlyList<DownloadJob>>? Answer { get; set; }
+
+    /// <summary>What a "Continue" does beyond being recorded.</summary>
+    public Action<Guid>? OnResume { get; set; }
+
+    public void Resume(Guid id)
+    {
+        Calls.Add(("Resume", id));
+        OnResume?.Invoke(id);
+    }
 
     public void PauseAll() => Calls.Add(("PauseAll", Guid.Empty));
 

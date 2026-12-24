@@ -830,6 +830,21 @@ public sealed class DownloadsPanelTests : BunitContext
         });
     }
 
+    // #82: the Gallery's tagger. A row like any other, in SFW mode too: nothing about it is NSFW.
+    [Theory]
+    [InlineData(ContentMode.Sfw)]
+    [InlineData(ContentMode.Nsfw)]
+    public void AStudioToolsRow_SaysWhatItIs(ContentMode mode)
+    {
+        _mode.Mode = mode;
+        Jobs(Job(DiffusionNexus.Studio.Electron.Services.Gallery.Tagging.TaggerModel.Model.Request(@"X:\Fixture\models\tagger"), DownloadState.Running, 50 * MB, speed: 2 * MB));
+
+        var row = OpenPanel().Find(".job");
+
+        row.TextContent.Should().Contain("Picture tagger");
+        row.QuerySelector(".m")!.TextContent.Should().Be("model · from Gallery");
+    }
+
     // #53: "· checked" is the hash Studio compared with the file, not the one Civitai named.
     [Fact]
     public void Checked_IsTheHashStudioCompared_NotTheOneTheSourceNamed()
