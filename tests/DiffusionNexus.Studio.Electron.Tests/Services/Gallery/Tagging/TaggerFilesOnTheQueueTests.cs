@@ -146,6 +146,52 @@ public sealed class TaggerFilesOnTheQueueTests : IDisposable
         (await ((Func<Task>)(() => get.WaitAsync(PatientWaits.Guard))).Should().ThrowAsync<TaggerNotThereException>()).Which.Message.Should().Be(TaggerFiles.Cancelled);
     }
 
+    // Review round 2: a virus scanner or a backup had the file, which counted as damaged, and 361 MB were fetched into a second file.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileAnotherProgramHolds_IsNotFetchedAgain(bool isCleared)
+    {
+        var get = GetAsync();
+        (await FetchOf("tagger-tags.csv")).Complete(Words);
+        (await FetchOf("tagger.onnx")).Complete(Model);
+        var paths = await get.WaitAsync(PatientWaits.Guard);
+        if (isCleared) await _queue.ClearFinishedAsync();
+
+        using (new FileStream(paths.Model, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            (await ((Func<Task>)(() => GetAsync().WaitAsync(PatientWaits.Guard))).Should().ThrowAsync<TaggerNotThereException>()).Which.Message.Should().Be(TaggerFiles.Held);
+            _files.BytesToFetch().Should().Be(0, "it is there");
+        }
+
+        Jobs.Should().Be(isCleared ? 0 : 2);
+        _transport.Fetches.Should().HaveCount(2);
+        Directory.GetFiles(Folder).Should().BeEquivalentTo(paths.Model, paths.Words);
+        _log.Line("A file of the tagger cannot be read right now.").Detail.Should().Contain(paths.Model);
+        _log.NoMessageHolds("tagger.onnx");
+
+        (await GetAsync().WaitAsync(PatientWaits.Guard)).Should().Be(paths, "the next try finds it");
+    }
+
+    // Review round 2: 361 MB went on arriving for a run that had ended.
+    [Fact]
+    public async Task WhenOneFileIsCancelled_TheOtherOnePauses_AndTheNextStartFetchesBoth()
+    {
+        var get = GetAsync();
+        var model = await FetchOf("tagger.onnx");
+        await FetchOf("tagger-tags.csv");
+        await _queue.RemoveAsync(_queue.Current.Jobs.Single(j => j.Request.Detail == "tags.csv").Id);
+        await ((Func<Task>)(() => get.WaitAsync(PatientWaits.Guard))).Should().ThrowAsync<TaggerNotThereException>();
+
+        await Wait.Until(() => model.Token.IsCancellationRequested, "the model to be told to stop");
+        await Wait.Until(() => _queue.Current.Jobs.Single().State == DownloadState.Paused, "the model to pause");
+
+        var again = GetAsync();
+        (await FetchOf("tagger.onnx", number: 2)).Complete(Model);
+        (await FetchOf("tagger-tags.csv", number: 2)).Complete(Words);
+        await again.WaitAsync(PatientWaits.Guard);
+    }
+
     // The queue says of a transfer that is still ending that it runs. It ended as paused, and the new run with it.
     [Fact]
     public async Task AStart_WhileTheOldTransferIsStillEnding_GoesOn()

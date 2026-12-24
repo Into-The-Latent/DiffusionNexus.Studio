@@ -36,6 +36,7 @@ internal sealed class TaggerFiles : ITaggerFiles
     internal const string Paused = "The download of the picture tagger is paused. Continue it, or start again.";
     internal const string AllPaused = "All downloads are paused. Continue them, then start again.";
     internal const string Failed = "The picture tagger could not be downloaded. The Downloads panel says why.";
+    internal const string Held = "The picture tagger's files cannot be read right now. Another program may hold them. Try again.";
     internal const string Damaged = "The picture tagger was downloaded, but its files are not what they should be.";
 
     private readonly IDownloads _downloads;
@@ -51,7 +52,7 @@ internal sealed class TaggerFiles : ITaggerFiles
     internal TaggerFiles(IDownloads downloads, string folder, TaggerFile model, TaggerFile words, ILogger<TaggerFiles>? logger = null) =>
         (_downloads, _folder, _files, _log) = (downloads, folder, [model, words], logger ?? NullLogger<TaggerFiles>.Instance);
 
-    public long BytesToFetch() => _files.Where(f => !Places(f).Any(p => HasItsSize(p, f))).Sum(f => f.Size);
+    public long BytesToFetch() => _files.Where(f => !Places(f).Any(p => HasItsSize(p, f) != false)).Sum(f => f.Size);
 
     public async Task<TaggerPaths> GetAsync(Action<long, long> progress, CancellationToken ct)
     {
@@ -94,26 +95,51 @@ internal sealed class TaggerFiles : ITaggerFiles
         }
     }
 
-    /// <summary>The first place that holds the very file; null: none does.</summary>
+    /// <summary>
+    /// The first place that holds the very file; null: none does. Throws when a file that may be it cannot be read right now and no other place has it:
+    /// that is no reason to fetch 361 MB again.
+    /// </summary>
     private async Task<string?> PlaceOfAsync(TaggerFile file, CancellationToken ct)
     {
+        var isHeld = false;
         foreach (var place in Places(file))
-            if (await IsItAsync(place, file, ct)) return place;
+        {
+            var answer = await IsItAsync(place, file, ct);
+            if (answer == Answer.Yes) return place;
+            isHeld |= answer == Answer.NotNow;
+        }
 
-        return null;
+        return isHeld ? throw new TaggerNotThereException(Held) : null;
     }
 
-    private static bool HasItsSize(string path, TaggerFile file)
+    /// <summary>Null: its size cannot be asked right now.</summary>
+    private static bool? HasItsSize(string path, TaggerFile file)
     {
         try
         {
             var there = new FileInfo(path);
             return there.Exists && there.Length == file.Size;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return false;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private enum Answer
+    {
+        /// <summary>It is the file: size and hash.</summary>
+        Yes,
+
+        /// <summary>There is none, or another one.</summary>
+        No,
+
+        /// <summary>Nobody can say: it cannot be read right now.</summary>
+        NotNow
     }
 
     private async Task<string?[]> FindAsync(CancellationToken ct)
@@ -128,7 +154,7 @@ internal sealed class TaggerFiles : ITaggerFiles
             step.Done(missing == 0 ? "they are there" : $"{missing} of {_files.Count} missing", LogText.List(paths.OfType<string>()));
             return paths;
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or TaggerNotThereException)
         {
             step.Stopped();
             throw;
@@ -140,23 +166,28 @@ internal sealed class TaggerFiles : ITaggerFiles
         }
     }
 
-    private async Task<bool> IsItAsync(string path, TaggerFile file, CancellationToken ct)
+    private async Task<Answer> IsItAsync(string path, TaggerFile file, CancellationToken ct)
     {
         try
         {
-            if (!HasItsSize(path, file)) return false;
+            if (HasItsSize(path, file) == false) return Answer.No;
 
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous);
-            if (Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase)) return true;
+            if (Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase)) return Answer.Yes;
 
             _log.Warning("A file of the tagger is damaged.", path);
+            return Answer.No;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // It went between the two questions.
+            return Answer.No;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _log.Warning("A file of the tagger could not be read.", path, ex);
+            _log.Warning("A file of the tagger cannot be read right now.", path, ex);
+            return Answer.NotNow;
         }
-
-        return false;
     }
 
     private async Task FetchAsync(IReadOnlyList<TaggerFile> missing, Action<long, long> progress, CancellationToken ct)
@@ -174,6 +205,13 @@ internal sealed class TaggerFiles : ITaggerFiles
         _downloads.Changed += Wake;
         _downloads.Progressed += Wake;
         Guid[] ids = [];
+
+        // Nobody waits for them any more, however this ended. The next start continues them. The queue leaves alone what is done, failed or gone.
+        void PauseTheRest()
+        {
+            foreach (var id in ids) _downloads.Pause(id);
+        }
+
         try
         {
             var jobs = await _downloads.AddAsync([.. missing.Select(f => f.Request(_folder))], ct);
@@ -190,18 +228,20 @@ internal sealed class TaggerFiles : ITaggerFiles
         catch (TaggerNotThereException ex)
         {
             // Why a transfer failed is the queue's own line. That it was paused or cancelled there is no fault.
+            PauseTheRest();
             step.Stopped();
             _log.Warning("The tagger did not arrive.", ex.Message);
             throw;
         }
         catch (OperationCanceledException)
         {
-            foreach (var id in ids) _downloads.Pause(id);
+            PauseTheRest();
             step.Stopped();
             throw;
         }
         catch (Exception ex)
         {
+            PauseTheRest();
             step.Failed(ex);
             throw;
         }
