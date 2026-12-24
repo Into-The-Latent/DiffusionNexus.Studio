@@ -312,7 +312,7 @@ internal sealed class KillReplay(string root, string loras, string list)
     {
         queue.ResumeAll();
         var tries = new Dictionary<Guid, int>();
-        var until = DateTime.UtcNow.AddSeconds(8);
+        var until = DateTime.UtcNow + Wait.Limit; // it ends as soon as all is settled; a busy PC must not fail it (#102)
         while (DateTime.UtcNow < until)
         {
             foreach (var fetch in transport.Open)
