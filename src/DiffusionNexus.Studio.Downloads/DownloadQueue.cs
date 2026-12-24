@@ -1957,7 +1957,10 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             return _savingAgain = _writable && _written < _refused;
     }
 
-    /// <summary>The app closes: transfers stop and save their parts; the list keeps them running, so the next start goes on.</summary>
+    /// <summary>
+    /// The app closes: transfers stop and save their parts; the list keeps them running, so the next start goes on. A list whose save
+    /// was refused is tried once more here (#102): there is no later.
+    /// </summary>
     public void Dispose()
     {
         List<CancellationTokenSource> cancels;
@@ -1981,8 +1984,11 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
         // The retry ends. One that is writing this moment is waited for: nothing of it reaches the disk after this.
         _closing.Cancel();
+        bool owed;
         lock (_fileGate)
-        {
-        }
+            owed = _written < _refused;
+
+        if (owed)
+            Save();
     }
 }

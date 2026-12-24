@@ -160,6 +160,64 @@ public sealed partial class DownloadQueueTests
         Directory.Exists(DataFolder).Should().BeFalse("a disposed queue makes no folder");
     }
 
+    /// <summary>
+    /// A queue whose last change was refused, with a retry that waits for the clock. The list was not read: a virus scanner that
+    /// looks at it because somebody read it would hold up the one save that <see cref="DownloadQueue.Dispose"/> makes.
+    /// </summary>
+    private async Task<(DownloadQueue Queue, ManualClock Clock, Func<int> Refused)> LastChangeRefused()
+    {
+        var clock = new ManualClock(_clock.GetUtcNow());
+        _otherClock = clock;
+        var queue = await StartedQueue();
+        var refused = RefuseSaves();
+        queue.PauseAll();
+        await ARetryWaits(clock);
+        return (queue, clock, refused);
+    }
+
+    [Fact]
+    public async Task Closing_WritesTheListThatWasRefused_BeforeItReturns()
+    {
+        var (queue, _, _) = await LastChangeRefused();
+        _beforeSave = null;
+
+        queue.Dispose();
+
+        (await SettledListAsync()).Should().Contain(PausedForAll);
+    }
+
+    [Fact]
+    public async Task Closing_AKilledQueue_WritesNothing_AndAsksOnce()
+    {
+        var (queue, clock, refused) = await LastChangeRefused();
+
+        queue.Dispose();
+        queue.Dispose();
+
+        refused().Should().Be(2, "the change, and the one try when the queue closed");
+        for (var i = 0; i < 5; i++) clock.Advance(TimeSpan.FromSeconds(1));
+        refused().Should().Be(2);
+        (await SettledListAsync()).Should().Contain(NotPausedForAll);
+        _log.Messages.Count(m => m == "The list of downloads could not be saved.").Should().Be(1, "it was said when the change was refused");
+    }
+
+    [Fact]
+    public async Task Closing_WithNothingOwed_WritesNothing_AndTwiceIsHarmless()
+    {
+        var (queue, clock, _) = await LastChangeRefused();
+        var tries = 0;
+        var written = false;
+        _saved = _ => Volatile.Write(ref written, true);
+        _beforeSave = null;
+        await AfterTries(clock, () => Volatile.Read(ref written), "the retry to write");
+        _beforeSave = _ => Interlocked.Increment(ref tries);
+
+        queue.Dispose();
+        queue.Dispose();
+
+        tries.Should().Be(0);
+    }
+
     /// <summary>Deletes Studio's data folder; false while another program has the list open.</summary>
     private bool DataFolderIsDeleted()
     {
