@@ -771,9 +771,11 @@ index file, and reading writes nothing into them.
   - **It fails closed:** while the tags or the ratings cannot be told, ticked tags hide everything, and a note says why.
   - In the text box a blank and an underscore are the same. The list draws 200 rows at a time and searches all of them.
   - A ticked row moves to the top, and the browser drops the focus of an element that is moved, as of one that goes: the panel gives it back
-    (`dnShell.focusIfNone`), to the row, or to the text box when the row is gone, whoever changed the list. Without the focus in the panel Esc does not close it. Within 400 ms after a tick no **other** row takes a click (the second
+    (`dnShell.focusIfNone`), to the row, or to the text box when the row is gone, whoever changed the list. Without the focus in the panel Esc does not close it.
+    **What had it last is ended by the next `focusin` in the panel, never by a `focusout`:** the browser sends one too when the whole window loses the focus (review round 2). Within 400 ms after a tick no **other** row takes a click (the second
     click of a double-click), and so it is with the strip's buttons. With its last tag the strip goes and the selection bar takes its place, so within that time **no button of the
     bar takes a click either** (`SelectionBar.IgnoresClick`; the page guards its own tools there: a new one goes through `FromTheBar`).
+  - **An event in the panel draws nothing by itself** (its own `IHandleEvent`, as `SelectableGrid`'s): a handler that changes something calls `StateHasChanged`.
 - **The favorites** (#77, plan `docs/superpowers/plans/2026-12-22-gallery-favorites.md`) are the old app's: one `.favorites.json` per
   folder, a JSON list of file names, which **both apps write**. `GalleryFavorites` (Core) is the only reader and writer of it;
   `OldAppFavoritesContractTests` holds a copy of the old class, and the bytes of both are equal. Any change of the format starts there.

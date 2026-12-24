@@ -283,3 +283,15 @@ library was written through `IGalleryMarks`.
 - **The selection bar takes no click within 400 ms after a tag was taken off the strip.** With its last tag the strip goes and the bar takes its place: the second click of a
   double-click hit "Select all N", and a selection of two pictures became one of all. `SelectionBar` has an optional `IgnoresClick` for its own two buttons, as
   `SelectableGrid` has one for its tiles, and the page asks the same for its tools in the bar. The "Mark as…" menu opens, and a pick in it is ignored.
+
+### Review round 2
+
+- **The panel forgets its row only when something else in it gets the focus.** The browser sends `focusout` also when the whole window loses the focus, though the row is still the
+  active element: a switch of the mode in the undocked viewer's window, or a batch of the tagger while the user was in another program, left the focus nowhere. Checked in
+  headless Edge with a page whose window was really in the background.
+  - **Accepted:** when the user clicked an empty spot of the page, so that nothing has the focus, and the list of tags changes after that, the panel takes the focus.
+- **No event that changes nothing draws the rows:** 0 renders for a step of the focus and for a key other than Esc. The panel handles its events as `SelectableGrid` does.
+- **The text box takes the focus once per opening.** When all files went and came back (a drive), the panel was made anew and took the focus from wherever the user was typing.
+- "Try again" leaves its focus to the text box when the tags come back by themselves.
+- **Accepted without a change:** after "Check all pictures again" on an unchanged file, the old rating's tags count until the index has read the new one. They are the same picture's,
+  so they name nothing that is hidden.
