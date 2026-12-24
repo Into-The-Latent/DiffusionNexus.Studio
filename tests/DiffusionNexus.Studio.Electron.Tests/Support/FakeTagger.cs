@@ -81,9 +81,17 @@ internal sealed class FakePictureChecks : IPictureChecks
 {
     private PictureCheckProgress _current = new(PictureCheckPhase.Idle);
 
+    /// <summary>Runs after somebody read <see cref="Current"/>, before he has the answer: what happens in between, on the reader's thread.</summary>
+    public Action? OnRead { get; set; }
+
     public PictureCheckProgress Current
     {
-        get => Volatile.Read(ref _current);
+        get
+        {
+            var current = Volatile.Read(ref _current);
+            OnRead?.Invoke();
+            return current;
+        }
         set
         {
             Volatile.Write(ref _current, value);

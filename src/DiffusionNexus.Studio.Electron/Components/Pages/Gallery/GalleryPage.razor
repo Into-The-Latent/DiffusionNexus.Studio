@@ -668,18 +668,28 @@
         _focusGrid = true;
     }
 
-    // The run says something several times a second; the page is only drawn when it begins and when it ends.
+    // The run says something several times a second; the page is only drawn when it begins and when it ends. Which of the two it is, only the page's own
+    // thread may ask (review round 1): asked on the run's, an end that came while the page took in the beginning was no news, and the button never
+    // came back.
     private void OnChecksChanged()
     {
-        if (Checks.Current.IsRunning == _isChecking) return;
+        if (_disposed) return;
 
-        Post(() =>
+        try
         {
-            if (_isChecking == Checks.Current.IsRunning) return Task.CompletedTask;
-            _isChecking = !_isChecking;
-            StateHasChanged();
-            return Task.CompletedTask;
-        });
+            _ = InvokeAsync(() =>
+            {
+                var isRunning = Checks.Current.IsRunning;
+                if (_disposed || isRunning == _isChecking) return;
+
+                _isChecking = isRunning;
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer went with the page.
+        }
     }
 
     // ---------- adding to a dataset (#80) ----------

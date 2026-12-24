@@ -241,6 +241,30 @@ public partial class GalleryPageTests
         Eventually(cut, () => CheckLine(cut).Should().BeNull());
     }
 
+    // Review round 1: a run may end while the page takes in that it began. Asked on the run's thread, the end was no news then.
+    [Fact]
+    public void ARunThatEndsWhileThePageHearsOfItsBeginning_GivesTheButtonBack()
+    {
+        _fixture.Picture("a.png");
+        var cut = RenderWithTiles(1);
+        var isFirst = 1;
+        _checks.OnRead = () =>
+        {
+            // The page's own reading, on its own thread, of a run that goes.
+            if (!Renderer.Dispatcher.CheckAccess() || Interlocked.Exchange(ref isFirst, 0) == 0) return;
+
+            _checks.OnRead = null;
+            var end = new Thread(() => _checks.Current = new PictureCheckProgress(PictureCheckPhase.Completed, 1, 1));
+            end.Start();
+            end.Join();
+        };
+
+        _checks.Current = new PictureCheckProgress(PictureCheckPhase.Checking, 0, 1);
+
+        Eventually(cut, () => CheckLine(cut).Should().Be("1 picture checked."));
+        Eventually(cut, () => cut.FindAll(CheckButton).Should().HaveCount(1));
+    }
+
     // The run is the app's, not the page's.
     [Fact]
     public void APageThatIsOpenedDuringARun_ShowsIt()
