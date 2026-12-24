@@ -131,18 +131,23 @@ public sealed class SdkFileTransportTests : IDisposable
         var gate = new TaskCompletionSource();
         var server = new Server(bytes) { Gate = gate.Task };
         var waits = 0;
+        Task<TransportResult>? first = null;
+
+        // Until the first transfer has let go of the file, however long a busy PC takes for it: the second one's next look finds the place free.
         var transport = new SdkFileTransport(new HttpClient(server), async (_, _) =>
         {
-            if (Interlocked.Increment(ref waits) == 1)
-                gate.SetResult();
-            await Task.Delay(20);
+            Interlocked.Increment(ref waits);
+            gate.TrySetResult();
+            await first!;
         });
         var request = new TransportRequest("https://civitai.com/api/download/models/1", Path.Combine(_root, "same.safetensors"), "Same", null, null);
 
-        var first = transport.FetchAsync(request, new Collect([]), CancellationToken.None);
+        first = transport.FetchAsync(request, new Collect([]), CancellationToken.None);
         await Wait.Until(() => server.Requests > 0, "the first transfer to ask the server");
         var second = await transport.FetchAsync(request, new Collect([]), CancellationToken.None);
 
+        // Whoever did not wait has not opened it.
+        gate.TrySetResult();
         (await first).Outcome.Should().Be(TransportOutcome.Completed);
         waits.Should().BeGreaterThan(0, "the second fetch waited for the first instead of failing with \"already being downloaded\"");
         second.ErrorMessage.Should().NotBe(SdkFileTransport.AlreadyRunning);
