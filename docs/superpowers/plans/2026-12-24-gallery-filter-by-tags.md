@@ -274,8 +274,8 @@ library was written through `IGalleryMarks`.
 - **A file's tags count only when they are of the very rating the session holds** (decision 3, narrowed): `GetTagsAfterAsync` gives each rating's file size and time, the
   index keeps them, and `TagsOf` compares them with `GalleryItem.Check`. Ratings and tags are read apart, so after a picture was saved over and checked again
   the old one's tags counted for the new one until the index had followed, in SFW mode too.
-- **The focus stays in the panel whoever changes its list** (another window's switch of the mode, a batch of the tagger): the panel notes which row has it. The panel itself can have
-  it as well (`tabindex="-1"`), so Esc closes it after a click on its heading.
+- **The focus stays in the panel whoever changes its list** (another window's switch of the mode, a batch of the tagger): the panel notes which row had it last, also while
+  Studio's window is not in front (that only since review round 2: until then the row was forgotten as soon as the window lost the focus). The panel itself can have it as well (`tabindex="-1"`), so Esc closes it after a click on its heading.
 - A first read that fails ends its step in the log. The index's tests wait for the word of a change, and "the index has not heard of the open library yet" has a test.
 - **Ctrl+Shift+N leaves the focus in the panel** (one line in `shell.js`). Before it switches it leaves the field that has the focus, so that an edit in progress is saved, and
   the panel lost its focus by that. It no longer leaves a checkbox or the panel's text box: they hold nothing unsaved. A caption typed in a dataset is still saved by it (checked for a

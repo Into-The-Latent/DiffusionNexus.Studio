@@ -196,6 +196,7 @@ public class GalleryTagsPanelTests : BunitContext
     {
         var cut = RenderPanel(ViewOf(Listed(Row("smile", 3), Row("beach", 1), Row("nude", 1))));
         var box = cut.FindAll(".ga-tag input")[1].GetAttribute("blazor:elementreference");
+        var nude = cut.FindAll(".ga-tag input")[2].GetAttribute("blazor:elementreference");
         var text = cut.Find(".ga-tags-text").GetAttribute("blazor:elementreference");
         Give(cut, ViewOf(Listed(Row("beach", 4), Row("smile", 3), Row("nude", 1))));
         Focused.Should().BeEmpty("nothing in the list had it");
@@ -206,19 +207,27 @@ public class GalleryTagsPanelTests : BunitContext
         await Wait.Until(() => Focused.Count() == 1, "the focus");
         Focused.Last().Should().Be(box);
 
-        // The user went on to the next one.
-        cut.FindAll(".ga-tag input")[1].FocusOut();
+        // The user went on to the next one, and then to another window: the browser says that the row has lost the focus, and it is still the row's
+        // when he is back (review round 2).
         cut.FindAll(".ga-tag input")[2].FocusIn();
-        Give(cut, ViewOf(Listed(Row("smile", 5), Row("beach", 4))));
+        ((Action)(() => cut.FindAll(".ga-tag input")[2].FocusOut())).Should().Throw<MissingEventHandlerException>("neither the row nor anything around it takes that for the end");
+        Give(cut, ViewOf(Listed(Row("smile", 6), Row("beach", 4), Row("nude", 1))));
         await Wait.Until(() => Focused.Count() == 2, "the focus");
+        Focused.Last().Should().Be(nude, "the row stays");
+        Give(cut, ViewOf(Listed(Row("smile", 5), Row("beach", 4))));
+        await Wait.Until(() => Focused.Count() == 3, "the focus");
         Focused.Last().Should().Be(text, "the row is gone");
 
-        // He left the list: whatever changes in it takes no focus.
-        cut.FindAll(".ga-tag input")[0].FocusIn();
-        cut.FindAll(".ga-tag input")[0].FocusOut();
-        Give(cut, ViewOf(Listed(Row("beach", 4))));
-        await cut.InvokeAsync(() => { });
-        Focused.Should().HaveCount(2);
+        // Something in here that stays has it: whatever changes in the list takes no focus.
+        foreach (var other in new[] { ".ga-tags-text", ".lv-detail-close", "aside.ga-tags" })
+        {
+            cut.FindAll(".ga-tag input")[0].FocusIn();
+            cut.Find(other).FocusIn();
+            Give(cut, ViewOf(Listed(Row("beach", 4))));
+            Give(cut, ViewOf(Listed(Row("beach", 4), Row("smile", 3))));
+            await cut.InvokeAsync(() => { });
+            Focused.Should().HaveCount(3, other);
+        }
     }
 
     [Fact]
@@ -244,7 +253,8 @@ public class GalleryTagsPanelTests : BunitContext
         cut.FindAll(".ga-tag input")[0].FocusIn();
         cut.FindAll(".ga-tag input")[1].FocusIn();
         cut.Find(".ga-tags-more button").FocusIn();
-        cut.Find(".ga-tags-more button").FocusOut();
+        cut.Find(".ga-tags-text").FocusIn();
+        cut.Find("aside.ga-tags").FocusIn();
         foreach (var key in new[] { "Tab", "Shift", "a", "ArrowDown", " " }) cut.Find(".ga-tags-text").KeyDown(new KeyboardEventArgs { Key = key });
         cut.RenderCount.Should().Be(before);
 
