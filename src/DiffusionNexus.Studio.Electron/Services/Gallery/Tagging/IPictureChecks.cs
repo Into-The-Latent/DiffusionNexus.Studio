@@ -38,6 +38,12 @@ public sealed record PictureCheckProgress(PictureCheckPhase Phase, int Done = 0,
     /// <summary>How long it will still take, by the speed so far; null as long as that would be a guess.</summary>
     public TimeSpan? Left { get; init; }
 
+    /// <summary>At its end: the folders whose pictures it could not know of.</summary>
+    public UnreadFolders Unread { get; init; }
+
+    /// <summary>At its end: there was no picture at all in the folders that could be read.</summary>
+    public bool FoundNone { get; init; }
+
     /// <summary>Why it ended. Never names a file or a folder: SFW mode shows it too.</summary>
     public string? Message { get; init; }
 
@@ -46,11 +52,28 @@ public sealed record PictureCheckProgress(PictureCheckPhase Phase, int Done = 0,
     public bool IsEnd => Phase is PictureCheckPhase.Completed or PictureCheckPhase.Stopped or PictureCheckPhase.Failed;
 }
 
+/// <summary>The gallery folders that could not be read, in numbers: nobody can say then that "every picture" is checked.</summary>
+/// <param name="GalleryFolders">Whole gallery folders (<see cref="GalleryListState.NotReachable"/>).</param>
+/// <param name="Inside">Folders inside the others (<see cref="GalleryListState.FoldersNotRead"/>).</param>
+public readonly record struct UnreadFolders(int GalleryFolders, int Inside)
+{
+    public bool Any => GalleryFolders > 0 || Inside > 0;
+}
+
 /// <summary>What a run would do, for the question before it.</summary>
 /// <param name="Unchecked">The pictures nobody has checked, or that changed since.</param>
 /// <param name="All">All pictures of the gallery folders.</param>
 /// <param name="BytesToFetch">How much of the tagger has to be downloaded first; 0: it is there.</param>
-public sealed record PictureCheckPlan(int Unchecked, int All, long BytesToFetch);
+public sealed record PictureCheckPlan(int Unchecked, int All, long BytesToFetch)
+{
+    /// <summary>How many of <see cref="Unchecked"/> the user has marked himself. The page does not count these as not checked; a run looks at them.</summary>
+    public int UncheckedMarked { get; init; }
+
+    /// <summary>The same of <see cref="All"/>.</summary>
+    public int AllMarked { get; init; }
+
+    public UnreadFolders Unread { get; init; }
+}
 
 /// <summary>
 /// "Check my pictures" (#82): Studio's own tagger looks at the pictures of the gallery folders and saves each one's rating and tags. One run at a

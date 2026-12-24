@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Gallery
 @using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging
 @inject IPictureChecks Checks
 
@@ -18,16 +19,25 @@
     {
         @if (ToCheck == 0)
         {
-            <p class="gc-what">Every picture in your gallery folders is checked.</p>
+            <p class="gc-what">@GalleryWords.NothingToCheckText(plan.All == 0, plan.Unread)</p>
         }
         else
         {
             <p class="gc-what">Studio looks at <b>@LibraryText.Count(ToCheck, "picture", "pictures")</b> in all your gallery folders, not only at those shown here, and finds out which are NSFW and what is in them.</p>
+            @if (GalleryWords.MarkedText(_isAll ? plan.AllMarked : plan.UncheckedMarked) is { } marked)
+            {
+                <p class="gc-marked">@marked</p>
+            }
             @if (plan.BytesToFetch > 0)
             {
                 <p class="gc-fetch">The picture tagger is downloaded first: @SizeText.Of(plan.BytesToFetch), once.</p>
             }
             <p>It runs on your processor and can take long. You can go on working and stop it at any time: what was checked stays.</p>
+        }
+        @* In no folder's name: SFW mode shows this too. *@
+        @if (GalleryWords.UnreadText(plan.Unread) is { } unread)
+        {
+            <p class="gc-unread">@unread</p>
         }
         <label class="dlg-check">
             <input type="checkbox" class="gc-all" checked="@_isAll" @onchange="e => _isAll = e.Value is true" />

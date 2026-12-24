@@ -186,6 +186,59 @@ public sealed class PictureChecksTests : IDisposable
         _tagger.Loads.Should().BeEmpty();
     }
 
+    // The page counts these as judged, the run looks at them for their tags: the question has to say why its number is another one.
+    [Fact]
+    public async Task ThePlan_CountsWhatTheUserMarkedHimself()
+    {
+        var paths = Pictures(10);
+        foreach (var path in paths) _marks.Mark(path, isNsfw: false);
+
+        (await _checks.PlanAsync()).Should().Be(new PictureCheckPlan(10, 10, 0) { UncheckedMarked = 10, AllMarked = 10 });
+
+        _marks.Rate(paths[0], "general");
+        (await _checks.PlanAsync()).Should().Be(new PictureCheckPlan(9, 10, 0) { UncheckedMarked = 9, AllMarked = 10 });
+        _marks.Mark(paths[0], isNsfw: true);
+        (await RunAsync()).Total.Should().Be(9, "the run is about as many as the plan says");
+    }
+
+    // ---------- folders that could not be read ----------
+
+    private const string Away = @"X:\Fixture\Renders";
+
+    [Fact]
+    public async Task FoldersThatCouldNotBeRead_AreInThePlanAndInTheEnd_AndNamedOnlyInTheLogsDetail()
+    {
+        var path = Pictures(1)[0];
+        _list.Current = _list.Current with { NotReachable = [Away], FoldersNotRead = 2 };
+
+        (await _checks.PlanAsync()).Unread.Should().Be(new UnreadFolders(1, 2));
+        var end = await RunAsync();
+
+        (end.Phase, end.Done, end.Unread).Should().Be((PictureCheckPhase.Completed, 1, new UnreadFolders(1, 2)));
+        _log.Line("The pictures of folders that could not be read are not checked (1 gallery folder, 2 folders inside others).").Detail.Should().Be(Away);
+        _log.NoMessageHolds("Renders");
+
+        // Now there is nothing left to check, among those it could read.
+        _marks.Rate(path, "general");
+        end = await RunAsync();
+        (end.Phase, end.Total, end.Unread, end.FoundNone).Should().Be((PictureCheckPhase.Completed, 0, new UnreadFolders(1, 2), false));
+    }
+
+    // Between the question and its answer the drive was unplugged.
+    [Fact]
+    public async Task WhenAllFoldersWentAwayMeanwhile_ItSaysThatItFoundNone()
+    {
+        Pictures(3);
+        (await _checks.PlanAsync()).Unchecked.Should().Be(3);
+        _list.Current = new GalleryListState(GalleryStatus.NoneReachable, [], 0, 0, [Away], 0, null);
+
+        var end = await RunAsync();
+
+        (end.Phase, end.Total, end.Unread, end.FoundNone).Should().Be((PictureCheckPhase.Completed, 0, new UnreadFolders(1, 0), true));
+        GalleryWords.CheckedText(end).Should().Be("Studio found no picture to check. 1 of your gallery folders could not be read.");
+        _files.Calls.Should().Be(0);
+    }
+
     // ---------- a picture that cannot be checked ----------
 
     [Fact]

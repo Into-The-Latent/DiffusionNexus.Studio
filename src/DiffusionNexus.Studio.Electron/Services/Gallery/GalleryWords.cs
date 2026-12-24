@@ -108,20 +108,48 @@ internal static class GalleryWords
     public static string? CheckLeftText(PictureCheckProgress at) =>
         at.Left is { } left && left > TimeSpan.Zero ? $"about {DownloadText.Duration(left.TotalSeconds)} left" : null;
 
+    /// <summary>"2 of your gallery folders could not be read": the page's note goes on with their names, which no other text may say.</summary>
+    public static string NotReachableText(int folders) => $"{LibraryText.Number(folders)} of your gallery folders could not be read";
+
+    /// <summary>"1 folder inside your gallery folders could not be read".</summary>
+    public static string FoldersNotReadText(int folders) => $"{LibraryText.Count(folders, "folder", "folders")} inside your gallery folders could not be read";
+
+    /// <summary>Both in sentences, "2 of your gallery folders could not be read. 1 folder inside …"; null when all were read.</summary>
+    public static string? UnreadText(UnreadFolders unread) => !unread.Any ? null : string.Join(" ", new[]
+    {
+        unread.GalleryFolders > 0 ? NotReachableText(unread.GalleryFolders) + "." : null,
+        unread.Inside > 0 ? FoldersNotReadText(unread.Inside) + "." : null
+    }.OfType<string>());
+
+    /// <summary>That there is nothing to check, and never "every picture" when there may be some nobody could read.</summary>
+    public static string NothingToCheckText(bool foundNone, UnreadFolders unread) =>
+        foundNone ? unread.Any ? "Studio found no picture to check." : "There is no picture in your gallery folders."
+        : unread.Any ? "Every picture Studio could read is checked."
+        : "Every picture in your gallery folders is checked.";
+
+    /// <summary>Why a run looks at more pictures than the page counts as not checked; null when it does not.</summary>
+    public static string? MarkedText(int marked) => marked switch
+    {
+        0 => null,
+        1 => "1 of them you marked yourself. Your mark stays; Studio adds what is in it.",
+        _ => $"{LibraryText.Number(marked)} of them you marked yourself. Your mark stays; Studio adds what is in them."
+    };
+
     /// <summary>What came of a run, in its numbers.</summary>
     public static string CheckedText(PictureCheckProgress end)
     {
         var of = $"{LibraryText.Number(end.Done)} of {LibraryText.Count(end.Total, "picture", "pictures")}";
         var text = end.Phase switch
         {
-            PictureCheckPhase.Completed when end.Total == 0 => "Every picture in your gallery folders is checked.",
+            PictureCheckPhase.Completed when end.Total == 0 => NothingToCheckText(end.FoundNone, end.Unread),
             PictureCheckPhase.Completed when end.NotChecked == 0 => $"{LibraryText.Count(end.Total, "picture", "pictures")} checked.",
             PictureCheckPhase.Completed => $"{of} checked.",
             PictureCheckPhase.Stopped when end.Total == 0 => "Stopped before the first picture.",
             PictureCheckPhase.Stopped => $"Stopped. {of} checked, and that is saved.",
             _ => end.Message + (end.Done == 0 ? "" : $" {of} checked by then, and that is saved."),
         };
-        return end.NotChecked == 0 ? text : $"{text} {LibraryText.Number(end.NotChecked)} could not be checked.";
+        if (end.NotChecked > 0) text += $" {LibraryText.Number(end.NotChecked)} could not be checked.";
+        return UnreadText(end.Unread) is { } unread ? $"{text} {unread}" : text;
     }
 
     // ---------- adding to a dataset (#80) ----------

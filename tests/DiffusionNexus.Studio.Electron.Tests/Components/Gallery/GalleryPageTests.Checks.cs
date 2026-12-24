@@ -138,6 +138,40 @@ public partial class GalleryPageTests
         cut.Find(".dlg-go").HasAttribute("disabled").Should().BeFalse();
     }
 
+    // Review round 1: "every picture" was said of folders nobody could read.
+    [Theory]
+    [InlineData(0, 3, 1, 0, "Every picture Studio could read is checked.", "1 of your gallery folders could not be read.")]
+    [InlineData(0, 3, 2, 1, "Every picture Studio could read is checked.", "2 of your gallery folders could not be read. 1 folder inside your gallery folders could not be read.")]
+    [InlineData(0, 0, 1, 0, "Studio found no picture to check.", "1 of your gallery folders could not be read.")]
+    [InlineData(5, 9, 0, 2, null, "2 folders inside your gallery folders could not be read.")]
+    [InlineData(0, 3, 0, 0, "Every picture in your gallery folders is checked.", null)]
+    public void FoldersThatCouldNotBeRead_AreSaidInTheQuestion(int notChecked, int all, int folders, int inside, string? what, string? unread)
+    {
+        var cut = AskedToCheck(new PictureCheckPlan(notChecked, all, 0) { Unread = new UnreadFolders(folders, inside) });
+
+        if (what is not null) cut.Find(".gc-what").TextContent.Should().Be(what);
+        Note(cut, ".gc-unread").Should().Be(unread);
+    }
+
+    // The page says "0 not checked" of ten pictures he marked himself, and the question "10 pictures".
+    [Fact]
+    public void PicturesTheUserMarkedHimself_ExplainTheNumber()
+    {
+        var cut = AskedToCheck(new PictureCheckPlan(10, 12, 0) { UncheckedMarked = 10, AllMarked = 11 });
+
+        cut.Find(".gc-what").TextContent.Should().Contain("10 pictures");
+        Note(cut, ".gc-marked").Should().Be("10 of them you marked yourself. Your mark stays; Studio adds what is in them.");
+
+        Do(cut, () => cut.Find(".gc-all").Change(true));
+        Note(cut, ".gc-marked").Should().StartWith("11 of them ");
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(1, "1 of them you marked yourself. Your mark stays; Studio adds what is in it.")]
+    public void OneOrNoneOfThem_InWords(int marked, string? text) =>
+        Note(AskedToCheck(new PictureCheckPlan(3, 3, 0) { UncheckedMarked = marked }), ".gc-marked").Should().Be(text);
+
     [Fact]
     public void WhileItCounts_AndWhenItCannot_NothingCanBeStarted()
     {
@@ -258,6 +292,10 @@ public partial class GalleryPageTests
     public static TheoryData<PictureCheckProgress, string> Ends => new()
     {
         { new(PictureCheckPhase.Completed), "Every picture in your gallery folders is checked." },
+        { new(PictureCheckPhase.Completed) { FoundNone = true }, "There is no picture in your gallery folders." },
+        { new(PictureCheckPhase.Completed) { Unread = new(1, 0) }, "Every picture Studio could read is checked. 1 of your gallery folders could not be read." },
+        { new(PictureCheckPhase.Completed, 5300, 5300) { Unread = new(0, 1) }, "5,300 pictures checked. 1 folder inside your gallery folders could not be read." },
+        { new(PictureCheckPhase.Stopped, 1, 3, 1) { Unread = new(2, 0) }, "Stopped. 1 of 3 pictures checked, and that is saved. 1 could not be checked. 2 of your gallery folders could not be read." },
         { new(PictureCheckPhase.Completed, 1, 1), "1 picture checked." },
         { new(PictureCheckPhase.Completed, 5300, 5300), "5,300 pictures checked." },
         { new(PictureCheckPhase.Completed, 0, 1, 1), "0 of 1 picture checked. 1 could not be checked." },

@@ -281,11 +281,11 @@
         }
         @if (state.Status == GalleryStatus.Ready && state.NotReachable.Count > 0)
         {
-            <p class="ga-missing">@LibraryText.Number(state.NotReachable.Count) of your gallery folders could not be read right now: @string.Join(", ", state.NotReachable)</p>
+            <p class="ga-missing">@GalleryWords.NotReachableText(state.NotReachable.Count) right now: @string.Join(", ", state.NotReachable)</p>
         }
         @if (state.FoldersNotRead > 0)
         {
-            <p class="ga-not-read">@LibraryText.Count(state.FoldersNotRead, "folder", "folders") inside your gallery folders could not be read, so @(state.FoldersNotRead == 1 ? "its" : "their") pictures are missing here.</p>
+            <p class="ga-not-read">@GalleryWords.FoldersNotReadText(state.FoldersNotRead), so @(state.FoldersNotRead == 1 ? "its" : "their") pictures are missing here.</p>
         }
         @if (view.HiddenBySfw > 0)
         {

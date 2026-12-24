@@ -68,9 +68,17 @@ internal sealed class PictureChecks : IPictureChecks
 
     public async Task<PictureCheckPlan> PlanAsync(CancellationToken ct = default)
     {
-        var pictures = await PicturesAsync(ct);
+        var (pictures, unread, _) = await PicturesAsync(ct);
         var known = await _marks.GetAsync(ct);
-        return new PictureCheckPlan(pictures.Count(p => IsUnchecked(p, known)), pictures.Count, _files.BytesToFetch());
+        var notChecked = pictures.Where(p => IsUnchecked(p, known)).ToList();
+        return new PictureCheckPlan(notChecked.Count, pictures.Count, _files.BytesToFetch())
+        {
+            UncheckedMarked = notChecked.Count(IsMarked),
+            AllMarked = pictures.Count(IsMarked),
+            Unread = unread,
+        };
+
+        bool IsMarked(GalleryFile file) => known.Marks.ContainsKey(file.Media.Path);
     }
 
     public void Start(bool allAgain)
@@ -156,7 +164,15 @@ internal sealed class PictureChecks : IPictureChecks
         var status = _database.Status;
         if (status != DatabaseStatus.Ready) return Refused(status.IsOpening() ? LibraryOpeningText : LibraryNotOpenText);
 
-        var pictures = await PicturesAsync(ct);
+        var (pictures, unread, names) = await PicturesAsync(ct);
+        var foundNone = pictures.Count == 0;
+        if (unread.Any)
+        {
+            _log.Warning(
+                $"The pictures of folders that could not be read are not checked ({LogText.Count(unread.GalleryFolders, "gallery folder", "gallery folders")}, {LogText.Count(unread.Inside, "folder", "folders")} inside others).",
+                LogText.List(names));
+        }
+
         if (!allAgain)
         {
             var known = await _marks.GetAsync(ct);
@@ -167,7 +183,7 @@ internal sealed class PictureChecks : IPictureChecks
         if (pictures.Count == 0)
         {
             _log.Info("There is no picture to check");
-            return new PictureCheckProgress(PictureCheckPhase.Completed);
+            return new PictureCheckProgress(PictureCheckPhase.Completed) { Unread = unread, FoundNone = foundNone };
         }
 
         TaggerPaths files;
@@ -185,7 +201,7 @@ internal sealed class PictureChecks : IPictureChecks
         try
         {
             if (!await LoadAsync(files, ct)) return Failed(NotLoadedText);
-            return await CheckAsync(pictures, ct);
+            return await CheckAsync(pictures, ct) with { Unread = unread };
         }
         finally
         {
@@ -194,10 +210,11 @@ internal sealed class PictureChecks : IPictureChecks
     }
 
     // All gallery folders, whatever a page's filters show; the list has the newest first.
-    private async Task<IReadOnlyList<GalleryFile>> PicturesAsync(CancellationToken ct)
+    private async Task<(IReadOnlyList<GalleryFile> Pictures, UnreadFolders Unread, IReadOnlyList<string> UnreadNames)> PicturesAsync(CancellationToken ct)
     {
-        var state = _list.Current.Status == GalleryStatus.NotRead ? await _list.RefreshAsync(ct) : _list.Current;
-        return [.. state.Files.Where(f => !f.Media.IsVideo)];
+        var now = _list.Current;
+        var state = now.Status == GalleryStatus.NotRead ? await _list.RefreshAsync(ct) : now;
+        return ([.. state.Files.Where(f => !f.Media.IsVideo)], new UnreadFolders(state.NotReachable.Count, state.FoldersNotRead), state.NotReachable);
     }
 
     private static bool IsUnchecked(GalleryFile file, GalleryKnowledge known) =>
