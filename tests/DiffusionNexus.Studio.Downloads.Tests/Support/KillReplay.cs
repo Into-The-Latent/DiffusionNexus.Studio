@@ -37,6 +37,9 @@ internal static class Keys
     /// <summary>A held file is read again ten times this far apart: short, so a held file costs the runs little time.</summary>
     public static readonly TimeSpan HeldFileRetry = TimeSpan.FromMilliseconds(5);
 
+    /// <summary>A refused save is tried again this soon (#102): short, so the retries land between the runs' calls.</summary>
+    public static readonly TimeSpan SaveRetry = TimeSpan.FromMilliseconds(5);
+
     public static IStudioSettingsStore Settings(int limit)
     {
         var settings = new Mock<IStudioSettingsStore>();
@@ -309,7 +312,7 @@ internal sealed class KillReplay(string root, string loras, string list)
     {
         queue.ResumeAll();
         var tries = new Dictionary<Guid, int>();
-        var until = DateTime.UtcNow.AddSeconds(8);
+        var until = DateTime.UtcNow + Wait.Limit; // it ends as soon as all is settled; a busy PC must not fail it (#102)
         while (DateTime.UtcNow < until)
         {
             foreach (var fetch in transport.Open)
@@ -493,7 +496,7 @@ internal sealed class KillReplay(string root, string loras, string list)
         File.WriteAllText(listFile, moment.List);
         var transport = new DiskTransport(new object(), () => { });
         var handler = new CheckingHandler(1) { Chaos = false };
-        var queue = new DownloadQueue(transport, Keys.Settings(limit), new FakeKeys(), [handler], new DownloadsOptions(listFile) { FreeSpace = _ => long.MaxValue / 4, HeldFileRetry = Keys.HeldFileRetry });
+        var queue = new DownloadQueue(transport, Keys.Settings(limit), new FakeKeys(), [handler], new DownloadsOptions(listFile) { FreeSpace = _ => long.MaxValue / 4, HeldFileRetry = Keys.HeldFileRetry, SaveRetry = Keys.SaveRetry });
         var holds = held ? HoldUnmarkedCompleteFiles(loras, moment.List, moment.Files) : [];
         try
         {
@@ -540,10 +543,9 @@ internal sealed class KillReplay(string root, string loras, string list)
 
             // A Remove pressed on a job with bytes in its part: the kill comes before the removal began (the job and its part
             // are both still there), or after its mark was saved (it is gone). The job never comes back without its bytes.
-            // A failed one may: "It was removed, but the list could not be saved" says so, and "Try again" starts over.
             foreach (var (id, (key, bytes)) in moment.Asked.Removed)
             {
-                if (stored.FirstOrDefault(s => s.Id == id) is not { Removing: false } s || s.State == nameof(DownloadState.Failed))
+                if (stored.FirstOrDefault(s => s.Id == id) is not { Removing: false } s)
                     continue;
 
                 if (transport.Fetches.Any(f => f.FromZero && jobs.FirstOrDefault(j => string.Equals(j.FinalPath, f.Destination, StringComparison.OrdinalIgnoreCase))?.Id == id))
