@@ -121,11 +121,16 @@ public static class OldAppRecipes
     /// </summary>
     /// <param name="copied">Called for each recipe that came over, after its id left the marker (not under any lock).</param>
     /// <param name="starting">Called once before the first copy, only when the marker names something to bring over.</param>
-    /// <param name="moving">Test seam: runs before each try to move a copied folder into place, with the staging folder.</param>
     /// <exception cref="IOException">The marker could not be read, the first one could not be written, or the lock file was
     /// held by another process: nothing was copied.</exception>
-    public static async Task<OldAppRecipesResult> CopyAsync(string? oldRoot, string newRoot, CancellationToken ct = default,
-        Action<long>? copied = null, Action? starting = null, Action<string>? moving = null)
+    public static Task<OldAppRecipesResult> CopyAsync(string? oldRoot, string newRoot, CancellationToken ct = default,
+        Action<long>? copied = null, Action? starting = null) =>
+        CopyAsync(oldRoot, newRoot, moving: null, ct, copied, starting);
+
+    /// <inheritdoc cref="CopyAsync(string?, string, CancellationToken, Action{long}?, Action?)"/>
+    /// <param name="moving">Test seam: runs before each try to move a copied folder into place, with the staging folder.</param>
+    internal static async Task<OldAppRecipesResult> CopyAsync(string? oldRoot, string newRoot, Action<string>? moving, CancellationToken ct = default,
+        Action<long>? copied = null, Action? starting = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(newRoot);
         var marker = MarkerPath(newRoot);
