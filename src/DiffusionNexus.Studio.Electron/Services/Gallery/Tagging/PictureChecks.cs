@@ -63,6 +63,9 @@ internal sealed class PictureChecks : IPictureChecks
         _log = logger ?? NullLogger<PictureChecks>.Instance;
     }
 
+    /// <summary>Whether a picture moves. Tests say it of files nobody opens.</summary>
+    internal Func<string, bool> Moves { get; init; } = AnimatedPicture.Is;
+
     /// <summary>How many threads the model may use: half of the processor's, so the PC stays usable while a run goes on for hours.</summary>
     internal static int Threads(int processors) => Math.Max(1, processors / 2);
 
@@ -335,12 +338,12 @@ internal sealed class PictureChecks : IPictureChecks
     }
 
     /// <summary>One that cannot be read may be a still picture: the run finds out, and counts it as one that could not be checked.</summary>
-    private static bool MayBeStill(string path, CancellationToken ct)
+    private bool MayBeStill(string path, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         try
         {
-            return !AnimatedPicture.Is(path);
+            return !Moves(path);
         }
         catch (Exception)
         {
@@ -364,7 +367,7 @@ internal sealed class PictureChecks : IPictureChecks
         {
             // As the file is now, not as it was listed: a run takes hours.
             var before = Seen(path);
-            if (AnimatedPicture.Is(path)) return (null, null);
+            if (Moves(path)) return (null, null);
 
             var said = await _tagger.TagAsync(path, ct);
             return Seen(path) == before

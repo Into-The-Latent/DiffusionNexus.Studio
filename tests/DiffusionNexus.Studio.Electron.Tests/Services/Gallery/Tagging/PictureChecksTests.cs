@@ -478,30 +478,31 @@ public sealed class PictureChecksTests : IDisposable
         _files.Calls.Should().Be(0);
     }
 
-    // The import from the old app, and then the button: with the look itself and real files.
+    // The import from the old app, and then the button: with the look itself. No file is opened (review round 1): a virus scanner may hold one for up to a
+    // second after somebody read it, and the look and the run read the same ones.
     [Fact]
     public async Task AfterAnImport_AStillPictureIsNotTaggedAgain_AndAnAnimatedOneIsLeftOut()
     {
-        var (still, animated, nsfw, unrated) = (_fixture.Picture("still.png"), _fixture.PathOf("gallery", "animated.gif"), _fixture.PathOf("gallery", "nsfw.gif"), _fixture.Picture("new.png"));
-        foreach (var path in new[] { animated, nsfw }) File.WriteAllBytes(path, AnimatedFiles.Gif(frames: 2));
-        List(still, animated, nsfw, unrated);
+        var paths = Pictures(4);
+        var (still, animated, nsfw, unrated) = (paths[0], paths[1], paths[2], paths[3]);
+        PictureKind KindOf(string path) => path == animated || path == nsfw ? PictureKind.Animated : PictureKind.Still;
+        using var look = new StillLook(_list, _marks, _database, _clock, kindOf: KindOf);
+        await look.LookAsync().WaitAsync(PatientWaits.Guard);
+
+        // Nobody announces them: only the run asks for the look.
         _marks.Rate(still, "general", isStill: null);
         _marks.Rate(animated, "general", isStill: null);
         _marks.Rate(nsfw, "explicit", isStill: null);
-        using var look = new StillLook(_list, _marks, _database, _clock);
-
-        // A virus scanner may hold a file that was just written: then the next pass reads it.
-        await Wait.Until(() =>
+        var checks = new PictureChecks(_list, _marks, _database, _import, look, _files, _tagger, _clock, _log.For<PictureChecks>())
         {
-            _marks.RaiseChanged();
-            return new[] { still, animated, nsfw }.All(p => _marks.IsStill(p) is not null);
-        }, "the look at all three");
-        var checks = new PictureChecks(_list, _marks, _database, _import, look, _files, _tagger, _clock, _log.For<PictureChecks>());
+            Moves = path => KindOf(path) == PictureKind.Animated,
+        };
         checks.Start(allAgain: false);
         await Wait.Until(() => !checks.Current.IsRunning, "the run to end");
 
         _tagger.Asked.Should().Equal(unrated);
-        (checks.Current.Done, checks.Current.Total, checks.Current.Animated).Should().Be((1, 2, 1));
+        (checks.Current.Done, checks.Current.Total, checks.Current.Animated, checks.Current.NotChecked).Should().Be((1, 2, 1, 0));
+        (_marks.IsStill(still), _marks.IsStill(animated), _marks.IsStill(nsfw)).Should().Be((true, false, false));
         (await _marks.GetAsync()).Checks[animated].RatingLabel.Should().Be("general", "it is left as it is");
     }
 

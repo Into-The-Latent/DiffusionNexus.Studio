@@ -443,6 +443,26 @@ public sealed class StillLookTests : IDisposable
         paths.Select(_marks.IsStill).Should().OnlyContain(s => s == true);
     }
 
+    // Review round 1: each of a slow drive's results would be a save, and a change for every window, once the first two seconds were over.
+    [Fact]
+    public async Task TheTwoSeconds_AreCountedFromTheLastSave_NotFromTheBeginning()
+    {
+        var paths = Paths(4);
+        Rate("general", paths);
+        List(paths);
+        _hold = new SemaphoreSlim(0);
+        var look = LookAsync();
+        await Wait.Until(() => Asked.Length == 4, "four looks");
+        _clock.Advance(TimeSpan.FromSeconds(2));
+        _hold.Release();
+        await Wait.Until(() => _marks.StillBatches.Length == 1, "the first batch");
+
+        _hold.Release(3);
+        await look;
+
+        _marks.StillBatches.Select(b => b.Length).Should().Equal([1, 3], "the clock has not moved since the first one");
+    }
+
     [Fact]
     public async Task BeforeTwoSeconds_NothingIsSavedButAtTheEnd()
     {
