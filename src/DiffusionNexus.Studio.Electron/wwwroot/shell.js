@@ -334,11 +334,15 @@ window.dnShell = (() => {
                     if (e.repeat) return;
                     // Commit an edit in progress first: blur fires 'change', which Blazor sends before
                     // this call, so a caption typed for an NSFW version is saved to that version and
-                    // the box is not carried over to the version the page moves to. The search box keeps
-                    // its text and its focus: it belongs to no page, and its list follows the mode.
+                    // the box is not carried over to the version the page moves to. That is about a field
+                    // that is saved when it is left. Not left are those that hold nothing unsaved: the
+                    // search box, which belongs to no page and whose list follows the mode; the Gallery's
+                    // box over its list of tags, which narrows with every key; and any checkbox, which has
+                    // said its change already. Their focus is still needed: Esc closes the Tags panel only
+                    // from inside it, and its rows are checkboxes (#83).
                     const active = document.activeElement;
                     if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')
-                        && !active.classList.contains('app-search-input')) {
+                        && !active.matches('.app-search-input, .ga-tags-text, [type="checkbox"]')) {
                         active.blur();
                     }
                     dotNetRef.invokeMethodAsync('ToggleContentMode');

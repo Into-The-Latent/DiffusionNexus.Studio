@@ -14,7 +14,7 @@ using Xunit;
 namespace DiffusionNexus.Studio.Electron.Tests.Services.Gallery;
 
 /// <summary>The Gallery's state in one window (#74): the items that stay while their files do, their sizes, the layout.</summary>
-public sealed class GallerySessionTests : IDisposable
+public sealed partial class GallerySessionTests : IDisposable
 {
     private readonly GalleryFixture _fixture = new();
     private readonly FakeStudioSettingsStore _settings = new();
@@ -23,6 +23,7 @@ public sealed class GallerySessionTests : IDisposable
     private readonly FakeStudioDatabase _database = new();
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly ManualClock _clock = new(LocalNoon);
+    private readonly GalleryTagIndex _index;
     private readonly GalleryList _list;
     private readonly GallerySession _session;
 
@@ -33,17 +34,19 @@ public sealed class GallerySessionTests : IDisposable
     {
         _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
         _list = new GalleryList(_settings, new GalleryFolderChanges(), _bin, _marks);
+        _index = new GalleryTagIndex(_marks, _database, _log.For<GalleryTagIndex>());
         _session = NewSession(_list);
     }
 
     public void Dispose()
     {
         _session.Dispose();
+        _index.Dispose();
         _fixture.Dispose();
     }
 
     private GallerySession NewSession(IGalleryList list) =>
-        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, _clock, _log.For<GallerySession>());
+        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, _clock, _log.For<GallerySession>());
 
     private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
@@ -1213,7 +1216,7 @@ public sealed class GallerySessionTests : IDisposable
 
         Shown.Should().Equal("fox 1.png", "fox 2.png", "fox 4.mp4", "cat 1.png", "cat 2.mp4", "Fox 3.png");
         _session.View!.Groups.Values.Select(g => g.Heading).Should().BeEquivalentTo("gallery · 3", "portraits · 3");
-        _session.View.Filtered.Should().Be(new GalleryFiltered(4, 0, 0, 0, 0));
+        _session.View.Filtered.Should().Be(new GalleryFiltered(4, 0, 0, 0, 0, 0));
     }
 
     [Fact]
@@ -1297,12 +1300,12 @@ public sealed class GallerySessionTests : IDisposable
         await StartedAsync();
 
         await _session.ChooseAsync(Default with { Kinds = GalleryKinds.Videos });
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 5, 0, 0, 0), "seven pictures, of which two are NSFW");
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 5, 0, 0, 0, 0), "seven pictures, of which two are NSFW");
         await _session.ChooseAsync(Default with { Date = GalleryDateRange.ThisYear });
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 3, 0, 0), "four, of which one is NSFW");
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 3, 0, 0, 0), "four, of which one is NSFW");
         await _session.ChooseAsync(Default);
         await _session.SearchAsync("dog");
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 0, 6));
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 0, 0, 6));
         Shown.Should().Equal("dog.png");
     }
 
@@ -1651,7 +1654,7 @@ public sealed class GallerySessionTests : IDisposable
         await _session.ChooseAsync(Default with { FavoritesOnly = true, Sort = GallerySort.NameAToZ });
 
         Shown.Should().Equal("cat 1.png", "dog.mp4", "fox 1.png");
-        (_session.View!.Filtered, _session.View.Favorites).Should().Be((new GalleryFiltered(0, 0, 0, 7, 0), 3));
+        (_session.View!.Filtered, _session.View.Favorites).Should().Be((new GalleryFiltered(0, 0, 0, 7, 0, 0), 3));
         _settings.SavedGalleryViews.Last().FavoritesOnly.Should().BeTrue();
 
         await _session.FavoriteAsync([Item("dog.mp4")], false);
@@ -1937,7 +1940,7 @@ public sealed class GallerySessionTests : IDisposable
         TenFiles();
         var clock = new HeldClock();
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
         var before = session.View;
@@ -3071,7 +3074,7 @@ public sealed class GallerySessionTests : IDisposable
         _mode.Mode = ContentMode.Sfw;
         var marks = new WatchedMarks(_marks);
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _database, _mode, _clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _index, _database, _mode, _clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
         var item = session.View!.Items.Single();
@@ -3107,6 +3110,8 @@ public sealed class GallerySessionTests : IDisposable
         public Task SetMarkAsync(IReadOnlyCollection<string> paths, bool? isNsfw, CancellationToken ct = default) => inner.SetMarkAsync(paths, isNsfw, ct);
 
         public Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default) => inner.GetTagsAsync(path, ct);
+
+        public Task<GalleryTagsRead> GetTagsAfterAsync(int afterCheckId, CancellationToken ct = default) => inner.GetTagsAfterAsync(afterCheckId, ct);
 
         public Task SaveChecksAsync(IReadOnlyCollection<PictureCheck> checks, CancellationToken ct = default) => inner.SaveChecksAsync(checks, ct);
 

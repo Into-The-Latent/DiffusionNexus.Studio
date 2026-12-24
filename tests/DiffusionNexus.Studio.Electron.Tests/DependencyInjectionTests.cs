@@ -176,6 +176,20 @@ public class DependencyInjectionTests
         Directory.Exists(folder).Should().BeFalse("resolving opens nothing");
     }
 
+    // #83: the first window that needs the tags reads them, nobody before.
+    [Fact]
+    public void The_gallery_tag_index_resolves_as_one_singleton_that_has_read_nothing()
+    {
+        var marks = new Support.FakeGalleryMarks();
+        using var provider = BuildAppContainer(out _, s => s.AddSingleton<IGalleryMarks>(marks));
+
+        var tags = provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Gallery.IGalleryTagIndex>();
+
+        tags.Should().BeSameAs(provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Gallery.IGalleryTagIndex>());
+        tags.Current.Should().BeSameAs(DiffusionNexus.Studio.Electron.Services.Gallery.GalleryTagsKnown.Nothing);
+        (marks.AllTagsReads.Length, marks.Listeners).Should().Be((0, 0));
+    }
+
     // #82: neither the model nor ONNX Runtime is touched, and no folder is made for it.
     [Fact]
     public void The_picture_checks_resolve_as_one_idle_singleton()

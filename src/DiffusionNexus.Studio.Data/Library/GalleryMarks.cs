@@ -35,6 +35,13 @@ public interface IGalleryMarks
     Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default);
 
     /// <summary>
+    /// The tags of every rating that was stored after the one with this number, 0 for all of them, read in one read transaction (#83). A file
+    /// that was rated again has a new, higher number, so it comes again with its new tags. Throws <see cref="LibraryNotOpenException"/> while
+    /// the library is not ready.
+    /// </summary>
+    Task<GalleryTagsRead> GetTagsAfterAsync(int afterCheckId, CancellationToken ct = default);
+
+    /// <summary>
     /// Saves what Studio's tagger found (#82): each path's rating and tags take the place of those that were there. One transaction: all
     /// of them or none. The user's marks are never touched. Raises <see cref="Changed"/> once. Throws
     /// <see cref="LibraryNotOpenException"/> while the library is not ready.
@@ -147,6 +154,41 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
             .OrderByDescending(t => t.Confidence).ThenBy(t => t.Tag!.Name)
             .Select(t => new GalleryTag(t.Tag!.Name, t.Confidence))
             .ToListAsync(ct);
+    }
+
+    public async Task<GalleryTagsRead> GetTagsAfterAsync(int afterCheckId, CancellationToken ct = default)
+    {
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        await using var context = await factory.CreateDbContextAsync(ct);
+        await using var read = await LoraCards.BeginReadAsync(context, ct);
+
+        // SQLite has one writer at a time, and the numbers rise (AUTOINCREMENT): what is not in this snapshot gets a higher one.
+        var checks = await context.GalleryChecks.AsNoTracking().Where(c => c.Id > afterCheckId).OrderBy(c => c.Id)
+            .Select(c => new { c.Id, c.FilePath, c.FileSize, c.FileLastWriteUtcTicks }).ToListAsync(ct);
+        if (checks.Count == 0) return new GalleryTagsRead([], new Dictionary<int, string>(), afterCheckId);
+
+        // In the order of the key, so the tags of one rating are together and ascending.
+        var files = new List<GalleryTaggedFile>(checks.Count);
+        var tags = new List<int>();
+        await foreach (var t in context.GalleryCheckTags.AsNoTracking().Where(t => t.CheckId > afterCheckId).OrderBy(t => t.CheckId).ThenBy(t => t.TagId)
+                           .Select(t => new { t.CheckId, t.TagId }).AsAsyncEnumerable().WithCancellation(ct))
+        {
+            while (files.Count < checks.Count && checks[files.Count].Id < t.CheckId) Finish();
+
+            // One without its rating is only in a file somebody edited by hand.
+            if (files.Count < checks.Count && checks[files.Count].Id == t.CheckId) tags.Add(t.TagId);
+        }
+
+        while (files.Count < checks.Count) Finish();
+        return new GalleryTagsRead(files, await context.GalleryTags.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name, ct), checks[^1].Id);
+
+        void Finish()
+        {
+            var check = checks[files.Count];
+            files.Add(new GalleryTaggedFile(check.FilePath, check.FileSize, new DateTime(check.FileLastWriteUtcTicks, DateTimeKind.Utc), [.. tags]));
+            tags.Clear();
+        }
     }
 
     public async Task SaveChecksAsync(IReadOnlyCollection<PictureCheck> checks, CancellationToken ct = default)

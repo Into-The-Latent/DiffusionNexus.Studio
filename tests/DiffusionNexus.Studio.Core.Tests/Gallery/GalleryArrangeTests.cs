@@ -27,8 +27,9 @@ public class GalleryArrangeTests
     private static DateTime Utc(string local) => TimeZoneInfo.ConvertTimeToUtc(DateTime.Parse(local), Berlin);
 
     private static GalleryArrangement<GalleryFile> Arrange(
-        IReadOnlyList<GalleryFile> files, GalleryViewSetting? view = null, string search = "", string now = "2026-12-22 15:00") =>
-        GalleryArrange.Arrange(files, f => f, f => f.Media.Name.Contains('★'), view ?? Default, search, DateTime.Parse(now), Berlin);
+        IReadOnlyList<GalleryFile> files, GalleryViewSetting? view = null, string search = "", string now = "2026-12-22 15:00", bool tagged = false) =>
+        GalleryArrange.Arrange(
+            files, f => f, f => f.Media.Name.Contains('★'), tagged ? f => f.Media.Name.Contains('#') : null, view ?? Default, search, DateTime.Parse(now), Berlin);
 
     private static IEnumerable<string> Names(GalleryArrangement<GalleryFile> arranged) => arranged.Items.Select(f => f.Media.Name);
 
@@ -58,7 +59,7 @@ public class GalleryArrangeTests
         var arranged = Arrange(files, Default with { IncludeSubFolders = false });
 
         Names(arranged).Should().Equal("a.png");
-        arranged.Filtered.Should().Be(new GalleryFiltered(2, 0, 0, 0, 0));
+        arranged.Filtered.Should().Be(new GalleryFiltered(2, 0, 0, 0, 0, 0));
     }
 
     [Theory]
@@ -70,7 +71,7 @@ public class GalleryArrangeTests
         var arranged = Arrange([File("a.png"), File("b.mp4")], Default with { Kinds = kinds });
 
         Names(arranged).Should().Equal(names);
-        arranged.Filtered.Should().Be(new GalleryFiltered(0, hidden, 0, 0, 0));
+        arranged.Filtered.Should().Be(new GalleryFiltered(0, hidden, 0, 0, 0, 0));
     }
 
     // From local midnight. 31 March minus three months is 31 December; 31 May minus three has no 31 February.
@@ -98,7 +99,7 @@ public class GalleryArrangeTests
         var arranged = Arrange([start, before, File("later.png", now)], Default with { Date = range }, now: now);
 
         Names(arranged).Should().BeEquivalentTo("first.png", "later.png");
-        arranged.Filtered.Should().Be(new GalleryFiltered(0, 0, 1, 0, 0));
+        arranged.Filtered.Should().Be(new GalleryFiltered(0, 0, 1, 0, 0, 0));
     }
 
     [Theory]
@@ -122,7 +123,7 @@ public class GalleryArrangeTests
         var arranged = Arrange(files, search: search);
 
         Names(arranged).Should().BeEquivalentTo(names);
-        arranged.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 0, 4 - names.Length));
+        arranged.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 0, 0, 4 - names.Length));
     }
 
     [Fact]
@@ -132,15 +133,15 @@ public class GalleryArrangeTests
         GalleryFile[] files =
         [
             File(@"sub\old video.mp4", "2020-01-01 10:00"), File("old video.mp4", "2020-01-01 10:00"), File("old.png", "2020-01-01 10:00"),
-            File("other.png"), File("other ★.png"), File("wanted ★.png")
+            File("other.png"), File("other ★.png"), File("other ★#.png"), File("wanted ★#.png")
         ];
 
         var arranged = Arrange(files,
-            Default with { IncludeSubFolders = false, Kinds = GalleryKinds.Pictures, Date = GalleryDateRange.Last30Days, FavoritesOnly = true }, "wanted");
+            Default with { IncludeSubFolders = false, Kinds = GalleryKinds.Pictures, Date = GalleryDateRange.Last30Days, FavoritesOnly = true }, "wanted", tagged: true);
 
-        Names(arranged).Should().Equal("wanted ★.png");
-        arranged.Filtered.Should().Be(new GalleryFiltered(1, 1, 1, 1, 1));
-        arranged.Filtered.Total.Should().Be(5);
+        Names(arranged).Should().Equal("wanted ★#.png");
+        arranged.Filtered.Should().Be(new GalleryFiltered(1, 1, 1, 1, 1, 1));
+        arranged.Filtered.Total.Should().Be(6);
     }
 
     [Theory]
@@ -151,7 +152,36 @@ public class GalleryArrangeTests
         var arranged = Arrange([File("a ★.png"), File("b.png"), File("c ★.mp4")], Default with { FavoritesOnly = only });
 
         Names(arranged).Should().Equal(names);
-        arranged.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, hidden, 0));
+        arranged.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, hidden, 0, 0));
+    }
+
+    [Theory]
+    [InlineData(false, "", new[] { "a #.png", "b.png", "fox #.png" }, 0, 0)]
+    [InlineData(true, "", new[] { "a #.png", "fox #.png" }, 1, 0)]
+    [InlineData(true, "fox", new[] { "fox #.png" }, 1, 1)]
+    [InlineData(true, "b", new string[0], 1, 2)]
+    public void TheTickedTags_ComeBeforeTheSearch(bool ticked, string search, string[] names, int withoutTheTags, int bySearch)
+    {
+        var arranged = Arrange([File("a #.png"), File("b.png"), File("fox #.png")], search: search, tagged: ticked);
+
+        Names(arranged).Should().Equal(names);
+        arranged.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 0, withoutTheTags, bySearch));
+    }
+
+    // Asking for them costs a look at the index for every file.
+    [Fact]
+    public void AFileThatAnotherFilterHides_IsNotAskedForItsTags()
+    {
+        List<string> asked = [];
+        GalleryFile[] files = [File("a.png"), File("clip.mp4"), File("old.png", "2020-01-01 10:00")];
+
+        GalleryArrange.Arrange(files, f => f, _ => false, f =>
+        {
+            asked.Add(f.Media.Name);
+            return true;
+        }, Default with { Kinds = GalleryKinds.Pictures, Date = GalleryDateRange.Last30Days }, "zebra", DateTime.Parse("2026-12-22 15:00"), Berlin);
+
+        asked.Should().Equal("a.png");
     }
 
     // Every combination of the choices on one small gallery: shown and hidden are all, and every group's count is its files'.
@@ -162,7 +192,7 @@ public class GalleryArrangeTests
         foreach (var folder in new[] { "", @"a\", @"a\b\", @"c\" })
         {
             foreach (var day in new[] { "2026-12-22 08:00", "2026-12-21 08:00", "2026-12-01 08:00", "2026-08-01 08:00", "2025-12-31 23:59", "2019-02-03 04:05" })
-                files.AddRange([File($"{folder}fox {day[..10]}.png", day), File($"{folder}cat {day[..10]}.mp4", day), File($"{folder}png ★ {day[..10]}.png", day)]);
+                files.AddRange([File($"{folder}fox {day[..10]}.png", day), File($"{folder}cat {day[..10]}.mp4", day), File($"{folder}png ★ {(day.EndsWith("08:00") ? "# " : "")}{day[..10]}.png", day)]);
         }
 
         var combinations = 0;
@@ -172,14 +202,17 @@ public class GalleryArrangeTests
         foreach (var kinds in Enum.GetValues<GalleryKinds>())
         foreach (var subFolders in new[] { true, false })
         foreach (var favorites in new[] { true, false })
+        foreach (var tagged in new[] { true, false })
         foreach (var search in new[] { "", "fox", "png", "nothing" })
         {
             combinations++;
-            var arranged = Arrange(files, new GalleryViewSetting(sort, date, group, kinds, subFolders, favorites, 180), search);
+            var arranged = Arrange(files, new GalleryViewSetting(sort, date, group, kinds, subFolders, favorites, 180), search, tagged: tagged);
             (arranged.Items.Count + arranged.Filtered.Total).Should().Be(files.Count);
             arranged.Items.Should().OnlyHaveUniqueItems();
             if (favorites) arranged.Items.All(f => f.Media.Name.StartsWith("png ★")).Should().BeTrue();
             else arranged.Filtered.NotFavorites.Should().Be(0);
+            if (tagged) arranged.Items.All(f => f.Media.Name.Contains('#')).Should().BeTrue();
+            else arranged.Filtered.WithoutTheTags.Should().Be(0);
             var place = 0;
             foreach (var g in arranged.Groups)
             {
@@ -192,7 +225,7 @@ public class GalleryArrangeTests
             arranged.Groups.Select(g => g.Label).Should().OnlyHaveUniqueItems("the grid keys its groups by them");
         }
 
-        combinations.Should().Be(4 * 6 * 6 * 3 * 2 * 2 * 4);
+        combinations.Should().Be(4 * 6 * 6 * 3 * 2 * 2 * 2 * 4);
     }
 
     // ---------- the order ----------
@@ -339,7 +372,7 @@ public class GalleryArrangeTests
     {
         var arranged = Arrange([File("a.png")], Default with { Group = group }, "zebra");
 
-        (arranged.Items.Count, arranged.Groups.Count, arranged.Filtered).Should().Be((0, 0, new GalleryFiltered(0, 0, 0, 0, 1)));
+        (arranged.Items.Count, arranged.Groups.Count, arranged.Filtered).Should().Be((0, 0, new GalleryFiltered(0, 0, 0, 0, 0, 1)));
         Arrange([], Default with { Group = group }).Items.Should().BeEmpty();
     }
 

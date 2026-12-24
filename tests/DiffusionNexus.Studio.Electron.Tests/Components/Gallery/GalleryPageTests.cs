@@ -69,6 +69,7 @@ public partial class GalleryPageTests : BunitContext
         Services.AddSingleton<IContentModeService>(_mode);
         Services.AddSingleton<IGalleryMarks>(_marks);
         Services.AddSingleton<IStudioDatabase>(_database);
+        Services.AddSingleton<IGalleryTagIndex, GalleryTagIndex>();
         Services.AddSingleton(new DatasetMediaKeys());
         Services.AddSingleton(new DatasetPreviews(_fixture.Previews));
         Services.AddSingleton<TimeProvider>(_clock);
@@ -2251,7 +2252,7 @@ public partial class GalleryPageTests : BunitContext
         await DisposeComponentsAsync();
         Eventually(RenderWithTiles(3), () => Session.Choices.Should().Be(all));
         using var other = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _database, _mode, _clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, Services.GetRequiredService<IGalleryTagIndex>(), _database, _mode, _clock);
         await other.StartAsync();
         other.Choices.Should().Be(all);
         other.View!.Shown.Select(i => i.Title).Should().Equal("today.png", "night.png", "old.png");
@@ -2334,7 +2335,7 @@ public partial class GalleryPageTests : BunitContext
     [InlineData(0, 0, 0, 0, 0, GalleryKinds.Videos, GalleryDateRange.ThisYear, null)]
     public void TheFilterLine_NamesEachFilterThatHides(
         int inSubFolders, int kind, int older, int notFavorites, int bySearch, GalleryKinds kinds, GalleryDateRange date, string? text) =>
-        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, notFavorites, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date })
+        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, notFavorites, 0, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date }, 0)
             .Should().Be(text);
 
     [Fact]

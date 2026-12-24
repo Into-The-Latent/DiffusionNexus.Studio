@@ -123,7 +123,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Content mode (SFW / NSFW)** (slice 3, design `docs/superpowers/specs/2026-12-07-content-mode-switch-design.md`):
   **one switch for the whole app, no per-module toggles or overrides, ever** (owner decision).
   - `IContentModeService` (Core) holds the mode and the start setting (`contentMode` / `startMode` in
-    the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it.
+    the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it. The shortcut first leaves the field that has the focus, so
+    that a text which is saved on `change` (a caption) is saved. It does not leave what holds nothing unsaved: the search box, the box of the Tags panel, any checkbox (#83).
+    **A new text box that acts on every key and needs its focus after the switch goes into that list.**
   - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
     means for its items. SFW **hides** what is NSFW (never blurs it), so hidden items cannot be selected or sent.
   - **The one thing it blurs that is not known to be NSFW: a gallery file nobody has checked** (#89, the owner on 2026-12-22: "In SFW
@@ -465,6 +467,7 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   rebuild of the tagger's data may touch them.
   - A file's key there is its full path in upper case, made in C# (`GalleryPathKey`): the one comparison of paths in SQL, on a
     value where case is gone already.
+  - **`GalleryChecks.Id` only ever rises** (AUTOINCREMENT, and a new check is a new row): the filter by tags reads what is new by it (#83).
   - The label is stored as the tagger wrote it. What it means is `GalleryNsfwRules`' answer at every read, never stored.
   - Every call throws `LibraryNotOpenException` while the library is not ready. "Nothing is known" would be the wrong answer.
 - **One list of cards** (`ILoraCardList`, singleton, `Services/Library/`, #29): the only caller of
@@ -699,7 +702,8 @@ index file, and reading writes nothing into them.
     page's own thread asks.
   - Known limits: a rating the import brought over from the old app for an animated file is still that of its first frame, and SFW mode believes it. A picture on a drive that does not answer holds the run, and its stop, until Windows gives up. A file that is no picture is tried
     by every run.
-- The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
+- The viewer's tags are those of the open picture, read when it is shown, and only when their rating belongs to the file as it is now. **All files' tags
+  are read only for the filter by tags** (#83, below), into an index of its own that the viewer does not use.
 - **How a picture was made** (#78, plan `docs/superpowers/plans/2026-12-22-gallery-generation-data.md`) is read from the file when the
   viewer shows it (`GallerySession.LoadGenerationAsync`), for that picture alone, never for the list or a neighbour, and stored nowhere.
   `GalleryGeneration.InfoOf` is the one place that turns the readers' answer into the panel's words. A fault of the file is said with
@@ -725,7 +729,7 @@ index file, and reading writes nothing into them.
   - The size is the file's own, from its header. A settings text is never asked for it, and a video has none.
 - **The toolbar** (#76, plan `docs/superpowers/plans/2026-12-22-gallery-toolbar.md`; `GalleryToolbar`, a row between the notes and
   the selection bar): sort, date range, groups, pictures or videos, "Include sub-folders", tile size.
-  - **The pipeline, in this order:** all files → the content mode → the user's filters (sub-folders, kind, date, favorites, search) → the sort →
+  - **The pipeline, in this order:** all files → the content mode → the user's filters (sub-folders, kind, date, favorites, ticked tags, search) → the sort →
     the groups. `GalleryArrange` (Core) does all but the mode; `GallerySession` calls it on the thread pool. Only a switch of the
     mode and a mark are worked out where they are asked for: what SFW mode hides must be gone at once.
   - **Every number is a file of the enabled gallery folders, and they add up:** all = hidden by SFW mode + hidden by the filters +
@@ -745,7 +749,33 @@ index file, and reading writes nothing into them.
   - A group's grid key is its label, never the heading with the count. Two gallery folders of one name are one group.
   - The controls' `@key` changes only when a value comes from elsewhere ("Show all"): keyed by the value, a select would lose the
     keyboard focus at each arrow key.
-  - The place `keepScroll` keeps belongs to one arrangement (layout, choices, search), not to a tile size.
+  - The place `keepScroll` keeps belongs to one arrangement (layout, choices, ticked tags, search), not to a tile size.
+- **The filter by tags** (#83, plan `docs/superpowers/plans/2026-12-24-gallery-filter-by-tags.md`): the toolbar's toggle "Tags" opens `GalleryTagsPanel`, a column
+  beside the files; a picture is shown when it carries **every** ticked tag. The ticked ones stand in a strip above the grid, also while the panel is closed.
+  - **`IGalleryTagIndex` (a singleton) holds the tags of all checked files in memory,** because a mark and a switch of the mode make the view new at once and must
+    not ask the library. Nothing is read until a window opens the panel or ticks a tag (about 1.5 s for 30,000 files with 25 tags each). From then on it
+    follows `IGalleryMarks.Changed` **by what is new alone** (`GetTagsAfterAsync`: ratings with a higher `GalleryChecks.Id`; a file that is checked again gets a new one),
+    one read at a time. Whoever writes checks another way than by deleting and inserting the row breaks that.
+  - **A file's tags count only when they are of the very rating the session holds** (`GalleryTagsView.TagsOf`, the one place): `GalleryItem.Check` is not null, and the index's
+    tags have the same file size and time (`GalleryTaggedFile.AreOf`). So a video, a picture that changed since and an unchecked one have none, though the index
+    may hold some for the path; nor has one that was checked again, until the index has read that too (review round 1: SFW mode named the old rating's tags).
+    Therefore tags are counted in C# over the session's items, never in SQL.
+  - **A tag's number is how many of the files that are shown carry it,** so it is what would be left after ticking it. Worked out in `Rebuild` with the view
+    (`GalleryView.Tags`), only while this window's panel is open.
+  - The ticks and whether the panel is open are the window's (`GallerySession.Ticked`, `IsTagsOpen`), outlive the page, and are **never saved**: a filter that comes back at the
+    next start would hide most of the gallery without a word. "Show all" clears the ticks.
+  - The tags come **before the search** among the filters: the search's note takes "shown and hidden by the search" for all files, which is true of the last filter only.
+  - **SFW mode never names a ticked tag that no file carries which the mode leaves** (ticked in NSFW mode): it goes on filtering, the panel leaves it out, and the strip counts it
+    ("1 tag not named in SFW mode"). `Tags.Ticked` and `Tags.Unnamed` hold such names: only `Tags.Named` and `Tags.List` are for the screen. What was typed into the
+    panel's text box may be such a name too, so the switch to SFW mode empties it.
+  - **It fails closed:** while the tags or the ratings cannot be told, ticked tags hide everything, and a note says why.
+  - In the text box a blank and an underscore are the same. The list draws 200 rows at a time and searches all of them.
+  - A ticked row moves to the top, and the browser drops the focus of an element that is moved, as of one that goes: the panel gives it back
+    (`dnShell.focusIfNone`), to the row, or to the text box when the row is gone, whoever changed the list. Without the focus in the panel Esc does not close it.
+    **What had it last is ended by the next `focusin` in the panel, never by a `focusout`:** the browser sends one too when the whole window loses the focus (review round 2). Within 400 ms after a tick no **other** row takes a click (the second
+    click of a double-click), and so it is with the strip's buttons. With its last tag the strip goes and the selection bar takes its place, so within that time **no button of the
+    bar takes a click either** (`SelectionBar.IgnoresClick`; the page guards its own tools there: a new one goes through `FromTheBar`).
+  - **An event in the panel draws nothing by itself** (its own `IHandleEvent`, as `SelectableGrid`'s): a handler that changes something calls `StateHasChanged`.
 - **The favorites** (#77, plan `docs/superpowers/plans/2026-12-22-gallery-favorites.md`) are the old app's: one `.favorites.json` per
   folder, a JSON list of file names, which **both apps write**. `GalleryFavorites` (Core) is the only reader and writer of it;
   `OldAppFavoritesContractTests` holds a copy of the old class, and the bytes of both are equal. Any change of the format starts there.

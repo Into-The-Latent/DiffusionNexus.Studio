@@ -60,6 +60,9 @@ public static class HostServiceCollectionExtensions
         // pictures go through the datasets' three media parts above, which only know "a file".
         services.AddSingleton<IGalleryList, GalleryList>();
 
+        // The tags of the checked pictures (#83), in memory for the filter by tags. Resolving it reads nothing: the first window that needs it does.
+        services.AddSingleton<IGalleryTagIndex, GalleryTagIndex>();
+
         // "Check my pictures" (#82): one run for the whole app, and Studio's own tagger behind it. Resolving them loads and fetches nothing.
         services.AddSingleton<IPictureTagger, OnnxPictureTagger>();
         services.AddSingleton<ITaggerFiles, TaggerFiles>();

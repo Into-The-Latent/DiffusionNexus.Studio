@@ -11,10 +11,13 @@ namespace DiffusionNexus.Studio.Core.Gallery;
 /// <param name="OfTheOtherKind">Videos while only pictures are shown, pictures while only videos are.</param>
 /// <param name="Older">Files from before the date range.</param>
 /// <param name="NotFavorites">Files without a star while only favorites are shown (#77).</param>
-/// <param name="BySearch">Files whose name does not hold the search text.</param>
-public readonly record struct GalleryFiltered(int InSubFolders, int OfTheOtherKind, int Older, int NotFavorites, int BySearch)
+/// <param name="WithoutTheTags">Files that do not carry every ticked tag (#83).</param>
+/// <param name="BySearch">
+/// Files whose name does not hold the search text. The last one: what the search's note calls all files is what is shown and these.
+/// </param>
+public readonly record struct GalleryFiltered(int InSubFolders, int OfTheOtherKind, int Older, int NotFavorites, int WithoutTheTags, int BySearch)
 {
-    public int Total => InSubFolders + OfTheOtherKind + Older + NotFavorites + BySearch;
+    public int Total => InSubFolders + OfTheOtherKind + Older + NotFavorites + WithoutTheTags + BySearch;
 }
 
 /// <summary>A group of the arranged files.</summary>
@@ -38,12 +41,13 @@ public static class GalleryArrange
 {
     /// <param name="items">What may be shown at all: the content mode has already taken its part.</param>
     /// <param name="isFavorite">Asked only while only favorites are shown.</param>
+    /// <param name="hasTheTags">Whether a file carries every ticked tag (#83); null while none is ticked.</param>
     /// <param name="search">Without spaces around it; empty for no search.</param>
     /// <param name="now">The local time.</param>
     /// <param name="zone">The PC's time zone.</param>
     public static GalleryArrangement<T> Arrange<T>(
-        IReadOnlyList<T> items, Func<T, GalleryFile> fileOf, Func<T, bool> isFavorite, GalleryViewSetting view, string search, DateTime now,
-        TimeZoneInfo zone)
+        IReadOnlyList<T> items, Func<T, GalleryFile> fileOf, Func<T, bool> isFavorite, Func<T, bool>? hasTheTags, GalleryViewSetting view, string search,
+        DateTime now, TimeZoneInfo zone)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(fileOf);
@@ -54,7 +58,7 @@ public static class GalleryArrange
 
         var from = FromOf(view.Date, now);
         var places = new Places();
-        var (inSubFolders, ofTheOtherKind, older, notFavorites, bySearch) = (0, 0, 0, 0, 0);
+        var (inSubFolders, ofTheOtherKind, older, notFavorites, withoutTheTags, bySearch) = (0, 0, 0, 0, 0, 0);
         var groups = new Groups<T>(view.Group, now, places);
         foreach (var item in items)
         {
@@ -66,11 +70,12 @@ public static class GalleryArrange
             else if (view.Kinds != GalleryKinds.All && file.Media.IsVideo != (view.Kinds == GalleryKinds.Videos)) ofTheOtherKind++;
             else if (local < from) older++;
             else if (view.FavoritesOnly && !isFavorite(item)) notFavorites++;
+            else if (hasTheTags is not null && !hasTheTags(item)) withoutTheTags++;
             else if (!Matches(file.Media.Name, search)) bySearch++;
             else groups.Add(item, file, local);
         }
 
-        return groups.InOrder(view.Sort, new GalleryFiltered(inSubFolders, ofTheOtherKind, older, notFavorites, bySearch));
+        return groups.InOrder(view.Sort, new GalleryFiltered(inSubFolders, ofTheOtherKind, older, notFavorites, withoutTheTags, bySearch));
     }
 
     /// <summary>The old app's rule: the name without its extension holds the text, case ignored.</summary>
