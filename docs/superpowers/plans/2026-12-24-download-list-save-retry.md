@@ -43,6 +43,12 @@ recipe's folder with one `Directory.Move`. Windows moves no folder with an open 
 8. **`Save()`'s answer to its callers does not change.** A removal still says at once that it could not be saved (`RemoveAsync` reads the returned
    sentence); the retry may write the list a second later, and that is fine: the sentence says what was true when it was said. Do not make any caller wait
    for the retry.
+   **Replaced after review round 1.** With the retry, the job that a removal put back when its last save was refused reached the disk without
+   its mark a second later: after a restart the removed download was back as a failed row. The new decision 8:
+   **Once a removal's mark is on the disk the removal is certain, and its last save is a save like any other.** The job is not put back when the
+   save without it is refused: the row stays gone, the log says "A download was removed" and has the list's own warning, and the retry writes the
+   list. A Studio that ends before that starts from the list with the mark and finishes the removal. A mark that cannot be saved still refuses the
+   removal, and a part that cannot be deleted still keeps the job, failed. `Save()`'s answer is read for the mark alone.
 9. **The recipe folder is moved patiently:** `AtomicFile.Patiently(() => Directory.Move(staging, target))`, as `DatasetEditor.cs` (about line 125) does. If
    it still fails, the behaviour is today's (owed, next start).
 10. **Tests only, same theme:** `KillReplay.SettleAsync` (`tests/DiffusionNexus.Studio.Downloads.Tests/Support/KillReplay.cs`, about line 312) gives up after

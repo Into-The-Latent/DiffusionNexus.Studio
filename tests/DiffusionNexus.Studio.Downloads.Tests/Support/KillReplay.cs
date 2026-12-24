@@ -543,10 +543,9 @@ internal sealed class KillReplay(string root, string loras, string list)
 
             // A Remove pressed on a job with bytes in its part: the kill comes before the removal began (the job and its part
             // are both still there), or after its mark was saved (it is gone). The job never comes back without its bytes.
-            // A failed one may: "It was removed, but the list could not be saved" says so, and "Try again" starts over.
             foreach (var (id, (key, bytes)) in moment.Asked.Removed)
             {
-                if (stored.FirstOrDefault(s => s.Id == id) is not { Removing: false } s || s.State == nameof(DownloadState.Failed))
+                if (stored.FirstOrDefault(s => s.Id == id) is not { Removing: false } s)
                     continue;
 
                 if (transport.Fetches.Any(f => f.FromZero && jobs.FirstOrDefault(j => string.Equals(j.FinalPath, f.Destination, StringComparison.OrdinalIgnoreCase))?.Id == id))

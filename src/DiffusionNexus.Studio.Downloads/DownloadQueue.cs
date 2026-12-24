@@ -1139,12 +1139,10 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         // 3. The part goes first; the job only when it did. One that cannot go stays in the list and says so, in its place,
         //    so nothing is left behind unseen.
         var reason = part is null ? null : await DeletePartialAsync(part).ConfigureAwait(false);
-        var index = -1;
         lock (_gate)
         {
             if (reason is null)
             {
-                index = _entries.IndexOf(entry);
                 _entries.Remove(entry);
             }
             else
@@ -1163,33 +1161,13 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             Publish();
         }
 
-        // 4. Done only when the list without the job is on the disk. When it cannot be written, the job stays, visibly (until a
-        //    save works again the disk holds it with its mark, and a start then finishes the removal).
-        if (Save() is { } notSaved && reason is null)
-        {
-            var sentence = $"It was removed, but the list of downloads could not be saved: {notSaved} \"Remove\" tries again.";
-            lock (_gate)
-            {
-                // No job with its key can have come meanwhile: an add waits while the removal is registered.
-                entry.Removing = false;
-                entry.Job = entry.Job.State == DownloadState.Done
-                    ? entry.Job with { Message = sentence }
-                    : entry.Job with { State = DownloadState.Failed, Failure = DownloadFailureKind.Other, BytesPerSecond = 0, BytesDone = 0, Message = sentence };
-                _entries.Insert(Math.Clamp(index, 0, _entries.Count), entry);
-                Publish();
-            }
-
-            _log.NotRemoved(entry.Job, sentence);
-            Save();
-        }
-        else if (reason is null)
-        {
+        // 4. The list without the job: a save like any other (#102). The mark on the disk has made the removal certain, so the job is
+        //    gone whatever comes of this save: a refused one is tried again, and a Studio that ends before starts from the mark.
+        Save();
+        if (reason is null)
             _log.Removed(entry.Job);
-        }
         else
-        {
             _log.NotRemoved(entry.Job, NotDeleted(reason));
-        }
 
         Raise();
     }

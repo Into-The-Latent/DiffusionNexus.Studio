@@ -1,4 +1,6 @@
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Downloads.Tests.Support;
+using DiffusionNexus.Studio.Downloads.Tests.Waitlist;
 using FluentAssertions;
 using Xunit;
 
@@ -180,43 +182,161 @@ public sealed partial class DownloadQueueTests
         after.Current.Jobs.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task ARemovalWhoseSaveFails_DoesNotForgetSilently()
+    /// <summary>
+    /// A running job with a part is removed, and once the removal's mark is on the disk another program holds the list: the save
+    /// without the job is refused. The clock is the test's: nothing is tried again before it moves (#102).
+    /// </summary>
+    private async Task<(DownloadQueue Queue, ManualClock Clock, FileStream Holder, string Path)> RemovedWhileTheListIsHeldAsync()
     {
+        var clock = new ManualClock(_clock.GetUtcNow());
+        _otherClock = clock;
         FileStream? holder = null;
         var queue = await StartedQueue();
         var job = (await queue.AddAsync([Request()])).Single();
         var path = (await _transport.FetchNumberAsync(1)).Request.DestinationPath;
         _transport.Partials[path] = 5 * MB;
 
-        // The next save is the removal's mark. Once it is on the disk, another program holds the list: the save without the job fails.
+        // The next save is the mark.
         _saved = list => holder ??= new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.Read);
+        await queue.RemoveAsync(job.Id);
+        holder.Should().NotBeNull("the mark is saved before the run is cancelled");
+        _transport.Deleted.Should().Equal(path);
+        return (queue, clock, holder!, path);
+    }
+
+    /// <summary>The next start on a list that a Studio left: the removed job is neither shown nor fetched.</summary>
+    private async Task TheNextStartHasNoJobAsync(string list)
+    {
+        _saved = null;
+        var transport = new FakeTransport();
+        var after = await StartedQueue(transport, list);
+        after.Current.Jobs.Should().BeEmpty("a removed download never comes back, not as a failed row either");
+        transport.Fetches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARemovalWhoseLastSaveIsRefused_IsDone_AndAKillStartsFromItsMark()
+    {
+        var (queue, _, holder, _) = await RemovedWhileTheListIsHeldAsync();
         string copy;
-        try
+        using (holder)
         {
-            await queue.RemoveAsync(job.Id);
+            queue.Current.Jobs.Should().BeEmpty("the mark on the disk has made the removal certain");
+            _log.Line("A download was removed").Level.Should().Be(LineLevel.Info);
+            _log.Messages.Count(m => m == "The list of downloads could not be saved.").Should().Be(1);
+            _log.Messages.Should().NotContain("A download could not be removed.");
 
-            holder.Should().NotBeNull("the mark is saved before the run is cancelled");
-            var kept = Job(queue, Key);
-            kept.State.Should().Be(DownloadState.Failed);
-            kept.Message.Should().StartWith("It was removed, but the list of downloads could not be saved: ").And.EndWith(" \"Remove\" tries again.");
-            _transport.Deleted.Should().Equal(path);
-
-            // Killed while the list is still held (once it is free, the list with the failed job is written, #102).
+            // Killed now.
             copy = CopyOfTheList();
             ReadPatiently(copy).Should().Contain("\"removing\": true");
         }
-        finally
-        {
-            holder?.Dispose();
-        }
 
-        // The disk still held the job with its mark: the next start finishes the removal.
+        await TheNextStartHasNoJobAsync(copy);
+    }
+
+    [Fact]
+    public async Task ARemovalWhoseLastSaveIsRefused_ThenStudioCloses_StaysRemoved()
+    {
+        var (queue, _, holder, _) = await RemovedWhileTheListIsHeldAsync();
+        holder.Dispose();
+
+        queue.Dispose(); // tries once more, on its own
+
+        await TheNextStartHasNoJobAsync(ListFile);
+    }
+
+    [Fact]
+    public async Task ARemovalWhoseLastSaveIsRefused_ThenTheRetryWrites_StaysRemoved()
+    {
+        var (queue, clock, holder, _) = await RemovedWhileTheListIsHeldAsync();
+        var saves = 0;
+        _saved = _ => Interlocked.Increment(ref saves);
+        holder.Dispose();
+        await AfterTries(clock, () => Volatile.Read(ref saves) > 0, "the retry to write");
+
+        queue.Dispose();
+
+        (await SettledListAsync()).Should().Contain("\"jobs\": []");
+        await TheNextStartHasNoJobAsync(ListFile);
+    }
+
+    [Fact]
+    public async Task AKillRightAfterARemovalsRefusedLastSave_IsFinishedFromTheMark()
+    {
+        var clock = new ManualClock(_clock.GetUtcNow());
+        _otherClock = clock;
+        var queue = await StartedQueue();
+        var job = (await queue.AddAsync([Request()])).Single();
+        var path = (await _transport.FetchNumberAsync(1)).Request.DestinationPath;
+        _transport.Partials[path] = 5 * MB;
+
+        // The mark is on the disk; from then on the killed Studio writes nothing, neither its retry nor its end.
+        var refused = 0;
+        _saved = _ => _beforeSave = list =>
+        {
+            if (list != ListFile) return;
+            Interlocked.Increment(ref refused);
+            throw new IOException("Studio was killed.");
+        };
+        await queue.RemoveAsync(job.Id);
+        await ARetryWaits(clock);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Wait.Until(() => Volatile.Read(ref refused) > 1, "the retry's try");
+        queue.Dispose();
+        refused.Should().Be(3, "the last save, a retry, the end");
+        _saved = null;
+
+        var copy = CopyOfTheList();
+        ReadPatiently(copy).Should().Contain("\"removing\": true");
         var transport = new FakeTransport();
         var after = await StartedQueue(transport, copy);
-        await Task.Delay(100);
+
         after.Current.Jobs.Should().BeEmpty();
+        transport.Deleted.Should().Equal([path], "the start finishes the removal");
         transport.Fetches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AJobThatTakesTheNameOfARemovedOne_WhoseLastSaveIsRefused_IsTheOnlyOneWithIt()
+    {
+        var clock = new ManualClock(_clock.GetUtcNow());
+        _otherClock = clock;
+        var queue = await StartedQueue();
+        var a = (await queue.AddAsync([Request("a", "toy.safetensors")])).Single();
+        var path = (await _transport.FetchNumberAsync(1)).Request.DestinationPath;
+        queue.Pause(a.Id);
+        await StateIs(queue, "a", DownloadState.Paused);
+        _transport.DiskGate = new ManualResetEventSlim(false);
+        var removal = queue.RemoveAsync(a.Id);
+        await Wait.Until(() => _transport.DiskCallsWaiting > 0, "the part's delete");
+
+        // a's part goes only once b is about to run. Every save after a has left the list waits until b has chosen its name, and
+        // is refused: a's last one is among them.
+        _beforeSave = _ =>
+        {
+            var jobs = queue.Current.Jobs;
+            if (jobs.Any(j => j.Request.Key == "a"))
+            {
+                if (jobs.Any(j => j.Request.Key == "b" && j.State == DownloadState.Running)) _transport.DiskGate!.Set();
+                return;
+            }
+
+            SpinWait.SpinUntil(() => queue.Current.Jobs.Any(j => j.Request.Key == "b" && j.FinalPath is not null), Wait.Limit);
+            throw new IOException("Another program holds the list.");
+        };
+        await Task.Run(() => queue.AddAsync([Request("b", "toy.safetensors", suffix: "2")]));
+        await removal;
+        var second = await _transport.FetchNumberAsync(2);
+
+        second.Request.DestinationPath.Should().Be(path, "the name was free when b chose it");
+        var only = queue.Current.Jobs.Should().ContainSingle().Subject;
+        (only.Request.Key, only.FinalPath).Should().Be(("b", path));
+        _transport.Open.Should().ContainSingle(f => f.Request.DestinationPath == path);
+
+        // Saves work again: the list on the disk has b alone.
+        _beforeSave = null;
+        await ListSaysAfterTries(clock, "\"key\": \"b\"");
+        (await SettledListAsync()).Should().NotContain("\"key\": \"a\"");
     }
 
     // ---------- Fix 2: a removal always runs to its end ----------

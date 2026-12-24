@@ -907,8 +907,8 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   written or the queue is disposed; one retry at a time, its end decided under the file's lock (`SaveAgainAsync`). Closing
   (`Dispose`) tries once more when a save is owed. A retry is an ordinary save, so `BeforeSave`, `Saved` and the log's "said once" hold
   for it: a killed queue in the tests still writes nothing. A test that expects the old list holds the refusal for as long as it does.
-  A removal is not healed so: a save of it that is refused ends it, and it says so. A test that read the list (which may set a
-  scanner on it) awaits `NobodyHoldsTheListAsync` before such a save.
+  One save is not healed so: a removal's mark, whose refusal refuses the removal. A test that read the list (which may set a scanner
+  on it) awaits `NobodyHoldsTheListAsync` before a save it cannot do without.
 - **Names:** `DownloadNames.Safe` (no path parts, no device names), shortened by `DownloadNames.Fit` so the part's state file
   stays within 240 characters (a folder that leaves no room fails "The folder's path is too long for this file: …"), then
   `CollisionPolicy`: a file with the same SHA-256 is the download (done without a transfer), another file is never replaced
@@ -925,10 +925,11 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
 - **A removal is saved before it stops anything** (round 3): the `removing` mark of `StoredJob` is written (durably) before the
   run is cancelled or the part deleted. A job loaded with it is never started or shown as a download: the start finishes its
   removal (deletes the part, forgets the job), or, when the part cannot go, keeps it failed with the same sentence and the mark
-  off. A removal is done only when the list without the job is on the disk; when that save fails the job stays, failed, "It was
-  removed, but the list of downloads could not be saved: …". When the mark itself cannot be saved, nothing is removed ("It could
-  not be removed: …"; a transfer stops as a pause would). **Once begun, a removal runs to its end in the background**; the
-  caller's token only ends its own wait, and the mark never stays without a removal that runs (`_removals`). Each removal owns
+  off. When the mark itself cannot be saved, nothing is removed ("It could not be removed: …"; a transfer stops as a pause would).
+  **Once the mark is on the disk the removal is certain** (#102, review round 1): when the part is gone the job leaves the list for
+  good, and the list without it is a save like any other. A refused one is tried again, and a Studio that ends before starts from the
+  mark. The job is never put back: it would come back after a restart, with a name another job may have taken. **Once begun, a removal
+  runs to its end in the background**; the caller's token only ends its own wait, and the mark never stays without a removal that runs (`_removals`). Each removal owns
   its completion (round 4): a job one removal gave up on can be removed again before the first has ended, and both callers
   get their answer. A second Remove of a job that is being removed waits for that removal's end (#53), never answers early.
 - **A pause is saved when it is pressed** (round 4): the list stores a transfer whose pause was asked for as paused before it
