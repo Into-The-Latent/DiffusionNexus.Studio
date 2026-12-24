@@ -242,3 +242,29 @@ own). A third broke nothing, because the line it took out was not needed; it is 
   Unchanged (decision 10).
 - With nothing but animated pictures left, the question of "Check my pictures" goes on naming them as pictures to look at, and the 361 MB that would be downloaded. The run then ends
   before it fetches anything (#82), and says that they are animated.
+- A picture that a cloud folder keeps online only stays "not checked" until it is on the PC (review round 1). Windows shows one of the three signs, "recall on open", only in a folder's
+  listing and not to whoever asks for one file; the cloud folders' own files carry the other two. No real cloud folder was tried.
+
+### Review round 1
+
+| Finding | What was done |
+|---|---|
+| F1: no test failed when the time of a batch was not counted from the last save. | `TheTwoSeconds_AreCountedFromTheLastSave_NotFromTheBeginning`. |
+| F2: a save that kept failing wrote "stopped after" at Info in every pass. | From the second refusal in a row on it is Debug (`LogStep.Stopped` takes a level). Found with it: a pass that had nothing to save ended the row, so the next refusal was a warning again. Only a save that worked ends it now. |
+| F3: a pass with nothing to look at read all ratings, at every focus, star and batch of the tagger. | `GetNotLookedAtAsync` answers two numbers in one statement; while they and the files are the same as after the last pass that had nothing to do, a pass ends there. |
+| F4: it was not said that "no still picture" is final. | `CLAUDE.md` and the design. |
+| F5: the look opened files that a cloud folder keeps online only, which downloads them. | `SeenFile` reads the attributes with size and time; such a file is not opened and nothing is noted, with the reason "it is not on this PC". |
+| F6: a test read real files twice in a row, which a virus scanner may hold. | What a picture is comes from the test (`PictureChecks.Moves`, `StillLook`'s own seam). The run alone asks for the look there, so the test also fails when it does not wait. |
+
+Why two numbers are enough (F3): a new rating has a higher number than all before it (AUTOINCREMENT), so the highest one changes whenever one is added; without an added one, the count changes whenever
+one is looked at or replaced. No code changes a row's size, time or label in place, and none sets `IsStill` back to null. A file that changes makes the list another instance. The question is asked
+before the ratings are read, so what comes in between gives another answer the next time.
+
+An idle pass over the real library, in a release build, 30 of them, before and after:
+
+| Ratings | Before | After |
+|---|---|---|
+| 10,000 | 21 ms, 5.8 MB | 0.8 ms, 64 KB |
+| 50,000 | 182 ms, 27.9 MB | 24 ms, 64 KB |
+
+As long as one picture cannot be read, or is not on this PC, every pass has something to look at and is a full one.

@@ -472,6 +472,8 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   - **`GalleryChecks.IsStill`** (#101): whether the rated file is a still picture. Null: nobody has looked, as every rating the import brings. False: it moves, or it is no
     picture Studio can tell. It is on the rating's row because it is about the file as that row has it. `SaveChecksAsync` writes true (the tagger is shown still pictures only),
     and `SetStillAsync` is the only other writer: on the row of that very size and time, only where it is null, and **never a new row**, or the filter by tags would read it again.
+    **What is noted is final for that rating:** a file Studio cannot read as a picture is false too, and never looked at again until it changes or the tagger rates it. A safe rating of it never
+    counts, so it stays "not checked".
   - Every call throws `LibraryNotOpenException` while the library is not ready. "Nothing is known" would be the wrong answer.
 - **One list of cards** (`ILoraCardList`, singleton, `Services/Library/`, #29): the only caller of
   `ILoraLibrary.GetCardsAsync`. The LoRA Viewer and the search both read it, unfiltered; each applies the content mode.
@@ -615,14 +617,18 @@ index file, and reading writes nothing into them.
     ratings and the library.
   - **One pass at a time, and at most one after it.** A pass that notes something raises `IGalleryMarks.Changed`, so one more follows. One that notes nothing must raise nothing: a file that
     can never be read would keep it going for ever.
+  - **An idle pass reads no rating** (review round 1): every focus of the window makes two passes, a star and a batch of the tagger one each. After a pass that had nothing to look at, the next ones
+    ask `GetNotLookedAtAsync` alone (how many ratings nobody has looked at, and the highest number among them) and end there while that answer and the list's files (the instance) are the same.
+    It is asked **before** the ratings are read, or one that comes in between would never be looked at. **Whoever changes a rating's row in place, or sets `IsStill` back to null, breaks that.**
   - It looks only at listed pictures, in the list's order, four at a time; `AnimatedPicture.Of` says what a file is (JPEG and BMP by their first bytes). The file must be the rated one before and after the
-    look. What it found is saved by 500, or after 2 seconds.
+    look, and **one that is not on this PC is never opened** (`SeenFile`, by its attributes): a cloud folder would download it, and nobody asked for this look. What it found is saved by 500, or after 2 seconds.
   - **What it found is said of the rating, by the rating's own size and time,** which may be a fraction of a second away from the file's: with the file's time it would never be noted, and looked at for ever.
   - `LookAsync` ends with the pass that knows everything there was at the call. "Check my pictures" waits for it before it picks its pictures, or still ones with an imported rating would be tagged
     again; its question and "Check all pictures again" do not wait.
   - That a picture was looked at makes no other rating of one that counted before: `GalleryItem.Judge` keeps the instance, so its tags stay and nothing is arranged anew.
   - Known limits: during the one pass after the update (8,000 files: 3 s) "safe" ratings do not count yet, and the question of "Check my pictures" may name more pictures than the run looks at. A
-    rated picture that cannot be read is tried by every pass, which every focus of the window makes. An animated picture whose first frame is safe and a later one NSFW is "not checked", not NSFW.
+    rated picture that cannot be read is tried by every pass, which every focus of the window makes; as long as there is one, every pass reads all ratings (50,000: 0.2 s). A picture a cloud
+    folder keeps online only is such a one: it stays "not checked" until it is on the PC. An animated picture whose first frame is safe and a later one NSFW is "not checked", not NSFW.
 - **What nobody has checked is blurred in SFW mode** (#89, plan `docs/superpowers/plans/2026-12-22-gallery-blur-unchecked.md`).
   `GallerySession.Blur` is the one place that decides it and sets `GalleryItem.IsBlurred`, which the tile and the viewer draw: SFW mode,
   the library known, verdict `NotChecked`, and not unblurred by the user. Never blurred: what has a rating that counts or a mark, and anything in

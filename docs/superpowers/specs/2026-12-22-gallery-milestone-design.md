@@ -892,7 +892,9 @@ tagger sees the first frame alone, so "safe" of a picture that moves, or that no
 |---|---|
 | During the one pass after the update, pictures with a safe rating are blurred in SFW mode until they were looked at (8,000 files: 3 s). | Content filtering fails closed. |
 | During that pass the question of "Check my pictures" can name more pictures than the run then looks at. | The question comes at once; the run waits for the look. |
-| A rated picture that cannot be read is looked at again by every pass. | It may be readable by then; a pass costs one read of the library. |
+| A rated picture that cannot be read is looked at again by every pass. | It may be readable by then; such a pass costs one read of the library. |
+| A picture a cloud folder keeps online only stays "not checked" until it is on the PC, also when its rating says safe. | Looking at it would download it, and nobody asked for that. |
+| A file Studio cannot read as a picture stays "not checked" until it changes or is tagged, also when its rating says safe. | Nobody knows what the window makes of it. |
 | An animated picture with a safe first frame and an NSFW one behind it is "not checked", not NSFW. | Nobody looks at the other frames. |
 
 ### #83
