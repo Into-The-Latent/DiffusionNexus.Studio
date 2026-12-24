@@ -202,6 +202,24 @@ public sealed class TaggerFilesTests : IDisposable
         _log.Line("Fetching the tagger: stopped after *");
     }
 
+    // Review round 3: whatever goes wrong while it waits, nobody waits for the downloads any more. And why it went wrong is what is told,
+    // also when they cannot be paused either.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnErrorNobodyExpected_PausesTheDownloads_AndIsTheOneThatIsTold(bool cannotBePaused)
+    {
+        if (cannotBePaused) _downloads.PauseError = new InvalidOperationException("the queue is gone");
+
+        var get = () => _files.GetAsync((_, _) => throw new IOException("the page fell over"), CancellationToken.None);
+
+        await get.Should().ThrowAsync<IOException>().WithMessage("the page fell over");
+        _downloads.Calls.Where(c => c.Call == "Pause").Should().BeEquivalentTo(_downloads.Current.Jobs.Select(j => ("Pause", j.Id))).And.HaveCount(2);
+        _log.Line("Fetching the tagger: failed after *").Detail.Should().Contain("the page fell over");
+        _log.Messages.Count(m => m == "A download of the tagger could not be paused.").Should().Be(cannotBePaused ? 2 : 0);
+        _downloads.ChangedListeners.Should().Be(0);
+    }
+
     // Read from Hugging Face on 2026-12-24. Another revision is another model: what is written here belongs together.
     [Fact]
     public void TheRealFiles_AreOneFixedRevision()

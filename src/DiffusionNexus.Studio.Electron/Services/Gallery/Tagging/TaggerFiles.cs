@@ -36,7 +36,7 @@ internal sealed class TaggerFiles : ITaggerFiles
     internal const string Paused = "The download of the picture tagger is paused. Continue it, or start again.";
     internal const string AllPaused = "All downloads are paused. Continue them, then start again.";
     internal const string Failed = "The picture tagger could not be downloaded. The Downloads panel says why.";
-    internal const string Held = "The picture tagger's files cannot be read right now. Another program may hold them. Try again.";
+    internal const string Held = "The picture tagger's files cannot be read right now. Another program may hold them. Try again; the console says which file.";
     internal const string Damaged = "The picture tagger was downloaded, but its files are not what they should be.";
 
     private readonly IDownloads _downloads;
@@ -112,7 +112,10 @@ internal sealed class TaggerFiles : ITaggerFiles
         return isHeld ? throw new TaggerNotThereException(Held) : null;
     }
 
-    /// <summary>Null: its size cannot be asked right now.</summary>
+    /// <summary>
+    /// False too when its folder or its drive cannot be asked: Windows' answer is then that there is no such file. Null in the one case that it is there and
+    /// its size cannot be had.
+    /// </summary>
     private static bool? HasItsSize(string path, TaggerFile file)
     {
         try
@@ -209,7 +212,18 @@ internal sealed class TaggerFiles : ITaggerFiles
         // Nobody waits for them any more, however this ended. The next start continues them. The queue leaves alone what is done, failed or gone.
         void PauseTheRest()
         {
-            foreach (var id in ids) _downloads.Pause(id);
+            foreach (var id in ids)
+            {
+                try
+                {
+                    _downloads.Pause(id);
+                }
+                catch (Exception ex)
+                {
+                    // Why the run ended is what has to be told, not this.
+                    _log.Warning("A download of the tagger could not be paused.", exception: ex);
+                }
+            }
         }
 
         try

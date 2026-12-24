@@ -43,7 +43,14 @@ internal sealed class FakeDownloads : IDownloads
         return Task.FromResult(jobs);
     }
 
-    public void Pause(Guid id) => Calls.Add(("Pause", id));
+    /// <summary>When set, a "Pause" throws it after it was recorded.</summary>
+    public Exception? PauseError { get; set; }
+
+    public void Pause(Guid id)
+    {
+        Calls.Add(("Pause", id));
+        if (PauseError is { } error) throw error;
+    }
 
     /// <summary>When set, an add answers with these jobs, which are listed already.</summary>
     public Func<IReadOnlyList<DownloadRequest>, IReadOnlyList<DownloadJob>>? Answer { get; set; }

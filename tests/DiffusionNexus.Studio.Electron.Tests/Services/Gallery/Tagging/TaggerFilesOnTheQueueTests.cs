@@ -167,7 +167,8 @@ public sealed class TaggerFilesOnTheQueueTests : IDisposable
         Jobs.Should().Be(isCleared ? 0 : 2);
         _transport.Fetches.Should().HaveCount(2);
         Directory.GetFiles(Folder).Should().BeEquivalentTo(paths.Model, paths.Words);
-        _log.Line("A file of the tagger cannot be read right now.").Detail.Should().Contain(paths.Model);
+        TaggerFiles.Held.Should().EndWith("Try again; the console says which file.");
+        _log.Line("A file of the tagger cannot be read right now.").Detail.Should().Contain(paths.Model, "and so it does");
         _log.NoMessageHolds("tagger.onnx");
 
         (await GetAsync().WaitAsync(PatientWaits.Guard)).Should().Be(paths, "the next try finds it");
