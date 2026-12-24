@@ -3108,6 +3108,8 @@ public sealed class GallerySessionTests : IDisposable
 
         public Task<IReadOnlyList<GalleryTag>> GetTagsAsync(string path, CancellationToken ct = default) => inner.GetTagsAsync(path, ct);
 
+        public Task<GalleryTagsRead> GetTagsAfterAsync(int afterCheckId, CancellationToken ct = default) => inner.GetTagsAfterAsync(afterCheckId, ct);
+
         public Task SaveChecksAsync(IReadOnlyCollection<PictureCheck> checks, CancellationToken ct = default) => inner.SaveChecksAsync(checks, ct);
 
         private sealed class Watched(IReadOnlyDictionary<string, GalleryCheck> inner, Action asked) : IReadOnlyDictionary<string, GalleryCheck>

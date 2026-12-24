@@ -110,6 +110,80 @@ public class GalleryMarksTests : IAsyncLifetime
         (await read.GalleryCheckTags.CountAsync(), await read.GalleryTags.CountAsync()).Should().Be((0, 1));
     }
 
+    // ---------- the tags of all files (#83) ----------
+
+    /// <summary>What was read, in words: "a.png: cat dog".</summary>
+    private static IEnumerable<string> Words(GalleryTagsRead read) =>
+        read.Files.Select(f => $"{Path.GetFileName(f.Path)}: {string.Join(' ', f.TagIds.Select(id => read.Names[id]).Order(StringComparer.Ordinal))}");
+
+    [Fact]
+    public async Task TheTagsOfAllFiles_ComeInOneRead_AlsoOfAFileWithoutAny()
+    {
+        const string c = @"X:\Fixture\Bilder\c.png";
+        await _marks.SaveChecksAsync([Found(A, "general", ("dog", 0.9), ("cat", 0.5)), Found(B, "general"), Found(c, "general", ("bird", 0.6), ("dog", 0.4))]);
+
+        var read = await _marks.GetTagsAfterAsync(0);
+
+        read.Files.Select(f => f.Path).Should().Equal(A, B, c);
+        Words(read).Should().Equal("a.png: cat dog", "b.png: ", "c.png: bird dog");
+        read.Files.Should().OnlyContain(f => f.TagIds.SequenceEqual(f.TagIds.Order()), "whoever looks a tag up counts on it");
+        read.Names.Values.Should().BeEquivalentTo("dog", "cat", "bird");
+    }
+
+    [Fact]
+    public async Task OnlyWhatIsNew_IsReadAfterTheFirstTime_AndAFileThatWasCheckedAgainIsNew()
+    {
+        (await _marks.GetTagsAfterAsync(0)).Should().BeEquivalentTo(new GalleryTagsRead([], new Dictionary<int, string>(), 0));
+        await _marks.SaveChecksAsync([Found(A, "general", ("dog", 0.9)), Found(B, "general", ("cat", 0.9))]);
+        var first = await _marks.GetTagsAfterAsync(0);
+
+        var nothing = await _marks.GetTagsAfterAsync(first.LastCheckId);
+        (nothing.Files.Count, nothing.LastCheckId).Should().Be((0, first.LastCheckId));
+
+        // The newest one is taken out and put in again: its old number must not come back.
+        await _marks.SaveChecksAsync([Found(B.ToUpperInvariant(), "general", ("fox", 0.9), ("dog", 0.8))]);
+        var second = await _marks.GetTagsAfterAsync(first.LastCheckId);
+
+        second.LastCheckId.Should().BeGreaterThan(first.LastCheckId);
+        second.Files.Should().ContainSingle().Which.Path.Should().Be(B.ToUpperInvariant());
+        second.Files[0].TagIds.Select(id => second.Names[id]).Should().BeEquivalentTo("dog", "fox");
+        Words(await _marks.GetTagsAfterAsync(0)).Should().Equal("a.png: dog", "B.PNG: dog fox");
+    }
+
+    // A batch that is saved between its statements would give a rating without its tags, or a tag without its name.
+    [Fact]
+    public async Task ABatchThatIsSavedDuringTheRead_IsNotInIt_AndComesWithTheNextOne()
+    {
+        await _marks.SaveChecksAsync([Found(A, "general", ("dog", 0.9))]);
+        var isSaved = false;
+        var slow = new StudioTestDb(_studio.File, new AfterAQuery(async () =>
+        {
+            if (isSaved) return;
+            isSaved = true;
+            await _marks.SaveChecksAsync([Found(A, "general", ("cat", 0.9)), Found(B, "general", ("fox", 0.9))]);
+        }));
+        var database = new Mock<IStudioDatabase>();
+        database.SetupGet(d => d.Status).Returns(DatabaseStatus.Ready);
+
+        var read = await new GalleryMarks(slow, database.Object, _writes).GetTagsAfterAsync(0);
+
+        isSaved.Should().BeTrue();
+        Words(read).Should().Equal("a.png: dog");
+        Words(await _marks.GetTagsAfterAsync(read.LastCheckId)).Should().Equal("a.png: cat", "b.png: fox");
+    }
+
+    private sealed class AfterAQuery(Func<Task> action) : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public override async ValueTask<System.Data.Common.DbDataReader> ReaderExecutedAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandExecutedEventData eventData, System.Data.Common.DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            // The snapshot begins with the first row.
+            await action();
+            return result;
+        }
+    }
+
     // ---------- marking ----------
 
     [Fact]
@@ -383,7 +457,7 @@ public class GalleryMarksTests : IAsyncLifetime
     {
         _status = status;
 
-        foreach (var call in new Func<Task>[] { () => _marks.GetAsync(), () => _marks.SetMarkAsync([A], true), () => _marks.GetTagsAsync(A), () => _marks.SaveChecksAsync([Found(A, "general")]) })
+        foreach (var call in new Func<Task>[] { () => _marks.GetAsync(), () => _marks.SetMarkAsync([A], true), () => _marks.GetTagsAsync(A), () => _marks.GetTagsAfterAsync(0), () => _marks.SaveChecksAsync([Found(A, "general")]) })
             (await call.Should().ThrowAsync<LibraryNotOpenException>()).Which.Message.Should().Be(message);
 
         _status = DatabaseStatus.Ready;

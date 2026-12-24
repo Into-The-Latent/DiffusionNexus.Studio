@@ -24,6 +24,17 @@ public sealed record GalleryKnowledge(IReadOnlyDictionary<string, GalleryCheck> 
 /// <summary>One thing the tagger saw in a picture ("outdoor"), and how sure it was (0 to 1).</summary>
 public sealed record GalleryTag(string Name, double Confidence);
 
+/// <summary>The tags of one stored rating, by number (#83).</summary>
+/// <param name="Path">The file it was made of, as it was spelled. Whether it still belongs to that file is <see cref="GalleryNsfwRules.Belongs"/>' answer.</param>
+/// <param name="TagIds">Ascending; empty for a rating without tags.</param>
+public sealed record GalleryTaggedFile(string Path, int[] TagIds);
+
+/// <summary>The tags of the ratings that were stored after a certain one, for all files at once (#83).</summary>
+/// <param name="Files">In the order the ratings were stored.</param>
+/// <param name="Names">Every tag's name by its number; empty when <paramref name="Files"/> is: then there is nothing to name.</param>
+/// <param name="LastCheckId">The number of the newest rating that was read. Asked for with it, the next read brings only what came since.</param>
+public sealed record GalleryTagsRead(IReadOnlyList<GalleryTaggedFile> Files, IReadOnlyDictionary<int, string> Names, int LastCheckId);
+
 /// <summary>Who decided whether a gallery file is NSFW.</summary>
 public enum GalleryVerdictSource
 {

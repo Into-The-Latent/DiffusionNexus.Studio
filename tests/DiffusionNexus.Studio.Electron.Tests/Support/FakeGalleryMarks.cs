@@ -32,7 +32,31 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
     /// <summary>When set, a read of tags waits for it before it answers with those there were when it was asked.</summary>
     public Task? TagGate { get; set; }
 
-    /// <summary>The tags by path; a path without any has none.</summary>
+    /// <summary>
+    /// When set, a read of all tags waits for it before it answers with those there were when it was asked. Its errors are <see cref="AllTagsError"/>'s.
+    /// </summary>
+    public Task? AllTagsGate { get; set; }
+
+    /// <summary>The next reads of all tags throw it.</summary>
+    public Exception? AllTagsError { get; set; }
+
+    /// <summary>What each read of all tags asked for: the number after which it wants them.</summary>
+    public int[] AllTagsReads
+    {
+        get
+        {
+            lock (_gate) return [.. _allTagsReads];
+        }
+    }
+
+    private readonly List<int> _allTagsReads = [];
+
+    // The number each stored rating has, as the table gives it: one that is stored again gets a new one.
+    private readonly Dictionary<string, int> _numbers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _words = new(StringComparer.Ordinal);
+    private int _lastNumber;
+
+    /// <summary>The tags by path; a path without any has none. <see cref="RateWith"/> sets them together with the rating.</summary>
     public Dictionary<string, IReadOnlyList<GalleryTag>> Tags { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public int Reads => Volatile.Read(ref _reads);
@@ -55,12 +79,49 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
     public void Rate(string path, string label)
     {
         var file = new FileInfo(path);
-        lock (_gate) _checks[path] = new GalleryCheck(label, 0.9, file.Length, file.LastWriteTimeUtc);
+        lock (_gate)
+        {
+            _checks[path] = new GalleryCheck(label, 0.9, file.Length, file.LastWriteTimeUtc);
+            _numbers[path] = ++_lastNumber;
+        }
+    }
+
+    /// <summary>A rating as <see cref="Rate"/> makes it, with these tags.</summary>
+    public void RateWith(string path, string label, params string[] tags)
+    {
+        lock (_gate) Tags[path] = [.. tags.Select(t => new GalleryTag(t, 0.9))];
+        Rate(path, label);
+    }
+
+    public async Task<GalleryTagsRead> GetTagsAfterAsync(int afterCheckId, CancellationToken ct = default)
+    {
+        GalleryTagsRead read;
+        lock (_gate)
+        {
+            _allTagsReads.Add(afterCheckId);
+            var files = _numbers.Where(n => n.Value > afterCheckId).OrderBy(n => n.Value)
+                .Select(n => new GalleryTaggedFile(n.Key, [.. (Tags.GetValueOrDefault(n.Key) ?? []).Select(t => NumberOf(t.Name)).Order()])).ToList();
+            read = new GalleryTagsRead(files, _words.ToDictionary(w => w.Value, w => w.Key), Math.Max(afterCheckId, _lastNumber));
+        }
+
+        var error = AllTagsError;
+        if (AllTagsGate is { } gate) await gate.WaitAsync(ct);
+        return error is null ? read : throw error;
+
+        int NumberOf(string word)
+        {
+            if (!_words.TryGetValue(word, out var number)) _words.Add(word, number = _words.Count + 1);
+            return number;
+        }
     }
 
     public void Unrate(string path)
     {
-        lock (_gate) _checks.Remove(path);
+        lock (_gate)
+        {
+            _checks.Remove(path);
+            _numbers.Remove(path);
+        }
     }
 
     public void Mark(string path, bool isNsfw)
@@ -140,6 +201,7 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
             {
                 _checks[check.Path] = new GalleryCheck(check.Said.RatingLabel, check.Said.RatingScore, check.FileSize, check.FileLastWriteUtc);
                 Tags[check.Path] = check.Said.Tags;
+                _numbers[check.Path] = ++_lastNumber;
             }
         }
 
