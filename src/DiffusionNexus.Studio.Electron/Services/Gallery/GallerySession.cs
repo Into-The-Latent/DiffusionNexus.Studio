@@ -1073,7 +1073,7 @@ public sealed class GallerySession(
         var visible = mode == ContentMode.Sfw && !_knowledge.IsKnown
             ? new VisibleSet<GalleryItem>([], 0)
             : ContentRules.Filter(items, i => i.Verdict.IsNsfw, mode);
-        var arranged = GalleryArrange.Arrange(visible.Items, static i => i.File, static i => i.Favorite, choices, basis.Search, now, clock.LocalTimeZone);
+        var arranged = GalleryArrange.Arrange(visible.Items, static i => i.File, static i => i.Favorite, null, choices, basis.Search, now, clock.LocalTimeZone);
         var shown = _view is { } before && before.Shown.SequenceEqual(arranged.Items) ? before.Shown : arranged.Items;
         IReadOnlyDictionary<GalleryItem, GalleryGroup> groups = arranged.Groups.ToDictionary(g => arranged.Items[g.Start]);
         if (_view is not null && _view.Groups.Count == groups.Count && _view.Groups.All(g => groups.TryGetValue(g.Key, out var group) && group == g.Value))

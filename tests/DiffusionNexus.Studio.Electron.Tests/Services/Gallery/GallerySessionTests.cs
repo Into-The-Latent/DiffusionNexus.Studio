@@ -1213,7 +1213,7 @@ public sealed class GallerySessionTests : IDisposable
 
         Shown.Should().Equal("fox 1.png", "fox 2.png", "fox 4.mp4", "cat 1.png", "cat 2.mp4", "Fox 3.png");
         _session.View!.Groups.Values.Select(g => g.Heading).Should().BeEquivalentTo("gallery · 3", "portraits · 3");
-        _session.View.Filtered.Should().Be(new GalleryFiltered(4, 0, 0, 0, 0));
+        _session.View.Filtered.Should().Be(new GalleryFiltered(4, 0, 0, 0, 0, 0));
     }
 
     [Fact]
@@ -1297,12 +1297,12 @@ public sealed class GallerySessionTests : IDisposable
         await StartedAsync();
 
         await _session.ChooseAsync(Default with { Kinds = GalleryKinds.Videos });
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 5, 0, 0, 0), "seven pictures, of which two are NSFW");
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 5, 0, 0, 0, 0), "seven pictures, of which two are NSFW");
         await _session.ChooseAsync(Default with { Date = GalleryDateRange.ThisYear });
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 3, 0, 0), "four, of which one is NSFW");
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 3, 0, 0, 0), "four, of which one is NSFW");
         await _session.ChooseAsync(Default);
         await _session.SearchAsync("dog");
-        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 0, 6));
+        _session.View!.Filtered.Should().Be(new GalleryFiltered(0, 0, 0, 0, 0, 6));
         Shown.Should().Equal("dog.png");
     }
 
@@ -1651,7 +1651,7 @@ public sealed class GallerySessionTests : IDisposable
         await _session.ChooseAsync(Default with { FavoritesOnly = true, Sort = GallerySort.NameAToZ });
 
         Shown.Should().Equal("cat 1.png", "dog.mp4", "fox 1.png");
-        (_session.View!.Filtered, _session.View.Favorites).Should().Be((new GalleryFiltered(0, 0, 0, 7, 0), 3));
+        (_session.View!.Filtered, _session.View.Favorites).Should().Be((new GalleryFiltered(0, 0, 0, 7, 0, 0), 3));
         _settings.SavedGalleryViews.Last().FavoritesOnly.Should().BeTrue();
 
         await _session.FavoriteAsync([Item("dog.mp4")], false);

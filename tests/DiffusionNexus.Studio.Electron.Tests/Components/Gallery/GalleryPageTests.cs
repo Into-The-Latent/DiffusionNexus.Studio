@@ -2334,7 +2334,7 @@ public partial class GalleryPageTests : BunitContext
     [InlineData(0, 0, 0, 0, 0, GalleryKinds.Videos, GalleryDateRange.ThisYear, null)]
     public void TheFilterLine_NamesEachFilterThatHides(
         int inSubFolders, int kind, int older, int notFavorites, int bySearch, GalleryKinds kinds, GalleryDateRange date, string? text) =>
-        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, notFavorites, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date })
+        GalleryWords.FilteredText(new GalleryFiltered(inSubFolders, kind, older, notFavorites, 0, bySearch), GalleryViewSetting.Default with { Kinds = kinds, Date = date })
             .Should().Be(text);
 
     [Fact]
