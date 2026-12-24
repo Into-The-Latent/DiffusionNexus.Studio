@@ -25,6 +25,26 @@ public interface IStillLook
     Task LookAsync(CancellationToken ct = default);
 }
 
+/// <summary>A file as it is on the disk right now, as far as that is known without opening it.</summary>
+/// <param name="IsOnThisPc">False: a cloud folder keeps it online only, and whoever opens it downloads it.</param>
+internal readonly record struct SeenFile(long Length, DateTime LastWriteUtc, bool IsOnThisPc)
+{
+    // Windows' "recall on open" and "recall on data access", which .NET has no names for.
+    private const FileAttributes OnlineOnly = FileAttributes.Offline | (FileAttributes)0x00040000 | (FileAttributes)0x00400000;
+
+    /// <exception cref="FileNotFoundException">It is gone.</exception>
+    public static SeenFile Of(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists
+            ? new SeenFile(file.Length, file.LastWriteTimeUtc, IsHere(file.Attributes))
+            : throw new FileNotFoundException("it is not there any more");
+    }
+
+    /// <summary>What a file with these attributes holds is on this PC.</summary>
+    internal static bool IsHere(FileAttributes attributes) => (attributes & OnlineOnly) == 0;
+}
+
 /// <inheritdoc cref="IStillLook" />
 /// <remarks>
 /// One pass at a time, and at most one after it, however many changes arrive meanwhile. A pass that notes something changes the library, so one more
@@ -47,7 +67,7 @@ internal sealed class StillLook : IStillLook, IDisposable
     private readonly TimeProvider _clock;
     private readonly ILogger _log;
     private readonly Func<string, PictureKind> _kindOf;
-    private readonly Func<string, (long Length, DateTime LastWriteUtc)> _seen;
+    private readonly Func<string, SeenFile> _seen;
 
     private readonly Lock _gate = new();
 
@@ -74,15 +94,15 @@ internal sealed class StillLook : IStillLook, IDisposable
     private readonly FirstOfARow _saves = new();
 
     /// <param name="kindOf">What a file is; null: <see cref="AnimatedPicture.Of"/>. Tests count it, or hold it.</param>
-    /// <param name="seen">A file's size and time as it is on the disk; null: <see cref="PictureChecks.Seen"/>.</param>
+    /// <param name="seen">A file as it is on the disk; null: <see cref="SeenFile.Of"/>. It must not open the file.</param>
     public StillLook(
         IGalleryList list, IGalleryMarks marks, IStudioDatabase database, TimeProvider clock, ILogger<StillLook>? logger = null,
-        Func<string, PictureKind>? kindOf = null, Func<string, (long Length, DateTime LastWriteUtc)>? seen = null)
+        Func<string, PictureKind>? kindOf = null, Func<string, SeenFile>? seen = null)
     {
         (_list, _marks, _database, _clock) = (list, marks, database, clock);
         _log = logger ?? NullLogger<StillLook>.Instance;
         _kindOf = kindOf ?? AnimatedPicture.Of;
-        _seen = seen ?? PictureChecks.Seen;
+        _seen = seen ?? SeenFile.Of;
 
         _list.Changed += Follow;
         _marks.Changed += Follow;
@@ -302,6 +322,10 @@ internal sealed class StillLook : IStillLook, IDisposable
         try
         {
             var before = _seen(media.Path);
+
+            // Nobody asked for this look, so it must not download a cloud folder.
+            if (!before.IsOnThisPc) return new Looked(media.Path, null, "it is not on this PC");
+
             if (!GalleryNsfwRules.Belongs(check, media with { Length = before.Length, LastWriteUtc = before.LastWriteUtc }))
                 return new Looked(media.Path, null, "it is another file than the one that was listed");
 

@@ -381,8 +381,7 @@ internal sealed class PictureChecks : IPictureChecks
         }
     }
 
-    /// <summary>The file as it is on the disk right now. Throws when it is not there.</summary>
-    internal static (long Length, DateTime LastWriteUtc) Seen(string path)
+    private static (long Length, DateTime LastWriteUtc) Seen(string path)
     {
         var file = new FileInfo(path);
         return file.Exists ? (file.Length, file.LastWriteTimeUtc) : throw new FileNotFoundException("it is not there any more");

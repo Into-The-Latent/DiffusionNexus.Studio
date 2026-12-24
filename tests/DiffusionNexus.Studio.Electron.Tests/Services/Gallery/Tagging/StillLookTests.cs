@@ -34,7 +34,7 @@ public sealed class StillLookTests : IDisposable
 
     // What the files are, and as what they are on the disk; without an entry: still, and as they are listed.
     private readonly Dictionary<string, PictureKind> _kinds = [];
-    private readonly Dictionary<string, (long Length, DateTime LastWriteUtc)> _onDisk = [];
+    private readonly Dictionary<string, SeenFile> _onDisk = [];
 
     // Runs in the middle of a look at the path.
     private Action<string>? _during;
@@ -86,14 +86,14 @@ public sealed class StillLookTests : IDisposable
         }
     }
 
-    private (long Length, DateTime LastWriteUtc) Seen(string path)
+    private SeenFile Seen(string path)
     {
-        lock (_gate) return _onDisk.GetValueOrDefault(path, (100, Written));
+        lock (_gate) return _onDisk.GetValueOrDefault(path, new SeenFile(100, Written, true));
     }
 
-    private void OnDisk(string path, long length, DateTime written)
+    private void OnDisk(string path, long length, DateTime written, bool isOnThisPc = true)
     {
-        lock (_gate) _onDisk[path] = (length, written);
+        lock (_gate) _onDisk[path] = new SeenFile(length, written, isOnThisPc);
     }
 
     private static string PathOf(string name) => @"X:\Fixture\Gallery\" + name;
@@ -285,6 +285,41 @@ public sealed class StillLookTests : IDisposable
         _marks.IsStill(path).Should().BeNull();
         _log.Line(Name + ": done in *").Detail.Should().Be($"{path}: it is another file than the one that was listed");
     }
+
+    // Review round 1: whoever opens a file that a cloud folder keeps online only downloads it, and nobody asked for this look.
+    [Fact]
+    public async Task AFileThatIsNotOnThisPc_IsNeverOpened_AndIsLookedAtWhenItIs()
+    {
+        var (path, other) = (PathOf("in the cloud.png"), PathOf("here.png"));
+        Rate("general", path, other);
+        List(path, other);
+        OnDisk(path, 100, Written, isOnThisPc: false);
+
+        await LookAsync();
+        await LookAsync();
+
+        Asked.Should().Equal(other);
+        _marks.StillBatches.SelectMany(b => b).Select(f => f.Path).Should().Equal(other);
+        _marks.IsStill(path).Should().BeNull("a safe rating of it does not count");
+        var end = _log.Log.Lines.First(l => l.Message.StartsWith(Name + ": done in", StringComparison.Ordinal));
+        end.Message.Should().EndWith("(1 still, 0 not still, 1 could not be read)");
+        end.Detail.Should().Be($"{path}: it is not on this PC");
+
+        OnDisk(path, 100, Written);
+        await LookAsync();
+        (Asked.Length, _marks.IsStill(path)).Should().Be((2, true));
+    }
+
+    [Theory]
+    [InlineData(0x00000020, true)]
+    [InlineData(0x00000020 | 0x00000400, true)] // A link, or a cloud folder's file that is here.
+    [InlineData(0x00000020 | 0x00080000, true)] // "Always keep on this device".
+    [InlineData(0x00000020 | 0x00001000, false)] // Offline.
+    [InlineData(0x00000020 | 0x00040000, false)] // Recall on open.
+    [InlineData(0x00000020 | 0x00400000, false)] // Recall on data access.
+    [InlineData(0x00000020 | 0x00000400 | 0x00001000 | 0x00100000 | 0x00400000, false)] // As a cloud folder has it.
+    public void WhetherAFileIsOnThisPc_IsInItsAttributes(int attributes, bool isOnThisPc) =>
+        SeenFile.IsHere((FileAttributes)attributes).Should().Be(isOnThisPc);
 
     [Fact]
     public async Task AFileThatCannotBeRead_CostsOnlyItself_AndIsTriedByTheNextPass()
@@ -833,6 +868,27 @@ public sealed class StillLookTests : IDisposable
     }
 
     // ---------- on real files ----------
+
+    // Of the three signs of such a file Windows lets a program set this one.
+    [Fact]
+    public async Task ARealFileMarkedOffline_IsNotOpened()
+    {
+        _look.Dispose(); // It would answer for made-up files.
+        using var fixture = new GalleryFixture();
+        var path = fixture.Picture("a.png");
+        System.IO.File.SetAttributes(path, FileAttributes.Offline);
+        _marks.Rate(path, "general", isStill: null);
+        _list.Current = FakeGalleryList.StateOf([.. GalleryFiles.Read([fixture.Root]).Files]);
+        using var look = new StillLook(_list, _marks, _database, _clock, _log.For<StillLook>(), KindOf);
+
+        await look.LookAsync().WaitAsync(PatientWaits.Guard);
+        Asked.Should().BeEmpty();
+
+        System.IO.File.SetAttributes(path, FileAttributes.Normal);
+        await look.LookAsync().WaitAsync(PatientWaits.Guard);
+        Asked.Should().Equal(path);
+        _marks.IsStill(path).Should().BeTrue();
+    }
 
     [Fact]
     public async Task RealFiles_AreToldApart()
