@@ -664,15 +664,30 @@ index file, and reading writes nothing into them.
   - **Saved is the file that was seen:** its size and time are read before and after the tagger looked, never taken from the list. A file that changed
     meanwhile, or cannot be read, is only counted, named in the run's last line of the log, and tried by the next run.
   - A batch is 25 pictures or 10 seconds (`IGalleryMarks.SaveChecksAsync`: the whole row and its tags are replaced, marks never touched), and the last one is
-    saved however the run ends. A batch that cannot be saved goes with the next one; the third refusal in a row ends the run. A mark of the user goes first.
+    saved however the run ends. A batch that cannot be saved goes with the next one; the third refusal in a row ends the run. The last batch, which no other
+    follows, is tried three times too, a second apart, also after "Stop"; then the run has failed, and its sentence counts only what was saved. A library
+    that was closed is not asked again. A mark of the user goes first.
+  - **"Every picture" is never said when a gallery folder, or a folder inside one, could not be read** (`GalleryWords.NothingToCheckText`): the question and the end
+    say how many (`UnreadText`, the page's own words), and the names are in the log's detail alone.
+  - **The question's number is not the page's** when the user marked pictures himself: the page counts them as judged, the run looks at them. So the question
+    says how many of its pictures those are.
   - **The tagger and the import share the table of words:** each reads the words the other added inside its own transaction.
   - **Its files** (`TaggerModel`: one fixed revision on Hugging Face, size and SHA-256 as constants) come through the download queue alone
     (`DownloadKind.StudioTool`) into `StudioPaths.ToolModelsFolder`, which is no cache. `TaggerFiles` looks at size and hash before every run, first where
-    the queue says the file is. A stop pauses the download, a start continues it.
-  - **ONNX Runtime is touched only in `OnnxPictureTagger`,** behind `IPictureTagger`, and everything there gets it from `OnnxPictureTagger.Environment`, which
-    switches its telemetry off first. The processor alone, half of its threads; the model is unloaded when the run ends. Another execution provider
-    needs the owner's word ("Licences").
-  - The run says something several times a second: `GalleryCheckLine` draws itself, and the page is drawn only when a run begins and ends.
+    the queue says the file is, then in the folder, also under a name with a suffix. A stop pauses the download, a start continues it.
+    - **A job that left the queue's list was not cancelled by that alone:** "Clear list" takes a finished one out while the other still loads. Its file decides, looked
+      at once (361 MB).
+    - A start tells every job to go on, not only a paused one: a transfer that is still ending after a pause says that it runs.
+  - **ONNX Runtime is touched only in `OnnxPictureTagger` and `TaggerRuntime`,** behind `IPictureTagger`. **Only `TaggerRuntime.Open` makes a session,** and there is no
+    `TaggerRuntime` without the telemetry having been switched off. The processor alone, half of its threads, which do not spin; the model is unloaded
+    when the run ends. Another execution provider needs the owner's word ("Licences").
+    - Tests hold: the variable `ORT_DISABLE_TELEMETRY` is there before the environment is made, the number of threads, and that "no spinning" is among the settings
+      a session is given. **No test can hold the rest, only the code's shape:** ONNX Runtime does not say whether its telemetry is off, nor
+      what settings a session has. Read `TaggerRuntime` before changing it.
+  - **A picture is decoded smaller** (JPEG in eighths, WebP) only when its longer side is then still at least twice the model's; else in full
+    (`TaggerPicture.SizeToDecode`). Skia answers with the nearest size it has: measure its answer, never the size that was asked for.
+  - The run says something several times a second: `GalleryCheckLine` draws itself, and the page is drawn only when a run begins and ends. Which of the two it is, only the
+    page's own thread asks.
   - Known limits: a picture on a drive that does not answer holds the run, and its stop, until Windows gives up. A file that is no picture is tried
     by every run.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.

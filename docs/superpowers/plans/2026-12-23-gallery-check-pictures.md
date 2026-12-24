@@ -196,7 +196,7 @@ What differs from the decisions above, or was found out while building.
 - The gate does not read what a package's notices name. Besides Eigen they name parts under licences without copyleft that are not on the allow-list either
   (Boost, LLVM's old licence, Pillow's). Those were there when the exceptions were decided, and SkiaSharp's notices are in the same position.
 - **The telemetry:** the package's `Privacy.md` says that an event may already be out before `DisableTelemetryEvents()` can be called, and that
-  `ORT_DISABLE_TELEMETRY=1` stops all of it. So `OnnxPictureTagger.Environment` sets the variable for Studio's process and then calls the method. The Windows DLL of
+  `ORT_DISABLE_TELEMETRY=1` stops all of it. So `TaggerRuntime` sets the variable for Studio's process and then calls the method. The Windows DLL of
   1.32.0 holds no code that sends by itself, only Windows' own event tracing. In the headless check the process had connections to Hugging Face and its
   file server alone, and none after the download.
 - The package has C++ import libraries beside its DLLs (22 MB, most of it an Azure provider). They stay out of the app (`LeaveOutImportLibraries`).
@@ -206,8 +206,8 @@ What differs from the decisions above, or was found out while building.
 
 - Revision `7f6b584d0bd3f55c4531f14ba3d4761b2bccdc0f`; `model.onnx` 378,536,310 bytes, `selected_tags.csv` 308,468 bytes, both hashes in `TaggerModel`. Hugging
   Face's API names the hash of the model; the one of the list was computed from the file, whose git blob hash is the one the API names.
-- The two differences of decision 5: a camera's rotation is honoured, and a JPEG is decoded at a fraction of its size when that is still **twice** what
-  the model takes (as the previews do it).
+- The two differences of decision 5: a camera's rotation is honoured, and a picture whose format offers smaller sizes is decoded at the smallest eighth whose longer
+  side is still at least **twice** the model's, else in full. That is JPEG and WebP; a PNG has only its own size. (Corrected in review round 1.)
 - A word the list puts in quotation marks (there is one) is its text; the old app kept the file's quotation marks.
 - A model and a list that do not belong together are refused when they are loaded, not at every picture.
 - **How long a picture takes: 0.5 to 0.9 s** on the PC it was built on (32 logical processors, 16 of them used, pictures of 1024 × 1536), while other programs
@@ -218,7 +218,7 @@ What differs from the decisions above, or was found out while building.
 
 - What is compared is the file before and after it was looked at, not the list's entry: a run takes hours, and a picture that was saved over since the list
   was read is checked as it is now.
-- **A batch that cannot be saved is not lost:** it goes with the next one, and the third refusal in a row ends the run.
+- **A batch that cannot be saved is not lost:** it goes with the next one, and the third refusal in a row ends the run. The last batch is tried three times as well (review round 1).
 - The import may be started while a check runs. Both write the table of words, so the import, too, now reads words that came in after its start. Without
   that it ended with an error at the first word the tagger had added.
 - "Stop" during the download pauses the two downloads, and the next start continues them. One the user paused in the panel ends the run, as decided; a
@@ -249,10 +249,28 @@ video's name), driven at 1600 × 1000 and 1000 × 650:
 - The three broken files are in the detail of the log's last line of each run; no message of the feature holds a name.
 
 - With the final code (the threads that sleep) once more: 98 of 403 in 57 s on a busy PC, and no connection that leaves it.
-- 53 faults were built in on purpose, one for each rule of the tagger, the run, the saving and the page: each is caught by a test.
+- 53 faults were built in on purpose, for rules of the tagger, the run, the saving and the page: each is caught by a test. **That was not every rule:** review round 1
+  found some of ONNX Runtime's that no test held (below).
 
 Not exercised for real: a picture the tagger calls NSFW (no such picture was used; tests with a stand-in hold it), a pause and a cancel in the panel during the
 real download (it was over in 13 s; tests on a stand-in for the queue hold both), a run of hours, and the packaged app inside Electron.
+
+### Review round 1 (2026-12-24)
+
+1. **"Clear list" in the Downloads panel ended the run** when the tag list had arrived and the model was still loading: its job was out of the list, and that
+   counted as cancelled. Now its file decides, and it is looked at once. A file with a suffix is found without its job too.
+2. **A start right after a stop could end as "paused":** a transfer that is still ending says that it runs, so nobody told it to go on. Every job is told now;
+   the queue leaves alone what waits, runs or is done, and lets one that is ending go on after its end.
+3. **ONNX Runtime's settings:** sessions are made in one place, `TaggerRuntime.Open`, and there is no `TaggerRuntime` without the telemetry having been switched off.
+   - Held by tests: the variable is set before the environment is made, the number of threads, "no spinning" is among the settings.
+   - Held by the code's shape alone: that `DisableTelemetryEvents()` is called, and that the settings reach the session. ONNX Runtime gives neither back.
+4. **The reduced decode was smaller than its rule:** Skia answers with the nearest size it has, so 6000 × 4000 came as 750 × 500, 1.67 times the square, and WebP was
+   decoded smaller although the comment said that only JPEG is. What Skia answers is measured now.
+5. **"Every picture in your gallery folders is checked." was said of folders nobody could read.** The question and the end say how many could not be read.
+6. **The question said more pictures than the page** when the user had marked some himself. It says now how many those are.
+7. **The last batch had one try,** the others three. It has three now, a second apart. The waiting holds a stop up for two seconds at most; a library that is locked
+   takes its own time to say so with each try.
+8. **The button could stay away for good** when a run ended while the page took in that it had begun.
 
 ### Known limits
 
