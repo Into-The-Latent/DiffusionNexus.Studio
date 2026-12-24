@@ -176,6 +176,20 @@ public class DependencyInjectionTests
         Directory.Exists(folder).Should().BeFalse("resolving opens nothing");
     }
 
+    // #82: neither the model nor ONNX Runtime is touched, and no folder is made for it.
+    [Fact]
+    public void The_picture_checks_resolve_as_one_idle_singleton()
+    {
+        using var provider = BuildAppContainer(out var folder);
+
+        var checks = provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Gallery.Tagging.IPictureChecks>();
+
+        checks.Should().BeSameAs(provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Gallery.Tagging.IPictureChecks>());
+        checks.Current.IsRunning.Should().BeFalse();
+        Directory.Exists(folder).Should().BeFalse();
+        Directory.Exists(StudioPaths.ToolModelsFolder).Should().BeFalse();
+    }
+
     [Fact]
     public void The_civitai_client_resolves_as_the_gateway_in_both_lanes()
     {
