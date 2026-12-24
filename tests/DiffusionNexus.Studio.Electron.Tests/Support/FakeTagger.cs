@@ -132,6 +132,23 @@ internal sealed class FakePictureChecks : IPictureChecks
     public void Forget() => Current = new PictureCheckProgress(PictureCheckPhase.Idle);
 }
 
+/// <summary>The look for still pictures (#101), which looks at nothing: it ends when the test says so.</summary>
+internal sealed class FakeStillLook : IStillLook
+{
+    private int _calls;
+
+    public int Calls => Volatile.Read(ref _calls);
+
+    /// <summary>What a look does before it ends; null: nothing, and it ends at once.</summary>
+    public Func<Task>? Look { get; set; }
+
+    public Task LookAsync(CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref _calls);
+        return (Look?.Invoke() ?? Task.CompletedTask).WaitAsync(ct);
+    }
+}
+
 /// <summary>A list of files that is what the test says.</summary>
 internal sealed class FakeGalleryList(params GalleryFile[] files) : IGalleryList
 {
@@ -142,6 +159,11 @@ internal sealed class FakeGalleryList(params GalleryFile[] files) : IGalleryList
     public bool IsReading => false;
 
     public event Action? Changed;
+
+    /// <summary>The handlers subscribed now.</summary>
+    public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
+    public void RaiseChanged() => Changed?.Invoke();
 
     public static GalleryListState StateOf(params GalleryFile[] files) =>
         new(GalleryStatus.Ready, files, files.Count(f => !f.Media.IsVideo), files.Count(f => f.Media.IsVideo), [], 0, null);

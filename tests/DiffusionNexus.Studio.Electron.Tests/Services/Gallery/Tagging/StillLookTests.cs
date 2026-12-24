@@ -1,0 +1,661 @@
+using System.Collections;
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Electron.Services.Gallery;
+using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Services.Gallery.Tagging;
+
+/// <summary>
+/// The look for rated pictures that are still (#101): which files, when, and what is noted. The files are made up, but for the last test: what they
+/// are, and their size and time, is what the test says.
+/// </summary>
+public sealed class StillLookTests : IDisposable
+{
+    private const string Name = "Looking which rated pictures are still";
+
+    private static readonly DateTime Written = new(2026, 11, 5, 10, 20, 30, 123, DateTimeKind.Utc);
+
+    private readonly FakeGalleryList _list = new() { Current = NotRead };
+    private readonly FakeGalleryMarks _marks = new();
+    private readonly FakeStudioDatabase _database = new();
+    private readonly ManualClock _clock = new(new DateTimeOffset(2026, 12, 24, 10, 0, 0, TimeSpan.Zero));
+    private readonly TestLog _log = new();
+
+    // When set, each look waits for one release of it.
+    private SemaphoreSlim? _hold;
+
+    // What the files are, and as what they are on the disk; without an entry: still, and as they are listed.
+    private readonly Dictionary<string, PictureKind> _kinds = [];
+    private readonly Dictionary<string, (long Length, DateTime LastWriteUtc)> _onDisk = [];
+
+    // Runs in the middle of a look at the path.
+    private Action<string>? _during;
+
+    private readonly Lock _gate = new();
+    private readonly List<string> _asked = [];
+    private int _running;
+    private int _most;
+
+    private readonly StillLook _look;
+
+    private static GalleryListState NotRead => new(GalleryStatus.NotRead, [], 0, 0, [], 0, null);
+
+    public StillLookTests() => _look = NewLook();
+
+    public void Dispose()
+    {
+        _hold?.Release(10_000);
+        _look.Dispose();
+    }
+
+    private StillLook NewLook() => new(_list, _marks, _database, _clock, _log.For<StillLook>(), KindOf, Seen);
+
+    private string[] Asked
+    {
+        get { lock (_gate) return [.. _asked]; }
+    }
+
+    private PictureKind KindOf(string path)
+    {
+        lock (_gate)
+        {
+            _asked.Add(path);
+            _most = Math.Max(_most, ++_running);
+        }
+
+        try
+        {
+            _hold?.Wait();
+            _during?.Invoke(path);
+            lock (_gate) return _kinds.GetValueOrDefault(path, PictureKind.Still);
+        }
+        finally
+        {
+            lock (_gate) _running--;
+        }
+    }
+
+    private (long Length, DateTime LastWriteUtc) Seen(string path)
+    {
+        lock (_gate) return _onDisk.GetValueOrDefault(path, (100, Written));
+    }
+
+    private void OnDisk(string path, long length, DateTime written)
+    {
+        lock (_gate) _onDisk[path] = (length, written);
+    }
+
+    private static string PathOf(string name) => @"X:\Fixture\Gallery\" + name;
+
+    private static string[] Paths(int count) => [.. Enumerable.Range(0, count).Select(i => PathOf($"p{i:0000}.png"))];
+
+    private static GalleryFile File(string path, bool isVideo = false) =>
+        new(new DatasetMedia(Path.GetFileName(path), path, isVideo, 100, Written, null), Written, @"X:\Fixture\Gallery");
+
+    /// <summary>Known to the list, which says nothing about it.</summary>
+    private void List(params string[] paths) => _list.Current = FakeGalleryList.StateOf([.. paths.Select(p => File(p))]);
+
+    private void Rate(string label, params string[] paths)
+    {
+        foreach (var path in paths) _marks.RateAs(path, new GalleryCheck(label, 0.9, 100, Written, null));
+    }
+
+    // ---------- when ----------
+
+    [Fact]
+    public async Task BeforeTheListIsRead_NothingIsAskedOfAnybody()
+    {
+        Rate("general", PathOf("a.png"));
+
+        _marks.RaiseChanged();
+        _database.RaiseChanged();
+        await _look.LookAsync();
+
+        (_marks.Reads, Asked.Length).Should().Be((0, 0));
+        _log.Messages.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(DatabaseStatus.NotInitialized)]
+    [InlineData(DatabaseStatus.Opening)]
+    [InlineData(DatabaseStatus.Unavailable)]
+    public async Task WhileTheLibraryIsNotReady_NothingHappens_AndWhenItIsItBeginsByItself(DatabaseStatus status)
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        _database.Status = status;
+        List(path);
+        _list.RaiseChanged();
+        await _look.LookAsync();
+        (_marks.Reads, Asked.Length).Should().Be((0, 0));
+
+        _database.SetStatus(DatabaseStatus.Ready);
+
+        await Wait.Until(() => _marks.IsStill(path) == true, "the look");
+    }
+
+    [Fact]
+    public async Task ItFollowsTheList_AndTheRatings_ByItself()
+    {
+        var (a, b) = (PathOf("a.png"), PathOf("b.png"));
+        Rate("general", a);
+        _list.AfterRefresh = FakeGalleryList.StateOf(File(a), File(b));
+
+        await _list.RefreshAsync();
+        await Wait.Until(() => _marks.IsStill(a) == true, "the look after the list was read");
+
+        Rate("general", b);
+        _marks.RaiseChanged();
+        await Wait.Until(() => _marks.IsStill(b) == true, "the look after an import");
+    }
+
+    // A window that is opened when the list is known already hears of nothing.
+    [Fact]
+    public async Task AListThatWasReadBefore_IsLookedAtAtOnce()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+
+        using var look = NewLook();
+
+        await Wait.Until(() => _marks.IsStill(path) == true, "the look");
+    }
+
+    // ---------- which files ----------
+
+    [Fact]
+    public async Task OnlyListedPictures_WithARatingThatIsTheirs_AndThatNobodyLookedAt()
+    {
+        var (due, nsfw, other, older, video, still, animated, outside, unrated) =
+            (PathOf("due.png"), PathOf("nsfw.png"), PathOf("another size.png"), PathOf("another time.png"), PathOf("clip.mp4"),
+                PathOf("still.png"), PathOf("animated.gif"), @"X:\Elsewhere\a.png", PathOf("unrated.png"));
+        Rate("general", due, video, outside);
+        Rate("explicit", nsfw);
+        _marks.RateAs(other, new GalleryCheck("general", 0.9, 99, Written, null));
+        _marks.RateAs(older, new GalleryCheck("general", 0.9, 100, Written.AddMinutes(-1), null));
+        _marks.RateAs(still, new GalleryCheck("general", 0.9, 100, Written, true));
+        _marks.RateAs(animated, new GalleryCheck("general", 0.9, 100, Written, false));
+        _list.Current = FakeGalleryList.StateOf(
+            File(due), File(nsfw), File(other), File(older), File(video, isVideo: true), File(still), File(animated), File(unrated));
+
+        await _look.LookAsync();
+
+        Asked.Should().BeEquivalentTo(due, nsfw);
+        (_marks.IsStill(due), _marks.IsStill(nsfw)).Should().Be((true, true));
+        (_marks.IsStill(other), _marks.IsStill(older), _marks.IsStill(video), _marks.IsStill(outside)).Should().Be((null, null, null, null));
+        (_marks.IsStill(still), _marks.IsStill(animated)).Should().Be((true, false), "each file is looked at once");
+    }
+
+    [Fact]
+    public async Task APath_IsTheSameInAnyCase()
+    {
+        Rate("general", PathOf("Küste.png").ToUpperInvariant());
+        List(PathOf("Küste.png"));
+
+        await _look.LookAsync();
+
+        _marks.IsStill(PathOf("küste.png")).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData((int)PictureKind.Still, true)]
+    [InlineData((int)PictureKind.Animated, false)]
+    [InlineData((int)PictureKind.NotAPicture, false)]
+    public async Task OnlyAStillPicture_IsNotedAsStill(int kind, bool isStill)
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+        _kinds[path] = (PictureKind)kind;
+
+        await _look.LookAsync();
+
+        _marks.IsStill(path).Should().Be(isStill);
+    }
+
+    // The rating's time may be a fraction of a second away from the file's, and is the only one the library knows it by.
+    [Fact]
+    public async Task WhatWasFound_IsSaidOfTheRating_ByItsOwnSizeAndTime()
+    {
+        var path = PathOf("a.png");
+        var rated = Written.AddMilliseconds(-400);
+        _marks.RateAs(path, new GalleryCheck("general", 0.9, 100, rated, null));
+        List(path);
+
+        await _look.LookAsync();
+
+        _marks.StillBatches.Should().ContainSingle().Which.Should().Equal(new StillFound(path, 100, rated, true));
+        _marks.IsStill(path).Should().BeTrue();
+    }
+
+    // ---------- a file that cannot be told ----------
+
+    [Theory]
+    [InlineData(101, 0)]
+    [InlineData(100, 1)]
+    public async Task AFileThatChangesDuringTheLook_IsNotNoted_AndIsLookedAtByTheNextPass(long length, int ticks)
+    {
+        var (path, other) = (PathOf("a.png"), PathOf("b.png"));
+        Rate("general", path, other);
+        List(path, other);
+        _during = p =>
+        {
+            if (p == path) OnDisk(path, length, Written.AddTicks(ticks));
+        };
+        using var hold = _marks.StillHold = new SemaphoreSlim(0);
+
+        // What is noted of the other one makes one more pass, which may already see this file as it was again.
+        var look = _look.LookAsync();
+        await Wait.Until(() => _marks.StillBatches.Length == 1, "the end of the pass");
+        _marks.StillBatches[0].Select(f => f.Path).Should().Equal(other);
+
+        _during = null;
+        OnDisk(path, 100, Written);
+        hold.Release(10);
+        await look;
+        await _look.LookAsync();
+        _marks.IsStill(path).Should().BeTrue();
+    }
+
+    // The list is from before: what is in the file now was never rated.
+    [Fact]
+    public async Task AFileThatIsAnotherOneThanTheListed_IsNotEvenOpened()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+        OnDisk(path, 5, Written);
+
+        await _look.LookAsync();
+
+        Asked.Should().BeEmpty();
+        _marks.IsStill(path).Should().BeNull();
+        _log.Line(Name + ": done in *").Detail.Should().Be($"{path}: it is another file than the one that was listed");
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeRead_CostsOnlyItself_AndIsTriedByTheNextPass()
+    {
+        var paths = Paths(3);
+        Rate("general", paths);
+        List(paths);
+        _during = p =>
+        {
+            if (p == paths[1]) throw new IOException("the file is in use");
+        };
+
+        await _look.LookAsync();
+        paths.Select(_marks.IsStill).Should().Equal(true, null, true);
+
+        _during = null;
+        await _look.LookAsync();
+        _marks.IsStill(paths[1]).Should().BeTrue();
+        Asked.Count(p => p == paths[0]).Should().Be(1);
+    }
+
+    // ---------- passes ----------
+
+    // A look at the library is a pass. Whatever else was owed would have been before the last one.
+    [Fact]
+    public async Task ChangesDuringAPass_MakeOneMore_AndNotTwo()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+        _hold = new SemaphoreSlim(0);
+        _marks.RaiseChanged();
+        await Wait.Until(() => Asked.Length == 1, "the first pass");
+
+        _marks.RaiseChanged();
+        _list.RaiseChanged();
+        _database.RaiseChanged();
+        var next = _look.LookAsync();
+        (_marks.Reads, next.IsCompleted).Should().Be((1, false), "one pass at a time");
+
+        // What this one notes is a change too.
+        _hold.Release();
+        await next;
+        _marks.Reads.Should().Be(2);
+        await _look.LookAsync();
+        (_marks.Reads, Asked.Length).Should().Be((3, 1));
+    }
+
+    [Fact]
+    public async Task APassThatNotesNothing_MakesNoFurther()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+        _during = _ => throw new IOException("Fixture: never readable.");
+
+        await _look.LookAsync();
+        await _look.LookAsync();
+
+        (_marks.Reads, Asked.Length, _marks.StillBatches.Length).Should().Be((2, 2, 0));
+    }
+
+    [Fact]
+    public async Task WhoeverAsksDuringAPass_WaitsForTheOneThatKnowsWhatIsThereNow()
+    {
+        var (a, b) = (PathOf("a.png"), PathOf("b.png"));
+        Rate("general", a);
+        List(a);
+        _hold = new SemaphoreSlim(0);
+        var first = _look.LookAsync();
+        await Wait.Until(() => Asked.Length == 1, "the first pass");
+
+        List(a, b);
+        Rate("general", b);
+        var second = _look.LookAsync();
+
+        _hold.Release();
+        await first;
+        await Wait.Until(() => Asked.Length == 2, "the second pass");
+        second.IsCompleted.Should().BeFalse();
+        _hold.Release();
+        await second;
+        (_marks.IsStill(a), _marks.IsStill(b)).Should().Be((true, true));
+    }
+
+    [Fact]
+    public async Task WhoeverWaitsNoLonger_StopsOnlyHisWaiting()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+        _hold = new SemaphoreSlim(0);
+        using var cancel = new CancellationTokenSource();
+        var look = _look.LookAsync(cancel.Token);
+        await Wait.Until(() => Asked.Length == 1, "the pass");
+
+        await cancel.CancelAsync();
+
+        await ((Func<Task>)(() => look)).Should().ThrowAsync<OperationCanceledException>();
+        _hold.Release();
+        await Wait.Until(() => _marks.IsStill(path) == true, "the pass, which goes on");
+    }
+
+    // ---------- how ----------
+
+    // Held at the fourth: were there more at once, they would be here too, because nothing keeps them.
+    [Fact]
+    public async Task FourAtOnce_AndTheFirstOfTheListFirst()
+    {
+        var paths = Paths(20);
+        Rate("general", [.. paths.Reverse()]);
+        List(paths);
+        _hold = new SemaphoreSlim(0);
+
+        var look = _look.LookAsync();
+        await Wait.Until(() => Asked.Length == 4, "four looks");
+        Asked.Should().BeEquivalentTo(paths[..4]);
+        _hold.Release(20);
+        await look;
+
+        lock (_gate) _most.Should().Be(4);
+        paths.Select(_marks.IsStill).Should().OnlyContain(s => s == true);
+    }
+
+    // The clock stands still, so only the number decides.
+    [Fact]
+    public async Task FiveHundredAreSavedAtOnce_AndTheRestAtTheEnd()
+    {
+        var paths = Paths(1100);
+        Rate("general", paths);
+        List(paths);
+
+        await _look.LookAsync();
+
+        _marks.StillBatches.Select(b => b.Length).Should().Equal(500, 500, 100);
+        paths.Select(_marks.IsStill).Should().OnlyContain(s => s == true);
+    }
+
+    [Fact]
+    public async Task WhatIsThereTwoSecondsAfterTheLastSave_IsSaved_ThoughOthersAreStillLookedAt()
+    {
+        var paths = Paths(3);
+        Rate("general", paths);
+        List(paths);
+        _hold = new SemaphoreSlim(0);
+        var look = _look.LookAsync();
+        await Wait.Until(() => Asked.Length == 3, "three looks");
+
+        _clock.Advance(TimeSpan.FromSeconds(2));
+        _hold.Release();
+
+        await Wait.Until(() => _marks.StillBatches.Length == 1, "the batch");
+        look.IsCompleted.Should().BeFalse();
+        _hold.Release(2);
+        await look;
+        paths.Select(_marks.IsStill).Should().OnlyContain(s => s == true);
+    }
+
+    [Fact]
+    public async Task BeforeTwoSeconds_NothingIsSavedButAtTheEnd()
+    {
+        var paths = Paths(3);
+        Rate("general", paths);
+        List(paths);
+        _hold = new SemaphoreSlim(0);
+        var look = _look.LookAsync();
+        await Wait.Until(() => Asked.Length == 3, "three looks");
+
+        _clock.Advance(TimeSpan.FromSeconds(2) - TimeSpan.FromTicks(1));
+        _hold.Release(3);
+        await look;
+
+        _marks.StillBatches.Should().ContainSingle().Which.Should().HaveCount(3);
+    }
+
+    /// <summary>Files that count how often one of them is asked for.</summary>
+    private sealed class CountedFiles(GalleryFile[] files) : IReadOnlyList<GalleryFile>
+    {
+        public int Gets { get; private set; }
+
+        public GalleryFile this[int index]
+        {
+            get
+            {
+                Gets++;
+                return files[index];
+            }
+        }
+
+        public int Count => files.Length;
+
+        public IEnumerator<GalleryFile> GetEnumerator() => throw new NotSupportedException("one after the other by its number");
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    // Every change of the library and every focus makes a pass, over a gallery of 30,000 files.
+    [Fact]
+    public async Task TheListIsGoneThroughOnce_AsLongAsItsFilesAreTheSame()
+    {
+        var paths = Paths(1000);
+        var files = new CountedFiles([.. paths.Select(p => File(p))]);
+        _list.Current = FakeGalleryList.StateOf() with { Files = files };
+        await _look.LookAsync();
+        files.Gets.Should().Be(0, "there is nothing to look for");
+
+        Rate("general", paths[7]);
+        _during = _ => throw new IOException("Fixture: never readable.");
+        await _look.LookAsync();
+        var first = files.Gets;
+        first.Should().BeGreaterThanOrEqualTo(1000);
+
+        _list.Current = _list.Current with { Favorites = new HashSet<string>() };
+        await _look.LookAsync();
+        (files.Gets - first).Should().BeLessThan(10);
+
+        _list.Current = _list.Current with { Files = new CountedFiles([.. paths[..7].Select(p => File(p))]) };
+        await _look.LookAsync();
+        Asked.Should().HaveCount(2, "it is not listed any more");
+    }
+
+    // ---------- the library refuses ----------
+
+    [Fact]
+    public async Task ALibraryThatCannotBeRead_IsSaidOnce_AndAskedAgain()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+        _marks.ReadError = new IOException("Fixture: the disk is gone.");
+
+        await _look.LookAsync();
+        await _look.LookAsync();
+        _log.Line("Studio could not find out which rated pictures are still.*").Level.Should().Be(LineLevel.Warning);
+
+        _marks.ReadError = null;
+        await _look.LookAsync();
+        _marks.IsStill(path).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WhatCannotBeSaved_IsSaidOnce_AndLookedAtAgain()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path);
+        List(path);
+        _marks.StillError = new IOException("Fixture: the disk is full.");
+
+        await _look.LookAsync();
+        await _look.LookAsync();
+        _log.Line("Which rated pictures are still could not be saved.*").Level.Should().Be(LineLevel.Warning);
+        _log.Messages.Count(m => m.StartsWith(Name + ": stopped after", StringComparison.Ordinal)).Should().Be(2);
+
+        _marks.StillError = null;
+        await _look.LookAsync();
+        _marks.IsStill(path).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ALibraryThatIsClosedMeanwhile_IsNoFault()
+    {
+        Rate("general", PathOf("a.png"));
+        List(PathOf("a.png"));
+        _marks.StillError = new LibraryNotOpenException("Fixture");
+        await _look.LookAsync();
+
+        _marks.ReadError = new LibraryNotOpenException("Fixture");
+        await _look.LookAsync();
+
+        _log.Log.Lines.Should().NotContain(l => l.Level == LineLevel.Warning || l.Level == LineLevel.Error);
+    }
+
+    // ---------- the end ----------
+
+    [Fact]
+    public async Task Disposed_ItListensToNobody_AndAPassEndsWithoutANote()
+    {
+        var paths = Paths(10);
+        Rate("general", paths);
+        List(paths);
+        (_list.Listeners, _marks.Listeners, _database.ChangedSubscribers).Should().Be((1, 1, 1));
+        _hold = new SemaphoreSlim(0);
+        var look = _look.LookAsync();
+        await Wait.Until(() => Asked.Length == 4, "the pass");
+
+        _look.Dispose();
+        (_list.Listeners, _marks.Listeners, _database.ChangedSubscribers).Should().Be((0, 0, 0));
+        _hold.Release(100);
+        await look;
+
+        Asked.Should().HaveCount(4, "the others are not begun");
+        _marks.StillBatches.Should().BeEmpty();
+        _log.Line(Name + ": stopped after *");
+
+        await _look.LookAsync();
+        _marks.Reads.Should().Be(1);
+    }
+
+    // ---------- the log ----------
+
+    [Fact]
+    public async Task TheLog_HasTheNumbers_AndTheFilesOnlyInTheDetail()
+    {
+        var paths = Paths(6);
+        Rate("general", paths);
+        List(paths);
+        (_kinds[paths[0]], _kinds[paths[1]]) = (PictureKind.Animated, PictureKind.NotAPicture);
+        _during = p =>
+        {
+            if (p == paths[5]) throw new IOException("the file is in use");
+        };
+
+        await _look.LookAsync();
+
+        // One more pass follows, because something was noted: it is about the one that could not be read.
+        _log.Log.Lines.First(l => l.Message == Name + ": started").Detail.Should().Be("6 pictures");
+        var end = _log.Log.Lines.First(l => l.Message.StartsWith(Name + ": done in", StringComparison.Ordinal));
+        end.Message.Should().EndWith("(3 still, 2 not still, 1 could not be read)");
+        (end.Level, end.Detail).Should().Be((LineLevel.Info, $"{paths[5]}: the file is in use"));
+        _log.NoMessageHolds("p000", "general", "in use");
+    }
+
+    [Fact]
+    public async Task APassWithNothingToLookAt_LogsNothing()
+    {
+        var path = PathOf("a.png");
+        _marks.RateAs(path, new GalleryCheck("general", 0.9, 100, Written, true));
+        List(path, PathOf("b.png"));
+
+        await _look.LookAsync();
+
+        _marks.Reads.Should().Be(1);
+        _log.Messages.Should().BeEmpty();
+    }
+
+    // Every focus of the window makes passes, and a file that is locked for hours would fill the console.
+    [Fact]
+    public async Task TheSameFileThatCannotBeReadAgain_IsOfUseOnlyToFindAFault()
+    {
+        var (a, b) = (PathOf("a.png"), PathOf("b.png"));
+        Rate("general", a);
+        List(a, b);
+        _during = _ => throw new IOException("the file is in use");
+
+        await _look.LookAsync();
+        await _look.LookAsync();
+        Rate("general", b);
+        await _look.LookAsync();
+
+        _log.Log.Lines.Where(l => l.Message.Contains("done in")).Select(l => l.Level).Should().Equal(LineLevel.Info, LineLevel.Debug, LineLevel.Info);
+    }
+
+    // ---------- on real files ----------
+
+    [Fact]
+    public async Task RealFiles_AreToldApart()
+    {
+        _look.Dispose(); // It would answer for made-up files.
+        using var fixture = new GalleryFixture();
+        var still = fixture.Picture("still.png");
+        var animated = Path.Combine(fixture.Root, "animated.gif");
+        System.IO.File.WriteAllBytes(animated, AnimatedFiles.Gif(frames: 2));
+        var gone = PathOf("gone.png");
+        foreach (var path in new[] { still, animated }) _marks.Rate(path, "general", isStill: null);
+        Rate("general", gone);
+        _list.Current = FakeGalleryList.StateOf([.. GalleryFiles.Read([fixture.Root]).Files, File(gone)]);
+        using var look = new StillLook(_list, _marks, _database, _clock, _log.For<StillLook>());
+
+        // A virus scanner may hold a file that was just written: then the next pass reads it.
+        await Wait.Until(() =>
+        {
+            _marks.RaiseChanged();
+            return _marks.IsStill(still) is not null && _marks.IsStill(animated) is not null;
+        }, "the look at both");
+
+        (_marks.IsStill(still), _marks.IsStill(animated), _marks.IsStill(gone)).Should().Be((true, false, null));
+    }
+}

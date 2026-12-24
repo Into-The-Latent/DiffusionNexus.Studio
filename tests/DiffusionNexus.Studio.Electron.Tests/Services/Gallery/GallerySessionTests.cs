@@ -24,6 +24,7 @@ public sealed partial class GallerySessionTests : IDisposable
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly ManualClock _clock = new(LocalNoon);
     private readonly GalleryTagIndex _index;
+    private readonly FakeStillLook _stills = new();
     private readonly GalleryList _list;
     private readonly GallerySession _session;
 
@@ -46,7 +47,7 @@ public sealed partial class GallerySessionTests : IDisposable
     }
 
     private GallerySession NewSession(IGalleryList list) =>
-        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, _clock, _log.For<GallerySession>());
+        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _stills, _database, _mode, _clock, _log.For<GallerySession>());
 
     private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
@@ -1940,7 +1941,7 @@ public sealed partial class GallerySessionTests : IDisposable
         TenFiles();
         var clock = new HeldClock();
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _stills, _database, _mode, clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
         var before = session.View;
@@ -3074,7 +3075,7 @@ public sealed partial class GallerySessionTests : IDisposable
         _mode.Mode = ContentMode.Sfw;
         var marks = new WatchedMarks(_marks);
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _index, _database, _mode, _clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _index, _stills, _database, _mode, _clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
         var item = session.View!.Items.Single();

@@ -87,6 +87,16 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         }
     }
 
+    /// <summary>This very rating, whatever is on the disk.</summary>
+    public void RateAs(string path, GalleryCheck check)
+    {
+        lock (_gate)
+        {
+            _checks[path] = check;
+            _numbers[path] = ++_lastNumber;
+        }
+    }
+
     /// <summary>A rating as <see cref="Rate"/> makes it, with these tags.</summary>
     public void RateWith(string path, string label, params string[] tags)
     {

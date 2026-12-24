@@ -386,7 +386,7 @@ public sealed partial class GallerySessionTests
         TaggedFiles();
         var clock = new HeldClock();
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _stills, _database, _mode, clock);
         await session.StartAsync();
         await session.ShowTagsAsync(true);
         await Wait.Until(() => session.View!.Tags.Status == GalleryTagsStatus.Known, "the tags");
@@ -519,7 +519,7 @@ public sealed partial class GallerySessionTests
         var opening = new FakeStudioDatabase { Status = DatabaseStatus.Opening };
         using var index = new GalleryTagIndex(_marks, opening);
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, index, _database, _mode, _clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, index, _stills, _database, _mode, _clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "the ratings");
         await session.TickAsync("smile", true);

@@ -190,6 +190,26 @@ public class DependencyInjectionTests
         (marks.AllTagsReads.Length, marks.Listeners).Should().Be((0, 0));
     }
 
+    // #101: the first window that opens the Gallery makes it, and nothing is looked at before the files are read.
+    [Fact]
+    public void The_look_for_still_pictures_is_there_with_the_first_gallery_window_and_not_before()
+    {
+        var marks = new Support.FakeGalleryMarks();
+        using var provider = BuildAppContainer(out var folder, s => s.AddSingleton<IGalleryMarks>(marks));
+        provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Gallery.IGalleryList>();
+        marks.Listeners.Should().Be(0);
+
+        using var window = provider.CreateScope();
+        window.ServiceProvider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Gallery.GallerySession>();
+        using var second = provider.CreateScope();
+        second.ServiceProvider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Gallery.GallerySession>();
+
+        (marks.Listeners, marks.Reads).Should().Be((1, 0), "one for the whole app");
+        provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Gallery.Tagging.IStillLook>()
+            .Should().BeOfType<DiffusionNexus.Studio.Electron.Services.Gallery.Tagging.StillLook>();
+        Directory.Exists(folder).Should().BeFalse();
+    }
+
     // #82: neither the model nor ONNX Runtime is touched, and no folder is made for it.
     [Fact]
     public void The_picture_checks_resolve_as_one_idle_singleton()
