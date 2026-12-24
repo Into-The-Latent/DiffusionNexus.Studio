@@ -665,6 +665,7 @@ index file, and reading writes nothing into them.
     animated pictures out, as it leaves out videos: they stay not checked, and blurred in SFW mode. `AnimatedPicture` asks what is in the file, never its name: more
     than one frame (GIF, WebP), or an `acTL` chunk before the first `IDAT` (PNG: Skia shows one picture, the browser plays it). They have their own count and sentence,
     and an older rating of such a file is left as it is. **A format added to `DatasetFiles.ImageExtensions` needs an answer there.**
+    When nothing else is left, the run ends before the tagger is fetched or loaded: it looks for the first picture that may be a still one (mostly the very first file).
   - **Saved is the file that was seen:** its size and time are read before and after the tagger looked, never taken from the list. A file that changed
     meanwhile, or cannot be read, is only counted, named in the run's last line of the log, and tried by the next run.
   - A batch is 25 pictures or 10 seconds (`IGalleryMarks.SaveChecksAsync`: the whole row and its tags are replaced, marks never touched), and the last one is
@@ -681,9 +682,10 @@ index file, and reading writes nothing into them.
     the queue says the file is, then in the folder, also under a name with a suffix. A stop pauses the download, a start continues it.
     - **A job that left the queue's list was not cancelled by that alone:** "Clear list" takes a finished one out while the other still loads. Its file decides, looked
       at once (361 MB).
-    - **A file that cannot be read right now is no damaged one:** nothing is fetched, and the run ends with a sentence that says so. Only a file of another size or hash
+    - **A file that cannot be read right now is no damaged one:** nothing is fetched, and the run ends with a sentence that says so and names the console, which has the file. Only a file of another size or hash
       is fetched again.
-    - However a run ends while it waits for the queue, what it asked for is paused; the next start continues it.
+    - However a run ends while it waits for the queue, what it asked for is paused; the next start continues it. An error of the pausing is a warning and never takes the place of
+      why it ended.
     - A start tells every job to go on, not only a paused one: a transfer that is still ending after a pause says that it runs.
   - **ONNX Runtime is touched only in `OnnxPictureTagger` and `TaggerRuntime`,** behind `IPictureTagger`. **Only `TaggerRuntime.Open` makes a session,** and there is no
     `TaggerRuntime` without the telemetry having been switched off. The processor alone, half of its threads, which do not spin; the model is unloaded

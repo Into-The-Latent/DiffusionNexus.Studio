@@ -285,10 +285,19 @@ real download (it was over in 13 s; tests on a stand-in for the queue hold both)
 6. A test's name promised that the threads do not spin; it holds that the setting is among those that are passed.
 7. `SdkFileTransportTests.Fetch_WhileTheJobsEarlierTransferStillRuns…` (#43) gave the first transfer 20 times 20 ms and failed on a busy PC. It waits for that transfer now.
 
+### Review round 3 (2026-12-24)
+
+1. The sentence about the tagger's files that cannot be read says that the console has the name.
+2. **With nothing but animated pictures left, every run looked at the tagger's 361 MB and loaded it,** or even fetched it, to end with "0 of 3 pictures checked." It looks first
+   whether one of the pictures may be a still one, and ends there when none is. What this look found is not kept for the run: a download may lie between.
+3. The pausing after an unexpected error had no test. An error of the pausing itself is only a warning.
+4. A comment said that a drive that cannot be asked is told apart from a file that is not there. It is not.
+
 ### Known limits
 
 - **A rating the import brought over from the old app for an animated file is that of its first frame,** and SFW mode believes it.
 - A picture on a drive that does not answer holds the run, and its stop, until Windows gives up.
 - A file that is no picture is tried again by every run.
-- An animated picture is opened again by every run, which costs next to nothing.
+- An animated picture is opened again by every run, for its header or its frames. When nothing else is left, that is all a run does: the tagger is neither fetched nor
+  loaded. With one other picture among them, also one that can never be read, every run looks at the tagger's files and loads it (about two seconds).
 - A damaged file of the tagger stays beside the new one, which gets a suffix: the queue never writes over a file, and nothing deletes in that folder.
