@@ -38,7 +38,7 @@ public abstract class DownloadQueueRandomOperationTests
         var listFile = Path.Combine(data, "downloads.json");
         var replay = new KillReplay(root, loras, listFile);
         var refusing = false;
-        var refusedByOthers = 0; // the saves that began and did not end well (one under way counts too)
+        var saveOpen = false; // the last save of the list began and has not ended well: it is under way, or it was refused
         var away = false;
         var log = new List<string>();
         var broken = new List<string>();
@@ -74,10 +74,11 @@ public abstract class DownloadQueueRandomOperationTests
         // A pause the user pressed on a job that ran or waited, whose save went through: it must hold from now on. Then a kill
         // point right after the press (the transfer may still be unwinding). A job whose Remove was pressed is left out: while
         // its removal runs, a pause does nothing (and its row looks the same). A real program may refuse its save too: a virus
-        // scanner, set on the list by the kill points' own reads (#102).
-        void Paused(DownloadJob? before, bool saving, int refusedBefore)
+        // scanner, set on the list by the kill points' own reads (#102). Saves come one at a time, so a flag says how the last one
+        // ended; while one is under way the pause is left out too.
+        void Paused(DownloadJob? before, bool saving)
         {
-            if (saving && Volatile.Read(ref refusedByOthers) <= refusedBefore && before is not null && !Busy(adding, before.Request.Key) && !removePressed.Contains(before.Id)
+            if (saving && !Volatile.Read(ref saveOpen) && before is not null && !Busy(adding, before.Request.Key) && !removePressed.Contains(before.Id)
                 && (before.State == DownloadState.Queued || (before.State == DownloadState.Running && !before.HandingOver)))
             {
                 replay.Paused(before.Id, before.Request.Key);
@@ -99,7 +100,7 @@ public abstract class DownloadQueueRandomOperationTests
                 Reachable = _ => !Volatile.Read(ref away),
                 Saved = _ =>
                 {
-                    Interlocked.Decrement(ref refusedByOthers);
+                    Volatile.Write(ref saveOpen, false);
                     lock (disk)
                         Moment();
                 },
@@ -110,7 +111,7 @@ public abstract class DownloadQueueRandomOperationTests
                         throw new IOException("Studio was killed.");
                     if (Volatile.Read(ref refusing))
                         throw new IOException("Another program holds the list.");
-                    Interlocked.Increment(ref refusedByOthers);
+                    Volatile.Write(ref saveOpen, true);
                 },
             });
 
@@ -173,9 +174,9 @@ public abstract class DownloadQueueRandomOperationTests
                                 return "pause nothing";
 
                             var before = queue.Current.Jobs.FirstOrDefault(j => j.Id == pick.Id);
-                            var (saving, refusedBefore) = (!Volatile.Read(ref refusing), Volatile.Read(ref refusedByOthers));
+                            var saving = !Volatile.Read(ref refusing);
                             queue.Pause(pick.Id);
-                            Paused(before, saving, refusedBefore);
+                            Paused(before, saving);
                             lock (disk)
                                 Moment();
                             return $"pause {pick.Request.Key}";
@@ -193,10 +194,10 @@ public abstract class DownloadQueueRandomOperationTests
                         case 4:
                         {
                             var before = queue.Current.Jobs;
-                            var (saving, refusedBefore) = (!Volatile.Read(ref refusing), Volatile.Read(ref refusedByOthers));
+                            var saving = !Volatile.Read(ref refusing);
                             queue.PauseAll();
                             foreach (var job in before)
-                                Paused(job, saving, refusedBefore);
+                                Paused(job, saving);
                             lock (disk)
                                 Moment();
                             return "pause all";
