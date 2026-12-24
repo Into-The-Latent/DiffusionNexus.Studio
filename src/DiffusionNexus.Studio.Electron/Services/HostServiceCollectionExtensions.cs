@@ -63,6 +63,9 @@ public static class HostServiceCollectionExtensions
         // The tags of the checked pictures (#83), in memory for the filter by tags. Resolving it reads nothing: the first window that needs it does.
         services.AddSingleton<IGalleryTagIndex, GalleryTagIndex>();
 
+        // Which rated pictures are still (#101). Made by the first window that opens the Gallery, and from then on it follows the files and the ratings.
+        services.AddSingleton<IStillLook, StillLook>();
+
         // "Check my pictures" (#82): one run for the whole app, and Studio's own tagger behind it. Resolving them loads and fetches nothing.
         services.AddSingleton<IPictureTagger, OnnxPictureTagger>();
         services.AddSingleton<ITaggerFiles, TaggerFiles>();

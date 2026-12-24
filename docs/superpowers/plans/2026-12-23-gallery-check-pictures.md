@@ -296,6 +296,7 @@ real download (it was over in 13 s; tests on a stand-in for the queue hold both)
 ### Known limits
 
 - **A rating the import brought over from the old app for an animated file is that of its first frame,** and SFW mode believes it.
+  Closed by #101: a safe rating counts only for a picture that is known to be still.
 - A picture on a drive that does not answer holds the run, and its stop, until Windows gives up.
 - A file that is no picture is tried again by every run.
 - An animated picture is opened again by every run, for its header or its frames. When nothing else is left, that is all a run does: the tagger is neither fetched nor

@@ -230,6 +230,14 @@ public class StudioLogProviderTests
         _log.Lines.Skip(1).Select(l => (l.Level, l.Message)).Should().Equal((LineLevel.Info, "Reading: stopped after 0.0 s"));
     }
 
+    [Fact]
+    public void AStepThatIsStoppedAgainAndAgain_CanSaySoAtDebug()
+    {
+        Logger().Step("Reading", clock: _clock).Stopped("3 files", level: LogLevel.Debug);
+
+        (_log.Lines[^1].Level, _log.Lines[^1].Message).Should().Be((LineLevel.Debug, "Reading: stopped after 0.0 s (3 files)"));
+    }
+
     private static IOException Thrown(string message)
     {
         try

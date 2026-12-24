@@ -78,6 +78,9 @@ namespace DiffusionNexus.Studio.Data.Store.Migrations
                     b.Property<long>("FileSize")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("IsStill")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("PathKey")
                         .IsRequired()
                         .HasMaxLength(1000)

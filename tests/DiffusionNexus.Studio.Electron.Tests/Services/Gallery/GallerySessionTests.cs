@@ -24,6 +24,7 @@ public sealed partial class GallerySessionTests : IDisposable
     private readonly FakeContentModeService _mode = new() { Mode = ContentMode.Nsfw };
     private readonly ManualClock _clock = new(LocalNoon);
     private readonly GalleryTagIndex _index;
+    private readonly FakeStillLook _stills = new();
     private readonly GalleryList _list;
     private readonly GallerySession _session;
 
@@ -46,7 +47,7 @@ public sealed partial class GallerySessionTests : IDisposable
     }
 
     private GallerySession NewSession(IGalleryList list) =>
-        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, _clock, _log.For<GallerySession>());
+        new(list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _stills, _database, _mode, _clock, _log.For<GallerySession>());
 
     private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
@@ -1940,7 +1941,7 @@ public sealed partial class GallerySessionTests : IDisposable
         TenFiles();
         var clock = new HeldClock();
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _stills, _database, _mode, clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
         var before = session.View;
@@ -2721,6 +2722,117 @@ public sealed partial class GallerySessionTests : IDisposable
         if (mode == ContentMode.Sfw) Shown.Should().Equal("marked.png", "sensitive.png", "new.png", "clip.mp4", "other.png");
     }
 
+    // ---------- a rating of the first frame alone (#101) ----------
+
+    /// <summary>One picture with this rating, one that says "dog" of it, and what is known of whether it is still.</summary>
+    private async Task<GalleryItem> RatedAsync(string label, bool? isStill, ContentMode mode = ContentMode.Sfw)
+    {
+        var path = _fixture.Picture("a.png");
+        _marks.RateWith(path, label, "dog");
+        _marks.Rate(path, label, isStill);
+        _mode.Mode = mode;
+        await StartedAsync();
+        return Item("a.png");
+    }
+
+    private async Task FoundAsync(GalleryItem item, bool isStill) =>
+        await _marks.SetStillAsync([new StillFound(item.Key, item.File.Media.Length, item.File.Media.LastWriteUtc, isStill)]);
+
+    [Theory]
+    [InlineData("general", null)]
+    [InlineData("general", false)]
+    [InlineData("sensitive", null)]
+    public async Task ASafeRating_OfAPictureNotKnownToBeStill_IsNone(string label, bool? isStill)
+    {
+        var item = await RatedAsync(label, isStill);
+
+        item.Verdict.Should().Be(new GalleryVerdict(false, GalleryVerdictSource.NotChecked, null));
+        (item.IsBlurred, item.Check, _session.View!.PicturesNotChecked, _session.View.Blurred).Should().Be((true, null, 1, 1));
+        await _session.LoadTagsAsync(item);
+        item.Tags.Should().BeEmpty("they are of its first frame");
+        _marks.TagReads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ASafeRating_OfAStillPicture_CountsAsBefore()
+    {
+        var item = await RatedAsync("general", true);
+
+        item.Verdict.Should().Be(new GalleryVerdict(false, GalleryVerdictSource.Tagger, "general"));
+        (item.IsBlurred, _session.View!.PicturesNotChecked).Should().Be((false, 0));
+        await _session.LoadTagsAsync(item);
+        item.Tags!.Select(t => t.Name).Should().Equal("dog");
+    }
+
+    // One frame that is NSFW makes the file NSFW, whatever the others are, and from the first moment.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task AnNsfwRating_CountsForEveryPicture(bool? isStill)
+    {
+        var item = await RatedAsync("explicit", isStill);
+
+        (item.Verdict.IsNsfw, _session.View!.Shown.Count, _session.View.HiddenBySfw, _session.View.PicturesNotChecked).Should().Be((true, 0, 1, 0));
+        await _session.LoadTagsAsync(item);
+        item.Tags!.Select(t => t.Name).Should().Equal("dog");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheGrid_FollowsWhatTheLookFound(bool isStill)
+    {
+        var item = await RatedAsync("general", null);
+        item.IsBlurred.Should().BeTrue();
+        var reads = _marks.Reads;
+
+        await FoundAsync(item, isStill);
+
+        // The answer of the first read is there when the next one has begun: they run one after the other.
+        await Wait.Until(() => _marks.Reads > reads, "the read");
+        _marks.RaiseChanged();
+        await Wait.Until(() => _marks.Reads > reads + 1, "the next read");
+        (item.IsBlurred, _session.View!.PicturesNotChecked, _session.View.Blurred).Should().Be(isStill ? (false, 0, 0) : (true, 1, 1));
+    }
+
+    [Theory]
+    [InlineData("general", null)]
+    [InlineData("general", false)]
+    [InlineData("general", true)]
+    [InlineData("explicit", null)]
+    [InlineData("explicit", false)]
+    public async Task TheUsersMark_WinsWhateverIsKnownOfThePicture(string label, bool? isStill)
+    {
+        var item = await RatedAsync(label, isStill);
+
+        await _session.MarkAsync([item], false);
+        (item.Verdict, item.IsBlurred, _session.View!.Shown.Count).Should().Be((new GalleryVerdict(false, GalleryVerdictSource.Mark, null), false, 1));
+
+        await _session.MarkAsync([item], true);
+        (item.Verdict.IsNsfw, _session.View!.Shown.Count).Should().Be((true, 0));
+    }
+
+    // The pass over an imported library announces itself every 500 files: what counted before keeps its tags, and nothing is arranged anew.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThatAnNsfwPictureWasLookedAt_ChangesNothingAboutIt(bool isStill)
+    {
+        var item = await RatedAsync("explicit", null, ContentMode.Nsfw);
+        await _session.LoadTagsAsync(item);
+        var (tags, view, arrangements, reads) = (item.Tags, _session.View, _session.Arrangements, _marks.Reads);
+
+        await FoundAsync(item, isStill);
+        await Wait.Until(() => _marks.Reads > reads, "the read");
+        _marks.RaiseChanged();
+        await Wait.Until(() => _marks.Reads > reads + 1, "the next read, so the first one's answer was taken");
+
+        (_marks.IsStill(item.Key), _session.Arrangements).Should().Be((isStill, arrangements));
+        item.Tags.Should().BeSameAs(tags);
+        _session.View.Should().BeSameAs(view);
+        _marks.TagReads.Should().Be(1);
+    }
+
     // SFW mode shows nothing then, and the viewer may still hold a picture: nobody can say that it is only not checked.
     [Fact]
     public async Task WhileTheLibraryCannotBeAsked_NothingIsBlurred_AndThenAtOnce()
@@ -3074,7 +3186,7 @@ public sealed partial class GallerySessionTests : IDisposable
         _mode.Mode = ContentMode.Sfw;
         var marks = new WatchedMarks(_marks);
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _index, _database, _mode, _clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), marks, _index, _stills, _database, _mode, _clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "what the library knows");
         var item = session.View!.Items.Single();
@@ -3114,6 +3226,10 @@ public sealed partial class GallerySessionTests : IDisposable
         public Task<GalleryTagsRead> GetTagsAfterAsync(int afterCheckId, CancellationToken ct = default) => inner.GetTagsAfterAsync(afterCheckId, ct);
 
         public Task SaveChecksAsync(IReadOnlyCollection<PictureCheck> checks, CancellationToken ct = default) => inner.SaveChecksAsync(checks, ct);
+
+        public Task SetStillAsync(IReadOnlyCollection<StillFound> found, CancellationToken ct = default) => inner.SetStillAsync(found, ct);
+
+        public Task<RatingsNotLookedAt> GetNotLookedAtAsync(CancellationToken ct = default) => inner.GetNotLookedAtAsync(ct);
 
         private sealed class Watched(IReadOnlyDictionary<string, GalleryCheck> inner, Action asked) : IReadOnlyDictionary<string, GalleryCheck>
         {

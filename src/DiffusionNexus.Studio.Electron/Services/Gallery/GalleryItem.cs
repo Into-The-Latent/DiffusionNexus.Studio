@@ -23,7 +23,7 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     private volatile bool _sizeAsked;
 
     /// <summary>What Studio knows about the file (#75).</summary>
-    /// <param name="Check">The tagger's rating, when it is about the file as it is now.</param>
+    /// <param name="Check">The tagger's rating, when it counts for the file as it is now (<see cref="GalleryNsfwRules.Counts"/>).</param>
     private sealed record Judged(GalleryCheck? Check, GalleryVerdict Verdict, string? WhyNotKnown, IReadOnlyList<GalleryTag>? Tags);
 
     // Replaced as one value too, by the session alone.
@@ -65,10 +65,10 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     /// <summary>Null when the library was asked: without it the verdict only says what the user has just asked for, or nothing.</summary>
     public string? WhyNotKnown => Volatile.Read(ref _judged).WhyNotKnown;
 
-    /// <summary>What the tagger saw, strongest first; empty for a file it never saw as it is now; null while that is not known.</summary>
+    /// <summary>What the tagger saw, strongest first; empty for a file without a rating that counts; null while that is not known.</summary>
     public IReadOnlyList<GalleryTag>? Tags => Volatile.Read(ref _judged).Tags;
 
-    /// <summary>The rating <see cref="Tags"/> belong to; null when there is none for the file as it is now.</summary>
+    /// <summary>The rating <see cref="Tags"/> belong to; null when none counts for the file as it is now.</summary>
     internal GalleryCheck? Check => Volatile.Read(ref _judged).Check;
 
     /// <summary>Judges the file. Only the session calls it, which knows the mark that counts. True: something about it is different now.</summary>
@@ -78,9 +78,14 @@ public sealed class GalleryItem(GalleryFile file, DatasetMediaKeys keys) : IView
     internal bool Judge(GalleryKnowledge? known, string? whyNotKnown, bool? mark)
     {
         var media = File.Media;
-        var check = known?.Checks.GetValueOrDefault(media.Path) is { } found && GalleryNsfwRules.Belongs(found, media) ? found : null;
+        var check = known?.Checks.GetValueOrDefault(media.Path) is { } found && GalleryNsfwRules.Counts(found, media) ? found : null;
         return Replace((Check: check, Verdict: GalleryNsfwRules.Judge(media, check, mark), Why: whyNotKnown), static (before, now) =>
-            new Judged(now.Check, now.Verdict, now.Why, now.Why is not null ? null : now.Check is null ? [] : now.Check == before.Check ? before.Tags : null));
+        {
+            // That Studio has found out meanwhile whether the picture is still makes no other rating of it (#101): one that says NSFW counted before,
+            // and keeps its tags.
+            var rating = before.Check is { } was && now.Check == was with { IsStill = now.Check?.IsStill } ? was : now.Check;
+            return new Judged(rating, now.Verdict, now.Why, now.Why is not null ? null : rating is null ? [] : rating == before.Check ? before.Tags : null);
+        });
     }
 
     /// <summary>Not when the file has another rating by now.</summary>

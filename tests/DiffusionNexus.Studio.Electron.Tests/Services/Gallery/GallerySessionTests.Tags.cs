@@ -51,6 +51,38 @@ public sealed partial class GallerySessionTests
 
     private void SaveOver(string title) => File.WriteAllText(Path.Combine(_fixture.Root, title), "another picture");
 
+    // ---------- a rating of the first frame alone (#101) ----------
+
+    // Tags of a rating that does not count would be those of a frame nobody may rely on.
+    [Fact]
+    public async Task TagsCount_WhereTheRatingCounts_AndComeWithWhatTheLookFinds()
+    {
+        TaggedFiles();
+        var (sea, hill, night) = (Path.Combine(_fixture.Root, "sea.png"), Path.Combine(_fixture.Root, "hill.png"), Path.Combine(_fixture.Root, "night.png"));
+        _marks.Rate(sea, "general", isStill: null);
+        _marks.Rate(hill, "sensitive", isStill: false);
+        _marks.Rate(night, "explicit", isStill: null);
+        await StartedAsync();
+        await _session.ShowTagsAsync(true);
+        await Wait.Until(() => _session.View!.Tags.Status == GalleryTagsStatus.Known, "the tags");
+
+        Rows.Should().Equal("nude 2", "long_hair 1", "smile 1");
+        await Tick("long_hair");
+        Shown.Should().Equal("night.png");
+
+        var file = Item("sea.png").File.Media;
+        var reads = _marks.AllTagsReads.Length;
+        await _marks.SetStillAsync([new StillFound(sea, file.Length, file.LastWriteUtc, true)]);
+        await Wait.Until(() => Shown.Count() == 2, "the picture that is still");
+        Shown.Should().Equal("sea.png", "night.png");
+        Rows.Should().Equal("* long_hair 2", "smile 2", "beach 1", "nude 1");
+
+        // The rating has kept its number: there is nothing new to read.
+        await Wait.Until(() => _marks.AllTagsReads.Length > reads, "the index' look at what is new");
+        _marks.AllTagsReads[^1].Should().Be(_marks.AllTagsReads.Max()).And.BeGreaterThan(0);
+        (await _marks.GetTagsAfterAsync(_marks.AllTagsReads[^1])).Files.Should().BeEmpty();
+    }
+
     // ---------- the filter ----------
 
     [Fact]
@@ -386,7 +418,7 @@ public sealed partial class GallerySessionTests
         TaggedFiles();
         var clock = new HeldClock();
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _database, _mode, clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, _index, _stills, _database, _mode, clock);
         await session.StartAsync();
         await session.ShowTagsAsync(true);
         await Wait.Until(() => session.View!.Tags.Status == GalleryTagsStatus.Known, "the tags");
@@ -519,7 +551,7 @@ public sealed partial class GallerySessionTests
         var opening = new FakeStudioDatabase { Status = DatabaseStatus.Opening };
         using var index = new GalleryTagIndex(_marks, opening);
         using var session = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, index, _database, _mode, _clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, index, _stills, _database, _mode, _clock);
         await session.StartAsync();
         await Wait.Until(() => session.View!.Knowledge.IsKnown, "the ratings");
         await session.TickAsync("smile", true);

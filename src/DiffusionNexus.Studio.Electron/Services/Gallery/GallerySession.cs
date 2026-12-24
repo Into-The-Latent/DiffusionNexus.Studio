@@ -8,6 +8,7 @@ using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 
@@ -110,7 +111,7 @@ public sealed record GalleryAdded(string Message, IReadOnlyList<string> Problems
 /// </summary>
 public sealed class GallerySession(
     IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews,
-    IGalleryMarks marks, IGalleryTagIndex tagIndex, IStudioDatabase database, IContentModeService modes, TimeProvider clock,
+    IGalleryMarks marks, IGalleryTagIndex tagIndex, IStillLook stills, IStudioDatabase database, IContentModeService modes, TimeProvider clock,
     ILogger<GallerySession>? logger = null) : IDisposable
 {
     /// <summary>Why favorites could not be saved, while one of the files is hidden by SFW mode: no name and no path.</summary>
@@ -120,6 +121,10 @@ public sealed class GallerySession(
 
     /// <summary>The waits before a failed read of an open library is tried again, as Browse Civitai does.</summary>
     internal static readonly TimeSpan[] RetryWaits = [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
+
+    // Nobody here calls it. That it is there is enough (#101): it exists from the first Gallery window on, and finds out by itself which rated
+    // pictures are still. What it finds comes back as a change of the library.
+    private readonly IStillLook _stills = stills;
 
     private readonly Lock _gate = new();
 

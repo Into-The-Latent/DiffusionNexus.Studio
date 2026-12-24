@@ -64,7 +64,7 @@ public readonly record struct UnreadFolders(int GalleryFolders, int Inside)
 }
 
 /// <summary>What a run would do, for the question before it.</summary>
-/// <param name="Unchecked">The pictures nobody has checked, or that changed since.</param>
+/// <param name="Unchecked">The pictures without a rating that counts: nobody has checked them, or they changed since.</param>
 /// <param name="All">All pictures of the gallery folders.</param>
 /// <param name="BytesToFetch">How much of the tagger has to be downloaded first; 0: it is there.</param>
 public sealed record PictureCheckPlan(int Unchecked, int All, long BytesToFetch)

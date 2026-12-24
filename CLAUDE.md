@@ -469,6 +469,11 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     value where case is gone already.
   - **`GalleryChecks.Id` only ever rises** (AUTOINCREMENT, and a new check is a new row): the filter by tags reads what is new by it (#83).
   - The label is stored as the tagger wrote it. What it means is `GalleryNsfwRules`' answer at every read, never stored.
+  - **`GalleryChecks.IsStill`** (#101): whether the rated file is a still picture. Null: nobody has looked, as every rating the import brings. False: it moves, or it is no
+    picture Studio can tell. It is on the rating's row because it is about the file as that row has it. `SaveChecksAsync` writes true (the tagger is shown still pictures only),
+    and `SetStillAsync` is the only other writer: on the row of that very size and time, only where it is null, and **never a new row**, or the filter by tags would read it again.
+    **What is noted is final for that rating:** a file Studio cannot read as a picture is false too, and never looked at again until it changes or the tagger rates it. A safe rating of it never
+    counts, so it stays "not checked".
   - Every call throws `LibraryNotOpenException` while the library is not ready. "Nothing is known" would be the wrong answer.
 - **One list of cards** (`ILoraCardList`, singleton, `Services/Library/`, #29): the only caller of
   `ILoraLibrary.GetCardsAsync`. The LoRA Viewer and the search both read it, unfiltered; each applies the content mode.
@@ -600,13 +605,35 @@ index file, and reading writes nothing into them.
   - The layout (`galleryLayout`: Showcase, Grid, Masonry) saves itself on change; one that cannot be saved is used all the same, and the page says so.
     A name this build does not know is Showcase. In Masonry the slider is the least column width.
 - **What is NSFW** (#75, plan `docs/superpowers/plans/2026-12-22-gallery-sfw-marks.md`) is `GalleryNsfwRules.Judge` (Core): the
-  user's mark, else a rating that still belongs to the file (same size, last-write time within one second; "general" and
-  "sensitive" are safe, anything else is not), else **not checked, which counts as safe. That last rule is one constant,
-  `UncheckedIsNsfw`,** and it stays false: the owner's answer was to blur such a file, not to hide it (#89, next point). A video has no
+  user's mark, else a rating that counts ("general" and "sensitive" are safe, anything else is not), else **not checked, which counts as safe. That last rule is one constant,
+  `UncheckedIsNsfw`,** and it stays false: the owner's answer was to blur such a file, not to hide it (#89, below). A video has no
   rating, only a mark.
+  - **A rating counts (`GalleryNsfwRules.Counts`, #101)** when it belongs to the file (`Belongs`: same size, last-write time within one second, never a video) **and says NSFW, or the
+    file is known to be a still picture.** A tagger sees the first frame alone: "NSFW" of one frame is true of the file, "safe" is not. While nobody has looked, "safe" does not count.
+    **Whoever asks whether a file has a rating asks `Counts`**, never `Belongs`: the badge, the blur, the tags and both numbers of unchecked pictures are then of the same files.
+- **Which rated pictures are still** (#101, plan `docs/superpowers/plans/2026-12-24-gallery-animated-imported-ratings.md`) `StillLook` finds out, a singleton in
+  `Services/Gallery/Tagging/`: one look per rated file, for the ratings the import from the old app brought, and those from before #101. Nothing on the screen says so; the log has a step.
+  - Nobody starts it: `GallerySession` takes it as a dependency, so it is there from the first Gallery window on and never at the start of the app. From then on it follows the list, the
+    ratings and the library.
+  - **One pass at a time, and at most one after it.** A pass that notes something raises `IGalleryMarks.Changed`, so one more follows. One that notes nothing must raise nothing: a file that
+    can never be read would keep it going for ever.
+  - **An idle pass reads no rating** (review round 1): every focus of the window makes two passes, a star and a batch of the tagger one each. After a pass that had nothing to look at, the next ones
+    ask `GetNotLookedAtAsync` alone (how many ratings nobody has looked at, and the highest number among them) and end there while that answer and the list's files (the instance) are the same.
+    It is asked **before** the ratings are read, or one that comes in between would never be looked at. **Whoever changes a rating's row in place, or sets `IsStill` back to null, breaks that.**
+  - It looks only at listed pictures, in the list's order, four at a time; `AnimatedPicture.Of` says what a file is (JPEG and BMP by their first bytes). The file must be the rated one before and after the
+    look, and **one that is not on this PC is never opened** (`SeenFile`, by its attributes): a cloud folder would download it, and nobody asked for this look. What it found is saved by 500, or after 2 seconds.
+  - **What it found is said of the rating, by the rating's own size and time,** which may be a fraction of a second away from the file's: with the file's time it would never be noted, and looked at for ever.
+  - `LookAsync` ends with the pass that knows everything there was at the call. "Check my pictures" waits for it before it picks its pictures, or still ones with an imported rating would be tagged
+    again; its question and "Check all pictures again" do not wait.
+  - That a picture was looked at makes no other rating of one that counted before: `GalleryItem.Judge` keeps the instance, so its tags stay and nothing is arranged anew.
+  - Known limits: during the one pass after the update (8,000 files: 3 s) "safe" ratings do not count yet, and the question of "Check my pictures" may name more pictures than the run looks at. A
+    rated picture that cannot be read is tried by every pass, which every focus of the window makes; as long as there is one, every pass reads all ratings (50,000: 0.2 s). A picture a cloud
+    folder keeps online only is such a one: it stays "not checked" until it is on the PC, and every pass asks the disk for its attributes once and ends its log step at Debug. **A file link
+    is not followed** (`FileInfo` gives the link's own attributes): a link in a gallery folder to an online-only file looks as if it were here and is opened. No real cloud folder was tried.
+    An animated picture whose first frame is safe and a later one NSFW is "not checked", not NSFW.
 - **What nobody has checked is blurred in SFW mode** (#89, plan `docs/superpowers/plans/2026-12-22-gallery-blur-unchecked.md`).
   `GallerySession.Blur` is the one place that decides it and sets `GalleryItem.IsBlurred`, which the tile and the viewer draw: SFW mode,
-  the library known, verdict `NotChecked`, and not unblurred by the user. Never blurred: what has a rating or a mark, and anything in
+  the library known, verdict `NotChecked`, and not unblurred by the user. Never blurred: what has a rating that counts or a mark, and anything in
   NSFW mode. Such a file is shown, selected, counted, filtered and starred like any other.
   - **Unblurring is this window's, for this session, and never saved:** a reload or a restart blurs again, a switch to NSFW mode and back
     does not. It arranges nothing and asks nobody: `Shown` stays the same instance, only `GalleryView.Blurred` is another number.
@@ -661,13 +688,13 @@ index file, and reading writes nothing into them.
   - **One run in the whole app** (`IPictureChecks`, a singleton built like the import): started by the user alone, it goes on whatever page is open, and
     every window shows it. It never throws: whatever is in the way (the import runs, the library is not open, the download was cancelled) is its end, with
     a sentence **that names no file**, because SFW mode shows it too.
-  - **It looks at every picture of all gallery folders,** whatever the page shows, that has no rating belonging to it (`GalleryNsfwRules.Belongs`), newest
+  - **It looks at every picture of all gallery folders,** whatever the page shows, that has no rating that counts for it (`GalleryNsfwRules.Counts`), newest
     first; also at one the user marked: his mark wins all the same. "Check all pictures again" is the same run over all of them; an old rating stays until
     its new one is saved.
   - **A picture that moves is never judged by its first frame** (review round 2): the tagger sees one frame, the viewer and SFW mode show them all. So a run leaves
     animated pictures out, as it leaves out videos: they stay not checked, and blurred in SFW mode. `AnimatedPicture` asks what is in the file, never its name: more
     than one frame (GIF, WebP), or an `acTL` chunk before the first `IDAT` (PNG: Skia shows one picture, the browser plays it). They have their own count and sentence,
-    and an older rating of such a file is left as it is. **A format added to `DatasetFiles.ImageExtensions` needs an answer there.**
+    and an older rating of such a file is left as it is: one that says NSFW counts, one that says safe does not (#101). **A format added to `DatasetFiles.ImageExtensions` needs an answer there.**
     When nothing else is left, the run ends before the tagger is fetched or loaded: it looks for the first picture that may be a still one (mostly the very first file).
   - **Saved is the file that was seen:** its size and time are read before and after the tagger looked, never taken from the list. A file that changed
     meanwhile, or cannot be read, is only counted, named in the run's last line of the log, and tried by the next run.
@@ -700,9 +727,9 @@ index file, and reading writes nothing into them.
     (`TaggerPicture.SizeToDecode`). Skia answers with the nearest size it has: measure its answer, never the size that was asked for.
   - The run says something several times a second: `GalleryCheckLine` draws itself, and the page is drawn only when a run begins and ends. Which of the two it is, only the
     page's own thread asks.
-  - Known limits: a rating the import brought over from the old app for an animated file is still that of its first frame, and SFW mode believes it. A picture on a drive that does not answer holds the run, and its stop, until Windows gives up. A file that is no picture is tried
+  - Known limits: a picture on a drive that does not answer holds the run, and its stop, until Windows gives up. A file that is no picture is tried
     by every run.
-- The viewer's tags are those of the open picture, read when it is shown, and only when their rating belongs to the file as it is now. **All files' tags
+- The viewer's tags are those of the open picture, read when it is shown, and only when their rating counts for the file as it is now. **All files' tags
   are read only for the filter by tags** (#83, below), into an index of its own that the viewer does not use.
 - **How a picture was made** (#78, plan `docs/superpowers/plans/2026-12-22-gallery-generation-data.md`) is read from the file when the
   viewer shows it (`GallerySession.LoadGenerationAsync`), for that picture alone, never for the list or a neighbour, and stored nowhere.

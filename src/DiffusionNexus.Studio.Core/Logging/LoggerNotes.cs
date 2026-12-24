@@ -81,8 +81,9 @@ public sealed class LogStep
         End(LogLevel.Error, "failed after", result, detail, exception);
 
     /// <summary>"X: stopped after 2.1 s": the user or the app's end stopped it.</summary>
-    public void Stopped(string? result = null, string? detail = null) =>
-        End(LogLevel.Information, "stopped after", result, detail, null);
+    /// <param name="level">For a step that stops again and again for the same reason: only the first one is news.</param>
+    public void Stopped(string? result = null, string? detail = null, LogLevel level = LogLevel.Information) =>
+        End(level, "stopped after", result, detail, null);
 
     private void End(LogLevel level, string how, string? result, string? detail, Exception? exception)
     {

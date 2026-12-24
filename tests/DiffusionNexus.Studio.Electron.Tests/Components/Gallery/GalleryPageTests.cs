@@ -70,6 +70,7 @@ public partial class GalleryPageTests : BunitContext
         Services.AddSingleton<IGalleryMarks>(_marks);
         Services.AddSingleton<IStudioDatabase>(_database);
         Services.AddSingleton<IGalleryTagIndex, GalleryTagIndex>();
+        Services.AddSingleton<Electron.Services.Gallery.Tagging.IStillLook>(new FakeStillLook());
         Services.AddSingleton(new DatasetMediaKeys());
         Services.AddSingleton(new DatasetPreviews(_fixture.Previews));
         Services.AddSingleton<TimeProvider>(_clock);
@@ -2252,7 +2253,7 @@ public partial class GalleryPageTests : BunitContext
         await DisposeComponentsAsync();
         Eventually(RenderWithTiles(3), () => Session.Choices.Should().Be(all));
         using var other = new GallerySession(
-            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, Services.GetRequiredService<IGalleryTagIndex>(), _database, _mode, _clock);
+            _list, _settings, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews), _marks, Services.GetRequiredService<IGalleryTagIndex>(), new FakeStillLook(), _database, _mode, _clock);
         await other.StartAsync();
         other.Choices.Should().Be(all);
         other.View!.Shown.Select(i => i.Title).Should().Equal("today.png", "night.png", "old.png");
