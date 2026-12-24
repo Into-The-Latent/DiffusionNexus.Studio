@@ -113,12 +113,29 @@ public sealed class ModelDownloadTests : IDisposable
 
         var job = _queue.Current.Jobs.Single();
         (job.Message, job.HandOverOpen, job.FinalPath).Should().Be((null, false, Path.Combine(_root, "tools", "tagger", "tagger.onnx")));
+
+        // The list is saved after the job is done in memory.
+        await Wait.Until(() => IsDoneOnDisk(Path.Combine(_root, "downloads.json")), "the list to be saved");
         _queue.Dispose();
         _queue = Queue();
         await _queue.StartAsync();
 
         _queue.Current.Notice.Should().BeNull();
         _queue.Current.Jobs.Should().ContainSingle(j => j.Request.Kind == DownloadKind.StudioTool && j.State == DownloadState.Done);
+    }
+
+    private static bool IsDoneOnDisk(string list)
+    {
+        try
+        {
+            using var stream = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd().Contains("\"Done\"", StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     [Fact]
