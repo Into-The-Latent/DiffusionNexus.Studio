@@ -77,6 +77,25 @@ public class GalleryToolbarTests : BunitContext
         _changes.Should().BeEmpty();
     }
 
+    // #83. It is no choice of the view: nothing is saved for it.
+    [Theory]
+    [InlineData(false, 0, "false", "Tags", false)]
+    [InlineData(true, 0, "true", "Tags", false)]
+    [InlineData(true, 2, "true", "Tags · 2", true)]
+    [InlineData(false, 1200, "false", "Tags · 1,200", true)]
+    public void TheTagsButton_SaysWhetherThePanelIsOpen_AndHowManyTagsAreTicked(bool isOpen, int ticked, string pressed, string text, bool isOn)
+    {
+        var clicks = 0;
+        var cut = RenderToolbar();
+        cut.Render(p => p.Add(t => t.IsTagsOpen, isOpen).Add(t => t.TickedTags, ticked).Add(t => t.OnTags, () => { clicks++; }));
+
+        var button = cut.Find(".ga-tools").LastElementChild!;
+        (button.TagName, button.GetAttribute("type"), button.GetAttribute("aria-pressed"), button.TextContent).Should().Be(("BUTTON", "button", pressed, text));
+        button.ClassList.Contains("on").Should().Be(isOn);
+        button.Click();
+        (clicks, _changes.Count).Should().Be((1, 0));
+    }
+
     // CLAUDE.md, "Downloads go to": the browser keeps what was picked in a control, so one that is to say something else is a new
     // element. bunit's markup cannot show that; the key can.
     [Fact]

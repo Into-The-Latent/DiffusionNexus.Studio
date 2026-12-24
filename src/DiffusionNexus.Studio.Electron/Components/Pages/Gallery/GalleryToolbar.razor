@@ -58,6 +58,8 @@
                @bind:get="Choices.TileSize" @bind:set="SizeAsync" @bind:event="oninput" @onchange="OnTileSizeChosen" />
         <span class="ga-size-text">@Choices.TileSize px</span>
     </label>
+    <button @ref="_tags" type="button" class="ga-tags-button @(TickedTags > 0 ? "on" : null)" aria-pressed="@(IsTagsOpen ? "true" : "false")"
+            title="Filter by tags" @onclick="OnTags">@GalleryWords.TagsButtonText(TickedTags)</button>
 </div>
 
 @code {
@@ -71,6 +73,20 @@
 
     /// <summary>The slider was let go.</summary>
     [Parameter, EditorRequired] public EventCallback OnTileSizeChosen { get; set; }
+
+    /// <summary>The Tags panel is open (#83).</summary>
+    [Parameter, EditorRequired] public bool IsTagsOpen { get; set; }
+
+    /// <summary>How many tags are ticked.</summary>
+    [Parameter, EditorRequired] public int TickedTags { get; set; }
+
+    /// <summary>The "Tags" button was clicked: open the panel, or close it.</summary>
+    [Parameter, EditorRequired] public EventCallback OnTags { get; set; }
+
+    private ElementReference _tags;
+
+    /// <summary>The panel closed, and the focus that was in it comes back to the button that opened it.</summary>
+    public ValueTask FocusTagsAsync() => _tags.FocusAsync();
 
     // The controls' key. A browser keeps what the user picked, so a value that comes from elsewhere ("Show all") is drawn as a new
     // element, which always shows it (CLAUDE.md, "Downloads go to"). A control's own change keeps its element, and with it the

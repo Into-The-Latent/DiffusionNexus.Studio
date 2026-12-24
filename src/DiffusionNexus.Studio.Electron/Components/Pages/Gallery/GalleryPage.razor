@@ -65,48 +65,74 @@
         <div class="lv-notes ga-notes">
             @Notes(view)
         </div>
-        <GalleryToolbar Choices="Session.Choices" OnChange="Session.ChooseAsync" OnTileSize="Session.SetTileSize" OnTileSizeChosen="Session.SaveChoicesAsync" />
-        @if (view.Shown.Count > 0)
-        {
-            if (_drawn is { } before && !ReferenceEquals(before.Shown, view.Shown)) _othersShownAt = Clock.GetTimestamp();
-            _drawn = view;
-            _identity = IdentityOf(view);
-            <SelectionBar Selection="Session.Selection">
-                <FavoriteToggle AllFavorite="IsAllFavorite" Disabled="Session.Selection.Count == 0" OnToggle="FavoriteSelectionAsync" />
-                <button type="button" class="ga-select-favorites" disabled="@(view.Favorites == 0)"
-                        @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
-                <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
-                                 WhyOff="@view.Knowledge.WhyNotKnown" />
-                <button type="button" class="ga-add" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartAdd(Session.Selection.SelectedInOrder, inViewer: null)">Add to dataset…</button>
-                <button type="button" class="ga-explorer" disabled="@(Session.Selection.Count == 0)" @onclick="ShowInExplorerAsync">Show in Explorer</button>
-                <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
-            </SelectionBar>
-            <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="ForgetNotes"
-                            Layout="GridLayoutOf(Session.Layout)" Prepare="Session.PrepareAsync"
-                            TileSize="Session.Choices.TileSize" StartsAnew="@_identity" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync" OnDragOut="_dragOut"
-                            HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
-                <Tile Context="item">
-                    <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" OnShow="ShowOne" />
-                </Tile>
-            </SelectableGrid>
-        }
-        @* SFW mode or the user's filters hide them all. SFW mode does so too while nobody can tell which are NSFW. *@
-        else if (IsBlind(view) && NoAnswerText(view.Knowledge, "SFW mode cannot tell which pictures are NSFW") is { } why)
-        {
-            <p class="ga-empty ga-no-library">@why</p>
-        }
-        else if (IsBlind(view))
-        {
-            <LibraryWaiting Class="ga-waiting ga-opening" Text="@LibraryWaiting.OpeningText" />
-        }
-        else if (view.Filtered.Total > 0)
-        {
-            <p class="ga-empty ga-no-match">@NoMatchText</p>
-        }
-        else
-        {
-            <p class="ga-empty ga-all-hidden">@AllHiddenText</p>
-        }
+        <GalleryToolbar @ref="_toolbar" Choices="Session.Choices" OnChange="Session.ChooseAsync" OnTileSize="Session.SetTileSize" OnTileSizeChosen="Session.SaveChoicesAsync"
+                        IsTagsOpen="Session.IsTagsOpen" TickedTags="Session.Ticked.Count" OnTags="ToggleTagsAsync" />
+        @* The files, and the Tags panel beside them (#83). It stays, with the keyboard focus, when its ticks leave nothing. *@
+        <div class="ga-main @(Session.IsTagsOpen ? "with-tags" : null)">
+            <div class="ga-files">
+                @if (view.Tags.Ticked.Count > 0)
+                {
+                    <div class="ga-ticked" role="group" aria-label="Filtered by tags">
+                        <span>Filtered by:</span>
+                        @foreach (var tag in view.Tags.Named)
+                        {
+                            <button @key="tag" type="button" class="ga-ticked-tag" aria-label="@($"Remove the tag {tag}")" title="Remove this tag" @onclick="() => UntickAsync([tag])">@tag <span aria-hidden="true">✕</span></button>
+                        }
+                        @if (view.Tags.Unnamed is { Count: > 0 } unnamed)
+                        {
+                            var text = GalleryWords.UnnamedTagsText(unnamed.Count);
+                            <button type="button" class="ga-ticked-tag ga-ticked-unnamed" aria-label="@($"Remove {text}")" title="@(unnamed.Count == 1 ? "Remove it" : "Remove them")" @onclick="() => UntickAsync(unnamed)">@text <span aria-hidden="true">✕</span></button>
+                        }
+                        <button type="button" class="ga-clear-tags" @onclick="() => UntickAsync(Session.Ticked.Names)">Clear tags</button>
+                    </div>
+                }
+                @if (view.Shown.Count > 0)
+                {
+                    if (_drawn is { } before && !ReferenceEquals(before.Shown, view.Shown)) _othersShownAt = Clock.GetTimestamp();
+                    _drawn = view;
+                    _identity = IdentityOf(view);
+                    <SelectionBar Selection="Session.Selection">
+                        <FavoriteToggle AllFavorite="IsAllFavorite" Disabled="Session.Selection.Count == 0" OnToggle="FavoriteSelectionAsync" />
+                        <button type="button" class="ga-select-favorites" disabled="@(view.Favorites == 0)"
+                                @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
+                        <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
+                                         WhyOff="@view.Knowledge.WhyNotKnown" />
+                        <button type="button" class="ga-add" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartAdd(Session.Selection.SelectedInOrder, inViewer: null)">Add to dataset…</button>
+                        <button type="button" class="ga-explorer" disabled="@(Session.Selection.Count == 0)" @onclick="ShowInExplorerAsync">Show in Explorer</button>
+                        <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
+                    </SelectionBar>
+                    <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="ForgetNotes"
+                                    Layout="GridLayoutOf(Session.Layout)" Prepare="Session.PrepareAsync"
+                                    TileSize="Session.Choices.TileSize" StartsAnew="@_identity" Title="TitleOf" AspectRatio="RatioOf" OnOpen="OpenAsync" IgnoresClick="WasJustShown" OnOtherKey="_gridKey" OnCopy="CopyAsync" OnDragOut="_dragOut"
+                                    HeadingBefore="@(view.Groups.Count > 0 ? _headingOf : null)" GroupKeyBefore="@(view.Groups.Count > 0 ? _groupOf : null)">
+                        <Tile Context="item">
+                            <GalleryTile Item="item" OnFavorite="ToggleFavoriteAsync" OnShow="ShowOne" />
+                        </Tile>
+                    </SelectableGrid>
+                }
+                @* SFW mode or the user's filters hide them all. SFW mode does so too while nobody can tell which are NSFW. *@
+                else if (IsBlind(view) && NoAnswerText(view.Knowledge, "SFW mode cannot tell which pictures are NSFW") is { } why)
+                {
+                    <p class="ga-empty ga-no-library">@why</p>
+                }
+                else if (IsBlind(view))
+                {
+                    <LibraryWaiting Class="ga-waiting ga-opening" Text="@LibraryWaiting.OpeningText" />
+                }
+                else if (view.Filtered.Total > 0)
+                {
+                    <p class="ga-empty ga-no-match">@NoMatchText</p>
+                }
+                else
+                {
+                    <p class="ga-empty ga-all-hidden">@AllHiddenText</p>
+                }
+            </div>
+            @if (Session.IsTagsOpen)
+            {
+                <GalleryTagsPanel View="view" Ticked="Session.Ticked" OnTick="TickAsync" OnTryAgain="Session.ReadTagsAgain" OnClose="CloseTagsAsync" TakesFocus="_tagsTakeFocus" />
+            }
+        </div>
     }
 </div>
 
@@ -291,6 +317,10 @@
         {
             <p class="hidden-note">@LibraryText.Number(view.HiddenBySfw) hidden by SFW mode</p>
         }
+        @if (view.Tags.Ticked.Count > 0 && !IsBlind(view) && GalleryWords.TagsNoteText(view.Tags.Status, view.Knowledge) is { } noTags)
+        {
+            <p class="ga-tags-problem" role="@(view.Tags.Status == GalleryTagsStatus.Reading ? "status" : "alert")">@noTags</p>
+        }
         @if (GalleryWords.FilteredText(view.Filtered, view.Choices, view.Tags.Ticked.Count) is { } filtered)
         {
             <p class="ga-filtered">@filtered <button type="button" class="text-button ga-show-all" @onclick="ShowAllAsync">Show all</button></p>
@@ -352,7 +382,7 @@
         knowledge.Status == GalleryKnowledgeStatus.Opening ? OpeningText : NoAnswerText(knowledge, "NSFW marks are not shown");
 
     /// <summary>"Studio's library could not be opened, so …: {reason}"; null unless the library failed.</summary>
-    private static string? NoAnswerText(GalleryKnowledgeState knowledge, string so) =>
+    internal static string? NoAnswerText(GalleryKnowledgeState knowledge, string so) =>
         knowledge.Status is GalleryKnowledgeStatus.Unavailable or GalleryKnowledgeStatus.Unreadable
             ? $"Studio's library could not be {(knowledge.Status == GalleryKnowledgeStatus.Unavailable ? "opened" : "read")}, so {so}{(string.IsNullOrWhiteSpace(knowledge.Reason) ? "." : ": " + knowledge.Reason)}"
             : null;
@@ -417,6 +447,21 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_disposed) return;
+
+        if (_focusTagsButton)
+        {
+            _focusTagsButton = false;
+            try
+            {
+                if (_toolbar is { } toolbar) await toolbar.FocusTagsAsync();
+            }
+            catch (Exception ex) when (ex is JSException or JSDisconnectedException)
+            {
+                // The toolbar has gone meanwhile too, or the window is closing.
+            }
+        }
+
         if (_disposed || _grid is not { } grid || _drawn is null) return;
 
         if (_focusGrid)
@@ -490,6 +535,48 @@
         {
             Date = GalleryDateRange.AllTime, Kinds = GalleryKinds.All, IncludeSubFolders = true, FavoritesOnly = false
         }));
+    }
+
+    // ---------- the tags (#83) ----------
+
+    private GalleryToolbar? _toolbar;
+
+    // The Tags panel was closed with ✕ or Esc, and the keyboard focus went with it.
+    private bool _focusTagsButton;
+
+    // The button on this page opened it: its text box takes the focus. Not when the page comes back with the panel open.
+    private bool _tagsTakeFocus;
+
+    // When a tag was taken off the strip last; null: not yet.
+    private long? _untickedAt;
+
+    private Task ToggleTagsAsync()
+    {
+        _tagsTakeFocus = true;
+        return Session.ShowTagsAsync(!Session.IsTagsOpen);
+    }
+
+    private Task CloseTagsAsync()
+    {
+        _focusTagsButton = true;
+        return Session.ShowTagsAsync(false);
+    }
+
+    private Task TickAsync((string Tag, bool IsTicked) row) => Session.TickAsync(row.Tag, row.IsTicked);
+
+    /// <summary>
+    /// The strip's buttons. The one that was clicked goes and the next one slides under the mouse, so the second click of a double-click would take
+    /// a tag nobody meant.
+    /// </summary>
+    private async Task UntickAsync(IReadOnlyList<string> tags)
+    {
+        if (IsRightAfter(_untickedAt)) return;
+
+        _untickedAt = Clock.GetTimestamp();
+        await Session.UntickAsync(tags);
+
+        // Ctrl+A and Esc have to reach the grid.
+        _focusGrid = true;
     }
 
     private void OnModeChanged() => OnSessionChanged();

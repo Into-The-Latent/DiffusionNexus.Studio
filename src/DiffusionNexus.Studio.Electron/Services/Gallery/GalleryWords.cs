@@ -59,6 +59,49 @@ internal static class GalleryWords
         return $"Your filters hide {LibraryText.Number(filtered.Total)}: {string.Join(", ", parts.Where(p => p.Count > 0).OrderByDescending(p => p.Count).Select(p => p.Text))}.";
     }
 
+    // ---------- the tags (#83) ----------
+
+    /// <summary>"Tags", "Tags · 2": the toolbar's button.</summary>
+    public static string TagsButtonText(int ticked) => ticked == 0 ? "Tags" : $"Tags · {LibraryText.Number(ticked)}";
+
+    /// <summary>What the list of tags is: "312 tags in the 4,120 pictures shown", narrowed by a text "14 of 312 tags in …".</summary>
+    /// <param name="listed">How many of them match the text.</param>
+    /// <param name="pictures">Those that are shown. A video has no tags.</param>
+    public static string TagsListText(int listed, int all, int pictures)
+    {
+        if (pictures == 0) return NothingShownText;
+
+        var tags = listed == all ? LibraryText.Count(all, "tag", "tags") : $"{LibraryText.Number(listed)} of {LibraryText.Count(all, "tag", "tags")}";
+        return $"{tags} in the {LibraryText.Count(pictures, "picture", "pictures")} shown";
+    }
+
+    private const string NothingShownText = "No picture is shown.";
+
+    /// <summary>Why the list of tags is empty.</summary>
+    public static string NoTagsText(int pictures, int videos) =>
+        pictures > 0 ? "None of the pictures shown has tags yet. \"Check my pictures\" finds them." : videos > 0 ? "Videos have no tags." : NothingShownText;
+
+    public const string ReadingTagsText = "Reading the tags";
+
+    public const string TagsNotReadText = "The tags could not be read. The console says why.";
+
+    /// <summary>Why the ticked tags hide everything; null while they can be told.</summary>
+    public static string? TagsNoteText(GalleryTagsStatus status, GalleryKnowledgeState knowledge) => status switch
+    {
+        GalleryTagsStatus.Known => null,
+        GalleryTagsStatus.Reading => ReadingTagsText + "…",
+        GalleryTagsStatus.LibraryNotOpen => knowledge.Status == GalleryKnowledgeStatus.Opening
+            ? "Studio's library is still opening, so the tag filter hides everything until then."
+            : GalleryPage.NoAnswerText(knowledge, "the tag filter hides everything"),
+        _ => "The tags could not be read, so the tag filter hides everything. Clear the tags to see the gallery."
+    };
+
+    /// <summary>"1 tag not named in SFW mode": ticked tags that only hidden files carry.</summary>
+    public static string UnnamedTagsText(int count) => $"{LibraryText.Count(count, "tag", "tags")} not named in SFW mode";
+
+    /// <summary>Whether a tag is found by what was typed. Case, and whether it is a blank or an underscore, make no difference.</summary>
+    public static bool TagMatches(string tag, string text) => tag.Replace('_', ' ').Contains(text.Replace('_', ' '), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>"12 pictures and 3 videos". A kind there is none of is left out.</summary>
     public static string CountText(IReadOnlyList<GalleryItem> items)
     {

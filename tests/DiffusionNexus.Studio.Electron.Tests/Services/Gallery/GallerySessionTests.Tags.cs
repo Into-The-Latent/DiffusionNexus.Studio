@@ -184,8 +184,8 @@ public sealed partial class GallerySessionTests
         _marks.Unrate(Path.Combine(_fixture.Root, "bare.png"));
         _marks.RaiseChanged();
 
-        await Wait.Until(() => Item("bare.png").Check is null, "that it is gone");
-        Rows.Should().Contain("nude 1");
+        await Wait.Until(() => Rows!.Contains("nude 1"), "that it is gone");
+        _index.Current.TagsOf(Path.Combine(_fixture.Root, "bare.png")).Length.Should().Be(1, "the index still holds what was read");
     }
 
     // The tagger looks at a picture again and says the same rating: nothing about the file's verdict is news, its tags are.
