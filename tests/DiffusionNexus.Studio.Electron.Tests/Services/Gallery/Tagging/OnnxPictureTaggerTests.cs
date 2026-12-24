@@ -142,7 +142,7 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
 
     // The number of threads can be read back. The setting cannot: what is held is that it is among those the session is given.
     [Fact]
-    public void ASession_GetsItsThreads_AndTheyDoNotSpin()
+    public void TheOptions_HaveTheThreads_AndNoSpinningIsAmongTheSettingsThatArePassed()
     {
         using var options = TaggerRuntime.Options(3);
 
