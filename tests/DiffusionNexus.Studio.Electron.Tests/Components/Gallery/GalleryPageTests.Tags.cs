@@ -322,7 +322,7 @@ public partial class GalleryPageTests
 
     // The bar's other buttons are the page's: none of them asks, saves, marks or opens anything either.
     [Fact]
-    public void ADoubleClickOnTheStripsLastButton_StartsNothingInTheBar()
+    public async Task ADoubleClickOnTheStripsLastButton_StartsNothingInTheBar()
     {
         var cut = RenderWithPanel();
         TickRow(cut, "smile");
@@ -334,8 +334,11 @@ public partial class GalleryPageTests
         foreach (var button in new[] { ".sbar .fav-toggle", ".ga-add", ".ga-explorer", ".ga-delete" }) Press(cut, button);
         MarkSelectionAs(cut, "NSFW");
 
+        // Stars and marks are saved one call after the other, in the background: when these two are done, whatever a click had begun is done too.
+        await cut.InvokeAsync(() => Session.FavoriteAsync([], true));
+        await cut.InvokeAsync(() => Session.MarkAsync([], null));
         cut.FindAll(".dlg").Should().BeEmpty();
-        (Session.View!.Favorites, _marks.SavesStarted, _shell.ShownItems.Count).Should().Be((0, 0, 0));
+        (Session.View!.Favorites, _marks.Saved.Sum(s => s.Paths.Length), _shell.ShownItems.Count).Should().Be((0, 0, 0));
         _clock.Advance(ViewerSession.MeantForTheOneBefore);
         Press(cut, ".ga-delete");
         Eventually(cut, () => cut.FindAll(".dlg").Should().HaveCount(1));
