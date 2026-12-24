@@ -234,6 +234,26 @@ public class GalleryTagsPanelTests : BunitContext
         Focused.Should().Equal(text);
     }
 
+    // Review round 2: every key, and every step out of a row, drew them all.
+    [Fact]
+    public void WhatChangesNothing_DrawsNoRow()
+    {
+        var cut = RenderPanel(ViewOf(Listed([.. Enumerable.Range(0, 300).Select(i => Row($"tag_{i:000}", 1000 - i))])));
+        var before = cut.RenderCount;
+
+        cut.FindAll(".ga-tag input")[0].FocusIn();
+        cut.FindAll(".ga-tag input")[1].FocusIn();
+        cut.Find(".ga-tags-more button").FocusIn();
+        cut.Find(".ga-tags-more button").FocusOut();
+        foreach (var key in new[] { "Tab", "Shift", "a", "ArrowDown", " " }) cut.Find(".ga-tags-text").KeyDown(new KeyboardEventArgs { Key = key });
+        cut.RenderCount.Should().Be(before);
+
+        cut.Find(".ga-tags-text").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        _closed.Should().Be(1);
+        cut.Find(".ga-tags-text").Input("tag_29");
+        cut.RenderCount.Should().Be(before + 1, "another list is drawn");
+    }
+
     // A click on the heading, or beside the rows, has to leave the focus in here: Esc closes the panel from there.
     [Fact]
     public void ThePanelItself_CanHaveTheFocus()
