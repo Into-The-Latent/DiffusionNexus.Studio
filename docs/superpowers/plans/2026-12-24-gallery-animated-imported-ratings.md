@@ -184,3 +184,61 @@ count on the PC's speed (`CLAUDE.md`: no sleeps, no "it should be done by now"; 
 - A rated picture that cannot be read is looked at again by every pass.
 - An animated picture's NSFW rating is still its first frame's: a later frame that is NSFW behind a safe first one is
   "not checked", not "NSFW".
+
+## As built (2026-12-24)
+
+All ten decisions as written. What they left open, or what was found out while building.
+
+- **What was found is said of the rating, not of the file** (decision 6, "size and time are the same"). A rating may be up to a second away from its file's time
+  (`Belongs`: the old index and other file systems keep less), while the library compares exactly. So `StillFound` carries the rating's own size and time, and the look asks the disk
+  whether the file is the rated one. With the file's own time such a picture would never be noted, and looked at by every pass for ever.
+- **That a picture was looked at makes no other rating of one that counted before:** `GalleryItem.Judge` keeps the rating's instance when nothing but `IsStill` is new. Otherwise every
+  batch of the pass would arrange the whole gallery anew because of its NSFW pictures, and take the tags of the open one off the viewer for a moment.
+- The pictures are looked at in the list's order, the newest first: what a page shows first is known first.
+- A batch that cannot be saved ends the pass: a warning, the first of a row only, and the step ends as "stopped". What was not saved is looked at by the next pass. So does a library
+  that cannot be read.
+- **The log:** a pass that finds nothing, for files the last one could not read either, ends at Debug. Every focus of the window makes passes, and one locked file would fill the console.
+- `GallerySession` holds `IStillLook` in a field nobody calls: that it exists is its whole use there.
+- A pass that is ended because the app ends saves nothing more. Whoever waits for it is told that it ended, not that it was cancelled.
+- "Never a video" needed no line of its own in the look: no rating belongs to a video.
+- The design had no table of known limits; its new section for #101 has one.
+- Between the first two commits and the fourth, every safe rating counts for nothing. No build of these is meant to be used.
+
+### Measured, headless, on generated files
+
+The built exe (Release) without Electron, a data folder of its own. 8,000 pictures of 0.5 to 0.6 megapixels (4,800 JPEG, 3,000 PNG, 200 that move: GIF, WebP and PNG in turn), 2.3 GB; all with
+an imported rating and 25 tags, 300 of them "explicit" (15 of these move). The library was as before the update, without the column: the start backed it up and migrated it (0.6 s).
+
+- **The pass: 2.7 s for 8,000 files, about 3,000 a second** (the log's line: 7,800 still, 200 not still, none that could not be read). The files had just been written, so Windows still
+  had them in memory; from a sleeping or slow drive it takes longer.
+- From the opening of the page: 1.8 s until the first numbers (300 hidden, 7,700 not checked), 2.6 s until the first screen's still pictures were sharp, 4.5 s until the last batch had
+  arrived (185 not checked: the ones that move and are not "explicit"). The number fell with each of the 16 batches.
+- The page was looked at in every frame: **in none was an "explicit" picture anywhere in it, and in none was one that moves drawn sharp.**
+- The second start looked at nothing: no line of the look in the log, 185 not checked from the first number on, and the still pictures sharp from the first tile on.
+
+### Mutations
+
+Each rule of decisions 1, 2 and 4 to 9 was broken in a copy, one at a time (53), and a test failed for each.
+
+| Broken | Caught by |
+|---|---|
+| 1: an NSFW rating counts only for a still picture; a safe one always; "nobody looked" is "still"; `Counts` without `Belongs`; `Judge` with `Belongs` | `TheWholeTable`, `SafeCounts_OnlyForAPictureKnownToBeStill_AndNsfwAlways` |
+| 2: `GalleryItem` asks `Belongs` | `ASafeRating_OfAPictureNotKnownToBeStill_IsNone`, `TagsCount_WhereTheRatingCounts_AndComeWithWhatTheLookFinds` |
+| 2: `PictureChecks` asks `Belongs` | `ARatingThatDoesNotCount_IsNone` |
+| 4: the tagger's row without `true`; the column not read | `ACheck_IsSavedWithItsTags_AsStudios`, `ACheckOfStudiosTagger_IsOfAStillPicture_WhateverWasNotedBefore` |
+| 5: which files, their identity before and after, the passes, the batches, four at once, the list gone through once, the end | `StillLookTests` (26 mutations) |
+| As built: a rating that was looked at is another one to `GalleryItem` | `ThatAnNsfwPictureWasLookedAt_ChangesNothingAboutIt` |
+| 6: any size, any time, over what is noted, news without a change, not after a mark, without saying that it waits | `WhatWasFoundOfAnotherFile_IsNotNoted`, `WhatIsNotedAlready_Stays_AndIsNoNews`, `AMarkThatWaits_GoesBeforeWhatWasFound`, `WhatWasFound_SaysThatItWaits_UntilItEnded` |
+| 7: JPEG or BMP through Skia, no picture as a still one, every PNG still | `JpegAndBmp_AreToldByTheirFirstBytes_WithoutADecoder`, `WhatAFileIs_IsKnownFromItsBytes_NeverFromItsName` |
+| 8: the run does not wait; "Check all pictures again" or the question waits | `ARun_WaitsForTheLook_AndLeavesOutWhatItFoundToBeStill`, `CheckAllAgain_DoesNotWaitForTheLook`, `TheQuestion_DoesNotWaitForTheLook` |
+| 9: a step without anything to look at, names in the message, the same refusal at Info | the three tests of the log in `StillLookTests` |
+
+Two were caught by no test at first: a file whose rating is another file's was opened for nothing (the test counts now what is looked at), and `SetStillAsync` without saying that it waits (a test of its
+own). A third broke nothing, because the line it took out was not needed; it is gone. A test of the look that waits for what never comes ends after a minute now.
+
+### Known limits found
+
+- What a blurred picture says is not quite true of an animated one with a safe rating: "Blurred in SFW mode: nobody has checked this picture for NSFW yet." Somebody has, its first frame.
+  Unchanged (decision 10).
+- With nothing but animated pictures left, the question of "Check my pictures" goes on naming them as pictures to look at, and the 361 MB that would be downloaded. The run then ends
+  before it fetches anything (#82), and says that they are animated.

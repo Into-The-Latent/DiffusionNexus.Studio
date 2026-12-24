@@ -883,6 +883,18 @@ Review round 2 (2026-12-23):
 
 Decided and built as in its plan, `docs/superpowers/plans/2026-12-23-gallery-check-pictures.md` ("As built" at its end).
 
+### #101 A rating says "safe" only for a picture that is known to be still
+
+Decided and built as in its plan, `docs/superpowers/plans/2026-12-24-gallery-animated-imported-ratings.md` ("As built" at its end). It narrows what #75 decided about ratings: a
+tagger sees the first frame alone, so "safe" of a picture that moves, or that nobody has looked at, does not count.
+
+| Known limit | Why it stays |
+|---|---|
+| During the one pass after the update, pictures with a safe rating are blurred in SFW mode until they were looked at (8,000 files: 3 s). | Content filtering fails closed. |
+| During that pass the question of "Check my pictures" can name more pictures than the run then looks at. | The question comes at once; the run waits for the look. |
+| A rated picture that cannot be read is looked at again by every pass. | It may be readable by then; a pass costs one read of the library. |
+| An animated picture with a safe first frame and an NSFW one behind it is "not checked", not NSFW. | Nobody looks at the other frames. |
+
 ### #83
 
 Designed when its turn comes; the issue holds scope and rules.
