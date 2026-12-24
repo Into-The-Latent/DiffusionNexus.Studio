@@ -183,3 +183,79 @@ Each task: `dotnet build DiffusionNexus.Studio.slnx` (0 warnings), the tests nam
 
 None. If the licence gate reports anything for the package beyond the two licences of decision 10, stop and report:
 that is a new decision of the owner's, not one to settle while building.
+
+## As built (2026-12-24)
+
+What differs from the decisions above, or was found out while building.
+
+### The package
+
+- **`Microsoft.ML.OnnxRuntime` 1.32.0.** Its `ThirdPartyNotices.txt` **names the Intel Math Kernel Library no more** (1.31.0 did; ggml, MIT, stands in its
+  place). Both exceptions of decision 10 are in `exceptions.json`, but only Eigen has a row in the inventory and a text in the notices: a row for
+  Intel's library would say something untrue. The entry for it covers nothing right now; whether it stays is the owner's to say.
+- The gate does not read what a package's notices name. Besides Eigen they name parts under licences without copyleft that are not on the allow-list either
+  (Boost, LLVM's old licence, Pillow's). Those were there when the exceptions were decided, and SkiaSharp's notices are in the same position.
+- **The telemetry:** the package's `Privacy.md` says that an event may already be out before `DisableTelemetryEvents()` can be called, and that
+  `ORT_DISABLE_TELEMETRY=1` stops all of it. So `OnnxPictureTagger.Environment` sets the variable for Studio's process and then calls the method. The Windows DLL of
+  1.32.0 holds no code that sends by itself, only Windows' own event tracing. In the headless check the process had connections to Hugging Face and its
+  file server alone, and none after the download.
+- The package has C++ import libraries beside its DLLs (22 MB, most of it an Azure provider). They stay out of the app (`LeaveOutImportLibraries`).
+  It brings `System.Numerics.Tensors` 9.0.0 (MIT) in by itself.
+
+### The tagger
+
+- Revision `7f6b584d0bd3f55c4531f14ba3d4761b2bccdc0f`; `model.onnx` 378,536,310 bytes, `selected_tags.csv` 308,468 bytes, both hashes in `TaggerModel`. Hugging
+  Face's API names the hash of the model; the one of the list was computed from the file, whose git blob hash is the one the API names.
+- The two differences of decision 5: a camera's rotation is honoured, and a JPEG is decoded at a fraction of its size when that is still **twice** what
+  the model takes (as the previews do it).
+- A word the list puts in quotation marks (there is one) is its text; the old app kept the file's quotation marks.
+- A model and a list that do not belong together are refused when they are loaded, not at every picture.
+- **How long a picture takes: 0.5 to 0.9 s** on the PC it was built on (32 logical processors, 16 of them used, pictures of 1024 × 1536), while other programs
+  kept up to half of the processor busy; 0.33 s at the best moments. So 1,000 pictures take 6 to 15 minutes. Reading and decoding is 0.02 to 0.03 s of it.
+- The threads do not spin while they wait for each other (`session.intra_op.allow_spinning` 0). With the default the same picture took 0.7 to 2.1 s on the busy PC.
+
+### The run
+
+- What is compared is the file before and after it was looked at, not the list's entry: a run takes hours, and a picture that was saved over since the list
+  was read is checked as it is now.
+- **A batch that cannot be saved is not lost:** it goes with the next one, and the third refusal in a row ends the run.
+- The import may be started while a check runs. Both write the table of words, so the import, too, now reads words that came in after its start. Without
+  that it ended with an error at the first word the tagger had added.
+- "Stop" during the download pauses the two downloads, and the next start continues them. One the user paused in the panel ends the run, as decided; a
+  new start continues it as well, because he has just asked for it.
+- When nothing is left to check, the tagger is not fetched.
+
+### The page
+
+- The button is there without the line about unchecked pictures too, with "The pictures shown here are checked for NSFW." in its place: "Check all pictures
+  again" could not be reached otherwise. It needs a picture in the gallery and an open library.
+- The sentence at the end stays until "Close", in every window: a run may end while nobody looks.
+- The size is said as everywhere in Studio, in binary units: 361.3 MB.
+
+### The check
+
+Headless, the published Release output (without Electron, a data folder of its own, 400 generated pictures of 0.4 to 2.4 megapixels, three broken files and one with a
+video's name), driven at 1600 × 1000 and 1000 × 650:
+
+- The dialog said 403 pictures and 361.3 MB. The queue fetched both files in 13 s, and the panel showed them as "Picture tagger · model · from Gallery". The page
+  that had started the run was closed meanwhile; a new one showed the run where it was, and so did a second window.
+- Stopped at 111 pictures: 0.5 s until the end was on the page, "Stopped. 108 of 403 pictures checked, and that is saved. 3 could not be checked.", and 108 rows in the
+  library. In SFW mode the first 100 of the 120 drawn tiles were sharp by then.
+- The second run was about the other 295 and checked 292. After one picture was saved over, the page counted it as not checked, the third run was about 4, and
+  its rating and tags were new ones, in one row.
+- "Check all pictures again" was about all 403; the old 400 ratings stayed while 25 were already new. Switched to NSFW and back in the middle, to another page and
+  back: the run went on.
+- A batch of 25 was saved in 13 to 97 ms, one in 429 ms.
+- The three broken files are in the detail of the log's last line of each run; no message of the feature holds a name.
+
+- With the final code (the threads that sleep) once more: 98 of 403 in 57 s on a busy PC, and no connection that leaves it.
+- 53 faults were built in on purpose, one for each rule of the tagger, the run, the saving and the page: each is caught by a test.
+
+Not exercised for real: a picture the tagger calls NSFW (no such picture was used; tests with a stand-in hold it), a pause and a cancel in the panel during the
+real download (it was over in 13 s; tests on a stand-in for the queue hold both), a run of hours, and the packaged app inside Electron.
+
+### Known limits
+
+- A picture on a drive that does not answer holds the run, and its stop, until Windows gives up.
+- A file that is no picture is tried again by every run.
+- A damaged file of the tagger stays beside the new one, which gets a suffix: the queue never writes over a file, and nothing deletes in that folder.

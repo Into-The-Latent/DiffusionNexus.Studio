@@ -9,6 +9,7 @@ The Electron.NET + Blazor rebuild of DiffusionNexus. It runs alongside the old A
 ```powershell
 dotnet build DiffusionNexus.Studio.slnx
 dotnet test  DiffusionNexus.Studio.slnx --no-build
+$env:STUDIO_TESTS_TAGGER = 'X:\tagger'; dotnet test tests/DiffusionNexus.Studio.Electron.Tests --filter TheRealModel  # opt-in, once: the real tagger (#82), a folder with model.onnx and selected_tags.csv
 foreach ($t in Get-ChildItem Scripts/Tests -Filter *.Tests.ps1) { pwsh -NoProfile -File $t.FullName }   # script tests, exit code = failures
 pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check                                                     # licence gate
 dotnet run --project src/DiffusionNexus.Studio.Electron                                                 # opens the Electron window itself
@@ -652,6 +653,28 @@ index file, and reading writes nothing into them.
   - Known limit: a mark is on screen at once and in the library within about half a second, during an import within a few seconds.
     Closing Studio in that time loses it.
 - What nobody checked is counted apart for pictures and videos: no tagger looks at a video.
+- **"Check my pictures"** (#82, plan `docs/superpowers/plans/2026-12-23-gallery-check-pictures.md`): Studio's own tagger gives the pictures their ratings
+  and tags. `Services/Gallery/Tagging/`; what needs no native library is in Core (`TaggerWords`, `TaggerSquare`).
+  - **One run in the whole app** (`IPictureChecks`, a singleton built like the import): started by the user alone, it goes on whatever page is open, and
+    every window shows it. It never throws: whatever is in the way (the import runs, the library is not open, the download was cancelled) is its end, with
+    a sentence **that names no file**, because SFW mode shows it too.
+  - **It looks at every picture of all gallery folders,** whatever the page shows, that has no rating belonging to it (`GalleryNsfwRules.Belongs`), newest
+    first; also at one the user marked: his mark wins all the same. "Check all pictures again" is the same run over all of them; an old rating stays until
+    its new one is saved.
+  - **Saved is the file that was seen:** its size and time are read before and after the tagger looked, never taken from the list. A file that changed
+    meanwhile, or cannot be read, is only counted, named in the run's last line of the log, and tried by the next run.
+  - A batch is 25 pictures or 10 seconds (`IGalleryMarks.SaveChecksAsync`: the whole row and its tags are replaced, marks never touched), and the last one is
+    saved however the run ends. A batch that cannot be saved goes with the next one; the third refusal in a row ends the run. A mark of the user goes first.
+  - **The tagger and the import share the table of words:** each reads the words the other added inside its own transaction.
+  - **Its files** (`TaggerModel`: one fixed revision on Hugging Face, size and SHA-256 as constants) come through the download queue alone
+    (`DownloadKind.StudioTool`) into `StudioPaths.ToolModelsFolder`, which is no cache. `TaggerFiles` looks at size and hash before every run, first where
+    the queue says the file is. A stop pauses the download, a start continues it.
+  - **ONNX Runtime is touched only in `OnnxPictureTagger`,** behind `IPictureTagger`, and everything there gets it from `OnnxPictureTagger.Environment`, which
+    switches its telemetry off first. The processor alone, half of its threads; the model is unloaded when the run ends. Another execution provider
+    needs the owner's word ("Licences").
+  - The run says something several times a second: `GalleryCheckLine` draws itself, and the page is drawn only when a run begins and ends.
+  - Known limits: a picture on a drive that does not answer holds the run, and its stop, until Windows gives up. A file that is no picture is tried
+    by every run.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
 - **How a picture was made** (#78, plan `docs/superpowers/plans/2026-12-22-gallery-generation-data.md`) is read from the file when the
   viewer shows it (`GallerySession.LoadGenerationAsync`), for that picture alone, never for the list or a neighbour, and stored nowhere.
@@ -1022,6 +1045,8 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   job's own earlier transfer still unwinding) is asked again for up to 5 s, never a failure. A failure without a refusal is
   diagnosed by the queue (folder gone, drive full, part kept: 5xx and 429 too, else the SDK's sentence). Removing a job deletes
   its part first (tried again for 2 s; one that cannot go keeps the job, failed, with a sentence).
+- **`DownloadKind.StudioTool`** (#82) is a file of one of Studio's own tools (the Gallery's tagger): no model, in no dialog, in none of the user's
+  folders, and nothing happens when it has arrived. The tool asks the queue for it and finds it by its job.
 - **Kind handlers** (`IDownloadKindHandler`): what happens when a file has arrived. A sentence from it (or an exception) keeps
   the job done with that message and hands it over again at the next start. `LoraDownloadHandler` adds the LoRA to the library
   (`ILoraLibrary.AddDownloadedAsync`, payload `LoraToAdd`), waiting while the library opens. Every model kind has a
@@ -1629,6 +1654,9 @@ the details.
   `Scripts/license-data/allowed-licenses.json`.
 - A licence URL may be mapped in `license-urls.json` when it serves an allowed licence.
 - **Any exception (`exceptions.json`) is the owner's decision: stop and ask.**
+- **ONNX Runtime** (#82) is allowed as the plain package `Microsoft.ML.OnnxRuntime` alone, with the owner's exceptions for what its notices name
+  (Eigen; Intel MKL, which 1.32.0 names no more). DirectML or any other provider is not covered. The gate does not read the package's
+  `ThirdPartyNotices.txt`: read what changed in it at every update.
 - Dependabot PRs get their inventory regenerated and committed by `dependabot-inventory.yml` (#16);
   an Electron.NET update still needs `-RefreshNpm` and an on-screen check by hand.
 
