@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using DiffusionNexus.Studio.Downloads.Tests.Support;
 using FluentAssertions;
 using Xunit;
@@ -65,13 +64,21 @@ public sealed partial class DownloadQueueTests
         return ReadPatiently(path) ?? "";
     }
 
-    /// <summary>A list file that holds the text (one save's copy).</summary>
-    private string ListAt(string text)
+    /// <summary>
+    /// To be awaited after a test read the list and before a save whose refusal changes what comes of it (a removal's, #102): a virus
+    /// scanner looks at a file because somebody read it, and would refuse that save. Returns once a save worked after the read:
+    /// nobody holds the list any more.
+    /// </summary>
+    private async Task NobodyHoldsTheListAsync(DownloadQueue queue)
     {
-        var path = Path.Combine(_root, "kills", $"downloads-{Guid.NewGuid():N}.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, text);
-        return path;
+        var saved = false;
+        _saved = path =>
+        {
+            if (path == ListFile) Volatile.Write(ref saved, true);
+        };
+        queue.PauseAll();
+        await Wait.Until(() => Volatile.Read(ref saved), "a save after the test has read the list");
+        _saved = null;
     }
 
     /// <summary>Waits until the list on the disk says something (a state is published before it is saved).</summary>
@@ -79,7 +86,10 @@ public sealed partial class DownloadQueueTests
 
     // ---------- Fix 1: the removal is saved before its run is cancelled ----------
 
-    /// <summary>A running job with a part, and a removal that is still deleting it (the part is held a moment).</summary>
+    /// <summary>
+    /// A running job with a part, and a removal whose mark is saved: it goes on to stop the run and delete the part once the test
+    /// opens the transport's <see cref="FakeTransport.DiskGate"/>.
+    /// </summary>
     private async Task<(DownloadQueue Queue, Task Removal, string Path)> RemovalUnderWayAsync()
     {
         var queue = await StartedQueue();
@@ -87,19 +97,19 @@ public sealed partial class DownloadQueueTests
         var fetch = await _transport.FetchNumberAsync(1);
         var path = fetch.Request.DestinationPath;
         _transport.Partials[path] = 5 * MB;
-        _transport.DeleteFailures = 5; // about a second of retries
+        _transport.DiskGate = new ManualResetEventSlim(false);
 
         var removal = queue.RemoveAsync(job.Id);
         await Wait.Until(() => fetch.Token.IsCancellationRequested, "the run to be cancelled");
-        await Task.Delay(100);
-        removal.IsCompleted.Should().BeFalse("the part is still being deleted");
+        await Wait.Until(() => _transport.DiskCallsWaiting > 0, "the disk to be asked");
+        removal.IsCompleted.Should().BeFalse("the part is still there");
         return (queue, removal, path);
     }
 
     [Fact]
     public async Task AKillDuringARemoval_DoesNotBringTheDownloadBack()
     {
-        var (_, removal, path) = await RemovalUnderWayAsync();
+        var (queue, removal, path) = await RemovalUnderWayAsync();
 
         // Studio is killed now; the next start reads what is on the disk, and the part is still there.
         var transport = new FakeTransport();
@@ -110,8 +120,13 @@ public sealed partial class DownloadQueueTests
         transport.Fetches.Should().BeEmpty("a removed download never comes back");
         after.Current.Jobs.Should().BeEmpty();
         transport.Deleted.Should().Equal(path);
-        await ListSays("\"jobs\": []");
+
+        // Not killed, the first queue ends its removal with the job off the list on the disk too.
+        await NobodyHoldsTheListAsync(queue);
+        _transport.DiskGate!.Set();
         await removal;
+        queue.Current.Jobs.Should().BeEmpty();
+        (await SettledListAsync()).Should().Contain("\"jobs\": []");
     }
 
     [Fact]
@@ -119,6 +134,7 @@ public sealed partial class DownloadQueueTests
     {
         var (_, removal, path) = await RemovalUnderWayAsync();
         var copy = CopyOfTheList();
+        _transport.DiskGate!.Set();
         await removal;
 
         var transport = new FakeTransport { DeleteFailures = int.MaxValue };
@@ -142,22 +158,22 @@ public sealed partial class DownloadQueueTests
     [Fact]
     public async Task AKillDuringARemoval_AfterThePartWasDeleted_DoesNotDownloadItFromZero()
     {
-        var saves = new ConcurrentQueue<string>();
-        _saved = path => saves.Enqueue(File.ReadAllText(path));
-        var queue = await StartedQueue();
-        var job = (await queue.AddAsync([Request()])).Single();
-        var path = (await _transport.FetchNumberAsync(1)).Request.DestinationPath;
-        _transport.Partials[path] = 5 * MB;
+        var (queue, removal, path) = await RemovalUnderWayAsync();
+        var atTheKill = CopyOfTheList();
+        await NobodyHoldsTheListAsync(queue);
+        var saves = 0;
+        _saved = _ => Interlocked.Increment(ref saves);
 
-        await queue.RemoveAsync(job.Id);
+        _transport.DiskGate!.Set();
+        await removal;
 
         _transport.Deleted.Should().Equal(path);
-        saves.Last().Should().NotContain(Key, "the list's last save is without the job");
+        saves.Should().Be(1, "from the mark on, the only list the removal saves is the one without the job");
+        (await SettledListAsync()).Should().NotContain(Key);
 
-        // Killed after the part went and before that save: the disk held the last list with the job.
-        var atTheKill = saves.Last(s => s.Contains(Key));
+        // Killed after the part went and before that save: the disk held the list with the job and its mark.
         var transport = new FakeTransport(); // the part is gone
-        var after = await StartedQueue(transport, ListAt(atTheKill));
+        var after = await StartedQueue(transport, atTheKill);
         await Task.Delay(200);
 
         transport.Fetches.Should().BeEmpty("it would download from zero");
@@ -173,12 +189,8 @@ public sealed partial class DownloadQueueTests
         var path = (await _transport.FetchNumberAsync(1)).Request.DestinationPath;
         _transport.Partials[path] = 5 * MB;
 
-        // Once the removal's mark is on the disk, another program holds the list: the save without the job fails.
-        _saved = list =>
-        {
-            if (holder is null && File.ReadAllText(list).Contains("\"removing\": true"))
-                holder = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.Read);
-        };
+        // The next save is the removal's mark. Once it is on the disk, another program holds the list: the save without the job fails.
+        _saved = list => holder ??= new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.Read);
         string copy;
         try
         {
@@ -192,6 +204,7 @@ public sealed partial class DownloadQueueTests
 
             // Killed while the list is still held (once it is free, the list with the failed job is written, #102).
             copy = CopyOfTheList();
+            ReadPatiently(copy).Should().Contain("\"removing\": true");
         }
         finally
         {

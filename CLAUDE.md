@@ -907,6 +907,8 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   written or the queue is disposed; one retry at a time, its end decided under the file's lock (`SaveAgainAsync`). Closing
   (`Dispose`) tries once more when a save is owed. A retry is an ordinary save, so `BeforeSave`, `Saved` and the log's "said once" hold
   for it: a killed queue in the tests still writes nothing. A test that expects the old list holds the refusal for as long as it does.
+  A removal is not healed so: a save of it that is refused ends it, and it says so. A test that read the list (which may set a
+  scanner on it) awaits `NobodyHoldsTheListAsync` before such a save.
 - **Names:** `DownloadNames.Safe` (no path parts, no device names), shortened by `DownloadNames.Fit` so the part's state file
   stays within 240 characters (a folder that leaves no room fails "The folder's path is too long for this file: …"), then
   `CollisionPolicy`: a file with the same SHA-256 is the download (done without a transfer), another file is never replaced

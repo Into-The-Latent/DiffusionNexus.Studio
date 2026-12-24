@@ -44,6 +44,7 @@ public sealed partial class DownloadQueueTests : IDisposable
 
     public void Dispose()
     {
+        _transport.DiskGate?.Set(); // a test that failed leaves no thread waiting
         foreach (var queue in _queues)
             queue.Dispose();
 

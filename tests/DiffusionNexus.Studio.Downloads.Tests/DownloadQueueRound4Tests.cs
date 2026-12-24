@@ -80,8 +80,7 @@ public sealed partial class DownloadQueueTests
         _transport.CancelsWaitFor = holdUnwinding.Task; // the transfer takes a moment to stop
         var queue = await StartedQueue();
         var job = (await queue.AddAsync([Request()])).Single();
-        await _transport.FetchNumberAsync(1);
-        await ListSays("\"Running\"");
+        await _transport.FetchNumberAsync(1); // the list says "Running": it is saved before the transfer starts
 
         if (all) queue.PauseAll(); else queue.Pause(job.Id);
         queue.Dispose();

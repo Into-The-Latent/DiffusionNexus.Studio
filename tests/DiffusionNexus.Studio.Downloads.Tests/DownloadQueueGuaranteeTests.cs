@@ -38,6 +38,7 @@ public abstract class DownloadQueueRandomOperationTests
         var listFile = Path.Combine(data, "downloads.json");
         var replay = new KillReplay(root, loras, listFile);
         var refusing = false;
+        var refusedByOthers = 0; // the saves that began and did not end well (one under way counts too)
         var away = false;
         var log = new List<string>();
         var broken = new List<string>();
@@ -72,10 +73,11 @@ public abstract class DownloadQueueRandomOperationTests
 
         // A pause the user pressed on a job that ran or waited, whose save went through: it must hold from now on. Then a kill
         // point right after the press (the transfer may still be unwinding). A job whose Remove was pressed is left out: while
-        // its removal runs, a pause does nothing (and its row looks the same).
-        void Paused(DownloadJob? before, bool saving)
+        // its removal runs, a pause does nothing (and its row looks the same). A real program may refuse its save too: a virus
+        // scanner, set on the list by the kill points' own reads (#102).
+        void Paused(DownloadJob? before, bool saving, int refusedBefore)
         {
-            if (saving && before is not null && !Busy(adding, before.Request.Key) && !removePressed.Contains(before.Id)
+            if (saving && Volatile.Read(ref refusedByOthers) <= refusedBefore && before is not null && !Busy(adding, before.Request.Key) && !removePressed.Contains(before.Id)
                 && (before.State == DownloadState.Queued || (before.State == DownloadState.Running && !before.HandingOver)))
             {
                 replay.Paused(before.Id, before.Request.Key);
@@ -97,6 +99,7 @@ public abstract class DownloadQueueRandomOperationTests
                 Reachable = _ => !Volatile.Read(ref away),
                 Saved = _ =>
                 {
+                    Interlocked.Decrement(ref refusedByOthers);
                     lock (disk)
                         Moment();
                 },
@@ -107,6 +110,7 @@ public abstract class DownloadQueueRandomOperationTests
                         throw new IOException("Studio was killed.");
                     if (Volatile.Read(ref refusing))
                         throw new IOException("Another program holds the list.");
+                    Interlocked.Increment(ref refusedByOthers);
                 },
             });
 
@@ -169,9 +173,9 @@ public abstract class DownloadQueueRandomOperationTests
                                 return "pause nothing";
 
                             var before = queue.Current.Jobs.FirstOrDefault(j => j.Id == pick.Id);
-                            var saving = !Volatile.Read(ref refusing);
+                            var (saving, refusedBefore) = (!Volatile.Read(ref refusing), Volatile.Read(ref refusedByOthers));
                             queue.Pause(pick.Id);
-                            Paused(before, saving);
+                            Paused(before, saving, refusedBefore);
                             lock (disk)
                                 Moment();
                             return $"pause {pick.Request.Key}";
@@ -189,10 +193,10 @@ public abstract class DownloadQueueRandomOperationTests
                         case 4:
                         {
                             var before = queue.Current.Jobs;
-                            var saving = !Volatile.Read(ref refusing);
+                            var (saving, refusedBefore) = (!Volatile.Read(ref refusing), Volatile.Read(ref refusedByOthers));
                             queue.PauseAll();
                             foreach (var job in before)
-                                Paused(job, saving);
+                                Paused(job, saving, refusedBefore);
                             lock (disk)
                                 Moment();
                             return "pause all";
@@ -643,6 +647,7 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
         var transport = new DiskTransport(disk, replay.Capture);
         var handler = new CheckingHandler(1) { Chaos = false };
         var away = false;
+        var saves = 0;
         var queue = new DownloadQueue(transport, Keys.Settings(2), new FakeKeys(), [handler], new DownloadsOptions(list)
         {
             FreeSpace = _ => long.MaxValue / 4,
@@ -651,10 +656,14 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
             Reachable = _ => !Volatile.Read(ref away),
             Saved = _ =>
             {
+                Interlocked.Increment(ref saves);
                 lock (disk)
                     replay.Capture();
             },
         });
+
+        // Each kill point reads the list, which may set a virus scanner on it: a save it refuses is tried again (#102).
+        Task ASaveAfter(int before) => Wait.Until(() => Volatile.Read(ref saves) > before, "a save that works");
 
         try
         {
@@ -672,7 +681,9 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
             Of("k1").Some(Keys.Content("k1"), 5);
             var unwinding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             transport.CancelsWaitFor = unwinding.Task;
+            var savesBefore = Volatile.Read(ref saves);
             queue.Pause(jobs[0].Id);
+            await ASaveAfter(savesBefore);
             replay.Paused(jobs[0].Id, "k1");
             lock (disk)
                 replay.Capture();
@@ -757,6 +768,14 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
             lock (disk)
                 k1Bytes = KillReplay.PartBytes(queue.Current.Jobs.Single(j => j.Id == jobs[0].Id));
             k1Bytes.Should().BeGreaterThan(0);
+
+            // A removal whose mark is refused is given up. A save that works, with no kill point read after it, shows that nobody
+            // holds the list (k2 is done: asking for it changes nothing).
+            replay.Suspended = true;
+            savesBefore = Volatile.Read(ref saves);
+            await queue.AddAsync([Keys.Request("k2", Loras)]);
+            await ASaveAfter(savesBefore);
+            replay.Suspended = false;
             replay.RemovePressed(jobs[0].Id, "k1", k1Bytes);
             await queue.RemoveAsync(jobs[0].Id);
 
