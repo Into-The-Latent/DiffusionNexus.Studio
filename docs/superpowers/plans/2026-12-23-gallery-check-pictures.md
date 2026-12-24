@@ -272,8 +272,23 @@ real download (it was over in 13 s; tests on a stand-in for the queue hold both)
    takes its own time to say so with each try.
 8. **The button could stay away for good** when a run ended while the page took in that it had begun.
 
+### Review round 2 (2026-12-24)
+
+1. **An animated GIF or WebP was judged by its first frame,** and SFW mode then showed the whole animation sharp. Animated pictures are left out now, as videos are: not
+   saved, not "could not be checked", with a count and a sentence of their own, and one in the question. They stay not checked, and so blurred. Found out when the file is
+   opened, by what is in it: more than one frame for GIF and WebP, an `acTL` chunk before the first `IDAT` for PNG. JPEG and BMP, the other formats Studio lists,
+   cannot move. An older rating of such a file is not touched, also by "Check all pictures again".
+2. **A tagger file another program held counted as damaged,** and 361 MB were fetched into a second file. Now the run ends and says that the files cannot be read right now.
+3. **When one of the two downloads was cancelled, failed or paused, the other went on** for a run that had ended. It is paused now, as at a stop.
+4. "Stopped. 0 of 403 pictures checked, and that is saved." is "Stopped before the first picture was checked."
+5. The sentence about pictures the user marked himself is right for one, and when it is all of them.
+6. A test's name promised that the threads do not spin; it holds that the setting is among those that are passed.
+7. `SdkFileTransportTests.Fetch_WhileTheJobsEarlierTransferStillRuns…` (#43) gave the first transfer 20 times 20 ms and failed on a busy PC. It waits for that transfer now.
+
 ### Known limits
 
+- **A rating the import brought over from the old app for an animated file is that of its first frame,** and SFW mode believes it.
 - A picture on a drive that does not answer holds the run, and its stop, until Windows gives up.
 - A file that is no picture is tried again by every run.
+- An animated picture is opened again by every run, which costs next to nothing.
 - A damaged file of the tagger stays beside the new one, which gets a suffix: the queue never writes over a file, and nothing deletes in that folder.

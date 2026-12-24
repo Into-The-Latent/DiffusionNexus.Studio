@@ -661,6 +661,10 @@ index file, and reading writes nothing into them.
   - **It looks at every picture of all gallery folders,** whatever the page shows, that has no rating belonging to it (`GalleryNsfwRules.Belongs`), newest
     first; also at one the user marked: his mark wins all the same. "Check all pictures again" is the same run over all of them; an old rating stays until
     its new one is saved.
+  - **A picture that moves is never judged by its first frame** (review round 2): the tagger sees one frame, the viewer and SFW mode show them all. So a run leaves
+    animated pictures out, as it leaves out videos: they stay not checked, and blurred in SFW mode. `AnimatedPicture` asks what is in the file, never its name: more
+    than one frame (GIF, WebP), or an `acTL` chunk before the first `IDAT` (PNG: Skia shows one picture, the browser plays it). They have their own count and sentence,
+    and an older rating of such a file is left as it is. **A format added to `DatasetFiles.ImageExtensions` needs an answer there.**
   - **Saved is the file that was seen:** its size and time are read before and after the tagger looked, never taken from the list. A file that changed
     meanwhile, or cannot be read, is only counted, named in the run's last line of the log, and tried by the next run.
   - A batch is 25 pictures or 10 seconds (`IGalleryMarks.SaveChecksAsync`: the whole row and its tags are replaced, marks never touched), and the last one is
@@ -677,6 +681,9 @@ index file, and reading writes nothing into them.
     the queue says the file is, then in the folder, also under a name with a suffix. A stop pauses the download, a start continues it.
     - **A job that left the queue's list was not cancelled by that alone:** "Clear list" takes a finished one out while the other still loads. Its file decides, looked
       at once (361 MB).
+    - **A file that cannot be read right now is no damaged one:** nothing is fetched, and the run ends with a sentence that says so. Only a file of another size or hash
+      is fetched again.
+    - However a run ends while it waits for the queue, what it asked for is paused; the next start continues it.
     - A start tells every job to go on, not only a paused one: a transfer that is still ending after a pause says that it runs.
   - **ONNX Runtime is touched only in `OnnxPictureTagger` and `TaggerRuntime`,** behind `IPictureTagger`. **Only `TaggerRuntime.Open` makes a session,** and there is no
     `TaggerRuntime` without the telemetry having been switched off. The processor alone, half of its threads, which do not spin; the model is unloaded
@@ -688,7 +695,7 @@ index file, and reading writes nothing into them.
     (`TaggerPicture.SizeToDecode`). Skia answers with the nearest size it has: measure its answer, never the size that was asked for.
   - The run says something several times a second: `GalleryCheckLine` draws itself, and the page is drawn only when a run begins and ends. Which of the two it is, only the
     page's own thread asks.
-  - Known limits: a picture on a drive that does not answer holds the run, and its stop, until Windows gives up. A file that is no picture is tried
+  - Known limits: a rating the import brought over from the old app for an animated file is still that of its first frame, and SFW mode believes it. A picture on a drive that does not answer holds the run, and its stop, until Windows gives up. A file that is no picture is tried
     by every run.
 - The tags of the open picture are read when the viewer shows it, and only when their rating belongs to the file as it is now.
 - **How a picture was made** (#78, plan `docs/superpowers/plans/2026-12-22-gallery-generation-data.md`) is read from the file when the
