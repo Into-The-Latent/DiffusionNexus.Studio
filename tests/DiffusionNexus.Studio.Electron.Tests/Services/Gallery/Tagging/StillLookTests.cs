@@ -122,7 +122,7 @@ public sealed class StillLookTests : IDisposable
         _database.RaiseChanged();
         await LookAsync();
 
-        (_marks.Reads, Asked.Length).Should().Be((0, 0));
+        (_marks.NotLookedAtReads, _marks.Reads, Asked.Length).Should().Be((0, 0, 0));
         _log.Messages.Should().BeEmpty();
     }
 
@@ -138,7 +138,7 @@ public sealed class StillLookTests : IDisposable
         List(path);
         _list.RaiseChanged();
         await LookAsync();
-        (_marks.Reads, Asked.Length).Should().Be((0, 0));
+        (_marks.NotLookedAtReads, _marks.Reads, Asked.Length).Should().Be((0, 0, 0));
 
         _database.SetStatus(DatabaseStatus.Ready);
 
@@ -308,7 +308,7 @@ public sealed class StillLookTests : IDisposable
 
     // ---------- passes ----------
 
-    // A look at the library is a pass. Whatever else was owed would have been before the last one.
+    // Every pass asks once which ratings nobody has looked at. Whatever else was owed would have been before the last one.
     [Fact]
     public async Task ChangesDuringAPass_MakeOneMore_AndNotTwo()
     {
@@ -323,14 +323,153 @@ public sealed class StillLookTests : IDisposable
         _list.RaiseChanged();
         _database.RaiseChanged();
         var next = LookAsync();
-        (_marks.Reads, next.IsCompleted).Should().Be((1, false), "one pass at a time");
+        (_marks.NotLookedAtReads, next.IsCompleted).Should().Be((1, false), "one pass at a time");
 
         // What this one notes is a change too.
         _hold.Release();
         await next;
-        _marks.Reads.Should().Be(2);
+        _marks.NotLookedAtReads.Should().Be(2);
         await LookAsync();
-        (_marks.Reads, Asked.Length).Should().Be((3, 1));
+        (_marks.NotLookedAtReads, Asked.Length).Should().Be((3, 1));
+    }
+
+    // ---------- nothing to do (review round 1) ----------
+
+    /// <summary>
+    /// One picture that was looked at, and a rating of a file that is not listed, which nobody ever looks at. The last pass found nothing to look at.
+    /// </summary>
+    private async Task<string> SettledAsync()
+    {
+        var path = PathOf("a.png");
+        Rate("general", path, @"X:\Elsewhere\a.png");
+        List(path);
+        await LookAsync();
+        await LookAsync();
+        _marks.IsStill(path).Should().BeTrue();
+        return path;
+    }
+
+    // Every focus, every star and every batch of the tagger makes one, and reading 50,000 ratings takes 200 ms.
+    [Fact]
+    public async Task AnIdlePass_AsksOneQuestion_AndReadsNoRating()
+    {
+        await SettledAsync();
+        var (reads, questions, lines) = (_marks.Reads, _marks.NotLookedAtReads, _log.Log.Lines.Count);
+
+        await LookAsync();
+        _list.Current = _list.Current with { Favorites = new HashSet<string>() };
+        await LookAsync();
+        await _marks.SetMarkAsync([PathOf("a.png")], true);
+        await LookAsync();
+
+        _marks.Reads.Should().Be(reads);
+        _marks.NotLookedAtReads.Should().BeInRange(questions + 3, questions + 4, "the mark announces itself");
+        _log.Log.Lines.Should().HaveCount(lines);
+    }
+
+    [Fact]
+    public async Task ANewRating_IsLookedAt_AfterAnIdlePass()
+    {
+        await SettledAsync();
+        var path = PathOf("new.png");
+        List(PathOf("a.png"), path);
+        await LookAsync();
+        var reads = _marks.Reads;
+        await LookAsync();
+        _marks.Reads.Should().Be(reads, "it is known again that there is nothing");
+
+        Rate("general", path);
+        await LookAsync();
+
+        _marks.IsStill(path).Should().BeTrue();
+    }
+
+    // One goes and one comes: there are as many as before.
+    [Fact]
+    public async Task ANewRating_InThePlaceOfOneThatWasReplaced_IsLookedAt()
+    {
+        await SettledAsync();
+        var path = PathOf("b.png");
+        List(PathOf("a.png"), path);
+        await LookAsync();
+
+        _marks.RateAs(@"X:\Elsewhere\a.png", new GalleryCheck("general", 0.9, 100, Written, true));
+        Rate("general", path);
+        await LookAsync();
+
+        _marks.IsStill(path).Should().BeTrue();
+    }
+
+    // The tagger replaced it: the highest number may stay the same.
+    [Fact]
+    public async Task ARatingThatIsLookedAtNow_MakesOneFullPass()
+    {
+        Rate("general", @"X:\Elsewhere\b.png");
+        await SettledAsync();
+        var reads = _marks.Reads;
+
+        _marks.RateAs(@"X:\Elsewhere\b.png", new GalleryCheck("general", 0.9, 100, Written, true));
+        await LookAsync();
+        await LookAsync();
+
+        _marks.Reads.Should().Be(reads + 1);
+    }
+
+    // A gallery folder that is switched on, or a file that is what it was when it was rated.
+    [Fact]
+    public async Task OtherFiles_AreLookedThrough_ThoughNoRatingChanged()
+    {
+        var path = await SettledAsync();
+
+        _list.Current = FakeGalleryList.StateOf(File(path), File(@"X:\Elsewhere\a.png"));
+        await LookAsync();
+
+        _marks.IsStill(@"X:\Elsewhere\a.png").Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AfterAReadThatFailed_ThePassIsAFullOne(bool isTheQuestion)
+    {
+        await SettledAsync();
+        var error = new IOException("Fixture: the disk is gone.");
+        if (isTheQuestion)
+        {
+            _marks.NotLookedAtError = error;
+        }
+        else
+        {
+            _marks.ReadError = error;
+            Rate("general", @"X:\Elsewhere\b.png");
+        }
+
+        await LookAsync();
+        var reads = _marks.Reads;
+        _marks.NotLookedAtError = _marks.ReadError = null;
+        await LookAsync();
+
+        _marks.Reads.Should().Be(reads + 1);
+    }
+
+    // Were the question asked after the ratings are read, this one's number would be in the answer, and nobody would ever look at it.
+    [Fact]
+    public async Task ARatingThatComesWhileTheRatingsAreRead_IsNotMissed()
+    {
+        var path = PathOf("a.png");
+        List(path);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _marks.ReadGate = gate.Task;
+        var look = LookAsync();
+        await Wait.Until(() => _marks.Reads == 1, "the read, which has its answer already");
+        Rate("general", path);
+        gate.SetResult();
+        await look;
+        _marks.IsStill(path).Should().BeNull();
+
+        await LookAsync();
+
+        _marks.IsStill(path).Should().BeTrue();
     }
 
     [Fact]
@@ -344,7 +483,8 @@ public sealed class StillLookTests : IDisposable
         await LookAsync();
         await LookAsync();
 
-        (_marks.Reads, Asked.Length, _marks.StillBatches.Length).Should().Be((2, 2, 0));
+        // Something was to be looked at, so each of them is a full one.
+        (_marks.NotLookedAtReads, _marks.Reads, Asked.Length, _marks.StillBatches.Length).Should().Be((2, 2, 2, 0));
     }
 
     [Fact]
@@ -528,19 +668,22 @@ public sealed class StillLookTests : IDisposable
 
     // ---------- the library refuses ----------
 
-    [Fact]
-    public async Task ALibraryThatCannotBeRead_IsSaidOnce_AndAskedAgain()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALibraryThatCannotBeRead_IsSaidOnce_AndAskedAgain(bool isTheQuestion)
     {
         var path = PathOf("a.png");
         Rate("general", path);
         List(path);
-        _marks.ReadError = new IOException("Fixture: the disk is gone.");
+        if (isTheQuestion) _marks.NotLookedAtError = new IOException("Fixture: the disk is gone.");
+        else _marks.ReadError = new IOException("Fixture: the disk is gone.");
 
         await LookAsync();
         await LookAsync();
         _log.Line("Studio could not find out which rated pictures are still.*").Level.Should().Be(LineLevel.Warning);
 
-        _marks.ReadError = null;
+        _marks.NotLookedAtError = _marks.ReadError = null;
         await LookAsync();
         _marks.IsStill(path).Should().BeTrue();
     }
@@ -601,6 +744,9 @@ public sealed class StillLookTests : IDisposable
         await LookAsync();
 
         _marks.ReadError = new LibraryNotOpenException("Fixture");
+        await LookAsync();
+
+        _marks.NotLookedAtError = new LibraryNotOpenException("Fixture");
         await LookAsync();
 
         _log.Log.Lines.Should().NotContain(l => l.Level == LineLevel.Warning || l.Level == LineLevel.Error);

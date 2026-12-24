@@ -54,6 +54,12 @@ public interface IGalleryMarks
     /// <see cref="Changed"/> once, and only when something was noted. Throws <see cref="LibraryNotOpenException"/> while the library is not ready.
     /// </summary>
     Task SetStillAsync(IReadOnlyCollection<StillFound> found, CancellationToken ct = default);
+
+    /// <summary>
+    /// Which ratings nobody has looked at (#101), in two numbers and one question that reads no rating: for whoever only has to know whether they are
+    /// still the same. Throws <see cref="LibraryNotOpenException"/> while the library is not ready.
+    /// </summary>
+    Task<RatingsNotLookedAt> GetNotLookedAtAsync(CancellationToken ct = default);
 }
 
 /// <inheritdoc />
@@ -224,6 +230,17 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
         }
 
         RaiseChanged();
+    }
+
+    public async Task<RatingsNotLookedAt> GetNotLookedAtAsync(CancellationToken ct = default)
+    {
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        // Without such a rating there is no group, and both numbers are 0.
+        await using var context = await factory.CreateDbContextAsync(ct);
+        return await context.GalleryChecks.AsNoTracking().Where(c => c.IsStill == null)
+            .GroupBy(_ => 1).Select(g => new RatingsNotLookedAt(g.Count(), g.Max(c => c.Id)))
+            .SingleOrDefaultAsync(ct);
     }
 
     private const int SqliteConstraint = 19;

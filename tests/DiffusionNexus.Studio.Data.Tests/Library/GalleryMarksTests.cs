@@ -572,6 +572,59 @@ public class GalleryMarksTests : IAsyncLifetime
         (await IsStillAsync(A), await IsStillAsync(B)).Should().Be((true, true));
     }
 
+    // Review round 1: whoever only has to know whether anything is left to look at.
+    [Fact]
+    public async Task WhatNobodyHasLookedAt_IsTwoNumbers()
+    {
+        (await _marks.GetNotLookedAtAsync()).Should().Be(new RatingsNotLookedAt(0, 0), "there is no rating");
+        await SeedAsync(Check(A, "general"));
+        await SeedAsync(Check(B, "explicit"));
+        await SeedAsync(Check(@"X:\Fixture\Bilder\c.png", "general"));
+        int[] ids;
+        await using (var ctx = _studio.CreateDbContext())
+            ids = await ctx.GalleryChecks.OrderBy(c => c.Id).Select(c => c.Id).ToArrayAsync();
+        (await _marks.GetNotLookedAtAsync()).Should().Be(new RatingsNotLookedAt(3, ids[2]));
+
+        // Looked at, still or not, and replaced by the tagger's: each is one less.
+        await _marks.SetStillAsync([Still(A, false)]);
+        (await _marks.GetNotLookedAtAsync()).Should().Be(new RatingsNotLookedAt(2, ids[2]));
+        await _marks.SaveChecksAsync([Found(@"X:\Fixture\Bilder\c.png", "general")]);
+        (await _marks.GetNotLookedAtAsync()).Should().Be(new RatingsNotLookedAt(1, ids[1]));
+        await _marks.SetStillAsync([Still(B)]);
+        (await _marks.GetNotLookedAtAsync()).Should().Be(new RatingsNotLookedAt(0, 0));
+
+        // As the import brings one: its number was never there before.
+        await SeedAsync(Check(@"X:\Fixture\Bilder\d.png", "general"));
+        var now = await _marks.GetNotLookedAtAsync();
+        (now.Count, now.LastCheckId > ids[2]).Should().Be((1, true));
+    }
+
+    // Counted in the database: reading the ratings to count them is what it is there to save.
+    [Fact]
+    public async Task ThatQuestion_IsOneStatement_WithOneRow()
+    {
+        await SeedAsync(Check(A, "general"), Check(B, "general"));
+        var statements = new List<string>();
+        var watched = new StudioTestDb(_studio.File, new OnRead(statements.Add));
+        var database = new Mock<IStudioDatabase>();
+        database.SetupGet(d => d.Status).Returns(DatabaseStatus.Ready);
+
+        (await new GalleryMarks(watched, database.Object, _writes).GetNotLookedAtAsync()).Count.Should().Be(2);
+
+        statements.Should().ContainSingle().Which.Should().ContainAll("COUNT(*)", "MAX(").And.NotContain("FilePath");
+    }
+
+    private sealed class OnRead(Action<string> statement) : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            statement(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+    }
+
     [Fact]
     public async Task ACancelledNote_ChangesNothing()
     {
@@ -626,7 +679,7 @@ public class GalleryMarksTests : IAsyncLifetime
     {
         _status = status;
 
-        foreach (var call in new Func<Task>[] { () => _marks.GetAsync(), () => _marks.SetMarkAsync([A], true), () => _marks.GetTagsAsync(A), () => _marks.GetTagsAfterAsync(0), () => _marks.SaveChecksAsync([Found(A, "general")]), () => _marks.SetStillAsync([Still(A)]) })
+        foreach (var call in new Func<Task>[] { () => _marks.GetAsync(), () => _marks.SetMarkAsync([A], true), () => _marks.GetTagsAsync(A), () => _marks.GetTagsAfterAsync(0), () => _marks.SaveChecksAsync([Found(A, "general")]), () => _marks.SetStillAsync([Still(A)]), () => _marks.GetNotLookedAtAsync() })
             (await call.Should().ThrowAsync<LibraryNotOpenException>()).Which.Message.Should().Be(message);
 
         _status = DatabaseStatus.Ready;

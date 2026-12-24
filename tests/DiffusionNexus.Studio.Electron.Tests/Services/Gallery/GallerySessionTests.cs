@@ -3229,6 +3229,8 @@ public sealed partial class GallerySessionTests : IDisposable
 
         public Task SetStillAsync(IReadOnlyCollection<StillFound> found, CancellationToken ct = default) => inner.SetStillAsync(found, ct);
 
+        public Task<RatingsNotLookedAt> GetNotLookedAtAsync(CancellationToken ct = default) => inner.GetNotLookedAtAsync(ct);
+
         private sealed class Watched(IReadOnlyDictionary<string, GalleryCheck> inner, Action asked) : IReadOnlyDictionary<string, GalleryCheck>
         {
             public GalleryCheck this[string key] => inner[key];

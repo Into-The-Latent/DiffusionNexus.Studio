@@ -219,6 +219,26 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         RaiseChanged();
     }
 
+    /// <summary>How often somebody asked which ratings nobody has looked at: once in every pass of the look.</summary>
+    public int NotLookedAtReads => Volatile.Read(ref _notLookedAtReads);
+
+    private int _notLookedAtReads;
+
+    /// <summary>The next of these questions throw it.</summary>
+    public Exception? NotLookedAtError { get; set; }
+
+    public Task<RatingsNotLookedAt> GetNotLookedAtAsync(CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref _notLookedAtReads);
+        if (NotLookedAtError is { } error) return Task.FromException<RatingsNotLookedAt>(error);
+
+        lock (_gate)
+        {
+            var numbers = _checks.Where(c => c.Value.IsStill is null).Select(c => _numbers[c.Key]).ToList();
+            return Task.FromResult(new RatingsNotLookedAt(numbers.Count, numbers.Count == 0 ? 0 : numbers.Max()));
+        }
+    }
+
     /// <summary>The next calls of <see cref="SetStillAsync"/> throw it, and nothing changes.</summary>
     public Exception? StillError { get; set; }
 

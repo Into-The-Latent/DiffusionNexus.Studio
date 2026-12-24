@@ -23,6 +23,14 @@ public sealed record PictureCheck(string Path, long FileSize, DateTime FileLastW
 /// <param name="IsStill">False: it moves, or it is no picture Studio can tell.</param>
 public sealed record StillFound(string Path, long FileSize, DateTime FileLastWriteUtc, bool IsStill);
 
+/// <summary>
+/// The ratings of which nobody has noted whether their picture is still (#101), in two numbers. The same two again are the same ratings: a new one has a
+/// higher number than all before it, and one that was looked at, or replaced by Studio's tagger, makes the count smaller.
+/// </summary>
+/// <param name="Count">How many there are.</param>
+/// <param name="LastCheckId">The highest number among them; 0 when there is none.</param>
+public readonly record struct RatingsNotLookedAt(int Count, int LastCheckId);
+
 /// <summary>Everything Studio knows about the gallery's files, by full path, case ignored (#75).</summary>
 /// <param name="Checks">The tagger's ratings.</param>
 /// <param name="Marks">The user's own marks: true is NSFW, false is safe.</param>

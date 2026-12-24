@@ -28,7 +28,8 @@ public interface IStillLook
 /// <inheritdoc cref="IStillLook" />
 /// <remarks>
 /// One pass at a time, and at most one after it, however many changes arrive meanwhile. A pass that notes something changes the library, so one more
-/// follows; one that notes nothing changes nothing, so a file that can never be read does not keep it going.
+/// follows; one that notes nothing changes nothing, so a file that can never be read does not keep it going. After a pass that found nothing to look
+/// at, the next ones only ask whether the files and the ratings are still the same.
 /// </remarks>
 internal sealed class StillLook : IStillLook, IDisposable
 {
@@ -62,6 +63,10 @@ internal sealed class StillLook : IStillLook, IDisposable
 
     // Where each file stands in the list. By the list's files, which stay the same instance until they change.
     private (IReadOnlyList<GalleryFile> Files, Dictionary<string, int> Places)? _places;
+
+    // The files and the ratings nobody has looked at, when the last pass found nothing to look at; null: it did, or it failed. Every focus of the window, every
+    // star and every batch of the tagger makes a pass, and reading all ratings for each of them would cost 200 ms with 50,000 (review round 1).
+    private (IReadOnlyList<GalleryFile> Files, RatingsNotLookedAt NotLookedAt)? _settled;
 
     // What the last pass could not look at: the same again is no news.
     private HashSet<string> _notRead = new(StringComparer.OrdinalIgnoreCase);
@@ -135,9 +140,21 @@ internal sealed class StillLook : IStillLook, IDisposable
     {
         if (_life.IsCancellationRequested || _database.Status != DatabaseStatus.Ready || _list.Current is not { Status: not GalleryStatus.NotRead } state) return;
 
+        var settled = _settled;
+        _settled = null;
+        RatingsNotLookedAt notLookedAt;
         GalleryKnowledge known;
         try
         {
+            // Before the ratings are read: one that is added in between gives other numbers the next time, and is looked at then.
+            notLookedAt = await _marks.GetNotLookedAtAsync(_life.Token);
+            if (settled is { } last && ReferenceEquals(last.Files, state.Files) && last.NotLookedAt == notLookedAt)
+            {
+                _reads.Worked();
+                _settled = settled;
+                return;
+            }
+
             known = await _marks.GetAsync(_life.Token);
             _reads.Worked();
         }
@@ -152,8 +169,14 @@ internal sealed class StillLook : IStillLook, IDisposable
         }
 
         var due = DueOf(state.Files, known);
-        if (due.Count > 0) await LookAtAsync(due);
-        else _notRead.Clear();
+        if (due.Count > 0)
+        {
+            await LookAtAsync(due);
+            return;
+        }
+
+        _notRead.Clear();
+        _settled = (state.Files, notLookedAt);
     }
 
     /// <summary>A listed picture whose rating belongs to it (no rating belongs to a video), and nobody has looked at it.</summary>
