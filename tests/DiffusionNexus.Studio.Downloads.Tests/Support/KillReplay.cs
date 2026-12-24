@@ -37,6 +37,9 @@ internal static class Keys
     /// <summary>A held file is read again ten times this far apart: short, so a held file costs the runs little time.</summary>
     public static readonly TimeSpan HeldFileRetry = TimeSpan.FromMilliseconds(5);
 
+    /// <summary>A refused save is tried again this soon (#102): short, so the retries land between the runs' calls.</summary>
+    public static readonly TimeSpan SaveRetry = TimeSpan.FromMilliseconds(5);
+
     public static IStudioSettingsStore Settings(int limit)
     {
         var settings = new Mock<IStudioSettingsStore>();
@@ -493,7 +496,7 @@ internal sealed class KillReplay(string root, string loras, string list)
         File.WriteAllText(listFile, moment.List);
         var transport = new DiskTransport(new object(), () => { });
         var handler = new CheckingHandler(1) { Chaos = false };
-        var queue = new DownloadQueue(transport, Keys.Settings(limit), new FakeKeys(), [handler], new DownloadsOptions(listFile) { FreeSpace = _ => long.MaxValue / 4, HeldFileRetry = Keys.HeldFileRetry });
+        var queue = new DownloadQueue(transport, Keys.Settings(limit), new FakeKeys(), [handler], new DownloadsOptions(listFile) { FreeSpace = _ => long.MaxValue / 4, HeldFileRetry = Keys.HeldFileRetry, SaveRetry = Keys.SaveRetry });
         var holds = held ? HoldUnmarkedCompleteFiles(loras, moment.List, moment.Files) : [];
         try
         {

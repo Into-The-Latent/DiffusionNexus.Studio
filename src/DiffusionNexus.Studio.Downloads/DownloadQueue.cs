@@ -31,6 +31,12 @@ internal sealed record DownloadsOptions(string File)
     /// later): it is read up to <see cref="DownloadQueue.HeldReads"/> times before it counts as "not right now". Tests shorten it.
     /// </summary>
     public TimeSpan HeldFileRetry { get; init; } = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>
+    /// The pause before a save of the list that was refused (another program holds the file) is tried again, and between two such
+    /// tries, on <see cref="Clock"/>. Tests shorten it, or move the clock.
+    /// </summary>
+    public TimeSpan SaveRetry { get; init; } = TimeSpan.FromSeconds(1);
 }
 
 /// <summary>
@@ -80,6 +86,14 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     private long _version;
     private long _written;
     private bool _writable = true;
+
+    // Under the file's lock (#102): the newest version whose save was refused, and whether a retry is at it. It is owed while it is
+    // newer than what is written.
+    private long _refused;
+    private bool _savingAgain;
+
+    // Cancelled when the queue is disposed: the retry then writes nothing more.
+    private readonly CancellationTokenSource _closing = new();
 
     // Progress: when the last event went out and when the list was last saved for it.
     private DateTimeOffset _lastProgressEvent = DateTimeOffset.MinValue;
@@ -1149,8 +1163,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             Publish();
         }
 
-        // 4. Done only when the list without the job is on the disk. When it cannot be written, the job stays, visibly (the
-        //    disk still holds it with its mark, so the next start finishes the removal either way).
+        // 4. Done only when the list without the job is on the disk. When it cannot be written, the job stays, visibly (until a
+        //    save works again the disk holds it with its mark, and a start then finishes the removal).
         if (Save() is { } notSaved && reason is null)
         {
             var sentence = $"It was removed, but the list of downloads could not be saved: {notSaved} \"Remove\" tries again.";
@@ -1853,17 +1867,18 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
     /// <summary>
     /// Writes the list as it is now. Null when this list (or a newer one) is on the disk; else why not. A failed write keeps
-    /// the old file; the next change writes again. A list that could not be read and not be set aside is never written over:
-    /// nothing of this session is then on the disk, so null.
+    /// the old file; the next change writes again, and without one <see cref="SaveAgainAsync"/> does. A list that could not be
+    /// read and not be set aside is never written over: nothing of this session is then on the disk, so null.
     /// </summary>
-    private string? Save()
+    /// <param name="ct">The retry's: once it is cancelled nothing is written, and this throws.</param>
+    private string? Save(CancellationToken ct = default)
     {
-        var problem = SaveCore();
+        var problem = SaveCore(ct);
         _log.Saved(problem);
         return problem;
     }
 
-    private string? SaveCore()
+    private string? SaveCore(CancellationToken ct)
     {
         DownloadsFile.Stored list;
         long version;
@@ -1879,6 +1894,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
 
         lock (_fileGate)
         {
+            // Looked at here, where Dispose waits for a write under way: none of the retry's comes after it.
+            ct.ThrowIfCancellationRequested();
             if (version <= _written)
                 return null;
 
@@ -1891,13 +1908,53 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Another program holds the file: the old list stays whole, and the next change writes it again.
+                // Another program holds the file: the old list stays whole, and this one is owed until it, or a newer one, is
+                // written. A retry under way sees the new number before it may end; without one, one begins.
+                _refused = Math.Max(_refused, version);
+                if (!_savingAgain && !_closing.IsCancellationRequested)
+                {
+                    _savingAgain = true;
+                    _ = Task.Run(SaveAgainAsync);
+                }
+
                 return ex.Message;
             }
 
             _options.Saved?.Invoke(_file.Path);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Saves again after a refused save (#102), <see cref="DownloadsOptions.SaveRetry"/> apart, until what is on the disk is at
+    /// least the newest list that was refused, or the queue is disposed. One at a time; each try is an ordinary save of the list
+    /// as it is then. Without it the last change before Studio ends would be lost.
+    /// </summary>
+    private async Task SaveAgainAsync()
+    {
+        try
+        {
+            do
+            {
+                await Task.Delay(_options.SaveRetry, _options.Clock, _closing.Token).ConfigureAwait(false);
+                Save(_closing.Token);
+            }
+            while (GoesOnSavingAgain());
+        }
+        catch (OperationCanceledException)
+        {
+            // The queue was disposed.
+        }
+    }
+
+    /// <summary>
+    /// Whether the retry has to go on. Decided in one step with <see cref="_savingAgain"/> under the file's lock: a save that is
+    /// refused meanwhile either comes before it (the retry goes on) or after it (a new one begins), so none is forgotten.
+    /// </summary>
+    private bool GoesOnSavingAgain()
+    {
+        lock (_fileGate)
+            return _savingAgain = _writable && _written < _refused;
     }
 
     /// <summary>The app closes: transfers stop and save their parts; the list keeps them running, so the next start goes on.</summary>
@@ -1921,5 +1978,11 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         }
 
         cancels.ForEach(Cancel);
+
+        // The retry ends. One that is writing this moment is waited for: nothing of it reaches the disk after this.
+        _closing.Cancel();
+        lock (_fileGate)
+        {
+        }
     }
 }

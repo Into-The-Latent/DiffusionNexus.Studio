@@ -179,6 +179,7 @@ public sealed partial class DownloadQueueTests
             if (holder is null && File.ReadAllText(list).Contains("\"removing\": true"))
                 holder = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.Read);
         };
+        string copy;
         try
         {
             await queue.RemoveAsync(job.Id);
@@ -188,15 +189,18 @@ public sealed partial class DownloadQueueTests
             kept.State.Should().Be(DownloadState.Failed);
             kept.Message.Should().StartWith("It was removed, but the list of downloads could not be saved: ").And.EndWith(" \"Remove\" tries again.");
             _transport.Deleted.Should().Equal(path);
+
+            // Killed while the list is still held (once it is free, the list with the failed job is written, #102).
+            copy = CopyOfTheList();
         }
         finally
         {
             holder?.Dispose();
         }
 
-        // The disk still holds the job with its mark: the next start finishes the removal.
+        // The disk still held the job with its mark: the next start finishes the removal.
         var transport = new FakeTransport();
-        var after = await StartedQueue(transport);
+        var after = await StartedQueue(transport, copy);
         await Task.Delay(100);
         after.Current.Jobs.Should().BeEmpty();
         transport.Fetches.Should().BeEmpty();

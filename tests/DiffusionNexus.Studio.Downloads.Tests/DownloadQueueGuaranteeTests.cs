@@ -93,6 +93,7 @@ public abstract class DownloadQueueRandomOperationTests
             {
                 FreeSpace = _ => long.MaxValue / 4,
                 HeldFileRetry = Keys.HeldFileRetry,
+                SaveRetry = Keys.SaveRetry,
                 Reachable = _ => !Volatile.Read(ref away),
                 Saved = _ =>
                 {
@@ -646,6 +647,7 @@ public sealed class DownloadQueueKillAtEverySaveTests(ITestOutputHelper output) 
         {
             FreeSpace = _ => long.MaxValue / 4,
             HeldFileRetry = Keys.HeldFileRetry,
+            SaveRetry = Keys.SaveRetry,
             Reachable = _ => !Volatile.Read(ref away),
             Saved = _ =>
             {

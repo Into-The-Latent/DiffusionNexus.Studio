@@ -30,6 +30,9 @@ public sealed partial class DownloadQueueTests : IDisposable
     private Action<string>? _saved;
     private Action<string>? _beforeSave;
 
+    // Set by a test that moves the queue's waits by hand (#102); else they pass by themselves, whatever _clock says.
+    private TimeProvider? _otherClock;
+
     // Short in tests: a held file is read again ten times this far apart before it counts as "in use".
     private TimeSpan _heldRetry = TimeSpan.FromMilliseconds(20);
 
@@ -69,7 +72,7 @@ public sealed partial class DownloadQueueTests : IDisposable
 
         var queue = new DownloadQueue(transport ?? _transport, settings.Object, _keys, [_handler], new DownloadsOptions(listFile ?? ListFile)
         {
-            Clock = _clock,
+            Clock = _otherClock ?? _clock,
             FreeSpace = path => _freeSpace(path),
             Reachable = path => _reachable(path),
             Saved = path => _saved?.Invoke(path),
