@@ -246,8 +246,9 @@ All twelve decisions as written. What they left open, or what was found out whil
 - What the plan had no words for: "No picture is shown." where the list would count over nothing; "14 of 312 tags in the …" while a text narrows it; and
   while the library is not open the note says that the tag filter hides everything for that reason.
 - The last button says how many it shows ("Show 50 more").
-- **A double-click takes one tag.** A ticked row goes to the top and another one slides under the mouse, and so it is in the strip. Within 400 ms no other row and no
-  other button of the strip takes a click, the Gallery's rule for stars.
+- **A double-click never ticks or removes a second tag.** A ticked row goes to the top and another one slides under the mouse, and so it is in the strip. Within
+  400 ms no other row and no button of the strip takes a click, the Gallery's rule for stars. When the grid follows later than the second click, that one hits the same
+  row and takes the tick back, as on any checkbox.
 - **A tick moves its row, and the browser drops the focus of an element that is moved.** So the focus is given back to the row, not only (decision 8) to the text
   box when the row is gone. After a tag is taken off the strip it goes to the grid, unless something else has it.
 - The box in a row shows what is ticked by now, not what the view was made for: it would flicker while the view is worked out.
@@ -266,3 +267,17 @@ library was written through `IGalleryMarks`.
 - A real run of "Check my pictures" on 63 other generated pictures, with the panel open and one tag ticked: the grid and the numbers followed each batch by themselves.
 - Known limits: with the panel open and tens of thousands of files a mark and a switch of the mode work the numbers out on the window's own thread, as they do
   everything else. The list jumps to its top when a tick reorders it.
+
+### Review round 1
+
+- **What was typed into the panel's text box goes with the switch to SFW mode:** it may be the name of a tag that mode does not name. No other change empties it.
+- **A file's tags count only when they are of the very rating the session holds** (decision 3, narrowed): `GetTagsAfterAsync` gives each rating's file size and time, the
+  index keeps them, and `TagsOf` compares them with `GalleryItem.Check`. Ratings and tags are read apart, so after a picture was saved over and checked again
+  the old one's tags counted for the new one until the index had followed, in SFW mode too.
+- **The focus stays in the panel whoever changes its list** (another window's switch of the mode, a batch of the tagger): the panel notes which row has it. The panel itself can have
+  it as well (`tabindex="-1"`), so Esc closes it after a click on its heading.
+- A first read that fails ends its step in the log. The index's tests wait for the word of a change, and "the index has not heard of the open library yet" has a test.
+- **Known limit: Ctrl+Shift+N in this window takes the focus out of the panel,** from a row and from the text box, and Esc does not close it then. The shortcut itself does it:
+  `shell.js` leaves every `input` but the header's search box before it switches, so that an edit in progress is saved.
+- **Known limit: the second click of a double-click on the strip's last tag, or on "Clear tags", hits the selection bar,** which has taken the strip's place: in the check it was
+  "Select all N" in every try from 40 to 400 ms, and a selection of two pictures became one of all. `SelectionBar` handles these clicks itself and has no way to be told.

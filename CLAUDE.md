@@ -764,11 +764,12 @@ index file, and reading writes nothing into them.
     next start would hide most of the gallery without a word. "Show all" clears the ticks.
   - The tags come **before the search** among the filters: the search's note takes "shown and hidden by the search" for all files, which is true of the last filter only.
   - **SFW mode never names a ticked tag that no file carries which the mode leaves** (ticked in NSFW mode): it goes on filtering, the panel leaves it out, and the strip counts it
-    ("1 tag not named in SFW mode"). `Tags.Ticked` and `Tags.Unnamed` hold such names: only `Tags.Named` and `Tags.List` are for the screen.
+    ("1 tag not named in SFW mode"). `Tags.Ticked` and `Tags.Unnamed` hold such names: only `Tags.Named` and `Tags.List` are for the screen. What was typed into the
+    panel's text box may be such a name too, so the switch to SFW mode empties it.
   - **It fails closed:** while the tags or the ratings cannot be told, ticked tags hide everything, and a note says why.
   - In the text box a blank and an underscore are the same. The list draws 200 rows at a time and searches all of them.
   - A ticked row moves to the top, and the browser drops the focus of an element that is moved, as of one that goes: the panel gives it back
-    (`dnShell.focusIfNone`), to the row, or to the text box when the row is gone. Within 400 ms after a tick no **other** row takes a click (the second
+    (`dnShell.focusIfNone`), to the row, or to the text box when the row is gone, whoever changed the list. Without the focus in the panel Esc does not close it. Within 400 ms after a tick no **other** row takes a click (the second
     click of a double-click), and so it is with the strip's buttons.
 - **The favorites** (#77, plan `docs/superpowers/plans/2026-12-22-gallery-favorites.md`) are the old app's: one `.favorites.json` per
   folder, a JSON list of file names, which **both apps write**. `GalleryFavorites` (Core) is the only reader and writer of it;
