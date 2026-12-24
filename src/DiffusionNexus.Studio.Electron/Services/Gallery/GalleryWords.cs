@@ -1,7 +1,10 @@
+using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
+using DiffusionNexus.Studio.Electron.Services.Downloads;
+using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery;
 
@@ -88,6 +91,37 @@ internal static class GalleryWords
         var more = said.Count < count ? $" and {LibraryText.Number(count - said.Count)} more" : "";
         return $"{LibraryText.Count(count, "file", "files")} could not be moved to the Recycle Bin and {(count == 1 ? "is" : "are")} still in your gallery"
             + (said.Count == 0 ? "." : $": {string.Join(", ", said)}{more}");
+    }
+
+    // ---------- "Check my pictures" (#82): never the name of a file ----------
+
+    /// <summary>What a run is doing: "Checking 120 of 5,300…".</summary>
+    public static string CheckingText(PictureCheckProgress at) => at.Phase switch
+    {
+        PictureCheckPhase.Fetching => $"Downloading the picture tagger: {SizeText.Of(at.Bytes.There)} of {SizeText.Of(at.Bytes.All)}",
+        PictureCheckPhase.Loading => "Loading the picture tagger…",
+        PictureCheckPhase.Checking => $"Checking {LibraryText.Number(Math.Min(at.Done + 1, at.Total))} of {LibraryText.Number(at.Total)}…",
+        _ => "Getting ready to check your pictures…",
+    };
+
+    /// <summary>"about 1 h 20 min left"; null as long as nobody knows, and when nothing is left.</summary>
+    public static string? CheckLeftText(PictureCheckProgress at) =>
+        at.Left is { } left && left > TimeSpan.Zero ? $"about {DownloadText.Duration(left.TotalSeconds)} left" : null;
+
+    /// <summary>What came of a run, in its numbers.</summary>
+    public static string CheckedText(PictureCheckProgress end)
+    {
+        var of = $"{LibraryText.Number(end.Done)} of {LibraryText.Count(end.Total, "picture", "pictures")}";
+        var text = end.Phase switch
+        {
+            PictureCheckPhase.Completed when end.Total == 0 => "Every picture in your gallery folders is checked.",
+            PictureCheckPhase.Completed when end.NotChecked == 0 => $"{LibraryText.Count(end.Total, "picture", "pictures")} checked.",
+            PictureCheckPhase.Completed => $"{of} checked.",
+            PictureCheckPhase.Stopped when end.Total == 0 => "Stopped before the first picture.",
+            PictureCheckPhase.Stopped => $"Stopped. {of} checked, and that is saved.",
+            _ => end.Message + (end.Done == 0 ? "" : $" {of} checked by then, and that is saved."),
+        };
+        return end.NotChecked == 0 ? text : $"{text} {LibraryText.Number(end.NotChecked)} could not be checked.";
     }
 
     // ---------- adding to a dataset (#80) ----------

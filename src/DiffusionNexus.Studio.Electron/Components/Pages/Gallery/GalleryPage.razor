@@ -7,6 +7,7 @@
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Gallery
+@using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging
 @using Microsoft.AspNetCore.Components.Sections
 @inject GallerySession Session
 @inject IContentModeService ContentModes
@@ -19,6 +20,7 @@
 @inject IDesktopShell Desktop
 @inject IClipboard Clipboard
 @inject IFileDrag FileDrag
+@inject IPictureChecks Checks
 @inject DragPicture DragPictures
 @inject IJSRuntime JS
 @inject TimeProvider Clock
@@ -34,6 +36,7 @@
 <SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
 
 <div class="gallery-page">
+    <GalleryCheckLine />
     @if (!RendererInfo.IsInteractive || Session.View is not { } view || IsWaiting(view.State) || !IsOpened(view))
     {
         <LibraryWaiting Class="ga-waiting" Text="@WaitingText" />
@@ -115,6 +118,10 @@
 {
     <AddToDatasetDialog Items="adding.Items" OnDone="EndAdd" />
 }
+@if (_isAskingToCheck)
+{
+    <GalleryCheckDialog OnClose="EndCheckQuestion" />
+}
 @if (_exploring is not null && Session.OnlyShown(_exploring) is { Count: > 0 } toShow)
 {
     var windows = WindowsFor(toShow);
@@ -135,6 +142,7 @@
     internal const string NothingReadText = "There is nothing to show right now: some gallery folders could not be read.";
     internal const string AllHiddenText = "Nothing else to show in SFW mode.";
     internal const string NoMatchText = "Nothing matches your filters.";
+    internal const string AllCheckedText = "The pictures shown here are checked for NSFW.";
     internal const string BothHideText = "SFW mode and your filters hide everything else.";
     internal const string OpeningText = "Studio's library is still opening: NSFW marks are not shown yet.";
 
@@ -301,6 +309,17 @@
                 }
             </p>
         }
+        @* Beside that line; and where there is none, with the reason, or nobody could check all of them again. Not while a run goes. *@
+        @if (!_isChecking && view.Knowledge.IsKnown && state.Pictures > 0)
+        {
+            <p class="ga-check">
+                @if (view.PicturesNotChecked + view.VideosNotChecked == 0 && view.Pictures > 0)
+                {
+                    <span>@AllCheckedText</span>
+                }
+                <button type="button" class="ga-check-pictures" @onclick="AskToCheck">Check my pictures</button>
+            </p>
+        }
         @if (view.Shown.Count > 0 && NoMarksText(view.Knowledge) is { } noMarks)
         {
             <p class="ga-no-marks">@noMarks</p>
@@ -379,6 +398,8 @@
         _dragOut = new EventCallback<GalleryItem>(null, DragOutAsync);
         Session.Selection.ItemsChanged += OnItemsChanged;
         Session.Changed += OnSessionChanged;
+        Checks.Changed += OnChecksChanged;
+        _isChecking = Checks.Current.IsRunning;
         Focus.Returned += OnReturned;
         _headingOf = item => _drawn is { } drawn && drawn.Groups.TryGetValue(item, out var group) ? group.Heading : null;
         _groupOf = item => _drawn is { } drawn && drawn.Groups.TryGetValue(item, out var group) ? group.Label : null;
@@ -441,6 +462,7 @@
         _disposed = true;
         ContentModes.Changed -= OnModeChanged;
         Session.Changed -= OnSessionChanged;
+        Checks.Changed -= OnChecksChanged;
         Session.Selection.ItemsChanged -= OnItemsChanged;
         Focus.Returned -= OnReturned;
         if (_followed is not null) _followed.Changed -= OnViewerMoved;
@@ -603,7 +625,7 @@
     }
 
     // One dialog at a time: two would lie on top of each other.
-    private bool IsAsking => _deleting is not null || _adding is not null || _exploring is not null;
+    private bool IsAsking => _deleting is not null || _adding is not null || _exploring is not null || _isAskingToCheck;
 
     private void OnViewerDelete(GalleryItem item)
     {
@@ -623,6 +645,41 @@
 
         // The button that opened it is off without a selection, and cannot take the focus back.
         _focusGrid = true;
+    }
+
+    // ---------- "Check my pictures" (#82) ----------
+
+    // The question before a run is open.
+    private bool _isAskingToCheck;
+
+    // A run goes, in whatever window it was started: there is no button then. How far it is draws GalleryCheckLine.
+    private bool _isChecking;
+
+    private void AskToCheck()
+    {
+        if (!IsAsking) _isAskingToCheck = true;
+    }
+
+    private void EndCheckQuestion()
+    {
+        _isAskingToCheck = false;
+
+        // The button that opened it goes with the start of a run.
+        _focusGrid = true;
+    }
+
+    // The run says something several times a second; the page is only drawn when it begins and when it ends.
+    private void OnChecksChanged()
+    {
+        if (Checks.Current.IsRunning == _isChecking) return;
+
+        Post(() =>
+        {
+            if (_isChecking == Checks.Current.IsRunning) return Task.CompletedTask;
+            _isChecking = !_isChecking;
+            StateHasChanged();
+            return Task.CompletedTask;
+        });
     }
 
     // ---------- adding to a dataset (#80) ----------

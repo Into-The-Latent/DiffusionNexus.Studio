@@ -38,6 +38,7 @@ public partial class GalleryPageTests : BunitContext
     private readonly FakeDesktopShell _shell = new();
     private readonly FakeClipboard _clipboard = new();
     private readonly FakeFileDrag _drag = new();
+    private readonly FakePictureChecks _checks = new();
 
     // When set, the picture of a drag waits for it.
     private TaskCompletionSource<string?>? _dragPreview;
@@ -81,6 +82,7 @@ public partial class GalleryPageTests : BunitContext
         Services.AddSingleton<IFileDrag>(_drag);
         Services.AddSingleton(sp => new DragPicture(m => _dragPreview?.Task ?? sp.GetRequiredService<DatasetPreviews>().GetAsync(m), _clock));
         Services.AddSingleton<IDesktopShell>(_shell);
+        Services.AddSingleton<Electron.Services.Gallery.Tagging.IPictureChecks>(_checks);
 
         // For the search box of the window's header, in the one test that draws it.
         Services.AddSingleton(new SearchIndex([]));
