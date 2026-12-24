@@ -36,6 +36,9 @@ public sealed class GalleryTagIndexTests : IDisposable
 
     private IEnumerable<string> TagsOf(string path) => _index.Current.Files[path].TagIds.Select(t => _index.Current.Names[t]).Order(StringComparer.Ordinal);
 
+    /// <summary>What is known is there first, and the word of it a moment later: whoever counts the words waits for them, not for what is known.</summary>
+    private Task UntilHeard(int times) => Wait.Until(() => Volatile.Read(ref _heard) >= times, $"the {times}. word");
+
     private Task Until(GalleryTagsStatus status) => Wait.Until(() => _index.Current.Status == status, $"the state {status}");
 
     private static TaskCompletionSource Gate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -53,7 +56,8 @@ public sealed class GalleryTagIndexTests : IDisposable
         _index.Current.Files.ContainsKey(B).Should().BeFalse();
         _index.Current.NumberOf("dog").Should().NotBeNull();
         (_index.Current.NumberOf("Dog"), _index.Current.NumberOf("cat")).Should().Be((null, null));
-        (_index.Current.Version, _heard).Should().Be((1, 1));
+        _index.Current.Version.Should().Be(1);
+        await UntilHeard(1);
 
         // It follows by itself: whoever asks again asks the library nothing.
         _index.Ask();
@@ -113,13 +117,16 @@ public sealed class GalleryTagIndexTests : IDisposable
         await Until(GalleryTagsStatus.Known);
         var before = _index.Current;
 
+        // One read after the other: when the second look has begun, the first one's answer is taken. Every piece of news is another instance.
         await _marks.SetMarkAsync([A], true);
         await Wait.Until(() => _marks.AllTagsReads.Length == 2, "the look");
-        await Checked(B, "cat");
-        await Wait.Until(() => _index.Current.Version == 2, "the batch after it");
+        await _marks.SetMarkAsync([A], false);
+        await Wait.Until(() => _marks.AllTagsReads.Length == 3, "the next look");
+        _index.Current.Should().BeSameAs(before);
 
-        _heard.Should().Be(2, "the first read and the batch");
-        before.Version.Should().Be(1);
+        await Checked(B, "cat");
+        await UntilHeard(2);
+        (_heard, _index.Current.Version).Should().Be((2, 2), "the first read and the batch");
     }
 
     [Fact]
@@ -186,12 +193,13 @@ public sealed class GalleryTagIndexTests : IDisposable
 
         _index.Ask();
         await Until(GalleryTagsStatus.Unreadable);
+        var failed = _index.Current;
+        await UntilHeard(1);
         _index.Ask();
         await Wait.Until(() => _marks.AllTagsReads.Length == 2, "the next try");
         _marks.RaiseChanged();
         await Wait.Until(() => _marks.AllTagsReads.Length == 3, "and the one after it");
-        _index.Current.Status.Should().Be(GalleryTagsStatus.Unreadable);
-        _heard.Should().Be(1, "the same again is no news");
+        _index.Current.Should().BeSameAs(failed, "the same again is no news");
 
         // The try before may still be ending: then this one is not a new one.
         _marks.AllTagsError = null;
@@ -202,6 +210,8 @@ public sealed class GalleryTagIndexTests : IDisposable
         }, "the tags");
         TagsOf(A).Should().Equal("dog");
         _marks.AllTagsReads.Should().OnlyContain(after => after == 0, "nothing was read before");
+        await UntilHeard(2);
+        _heard.Should().Be(2, "that they cannot be read, and that they can");
     }
 
     [Fact]
