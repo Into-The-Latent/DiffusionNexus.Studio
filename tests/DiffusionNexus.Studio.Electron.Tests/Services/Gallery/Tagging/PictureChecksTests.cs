@@ -312,6 +312,56 @@ public sealed class PictureChecksTests : IDisposable
         GalleryNsfwRules.Belongs(check, _list.Current.Files[0].Media).Should().BeFalse("until the folders are looked at again");
     }
 
+    // ---------- pictures that move (review round 2) ----------
+
+    // The tagger would see the first frame alone, and SFW mode show the others sharp.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAnimatedPicture_IsLeftOut_LikeAVideo(bool allAgain)
+    {
+        var paths = Pictures(3);
+        File.WriteAllBytes(paths[1], AnimatedFiles.Gif(frames: 2));
+        List(paths);
+
+        var end = await RunAsync(allAgain);
+
+        _tagger.Asked.Should().Equal(paths[0], paths[2]);
+        _marks.SavedCheckPaths.Should().Equal(paths[0], paths[2]);
+        (end.Phase, end.Done, end.Total, end.NotChecked, end.Animated).Should().Be((PictureCheckPhase.Completed, 2, 3, 0, 1));
+        await Wait.Until(() => Seen[^1].IsEnd, "the last state");
+        Seen.Where(s => s.Phase == PictureCheckPhase.Checking).Select(s => s.Done).Should().Equal([0, 1, 2, 3], "it had its turn");
+        _log.Line("1 animated picture was left out: the tagger looks at still pictures only").Detail.Should().Be(paths[1]);
+        _log.NoMessageHolds("p002");
+        (await _checks.PlanAsync()).Unchecked.Should().Be(1, "it stays not checked, and so blurred in SFW mode");
+    }
+
+    [Fact]
+    public async Task WhenAllPicturesAreAnimated_NothingIsSaved_AndTheEndSaysSo()
+    {
+        var paths = Pictures(2);
+        foreach (var path in paths) File.WriteAllBytes(path, AnimatedFiles.Gif(frames: 2));
+        List(paths);
+
+        var end = await RunAsync();
+
+        GalleryWords.CheckedText(end).Should().Be("0 of 2 pictures checked. 2 are animated and were left out: Studio looks at still pictures only.");
+        (_tagger.Asked.Length, _marks.SavedChecks.Count).Should().Be((0, 0));
+    }
+
+    [Fact]
+    public async Task AnOldRatingOfAnAnimatedPicture_IsLeftAsItIs()
+    {
+        var path = Pictures(1)[0];
+        File.WriteAllBytes(path, AnimatedFiles.Gif(frames: 2));
+        List(path);
+        _marks.Rate(path, "explicit");
+
+        (await RunAsync(allAgain: true)).Animated.Should().Be(1);
+
+        (await _marks.GetAsync()).Checks[path].RatingLabel.Should().Be("explicit");
+    }
+
     // ---------- batches ----------
 
     [Fact]

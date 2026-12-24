@@ -12,7 +12,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 /// <inheritdoc cref="IPictureChecks" />
 /// <remarks>
 /// Built like the import from the old app: a state, an event, one run at a time. The rules: every picture of all gallery folders that has no
-/// rating of its own as it is now (<see cref="GalleryNsfwRules.Belongs"/>), newest first, never a video; a picture is saved only when it has the
+/// rating of its own as it is now (<see cref="GalleryNsfwRules.Belongs"/>), newest first, never a video, nor a picture that moves; a picture is saved only when it has the
 /// size and time after it was read that it had before.
 /// </remarks>
 internal sealed class PictureChecks : IPictureChecks
@@ -262,6 +262,7 @@ internal sealed class PictureChecks : IPictureChecks
         var step = _log.Step("Checking pictures", LogText.Count(pictures.Count, "picture", "pictures"), _clock, LogLevel.Information);
         var batch = new Batch(_marks, _clock, _log);
         var refused = new List<string>();
+        var animated = new List<string>();
         var began = _clock.GetTimestamp();
         var phase = PictureCheckPhase.Completed;
         Exception? error = null;
@@ -271,9 +272,11 @@ internal sealed class PictureChecks : IPictureChecks
             for (var i = 0; i < pictures.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                var (check, why) = await CheckAsync(pictures[i].Media.Path, ct);
+                var path = pictures[i].Media.Path;
+                var (check, why) = await CheckAsync(path, ct);
                 if (check is not null) batch.Add(check);
-                else refused.Add($"{pictures[i].Media.Path}: {why}");
+                else if (why is null) animated.Add(path);
+                else refused.Add($"{path}: {why}");
 
                 await batch.SaveWhenDueAsync();
                 Publish(new PictureCheckProgress(PictureCheckPhase.Checking, i + 1, pictures.Count, refused.Count)
@@ -304,6 +307,13 @@ internal sealed class PictureChecks : IPictureChecks
             }
         }
 
+        if (animated.Count > 0)
+        {
+            _log.Info(
+                $"{LogText.Count(animated.Count, "animated picture was", "animated pictures were")} left out: the tagger looks at still pictures only",
+                LogText.List(animated));
+        }
+
         var result = $"{LibraryText.Number(batch.Saved)} checked, {LibraryText.Number(refused.Count)} could not be checked";
         var detail = LogText.List(refused);
         switch (phase)
@@ -315,17 +325,20 @@ internal sealed class PictureChecks : IPictureChecks
 
         return new PictureCheckProgress(phase, batch.Saved, pictures.Count, refused.Count)
         {
+            Animated = animated.Count,
             Message = phase != PictureCheckPhase.Failed ? null : error is LibraryNotOpenException ? LibraryNotOpenText : NotSavedText,
         };
     }
 
-    /// <summary>One picture: what the tagger says of it and the file it was, or why there is nothing to save.</summary>
+    /// <summary>One picture: what the tagger says of it and the file it was, or why there is nothing to save. Neither: it is animated, and was left out.</summary>
     private async Task<(PictureCheck? Check, string? Why)> CheckAsync(string path, CancellationToken ct)
     {
         try
         {
             // As the file is now, not as it was listed: a run takes hours.
             var before = Seen(path);
+            if (AnimatedPicture.Is(path)) return (null, null);
+
             var said = await _tagger.TagAsync(path, ct);
             return Seen(path) == before
                 ? (new PictureCheck(path, before.Length, before.LastWriteUtc, said), null)

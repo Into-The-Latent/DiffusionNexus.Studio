@@ -24,7 +24,7 @@
         else
         {
             <p class="gc-what">Studio looks at <b>@LibraryText.Count(ToCheck, "picture", "pictures")</b> in all your gallery folders, not only at those shown here, and finds out which are NSFW and what is in them.</p>
-            @if (GalleryWords.MarkedText(_isAll ? plan.AllMarked : plan.UncheckedMarked) is { } marked)
+            @if (GalleryWords.MarkedText(_isAll ? plan.AllMarked : plan.UncheckedMarked, ToCheck) is { } marked)
             {
                 <p class="gc-marked">@marked</p>
             }
@@ -33,6 +33,7 @@
                 <p class="gc-fetch">The picture tagger is downloaded first: @SizeText.Of(plan.BytesToFetch), once.</p>
             }
             <p>It runs on your processor and can take long. You can go on working and stop it at any time: what was checked stays.</p>
+            <p class="gc-left-out">@GalleryWords.LeftOutText</p>
         }
         @* In no folder's name: SFW mode shows this too. *@
         @if (GalleryWords.UnreadText(plan.Unread) is { } unread)

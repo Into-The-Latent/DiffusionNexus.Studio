@@ -32,6 +32,9 @@ public enum PictureCheckPhase
 /// <param name="NotChecked">Of those it looked at, how many could not be checked.</param>
 public sealed record PictureCheckProgress(PictureCheckPhase Phase, int Done = 0, int Total = 0, int NotChecked = 0)
 {
+    /// <summary>Of those it looked at, how many are animated and were left out (<see cref="AnimatedPicture"/>).</summary>
+    public int Animated { get; init; }
+
     /// <summary>While the tagger is downloaded: how much is there, and how much there is.</summary>
     public (long There, long All) Bytes { get; init; }
 

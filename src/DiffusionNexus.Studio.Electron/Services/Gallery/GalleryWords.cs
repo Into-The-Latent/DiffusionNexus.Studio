@@ -128,12 +128,19 @@ internal static class GalleryWords
         : "Every picture in your gallery folders is checked.";
 
     /// <summary>Why a run looks at more pictures than the page counts as not checked; null when it does not.</summary>
-    public static string? MarkedText(int marked) => marked switch
+    /// <param name="marked">How many of them the user marked himself.</param>
+    /// <param name="all">How many the run looks at.</param>
+    public static string? MarkedText(int marked, int all)
     {
-        0 => null,
-        1 => "1 of them you marked yourself. Your mark stays; Studio adds what is in it.",
-        _ => $"{LibraryText.Number(marked)} of them you marked yourself. Your mark stays; Studio adds what is in them."
-    };
+        if (marked == 0) return null;
+
+        var them = marked == 1 ? "it" : "them";
+        var which = marked == all ? $"You marked {them} yourself." : $"{LibraryText.Number(marked)} of them you marked yourself.";
+        return $"{which} Your mark stays; Studio adds what is in {them}.";
+    }
+
+    /// <summary>What a run never looks at, and why. The tagger sees one frame.</summary>
+    public const string LeftOutText = "Animated pictures and videos are left out: Studio looks at still pictures only.";
 
     /// <summary>What came of a run, in its numbers.</summary>
     public static string CheckedText(PictureCheckProgress end)
@@ -142,13 +149,15 @@ internal static class GalleryWords
         var text = end.Phase switch
         {
             PictureCheckPhase.Completed when end.Total == 0 => NothingToCheckText(end.FoundNone, end.Unread),
-            PictureCheckPhase.Completed when end.NotChecked == 0 => $"{LibraryText.Count(end.Total, "picture", "pictures")} checked.",
+            PictureCheckPhase.Completed when end.NotChecked + end.Animated == 0 => $"{LibraryText.Count(end.Total, "picture", "pictures")} checked.",
             PictureCheckPhase.Completed => $"{of} checked.",
-            PictureCheckPhase.Stopped when end.Total == 0 => "Stopped before the first picture.",
+            PictureCheckPhase.Stopped when end.Done == 0 => "Stopped before the first picture was checked.",
             PictureCheckPhase.Stopped => $"Stopped. {of} checked, and that is saved.",
             _ => end.Message + (end.Done == 0 ? "" : $" {of} checked by then, and that is saved."),
         };
         if (end.NotChecked > 0) text += $" {LibraryText.Number(end.NotChecked)} could not be checked.";
+        if (end.Animated > 0)
+            text += $" {LibraryText.Number(end.Animated)} {(end.Animated == 1 ? "is animated and was" : "are animated and were")} left out: Studio looks at still pictures only.";
         return UnreadText(end.Unread) is { } unread ? $"{text} {unread}" : text;
     }
 

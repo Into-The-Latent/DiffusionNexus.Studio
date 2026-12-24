@@ -160,17 +160,28 @@ public partial class GalleryPageTests
         var cut = AskedToCheck(new PictureCheckPlan(10, 12, 0) { UncheckedMarked = 10, AllMarked = 11 });
 
         cut.Find(".gc-what").TextContent.Should().Contain("10 pictures");
-        Note(cut, ".gc-marked").Should().Be("10 of them you marked yourself. Your mark stays; Studio adds what is in them.");
+        Note(cut, ".gc-marked").Should().Be("You marked them yourself. Your mark stays; Studio adds what is in them.");
 
         Do(cut, () => cut.Find(".gc-all").Change(true));
         Note(cut, ".gc-marked").Should().StartWith("11 of them ");
     }
 
     [Theory]
-    [InlineData(0, null)]
-    [InlineData(1, "1 of them you marked yourself. Your mark stays; Studio adds what is in it.")]
-    public void OneOrNoneOfThem_InWords(int marked, string? text) =>
-        Note(AskedToCheck(new PictureCheckPlan(3, 3, 0) { UncheckedMarked = marked }), ".gc-marked").Should().Be(text);
+    [InlineData(0, 3, null)]
+    [InlineData(1, 1, "You marked it yourself. Your mark stays; Studio adds what is in it.")]
+    [InlineData(3, 3, "You marked them yourself. Your mark stays; Studio adds what is in them.")]
+    [InlineData(1, 5, "1 of them you marked yourself. Your mark stays; Studio adds what is in it.")]
+    [InlineData(3, 5, "3 of them you marked yourself. Your mark stays; Studio adds what is in them.")]
+    public void PicturesTheUserMarkedHimself_InWords(int marked, int all, string? text)
+    {
+        GalleryWords.MarkedText(marked, all).Should().Be(text);
+        Note(AskedToCheck(new PictureCheckPlan(all, 9, 0) { UncheckedMarked = marked }), ".gc-marked").Should().Be(text, "the question says the same");
+    }
+
+    // Nobody knows how many there are before the files are opened.
+    [Fact]
+    public void WhatIsLeftOut_IsSaidInTheQuestion() =>
+        Note(AskedToCheck(new PictureCheckPlan(1, 1, 0)), ".gc-left-out").Should().Be("Animated pictures and videos are left out: Studio looks at still pictures only.");
 
     [Fact]
     public void WhileItCounts_AndWhenItCannot_NothingCanBeStarted()
@@ -323,7 +334,12 @@ public partial class GalleryPageTests
         { new(PictureCheckPhase.Completed, 1, 1), "1 picture checked." },
         { new(PictureCheckPhase.Completed, 5300, 5300), "5,300 pictures checked." },
         { new(PictureCheckPhase.Completed, 0, 1, 1), "0 of 1 picture checked. 1 could not be checked." },
-        { new(PictureCheckPhase.Stopped), "Stopped before the first picture." },
+        { new(PictureCheckPhase.Stopped), "Stopped before the first picture was checked." },
+        { new(PictureCheckPhase.Stopped, 0, 403), "Stopped before the first picture was checked." },
+        { new(PictureCheckPhase.Stopped, 0, 403, 2) { Unread = new(1, 0) }, "Stopped before the first picture was checked. 2 could not be checked. 1 of your gallery folders could not be read." },
+        { new(PictureCheckPhase.Completed, 400, 403) { Animated = 3 }, "400 of 403 pictures checked. 3 are animated and were left out: Studio looks at still pictures only." },
+        { new(PictureCheckPhase.Completed, 1, 3, 1) { Animated = 1 }, "1 of 3 pictures checked. 1 could not be checked. 1 is animated and was left out: Studio looks at still pictures only." },
+        { new(PictureCheckPhase.Completed, 0, 1) { Animated = 1 }, "0 of 1 picture checked. 1 is animated and was left out: Studio looks at still pictures only." },
         { new(PictureCheckPhase.Stopped, 120, 5300), "Stopped. 120 of 5,300 pictures checked, and that is saved." },
         { new(PictureCheckPhase.Stopped, 120, 5300, 2), "Stopped. 120 of 5,300 pictures checked, and that is saved. 2 could not be checked." },
         { new(PictureCheckPhase.Failed) { Message = "The import runs." }, "The import runs." },
