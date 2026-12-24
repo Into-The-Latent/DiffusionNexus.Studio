@@ -200,6 +200,7 @@ internal sealed class GalleryTagIndex(IGalleryMarks marks, IStudioDatabase datab
         }
         catch (OperationCanceledException) when (_life.IsCancellationRequested)
         {
+            first?.Stopped();
             return before;
         }
         catch (LibraryNotOpenException)
@@ -210,6 +211,8 @@ internal sealed class GalleryTagIndex(IGalleryMarks marks, IStudioDatabase datab
         }
         catch (Exception ex)
         {
+            // Whoever began a step ends it, or it looks as if it hung. What went wrong is the warning's to say.
+            first?.Stopped("they could not be read");
             if (!_isFailing) _log.Warning("The gallery's tags could not be read. Studio tries again with the next change.", exception: ex);
             _isFailing = true;
             return before with { Status = GalleryTagsStatus.Unreadable };

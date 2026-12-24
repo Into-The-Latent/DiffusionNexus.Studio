@@ -279,6 +279,25 @@ public sealed class GalleryTagIndexTests : IDisposable
 
     // ---------- the log (#99) ----------
 
+    // Review round 1: "started" stood there without an end, as if it hung.
+    [Fact]
+    public async Task Log_AFirstReadThatFails_EndsItsStep_WithOneWarning_HoweverOftenItIsTriedAgain()
+    {
+        await Checked(A, "dog");
+        _marks.AllTagsError = new IOException("Fixture: the disk is asleep.");
+        _index.Ask();
+        await Until(GalleryTagsStatus.Unreadable);
+        _marks.RaiseChanged();
+        await Wait.Until(() => _marks.AllTagsReads.Length == 2, "the next try");
+        _marks.RaiseChanged();
+        await Wait.Until(() => _marks.AllTagsReads.Length == 3, "and the one after it");
+
+        _log.Line("Reading the gallery's tags: started").Level.Should().Be(LineLevel.Debug);
+        _log.Line("Reading the gallery's tags: stopped after * (they could not be read)").Level.Should().Be(LineLevel.Info);
+        _log.Log.Lines.Where(l => l.Level >= LineLevel.Warning).Should().ContainSingle().Which.Level.Should().Be(LineLevel.Warning);
+        _log.Messages.Should().HaveCount(3);
+    }
+
     [Fact]
     public async Task TheLog_SaysWhatWasRead_InNumbers_AndNamesNoTag()
     {
