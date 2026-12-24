@@ -258,6 +258,35 @@ public sealed partial class DownloadQueueTests
     }
 
     [Fact]
+    public async Task ARetryThatEndsUnexpectedly_SaysSo_AndTheNextRefusedSaveIsTriedAgain()
+    {
+        var (queue, clock) = await HandMovedClock();
+        RefuseSaves();
+        queue.PauseAll();
+        _saved = _ =>
+        {
+            _saved = null;
+            throw new InvalidOperationException("Nobody expected this.");
+        };
+        _beforeSave = null;
+        await AfterTries(clock, () => _log.Messages.Contains("Saving the list of downloads again ended unexpectedly."), "the retry to end");
+        var line = _log.Line("Saving the list of downloads again ended unexpectedly.");
+        line.Level.Should().Be(DiffusionNexus.Studio.Core.Logging.LineLevel.Warning);
+        line.Detail.Should().Contain("Nobody expected this.");
+
+        RefuseSaves();
+        queue.ResumeAll();
+        await ARetryWaits(clock);
+        _beforeSave = null;
+
+        await ListSaysAfterTries(clock, NotPausedForAll);
+    }
+
+    /// <summary>
+    /// The rule for every save, the retry's too: a list that could not be set aside is not written over. It holds without the retry as
+    /// well: such a list's saves are not refused, so none is ever owed.
+    /// </summary>
+    [Fact]
     public async Task AListThatMustNotBeWrittenOver_IsNotRetriedEither()
     {
         var clock = new ManualClock(_clock.GetUtcNow());

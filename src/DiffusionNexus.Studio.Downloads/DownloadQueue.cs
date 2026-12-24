@@ -1919,9 +1919,17 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
             }
             while (GoesOnSavingAgain());
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_closing.IsCancellationRequested)
         {
             // The queue was disposed.
+        }
+        catch (Exception ex)
+        {
+            // Not expected (a refused save is an answer, not an exception): the next refused save begins a new retry.
+            lock (_fileGate)
+                _savingAgain = false;
+
+            _log.NotSavedAgain(ex);
         }
     }
 
@@ -1931,6 +1939,8 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// </summary>
     private bool GoesOnSavingAgain()
     {
+        // _writable belongs to _gate; read here it is at worst a moment old: the start sets it once, and one more try of a list that
+        // must not be written writes nothing (SaveCore looks again under _gate).
         lock (_fileGate)
             return _savingAgain = _writable && _written < _refused;
     }
