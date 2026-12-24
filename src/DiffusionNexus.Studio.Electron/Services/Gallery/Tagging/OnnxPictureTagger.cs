@@ -10,23 +10,6 @@ internal sealed class OnnxPictureTagger : IPictureTagger, IDisposable
     private readonly SemaphoreSlim _turn = new(1, 1);
     private Loaded? _loaded;
 
-    /// <summary>
-    /// ONNX Runtime's one environment, made with its telemetry off. <b>Everything here gets it from this property:</b> the first session made
-    /// without it would send events to Microsoft (<c>Privacy.md</c> in the package: "ON by default in the official builds").
-    /// </summary>
-    internal static OrtEnv Environment => LazyEnvironment.Value;
-
-    private static readonly Lazy<OrtEnv> LazyEnvironment = new(() =>
-    {
-        // Before the first call: the package's own words are that an event may already be out when the method below can be called. The DLL of
-        // 1.32.0 for Windows holds only the part that writes to Windows' event tracing, which does not read this; another version may hold the
-        // one that sends by itself.
-        System.Environment.SetEnvironmentVariable("ORT_DISABLE_TELEMETRY", "1");
-        var environment = OrtEnv.Instance();
-        environment.DisableTelemetryEvents();
-        return environment;
-    });
-
     public Task LoadAsync(string modelFile, string wordsFile, int threads, CancellationToken ct) => InTurnAsync(() =>
     {
         _loaded?.Dispose();
@@ -100,18 +83,7 @@ internal sealed class OnnxPictureTagger : IPictureTagger, IDisposable
 
         public static Loaded From(string modelFile, TaggerWords words, int threads)
         {
-            _ = Environment;
-            using var options = new Microsoft.ML.OnnxRuntime.SessionOptions
-            {
-                GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-                ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
-                IntraOpNumThreads = threads,
-            };
-
-            // A thread that waits for the others sleeps instead of turning in circles. That leaves the PC more, and while other programs work it
-            // is faster too: 0.5 to 0.8 s for a picture in place of 0.7 to 2.1 s (measured on a processor with cores of two speeds, #82).
-            options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
-            var session = new InferenceSession(modelFile, options);
+            var session = TaggerRuntime.Instance.Open(modelFile, threads);
             try
             {
                 return new Loaded(session, words);

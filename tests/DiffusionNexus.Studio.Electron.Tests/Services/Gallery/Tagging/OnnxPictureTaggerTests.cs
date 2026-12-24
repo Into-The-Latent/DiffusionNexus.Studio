@@ -122,13 +122,32 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
         await load.Should().ThrowAsync<OperationCanceledException>();
     }
 
-    // The package's privacy note: telemetry is on by default in Microsoft's builds.
+    // The package's privacy note: telemetry is on by default in Microsoft's builds, and an event may be out before it can be switched off by a call.
+    // ONNX Runtime does not say whether it is off; what can be seen is that the variable is there before its first call.
     [Fact]
-    public void TheTelemetry_IsOffBeforeTheFirstSession()
+    public void TheTelemetrysVariable_IsSetBeforeTheEnvironmentIsMade()
     {
-        OnnxPictureTagger.Environment.GetVersionString().Should().Be(typeof(Microsoft.ML.OnnxRuntime.OrtEnv).Assembly.GetName().Version!.ToString(3));
+        Environment.SetEnvironmentVariable(TaggerRuntime.NoTelemetry, null);
+        string? seen = null;
 
-        Environment.GetEnvironmentVariable("ORT_DISABLE_TELEMETRY").Should().Be("1");
+        var runtime = TaggerRuntime.Begin(() =>
+        {
+            seen = Environment.GetEnvironmentVariable("ORT_DISABLE_TELEMETRY");
+            return Microsoft.ML.OnnxRuntime.OrtEnv.Instance();
+        });
+
+        seen.Should().Be("1");
+        runtime.Version.Should().Be(typeof(Microsoft.ML.OnnxRuntime.OrtEnv).Assembly.GetName().Version!.ToString(3), "the DLL is the package's, not one of Windows");
+    }
+
+    // The number of threads can be read back. The setting cannot: what is held is that it is among those the session is given.
+    [Fact]
+    public void ASession_GetsItsThreads_AndTheyDoNotSpin()
+    {
+        using var options = TaggerRuntime.Options(3);
+
+        options.IntraOpNumThreads.Should().Be(3);
+        TaggerRuntime.Settings.Should().Contain("session.intra_op.allow_spinning", "0");
     }
 
     /// <summary>
@@ -168,7 +187,7 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
         foreach (var path in paths) TaggerPicture.Read(path, 448, numbers);
         output.WriteLine($"{Many} pictures of 1024 x 1536: {all.TotalMilliseconds / Many:0} ms each, {watch.Elapsed.TotalMilliseconds / Many:0} ms of it reading and decoding.");
 
-        output.WriteLine($"ONNX Runtime {OnnxPictureTagger.Environment.GetVersionString()}.");
+        output.WriteLine($"ONNX Runtime {TaggerRuntime.Instance.Version}.");
     }
 
     private string Noise(string name, int width, int height, Random random)
