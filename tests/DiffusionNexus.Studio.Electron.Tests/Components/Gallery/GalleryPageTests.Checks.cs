@@ -18,11 +18,19 @@ public partial class GalleryPageTests
     private static string? CheckLine(IRenderedComponent<IComponent> cut) =>
         cut.FindAll(".ga-checking .lv-progress-count, .ga-check-end .lv-progress-count").SingleOrDefault()?.TextContent;
 
+    /// <summary>The page with one picture and the button. NSFW mode shows the tiles before the library has answered, and the button only after it.</summary>
+    private IRenderedComponent<IComponent> RenderWithTheButton()
+    {
+        var cut = RenderWithTiles(1);
+        Eventually(cut, () => cut.FindAll(CheckButton).Should().HaveCount(1));
+        return cut;
+    }
+
     private IRenderedComponent<IComponent> AskedToCheck(PictureCheckPlan plan)
     {
         _checks.Plan = plan;
         _fixture.Picture("a.png");
-        var cut = RenderWithTiles(1);
+        var cut = RenderWithTheButton();
         Press(cut, CheckButton);
         Eventually(cut, () => cut.FindAll(".dlg .gc-what").Should().HaveCount(1));
         return cut;
@@ -35,7 +43,7 @@ public partial class GalleryPageTests
     {
         _mode.Mode = ContentMode.Nsfw;
         _fixture.Picture("a.png");
-        var cut = RenderWithTiles(1);
+        var cut = RenderWithTheButton();
 
         UncheckedLine(cut).Text.Should().Be("1 picture is not checked for NSFW.");
         cut.Find(".ga-check").TextContent.Trim().Should().Be("Check my pictures");
@@ -52,7 +60,7 @@ public partial class GalleryPageTests
     {
         _marks.Rate(_fixture.Picture("a.png"), "general");
 
-        var cut = RenderWithTiles(1);
+        var cut = RenderWithTheButton();
 
         cut.FindAll(".ga-unchecked").Should().BeEmpty();
         cut.Find(".ga-check span").TextContent.Should().Be("The pictures shown here are checked for NSFW.");
@@ -190,7 +198,7 @@ public partial class GalleryPageTests
         _checks.PlanGate = gate.Task;
         _checks.PlanError = new IOException(@"X:\studio.db is locked");
         _fixture.Picture("a.png");
-        var cut = RenderWithTiles(1);
+        var cut = RenderWithTheButton();
         Press(cut, CheckButton);
 
         cut.Find(".gc-counting").TextContent.Should().Be("Counting your pictures…");
