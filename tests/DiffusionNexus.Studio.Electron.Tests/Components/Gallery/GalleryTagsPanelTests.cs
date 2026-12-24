@@ -329,6 +329,20 @@ public class GalleryTagsPanelTests : BunitContext
         Names(cut).Should().Equal("smile");
     }
 
+    // Review round 2: the next batch brings them, and nobody has clicked.
+    [Fact]
+    public async Task TagsThatComeByThemselves_TakeTheButton_AndLeaveItsFocusToTheTextBox()
+    {
+        var cut = RenderPanel(ViewOf(Told(GalleryTagsStatus.Unreadable)));
+        var text = cut.Find(".ga-tags-text").GetAttribute("blazor:elementreference");
+        cut.Find(".ga-tags-again").FocusIn();
+
+        Give(cut, ViewOf(Listed(Row("smile", 3))));
+
+        await Wait.Until(() => Focused.Any(), "the focus");
+        (Focused.Single(), _tries).Should().Be((text, 0));
+    }
+
     [Fact]
     public void WhileTheyAreRead_ItSaysSo()
     {

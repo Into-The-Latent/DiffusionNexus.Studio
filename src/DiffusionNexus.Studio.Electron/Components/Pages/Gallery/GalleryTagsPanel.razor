@@ -32,7 +32,7 @@
     else if (View.Tags.Status == GalleryTagsStatus.Unreadable)
     {
         <p class="ga-tags-says" role="alert">@GalleryWords.TagsNotReadText</p>
-        <button type="button" class="ga-tags-again" @onclick="TryAgainAsync">Try again</button>
+        <button type="button" class="ga-tags-again" @onfocusin="@(() => _focused = "")" @onfocusin:stopPropagation="true" @onclick="TryAgainAsync">Try again</button>
     }
     else if (View.Tags.List is not { } list)
     {
