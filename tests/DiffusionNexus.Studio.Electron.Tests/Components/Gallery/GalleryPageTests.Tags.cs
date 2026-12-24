@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
 using DiffusionNexus.Studio.Electron.Services.Gallery;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
@@ -268,6 +269,53 @@ public partial class GalleryPageTests
         Session.Ticked.Names.Should().Equal("long_hair");
         PressInStrip(cut, "Remove the tag long_hair");
         Session.Ticked.Count.Should().Be(0);
+    }
+
+    // Review round 1: with the last tag the strip goes, and the bar takes its place. A selection of two became one of all.
+    [Theory]
+    [InlineData("Remove the tag smile", ".sbar-all", 7)]
+    [InlineData("Clear tags", ".sbar-clear", 0)]
+    [InlineData("Remove the tag smile", ".ga-select-favorites", 1)]
+    public async Task ADoubleClickOnTheStripsLastButton_LeavesTheSelection(string inStrip, string inBar, int selectedLater)
+    {
+        var cut = RenderWithPanel();
+        await cut.InvokeAsync(() => Session.FavoriteAsync([Item("sea.png")], true));
+        TickRow(cut, "smile");
+        Eventually(cut, () => Names(cut).Should().Equal("sea.png", "hill.png", "night.png"));
+        SelectOnly(cut, "hill.png", "night.png");
+        void InBar() => Do(cut, () => cut.Find(inBar).Click());
+
+        PressInStrip(cut, inStrip);
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(7));
+        cut.FindAll(".ga-ticked").Should().BeEmpty();
+        _clock.Advance(ViewerSession.MeantForTheOneBefore - TimeSpan.FromMilliseconds(1));
+        InBar();
+        Session.Selection.Selected.Select(i => i.Title).Should().BeEquivalentTo("hill.png", "night.png");
+
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        InBar();
+        Session.Selection.Count.Should().Be(selectedLater);
+    }
+
+    // The bar's other buttons are the page's: none of them asks, saves, marks or opens anything either.
+    [Fact]
+    public void ADoubleClickOnTheStripsLastButton_StartsNothingInTheBar()
+    {
+        var cut = RenderWithPanel();
+        TickRow(cut, "smile");
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(3));
+        SelectOnly(cut, "hill.png", "night.png");
+        PressInStrip(cut, "Clear tags");
+        Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(7));
+
+        foreach (var button in new[] { ".sbar .fav-toggle", ".ga-add", ".ga-explorer", ".ga-delete" }) Press(cut, button);
+        MarkSelectionAs(cut, "NSFW");
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+        (Session.View!.Favorites, _marks.SavesStarted, _shell.ShownItems.Count).Should().Be((0, 0, 0));
+        _clock.Advance(ViewerSession.MeantForTheOneBefore);
+        Press(cut, ".ga-delete");
+        Eventually(cut, () => cut.FindAll(".dlg").Should().HaveCount(1));
     }
 
     // The button that had the focus is gone: Ctrl+A and Esc have to reach the grid.

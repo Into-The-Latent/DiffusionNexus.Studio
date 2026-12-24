@@ -91,15 +91,15 @@
                     if (_drawn is { } before && !ReferenceEquals(before.Shown, view.Shown)) _othersShownAt = Clock.GetTimestamp();
                     _drawn = view;
                     _identity = IdentityOf(view);
-                    <SelectionBar Selection="Session.Selection">
+                    <SelectionBar Selection="Session.Selection" IgnoresClick="IsMeantForTheStrip">
                         <FavoriteToggle AllFavorite="IsAllFavorite" Disabled="Session.Selection.Count == 0" OnToggle="FavoriteSelectionAsync" />
                         <button type="button" class="ga-select-favorites" disabled="@(view.Favorites == 0)"
-                                @onclick="() => Session.Selection.Select(view.Shown.Where(i => i.Favorite))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
+                                @onclick="() => FromTheBar(() => Session.Selection.Select(view.Shown.Where(i => i.Favorite)))">@GalleryWords.SelectFavoritesText(view.Favorites)</button>
                         <DestinationMenu Label="Mark as…" Destinations="Destinations.MarkAs" Count="Session.Selection.Count" OnPick="MarkSelectionAsync"
                                          WhyOff="@view.Knowledge.WhyNotKnown" />
-                        <button type="button" class="ga-add" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartAdd(Session.Selection.SelectedInOrder, inViewer: null)">Add to dataset…</button>
+                        <button type="button" class="ga-add" disabled="@(Session.Selection.Count == 0)" @onclick="() => FromTheBar(() => StartAdd(Session.Selection.SelectedInOrder, inViewer: null))">Add to dataset…</button>
                         <button type="button" class="ga-explorer" disabled="@(Session.Selection.Count == 0)" @onclick="ShowInExplorerAsync">Show in Explorer</button>
-                        <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => StartDelete(Session.Selection.SelectedInOrder)">Delete…</button>
+                        <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => FromTheBar(() => StartDelete(Session.Selection.SelectedInOrder))">Delete…</button>
                     </SelectionBar>
                     <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="ForgetNotes"
                                     Layout="GridLayoutOf(Session.Layout)" Prepare="Session.PrepareAsync"
@@ -550,6 +550,17 @@
     // When a tag was taken off the strip last; null: not yet.
     private long? _untickedAt;
 
+    /// <summary>
+    /// With its last tag the strip goes, and the selection bar takes its place: the second click of a double-click hit "Select all" there (review
+    /// round 1). So no button of the bar takes one so soon either.
+    /// </summary>
+    private bool IsMeantForTheStrip() => IsRightAfter(_untickedAt);
+
+    private void FromTheBar(Action click)
+    {
+        if (!IsMeantForTheStrip()) click();
+    }
+
     private Task ToggleTagsAsync()
     {
         _tagsTakeFocus = true;
@@ -570,7 +581,7 @@
     /// </summary>
     private async Task UntickAsync(IReadOnlyList<string> tags)
     {
-        if (IsRightAfter(_untickedAt)) return;
+        if (IsMeantForTheStrip()) return;
 
         _untickedAt = Clock.GetTimestamp();
         await Session.UntickAsync(tags);
@@ -617,7 +628,7 @@
     // ---------- the marks ----------
 
     /// <summary>"Mark as…". The tiles follow at once; a mark that cannot be saved is said among the notes, and they are as before.</summary>
-    private Task MarkSelectionAsync(Destination mark) => Session.MarkAsync(
+    private Task MarkSelectionAsync(Destination mark) => IsMeantForTheStrip() ? Task.CompletedTask : Session.MarkAsync(
         Session.Selection.SelectedInOrder, mark == Destinations.MarkNsfw ? true : mark == Destinations.MarkSafe ? false : null);
 
     private void OnMarkRequested(GalleryItem item, bool? isNsfw) => SayInTheViewer(item, Session.MarkAsync([item], isNsfw));
@@ -634,7 +645,7 @@
     // A mixed selection gets stars: FavoriteToggle's rule for every module.
     private bool IsAllFavorite => Session.Selection.Count > 0 && Session.Selection.Selected.All(i => i.Favorite);
 
-    private Task FavoriteSelectionAsync() => Session.FavoriteAsync(Session.Selection.SelectedInOrder, !IsAllFavorite);
+    private Task FavoriteSelectionAsync() => IsMeantForTheStrip() ? Task.CompletedTask : Session.FavoriteAsync(Session.Selection.SelectedInOrder, !IsAllFavorite);
 
     /// <summary>
     /// The star on a tile. It shows once it is saved; one that cannot be saved is said among the notes. Not right after the grid was
@@ -935,6 +946,8 @@
     /// <summary>One window per folder, with the first selected file of it selected there.</summary>
     private Task ShowInExplorerAsync()
     {
+        if (IsMeantForTheStrip()) return Task.CompletedTask;
+
         var items = Session.Selection.SelectedInOrder;
         var windows = WindowsFor(items);
         if (windows.Count <= ExplorerWindows.WithoutAsking) return OpenWindowsAsync(windows);

@@ -5,8 +5,8 @@
    module's own tools. It reads the selection model itself, so its numbers are always the grid's. *@
 <div class="sbar">
     <span class="sbar-count @(Count == 0 ? "muted" : null)">@(Count == 0 ? "Nothing selected" : $"{LibraryText.Number(Count)} selected")</span>
-    <button class="sbar-all" disabled="@(Total == 0 || Count == Total)" @onclick="Selection.SelectAll">Select all @LibraryText.Number(Total)</button>
-    <button class="sbar-clear" disabled="@(Count == 0)" @onclick="Selection.Clear">Clear</button>
+    <button class="sbar-all" disabled="@(Total == 0 || Count == Total)" @onclick="SelectAll">Select all @LibraryText.Number(Total)</button>
+    <button class="sbar-clear" disabled="@(Count == 0)" @onclick="Clear">Clear</button>
     <span class="sbar-sep"></span>
     <div class="sbar-tools">@ChildContent</div>
 </div>
@@ -18,11 +18,27 @@
     /// <summary>The module's tools: destination menus, rating, favourite, delete, …</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
+    /// <summary>
+    /// Asked at each click on "Select all" and "Clear" (#83): true, and it does nothing. For the second click of a double-click on something above
+    /// the bar that went with the first one: the bar has taken its place. The module asks the same for its own tools. Null: every click counts.
+    /// </summary>
+    [Parameter] public Func<bool>? IgnoresClick { get; set; }
+
     private ISelectionState? _subscribed;
 
     private int Count => Selection.Count;
 
     private int Total => Selection.Total;
+
+    private void SelectAll()
+    {
+        if (IgnoresClick?.Invoke() != true) Selection.SelectAll();
+    }
+
+    private void Clear()
+    {
+        if (IgnoresClick?.Invoke() != true) Selection.Clear();
+    }
 
     protected override void OnParametersSet()
     {

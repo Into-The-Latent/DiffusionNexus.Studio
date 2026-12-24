@@ -280,5 +280,6 @@ library was written through `IGalleryMarks`.
 - **Ctrl+Shift+N leaves the focus in the panel** (one line in `shell.js`). Before it switches it leaves the field that has the focus, so that an edit in progress is saved, and
   the panel lost its focus by that. It no longer leaves a checkbox or the panel's text box: they hold nothing unsaved. A caption typed in a dataset is still saved by it (checked for a
   safe and for an NSFW version).
-- **Known limit: the second click of a double-click on the strip's last tag, or on "Clear tags", hits the selection bar,** which has taken the strip's place: in the check it was
-  "Select all N" in every try from 40 to 400 ms, and a selection of two pictures became one of all. `SelectionBar` handles these clicks itself and has no way to be told.
+- **The selection bar takes no click within 400 ms after a tag was taken off the strip.** With its last tag the strip goes and the bar takes its place: the second click of a
+  double-click hit "Select all N", and a selection of two pictures became one of all. `SelectionBar` has an optional `IgnoresClick` for its own two buttons, as
+  `SelectableGrid` has one for its tiles, and the page asks the same for its tools in the bar. The "Mark as…" menu opens, and a pick in it is ignored.

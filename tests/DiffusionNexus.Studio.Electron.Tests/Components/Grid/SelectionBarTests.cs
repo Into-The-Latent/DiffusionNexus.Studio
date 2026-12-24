@@ -80,6 +80,26 @@ public class SelectionBarTests : BunitContext
         cut.Find(".sbar-tools .mine").TextContent.Should().Be("tool");
     }
 
+    // #83: the second click of a double-click on something above the bar that went with the first one.
+    [Fact]
+    public void Bar_buttons_do_nothing_while_the_page_says_the_click_was_not_meant_for_them()
+    {
+        var model = Model(48, 2);
+        var ignores = true;
+        var cut = Render<SelectionBar>(p => p.Add(b => b.Selection, model).Add(b => b.IgnoresClick, () => ignores));
+
+        cut.Find("button.sbar-all").Click();
+        cut.Find("button.sbar-clear").Click();
+        model.Count.Should().Be(2);
+        cut.Find("button.sbar-all").HasAttribute("disabled").Should().BeFalse("it is asked at the click, not when it is drawn");
+
+        ignores = false;
+        cut.Find("button.sbar-all").Click();
+        model.Count.Should().Be(48);
+        cut.Find("button.sbar-clear").Click();
+        model.Count.Should().Be(0);
+    }
+
     // Review round 2 of #12: no page can leave the bar stale; it follows the model by itself.
     [Fact]
     public void Bar_follows_the_model_without_the_page()
