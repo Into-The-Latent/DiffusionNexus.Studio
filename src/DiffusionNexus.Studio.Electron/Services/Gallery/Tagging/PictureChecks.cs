@@ -189,6 +189,13 @@ internal sealed class PictureChecks : IPictureChecks
             return new PictureCheckProgress(PictureCheckPhase.Completed) { Unread = unread, FoundNone = foundNone };
         }
 
+        // Nor for pictures that all move: the first still one ends the look, so mostly one file is opened.
+        if (!pictures.Any(p => MayBeStill(p.Media.Path, ct)))
+        {
+            SayLeftOut([.. pictures.Select(p => p.Media.Path)]);
+            return new PictureCheckProgress(PictureCheckPhase.Completed, 0, pictures.Count) { Animated = pictures.Count, Unread = unread };
+        }
+
         TaggerPaths files;
         try
         {
@@ -307,13 +314,7 @@ internal sealed class PictureChecks : IPictureChecks
             }
         }
 
-        if (animated.Count > 0)
-        {
-            _log.Info(
-                $"{LogText.Count(animated.Count, "animated picture was", "animated pictures were")} left out: the tagger looks at still pictures only",
-                LogText.List(animated));
-        }
-
+        SayLeftOut(animated);
         var result = $"{LibraryText.Number(batch.Saved)} checked, {LibraryText.Number(refused.Count)} could not be checked";
         var detail = LogText.List(refused);
         switch (phase)
@@ -328,6 +329,29 @@ internal sealed class PictureChecks : IPictureChecks
             Animated = animated.Count,
             Message = phase != PictureCheckPhase.Failed ? null : error is LibraryNotOpenException ? LibraryNotOpenText : NotSavedText,
         };
+    }
+
+    /// <summary>One that cannot be read may be a still picture: the run finds out, and counts it as one that could not be checked.</summary>
+    private static bool MayBeStill(string path, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            return !AnimatedPicture.Is(path);
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
+
+    private void SayLeftOut(IReadOnlyList<string> animated)
+    {
+        if (animated.Count == 0) return;
+
+        _log.Info(
+            $"{LogText.Count(animated.Count, "animated picture was", "animated pictures were")} left out: the tagger looks at still pictures only",
+            LogText.List(animated));
     }
 
     /// <summary>One picture: what the tagger says of it and the file it was, or why there is nothing to save. Neither: it is animated, and was left out.</summary>

@@ -336,17 +336,50 @@ public sealed class PictureChecksTests : IDisposable
         (await _checks.PlanAsync()).Unchecked.Should().Be(1, "it stays not checked, and so blurred in SFW mode");
     }
 
-    [Fact]
-    public async Task WhenAllPicturesAreAnimated_NothingIsSaved_AndTheEndSaysSo()
+    // Review round 3: every click hashed 361 MB and loaded the model, or fetched it, to end like this.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhenAllPicturesAreAnimated_TheTaggerIsNotEvenAskedFor_AndTheEndSaysSo(bool allAgain)
     {
-        var paths = Pictures(2);
+        var paths = Pictures(3);
         foreach (var path in paths) File.WriteAllBytes(path, AnimatedFiles.Gif(frames: 2));
+        List(paths);
+
+        var end = await RunAsync(allAgain);
+
+        (end.Phase, end.Done, end.Total, end.NotChecked, end.Animated).Should().Be((PictureCheckPhase.Completed, 0, 3, 0, 3));
+        GalleryWords.CheckedText(end).Should().Be("0 of 3 pictures checked. 3 are animated and were left out: Studio looks at still pictures only.");
+        (_files.Calls, _tagger.Loads.Count, _tagger.Asked.Length, _marks.SavedChecks.Count).Should().Be((0, 0, 0, 0));
+        _log.Line("3 animated pictures were left out: the tagger looks at still pictures only").Detail.Should().Be(string.Join('\n', paths));
+        _log.NoMessageHolds("p001");
+    }
+
+    [Fact]
+    public async Task OneThatMayBeStillAmongThem_IsReasonEnough()
+    {
+        var paths = Pictures(3);
+        foreach (var path in paths[..2]) File.WriteAllBytes(path, AnimatedFiles.Gif(frames: 2));
         List(paths);
 
         var end = await RunAsync();
 
-        GalleryWords.CheckedText(end).Should().Be("0 of 2 pictures checked. 2 are animated and were left out: Studio looks at still pictures only.");
-        (_tagger.Asked.Length, _marks.SavedChecks.Count).Should().Be((0, 0));
+        (end.Done, end.Animated, _files.Calls, _tagger.Loads.Count).Should().Be((1, 2, 1, 1));
+        _tagger.Asked.Should().Equal(paths[2]);
+    }
+
+    // It may be a still picture, so the run begins, and says that it could not be checked.
+    [Fact]
+    public async Task OneThatCannotBeReadAmongThem_IsReasonEnoughToo()
+    {
+        var paths = Pictures(2);
+        File.WriteAllBytes(paths[0], AnimatedFiles.Gif(frames: 2));
+        List(paths);
+        using var held = new FileStream(paths[1], FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var end = await RunAsync();
+
+        (end.Done, end.NotChecked, end.Animated, _files.Calls).Should().Be((0, 1, 1, 1));
     }
 
     [Fact]
