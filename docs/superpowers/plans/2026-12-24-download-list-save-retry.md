@@ -123,3 +123,41 @@ Depends on all.
 ## What "done" means
 
 All tasks' checks pass; Release build with 0 warnings; the branch is pushed, the tree clean, HEAD = upstream; no pull request opened.
+
+## As built
+
+All ten decisions are built as written. What the plan left open, or what came out differently:
+
+- **Decision 2:** a refused save notes its version (`_refused`) under `_fileGate` and starts the retry when none is under way
+  (`_savingAgain`). After each try the retry decides under the same lock whether `_written < _refused` still holds, and lets go of
+  `_savingAgain` in that same step. So a save refused meanwhile comes either before that step (the retry goes on) or after it (a new
+  retry begins). `ANewerList_RefusedWhileTheRetryIsWriting_IsWrittenToo` refuses a newer list inside the `Saved` hook of the retry's own
+  write; with a retry that ends on its own success it fails.
+- **Decision 5:** the retry looks at its token under `_fileGate`, and `Dispose` takes that lock after it cancelled the token: a write of the
+  retry that is under way ends before `Dispose` returns, and none comes after it.
+- **Decision 6:** `Dispose` waits for a write under way (five tries at most) and then makes its own (five tries at most): about 0.6 s at worst,
+  not 0.3 s. It saves only when a save is owed.
+- **Tests:** the retry's tests move the queue's clock by hand (`ManualClock`). The guarantee tests run with a retry of 5 ms, so
+  retries land between their calls. One existing test had to change: `ARemovalWhoseSaveFails_DoesNotForgetSilently` read the list after it had
+  let go of the file; it now takes the killed Studio's copy while the file is still held.
+- **The recipe folder** has a test seam (`moving` of `OldAppRecipes.CopyAsync`): the test opens a file in the staging folder before the first
+  try and lets go before the second.
+
+**Ten runs of all five test projects side by side.** The three tests named at the top were green in all ten, and so was
+`OldAppRecipesTests`. The Downloads project as a whole was not green in any of them, because of the first of these:
+
+| Test | Failed in | Message | Cause |
+|---|---|---|---|
+| `SdkFileTransportTests.Fetch_WhileTheJobsEarlierTransferStillRuns_WaitsForIt_InsteadOfFailing` | runs 1 to 10 | "This file is already being downloaded." | Not this change: the code before it failed the same way in a run on the same day. The test gives the first transfer 19 waits of 20 ms to finish, which counts on the PC's speed. |
+| `DownloadQueueTests.AKillDuringARemoval_DoesNotBringTheDownloadBack` | run 5 | the list never said `"jobs": []` | The test copies the list right before the removal's last save. When that save is refused, the job stays in the list, failed, as decided for #43, and the test does not expect it (concluded from the code; the run kept no trace). |
+| `DatasetEditorTests.DeleteVersions_AllOfThem_TakesTheDatasetsFolder` (Core) | run 4 | "Access to the path … is denied." | A dataset folder deleted while another program has a file in it open: out of scope above. |
+
+Civitai, Data and Electron were green in all ten.
+
+**Known limits**
+
+- A Studio that is killed within the second before the retry still starts from the old list.
+- `Dispose` runs only when the app's services are disposed. A Studio that is killed when its window closes does not come to it; there only
+  the retry helps.
+- A list that can never be written (a read-only folder, a full drive) is tried once a second for as long as Studio runs; a change made during such
+  a try waits for it (about 0.3 s).

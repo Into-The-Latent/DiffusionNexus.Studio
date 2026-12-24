@@ -901,6 +901,12 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   every 5 s of progress, **never with a key** (the key is read from `IApiKeys` when a transfer starts). An unreadable file or
   one of a newer format is set aside as `.unreadable` (`.2`, … never overwritten) and the panel says so. After a restart a
   running job is queued again and goes on from its part.
+- **A refused save is repeated** (#102, plan `docs/superpowers/plans/2026-12-24-download-list-save-retry.md`): a program that holds
+  the list longer than `AtomicFile`'s five tries (a virus scanner, a backup) no longer leaves the old list there until the next
+  change. The queue saves again, `DownloadsOptions.SaveRetry` (one second) apart, until the newest refused list, or a newer one, is
+  written or the queue is disposed; one retry at a time, its end decided under the file's lock (`SaveAgainAsync`). Closing
+  (`Dispose`) tries once more when a save is owed. A retry is an ordinary save, so `BeforeSave`, `Saved` and the log's "said once" hold
+  for it: a killed queue in the tests still writes nothing. A test that expects the old list holds the refusal for as long as it does.
 - **Names:** `DownloadNames.Safe` (no path parts, no device names), shortened by `DownloadNames.Fit` so the part's state file
   stays within 240 characters (a folder that leaves no room fails "The folder's path is too long for this file: …"), then
   `CollisionPolicy`: a file with the same SHA-256 is the download (done without a transfer), another file is never replaced
@@ -1528,7 +1534,8 @@ with their weights and whether they are installed.
     Civitai, could not be loaded, early access or paid).
   - **The old app's recipes come over once** (`OldAppRecipes`, `IRecipes.StartAsync` in `Program.cs`): each folder of the
     old app's `Recipes` whose picture id Studio does not have, copied as it is (so "kept" comes with it) through a staging
-    folder, never overwriting; the old folder is only read (opened sharing read and write). The folder is found by **the
+    folder, never overwriting, and moved into place patiently (`AtomicFile.Patiently`, #102: a virus scanner opens a new file,
+    and Windows moves no folder with an open file in it); the old folder is only read (opened sharing read and write). The folder is found by **the
     waitlist's rule, one shared method** (`OldAppFolder.Find`): a normal run reads `%LocalAppData%\DiffusionNexus\Recipes`;
     a run with its own data folder never reads that place, only `{folder above a scratch Data database}\Recipes`. The
     marker `old-app-recipes-read` in Studio's recipes folder names what is still to bring over, one id per line (empty:
