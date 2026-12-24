@@ -123,7 +123,9 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Content mode (SFW / NSFW)** (slice 3, design `docs/superpowers/specs/2026-12-07-content-mode-switch-design.md`):
   **one switch for the whole app, no per-module toggles or overrides, ever** (owner decision).
   - `IContentModeService` (Core) holds the mode and the start setting (`contentMode` / `startMode` in
-    the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it.
+    the settings file). The header pill `ContentModeSwitch` and Ctrl+Shift+N (`shell.js`) change it. The shortcut first leaves the field that has the focus, so
+    that a text which is saved on `change` (a caption) is saved. It does not leave what holds nothing unsaved: the search box, the box of the Tags panel, any checkbox (#83).
+    **A new text box that acts on every key and needs its focus after the switch goes into that list.**
   - Every list, search and viewer filters through `ContentRules.Filter`; a module only says what NSFW
     means for its items. SFW **hides** what is NSFW (never blurs it), so hidden items cannot be selected or sent.
   - **The one thing it blurs that is not known to be NSFW: a gallery file nobody has checked** (#89, the owner on 2026-12-22: "In SFW

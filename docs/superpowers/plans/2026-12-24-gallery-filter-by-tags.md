@@ -277,7 +277,8 @@ library was written through `IGalleryMarks`.
 - **The focus stays in the panel whoever changes its list** (another window's switch of the mode, a batch of the tagger): the panel notes which row has it. The panel itself can have
   it as well (`tabindex="-1"`), so Esc closes it after a click on its heading.
 - A first read that fails ends its step in the log. The index's tests wait for the word of a change, and "the index has not heard of the open library yet" has a test.
-- **Known limit: Ctrl+Shift+N in this window takes the focus out of the panel,** from a row and from the text box, and Esc does not close it then. The shortcut itself does it:
-  `shell.js` leaves every `input` but the header's search box before it switches, so that an edit in progress is saved.
+- **Ctrl+Shift+N leaves the focus in the panel** (one line in `shell.js`). Before it switches it leaves the field that has the focus, so that an edit in progress is saved, and
+  the panel lost its focus by that. It no longer leaves a checkbox or the panel's text box: they hold nothing unsaved. A caption typed in a dataset is still saved by it (checked for a
+  safe and for an NSFW version).
 - **Known limit: the second click of a double-click on the strip's last tag, or on "Clear tags", hits the selection bar,** which has taken the strip's place: in the check it was
   "Select all N" in every try from 40 to 400 ms, and a selection of two pictures became one of all. `SelectionBar` handles these clicks itself and has no way to be told.

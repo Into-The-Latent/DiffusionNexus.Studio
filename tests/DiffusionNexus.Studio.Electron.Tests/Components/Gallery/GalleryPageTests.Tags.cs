@@ -414,6 +414,21 @@ public partial class GalleryPageTests
         Session.Ticked.Names.Should().Equal("smile");
     }
 
+    // Ctrl+Shift+N leaves a field so that its edit is saved, and with it went the focus of the panel (review round 1). What the browser does with it
+    // no test here sees; that the script still names the panel's fields as they are, this one does.
+    [Fact]
+    public void TheShortcutForTheMode_LeavesTheFocusInThePanel()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        var script = File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "shell.js"));
+        var kept = System.Text.RegularExpressions.Regex.Match(script, @"!active\.matches\('([^']+)'\)").Groups[1].Value;
+
+        var cut = RenderWithPanel();
+
+        cut.FindAll(".ga-tags input").Should().HaveCount(5).And.OnlyContain(i => i.Matches(kept));
+    }
+
     // Review round 1: its row goes with the switch, and the keyboard focus went with it.
     [Fact]
     public async Task ARowWithTheFocus_ThatSfwModeTakesAway_LeavesItToTheTextBox()
