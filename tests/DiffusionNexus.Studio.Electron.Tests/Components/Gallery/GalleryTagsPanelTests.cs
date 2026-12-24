@@ -49,7 +49,7 @@ public class GalleryTagsPanelTests : BunitContext
         .Add(c => c.OnTick, ((string, bool) t) => _ticks.Add(t))
         .Add(c => c.OnTryAgain, () => { _tries++; })
         .Add(c => c.OnClose, () => { _closed++; })
-        .Add(c => c.TakesFocus, takesFocus));
+        .Add(c => c.TakesFocus, () => takesFocus));
 
     private static void Give(IRenderedComponent<GalleryTagsPanel> cut, GalleryView view) =>
         cut.Render(p => p.Add(c => c.View, view).Add(c => c.Ticked, view.Tags.Ticked));

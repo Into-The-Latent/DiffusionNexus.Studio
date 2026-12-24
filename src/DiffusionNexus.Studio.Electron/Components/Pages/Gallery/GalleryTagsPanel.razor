@@ -90,8 +90,13 @@
     /// <summary>✕ or Esc.</summary>
     [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
 
-    /// <summary>The user has just opened it: typing can start at once. Not when the page comes back with it.</summary>
-    [Parameter] public bool TakesFocus { get; set; }
+    /// <summary>
+    /// Asked once, when the panel is made: whether the user has just opened it, so that typing can start at once. Not when the page comes back with it,
+    /// nor when the files do.
+    /// </summary>
+    [Parameter] public Func<bool>? TakesFocus { get; set; }
+
+    private bool _takesFocus;
 
     private readonly Dictionary<string, ElementReference> _boxes = new(StringComparer.Ordinal);
     private ElementReference _text;
@@ -122,6 +127,8 @@
     /// hundreds of rows for each. Whoever changes something says so (<see cref="ComponentBase.StateHasChanged"/>).
     /// </summary>
     Task IHandleEvent.HandleEventAsync(EventCallbackWorkItem callback, object? arg) => callback.InvokeAsync(arg);
+
+    protected override void OnInitialized() => _takesFocus = TakesFocus?.Invoke() == true;
 
     protected override void OnParametersSet()
     {
@@ -195,7 +202,7 @@
     {
         try
         {
-            if (firstRender && TakesFocus) await _text.FocusAsync();
+            if (firstRender && _takesFocus) await _text.FocusAsync();
             if (_focusAfter is not { } tag) return;
 
             // Only when nothing else has it by now: the user may have gone on.

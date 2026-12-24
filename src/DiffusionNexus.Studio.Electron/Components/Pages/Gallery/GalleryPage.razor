@@ -130,7 +130,7 @@
             </div>
             @if (Session.IsTagsOpen)
             {
-                <GalleryTagsPanel View="view" Ticked="Session.Ticked" OnTick="TickAsync" OnTryAgain="Session.ReadTagsAgain" OnClose="CloseTagsAsync" TakesFocus="_tagsTakeFocus" />
+                <GalleryTagsPanel View="view" Ticked="Session.Ticked" OnTick="TickAsync" OnTryAgain="Session.ReadTagsAgain" OnClose="CloseTagsAsync" TakesFocus="WereTagsJustOpened" />
             }
         </div>
     }
@@ -544,8 +544,19 @@
     // The Tags panel was closed with ✕ or Esc, and the keyboard focus went with it.
     private bool _focusTagsButton;
 
-    // The button on this page opened it: its text box takes the focus. Not when the page comes back with the panel open.
+    // The button on this page has just opened it: its text box takes the focus. Not when the page comes back with the panel open.
     private bool _tagsTakeFocus;
+
+    /// <summary>
+    /// True for the one panel the button has made. It is made anew when all files went and are back (a drive), while the user may be typing
+    /// somewhere else (review round 2).
+    /// </summary>
+    private bool WereTagsJustOpened()
+    {
+        var takes = _tagsTakeFocus;
+        _tagsTakeFocus = false;
+        return takes;
+    }
 
     // When a tag was taken off the strip last; null: not yet.
     private long? _untickedAt;
@@ -563,8 +574,8 @@
 
     private Task ToggleTagsAsync()
     {
-        _tagsTakeFocus = true;
-        return Session.ShowTagsAsync(!Session.IsTagsOpen);
+        _tagsTakeFocus = !Session.IsTagsOpen;
+        return Session.ShowTagsAsync(_tagsTakeFocus);
     }
 
     private Task CloseTagsAsync()

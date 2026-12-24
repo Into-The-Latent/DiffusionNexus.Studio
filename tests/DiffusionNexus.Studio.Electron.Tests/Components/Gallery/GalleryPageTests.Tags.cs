@@ -120,6 +120,29 @@ public partial class GalleryPageTests
         FocusedByItself().Last().Should().Be(FocusedByItself().ElementAt(1), "that is the button");
     }
 
+    // Review round 2: a gallery drive that goes and comes back makes the panel anew. The user may be typing somewhere else by then.
+    [Fact]
+    public async Task FilesThatGoAndComeBack_BringThePanel_WithoutTheFocus()
+    {
+        var cut = RenderWithPanel();
+        await Wait.Until(() => FocusedByItself().Count() == 1, "the text box");
+
+        foreach (var file in Directory.GetFiles(_fixture.Root)) File.Delete(file);
+        await cut.InvokeAsync(Session.RefreshAsync);
+        Eventually(cut, () => cut.FindAll(".ga-tags").Should().BeEmpty());
+        TaggedFiles();
+        await cut.InvokeAsync(Session.RefreshAsync);
+        Eventually(cut, () => cut.FindAll(".ga-tag").Should().NotBeEmpty());
+        await cut.InvokeAsync(() => { });
+        FocusedByItself().Should().HaveCount(1);
+
+        // The button still gives it.
+        Press(cut, ".ga-tags-button");
+        Eventually(cut, () => cut.FindAll(".ga-tags").Should().BeEmpty());
+        Press(cut, ".ga-tags-button");
+        await Wait.Until(() => FocusedByItself().Count() == 2, "the text box");
+    }
+
     // The ticks and the panel are this window's for as long as it lives, and so the page finds them again. It takes no focus then.
     [Fact]
     public async Task LeavingThePage_KeepsThePanelAndTheTicks()
