@@ -20,6 +20,7 @@ public sealed class PictureChecksTests : IDisposable
     private readonly FakeGalleryMarks _marks = new();
     private readonly FakeStudioDatabase _database = new();
     private readonly FakeLegacyImportService _import = new();
+    private readonly FakeStillLook _stills = new();
     private readonly FakeTaggerFiles _files = new();
     private readonly FakePictureTagger _tagger = new();
     private readonly ManualClock _clock = new(new DateTimeOffset(2026, 12, 24, 10, 0, 0, TimeSpan.Zero));
@@ -31,7 +32,7 @@ public sealed class PictureChecksTests : IDisposable
 
     public PictureChecksTests()
     {
-        _checks = new PictureChecks(_list, _marks, _database, _import, _files, _tagger, _clock, _log.For<PictureChecks>());
+        _checks = new PictureChecks(_list, _marks, _database, _import, _stills, _files, _tagger, _clock, _log.For<PictureChecks>());
         _checks.Changed += () =>
         {
             lock (_seen) _seen.Add(_checks.Current);
@@ -90,7 +91,7 @@ public sealed class PictureChecksTests : IDisposable
         var known = await _marks.GetAsync();
         known.Checks.Keys.Should().BeEquivalentTo(paths);
         known.Checks[paths[1]].RatingLabel.Should().Be("explicit");
-        known.Checks.Should().OnlyContain(c => _list.Current.Files.Any(f => f.Media.Path == c.Key && GalleryNsfwRules.Belongs(c.Value, f.Media)));
+        known.Checks.Should().OnlyContain(c => _list.Current.Files.Any(f => f.Media.Path == c.Key && GalleryNsfwRules.Counts(c.Value, f.Media)));
         (await _marks.GetTagsAsync(paths[0])).Should().Equal(new GalleryTag("dog", 0.6));
     }
 
@@ -393,6 +394,115 @@ public sealed class PictureChecksTests : IDisposable
         (await RunAsync(allAgain: true)).Animated.Should().Be(1);
 
         (await _marks.GetAsync()).Checks[path].RatingLabel.Should().Be("explicit");
+    }
+
+    // ---------- a rating of the first frame alone (#101) ----------
+
+    // As the page counts them: a safe rating counts for a picture that is known to be still, an NSFW one always.
+    [Theory]
+    [InlineData("general", null, true)]
+    [InlineData("general", false, true)]
+    [InlineData("general", true, false)]
+    [InlineData("explicit", null, false)]
+    [InlineData("explicit", false, false)]
+    [InlineData("explicit", true, false)]
+    public async Task ARatingThatDoesNotCount_IsNone(string label, bool? isStill, bool isUnchecked)
+    {
+        var path = Pictures(1)[0];
+        _marks.Rate(path, label, isStill);
+
+        (await _checks.PlanAsync()).Unchecked.Should().Be(isUnchecked ? 1 : 0);
+        (await RunAsync()).Total.Should().Be(isUnchecked ? 1 : 0);
+        _tagger.Asked.Should().HaveCount(isUnchecked ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task ARun_WaitsForTheLook_AndLeavesOutWhatItFoundToBeStill()
+    {
+        var paths = Pictures(3);
+        _marks.Rate(paths[0], "general", isStill: null);
+        _marks.Rate(paths[1], "general", isStill: null);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _stills.Look = async () =>
+        {
+            await gate.Task;
+            var found = (await _marks.GetAsync()).Checks[paths[0]];
+            await _marks.SetStillAsync([new StillFound(paths[0], found.FileSize, found.FileLastWriteUtc, true)]);
+        };
+
+        _checks.Start(allAgain: false);
+        await Wait.Until(() => _stills.Calls == 1, "the look");
+        (_checks.Current.Phase, _marks.Reads, _files.Calls).Should().Be((PictureCheckPhase.Preparing, 0, 0));
+        gate.SetResult();
+        await EndAsync();
+
+        _tagger.Asked.Should().Equal(paths[1..]);
+    }
+
+    // The question must come at once: its number may be higher than what the run then looks at.
+    [Fact]
+    public async Task TheQuestion_DoesNotWaitForTheLook()
+    {
+        _marks.Rate(Pictures(1)[0], "general", isStill: null);
+        _stills.Look = () => new TaskCompletionSource().Task;
+
+        (await _checks.PlanAsync()).Unchecked.Should().Be(1);
+
+        _stills.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CheckAllAgain_DoesNotWaitForTheLook()
+    {
+        var paths = Pictures(2);
+        _marks.Rate(paths[0], "general", isStill: null);
+        _stills.Look = () => new TaskCompletionSource().Task;
+
+        (await RunAsync(allAgain: true)).Done.Should().Be(2);
+
+        _stills.Calls.Should().Be(0);
+    }
+
+    // A drive that does not answer holds the look.
+    [Fact]
+    public async Task Stop_EndsTheWaitForTheLook()
+    {
+        Pictures(1);
+        _stills.Look = () => new TaskCompletionSource().Task;
+        _checks.Start(allAgain: false);
+        await Wait.Until(() => _stills.Calls == 1, "the look");
+
+        _checks.Stop();
+
+        (await EndAsync()).Phase.Should().Be(PictureCheckPhase.Stopped);
+        _files.Calls.Should().Be(0);
+    }
+
+    // The import from the old app, and then the button: with the look itself and real files.
+    [Fact]
+    public async Task AfterAnImport_AStillPictureIsNotTaggedAgain_AndAnAnimatedOneIsLeftOut()
+    {
+        var (still, animated, nsfw, unrated) = (_fixture.Picture("still.png"), _fixture.PathOf("gallery", "animated.gif"), _fixture.PathOf("gallery", "nsfw.gif"), _fixture.Picture("new.png"));
+        foreach (var path in new[] { animated, nsfw }) File.WriteAllBytes(path, AnimatedFiles.Gif(frames: 2));
+        List(still, animated, nsfw, unrated);
+        _marks.Rate(still, "general", isStill: null);
+        _marks.Rate(animated, "general", isStill: null);
+        _marks.Rate(nsfw, "explicit", isStill: null);
+        using var look = new StillLook(_list, _marks, _database, _clock);
+
+        // A virus scanner may hold a file that was just written: then the next pass reads it.
+        await Wait.Until(() =>
+        {
+            _marks.RaiseChanged();
+            return new[] { still, animated, nsfw }.All(p => _marks.IsStill(p) is not null);
+        }, "the look at all three");
+        var checks = new PictureChecks(_list, _marks, _database, _import, look, _files, _tagger, _clock, _log.For<PictureChecks>());
+        checks.Start(allAgain: false);
+        await Wait.Until(() => !checks.Current.IsRunning, "the run to end");
+
+        _tagger.Asked.Should().Equal(unrated);
+        (checks.Current.Done, checks.Current.Total, checks.Current.Animated).Should().Be((1, 2, 1));
+        (await _marks.GetAsync()).Checks[animated].RatingLabel.Should().Be("general", "it is left as it is");
     }
 
     // ---------- batches ----------

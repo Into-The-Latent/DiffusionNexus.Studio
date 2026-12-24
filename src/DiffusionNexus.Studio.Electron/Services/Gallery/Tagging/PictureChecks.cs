@@ -12,7 +12,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 /// <inheritdoc cref="IPictureChecks" />
 /// <remarks>
 /// Built like the import from the old app: a state, an event, one run at a time. The rules: every picture of all gallery folders that has no
-/// rating of its own as it is now (<see cref="GalleryNsfwRules.Belongs"/>), newest first, never a video, nor a picture that moves; a picture is saved only when it has the
+/// rating that counts for it as it is now (<see cref="GalleryNsfwRules.Counts"/>), newest first, never a video, nor a picture that moves; a picture is saved only when it has the
 /// size and time after it was read that it had before.
 /// </remarks>
 internal sealed class PictureChecks : IPictureChecks
@@ -44,6 +44,7 @@ internal sealed class PictureChecks : IPictureChecks
     private readonly IGalleryMarks _marks;
     private readonly IStudioDatabase _database;
     private readonly ILegacyImportService _import;
+    private readonly IStillLook _stills;
     private readonly ITaggerFiles _files;
     private readonly IPictureTagger _tagger;
     private readonly TimeProvider _clock;
@@ -55,10 +56,10 @@ internal sealed class PictureChecks : IPictureChecks
     private PictureCheckProgress _current = Idle;
 
     public PictureChecks(
-        IGalleryList list, IGalleryMarks marks, IStudioDatabase database, ILegacyImportService import, ITaggerFiles files, IPictureTagger tagger,
-        TimeProvider clock, ILogger<PictureChecks>? logger = null)
+        IGalleryList list, IGalleryMarks marks, IStudioDatabase database, ILegacyImportService import, IStillLook stills, ITaggerFiles files,
+        IPictureTagger tagger, TimeProvider clock, ILogger<PictureChecks>? logger = null)
     {
-        (_list, _marks, _database, _import, _files, _tagger, _clock) = (list, marks, database, import, files, tagger, clock);
+        (_list, _marks, _database, _import, _stills, _files, _tagger, _clock) = (list, marks, database, import, stills, files, tagger, clock);
         _log = logger ?? NullLogger<PictureChecks>.Instance;
     }
 
@@ -178,6 +179,8 @@ internal sealed class PictureChecks : IPictureChecks
 
         if (!allAgain)
         {
+            // A still picture whose rating counts only from then on must not go through the tagger once more (#101).
+            await _stills.LookAsync(ct);
             var known = await _marks.GetAsync(ct);
             pictures = [.. pictures.Where(p => IsUnchecked(p, known))];
         }
@@ -228,7 +231,7 @@ internal sealed class PictureChecks : IPictureChecks
     }
 
     private static bool IsUnchecked(GalleryFile file, GalleryKnowledge known) =>
-        !known.Checks.TryGetValue(file.Media.Path, out var check) || !GalleryNsfwRules.Belongs(check, file.Media);
+        !known.Checks.TryGetValue(file.Media.Path, out var check) || !GalleryNsfwRules.Counts(check, file.Media);
 
     private async Task<bool> LoadAsync(TaggerPaths files, CancellationToken ct)
     {
