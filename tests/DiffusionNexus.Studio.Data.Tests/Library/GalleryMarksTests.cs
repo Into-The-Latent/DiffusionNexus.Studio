@@ -83,7 +83,7 @@ public class GalleryMarksTests : IAsyncLifetime
         var known = await _marks.GetAsync();
 
         known.Checks.Should().ContainSingle();
-        known.Checks[A.ToLowerInvariant()].Should().Be(new GalleryCheck("explicit", 0.75, 1234, Written));
+        known.Checks[A.ToLowerInvariant()].Should().Be(new GalleryCheck("explicit", 0.75, 1234, Written, null));
         known.Checks[A].FileLastWriteUtc.Kind.Should().Be(DateTimeKind.Utc);
     }
 
@@ -329,7 +329,7 @@ public class GalleryMarksTests : IAsyncLifetime
         await _marks.SaveChecksAsync([Found(A, "general", ("dog", 0.9), ("outdoor", 0.5)), Found(B, "explicit", ("dog", 0.4))]);
 
         var known = await _marks.GetAsync();
-        known.Checks[A].Should().Be(new GalleryCheck("general", 0.6, 4321, Written.AddDays(1)));
+        known.Checks[A].Should().Be(new GalleryCheck("general", 0.6, 4321, Written.AddDays(1), null));
         known.Checks[B].RatingLabel.Should().Be("explicit");
         (await _marks.GetTagsAsync(A)).Should().Equal(new GalleryTag("dog", 0.9), new GalleryTag("outdoor", 0.5));
         (await _marks.GetTagsAsync(B)).Should().Equal(new GalleryTag("dog", 0.4));
@@ -351,7 +351,7 @@ public class GalleryMarksTests : IAsyncLifetime
 
         var known = await _marks.GetAsync();
         known.Checks.Should().HaveCount(2);
-        known.Checks[path].Should().Be(new GalleryCheck("explicit", 0.6, 4321, Written.AddDays(1)));
+        known.Checks[path].Should().Be(new GalleryCheck("explicit", 0.6, 4321, Written.AddDays(1), null));
         known.Checks[B].RatingLabel.Should().Be("general", "it was not asked for");
         (await _marks.GetTagsAsync(path)).Should().Equal([new GalleryTag("dog", 0.8)], "the old tags are gone");
     }

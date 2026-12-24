@@ -74,7 +74,7 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
                            .Select(c => new { c.FilePath, c.RatingLabel, c.RatingScore, c.FileSize, c.FileLastWriteUtcTicks })
                            .AsAsyncEnumerable().WithCancellation(ct))
         {
-            checks.TryAdd(c.FilePath, new GalleryCheck(c.RatingLabel, c.RatingScore, c.FileSize, new DateTime(c.FileLastWriteUtcTicks, DateTimeKind.Utc)));
+            checks.TryAdd(c.FilePath, new GalleryCheck(c.RatingLabel, c.RatingScore, c.FileSize, new DateTime(c.FileLastWriteUtcTicks, DateTimeKind.Utc), null));
         }
 
         var marks = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);

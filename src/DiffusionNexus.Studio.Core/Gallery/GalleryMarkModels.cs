@@ -6,10 +6,22 @@ namespace DiffusionNexus.Studio.Core.Gallery;
 /// <param name="RatingLabel">"general", "sensitive", "questionable", "explicit", or whatever the tagger's own list says.</param>
 /// <param name="FileSize">The file's size when it was rated: a file that changed since is not checked any more.</param>
 /// <param name="FileLastWriteUtc">The file's last-write time when it was rated.</param>
-public sealed record GalleryCheck(string RatingLabel, double RatingScore, long FileSize, DateTime FileLastWriteUtc);
+/// <param name="IsStill">
+/// Whether that file is a still picture (#101): the rating is of its first frame alone. Null: nobody has looked. False: it moves, or it is no
+/// picture Studio can tell. Without a default: whoever makes one says what he knows.
+/// </param>
+public sealed record GalleryCheck(string RatingLabel, double RatingScore, long FileSize, DateTime FileLastWriteUtc, bool? IsStill);
 
 /// <summary>What Studio's own tagger found for one picture (#82), and the file as it was when it was read.</summary>
 public sealed record PictureCheck(string Path, long FileSize, DateTime FileLastWriteUtc, PictureTags Said);
+
+/// <summary>Whether a rated picture is still (#101), and which rating that was found for.</summary>
+/// <param name="FileSize">As the rating has it (<see cref="GalleryCheck.FileSize"/>): what was found is said of that very rating.</param>
+/// <param name="FileLastWriteUtc">
+/// As the rating has it (<see cref="GalleryCheck.FileLastWriteUtc"/>), which may be a fraction of a second away from the file's own.
+/// </param>
+/// <param name="IsStill">False: it moves, or it is no picture Studio can tell.</param>
+public sealed record StillFound(string Path, long FileSize, DateTime FileLastWriteUtc, bool IsStill);
 
 /// <summary>Everything Studio knows about the gallery's files, by full path, case ignored (#75).</summary>
 /// <param name="Checks">The tagger's ratings.</param>
@@ -54,7 +66,7 @@ public enum GalleryVerdictSource
     /// <summary>The user's own mark. It wins over the tagger.</summary>
     Mark,
 
-    /// <summary>A rating of the tagger that belongs to the file as it is now.</summary>
+    /// <summary>A rating of the tagger that counts for the file as it is now (<see cref="GalleryNsfwRules.Counts"/>).</summary>
     Tagger,
 
     /// <summary>Nobody: <see cref="GalleryNsfwRules.UncheckedIsNsfw"/> counts.</summary>

@@ -81,7 +81,7 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         var file = new FileInfo(path);
         lock (_gate)
         {
-            _checks[path] = new GalleryCheck(label, 0.9, file.Length, file.LastWriteTimeUtc);
+            _checks[path] = new GalleryCheck(label, 0.9, file.Length, file.LastWriteTimeUtc, true);
             _numbers[path] = ++_lastNumber;
         }
     }
@@ -199,7 +199,7 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
             SavedChecks.Add([.. checks]);
             foreach (var check in checks)
             {
-                _checks[check.Path] = new GalleryCheck(check.Said.RatingLabel, check.Said.RatingScore, check.FileSize, check.FileLastWriteUtc);
+                _checks[check.Path] = new GalleryCheck(check.Said.RatingLabel, check.Said.RatingScore, check.FileSize, check.FileLastWriteUtc, true);
                 Tags[check.Path] = check.Said.Tags;
                 _numbers[check.Path] = ++_lastNumber;
             }

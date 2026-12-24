@@ -99,7 +99,7 @@ public sealed class GalleryTagIndexTests : IDisposable
         await Checked(A, "dog");
         _index.Ask();
         await Until(GalleryTagsStatus.Known);
-        var check = new GalleryCheck("general", 0.9, 1, DateTime.UnixEpoch);
+        var check = new GalleryCheck("general", 0.9, 1, DateTime.UnixEpoch, true);
 
         _index.Current.TagsOf(A.ToUpperInvariant(), check).Length.Should().Be(1);
         _index.Current.TagsOf(A, check with { RatingLabel = "explicit" }).Length.Should().Be(1, "the file is the same");

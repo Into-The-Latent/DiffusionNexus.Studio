@@ -77,7 +77,7 @@ public class LegacyGalleryImportTests : IDisposable
         var marks = MarksOf(studio);
         var known = await marks.GetAsync();
         known.Checks.Keys.Should().BeEquivalentTo(A, B, C);
-        known.Checks[A].Should().Be(new GalleryCheck("explicit", 0.75, 1234, Written));
+        known.Checks[A].Should().Be(new GalleryCheck("explicit", 0.75, 1234, Written, null));
         known.Marks.Should().BeEquivalentTo(new Dictionary<string, bool> { [B] = true, [@"X:\Fixture\Gallery\never rated.png"] = false });
         (await marks.GetTagsAsync(A)).Should().Equal(new GalleryTag("outdoor", 0.875), new GalleryTag("dog", 0.5));
         (await marks.GetTagsAsync(B)).Should().Equal(new GalleryTag("dog", 0.25));

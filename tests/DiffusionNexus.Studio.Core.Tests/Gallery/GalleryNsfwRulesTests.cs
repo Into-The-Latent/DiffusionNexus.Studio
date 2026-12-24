@@ -13,7 +13,7 @@ public class GalleryNsfwRulesTests
     private static DatasetMedia Picture(long length = 1000, DateTime? written = null) =>
         new("a.png", @"X:\Fixture\a.png", false, length, written ?? Written, null);
 
-    private static GalleryCheck Rated(string label) => new(label, 0.9, 1000, Written);
+    private static GalleryCheck Rated(string label) => new(label, 0.9, 1000, Written, IsStill: true);
 
     // ---------- the old app's policy ----------
 
@@ -84,4 +84,49 @@ public class GalleryNsfwRulesTests
         GalleryNsfwRules.Judge(video, Rated("explicit"), null).Source.Should().Be(GalleryVerdictSource.NotChecked);
         GalleryNsfwRules.Judge(video, Rated("general"), true).IsNsfw.Should().BeTrue("a video can be marked");
     }
+
+    // ---------- a rating is of the first frame alone (#101) ----------
+
+    /// <summary>What a rating was made of, and the file as it is now.</summary>
+    private static readonly (string What, DatasetMedia Media, bool Belongs)[] Files =
+    [
+        ("the same file", Picture(), true),
+        ("another size", Picture(length: 1001), false),
+        ("another time", Picture(written: Written.AddMinutes(1)), false),
+        ("a video", Picture() with { Name = "a.mp4", IsVideo = true }, false),
+    ];
+
+    /// <summary>Every case there is, with the rule written out once more in words.</summary>
+    [Fact]
+    public void TheWholeTable()
+    {
+        (string Label, bool IsNsfw)[] labels = [("general", false), ("sensitive", false), ("questionable", true), ("explicit", true), ("garbage", true), ("", true)];
+        foreach (var (label, isNsfw) in labels)
+        foreach (bool? isStill in new bool?[] { null, true, false })
+        foreach (var (what, media, belongs) in Files)
+        foreach (bool? mark in new bool?[] { null, true, false })
+        {
+            var check = new GalleryCheck(label, 0.9, 1000, Written, isStill);
+            var counts = belongs && (isNsfw || isStill is true);
+            var because = $"\"{label}\", still: {isStill?.ToString() ?? "nobody looked"}, {what}, mark: {mark?.ToString() ?? "none"}";
+
+            GalleryNsfwRules.Belongs(check, media).Should().Be(belongs, because);
+            GalleryNsfwRules.Counts(check, media).Should().Be(counts, because);
+            GalleryNsfwRules.Judge(media, check, mark).Should().Be(
+                mark is { } said ? new GalleryVerdict(said, GalleryVerdictSource.Mark, null)
+                : counts ? new GalleryVerdict(isNsfw, GalleryVerdictSource.Tagger, label)
+                : new GalleryVerdict(false, GalleryVerdictSource.NotChecked, null), because);
+        }
+    }
+
+    [Theory]
+    [InlineData("general", null, false)]
+    [InlineData("general", false, false)]
+    [InlineData("general", true, true)]
+    [InlineData("sensitive", null, false)]
+    [InlineData("explicit", null, true)]
+    [InlineData("explicit", false, true)]
+    [InlineData("garbage", null, true)]
+    public void SafeCounts_OnlyForAPictureKnownToBeStill_AndNsfwAlways(string label, bool? isStill, bool counts) =>
+        GalleryNsfwRules.Counts(Rated(label) with { IsStill = isStill }, Picture()).Should().Be(counts);
 }
