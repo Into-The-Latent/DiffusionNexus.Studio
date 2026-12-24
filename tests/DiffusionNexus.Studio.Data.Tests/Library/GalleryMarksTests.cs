@@ -130,6 +130,21 @@ public class GalleryMarksTests : IAsyncLifetime
         read.Names.Values.Should().BeEquivalentTo("dog", "cat", "bird");
     }
 
+    // By them whoever reads knows which rating the tags are of (review round 1).
+    [Fact]
+    public async Task EachFilesTags_ComeWithTheSizeAndTheTimeOfTheirRating()
+    {
+        await SeedAsync(Check(A, "general", (new GalleryTagName { Name = "dog" }, 0.4)));
+        await _marks.SaveChecksAsync([Found(B, "general", ("dog", 0.9))]);
+
+        var read = await _marks.GetTagsAfterAsync(0);
+
+        read.Files.Select(f => (f.Path, f.FileSize, f.FileLastWriteUtc)).Should().Equal((A, 1234L, Written), (B, 4321L, Written.AddDays(1)));
+        read.Files.Should().OnlyContain(f => f.FileLastWriteUtc.Kind == DateTimeKind.Utc);
+        var known = await _marks.GetAsync();
+        (read.Files[0].AreOf(known.Checks[A]), read.Files[1].AreOf(known.Checks[B]), read.Files[0].AreOf(known.Checks[B])).Should().Be((true, true, false));
+    }
+
     [Fact]
     public async Task OnlyWhatIsNew_IsReadAfterTheFirstTime_AndAFileThatWasCheckedAgainIsNew()
     {

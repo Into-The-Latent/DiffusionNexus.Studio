@@ -23,22 +23,25 @@ public enum GalleryTagsStatus
 
 /// <summary>
 /// The tags of every picture that was ever checked, as of one moment (#83). Never changed: another state is another value. It says nothing
-/// about whether a file is still the one that was checked: that is <see cref="GalleryItem.Check"/>, and only with it do a file's tags count.
+/// about whether a file is still the one that was checked: that is <see cref="GalleryItem.Check"/>, and only with that very rating do its tags count.
 /// </summary>
 /// <param name="Version">Rises with every read that brought something.</param>
 public sealed record GalleryTagsKnown(GalleryTagsStatus Status, int Version)
 {
     public static GalleryTagsKnown Nothing { get; } = new(GalleryTagsStatus.Reading, 0);
 
-    // By path, the way the list tells files apart. The numbers ascend.
-    internal IReadOnlyDictionary<string, int[]> Files { get; init; } = FrozenDictionary<string, int[]>.Empty;
+    // By path, the way the list tells files apart.
+    internal IReadOnlyDictionary<string, GalleryTaggedFile> Files { get; init; } = FrozenDictionary<string, GalleryTaggedFile>.Empty;
 
     internal IReadOnlyDictionary<int, string> Names { get; init; } = FrozenDictionary<int, string>.Empty;
 
     internal IReadOnlyDictionary<string, int> Numbers { get; init; } = FrozenDictionary<string, int>.Empty;
 
-    /// <summary>The tags of the newest rating of the file at this path, ascending.</summary>
-    public ReadOnlySpan<int> TagsOf(string path) => Files.TryGetValue(path, out var tags) ? tags : [];
+    /// <summary>
+    /// The tags of this rating of the file at this path, ascending. None while another one's are held: the library is followed a moment later than
+    /// the ratings may be (review round 1).
+    /// </summary>
+    public ReadOnlySpan<int> TagsOf(string path, GalleryCheck check) => Files.TryGetValue(path, out var file) && file.AreOf(check) ? file.TagIds : [];
 
     /// <summary>The number of the tag of this very name; null: no picture ever had it.</summary>
     public int? NumberOf(string name) => Numbers.TryGetValue(name, out var number) ? number : null;
@@ -49,8 +52,8 @@ public sealed record GalleryTagsKnown(GalleryTagsStatus Status, int Version)
         if (read.Files.Count == 0) return Status == GalleryTagsStatus.Known ? this : this with { Status = GalleryTagsStatus.Known };
 
         // Copied: a view may be made of the old one right now. For 30,000 files that is about a millisecond.
-        var files = new Dictionary<string, int[]>(Files, StringComparer.OrdinalIgnoreCase);
-        foreach (var file in read.Files) files[file.Path] = file.TagIds;
+        var files = new Dictionary<string, GalleryTaggedFile>(Files, StringComparer.OrdinalIgnoreCase);
+        foreach (var file in read.Files) files[file.Path] = file;
         return this with
         {
             Status = GalleryTagsStatus.Known,

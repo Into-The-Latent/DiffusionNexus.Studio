@@ -100,7 +100,7 @@ internal sealed class FakeGalleryMarks : IGalleryMarks
         {
             _allTagsReads.Add(afterCheckId);
             var files = _numbers.Where(n => n.Value > afterCheckId).OrderBy(n => n.Value)
-                .Select(n => new GalleryTaggedFile(n.Key, [.. (Tags.GetValueOrDefault(n.Key) ?? []).Select(t => NumberOf(t.Name)).Order()])).ToList();
+                .Select(n => new GalleryTaggedFile(n.Key, _checks[n.Key].FileSize, _checks[n.Key].FileLastWriteUtc, [.. (Tags.GetValueOrDefault(n.Key) ?? []).Select(t => NumberOf(t.Name)).Order()])).ToList();
             read = new GalleryTagsRead(files, _words.ToDictionary(w => w.Value, w => w.Key), Math.Max(afterCheckId, _lastNumber));
         }
 

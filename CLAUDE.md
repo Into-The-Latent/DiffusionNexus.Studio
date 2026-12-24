@@ -754,8 +754,10 @@ index file, and reading writes nothing into them.
     not ask the library. Nothing is read until a window opens the panel or ticks a tag (about 1.5 s for 30,000 files with 25 tags each). From then on it
     follows `IGalleryMarks.Changed` **by what is new alone** (`GetTagsAfterAsync`: ratings with a higher `GalleryChecks.Id`; a file that is checked again gets a new one),
     one read at a time. Whoever writes checks another way than by deleting and inserting the row breaks that.
-  - **A file's tags count only while `GalleryItem.Check` is not null** (`GalleryTagsView.TagsOf`, the one place): a video, a picture that changed since and an unchecked
-    one have none, though the index may hold some for the path. So tags are counted in C# over the session's items, never in SQL.
+  - **A file's tags count only when they are of the very rating the session holds** (`GalleryTagsView.TagsOf`, the one place): `GalleryItem.Check` is not null, and the index's
+    tags have the same file size and time (`GalleryTaggedFile.AreOf`). So a video, a picture that changed since and an unchecked one have none, though the index
+    may hold some for the path; nor has one that was checked again, until the index has read that too (review round 1: SFW mode named the old rating's tags).
+    Therefore tags are counted in C# over the session's items, never in SQL.
   - **A tag's number is how many of the files that are shown carry it,** so it is what would be left after ticking it. Worked out in `Rebuild` with the view
     (`GalleryView.Tags`), only while this window's panel is open.
   - The ticks and whether the panel is open are the window's (`GallerySession.Ticked`, `IsTagsOpen`), outlive the page, and are **never saved**: a filter that comes back at the

@@ -25,9 +25,22 @@ public sealed record GalleryKnowledge(IReadOnlyDictionary<string, GalleryCheck> 
 public sealed record GalleryTag(string Name, double Confidence);
 
 /// <summary>The tags of one stored rating, by number (#83).</summary>
-/// <param name="Path">The file it was made of, as it was spelled. Whether it still belongs to that file is <see cref="GalleryNsfwRules.Belongs"/>' answer.</param>
+/// <param name="Path">The file it was made of, as it was spelled.</param>
+/// <param name="FileSize">The file's size when it was rated, as in <see cref="GalleryCheck"/>.</param>
+/// <param name="FileLastWriteUtc">The file's last-write time when it was rated, as in <see cref="GalleryCheck"/>.</param>
 /// <param name="TagIds">Ascending; empty for a rating without tags.</param>
-public sealed record GalleryTaggedFile(string Path, int[] TagIds);
+public sealed record GalleryTaggedFile(string Path, long FileSize, DateTime FileLastWriteUtc, int[] TagIds)
+{
+    /// <summary>
+    /// They are the tags of this very rating. The ratings and the tags are read apart: when a picture was saved over and rated again, one of
+    /// the two may still be the old one's.
+    /// </summary>
+    public bool AreOf(GalleryCheck check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        return FileSize == check.FileSize && FileLastWriteUtc == check.FileLastWriteUtc;
+    }
+}
 
 /// <summary>The tags of the ratings that were stored after a certain one, for all files at once (#83).</summary>
 /// <param name="Files">In the order the ratings were stored.</param>

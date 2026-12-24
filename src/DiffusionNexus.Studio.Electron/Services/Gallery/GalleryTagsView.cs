@@ -26,10 +26,11 @@ public sealed record GalleryTagsView(
     public static GalleryTagsView NotAsked { get; } = new(GalleryTagsStatus.Reading, GalleryTagChoice.None, [], [], null);
 
     /// <summary>
-    /// The one rule of what a file's tags are: those of its rating, and only while that rating belongs to the file as it is now. So a video, a
-    /// picture that changed since and one that nobody checked have none.
+    /// The one rule of what a file's tags are: those of the very rating the session holds, and it holds one only while that belongs to the file as it
+    /// is now. So a video, a picture that changed since and one that nobody checked have none; nor has one that was checked again a moment ago,
+    /// until the index has read that rating too.
     /// </summary>
-    private static ReadOnlySpan<int> TagsOf(GalleryItem item, GalleryTagsKnown tags) => item.Check is null ? [] : tags.TagsOf(item.Key);
+    private static ReadOnlySpan<int> TagsOf(GalleryItem item, GalleryTagsKnown tags) => item.Check is { } check ? tags.TagsOf(item.Key, check) : [];
 
     /// <summary>Whether a file carries every ticked tag; null while none is ticked.</summary>
     /// <param name="tags">Null while they cannot be told: then no file does.</param>

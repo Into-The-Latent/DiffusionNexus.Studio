@@ -169,12 +169,48 @@ public sealed partial class GallerySessionTests
 
         Shown.Should().Equal("hill.png", "night.png");
         Rows.Should().Equal("* long_hair 2", "smile 2", "nude 1");
-        _index.Current.TagsOf(Path.Combine(_fixture.Root, "sea.png")).Length.Should().Be(3, "the index still holds what was read");
+        _index.Current.Files[Path.Combine(_fixture.Root, "sea.png")].TagIds.Should().HaveCount(3, "the index still holds what was read");
 
         _marks.RateWith(Path.Combine(_fixture.Root, "sea.png"), "general", "long_hair", "fox");
         _marks.RaiseChanged();
         await Wait.Until(() => Shown.Count() == 3 && Tags.List!.Any(t => t.Name == "fox"), "its new rating and tags");
         Rows.Should().Equal("* long_hair 3", "smile 2", "fox 1", "nude 1");
+    }
+
+    // Review round 1: a picture that was explicit is saved over and checked again. The session has the new rating, and the index still holds the old
+    // one's tags: SFW mode named them, and counted them for the new picture.
+    [Theory]
+    [InlineData(ContentMode.Sfw)]
+    [InlineData(ContentMode.Nsfw)]
+    public async Task UntilTheIndexHasTheNewRating_TheOldOnesTagsDoNotCount(ContentMode mode)
+    {
+        await WithTagsAsync(mode);
+        var night = Path.Combine(_fixture.Root, "night.png");
+        var gate = Gate();
+        _marks.AllTagsGate = gate.Task;
+        SaveOver("night.png");
+        await _session.RefreshAsync();
+        _marks.RateWith(night, "general", "cat", "smile");
+        _marks.RaiseChanged();
+        await Wait.Until(() => Item("night.png").Check is { RatingLabel: "general" } && _marks.AllTagsReads.Length == 2, "the new rating, and the read that waits");
+
+        // "nude" was on this picture and on one SFW mode hides.
+        string[] others = mode == ContentMode.Sfw ? ["long_hair 2", "smile 2", "beach 1"] : ["long_hair 2", "smile 2", "beach 1", "nude 1"];
+        await Wait.Until(() => Shown.Contains("night.png"), "the picture");
+        Rows.Should().Equal(others);
+        await Tick("nude");
+        Shown.Should().Equal(mode == ContentMode.Sfw ? [] : ["bare.png"]);
+        Tags.Unnamed.Should().HaveCount(mode == ContentMode.Sfw ? 1 : 0);
+        await _session.ClearTagsAsync();
+        await Tick("long_hair");
+        Shown.Should().Equal("sea.png", "hill.png");
+        await _session.ClearTagsAsync();
+
+        gate.SetResult();
+        await Wait.Until(() => Rows!.Contains("cat 1"), "the new tags");
+        Rows.Should().Contain("smile 3").And.Contain("long_hair 2");
+        await Tick("smile");
+        Shown.Should().Equal("sea.png", "hill.png", "night.png");
     }
 
     [Fact]
@@ -185,7 +221,7 @@ public sealed partial class GallerySessionTests
         _marks.RaiseChanged();
 
         await Wait.Until(() => Rows!.Contains("nude 1"), "that it is gone");
-        _index.Current.TagsOf(Path.Combine(_fixture.Root, "bare.png")).Length.Should().Be(1, "the index still holds what was read");
+        _index.Current.Files[Path.Combine(_fixture.Root, "bare.png")].TagIds.Should().ContainSingle("the index still holds what was read");
     }
 
     // The tagger looks at a picture again and says the same rating: nothing about the file's verdict is news, its tags are.

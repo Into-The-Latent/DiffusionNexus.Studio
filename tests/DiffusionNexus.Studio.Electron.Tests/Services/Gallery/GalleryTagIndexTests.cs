@@ -34,7 +34,7 @@ public sealed class GalleryTagIndexTests : IDisposable
     private Task Checked(string path, params string[] tags) =>
         _marks.SaveChecksAsync([new PictureCheck(path, 1, DateTime.UnixEpoch, new PictureTags("general", 0.9, [.. tags.Select(t => new GalleryTag(t, 0.9))]))]);
 
-    private IEnumerable<string> TagsOf(string path) => _index.Current.TagsOf(path).ToArray().Select(t => _index.Current.Names[t]).Order(StringComparer.Ordinal);
+    private IEnumerable<string> TagsOf(string path) => _index.Current.Files[path].TagIds.Select(t => _index.Current.Names[t]).Order(StringComparer.Ordinal);
 
     private Task Until(GalleryTagsStatus status) => Wait.Until(() => _index.Current.Status == status, $"the state {status}");
 
@@ -50,7 +50,7 @@ public sealed class GalleryTagIndexTests : IDisposable
         await Until(GalleryTagsStatus.Known);
 
         TagsOf(A.ToUpperInvariant()).Should().Equal(["dog"], "paths are compared as the list does it");
-        _index.Current.TagsOf(B).Length.Should().Be(0);
+        _index.Current.Files.ContainsKey(B).Should().BeFalse();
         _index.Current.NumberOf("dog").Should().NotBeNull();
         (_index.Current.NumberOf("Dog"), _index.Current.NumberOf("cat")).Should().Be((null, null));
         (_index.Current.Version, _heard).Should().Be((1, 1));
@@ -85,7 +85,23 @@ public sealed class GalleryTagIndexTests : IDisposable
         TagsOf(B).Should().Equal("dog");
         _index.Current.Files.Should().HaveCount(2);
         _marks.AllTagsReads.Should().Equal(0, 2);
-        before.TagsOf(A).Length.Should().Be(2, "a view may be made of it right now");
+        before.Files[A].TagIds.Should().HaveCount(2, "a view may be made of it right now");
+    }
+
+    // Review round 1: the ratings and the tags are read apart.
+    [Fact]
+    public async Task TagsAreThoseOfOneRating_NotOfThePath()
+    {
+        await Checked(A, "dog");
+        _index.Ask();
+        await Until(GalleryTagsStatus.Known);
+        var check = new GalleryCheck("general", 0.9, 1, DateTime.UnixEpoch);
+
+        _index.Current.TagsOf(A.ToUpperInvariant(), check).Length.Should().Be(1);
+        _index.Current.TagsOf(A, check with { RatingLabel = "explicit" }).Length.Should().Be(1, "the file is the same");
+        _index.Current.TagsOf(A, check with { FileSize = 2 }).Length.Should().Be(0);
+        _index.Current.TagsOf(A, check with { FileLastWriteUtc = DateTime.UnixEpoch.AddTicks(1) }).Length.Should().Be(0);
+        _index.Current.TagsOf(B, check).Length.Should().Be(0);
     }
 
     // A mark of the user raises the same event.

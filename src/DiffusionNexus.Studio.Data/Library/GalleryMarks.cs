@@ -164,7 +164,8 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
         await using var read = await LoraCards.BeginReadAsync(context, ct);
 
         // SQLite has one writer at a time, and the numbers rise (AUTOINCREMENT): what is not in this snapshot gets a higher one.
-        var checks = await context.GalleryChecks.AsNoTracking().Where(c => c.Id > afterCheckId).OrderBy(c => c.Id).Select(c => new { c.Id, c.FilePath }).ToListAsync(ct);
+        var checks = await context.GalleryChecks.AsNoTracking().Where(c => c.Id > afterCheckId).OrderBy(c => c.Id)
+            .Select(c => new { c.Id, c.FilePath, c.FileSize, c.FileLastWriteUtcTicks }).ToListAsync(ct);
         if (checks.Count == 0) return new GalleryTagsRead([], new Dictionary<int, string>(), afterCheckId);
 
         // In the order of the key, so the tags of one rating are together and ascending.
@@ -184,7 +185,8 @@ internal sealed class GalleryMarks(IDbContextFactory<StudioDbContext> factory, I
 
         void Finish()
         {
-            files.Add(new GalleryTaggedFile(checks[files.Count].FilePath, [.. tags]));
+            var check = checks[files.Count];
+            files.Add(new GalleryTaggedFile(check.FilePath, check.FileSize, new DateTime(check.FileLastWriteUtcTicks, DateTimeKind.Utc), [.. tags]));
             tags.Clear();
         }
     }
