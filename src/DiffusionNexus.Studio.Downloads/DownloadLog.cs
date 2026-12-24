@@ -85,6 +85,10 @@ internal sealed class DownloadLog(ILogger logger, TimeProvider clock)
         else if (_unsaved.Failed()) logger.Warning("The list of downloads could not be saved.", problem);
     }
 
+    /// <summary>The retry of a refused save ended in a way nobody expected. The next refused save begins a new one.</summary>
+    public void NotSavedAgain(Exception exception) =>
+        logger.Warning("Saving the list of downloads again ended unexpectedly.", exception: exception);
+
     /// <summary>Why, without a name: the sentence for the user holds the drive, the folder or the site's answer.</summary>
     internal static string WordsOf(DownloadFailureKind kind) => kind switch
     {

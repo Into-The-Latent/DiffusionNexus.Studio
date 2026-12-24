@@ -123,7 +123,13 @@ public static class OldAppRecipes
     /// <param name="starting">Called once before the first copy, only when the marker names something to bring over.</param>
     /// <exception cref="IOException">The marker could not be read, the first one could not be written, or the lock file was
     /// held by another process: nothing was copied.</exception>
-    public static async Task<OldAppRecipesResult> CopyAsync(string? oldRoot, string newRoot, CancellationToken ct = default,
+    public static Task<OldAppRecipesResult> CopyAsync(string? oldRoot, string newRoot, CancellationToken ct = default,
+        Action<long>? copied = null, Action? starting = null) =>
+        CopyAsync(oldRoot, newRoot, moving: null, ct, copied, starting);
+
+    /// <inheritdoc cref="CopyAsync(string?, string, CancellationToken, Action{long}?, Action?)"/>
+    /// <param name="moving">Test seam: runs before each try to move a copied folder into place, with the staging folder.</param>
+    internal static async Task<OldAppRecipesResult> CopyAsync(string? oldRoot, string newRoot, Action<string>? moving, CancellationToken ct = default,
         Action<long>? copied = null, Action? starting = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(newRoot);
@@ -177,7 +183,7 @@ public static class OldAppRecipes
         foreach (var id in owed)
         {
             ct.ThrowIfCancellationRequested();
-            switch (await CopyOneAsync(RecipeStore.FolderPath(oldRoot!, id), id, newRoot, ex => reasons.Add($"{id}: {ex.Message}"), ct).ConfigureAwait(false))
+            switch (await CopyOneAsync(RecipeStore.FolderPath(oldRoot!, id), id, newRoot, ex => reasons.Add($"{id}: {ex.Message}"), moving, ct).ConfigureAwait(false))
             {
                 case Outcome.Copied:
                     copiedCount++;
@@ -391,7 +397,8 @@ public static class OldAppRecipes
     /// The recipe's <c>recipe.json</c> and its <c>original.*</c> into a staging folder of the new root, then moved into place:
     /// never a half-copied recipe folder. Temp files (<c>.tmp</c>, <c>.download</c>) are not copied.
     /// </summary>
-    private static async Task<Outcome> CopyOneAsync(string folder, long id, string newRoot, Action<Exception> owing, CancellationToken ct)
+    private static async Task<Outcome> CopyOneAsync(string folder, long id, string newRoot, Action<Exception> owing, Action<string>? moving,
+        CancellationToken ct)
     {
         var marker = MarkerPath(newRoot);
         var target = RecipeStore.FolderPath(newRoot, id);
@@ -430,7 +437,12 @@ public static class OldAppRecipes
                 var outcome = Outcome.AlreadyThere;
                 if (!Directory.Exists(target))
                 {
-                    Directory.Move(staging, target);
+                    // Patiently (#102): Windows moves no folder with an open file in it, and a virus scanner opens a new one.
+                    AtomicFile.Patiently(() =>
+                    {
+                        moving?.Invoke(staging);
+                        Directory.Move(staging, target);
+                    });
                     outcome = Outcome.Copied;
                 }
 

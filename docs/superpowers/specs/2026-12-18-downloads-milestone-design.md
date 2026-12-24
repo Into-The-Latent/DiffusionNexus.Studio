@@ -204,7 +204,8 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - **The removal is saved before it stops anything.** `StoredJob.Removing` is written durably before the run is cancelled or
   the part deleted; a job loaded with it is never started or shown as a download (the start deletes its part and forgets it,
   or keeps it failed with the same sentence when the part cannot go). A removal is done only when the list without the job is
-  on the disk; when that save fails, the job stays: "It was removed, but the list of downloads could not be saved: …". When
+  on the disk; when that save fails, the job stays: "It was removed, but the list of downloads could not be saved: …" (no longer
+  since #102: the mark makes the removal certain, the job stays gone and the save is tried again). When
   the mark cannot be saved, nothing is removed: "It could not be removed: …" (a transfer stops as a pause would, its part kept).
 - **A removal runs to its end in the background**; the caller's token ends only its wait. Removals are registered in
   `_removals` until they have ended; "is this key being removed?" and "add the job" are one step under the lock, and the add
@@ -1487,8 +1488,8 @@ Studio fixes for it, chosen from the structured state:
 | Done, hand-over open | "The file is saved, but something is left to do. Switch to NSFW mode to read what." |
 | Done otherwise, any other state | "Switch to NSFW mode to read this message." |
 
-A finished job whose hand-over is closed can carry "The file is no longer there: …" or "It was removed, but the list of
-downloads could not be saved: …", so "the file is saved" would not be true there; it gets the neutral sentence. A queued,
+A finished job whose hand-over is closed can carry "The file is no longer there: …" or "It could not be removed: …", so
+"the file is saved" would not be true there; it gets the neutral sentence. A queued,
 running or paused row shows its numbers, not its message. The waitlist's answer goes to the row with its kind
 (`WaitlistRow.SaidKind`, kept by the panel beside the text): still in early access is made again from the entry's date
 (`WaitText.StillEarlyAccess`, which `CivitaiWaitlist` uses too), no LoRA folder, not on the list and Civitai not reached

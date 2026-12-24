@@ -948,6 +948,14 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
   every 5 s of progress, **never with a key** (the key is read from `IApiKeys` when a transfer starts). An unreadable file or
   one of a newer format is set aside as `.unreadable` (`.2`, … never overwritten) and the panel says so. After a restart a
   running job is queued again and goes on from its part.
+- **A refused save is repeated** (#102, plan `docs/superpowers/plans/2026-12-24-download-list-save-retry.md`): a program that holds
+  the list longer than `AtomicFile`'s five tries (a virus scanner, a backup) no longer leaves the old list there until the next
+  change. The queue saves again, `DownloadsOptions.SaveRetry` (one second) apart, until the newest refused list, or a newer one, is
+  written or the queue is disposed; one retry at a time, its end decided under the file's lock (`SaveAgainAsync`). Closing
+  (`Dispose`) tries once more when a save is owed. A retry is an ordinary save, so `BeforeSave`, `Saved` and the log's "said once" hold
+  for it: a killed queue in the tests still writes nothing. A test that expects the old list holds the refusal for as long as it does.
+  One save is not healed so: a removal's mark, whose refusal refuses the removal. A test that read the list (which may set a scanner
+  on it) awaits `NobodyHoldsTheListAsync` before a save it cannot do without.
 - **Names:** `DownloadNames.Safe` (no path parts, no device names), shortened by `DownloadNames.Fit` so the part's state file
   stays within 240 characters (a folder that leaves no room fails "The folder's path is too long for this file: …"), then
   `CollisionPolicy`: a file with the same SHA-256 is the download (done without a transfer), another file is never replaced
@@ -964,10 +972,11 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
 - **A removal is saved before it stops anything** (round 3): the `removing` mark of `StoredJob` is written (durably) before the
   run is cancelled or the part deleted. A job loaded with it is never started or shown as a download: the start finishes its
   removal (deletes the part, forgets the job), or, when the part cannot go, keeps it failed with the same sentence and the mark
-  off. A removal is done only when the list without the job is on the disk; when that save fails the job stays, failed, "It was
-  removed, but the list of downloads could not be saved: …". When the mark itself cannot be saved, nothing is removed ("It could
-  not be removed: …"; a transfer stops as a pause would). **Once begun, a removal runs to its end in the background**; the
-  caller's token only ends its own wait, and the mark never stays without a removal that runs (`_removals`). Each removal owns
+  off. When the mark itself cannot be saved, nothing is removed ("It could not be removed: …"; a transfer stops as a pause would).
+  **Once the mark is on the disk the removal is certain** (#102, review round 1): when the part is gone the job leaves the list for
+  good, and the list without it is a save like any other. A refused one is tried again, and a Studio that ends before starts from the
+  mark. The job is never put back: it would come back after a restart, with a name another job may have taken. **Once begun, a removal
+  runs to its end in the background**; the caller's token only ends its own wait, and the mark never stays without a removal that runs (`_removals`). Each removal owns
   its completion (round 4): a job one removal gave up on can be removed again before the first has ended, and both callers
   get their answer. A second Remove of a job that is being removed waits for that removal's end (#53), never answers early.
 - **A pause is saved when it is pressed** (round 4): the list stores a transfer whose pause was asked for as paused before it
@@ -1577,7 +1586,8 @@ with their weights and whether they are installed.
     Civitai, could not be loaded, early access or paid).
   - **The old app's recipes come over once** (`OldAppRecipes`, `IRecipes.StartAsync` in `Program.cs`): each folder of the
     old app's `Recipes` whose picture id Studio does not have, copied as it is (so "kept" comes with it) through a staging
-    folder, never overwriting; the old folder is only read (opened sharing read and write). The folder is found by **the
+    folder, never overwriting, and moved into place patiently (`AtomicFile.Patiently`, #102: a virus scanner opens a new file,
+    and Windows moves no folder with an open file in it); the old folder is only read (opened sharing read and write). The folder is found by **the
     waitlist's rule, one shared method** (`OldAppFolder.Find`): a normal run reads `%LocalAppData%\DiffusionNexus\Recipes`;
     a run with its own data folder never reads that place, only `{folder above a scratch Data database}\Recipes`. The
     marker `old-app-recipes-read` in Studio's recipes folder names what is still to bring over, one id per line (empty:
