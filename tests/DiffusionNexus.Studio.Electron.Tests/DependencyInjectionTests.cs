@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Data;
@@ -13,6 +14,7 @@ using DiffusionNexus.Studio.Electron.Updates;
 using DiffusionNexus.Studio.Core.Content;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Electron.Tests;
@@ -70,6 +72,10 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Downloads.IFreeSpace),
         typeof(DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt),
         typeof(DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState),
+        typeof(StudioLog),
+        typeof(LogFile),
+        typeof(DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState),
+        typeof(ILogger<DiffusionNexus.Studio.Electron.Components.Console.ConsoleDrawer>),
         typeof(DiffusionNexus.Studio.Electron.Services.Downloads.NewLoraMarks),
         typeof(DiffusionNexus.Studio.Electron.Services.Downloads.BrowseSession),
         typeof(DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog),
@@ -83,7 +89,8 @@ public class DependencyInjectionTests
     private static ServiceProvider BuildAppContainer() => BuildAppContainer(out _);
 
     /// <param name="folder">The temp folder the container's files would go into.</param>
-    private static ServiceProvider BuildAppContainer(out string folder)
+    /// <param name="configure">Registrations that take the place of the app's.</param>
+    private static ServiceProvider BuildAppContainer(out string folder, Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddStudioCore();
@@ -100,6 +107,7 @@ public class DependencyInjectionTests
 
         // Blazor's own, registered by AddRazorComponents in the app.
         services.AddScoped<Microsoft.AspNetCore.Components.NavigationManager, FixedNavigation>();
+        configure?.Invoke(services);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 
@@ -247,6 +255,114 @@ public class DependencyInjectionTests
         // "Now listening on …" stays: no rule covers the host's lifetime category.
         rules.Should().NotContain(r => r.CategoryName != null
             && "Microsoft.Hosting.Lifetime".StartsWith(r.CategoryName, StringComparison.Ordinal));
+    }
+
+    // ---------- the Unified Console (#99) ----------
+
+    // Only Program.cs starts the file. Every service there is, made and logging, and no background that could write later.
+    [Fact]
+    public async Task Resolving_every_service_and_logging_writes_no_log_file_and_makes_no_folder()
+    {
+        StudioPaths.LogsFolder.Should().StartWith(Support.OwnDataFolder.Path, "a mistake must not reach the folder of whoever runs the tests");
+        await using var provider = BuildAppContainer(out var folder);
+        await using (var scope = provider.CreateAsyncScope())
+        {
+            foreach (Type service in PageServices)
+                scope.ServiceProvider.GetService(service).Should().NotBeNull();
+        }
+
+        provider.GetRequiredService<LogFile>().Folder.Should().Be(StudioPaths.LogsFolder);
+        provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Console.UncaughtErrors>().Should().NotBeNull();
+        provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Error("An error, which the file would write at once");
+        provider.GetRequiredService<LogFile>().Flush();
+        provider.GetRequiredService<LogFile>().Background.Should().BeNull();
+
+        provider.GetRequiredService<StudioLog>().Errors.Should().Be(1);
+        await provider.DisposeAsync();
+        Directory.Exists(StudioPaths.LogsFolder).Should().BeFalse();
+        Directory.Exists(folder).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_console_gets_studios_own_lines_from_debug_on_and_of_others_only_warnings()
+    {
+        using var provider = BuildAppContainer();
+        var factory = provider.GetRequiredService<ILoggerFactory>();
+
+        foreach (var category in new[] { "DiffusionNexus.Studio.Core.Thing", "Microsoft.AspNetCore.Thing", "Microsoft.EntityFrameworkCore.Thing", "Library.Thing", "Microsoft.Hosting.Lifetime" })
+        {
+            foreach (var level in new[] { LogLevel.Trace, LogLevel.Debug, LogLevel.Information, LogLevel.Warning, LogLevel.Error })
+                factory.CreateLogger(category).Log(level, "x");
+        }
+
+        provider.GetRequiredService<StudioLog>().Lines.GroupBy(l => l.Source + l.Message.Split(' ')[0], l => l.Level).Select(g => string.Join(",", g)).Should().Equal(
+            "Debug,Info,Warning,Error", "Warning,Error", "Warning,Error", "Warning,Error", "Info,Warning,Error");
+    }
+
+    // .NET's default listeners print on the caller's thread, one of them into Windows' event log.
+    [Fact]
+    public void Studios_own_lines_go_to_the_console_alone_and_the_frameworks_also_where_they_went()
+    {
+        var other = new OtherListener();
+        var services = new ServiceCollection();
+        services.AddStudioCore().AddStudioHostServices();
+        services.AddSingleton<ILoggerProvider>(other);
+        using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<ILoggerFactory>();
+
+        factory.CreateLogger("DiffusionNexus.Studio.Core.Thing").Error("ours", new IOException("name"));
+        factory.CreateLogger("Microsoft.AspNetCore.Thing").LogError("theirs");
+
+        other.Texts.Should().Equal("theirs");
+        provider.GetRequiredService<StudioLog>().Lines.Should().HaveCount(2);
+    }
+
+    private sealed class OtherListener : ILoggerProvider, ILogger
+    {
+        public List<string> Texts { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Texts.Add(formatter(state, exception));
+
+        public void Dispose()
+        {
+        }
+    }
+
+    // The key that is handed out is known to the very redactor the console uses.
+    [Fact]
+    public async Task A_key_of_the_apps_own_keys_never_gets_into_the_log()
+    {
+        // A key that was saved in an earlier run: only handing it out can tell the redactor.
+        var store = new Support.FakeStudioSettingsStore();
+        await using (var earlier = BuildAppContainer(out _, s => s.AddSingleton<IStudioSettingsStore>(store)))
+            await earlier.GetRequiredService<IApiKeys>().SaveAsync(ApiKeyKind.Civitai, "made-up-key-123");
+        using var provider = BuildAppContainer(out _, s => s.AddSingleton<IStudioSettingsStore>(store));
+
+        var key = await provider.GetRequiredService<IApiKeys>().GetAsync(ApiKeyKind.Civitai);
+        provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Info("Asked", $"with {key}");
+
+        key.Should().Be("made-up-key-123");
+        provider.GetRequiredService<StudioLog>().Lines.Single().Detail.Should().Be("with ***");
+        provider.GetServices<ILoggerProvider>().OfType<StudioLogProvider>().Should().ContainSingle();
+    }
+
+    // It holds a blank, so it is never sent; the app's own check tells the redactor all the same.
+    [Fact]
+    public async Task A_key_that_is_only_typed_never_gets_into_the_log()
+    {
+        using var provider = BuildAppContainer();
+
+        await provider.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>().CheckAsync(ApiKeyKind.Civitai, "made-up typed key");
+        provider.GetRequiredService<ILogger<DependencyInjectionTests>>().Info("Typed", "made-up typed key");
+
+        provider.GetRequiredService<StudioLog>().Lines.Single().Detail.Should().Be("***");
     }
 
     [Theory]

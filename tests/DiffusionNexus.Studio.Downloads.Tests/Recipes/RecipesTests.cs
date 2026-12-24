@@ -23,6 +23,7 @@ public sealed class RecipesTests : IDisposable
     private readonly Stub _http = new();
     private readonly FakeKeys _keys = new();
     private readonly FakeClock _clock = new();
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
 
     public void Dispose()
     {
@@ -34,7 +35,8 @@ public sealed class RecipesTests : IDisposable
         new CivitaiImageRecipeService(_client.Object, new CivitaiSiteClient(new HttpClient(handler ?? _http)), _keys, _root),
         store ?? new RecipeStore(_root),
         _clock,
-        oldAppRoot);
+        oldAppRoot,
+        _log.For<RecipesService>());
 
     private void HasImage(long id, params int[] versionIds) =>
         _client.Setup(c => c.GetImagesAsync(It.Is<CivitaiImagesQuery>(q => q.ImageId == id), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -647,6 +649,7 @@ public sealed class RecipesTests : IDisposable
 
         flags.Should().Equal(true, false);
         File.ReadAllText(Path.Combine(_root, OldAppRecipes.MarkerName)).Should().Be("2\n", "the next start brings the rest");
+        _log.Messages.Should().BeEmpty("a cancel is no failure");
     }
 
     [Fact]
@@ -657,6 +660,27 @@ public sealed class RecipesTests : IDisposable
         await recipes.StartAsync();
 
         File.Exists(Path.Combine(_root, OldAppRecipes.MarkerName)).Should().BeFalse();
+
+        // #99: the start's line says "finished" either way.
+        _log.Line("The old app's recipes could not be brought over. The next start tries again.").Should().Match<DiffusionNexus.Studio.Core.Logging.LogLine>(
+            l => l.Level == DiffusionNexus.Studio.Core.Logging.LineLevel.Warning && l.Detail!.Contains("the settings could not be read"));
+    }
+
+    [Fact]
+    public async Task Log_ARecipeThatIsHeld_IsAWarning_WithItsReasonAsDetail()
+    {
+        var old = Path.Combine(Path.GetDirectoryName(_root)!, "old", "Recipes");
+        var oldStore = new RecipeStore(old);
+        oldStore.Save(Plain(1), _clock.GetLocalNow());
+        oldStore.Save(Plain(2), _clock.GetLocalNow());
+        using (new FileStream(Path.Combine(old, "2", "recipe.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            await NewRecipes(oldAppRoot: _ => Task.FromResult<string?>(old)).StartAsync();
+
+        _log.Line("1 recipe of the old app brought over").Level.Should().Be(DiffusionNexus.Studio.Core.Logging.LineLevel.Info);
+        var line = _log.Line("1 recipe of the old app could not be brought over yet. The next start tries again.");
+        line.Level.Should().Be(DiffusionNexus.Studio.Core.Logging.LineLevel.Warning);
+        line.Detail.Should().StartWith("2: ").And.Contain("recipe.json");
+        _log.NoMessageHolds("recipe.json");
     }
 
     private sealed class Stub : HttpMessageHandler

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using Microsoft.AspNetCore.Diagnostics;
@@ -105,6 +106,10 @@ public static class LibraryImageEndpoint
     {
         ArgumentNullException.ThrowIfNull(app);
 
+        // A page of LoRAs asks for hundreds of pictures: a library that cannot be read is said once, until it can be again.
+        var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LibraryImageEndpoint));
+        var unreadable = new FirstOfARow();
+
         app.MapGet(Route, async (
             int imageId,
             [FromQuery(Name = LibraryImageUrls.SizeQuery)] string? size,
@@ -121,19 +126,13 @@ public static class LibraryImageEndpoint
                 // The library opens in the background: until it is open the file may be mid-backup or mid-migration, so
                 // it is not touched at all ("No preview"). An unavailable library has nothing to read either.
                 source = database.Status == DatabaseStatus.Ready
-                    ? await library.GetPictureSourceAsync(imageId, ct)
+                    ? await SourceAsync(library, imageId, log, unreadable, ct)
                     : null;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 // The page went away: nobody waits for an answer.
                 return Results.Empty;
-            }
-            catch (Exception)
-            {
-                // A library that cannot be read (broken or locked file) shows "No preview", never an error page.
-                // The app has no logging yet.
-                source = null;
             }
 
             var (answer, opened) = Resolve(source, size, version, File.Exists, TryOpen);
@@ -165,6 +164,26 @@ public static class LibraryImageEndpoint
                     return Results.NotFound();
             }
         });
+    }
+
+    /// <summary>
+    /// What the library knows of a picture. One that cannot be read (broken or locked file) shows "No preview", never an error page: null,
+    /// also when the request was cancelled at that moment, which writes no line. Only the cancel itself goes on to the caller.
+    /// </summary>
+    internal static async Task<PictureSource?> SourceAsync(
+        ILoraLibrary library, int imageId, ILogger log, FirstOfARow unreadable, CancellationToken ct)
+    {
+        try
+        {
+            var source = await library.GetPictureSourceAsync(imageId, ct);
+            unreadable.Worked();
+            return source;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            if (!ct.IsCancellationRequested && unreadable.Failed()) log.Warning("The library's pictures could not be read.", exception: ex);
+            return null;
+        }
     }
 
     /// <summary>A file the handler could open, and when it was last written (for Last-Modified and 304s).</summary>

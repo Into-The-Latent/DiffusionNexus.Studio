@@ -1011,7 +1011,7 @@ public class LegacyImportSectionTests : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Datasets.IDatasetList, DiffusionNexus.Studio.Electron.Services.Datasets.DatasetList>();
         // #42: the folders and the keys.
         Services.AddSingleton(new LoraFolderChanges());
-        Services.AddSingleton<IApiKeys>(new ApiKeys(_settings, new SettingsSectionContext.ReversingProtector()));
+        Services.AddSingleton<IApiKeys>(new ApiKeys(_settings, new SettingsSectionContext.ReversingProtector(), new DiffusionNexus.Studio.Core.Logging.LogSecrets()));
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>(new SettingsSectionContext.FakeApiKeyCheck());
         Services.AddScoped<WindowFocus>();
         Services.AddSingleton<IFolderReachability>(new FolderReachability());

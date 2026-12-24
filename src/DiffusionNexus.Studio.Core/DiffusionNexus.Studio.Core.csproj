@@ -8,10 +8,14 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <!-- ILogger: how every feature writes to the Unified Console (#99). -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Core.Tests" />
+    <!-- StartUpTests: a log file whose background writes only when it is asked to. -->
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Electron.Tests" />
     <!-- The download queue writes its list through AtomicFile, as the dataset files are written. -->
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Downloads" />
   </ItemGroup>

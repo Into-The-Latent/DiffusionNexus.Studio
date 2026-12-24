@@ -1,4 +1,5 @@
 using Bunit;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Viewer;
@@ -38,6 +39,9 @@ public class ShellTests : BunitContext
         Services.AddScoped<PageSearch>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
+        Services.AddSingleton<StudioLog>();
+        Services.AddSingleton(sp => new LogFile(sp.GetRequiredService<StudioLog>(), new LogSecrets(), @"X:\Fixture\logs", TimeProvider.System));
         Services.AddSingleton<LoraFolderChanges>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.WindowFocus>();
 
@@ -439,6 +443,66 @@ public class ShellTests : BunitContext
         cut.Find(".toast .text-button").Click();
         cut.WaitForAssertion(() => cut.Find(".body aside.dl").Should().NotBeNull());
         cut.FindAll(".toast").Should().BeEmpty();
+    }
+
+    // ---------- the Unified Console (#99) ----------
+
+    [Fact]
+    public void The_console_is_closed_at_first_and_its_footer_button_opens_and_closes_it_above_the_footer()
+    {
+        var cut = RenderLayout();
+        cut.FindAll(".console").Should().BeEmpty();
+        cut.Find(".app").ClassList.Should().NotContain("console-open");
+        cut.Find("footer button.con-cell").GetAttribute("aria-expanded").Should().Be("false");
+
+        cut.Find("footer button.con-cell").Click();
+
+        cut.WaitForAssertion(() => cut.FindAll(".console").Should().HaveCount(1));
+        cut.Find(".app").Children.Select(e => e.TagName.ToLowerInvariant() + "." + e.ClassName).Should().ContainInOrder("div.body", "section.console", "footer.footer");
+        cut.Find(".app").ClassList.Should().Contain("console-open", "what is fixed to the lower edge ends above the drawer");
+        cut.Find("footer button.con-cell").GetAttribute("aria-expanded").Should().Be("true");
+
+        cut.Find("footer button.con-cell").Click();
+
+        cut.WaitForAssertion(() => cut.FindAll(".console").Should().BeEmpty());
+        cut.Find(".app").ClassList.Should().NotContain("console-open");
+    }
+
+    [Fact]
+    public async Task The_docked_viewer_leaves_the_open_console_usable()
+    {
+        var cut = RenderLayout();
+        cut.Find("footer button.con-cell").Click();
+        await cut.InvokeAsync(() => Services.GetRequiredService<DockedViewerHost>().Open(ViewerOn()));
+
+        cut.WaitForAssertion(() => cut.FindAll(".viewer-overlay").Should().HaveCount(1));
+        cut.FindAll(".console").Should().HaveCount(1);
+        cut.Find(".app").ClassList.Should().Contain("viewer-open").And.Contain("console-open");
+    }
+
+    // The levels are the drawer's business: the page and its tiles are not drawn for them, nor for a line.
+    [Fact]
+    public void Lines_and_levels_draw_neither_the_layout_nor_the_page()
+    {
+        var renders = 0;
+        var cut = Render<MainLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => renders++)));
+        cut.Find("footer button.con-cell").Click();
+        cut.WaitForAssertion(() => cut.FindAll(".console").Should().HaveCount(1));
+        var before = renders;
+
+        cut.Find(".con-levels button").Click();
+        Services.GetRequiredService<StudioLog>().Add(DateTimeOffset.UtcNow, LineLevel.Error, "A", "a new line");
+
+        cut.WaitForAssertion(() => cut.Find(".con-msg").TextContent.Should().Be("a new line"));
+        renders.Should().Be(before);
+    }
+
+    [Fact]
+    public void The_undocked_viewers_window_has_no_console()
+    {
+        var cut = Render<ViewerLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => { })));
+
+        cut.FindAll(".con-cell, .console").Should().BeEmpty();
     }
 
     private sealed class NoFreeSpaceAnswer : DiffusionNexus.Studio.Downloads.IFreeSpace

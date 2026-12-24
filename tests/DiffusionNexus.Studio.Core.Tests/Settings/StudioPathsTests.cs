@@ -29,5 +29,7 @@ public class StudioPathsTests
         StudioPaths.DatasetPreviewFolder.Should().Be(Path.Combine(Own, "cache", "datasets"));
         // Beside the settings: the list of downloads (#43).
         StudioPaths.DownloadsFile.Should().Be(Path.Combine(Own, "downloads.json"));
+        // The Unified Console's files (#99).
+        StudioPaths.LogsFolder.Should().Be(Path.Combine(Own, "logs"));
     }
 }

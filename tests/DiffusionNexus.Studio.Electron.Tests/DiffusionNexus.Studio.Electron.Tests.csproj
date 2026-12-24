@@ -30,4 +30,7 @@
     <!-- bUnit renders the real pages, so the host project is a test dependency. -->
     <ProjectReference Include="../../src/DiffusionNexus.Studio.Electron/DiffusionNexus.Studio.Electron.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\DiffusionNexus.Studio.Core.Tests\Support\TestLog.cs" Link="Support\TestLog.cs" />
+  </ItemGroup>
 </Project>

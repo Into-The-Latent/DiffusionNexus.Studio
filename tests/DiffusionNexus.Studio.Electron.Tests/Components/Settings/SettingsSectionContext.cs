@@ -49,7 +49,7 @@ public abstract class SettingsSectionContext : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Existing = Directory.CreateDirectory(Path.Combine(_temp, "Loras")).FullName;
         Missing = Path.Combine(_temp, "Gone");
-        Keys = new ApiKeys(Settings, Protector);
+        Keys = new ApiKeys(Settings, Protector, new DiffusionNexus.Studio.Core.Logging.LogSecrets());
 
         Services.AddSingleton<IStudioSettingsStore>(Settings);
         Services.AddSingleton<IDesktopShell>(Shell);

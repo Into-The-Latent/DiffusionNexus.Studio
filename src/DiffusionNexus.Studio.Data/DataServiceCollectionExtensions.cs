@@ -4,6 +4,7 @@ using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace DiffusionNexus.Studio.Data;
 
@@ -32,7 +33,8 @@ public static class DataServiceCollectionExtensions
             sp.GetRequiredService<IStudioSettingsStore>(),
             sp.GetRequiredService<IStudioDatabase>(),
             galleryChanged: sp.GetRequiredService<GalleryMarks>().RaiseChanged,
-            userWrites: sp.GetRequiredService<UserWrites>()));
+            userWrites: sp.GetRequiredService<UserWrites>(),
+            logger: sp.GetService<ILogger<LegacyImportService>>()));
 
         // Stateless: every query makes its own context. Built by hand for the same reason as the import service.
         services.AddSingleton<ILoraLibrary>(sp => new LoraLibrary(

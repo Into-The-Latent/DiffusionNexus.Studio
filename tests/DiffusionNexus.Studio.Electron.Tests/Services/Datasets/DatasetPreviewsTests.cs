@@ -175,6 +175,44 @@ public sealed class DatasetPreviewsTests : IDisposable
         (preview.Width, preview.Height).Should().Be((8, 6));
     }
 
+    // #99: the start's line says "finished" either way.
+    [Fact]
+    public async Task Sweep_ThatFails_IsAWarningInTheLog()
+    {
+        var log = new DiffusionNexus.Studio.Tests.Support.TestLog();
+        var held = Path.Combine(_fixture.Previews, "secret.webp");
+        Directory.CreateDirectory(_fixture.Previews);
+        File.WriteAllText(held, "x");
+        File.SetLastWriteTimeUtc(held, DateTime.UtcNow.AddDays(-91));
+        using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+            await new DatasetPreviews(_fixture.Previews, log.For<DatasetPreviews>()).SweepAsync();
+
+        log.Messages.Should().Equal("1 old preview could not be deleted.");
+        log.Log.Lines[0].Detail.Should().StartWith(held + ": ");
+        log.Log.Warnings.Should().Be(1);
+        log.NoMessageHolds("secret");
+    }
+
+    [Fact]
+    public async Task Sweep_OfAFolderThatCannotBeRead_IsAWarningInTheLog_AlsoForTheRecipes()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var log = new DiffusionNexus.Studio.Tests.Support.TestLog();
+        var folder = Path.Combine(_fixture.Previews, "secret folder");
+        Directory.CreateDirectory(folder);
+        using var denied = DeniedFolder.Create(folder);
+        if (denied is null) return;
+
+        await new DatasetPreviews(folder, log.For<DatasetPreviews>()).SweepAsync();
+        await new DiffusionNexus.Studio.Electron.Services.Recipes.RecipePreviews(new FakeRecipes(), folder, log.For<DiffusionNexus.Studio.Electron.Services.Recipes.RecipePreviews>()).SweepAsync();
+
+        log.Log.Lines.Select(l => l.Source).Should().Equal(["DatasetPreviews", "RecipePreviews"], "whose folder it is");
+        log.Messages.Should().Equal("The old previews could not be tidied.", "The old previews could not be tidied.");
+        log.Log.Lines[0].Detail.Should().Contain("secret folder");
+        log.NoMessageHolds("secret");
+    }
+
     [Fact]
     public async Task Sweep_RemovesWhatNobodyUsed()
     {

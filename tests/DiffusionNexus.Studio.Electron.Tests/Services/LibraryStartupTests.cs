@@ -74,12 +74,14 @@ public class LibraryStartupTests
     {
         var database = new FakeStudioDatabase { InitializeError = new InvalidOperationException("Fixture: the opening broke.") };
 
+        var log = new DiffusionNexus.Studio.Tests.Support.TestLog();
         Task opening = Task.CompletedTask;
-        var start = () => { opening = LibraryStartup.StartOpening(database); };
+        var start = () => { opening = LibraryStartup.StartOpening(database, log.CreateLogger("DiffusionNexus.Studio.LibraryStartup")); };
 
         start.Should().NotThrow();
         await opening.WaitAsync(HangGuard);
         opening.IsCompletedSuccessfully.Should().BeTrue("nothing waits for this task, so it must never fault");
+        log.Line("The opening of the library ended unexpectedly.").Detail.Should().Contain("Fixture: the opening broke.");
         database.InitializeCalls.Should().Be(1);
     }
 }

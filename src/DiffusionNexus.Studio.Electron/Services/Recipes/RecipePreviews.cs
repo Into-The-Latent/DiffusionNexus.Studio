@@ -10,9 +10,9 @@ namespace DiffusionNexus.Studio.Electron.Services.Recipes;
 /// a folder of their own. The key is the original's path, size and time, so a replaced original (a re-paste) gets a new one.
 /// </summary>
 /// <param name="folder">Studio's cache folder for them (<c>StudioPaths.RecipePreviewFolder</c>). May be deleted at any time.</param>
-public sealed class RecipePreviews(IRecipes recipes, string folder)
+public sealed class RecipePreviews(IRecipes recipes, string folder, ILogger<RecipePreviews>? logger = null)
 {
-    private readonly DatasetPreviews _previews = new(folder);
+    private readonly DatasetPreviews _previews = new(folder, logger);
 
     /// <summary>For the tests: how many small pictures were made.</summary>
     internal int Made => _previews.Made;

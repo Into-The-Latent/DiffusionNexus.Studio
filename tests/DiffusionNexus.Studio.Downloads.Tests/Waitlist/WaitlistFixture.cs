@@ -118,6 +118,8 @@ internal sealed class WaitlistFixture : IDisposable
 
     public FakeKeys Keys { get; } = new();
 
+    public DiffusionNexus.Studio.Tests.Support.TestLog Log { get; } = new();
+
     public InstalledLoras Installed { get; set; } = InstalledLoras.None;
 
     public StudioSettings Settings { get; set; } = new(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(Root, true)] });
@@ -127,6 +129,9 @@ internal sealed class WaitlistFixture : IDisposable
 
     /// <summary>Called right before each save of the list; an exception from it fails that save.</summary>
     public Action<string>? BeforeSave { get; set; }
+
+    /// <summary>When set, where the old list is cannot be found out.</summary>
+    public Exception? OldFileFailure { get; set; }
 
     public string File => Path.Combine(_folder, "waitlist.json");
 
@@ -151,9 +156,10 @@ internal sealed class WaitlistFixture : IDisposable
             new WaitlistOptions(File)
             {
                 Clock = Clock,
-                OldAppFile = _ => Task.FromResult<string?>(OldFile),
+                OldAppFile = _ => OldFileFailure is { } failure ? throw failure : Task.FromResult<string?>(OldFile),
                 BeforeSave = path => BeforeSave?.Invoke(path),
-            });
+            },
+            Log.For<CivitaiWaitlist>());
         _lists.Add(list);
         return list;
     }

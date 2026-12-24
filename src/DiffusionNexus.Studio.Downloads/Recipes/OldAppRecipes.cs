@@ -15,6 +15,9 @@ public sealed record OldAppRecipesResult(int Copied, int AlreadyThere, int Skipp
 
     /// <summary>The picture ids whose copy failed for a passing reason: tried again at the next start.</summary>
     public IReadOnlyList<long> OwedIds { get; init; } = [];
+
+    /// <summary>Why, for each of <see cref="OwedIds"/>: for the log.</summary>
+    public IReadOnlyList<string> OwedReasons { get; init; } = [];
 }
 
 /// <summary>What <see cref="OldAppRecipes.KeepAway"/> did.</summary>
@@ -170,10 +173,11 @@ public static class OldAppRecipes
         starting?.Invoke();
         var ids = new List<long>();
         var stillOwed = new List<long>();
+        var reasons = new List<string>();
         foreach (var id in owed)
         {
             ct.ThrowIfCancellationRequested();
-            switch (await CopyOneAsync(RecipeStore.FolderPath(oldRoot!, id), id, newRoot, ct).ConfigureAwait(false))
+            switch (await CopyOneAsync(RecipeStore.FolderPath(oldRoot!, id), id, newRoot, ex => reasons.Add($"{id}: {ex.Message}"), ct).ConfigureAwait(false))
             {
                 case Outcome.Copied:
                     copiedCount++;
@@ -194,7 +198,7 @@ public static class OldAppRecipes
             }
         }
 
-        return new OldAppRecipesResult(copiedCount, alreadyThere, skipped) { CopiedIds = ids, OwedIds = stillOwed };
+        return new OldAppRecipesResult(copiedCount, alreadyThere, skipped) { CopiedIds = ids, OwedIds = stillOwed, OwedReasons = reasons };
     }
 
     /// <summary>The marker of a recipes root.</summary>
@@ -387,7 +391,7 @@ public static class OldAppRecipes
     /// The recipe's <c>recipe.json</c> and its <c>original.*</c> into a staging folder of the new root, then moved into place:
     /// never a half-copied recipe folder. Temp files (<c>.tmp</c>, <c>.download</c>) are not copied.
     /// </summary>
-    private static async Task<Outcome> CopyOneAsync(string folder, long id, string newRoot, CancellationToken ct)
+    private static async Task<Outcome> CopyOneAsync(string folder, long id, string newRoot, Action<Exception> owing, CancellationToken ct)
     {
         var marker = MarkerPath(newRoot);
         var target = RecipeStore.FolderPath(newRoot, id);
@@ -446,7 +450,10 @@ public static class OldAppRecipes
         {
             // A file another program holds, a passing I/O error, the lock file held: owed, tried again at the next start.
             if (!Directory.Exists(target))
+            {
+                owing(ex);
                 return Outcome.Owed;
+            }
 
             TryTakeOff(newRoot, [id]);
             return Outcome.AlreadyThere;

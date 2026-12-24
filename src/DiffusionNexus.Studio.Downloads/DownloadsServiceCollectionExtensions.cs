@@ -6,6 +6,7 @@ using DiffusionNexus.Studio.Downloads.Recipes;
 using DiffusionNexus.Studio.Downloads.Waitlist;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace DiffusionNexus.Studio.Downloads;
 
@@ -49,7 +50,8 @@ public static class DownloadsServiceCollectionExtensions
                 sp.GetRequiredService<IStudioSettingsStore>(),
                 sp.GetRequiredService<IApiKeys>(),
                 sp.GetServices<IDownloadKindHandler>(),
-                new DownloadsOptions(StudioPaths.DownloadsFile));
+                new DownloadsOptions(StudioPaths.DownloadsFile),
+                sp.GetService<ILogger<DownloadQueue>>());
 
             // A LoRA that arrived while Studio's library could not take it goes in as soon as the library is open, in the
             // same session. Both singletons: never unsubscribed.
@@ -82,7 +84,8 @@ public static class DownloadsServiceCollectionExtensions
                     await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false),
                     StudioPaths.HasOwnDataFolder,
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
-            }));
+            },
+            sp.GetService<ILogger<CivitaiWaitlist>>()));
 
         // The recipes of Civitai pictures (#48): one service for the whole app, so one load per picture at a time. Built by
         // hand: its constructor is internal. The store's root is also where a load caches the picture before it is saved.
@@ -100,7 +103,8 @@ public static class DownloadsServiceCollectionExtensions
             async ct => OldAppRecipes.OldRoot(
                 await sp.GetRequiredService<DiffusionNexus.Studio.Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(ct).ConfigureAwait(false),
                 StudioPaths.HasOwnDataFolder,
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))));
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
+            sp.GetService<ILogger<Recipes.Recipes>>()));
 
         return services;
     }

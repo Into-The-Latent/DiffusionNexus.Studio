@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
@@ -107,7 +108,8 @@ public sealed record GalleryAdded(string Message, IReadOnlyList<string> Problems
 /// </summary>
 public sealed class GallerySession(
     IGalleryList list, IStudioSettingsStore settings, DatasetMediaKeys keys, DatasetPreviews previews,
-    IGalleryMarks marks, IStudioDatabase database, IContentModeService modes, TimeProvider clock) : IDisposable
+    IGalleryMarks marks, IStudioDatabase database, IContentModeService modes, TimeProvider clock,
+    ILogger<GallerySession>? logger = null) : IDisposable
 {
     /// <summary>Why favorites could not be saved, while one of the files is hidden by SFW mode: no name and no path.</summary>
     internal const string HiddenFavoriteProblemText = "Some favorites could not be saved.";
@@ -604,6 +606,10 @@ public sealed class GallerySession(
 
         // Off the window's thread: it asks the disk.
         var left = await Task.Run(() => others.Count(File.Exists), CancellationToken.None);
+        var message = $"The originals of a move into a dataset: {items.Count} asked, {taken.Count} moved to the Recycle Bin, {refused.Count} refused, {left} left";
+        var detail = LogText.List([$"Into: {target.Dataset}", .. refused.Select(i => $"Refused: {i.Key}"), .. others.Select(p => $"Left: {p}")]);
+        if (refused.Count > 0) logger?.Warning(message, detail);
+        else logger?.Info(message, detail);
         return new GalleryMoveResult(taken.Count, refused, left);
     }
 

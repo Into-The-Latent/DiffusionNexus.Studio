@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Services.Accounts;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -31,7 +32,8 @@ public static class HostServiceCollectionExtensions
             sp.GetRequiredService<IUpdateChannelService>(),
             sp.GetRequiredService<IAppUpdaterShell>(),
             sp.GetRequiredService<UpdaterLog>(),
-            sp.GetRequiredService<IAppReleaseFeed>()));
+            sp.GetRequiredService<IAppReleaseFeed>(),
+            logger: sp.GetRequiredService<ILogger<AppUpdateChecker>>()));
 
         // The one list of LoRA cards: the LoRA Viewer and the search read it. It goes out of date when the Settings page
         // changes the LoRA folders (#42).
@@ -46,11 +48,12 @@ public static class HostServiceCollectionExtensions
         // each other in it.
         services.AddSingleton<DatasetReader>();
         services.AddSingleton<DatasetEditor>();
-        services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder));
+        services.AddSingleton(sp => new DatasetImport(
+            sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder, sp.GetRequiredService<ILogger<DatasetImport>>()));
         services.AddSingleton<DatasetExport>();
         services.AddSingleton<IDatasetList, DatasetList>();
         services.AddSingleton<DatasetMediaKeys>();
-        services.AddSingleton(_ => new DatasetPreviews(StudioPaths.DatasetPreviewFolder));
+        services.AddSingleton(sp => new DatasetPreviews(StudioPaths.DatasetPreviewFolder, sp.GetRequiredService<ILogger<DatasetPreviews>>()));
 
         // The gallery's files (#74): the folders themselves are the data, read into memory at the first visit of the page. Their
         // pictures go through the datasets' three media parts above, which only know "a file".
@@ -64,7 +67,8 @@ public static class HostServiceCollectionExtensions
             : throw new PlatformNotSupportedException("The keys are protected with Windows DPAPI."));
         services.AddSingleton<IApiKeys, ApiKeys>();
         services.AddSingleton<IFolderReachability, FolderReachability>();
-        services.AddSingleton<IApiKeyCheck>(_ => new ApiKeyCheck(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }));
+        services.AddSingleton<IApiKeyCheck>(sp => new ApiKeyCheck(
+            new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<LogSecrets>()));
 
         // The search. Every ISearchSource registered anywhere feeds it.
         services.AddSingleton<ISearchSource, PageSearchSource>();
@@ -84,6 +88,9 @@ public static class HostServiceCollectionExtensions
         services.AddScoped<Downloads.DownloadPrompt>();
         services.AddScoped<Downloads.DownloadsPanelState>();
 
+        // Whether the console's drawer is open in the window, and at which levels (#99).
+        services.AddScoped<Console.ConsolePanelState>();
+
         // Browse Civitai (#44): this window's filter, results and place, so coming back asks Civitai nothing. The base
         // models Civitai knows are read when the page first opens (the civitai repository, a week's cache in Studio's own
         // folder), never at app start.
@@ -93,7 +100,8 @@ public static class HostServiceCollectionExtensions
         // way the dataset tiles get theirs, in a cache folder of their own).
         services.AddScoped<Recipes.RecipesSession>();
         services.AddSingleton(sp => new Recipes.RecipePreviews(
-            sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder));
+            sp.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>(), StudioPaths.RecipePreviewFolder,
+            sp.GetRequiredService<ILogger<Recipes.RecipePreviews>>()));
 
         // The Gallery (#74): this window's layout, toolbar, selection and items. The files are the one list's.
         services.AddScoped<GallerySession>();
@@ -113,14 +121,20 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<IClipboard>(_ => ElectronDetection.IsActive ? new ElectronClipboard() : new NullClipboard());
 
         // Dragging files out of the Gallery into another program (#81): Electron's own drag, and the picture beside the mouse.
-        services.AddSingleton<IFileDrag>(_ => ElectronDetection.IsActive ? new ElectronFileDrag() : new NullFileDrag());
+        services.AddSingleton<IFileDrag>(sp => ElectronDetection.IsActive
+            ? new ElectronFileDrag(sp.GetRequiredService<ILogger<ElectronFileDrag>>())
+            : new NullFileDrag());
         services.AddSingleton(sp => new DragPicture(sp.GetRequiredService<DatasetPreviews>(), sp.GetRequiredService<TimeProvider>()));
 
         // Show in Explorer, open on Civitai, pick the old database: Electron's, or nothing outside it.
-        services.AddSingleton<IDesktopShell>(_ => ElectronDetection.IsActive ? new ElectronDesktopShell() : new NullDesktopShell());
+        services.AddSingleton<IDesktopShell>(sp => ElectronDetection.IsActive
+            ? new ElectronDesktopShell(sp.GetRequiredService<ILogger<ElectronDesktopShell>>())
+            : new NullDesktopShell());
 
         // How Studio deletes the user's files: to the Recycle Bin or not at all.
-        services.AddSingleton<IRecycleBin>(_ => ElectronDetection.IsActive ? new ElectronRecycleBin() : new NullRecycleBin());
+        services.AddSingleton<IRecycleBin>(sp => ElectronDetection.IsActive
+            ? new ElectronRecycleBin(sp.GetRequiredService<ILogger<ElectronRecycleBin>>())
+            : new NullRecycleBin());
 
         // EF Core writes every SQL command to the log at Information, and one import of a real library runs
         // tens of thousands of them (279,000 log lines in the check of 2026-12-11). Nobody reads that stream
@@ -131,6 +145,17 @@ public static class HostServiceCollectionExtensions
         // lines per request, so its warnings and errors only (Microsoft.Hosting.Lifetime's "Now listening on" is not
         // under this category and stays).
         services.AddLogging(logging => logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning));
+
+        // The Unified Console (#99): every ILogger of the app writes into it, Studio's own and the framework's. What it takes is its own
+        // rule. Studio's own lines go nowhere else: .NET's default listeners print on the caller's thread, one of them into Windows'
+        // event log.
+        services.AddLogging(logging =>
+        {
+            logging.Services.AddSingleton<ILoggerProvider, StudioLogProvider>();
+            logging.AddFilter<StudioLogProvider>(StudioLogProvider.Takes);
+            logging.AddFilter("DiffusionNexus", LogLevel.None);
+        });
+        services.AddSingleton<Console.UncaughtErrors>();
 
         return services;
     }

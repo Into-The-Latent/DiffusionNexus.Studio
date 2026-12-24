@@ -1,5 +1,8 @@
 using DiffusionNexus.Studio.Core.Files;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Selection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Core.Datasets;
 
@@ -80,8 +83,11 @@ public sealed record ImportResult(int Added, int Replaced, int Ignored, IReadOnl
 
 /// <summary>Adds pictures to a version in two steps: look what would clash, then do it. The originals are only read.</summary>
 /// <param name="tempRoot">Studio's own folder ZIP files are unpacked in.</param>
-public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
+/// <param name="logger">Null: nothing is written.</param>
+public sealed class DatasetImport(DatasetEditor editor, string tempRoot, ILogger<DatasetImport>? logger = null)
 {
+    private readonly ILogger _log = logger ?? NullLogger<DatasetImport>.Instance;
+
     private static readonly TimeSpan LeftoverAge = TimeSpan.FromDays(2);
 
     private sealed record Source(string Path, string Origin)
@@ -102,14 +108,22 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
 
         return Task.Run(() =>
         {
+            var step = _log.Step("Looking at files for a dataset", version.Folder);
             DeleteLeftovers();
             var temp = Path.Combine(tempRoot, Guid.NewGuid().ToString("N"));
             try
             {
-                return Plan(version, paths, temp, ct);
+                var problems = new List<string>();
+                var plan = Plan(version, paths, temp, problems, ct);
+                step.Done(
+                    $"{plan.New.Count} new, {plan.Clashes.Count} with a name that is taken, {plan.CaptionsOnly.Count} captions alone, {plan.OrphanCaptions + plan.OtherFiles} left out, {plan.Unreadable} not readable",
+                    LogText.List([version.Folder, .. problems]), plan.Unreadable > 0 ? LogLevel.Warning : LogLevel.Information);
+                return plan;
             }
             catch (Exception ex)
             {
+                if (ex is OperationCanceledException) step.Stopped();
+                else step.Failed(ex, version.Folder);
                 TryDeleteFolder(temp);
                 if (AtomicFile.IsIo(ex)) throw new DatasetFileException($"The files could not be added: {ex.Message}", ex);
                 throw;
@@ -125,21 +139,40 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
         ArgumentNullException.ThrowIfNull(plan);
 
         // Not cancelled through the lock's token: what has arrived must be reported.
-        return editor.LockedAsync(DatasetEditor.DatasetFolder(version), () =>
+        return LoggedAsync(version, () => editor.LockedAsync(DatasetEditor.DatasetFolder(version), () =>
         {
             DatasetEditor.ThrowIfMoved(version);
             return new Run(editor, version.Folder, plan, progress).RunAsync(ct);
-        }, "The files could not be added", CancellationToken.None);
+        }, "The files could not be added", CancellationToken.None));
     }
 
-    private static ImportPlan Plan(DatasetVersion version, IReadOnlyList<string> paths, string temp, CancellationToken ct)
+    private async Task<ImportResult> LoggedAsync(DatasetVersion version, Func<Task<ImportResult>> run)
+    {
+        var step = _log.Step("Adding files to a dataset", version.Folder);
+        try
+        {
+            var result = await run().ConfigureAwait(false);
+            var counts = $"{result.Added} added, {result.Replaced} replaced, {result.Ignored} ignored, {result.Failed.Count} failed";
+            var detail = LogText.List([version.Folder, .. result.Failed]);
+            if (result.Cancelled) step.Stopped(counts, detail);
+            else step.Done(counts, detail, result.Failed.Count > 0 ? LogLevel.Warning : LogLevel.Information);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            step.Failed(ex, version.Folder);
+            throw;
+        }
+    }
+
+    private static ImportPlan Plan(DatasetVersion version, IReadOnlyList<string> paths, string temp, List<string> problems, CancellationToken ct)
     {
         var existing = new DirectoryInfo(version.Folder).EnumerateFiles()
             .Where(f => DatasetFiles.IsMedia(f.Name))
             .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
             .ToLookup(f => DatasetFiles.BaseName(f.Name), StringComparer.OrdinalIgnoreCase);
 
-        var (sources, other, unreadable) = Collect(paths, temp, ct);
+        var (sources, other, unreadable) = Collect(paths, temp, problems, ct);
         var media = sources.Where(s => DatasetFiles.IsMedia(s.Path)).ToList();
         var captions = sources.Where(s => DatasetFiles.IsCaption(s.Path)).ToList();
 
@@ -201,8 +234,9 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
         };
     }
 
-    // Every file that could be added, with the folders and ZIP files opened.
-    private static (List<Source> Sources, int Other, int Unreadable) Collect(IReadOnlyList<string> paths, string temp, CancellationToken ct)
+    // Every file that could be added, with the folders and ZIP files opened. Problems: what could not be read, and why, for the log.
+    private static (List<Source> Sources, int Other, int Unreadable) Collect(
+        IReadOnlyList<string> paths, string temp, List<string> problems, CancellationToken ct)
     {
         var sources = new List<Source>();
         int other = 0, unreadable = 0, archives = 0;
@@ -218,6 +252,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
                 catch (Exception ex) when (AtomicFile.IsIo(ex))
                 {
                     unreadable++;
+                    problems.Add($"{path}: {ex.Message}");
                 }
             }
             else if (File.Exists(path))
@@ -227,6 +262,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
             else
             {
                 unreadable++;
+                problems.Add($"{path}: not there");
             }
         }
 
@@ -248,10 +284,12 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot)
                     sources.AddRange(content.Files.Select(f => new Source(f.Path, $"{Path.GetFileName(file)} » {f.EntryName}")));
                     other += content.Other;
                     unreadable += content.Unreadable;
+                    if (content.Unreadable > 0) problems.Add($"{file}: {content.Unreadable} files in it could not be unpacked");
                 }
                 catch (Exception ex) when (AtomicFile.IsIo(ex) || ex is InvalidDataException)
                 {
                     unreadable++;
+                    problems.Add($"{file}: {ex.Message}");
                 }
             }
             else

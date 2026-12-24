@@ -1,4 +1,6 @@
+using DiffusionNexus.Studio.Core.Logging;
 using ElectronNET.API.Entities;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Electron.Services;
 
@@ -9,6 +11,9 @@ namespace DiffusionNexus.Studio.Electron.Services;
 /// </summary>
 public interface IDesktopShell
 {
+    /// <summary>Whether the file and folder dialogs can open at all: not in a browser during development, and not without a window.</summary>
+    bool HasDialogs => true;
+
     /// <summary>Opens Explorer with the file selected. Does nothing for an empty or relative path.</summary>
     Task ShowItemInFolderAsync(string path);
 
@@ -53,9 +58,13 @@ public static class DesktopShellRules
         !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path);
 }
 
-/// <summary>Electron's shell and dialog, through Electron.NET's bridge.</summary>
-public sealed class ElectronDesktopShell : IDesktopShell
+/// <summary>Electron's shell and dialog, through Electron.NET's bridge. An action that fails does nothing on the screen, and is in the log.</summary>
+public sealed class ElectronDesktopShell(ILogger<ElectronDesktopShell>? logger = null) : IDesktopShell
 {
+    private readonly ILogger _log = logger ?? NullLogger<ElectronDesktopShell>.Instance;
+
+    public bool HasDialogs => ElectronDetection.HasWindow;
+
     public async Task ShowItemInFolderAsync(string path)
     {
         if (!DesktopShellRules.IsShowablePath(path))
@@ -65,9 +74,10 @@ public sealed class ElectronDesktopShell : IDesktopShell
         {
             await ElectronNET.API.Electron.Shell.ShowItemInFolderAsync(path);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // A button that does nothing beats an error in the page. The app has no logging yet.
+            // A button that does nothing beats an error in the page.
+            _log.Warning("Explorer could not show a file.", path, ex);
         }
     }
 
@@ -78,12 +88,12 @@ public sealed class ElectronDesktopShell : IDesktopShell
 
         try
         {
-            // Electron answers with an error text, empty on success; there is nothing to show it in yet.
-            await ElectronNET.API.Electron.Shell.OpenExternalAsync(new Uri(url).AbsoluteUri);
+            // Electron answers with an error text, empty on success.
+            LogRefusal("A web page could not be opened.", url, await ElectronNET.API.Electron.Shell.OpenExternalAsync(new Uri(url).AbsoluteUri));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // As above: no logging yet.
+            _log.Warning("A web page could not be opened.", url, ex);
         }
     }
 
@@ -109,12 +119,18 @@ public sealed class ElectronDesktopShell : IDesktopShell
 
         try
         {
-            await ElectronNET.API.Electron.Shell.OpenPathAsync(path);
+            LogRefusal("A folder could not be opened.", path, await ElectronNET.API.Electron.Shell.OpenPathAsync(path));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // As above: no logging yet.
+            _log.Warning("A folder could not be opened.", path, ex);
         }
+    }
+
+    // Electron's answer: an error text, or nothing.
+    private void LogRefusal(string message, string what, string? answer)
+    {
+        if (!string.IsNullOrEmpty(answer)) _log.Warning(message, $"{what}\n{answer}");
     }
 
     public async Task<string?> PickFolderAsync(string title, string? start = null)
@@ -150,9 +166,10 @@ public sealed class ElectronDesktopShell : IDesktopShell
             });
             return string.IsNullOrEmpty(path) ? null : path;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // As above: no logging yet. Treated like a cancelled dialog.
+            // Treated like a cancelled dialog.
+            _log.Warning("The save dialog could not be opened.", exception: ex);
             return null;
         }
     }
@@ -163,9 +180,9 @@ public sealed class ElectronDesktopShell : IDesktopShell
         {
             MainWindow()?.Focus();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // As above: no logging yet.
+            _log.Warning("Studio's window could not be brought to the front.", exception: ex);
         }
 
         return Task.CompletedTask;
@@ -175,7 +192,7 @@ public sealed class ElectronDesktopShell : IDesktopShell
     private static ElectronNET.API.BrowserWindow? MainWindow() =>
         ElectronNET.API.Electron.WindowManager.BrowserWindows.FirstOrDefault();
 
-    private static async Task<IReadOnlyList<string>> OpenAsync(OpenDialogOptions options)
+    private async Task<IReadOnlyList<string>> OpenAsync(OpenDialogOptions options)
     {
         try
         {
@@ -185,9 +202,10 @@ public sealed class ElectronDesktopShell : IDesktopShell
             var paths = await ElectronNET.API.Electron.Dialog.ShowOpenDialogAsync(window, options);
             return [.. (paths ?? []).Where(p => !string.IsNullOrEmpty(p))];
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // As above: no logging yet. Treated like a cancelled dialog.
+            // Treated like a cancelled dialog.
+            _log.Warning("The dialog for a file or a folder could not be opened.", exception: ex);
             return [];
         }
     }
@@ -196,6 +214,8 @@ public sealed class ElectronDesktopShell : IDesktopShell
 /// <summary>Outside Electron (a browser during development, tests): every action does nothing.</summary>
 public sealed class NullDesktopShell : IDesktopShell
 {
+    public bool HasDialogs => false;
+
     public Task ShowItemInFolderAsync(string path) => Task.CompletedTask;
 
     public Task OpenExternalAsync(string url) => Task.CompletedTask;

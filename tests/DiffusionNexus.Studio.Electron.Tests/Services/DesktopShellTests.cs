@@ -86,6 +86,43 @@ public class DesktopShellTests
         (await bin.MoveAsync(@"X:\Fixture\a.png")).Should().BeFalse();
     }
 
+    // #99: 5,000 files while Electron does not answer are one warning, not 5,000.
+    [Fact]
+    public async Task ElectronRecycleBin_AnErrorIsInTheLog_OnceUntilItWorksAgain()
+    {
+        var log = new DiffusionNexus.Studio.Tests.Support.TestLog();
+        var isGone = true;
+        var bin = new ElectronRecycleBin(
+            p => isGone ? throw new InvalidOperationException("bridge gone") : Task.FromResult(!p.EndsWith("c.png")), log.For<ElectronRecycleBin>());
+
+        await bin.MoveAsync(@"X:\Fixture\a.png");
+        await bin.MoveAsync(@"X:\Fixture\b.png");
+        isGone = false;
+        await bin.MoveAsync(@"X:\Fixture\c.png");
+        isGone = true;
+        await bin.MoveAsync(@"X:\Fixture\d.png");
+
+        log.Messages.Should().Equal("The Recycle Bin could not be asked.", "The Recycle Bin did not take something", "The Recycle Bin could not be asked.");
+        log.Log.Lines[0].Detail.Should().StartWith(@"X:\Fixture\a.png").And.Contain("bridge gone");
+        log.NoMessageHolds("Fixture");
+    }
+
+    // Without Electron's main process the bridge has no answer to give: what is left is that nothing throws and nothing is said of a path
+    // that was never handed on.
+    [Fact]
+    public async Task ElectronDesktopShell_WritesNothingOfWhatItNeverAskedFor()
+    {
+        var log = new DiffusionNexus.Studio.Tests.Support.TestLog();
+        var shell = new ElectronDesktopShell(log.For<ElectronDesktopShell>());
+
+        await shell.OpenFolderAsync("relative");
+        await shell.OpenExternalAsync("file:///C:/x");
+        await shell.ShowItemInFolderAsync("");
+
+        log.Messages.Should().BeEmpty();
+        shell.HasDialogs.Should().BeFalse("there is no window here");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -32,7 +32,26 @@ public class ApiKeyCheckTests
     {
         var handler = new FakeHandler(answer);
         var client = new HttpClient(handler) { Timeout = timeout ?? TimeSpan.FromSeconds(15) };
-        return (new ApiKeyCheck(client), handler);
+        return (new ApiKeyCheck(client, Secrets), handler);
+    }
+
+    private static readonly DiffusionNexus.Studio.Core.Logging.LogSecrets Secrets = new();
+
+    // #99: known to the log's redactor before the request goes out, whatever becomes of it.
+    [Fact]
+    public async Task ATypedKey_IsHiddenInTheLog_BeforeItIsSent()
+    {
+        string? whileSent = null;
+        var secrets = new DiffusionNexus.Studio.Core.Logging.LogSecrets();
+        var check = new ApiKeyCheck(new HttpClient(new FakeHandler((_, _) =>
+        {
+            whileSent = secrets.Redact("sent made-up-typed-key");
+            throw new HttpRequestException();
+        })), secrets);
+
+        await check.CheckAsync(ApiKeyKind.Civitai, "made-up-typed-key");
+
+        whileSent.Should().Be("sent ***");
     }
 
     [Fact]

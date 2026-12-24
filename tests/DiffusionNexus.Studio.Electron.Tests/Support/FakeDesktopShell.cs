@@ -5,6 +5,9 @@ namespace DiffusionNexus.Studio.Electron.Tests.Support;
 /// <summary>A desktop shell that remembers what it was asked to show or open, and picks the file the test sets.</summary>
 internal sealed class FakeDesktopShell : IDesktopShell
 {
+    /// <summary>False: a browser during development, where no dialog can open.</summary>
+    public bool HasDialogs { get; set; } = true;
+
     public List<string> ShownItems { get; } = [];
 
     public List<string> OpenedUrls { get; } = [];

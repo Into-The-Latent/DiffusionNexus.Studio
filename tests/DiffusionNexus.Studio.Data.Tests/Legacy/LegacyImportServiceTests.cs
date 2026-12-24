@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Legacy;
 using DiffusionNexus.Studio.Data.Store;
@@ -25,6 +26,8 @@ public class LegacyImportServiceTests : IDisposable
     /// <summary>The default old database the service falls back to; a temp path, never the real one.</summary>
     private string DefaultSource => _dir.File("default-old.db");
 
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _log = new();
+
     private sealed record Harness(LegacyImportService Service, StudioTestDb Studio, Mock<IStudioSettingsStore> Settings);
 
     private async Task<Harness> ServiceAsync(
@@ -47,7 +50,8 @@ public class LegacyImportServiceTests : IDisposable
         database.SetupGet(d => d.Error).Returns(status == DatabaseStatus.Ready ? null : "Fixture: the library is broken.");
 
         var service = new LegacyImportService(
-            studio, new StudioDataOptions(studio.File, _dir.File("thumbnails"), DefaultSource), settings.Object, database.Object, batchSize, galleryChanged);
+            studio, new StudioDataOptions(studio.File, _dir.File("thumbnails"), DefaultSource), settings.Object, database.Object, batchSize, galleryChanged,
+            logger: _log.For<LegacyImportService>());
         return new Harness(service, studio, settings);
     }
 
@@ -118,6 +122,66 @@ public class LegacyImportServiceTests : IDisposable
     private static void GateTheSettingsSave(Harness harness, Task<IReadOnlyList<string>> gate) =>
         harness.Settings.Setup(s => s.SaveImportedIfAbsentAsync(It.IsAny<ImportedSettings>(), It.IsAny<CancellationToken>()))
             .Returns((ImportedSettings _, CancellationToken ct) => gate.WaitAsync(ct));
+
+    // ---------- the log (#99) ----------
+
+    [Fact]
+    public async Task Log_ARun_SaysEachPhaseWithItsCounts()
+    {
+        var harness = await ServiceAsync(Fixture(b => { b.AddModel(); b.AddModel(); }));
+
+        harness.Service.Start();
+        (await WhenAsync(harness.Service, Ended)).Phase.Should().Be(ImportPhase.Completed);
+
+        var start = _log.Line("The import from the old app: started");
+        (start.Level, start.Source).Should().Be((LineLevel.Info, "LegacyImportService"));
+        start.Detail.Should().Contain(_dir.Path);
+        _log.Line("Copying the old database: done in * (2 models in it)");
+        _log.Line("Bringing over the settings: done in * (0 new)");
+        _log.Line("Bringing over the models: done in * (2 models added, 0 skipped, *");
+        _log.Line("Bringing over the gallery's ratings and marks: done in * (0 ratings)");
+        _log.Line("The import from the old app: done in * (2 models added, 0 skipped, *").Level.Should().Be(LineLevel.Info);
+        _log.NoMessageHolds(".db");
+    }
+
+    [Fact]
+    public async Task Log_AFailedRun_SaysWhereAndOnlyOnce()
+    {
+        var harness = await ServiceAsync(Path.Combine(_dir.Path, "secret name.db"));
+
+        harness.Service.Start();
+        (await WhenAsync(harness.Service, Ended)).Phase.Should().Be(ImportPhase.Failed);
+
+        var line = _log.Line("The import from the old app: failed after * (while copying the old database; 0 models added, *");
+        line.Detail.Should().Contain("secret name.db").And.Contain("FileNotFoundException");
+        _log.Log.Errors.Should().Be(1);
+        _log.NoMessageHolds("secret");
+    }
+
+    [Fact]
+    public async Task Log_ACancelledRun_IsNoError()
+    {
+        var harness = await ServiceAsync(Fixture(b => b.AddModel()));
+        GateTheSettingsSave(harness, new TaskCompletionSource<IReadOnlyList<string>>().Task);
+        harness.Service.Start();
+        await WhenAsync(harness.Service, p => p.Phase == ImportPhase.ImportingSettings);
+
+        harness.Service.Cancel();
+        (await WhenAsync(harness.Service, Ended)).Phase.Should().Be(ImportPhase.Cancelled);
+
+        _log.Line("The import from the old app: stopped after * (while bringing over the settings; *").Level.Should().Be(LineLevel.Info);
+        _log.Log.Errors.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Log_ARunThatCannotStart_SaysWhy()
+    {
+        var harness = await ServiceAsync(Fixture(b => b.AddModel()), status: DatabaseStatus.Opening);
+        harness.Service.Start();
+        await WhenAsync(harness.Service, Ended);
+
+        _log.Line("The import from the old app did not start: the library is still opening.").Level.Should().Be(LineLevel.Warning);
+    }
 
     [Fact]
     public async Task Start_WhileRunning_IsIgnored()

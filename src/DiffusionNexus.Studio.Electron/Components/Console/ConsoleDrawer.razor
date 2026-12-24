@@ -1,0 +1,203 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Console
+@inject StudioLog Log
+@inject LogFile File
+@inject ConsolePanelState Panel
+@inject IContentModeService ContentModes
+@inject IClipboard Clipboard
+@inject IDesktopShell Desktop
+@inject TimeProvider Clock
+@inject ILogger<ConsoleDrawer> Logger
+@inject IJSRuntime JS
+
+@* The Unified Console (#99): what every feature is doing, in a drawer above the footer on every page. In SFW mode the screen shows the
+   messages only, which hold no name (the owner, 2026-12-23); the details are in the log file and in an export. *@
+@{
+    var showsDetails = ShowsDetails;
+    var matching = Matching();
+    _shown = matching.Count > MostRows ? matching.GetRange(matching.Count - MostRows, MostRows) : matching;
+    var older = matching.Count - _shown.Count;
+}
+<section class="console" aria-label="Console">
+    <div class="con-bar">
+        <h2>Console</h2>
+        <div class="con-levels" role="group" aria-label="Levels shown">
+            @foreach (var (level, label) in Levels)
+            {
+                var isOn = Panel.Shows(level);
+                <button type="button" class="@(isOn ? "on" : null)" aria-pressed="@(isOn ? "true" : "false")" @onclick="() => Panel.ToggleLevel(level)">@label</button>
+            }
+        </div>
+        <div class="con-tools">
+            <button type="button" class="con-clear" title="Empties the list and starts the counts at 0. The log file keeps everything." @onclick="Clear">Clear</button>
+            <button type="button" class="con-copy" title="Copies the lines shown here" disabled="@(_shown.Count == 0)" @onclick="CopyAsync">Copy</button>
+            <button type="button" class="con-export" title="Saves the lines at these levels, with their details, as a text file" disabled="@_isExporting" @onclick="ExportAsync">Export…</button>
+            <button type="button" class="con-folder" @onclick="OpenFolderAsync">Open log folder</button>
+        </div>
+        <span class="con-said" role="status">@_said</span>
+        @if (!showsDetails)
+        {
+            <span class="con-sfw">Details are hidden in SFW mode. They are in the log file and in an export.</span>
+        }
+        <button type="button" class="con-close" title="Close" aria-label="Close the console" @onclick="Panel.Toggle">✕</button>
+    </div>
+    <div class="con-list" tabindex="0" role="log" aria-live="off" aria-label="Lines" @ref="_list">
+        @if (older > 0)
+        {
+            <p class="con-older">@(LogText.Count(older, "older line is", "older lines are")) not shown here. An export holds @(older == 1 ? "it" : "them").</p>
+        }
+        @foreach (var line in _shown)
+        {
+            <ConsoleRow @key="line.Number" Line="line" Zone="Clock.LocalTimeZone" ShowDetails="showsDetails" IsOpen="_open.Contains(line.Number)" OnToggle="ToggleDetails" />
+        }
+        @if (_shown.Count == 0)
+        {
+            <p class="con-empty">@(_lines == 0 ? "No lines." : "No lines at the levels that are switched on.")</p>
+        }
+    </div>
+</section>
+
+@code {
+    /// <summary>More lines than this are not drawn; the newest are.</summary>
+    internal const int MostRows = 1000;
+
+    private static readonly (LineLevel, string)[] Levels =
+        [(LineLevel.Debug, "Debug"), (LineLevel.Info, "Info"), (LineLevel.Warning, "Warnings"), (LineLevel.Error, "Errors")];
+
+    // The lines as they were drawn last: "Copy" takes these.
+    private List<LogLine> _shown = [];
+    private int _lines;
+
+    // The lines whose details are open, by number.
+    private readonly HashSet<long> _open = [];
+    private string? _said;
+    private bool _isExporting;
+    private ElementReference _list;
+    private RedrawLimit? _redraw;
+
+    /// <summary>How often it was drawn, for the test of the limit.</summary>
+    internal int Renders { get; private set; }
+
+    private bool ShowsDetails => ContentModes.Mode == ContentMode.Nsfw;
+
+    private List<LogLine> Matching()
+    {
+        var lines = Log.Lines;
+        _lines = lines.Count;
+        return [.. lines.Where(l => Panel.Shows(l.Level))];
+    }
+
+    protected override void OnInitialized()
+    {
+        _redraw = new RedrawLimit(Clock, Redraw);
+        Log.Changed += _redraw.Ask;
+        Panel.Changed += Redraw;
+        ContentModes.Changed += OnModeChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        Renders++;
+        if (firstRender) await JS.InvokeVoidAsync("dnShell.followEnd", _list);
+    }
+
+    private void Redraw()
+    {
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    // What was open stays closed after a look into SFW mode and back.
+    private void OnModeChanged()
+    {
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                _open.Clear();
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void ToggleDetails(long number)
+    {
+        if (!_open.Remove(number)) _open.Add(number);
+    }
+
+    private void Clear()
+    {
+        _said = null;
+        _open.Clear();
+        Log.Clear();
+    }
+
+    private async Task CopyAsync()
+    {
+        var lines = _shown;
+        var (text, count) = ConsoleText.ForClipboard(lines, ShowsDetails, Clock.LocalTimeZone);
+        try
+        {
+            await Clipboard.SetTextAsync(text);
+            var copied = LogText.Count(count, "line", "lines");
+            _said = count == lines.Count ? $"{copied} copied" : $"The newest {copied} copied: more do not fit on the clipboard";
+        }
+        catch (Exception ex)
+        {
+            // Nobody else would catch it: the whole window would stop.
+            _said = "Not copied";
+            Logger.Warning("The console's lines could not be copied.", exception: ex);
+        }
+    }
+
+    private async Task ExportAsync()
+    {
+        if (!Desktop.HasDialogs)
+        {
+            _said = "Studio cannot save a file here";
+            return;
+        }
+
+        _said = null;
+        _isExporting = true;
+        try
+        {
+            var lines = Matching();
+            var now = Clock.GetLocalNow();
+            if (await Desktop.PickSaveFileAsync("Export the log into which file?", ConsoleText.ExportName(now), "txt") is not { } path) return;
+
+            await Task.Run(() => System.IO.File.WriteAllTextAsync(path, ConsoleText.ForExport(lines, AppVersion.Display, now, Clock.LocalTimeZone)));
+            _said = $"{LogText.Count(lines.Count, "line", "lines")} exported";
+            Logger.Info("The log was exported", path);
+            await Desktop.ShowItemInFolderAsync(path);
+        }
+        catch (Exception ex)
+        {
+            // The reason may hold the path: it is a detail like any other.
+            _said = "The export could not be saved";
+            Logger.Error("The export of the log could not be saved.", ex);
+        }
+        finally
+        {
+            _isExporting = false;
+        }
+    }
+
+    private async Task OpenFolderAsync()
+    {
+        _said = Directory.Exists(File.Folder) ? null : "There is no log folder yet";
+        if (_said is null) await Desktop.OpenFolderAsync(File.Folder);
+    }
+
+    public void Dispose()
+    {
+        if (_redraw is not null) Log.Changed -= _redraw.Ask;
+        _redraw?.Dispose();
+        Panel.Changed -= Redraw;
+        ContentModes.Changed -= OnModeChanged;
+    }
+}

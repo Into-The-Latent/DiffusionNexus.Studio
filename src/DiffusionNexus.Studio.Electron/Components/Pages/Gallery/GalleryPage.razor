@@ -2,6 +2,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Gallery
+@using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
@@ -21,6 +22,7 @@
 @inject DragPicture DragPictures
 @inject IJSRuntime JS
 @inject TimeProvider Clock
+@inject ILogger<GalleryPage> Logger
 
 @* The Gallery (#74): the pictures and videos of the gallery folders. The folders are the data: the one list
    (IGalleryList) reads them, this window's state is GallerySession, and the shared grid draws only what is near the view.
@@ -739,7 +741,11 @@
 
             // The picture took a moment. SFW mode may hide one of them by now, or blur the one that is in the picture. First the files, then the
             // blur: asking for them asks for the view, and only that brings the blur up to date after a switch in another window (review round 1).
-            if (_disposed || !DraggedWith(item).SequenceEqual(files) || (item.IsBlurred && !isBlurred)) return;
+            if (_disposed || !DraggedWith(item).SequenceEqual(files) || (item.IsBlurred && !isBlurred))
+            {
+                Logger.Debug("Files were not dragged out: what is shown changed meanwhile");
+                return;
+            }
 
             var tooManyIn = FileDrag.Start([.. files.Select(i => i.Key)], picture) == FileDragResult.TooMany ? Session.View?.Shown : null;
             if (ReferenceEquals(tooManyIn, _tooManyIn)) return;

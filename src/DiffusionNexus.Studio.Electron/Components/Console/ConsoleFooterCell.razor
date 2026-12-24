@@ -1,0 +1,43 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Services.Console
+@inject StudioLog Log
+@inject ConsolePanelState Panel
+@inject TimeProvider Clock
+
+@* The footer's "Console" (#99): opens and closes the drawer. Beside it, while there are any, how many warnings and errors the log
+   holds right now: not those it has dropped for newer lines, nor those from before the last "Clear". A click on one opens the drawer with that
+   level and the worse ones. It renders only itself. *@
+<button type="button" class="con-cell @(Panel.IsOpen ? "on" : null)" title="Console" aria-expanded="@(Panel.IsOpen ? "true" : "false")" @onclick="Panel.Toggle">Console</button>
+@if (Log.Warnings is > 0 and var warnings)
+{
+    <button type="button" class="con-count wrn" title="Show the warnings and errors" @onclick="() => Panel.OpenFrom(LineLevel.Warning)">@LogText.Count(warnings, "warning", "warnings")</button>
+}
+@if (Log.Errors is > 0 and var errors)
+{
+    <button type="button" class="con-count err" title="Show the errors" @onclick="() => Panel.OpenFrom(LineLevel.Error)">@LogText.Count(errors, "error", "errors")</button>
+}
+
+@code {
+    private RedrawLimit? _redraw;
+
+    protected override void OnInitialized()
+    {
+        _redraw = new RedrawLimit(Clock, Redraw);
+        Log.Changed += _redraw.Ask;
+        Panel.Changed += Redraw;
+    }
+
+    private void Redraw()
+    {
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        if (_redraw is not null) Log.Changed -= _redraw.Ask;
+        _redraw?.Dispose();
+        Panel.Changed -= Redraw;
+    }
+}

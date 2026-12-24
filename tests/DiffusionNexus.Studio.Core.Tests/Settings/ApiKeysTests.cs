@@ -18,7 +18,7 @@ public class ApiKeysTests : IDisposable
 
     private string SettingsPath => Path.Combine(_dir, "settings.json");
 
-    private ApiKeys Keys() => new(new JsonStudioSettingsStore(SettingsPath), _protector);
+    private ApiKeys Keys() => new(new JsonStudioSettingsStore(SettingsPath), _protector, new DiffusionNexus.Studio.Core.Logging.LogSecrets());
 
     private sealed class ReversingProtector : IKeyProtector
     {

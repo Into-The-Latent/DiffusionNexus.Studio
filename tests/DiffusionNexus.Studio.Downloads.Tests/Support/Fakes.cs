@@ -196,10 +196,10 @@ internal sealed class FakeHandler(DownloadKind kind = DownloadKind.Lora) : IDown
 
 internal static class Wait
 {
-    /// <summary>Polls until the condition holds; fails the test after five seconds.</summary>
+    /// <summary>Polls until the condition holds; fails the test after a minute. A busy PC must not fail it (#99).</summary>
     public static async Task Until(Func<bool> condition, string what)
     {
-        var until = DateTime.UtcNow.AddSeconds(5);
+        var until = DateTime.UtcNow.AddMinutes(1);
         while (!condition())
         {
             if (DateTime.UtcNow > until)

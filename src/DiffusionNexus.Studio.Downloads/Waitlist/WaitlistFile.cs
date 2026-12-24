@@ -105,7 +105,8 @@ internal static class WaitlistFile
     /// be running), and nothing else is done to it: it is never written, moved or deleted. A missing or unreadable file
     /// gives an empty list; an entry without a version id is left out.
     /// </summary>
-    public static async Task<IReadOnlyList<WaitlistEntry>> ReadOldAppAsync(string path, CancellationToken ct)
+    /// <param name="unreadable">Told why, when there is a list that cannot be read.</param>
+    public static async Task<IReadOnlyList<WaitlistEntry>> ReadOldAppAsync(string path, CancellationToken ct, Action<Exception>? unreadable = null)
     {
         List<OldEntry?>? old;
         try
@@ -115,6 +116,7 @@ internal static class WaitlistFile
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException || AtomicFile.IsIo(ex))
         {
+            if (ex is not (FileNotFoundException or DirectoryNotFoundException)) unreadable?.Invoke(ex);
             return [];
         }
 
