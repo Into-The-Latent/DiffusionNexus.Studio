@@ -71,13 +71,37 @@ internal sealed class TaggerFiles : ITaggerFiles
         return new TaggerPaths(paths[0]!, paths[1]!);
     }
 
-    // Where the queue put it: a name may have got a suffix. Else under its own name, as after "Clear finished".
+    // Where the queue says it put it: a name may have got a suffix. Else in its folder, under its own name or with a suffix: "Clear list" takes the
+    // job, not the file.
     private IEnumerable<string> Places(TaggerFile file) =>
         _downloads.Current.Jobs
             .Where(j => j.Request.Key == file.Key && j.State == DownloadState.Done && j.FinalPath is not null)
             .Select(j => j.FinalPath!)
             .Append(Path.Combine(_folder, file.Name))
+            .Concat(WithSuffix(file))
             .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    private string[] WithSuffix(TaggerFile file)
+    {
+        try
+        {
+            return Directory.GetFiles(_folder, $"{Path.GetFileNameWithoutExtension(file.Name)}_*{Path.GetExtension(file.Name)}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // There is no such folder before the first download.
+            return [];
+        }
+    }
+
+    /// <summary>The first place that holds the very file; null: none does.</summary>
+    private async Task<string?> PlaceOfAsync(TaggerFile file, CancellationToken ct)
+    {
+        foreach (var place in Places(file))
+            if (await IsItAsync(place, file, ct)) return place;
+
+        return null;
+    }
 
     private static bool HasItsSize(string path, TaggerFile file)
     {
@@ -98,15 +122,7 @@ internal sealed class TaggerFiles : ITaggerFiles
         try
         {
             var paths = new string?[_files.Count];
-            for (var i = 0; i < _files.Count; i++)
-            {
-                foreach (var place in Places(_files[i]))
-                {
-                    if (!await IsItAsync(place, _files[i], ct)) continue;
-                    paths[i] = place;
-                    break;
-                }
-            }
+            for (var i = 0; i < _files.Count; i++) paths[i] = await PlaceOfAsync(_files[i], ct);
 
             var missing = paths.Count(p => p is null);
             step.Done(missing == 0 ? "they are there" : $"{missing} of {_files.Count} missing", LogText.List(paths.OfType<string>()));
@@ -133,11 +149,11 @@ internal sealed class TaggerFiles : ITaggerFiles
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous);
             if (Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase)) return true;
 
-            _log.Warning("A file of the tagger is damaged and is fetched again.", path);
+            _log.Warning("A file of the tagger is damaged.", path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _log.Warning("A file of the tagger could not be read and is fetched again.", path, ex);
+            _log.Warning("A file of the tagger could not be read.", path, ex);
         }
 
         return false;
@@ -163,10 +179,12 @@ internal sealed class TaggerFiles : ITaggerFiles
             var jobs = await _downloads.AddAsync([.. missing.Select(f => f.Request(_folder))], ct);
             ids = [.. jobs.Select(j => j.Id)];
 
-            // One he paused, or that this class paused when a run was stopped: he has just asked for it again.
-            foreach (var job in jobs.Where(j => j.State == DownloadState.Paused)) _downloads.Resume(job.Id);
+            // One he paused, or that this class paused when a run was stopped: he has just asked for it again. Every one is told, because a transfer
+            // that is still ending after a pause says that it runs. The queue leaves alone what waits, runs or is done.
+            foreach (var id in ids) _downloads.Resume(id);
 
-            while (!IsDone(ids, missing, progress)) await news.WaitAsync(ct);
+            var arrived = new bool[ids.Length];
+            while (!await IsDoneAsync(ids, missing, arrived, progress, ct)) await news.WaitAsync(ct);
             step.Done();
         }
         catch (TaggerNotThereException ex)
@@ -194,14 +212,24 @@ internal sealed class TaggerFiles : ITaggerFiles
         }
     }
 
-    private bool IsDone(Guid[] ids, IReadOnlyList<TaggerFile> missing, Action<long, long> progress)
+    /// <param name="arrived">Which of them left the list and were found in the folder: looked at once, a hash of 361 MB each time.</param>
+    private async Task<bool> IsDoneAsync(Guid[] ids, IReadOnlyList<TaggerFile> missing, bool[] arrived, Action<long, long> progress, CancellationToken ct)
     {
         var now = _downloads.Current;
         long there = 0;
         var isDone = true;
         for (var i = 0; i < ids.Length; i++)
         {
-            var job = now.Jobs.FirstOrDefault(j => j.Id == ids[i]) ?? throw new TaggerNotThereException(Cancelled);
+            var job = now.Jobs.FirstOrDefault(j => j.Id == ids[i]);
+            if (job is null)
+            {
+                // Out of the list: "Clear list" after it had arrived, or it was cancelled. Its file knows.
+                if (!arrived[i] && await PlaceOfAsync(missing[i], ct) is null) throw new TaggerNotThereException(Cancelled);
+                arrived[i] = true;
+                there += missing[i].Size;
+                continue;
+            }
+
             switch (job.State)
             {
                 case DownloadState.Failed: throw new TaggerNotThereException(Failed);

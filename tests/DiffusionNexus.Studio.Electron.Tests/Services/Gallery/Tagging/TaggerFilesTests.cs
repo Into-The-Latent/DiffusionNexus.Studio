@@ -106,7 +106,7 @@ public sealed class TaggerFilesTests : IDisposable
         Arrive(_model, "tagger_2.onnx", "the model");
 
         (await get.WaitAsync(PatientWaits.Guard)).Model.Should().Be(Path.Combine(Folder, "tagger_2.onnx"));
-        _log.Line("A file of the tagger is damaged and is fetched again.").Detail.Should().Contain("tagger.onnx");
+        _log.Line("A file of the tagger is damaged.").Detail.Should().Contain("tagger.onnx");
 
         // And the next run finds it there without a word to the queue.
         (await GetAsync()).Model.Should().Be(Path.Combine(Folder, "tagger_2.onnx"));
@@ -198,8 +198,7 @@ public sealed class TaggerFilesTests : IDisposable
         await stop.CancelAsync();
 
         await ((Func<Task>)(() => get.WaitAsync(PatientWaits.Guard))).Should().ThrowAsync<OperationCanceledException>();
-        _downloads.Calls.Should().BeEquivalentTo(_downloads.Current.Jobs.Select(j => ("Pause", j.Id)));
-        _downloads.Calls.Should().HaveCount(2);
+        _downloads.Calls.Where(c => c.Call == "Pause").Should().BeEquivalentTo(_downloads.Current.Jobs.Select(j => ("Pause", j.Id))).And.HaveCount(2);
         _log.Line("Fetching the tagger: stopped after *");
     }
 
