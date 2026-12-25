@@ -314,6 +314,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **The console in the shell** (#99, "The log" below): "Console" in the footer opens `ConsoleDrawer`, 250 px between `.body` and the footer, per
   window through `ConsolePanelState`. The page gets lower, nothing is covered. **Whatever is fixed to the window's lower edge adds
   `var(--console, 0px)` to its `bottom`** (the docked viewer, the toasts), and in a low window the sidebar scrolls.
+  - The footer's counts of warnings and errors are filled badges (#107; as coloured text the owner had not noticed them). CSS alone draws them,
+    the sign too (`::before`, with an empty spoken text): the button's text stays "1 warning".
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
   that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
@@ -345,6 +347,10 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Levels:** Error: what the user asked for failed. Warning: something did not work and Studio goes on. Info: a step the user would recognize.
   Debug: for finding a fault. **Never a line per file at Info:** one per batch or run, the refused ones listed in its detail (`LogText.List`
   cuts after 50). What is tried again and again (a save every 5 s, a picture per tile) says its first failure only (`FirstOfARow`).
+- **What a repeated look finds again and again is said when it changes, not per look** (#107): the Gallery looks at its folders at every focus of
+  the window, and a warning each would fill the console and let the footer's count climb by itself. Whoever looks remembers what it said last
+  (`GalleryList.SayUnread`): the same thing in another order or case is no change, a look that failed says nothing and forgets nothing, and one
+  Info says when it is over.
 - **No key gets in, by its value:** `LogSecrets` replaces every key `ApiKeys` handed out or was given, wherever it stands in message, detail or
   exception, also as an address or JSON writes it. `ApiKeys` and `ApiKeyCheck` cannot be made without it. Whoever gets a secret from anywhere
   else registers it first. An address is logged without its query all the same (`DownloadLog.WithoutQuery`).
@@ -589,6 +595,10 @@ index file, and reading writes nothing into them.
     lies directly in one of them is in no sub-folder. A file behind a link belongs to the folder the link lies in.
   - **A folder that cannot be read is never "empty"** (review round 1): a gallery folder goes into `NotReachable`, a folder inside one is
     counted in `FoldersNotRead`, and the page says both. A folder is read whole or not at all.
+    - **The page counts them and never names them** (#107): one line however many they are, or the paths push the pictures down. Its button leads to
+      "Gallery folders" in Settings (`GalleryPage.GalleryFoldersAddress`, the `id` of that section's heading), which lists them and can remove
+      the dead ones. The Console has the gallery folders' names as the detail of a warning, once per change ("The log"); of the folders inside
+      one, only the number is known.
   - A link (junction, symbolic link) is followed once, and never back into a gallery folder or above one, so nothing is read in
     circles. A folder Windows hides as its own (hidden and system: the Recycle Bin of a drive) is left out.
 - **The datasets' media parts are reused as they are:** a file is handed on as a `DatasetMedia`, and `DatasetMediaKeys`,
