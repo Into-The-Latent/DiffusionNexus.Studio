@@ -60,6 +60,147 @@ public sealed class GalleryListTests : IDisposable
         _log.NoMessageHolds("secret");
     }
 
+    // ---------- the log: the folders that could not be read (#107) ----------
+
+    /// <summary>A list whose looks find what the test says.</summary>
+    private GalleryList Finding(Func<GalleryRead> read) => new(_settings, _folders, _bin, _marks, _ => read(), logger: _log.For<GalleryList>());
+
+    private static GalleryRead Unread(int inside, params string[] folders) => new([], 0, 0, folders, inside, []);
+
+    private IEnumerable<LogLine> Warnings => _log.Log.Lines.Where(l => l.Level == LineLevel.Warning);
+
+    private const string AgainText = "Every gallery folder could be read again.";
+
+    [Fact]
+    public async Task FoldersThatCannotBeRead_AreAWarning_WithTheirPathsAsDetail()
+    {
+        await Finding(() => Unread(0, @"X:\secret one", @"X:\secret two")).RefreshAsync();
+
+        var line = _log.Line("2 gallery folders could not be read.");
+        line.Level.Should().Be(LineLevel.Warning);
+        line.Detail.Should().Be(string.Join('\n', @"X:\secret one", @"X:\secret two"));
+        _log.NoMessageHolds("secret");
+    }
+
+    [Fact]
+    public async Task OneFolder_IsSaidInTheSingular()
+    {
+        await Finding(() => Unread(0, @"X:\one")).RefreshAsync();
+
+        Warnings.Should().ContainSingle().Which.Message.Should().Be("1 gallery folder could not be read.");
+    }
+
+    [Fact]
+    public async Task FoldersInside_AreTheSecondSentence()
+    {
+        await Finding(() => Unread(2, @"X:\one")).RefreshAsync();
+        await Finding(() => Unread(1)).RefreshAsync();
+
+        Warnings.Select(l => (l.Message, l.Detail)).Should().Equal(
+            ("1 gallery folder could not be read. 2 folders inside the gallery folders could not be read.", @"X:\one"),
+            ("1 folder inside the gallery folders could not be read.", null));
+    }
+
+    // Every focus of the window is a look: a warning each would fill the console.
+    [Fact]
+    public async Task TheSameFolders_AreSaidOnce()
+    {
+        var list = Finding(() => Unread(1, @"X:\one", @"X:\two"));
+
+        for (var i = 0; i < 3; i++) await list.RefreshAsync();
+
+        Warnings.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AnotherOrderOrCase_IsTheSame()
+    {
+        var read = Unread(0, @"X:\one", @"X:\two");
+        var list = Finding(() => read);
+        await list.RefreshAsync();
+
+        read = Unread(0, @"X:\TWO", @"X:\ONE");
+        await list.RefreshAsync();
+
+        Warnings.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AChange_IsSaidAgain()
+    {
+        var read = Unread(0, @"X:\one");
+        var list = Finding(() => read);
+        await list.RefreshAsync();
+
+        read = Unread(0, @"X:\one", @"X:\two");
+        await list.RefreshAsync();
+        read = Unread(1, @"X:\one", @"X:\two");
+        await list.RefreshAsync();
+
+        Warnings.Select(l => l.Message).Should().Equal(
+            "1 gallery folder could not be read.",
+            "2 gallery folders could not be read.",
+            "2 gallery folders could not be read. 1 folder inside the gallery folders could not be read.");
+    }
+
+    [Fact]
+    public async Task AFailedLook_SaysNothingAndForgetsNothing()
+    {
+        var isBroken = false;
+        var list = Finding(() => isBroken ? throw new IOException("The disk is asleep.") : Unread(0, @"X:\one"));
+        await list.RefreshAsync();
+
+        isBroken = true;
+        (await list.RefreshAsync()).Error.Should().NotBeNull();
+        isBroken = false;
+        await list.RefreshAsync();
+
+        Warnings.Should().ContainSingle();
+        _log.Messages.Should().NotContain(AgainText);
+    }
+
+    [Fact]
+    public async Task WhenAllCanBeReadAgain_OneInfoSaysSo()
+    {
+        var read = Unread(0);
+        var list = Finding(() => read);
+        await list.RefreshAsync();
+        _log.Messages.Should().NotContain(AgainText, "nothing was said before");
+
+        read = Unread(0, @"X:\one");
+        await list.RefreshAsync();
+        read = Unread(0);
+        await list.RefreshAsync();
+        await list.RefreshAsync();
+
+        _log.Line(AgainText).Should().Match<LogLine>(l => l.Level == LineLevel.Info && l.Detail == null);
+        Warnings.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WithNoFolderSet_NothingIsSaid_AndTheNextOneIsWarnedAfresh()
+    {
+        var list = Finding(() => Unread(0, @"X:\one"));
+        await list.RefreshAsync();
+
+        _settings.Settings = GalleryFixture.SettingsWith();
+        (await list.RefreshAsync()).Status.Should().Be(GalleryStatus.NoFolders);
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
+        await list.RefreshAsync();
+
+        Warnings.Select(l => l.Message).Should().Equal("1 gallery folder could not be read.", "1 gallery folder could not be read.");
+        _log.Messages.Should().NotContain(AgainText);
+    }
+
+    [Fact]
+    public async Task ManyFolders_KeepTheirNumber_AndNoPathInTheMessage()
+    {
+        await Finding(() => Unread(0, [.. Enumerable.Range(1, 60).Select(i => $@"X:\secret {i}")])).RefreshAsync();
+
+        _log.Line("60 gallery folders could not be read.").Detail.Should().Contain(@"X:\secret 50").And.EndWith("… and 10 more");
+        _log.NoMessageHolds("secret");
+    }
+
     // The reason of each refusal was thrown away before.
     [Fact]
     public async Task Log_ADeletion_CountsAndSaysWhyEachWasRefused()
