@@ -482,8 +482,9 @@ public sealed class GalleryList : IGalleryList
     {
         if (state.NotReachable.Count == 0 && state.FoldersNotRead == 0)
         {
-            // With no folder set nothing could be read again: there is nothing to read.
-            if (_saidUnread is not null && state.Status != GalleryStatus.NoFolders) _log.Info("Every gallery folder could be read again.");
+            // "Now", not "again": the folder may have come back, or the user took it off the list (the note's button leads there). With no
+            // folder set there is nothing to read, and nothing is said.
+            if (_saidUnread is not null && state.Status != GalleryStatus.NoFolders) _log.Info("Every gallery folder can be read now.");
             _saidUnread = null;
             return;
         }

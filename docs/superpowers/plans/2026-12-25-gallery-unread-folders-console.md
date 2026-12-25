@@ -40,7 +40,7 @@ markup of `ConsoleFooterCell` stays.
   (compared without regard to case and order, `StringComparer.OrdinalIgnoreCase`) and `state.FoldersNotRead`. It starts as
   "nothing said". Only `LookAsync` uses it.
 - **D3. When a line is written** (after a look whose `state` is not null):
-  - Nothing unreadable now, something was said last: `Info("Every gallery folder could be read again.")`, and nothing is
+  - Nothing unreadable now, something was said last: `Info("Every gallery folder can be read now.")`, and nothing is
     remembered. Not when `state.Status == GalleryStatus.NoFolders`: then nothing is written and nothing is remembered.
   - Something unreadable now, and it differs from what was said last: one `Warning`, and it is remembered.
   - Otherwise nothing.
@@ -80,7 +80,7 @@ Each has its test in the task named.
 
 1. The same folders in another order or another case on the next look: no second warning (Task 1).
 2. A look that fails between two looks with the same unreadable folders: no second warning afterwards (Task 1).
-3. No folder set any more after a warning: no "could be read again" line; a folder that is unreadable later is warned afresh (Task 1).
+3. No folder set any more after a warning: no "can be read now" line; a folder that is unreadable later is warned afresh (Task 1).
 4. More unreadable folders than `LogText.List` shows (over 50): the message still holds the full number and no path (Task 1).
 5. The page's note for 1 and for 13 folders is the same single sentence and holds no path, also in NSFW mode (Task 2).
 
@@ -108,7 +108,7 @@ result the test decides (a `GalleryRead` with any `NotReachable` and `FoldersNot
   - `AChange_IsSaidAgain`: {A} then {A, B} → two Warnings, the second `"2 gallery folders …"`; then `FoldersNotRead` 0 → 1 with
     the same folders → a third.
   - `AFailedLook_SaysNothingAndForgetsNothing` (review focus 2): {A}, a look that throws, {A} → one Warning.
-  - `WhenAllCanBeReadAgain_OneInfoSaysSo`: {A} then none → one Info `"Every gallery folder could be read again."`; a further
+  - `WhenAllCanBeReadAgain_OneInfoSaysSo`: {A} then none → one Info `"Every gallery folder can be read now."`; a further
     look with none → still one. A first look with none → no such line.
   - `WithNoFolderSet_NothingIsSaid_AndTheNextOneIsWarnedAfresh` (review focus 3): {A}, then settings without any folder
     (`GalleryStatus.NoFolders`), then {A} again → two Warnings and no "again" line.

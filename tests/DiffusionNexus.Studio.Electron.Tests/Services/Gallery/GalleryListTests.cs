@@ -69,7 +69,7 @@ public sealed class GalleryListTests : IDisposable
 
     private IEnumerable<LogLine> Warnings => _log.Log.Lines.Where(l => l.Level == LineLevel.Warning);
 
-    private const string AgainText = "Every gallery folder could be read again.";
+    private const string AgainText = "Every gallery folder can be read now.";
 
     [Fact]
     public async Task FoldersThatCannotBeRead_AreAWarning_WithTheirPathsAsDetail()

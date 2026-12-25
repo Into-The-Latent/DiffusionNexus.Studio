@@ -61,7 +61,8 @@ existed, so it is too quiet.
   "13 gallery folders could not be read." and, when there are any, "2 folders inside the gallery folders could not be read.",
   both sentences in one line. The details are the paths of the gallery folders, one per line.
 - "Different" is the set of paths without regard to case or order, and the number of folders inside.
-- When everything could be read again after a warning, one Info: "Every gallery folder could be read again."
+- When nothing is unreadable any more after a warning, one Info: "Every gallery folder can be read now." It says "now", not
+  "again": the folder may have come back, or the user removed it from the list, which is where the note's button leads.
 - When no folder is set any more, nothing is said and the next unreadable folder is said afresh.
 - A look that failed as a whole says nothing about folders and forgets nothing.
 - The step's own line ("… done in 2.1 s (…, 13 folders not read)" with "Not read: …" in its details) stays as it is.
