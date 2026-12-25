@@ -347,10 +347,11 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Levels:** Error: what the user asked for failed. Warning: something did not work and Studio goes on. Info: a step the user would recognize.
   Debug: for finding a fault. **Never a line per file at Info:** one per batch or run, the refused ones listed in its detail (`LogText.List`
   cuts after 50). What is tried again and again (a save every 5 s, a picture per tile) says its first failure only (`FirstOfARow`).
-- **What a repeated look finds again and again is said when it changes, not per look** (#107): the Gallery looks at its folders at every focus of
-  the window, and a warning each would fill the console and let the footer's count climb by itself. Whoever looks remembers what it said last
-  (`GalleryList.SayUnread`): the same thing in another order or case is no change, a look that failed says nothing and forgets nothing, and one
-  Info says when it is over.
+- **What a repeated look finds again and again is said when it gets worse, not per look** (#107): the Gallery looks at its folders at every focus
+  of the window, and a warning each would fill the console and let the footer's count climb by itself. Whoever looks remembers what the last
+  look found (`GalleryList.SayUnread`): the same thing in another order or case is nothing new, **fewer than before is no warning** (review
+  round 1: removing dead folders one by one would count up), a look that failed says nothing and forgets nothing, and one Info says when it
+  is over, in words that are true however it ended ("… that is switched on can be read now": come back, removed or switched off).
 - **No key gets in, by its value:** `LogSecrets` replaces every key `ApiKeys` handed out or was given, wherever it stands in message, detail or
   exception, also as an address or JSON writes it. `ApiKeys` and `ApiKeyCheck` cannot be made without it. Whoever gets a secret from anywhere
   else registers it first. An address is logged without its query all the same (`DownloadLog.WithoutQuery`).
@@ -597,7 +598,7 @@ index file, and reading writes nothing into them.
     counted in `FoldersNotRead`, and the page says both. A folder is read whole or not at all.
     - **The page counts them and never names them** (#107): one line however many they are, or the paths push the pictures down. Its button leads to
       "Gallery folders" in Settings (`GalleryPage.GalleryFoldersAddress`, the `id` of that section's heading), which lists them and can remove
-      the dead ones. The Console has the gallery folders' names as the detail of a warning, once per change ("The log"); of the folders inside
+      the dead ones. The Console has the gallery folders' names as the detail of a warning, written when something new cannot be read ("The log"); of the folders inside
       one, only the number is known.
   - A link (junction, symbolic link) is followed once, and never back into a gallery folder or above one, so nothing is read in
     circles. A folder Windows hides as its own (hidden and system: the Recycle Bin of a drive) is left out.

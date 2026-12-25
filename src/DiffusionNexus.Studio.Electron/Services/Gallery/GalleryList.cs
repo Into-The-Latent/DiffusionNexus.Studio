@@ -109,7 +109,8 @@ public sealed class GalleryList : IGalleryList
     // The folders the last look read. Only the look itself uses it, and there is one at a time.
     private IReadOnlyList<string> _lastRead = [];
 
-    // What the log said last of folders that could not be read; null: nothing, or that all can be read again. Only the look itself uses it.
+    // What the last look could not read, as far as the log has said it; null: nothing, or the log said that all can be read. Only the look
+    // itself uses it.
     private (IReadOnlySet<string> Folders, int Inside)? _saidUnread;
 
     // Whether anybody ever wanted the list: before that, a change of the folders in the settings reads nothing.
@@ -475,24 +476,26 @@ public sealed class GalleryList : IGalleryList
             $"{LogText.Count(state.NotReachable.Count + state.FoldersNotRead, "folder", "folders")} not read");
 
     /// <summary>
-    /// A warning with the gallery folders that could not be read (#107), once per change: every focus of the window is a look, and one
-    /// each would fill the console.
+    /// A warning with the gallery folders that could not be read (#107), once for what is new: every focus of the window is a look, and
+    /// one each would fill the console.
     /// </summary>
     private void SayUnread(GalleryListState state)
     {
         if (state.NotReachable.Count == 0 && state.FoldersNotRead == 0)
         {
-            // "Now", not "again": the folder may have come back, or the user took it off the list (the note's button leads there). With no
-            // folder set there is nothing to read, and nothing is said.
-            if (_saidUnread is not null && state.Status != GalleryStatus.NoFolders) _log.Info("Every gallery folder can be read now.");
+            // "Switched on" and "now", not "again": the folder may have come back, or the user removed it or switched it off (the note's
+            // button leads there). With no folder set there is nothing to read, and nothing is said.
+            if (_saidUnread is not null && state.Status != GalleryStatus.NoFolders)
+                _log.Info("Every gallery folder that is switched on can be read now.");
             _saidUnread = null;
             return;
         }
 
-        if (_saidUnread is { } said && said.Inside == state.FoldersNotRead && said.Folders.SetEquals(state.NotReachable)) return;
-
+        // Fewer than before is no warning (review round 1): whoever removes dead folders one by one would see the footer's count climb
+        // with every step that makes it better. The look's own line has the number and the names each time.
+        var isWorse = _saidUnread is not { } said || state.FoldersNotRead > said.Inside || !state.NotReachable.All(said.Folders.Contains);
         _saidUnread = (state.NotReachable.ToHashSet(StringComparer.OrdinalIgnoreCase), state.FoldersNotRead);
-        _log.Warning(UnreadTextOf(state), LogText.List(state.NotReachable));
+        if (isWorse) _log.Warning(UnreadTextOf(state), LogText.List(state.NotReachable));
     }
 
     private static string UnreadTextOf(GalleryListState state) => string.Join(" ", new[]

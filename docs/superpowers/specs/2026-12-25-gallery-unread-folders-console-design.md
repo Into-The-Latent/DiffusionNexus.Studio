@@ -57,12 +57,14 @@ existed, so it is too quiet.
 
 **The Console** (`GalleryList`)
 
-- After a look that worked, one Warning when what could not be read is different from what was said last:
+- After a look that worked, one Warning when something is unreadable that the look before did not find so:
   "13 gallery folders could not be read." and, when there are any, "2 folders inside the gallery folders could not be read.",
   both sentences in one line. The details are the paths of the gallery folders, one per line.
-- "Different" is the set of paths without regard to case or order, and the number of folders inside.
-- When nothing is unreadable any more after a warning, one Info: "Every gallery folder can be read now." It says "now", not
-  "again": the folder may have come back, or the user removed it from the list, which is where the note's button leads.
+- "Something new" is a gallery folder that was not among the last look's (without regard to case or order), or more folders
+  inside than then. Fewer than before is no warning; the look's own line has the number and the names each time.
+- When nothing is unreadable any more after a warning, one Info: "Every gallery folder that is switched on can be read now."
+  It does not say "again": the folder may have come back, or the user removed it or switched it off, which is where the note's
+  button leads.
 - When no folder is set any more, nothing is said and the next unreadable folder is said afresh.
 - A look that failed as a whole says nothing about folders and forgets nothing.
 - The step's own line ("… done in 2.1 s (…, 13 folders not read)" with "Not read: …" in its details) stays as it is.
@@ -70,7 +72,7 @@ existed, so it is too quiet.
 **The footer** (`app.css`; the markup of `ConsoleFooterCell.razor` stays, and with it its texts and tests)
 
 - `.footer .con-count` is a filled badge: 16 px high in the 22 px footer, 8 px radius, bold 11 px. Warnings `#ffd68a` with
-  `#3a2a00` text, errors `#e5484d` with white text.
+  `#3a2a00` text, errors `#d13438` with white text.
 - A sign before the text, drawn by CSS so that the button's text stays "1 warning": "⚠" for warnings, "✖" for errors.
 - 6 px after "Console", 5 px between the two badges. On hover a little brighter. A click does what it did.
 
@@ -81,4 +83,25 @@ The exact CSS, the names of private fields, and how the tests are cut.
 ## The mockup
 
 `.superpowers/brainstorm/122-1798199279/content/gallery-note.html` (not in git). It was built from the real `app.css`; the
-badge values above are the mockup's.
+badge values above are the mockup's, except the red.
+
+## Review round 1 (2026-12-25)
+
+A fresh reviewer found no bug. What changed after it, and why:
+
+- **Fewer than before is no warning.** The plan's D3 said "differs". A user who removes 13 dead folders one by one (the bulk
+  button does not offer folders on a drive that is gone) would have got 13 warnings, each for a step that made it better.
+- **The Info says "that is switched on".** A dead folder that is switched off in Settings is still listed there as missing,
+  so "every gallery folder can be read" was untrue.
+- **Three tests more:** another folder of the same number is said (a look that compared numbers alone passed every test), fewer
+  is silent and what comes back is said, and a look that fails while it reads the favorites says and forgets nothing.
+- **The badge's red is `#d13438`,** not the mockup's `#e5484d`: white on it is 4.9 to 1 instead of 3.9.
+
+Left as they are, on purpose:
+
+- The warning is written inside the look's turn, where the step's own line already is (D1). The log only queues a line.
+- A very long download title can wrap the footer at 1,000 px. That was so before; the badges are a few pixels wider. Not this
+  issue's.
+
+Not proven by any test: that the window ends on "Gallery folders" after the button. Blazor scrolls to the heading once, after
+the first render of Settings, and the sections above it load later and grow. Only the running app shows which comes first.

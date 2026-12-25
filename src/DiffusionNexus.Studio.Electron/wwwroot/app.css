@@ -4764,8 +4764,9 @@ html, body {
     color: #3a2a00;
 }
 
+/* White on this red is 4.9 to 1 (review round 1); on the mockup's #e5484d it was 3.9, too little for 11 px. */
 .footer .con-count.err {
-    background: #e5484d;
+    background: #d13438;
     color: #fff;
 }
 

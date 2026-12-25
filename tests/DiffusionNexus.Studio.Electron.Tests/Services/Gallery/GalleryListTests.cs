@@ -69,7 +69,7 @@ public sealed class GalleryListTests : IDisposable
 
     private IEnumerable<LogLine> Warnings => _log.Log.Lines.Where(l => l.Level == LineLevel.Warning);
 
-    private const string AgainText = "Every gallery folder can be read now.";
+    private const string AllReadText = "Every gallery folder that is switched on can be read now.";
 
     [Fact]
     public async Task FoldersThatCannotBeRead_AreAWarning_WithTheirPathsAsDetail()
@@ -143,6 +143,46 @@ public sealed class GalleryListTests : IDisposable
             "2 gallery folders could not be read. 1 folder inside the gallery folders could not be read.");
     }
 
+    // Review round 1: a test of the number alone let a look that compares only the numbers pass.
+    [Fact]
+    public async Task AnotherFolder_OfTheSameNumber_IsSaid()
+    {
+        var read = Unread(0, @"X:\one");
+        var list = Finding(() => read);
+        await list.RefreshAsync();
+
+        read = Unread(0, @"X:\two");
+        await list.RefreshAsync();
+
+        Warnings.Select(l => l.Detail).Should().Equal(@"X:\one", @"X:\two");
+    }
+
+    // Review round 1: whoever removes dead folders one by one would see the footer's count climb with every step that makes it better.
+    [Fact]
+    public async Task FewerThanBefore_IsNoNewWarning_AndWhatComesBackIsOne()
+    {
+        var read = Unread(2, @"X:\one", @"X:\two");
+        var list = Finding(() => read);
+        await list.RefreshAsync();
+
+        read = Unread(2, @"X:\one");
+        await list.RefreshAsync();
+        read = Unread(1, @"X:\one");
+        await list.RefreshAsync();
+        Warnings.Should().ContainSingle("fewer folders, then fewer inside");
+        _log.Messages.Should().NotContain(AllReadText);
+
+        read = Unread(1, @"X:\one", @"X:\two");
+        await list.RefreshAsync();
+        read = Unread(2, @"X:\one", @"X:\two");
+        await list.RefreshAsync();
+
+        Warnings.Select(l => l.Message).Should().Equal(
+            "2 gallery folders could not be read. 2 folders inside the gallery folders could not be read.",
+            "2 gallery folders could not be read. 1 folder inside the gallery folders could not be read.",
+            "2 gallery folders could not be read. 2 folders inside the gallery folders could not be read.");
+    }
+
     [Fact]
     public async Task AFailedLook_SaysNothingAndForgetsNothing()
     {
@@ -156,16 +196,34 @@ public sealed class GalleryListTests : IDisposable
         await list.RefreshAsync();
 
         Warnings.Should().ContainSingle();
-        _log.Messages.Should().NotContain(AgainText);
+        _log.Messages.Should().NotContain(AllReadText);
+    }
+
+    // Review round 1: the look also fails after the folders were listed, when a favorites file cannot be read.
+    [Fact]
+    public async Task ALookWhoseFavoritesFail_SaysNothingAndForgetsNothing()
+    {
+        var read = Unread(0, @"X:\one");
+        var list = new GalleryList(_settings, _folders, _bin, _marks, _ => read,
+            readFavorites: _ => throw new IOException("The disk is asleep."), logger: _log.For<GalleryList>());
+        await list.RefreshAsync();
+
+        read = new GalleryRead([], 0, 0, [@"X:\one", @"X:\two"], 0, [new GalleryFavoriteList(@"X:\three", 1, DateTime.UtcNow)]);
+        (await list.RefreshAsync()).Error.Should().NotBeNull();
+        read = Unread(0, @"X:\one");
+        await list.RefreshAsync();
+
+        Warnings.Should().ContainSingle();
+        _log.Messages.Should().NotContain(AllReadText);
     }
 
     [Fact]
-    public async Task WhenAllCanBeReadAgain_OneInfoSaysSo()
+    public async Task WhenNothingIsUnreadableAnyMore_OneInfoSaysSo()
     {
         var read = Unread(0);
         var list = Finding(() => read);
         await list.RefreshAsync();
-        _log.Messages.Should().NotContain(AgainText, "nothing was said before");
+        _log.Messages.Should().NotContain(AllReadText, "nothing was said before");
 
         read = Unread(0, @"X:\one");
         await list.RefreshAsync();
@@ -173,7 +231,7 @@ public sealed class GalleryListTests : IDisposable
         await list.RefreshAsync();
         await list.RefreshAsync();
 
-        _log.Line(AgainText).Should().Match<LogLine>(l => l.Level == LineLevel.Info && l.Detail == null);
+        _log.Line(AllReadText).Should().Match<LogLine>(l => l.Level == LineLevel.Info && l.Detail == null);
         Warnings.Should().ContainSingle();
     }
 
@@ -189,7 +247,7 @@ public sealed class GalleryListTests : IDisposable
         await list.RefreshAsync();
 
         Warnings.Select(l => l.Message).Should().Equal("1 gallery folder could not be read.", "1 gallery folder could not be read.");
-        _log.Messages.Should().NotContain(AgainText);
+        _log.Messages.Should().NotContain(AllReadText);
     }
 
     [Fact]
