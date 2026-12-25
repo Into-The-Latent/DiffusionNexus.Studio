@@ -6733,7 +6733,8 @@ button.rp-title:hover {
 /* A real button beside the sentence, not words of it. */
 .ga-unblur-all,
 .ga-blur-again,
-.ga-open-dataset {
+.ga-open-dataset,
+.ga-folders {
     margin-left: 6px;
     padding: 2px 9px;
     border: 1px solid #444;
@@ -6747,7 +6748,8 @@ button.rp-title:hover {
 
 .ga-unblur-all:hover,
 .ga-blur-again:hover,
-.ga-open-dataset:hover {
+.ga-open-dataset:hover,
+.ga-folders:hover {
     border-color: #6a6a6a;
 }
 

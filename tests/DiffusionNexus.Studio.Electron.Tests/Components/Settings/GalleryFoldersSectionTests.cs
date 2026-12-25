@@ -1,6 +1,7 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Components.Pages.Gallery;
 using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
 using DiffusionNexus.Studio.Electron.Services;
 using FluentAssertions;
@@ -72,6 +73,11 @@ public class GalleryFoldersSectionTests : SettingsSectionContext
         cut.FindAll(".fl-mark").Should().BeEmpty();
         cut.FindAll(".gf-none").Should().BeEmpty();
     }
+
+    // The button in the Gallery's note (#107) leads to this heading.
+    [Fact]
+    public void TheHeading_HasTheIdTheGalleryLeadsTo() =>
+        RenderSection().Find("h2").Id.Should().Be(GalleryPage.GalleryFoldersAddress.Split('#')[1]);
 
     [Fact]
     public void NoFolders_SaysSo()

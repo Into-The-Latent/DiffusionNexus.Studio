@@ -153,7 +153,7 @@ internal static class GalleryWords
     public static string? CheckLeftText(PictureCheckProgress at) =>
         at.Left is { } left && left > TimeSpan.Zero ? $"about {DownloadText.Duration(left.TotalSeconds)} left" : null;
 
-    /// <summary>"2 of your gallery folders could not be read": the page's note goes on with their names, which no other text may say.</summary>
+    /// <summary>"2 of your gallery folders could not be read". Never with their names: those are in the Console and in Settings (#107).</summary>
     public static string NotReachableText(int folders) => $"{LibraryText.Number(folders)} of your gallery folders could not be read";
 
     /// <summary>"1 folder inside your gallery folders could not be read".</summary>
