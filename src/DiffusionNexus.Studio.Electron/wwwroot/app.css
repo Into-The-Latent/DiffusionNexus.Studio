@@ -4716,8 +4716,7 @@ html, body {
     flex: none;
 }
 
-.footer .con-cell,
-.footer .con-count {
+.footer .con-cell {
     height: 100%;
     padding: 0 8px;
     border: 0;
@@ -4727,12 +4726,7 @@ html, body {
     cursor: pointer;
 }
 
-.footer .con-count {
-    margin-left: -14px;
-}
-
-.footer .con-cell:hover,
-.footer .con-count:hover {
+.footer .con-cell:hover {
     background: #262626;
     color: #fff;
 }
@@ -4741,12 +4735,49 @@ html, body {
     color: #9fe3d9;
 }
 
+/* Filled badges (#107): as coloured text nobody noticed them. The margins take back a part of the footer's gap of 14 px. */
+.footer .con-count {
+    display: inline-flex;
+    align-items: center;
+    height: 16px;
+    margin-left: -8px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.footer .con-count + .con-count {
+    margin-left: -9px;
+}
+
+.footer .con-count:hover {
+    filter: brightness(1.1);
+}
+
 .footer .con-count.wrn {
-    color: #ffd68a;
+    background: #ffd68a;
+    color: #3a2a00;
 }
 
 .footer .con-count.err {
-    color: #ff9b9b;
+    background: #e5484d;
+    color: #fff;
+}
+
+/* The signs are drawn only: the button's text stays "1 warning", also for a screen reader. */
+.footer .con-count.wrn::before {
+    content: "⚠" / "";
+    margin-right: 4px;
+}
+
+.footer .con-count.err::before {
+    content: "✖" / "";
+    margin-right: 4px;
 }
 
 .console {
