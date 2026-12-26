@@ -550,3 +550,20 @@ drew during the 1.5 s is waited out as well. The interval is still measured from
 - Nine pictures that always fail at the top of the list need four passes until everything else is fetched (three per pass), and a pass
   needs an event or a start. Since S2 they warn once, not daily.
 - Passes that each give way after one or two pictures never reach three in a row and never warn. Each picture is noted all the same.
+
+### Review round 2 as built
+
+S1 to S7 and all tests named are built. What the section left open, or where the code says more:
+
+- **A picture that came sets the row of "gone" back,** also when it was not kept because its row went meanwhile: the server sent it.
+- **An ending that is no news does not use up the warning:** the next one that is news is said.
+- **The ending by ten "gone" warns in every pass that has new pictures.** A `Gone` is an answer about a picture, so it sets the one
+  `FirstOfARow` back (R4), and the tenth finds it set back. Under a picture server that answers 404 to everything each pass thus writes one
+  warning, for ten other pictures each time.
+- The own interval comes before the cooldown now, so `ACooldownOfTheApi_…` expects the two in that order.
+- `ThreeThatFailedBefore_…` and `OnePictureThatNeverGetsAnAnswer_…` are theories over the endings. Three tests are more than named: a failed
+  picture between the "gone" ones does not set their row back, a save finds the row of a picture that failed before, and
+  `ACallCancelledWhileItWaits_…` made the test's own delay follow its token.
+- `AKeptPictureBetweenThem_…` and `TwoThatFailedBeforeAndOneNewOne_Warn` passed before the change too: there was no ending by "gone" and no
+  silence to break. They hold the new rules from the other side.
+- `TwoCallsAtOnce_…` 100,000 times in one process: 55 failures before, none after.
