@@ -1110,6 +1110,18 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     checks a file under the job's stored name with no part beside it by the same rule (its hash, else its size) before the
     collision rule. "Not right now" never closes a hand-over or forgets a done job, at the start, on a retry or on an add.
     The add compares the recorded hash too when the size matches (two versions of a LoRA often have one size).
+    **Whichever look misses the file gives the same three answers** (#109, `NotRead`): the hash of a large file takes seconds
+    to read, and a drive that dropped out after the size was read was "gone", so the done job was forgotten and the file
+    fetched again. A new look at a job's file ends in `NotRead` too, never in "not its own" by itself. **Gone is only "not
+    there, its drive there, still not there"** (review round 1): a drive that comes back between the two questions said "not
+    there" and then "the drive is there", so the file is asked for once more after its drive; one that is there by then is read
+    again like a held one. **This narrows the gap and does not close it** (review round 2): a drive that comes back and drops out
+    again within the three questions is still "gone", and so may be a share whose "no such file" Windows remembers for some
+    seconds (not tried on a real share). No number of looks closes it; a job forgotten so is fetched again, nothing else.
+    Known gap in the collision rule, left as it is: `CollisionPolicy` takes a file whose hash cannot be read for a stranger's
+    without asking for the drive, in `MatchesAsync` and for the job's own name alike. No file is lost by it (a transfer never
+    writes over one); a drive that drops out for exactly that read and is back for the next look can give a second copy under
+    the next name. The queue looks at the job's own name with `CheckFileAsync` first, so there it is next to unreachable.
   - #53: the start's check of a file a kill left under the job's name has the same three answers: "not right now" fails the
     job with that sentence and keeps its name ("Try again" and the next start look again); it is never taken for a stranger's
     file. The collision rule looks at the job's own stored name first and never passes it over for a new one when its file

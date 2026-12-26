@@ -656,12 +656,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     {
         Disk("the job's file");
         if (SizeOf(path) is not { } size)
-        {
-            if (FileExists(path))
-                return (FileCheck.NotNow, InUse(path));
-
-            return Reachable(path) ? (FileCheck.NotOwn, null) : (FileCheck.NotNow, DriveMissing(path));
-        }
+            return NotRead(path);
 
         if (expectedSize is { } left && left != size)
             return (FileCheck.NotOwn, null);
@@ -669,11 +664,35 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         if (string.IsNullOrWhiteSpace(expectedSha256))
             return (FileCheck.Own, null);
 
+        // The same answer as for the size (#109): the hash of a large file takes seconds to read, and a drive that drops out
+        // meanwhile leaves no file to find. Called gone here, the done job was forgotten and the file fetched again.
         Disk("a file's hash");
         if (await CollisionPolicy.HashOfAsync(path, ct).ConfigureAwait(false) is not { } hash)
-            return FileExists(path) ? (FileCheck.NotNow, InUse(path)) : (FileCheck.NotOwn, null);
+            return NotRead(path);
 
         return string.Equals(hash, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase) ? (FileCheck.Own, null) : (FileCheck.NotOwn, null);
+    }
+
+    /// <summary>
+    /// The answer for a file whose size or hash could not be read: there but held by another program, not there on a drive that
+    /// is (gone), or not there because its drive is not. Whichever look misses the file asks all three.
+    /// </summary>
+    /// <remarks>
+    /// The file is asked for once more after its drive said it is there (review round 1 of #109): a drive that comes back between
+    /// the two questions said "not there" and then "the drive is there". Only "not there, drive there, still not there" is gone. A
+    /// file that is there by then is answered like a held one, which <see cref="CheckFileAsync(string, long?, string?, CancellationToken)"/>
+    /// reads again. It narrows the gap and does not close it: a drive that drops out once more before the last question is still
+    /// "gone" (review round 2), and no number of looks would change that.
+    /// </remarks>
+    private (FileCheck Check, string? Sentence) NotRead(string path)
+    {
+        if (FileExists(path))
+            return (FileCheck.NotNow, InUse(path));
+
+        if (!Reachable(path))
+            return (FileCheck.NotNow, DriveMissing(path));
+
+        return FileExists(path) ? (FileCheck.NotNow, InUse(path)) : (FileCheck.NotOwn, null);
     }
 
     /// <summary>A lone <c>.part.json</c> beside a file that is complete and the job's own: the transport's delete takes it.</summary>
