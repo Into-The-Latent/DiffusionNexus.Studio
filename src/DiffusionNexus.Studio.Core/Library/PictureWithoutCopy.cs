@@ -5,7 +5,8 @@ namespace DiffusionNexus.Studio.Core.Library;
 /// <param name="Url">
 /// The row's address as it was when the list was read. It names the picture together with the id: a library started over counts its ids from 1 again.
 /// </param>
-public sealed record PictureWithoutCopy(int PictureId, string Url, bool IsVideo);
+/// <param name="FailedBefore">A failure was noted on the row before, whatever its word: that it fails again is no news.</param>
+public sealed record PictureWithoutCopy(int PictureId, string Url, bool IsVideo, bool FailedBefore = false);
 
 /// <summary>Why a picture has no copy: the words noted on its row (30 characters at most), and how long each keeps it from being asked for again.</summary>
 public static class PictureCopyFailure
@@ -24,7 +25,7 @@ public static class PictureCopyFailure
     /// <summary>There was an answer, but not this picture: not allowed, sent elsewhere, an empty file.</summary>
     public const string Refused = "refused";
 
-    /// <summary>A fault of the server, or it took too long.</summary>
+    /// <summary>A fault of the server, no answer or one that broke off, too slow, or asked to wait.</summary>
     public const string NotNow = "not-now";
 
     /// <summary>It may be the surroundings and not the picture: a filter, a block page, a server that is ill.</summary>

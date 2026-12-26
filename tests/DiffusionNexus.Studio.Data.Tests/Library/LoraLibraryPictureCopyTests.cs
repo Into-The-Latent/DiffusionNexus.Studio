@@ -194,11 +194,11 @@ public class LoraLibraryPictureCopyTests : IAsyncLifetime
         await library.NotePictureCopyFailedAsync(picture, PictureCopyFailure.Gone);
 
         await SetAttemptedAsync(DateTimeOffset.UtcNow.AddDays(-31));
-        (await library.GetCardPicturesWithoutCopyAsync()).Should().Equal(picture);
+        (await library.GetCardPicturesWithoutCopyAsync()).Should().Equal(picture with { FailedBefore = true });
 
         // A failure of the old app that carries no date.
         await SetAttemptedAsync(null);
-        (await library.GetCardPicturesWithoutCopyAsync()).Should().Equal(picture);
+        (await library.GetCardPicturesWithoutCopyAsync()).Should().Equal(picture with { FailedBefore = true });
     }
 
     // It may have been the surroundings: a filter, a block page, a server that is ill.
@@ -217,7 +217,46 @@ public class LoraLibraryPictureCopyTests : IAsyncLifetime
         (await library.GetCardPicturesWithoutCopyAsync()).Should().BeEmpty();
 
         await SetAttemptedAsync(DateTimeOffset.UtcNow.AddHours(-25));
-        (await library.GetCardPicturesWithoutCopyAsync()).Should().Equal(picture);
+        (await library.GetCardPicturesWithoutCopyAsync()).Should().Equal(picture with { FailedBefore = true });
+    }
+
+    // The PC's clock was ahead when the failure was noted: the picture must not wait until that day has come and gone.
+    [Fact]
+    public async Task WithoutCopy_ListsADateInTheFutureAsDue()
+    {
+        var library = Library();
+        await library.AddDownloadedAsync(Lora(100, Loras, Picture("a.jpeg")));
+        await library.NotePictureCopyFailedAsync((await library.GetCardPicturesWithoutCopyAsync()).Single(), PictureCopyFailure.Gone);
+
+        await SetAttemptedAsync(DateTimeOffset.UtcNow.AddYears(1));
+
+        (await library.GetCardPicturesWithoutCopyAsync()).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WithoutCopy_SaysWhatFailedBefore()
+    {
+        var library = Library();
+        foreach (var page in new[] { 1, 2, 3 }) await library.AddDownloadedAsync(Lora(page, Loras, Picture($"{page}.jpeg")));
+        await SetFailedAsync("2.jpeg", PictureCopyFailure.NotNow, DateTimeOffset.UtcNow.AddDays(-2));
+        await SetFailedAsync("1.jpeg", "a word of the old app", DateTimeOffset.UtcNow.AddDays(-90));
+
+        (await library.GetCardPicturesWithoutCopyAsync()).Select(p => (Path.GetFileName(p.Url), p.FailedBefore)).Should().Equal(
+            ("3.jpeg", false), ("1.jpeg", true), ("2.jpeg", true));
+    }
+
+    // The mark says something about the list, not which row it is.
+    [Fact]
+    public async Task Save_AfterAFailure_FindsTheRow()
+    {
+        var library = Library();
+        await library.AddDownloadedAsync(Lora(100, Loras, Picture("a.jpeg")));
+        await SetFailedAsync("a.jpeg", PictureCopyFailure.NotNow, DateTimeOffset.UtcNow.AddDays(-2));
+        var picture = (await library.GetCardPicturesWithoutCopyAsync()).Single();
+
+        (await library.SavePictureCopyAsync(picture, Jpeg, JpegType)).Should().BeTrue();
+
+        (await RowAsync(picture.PictureId)).ThumbnailFailure.Should().BeNull();
     }
 
     // A picture that fails every time is tried after all the others, so it keeps nothing behind it.

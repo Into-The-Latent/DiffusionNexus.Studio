@@ -41,13 +41,17 @@ internal static class PictureCopies
         var now = DateTimeOffset.UtcNow;
         return rows
             .Where(r => LoraNsfwRules.IsWebImage(r.Url)
-                && (r.ThumbnailFailure is null || r.ThumbnailAttemptedAt is not { } tried || now - tried >= PictureCopyFailure.RetryAfter(r.ThumbnailFailure)))
+                && (r.ThumbnailFailure is null || IsDue(r.ThumbnailAttemptedAt, r.ThumbnailFailure, now)))
             .OrderBy(r => r.ThumbnailFailure is not null)
             .ThenBy(r => r.ThumbnailFailure is null ? DateTimeOffset.MinValue : r.ThumbnailAttemptedAt ?? DateTimeOffset.MinValue)
             .ThenByDescending(r => r.Id)
-            .Select(r => new PictureWithoutCopy(r.Id, r.Url, MediaKinds.IsVideoLike(r.MediaType, r.Url)))
+            .Select(r => new PictureWithoutCopy(r.Id, r.Url, MediaKinds.IsVideoLike(r.MediaType, r.Url), FailedBefore: r.ThumbnailFailure is not null))
             .ToList();
     }
+
+    /// <summary>A date in the future is no date: the PC's clock was ahead when it was noted.</summary>
+    private static bool IsDue(DateTimeOffset? tried, string failure, DateTimeOffset now) =>
+        tried is not { } at || at > now || now - at >= PictureCopyFailure.RetryAfter(failure);
 
     /// <summary>The file first, then the row that names it. False, and no file left, when there is no such row any more.</summary>
     public static async Task<bool> SaveAsync(
@@ -99,7 +103,7 @@ internal static class PictureCopies
     /// <summary>The row of that very picture, while it has no copy.</summary>
     private static IQueryable<ModelImage> WithoutCopy(StudioDbContext context, PictureWithoutCopy picture)
     {
-        var (id, url, _) = picture;
+        var (id, url) = (picture.PictureId, picture.Url);
         return context.ModelImages.Where(i => i.Id == id && i.Url == url && i.ThumbnailFile == null);
     }
 
