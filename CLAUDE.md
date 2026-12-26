@@ -537,15 +537,17 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     `LoraFolderChanges`. One at a time and at most one after it, as `StillLook`; a pass that sees another one owed ends after the
     picture it works on, so a LoRA that has just arrived does not wait behind an older library's hundreds. It never gives way before
     its first picture: under a stream of events nothing would be fetched.
-  - **Nothing ends a pass without a note** (review round 2): every answer but a kept picture is noted on its row, "no connection" and a
-    429 too. .NET says "no connection" also when a server closes the line for one address alone; without a note such a picture ends
-    every pass at its place and nothing below it is ever fetched.
+  - **No answer of Civitai ends a pass without a note** (review round 2): every answer but a kept picture is noted on its row, "no
+    connection" and a 429 too. .NET says "no connection" also when a server closes the line for one address alone; without a note such
+    a picture ends every pass at its place and nothing below it is ever fetched. The door throws nothing for an address either (review
+    round 3: an unreadable host name did). The one ending without a note is the library refusing the write (a full disk, a busy
+    database): that is about no picture.
   - **What ends a pass:** no connection or a 429 at once; three pictures in a row noted with a word of one day, because then it is the
-    surroundings; ten `gone` with no kept picture between them, because a picture server that answers 404 to everything must not cost
-    the library its next 30 days.
+    surroundings; ten `gone` or `too-large` with no kept picture between them, because a picture server that answers 404 to everything,
+    or sends every picture whole, must not cost the library its next 30 days.
   - **A warning is for news:** an ending warns only when one of the pictures that brought it about had not failed before
-    (`PictureWithoutCopy.FailedBefore`), and once until a picture comes (not until one is "gone": a server that answers 404 to
-    everything would warn at every pass). Else its "stopped" line is at Debug, as is
+    (`PictureWithoutCopy.FailedBefore`; a failure the old app noted counts as before), and once per run of Studio until a picture comes
+    (not until one is "gone": a server that answers 404 to everything would warn at every pass). Else its "stopped" line is at Debug, as is
     the line of a pass that gives way. The step's detail says for each picture that was noted its word, address and reason.
   - **Storing a copy raises no event.** The address an open page has serves the copy too (with the old token it is only not cached
     for good), and `CardsChanged` here would start the next pass for ever.
@@ -558,7 +560,10 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     A copy whose file was deleted from the thumbnail folder is not fetched again, as the import's thumbnails: the row still names it, and
     without a connection the card shows none. A LoRA that is downloaded again keeps its old picture rows and is not at the top of the
     list. While an import runs, a save may be refused by the database: the pass ends with one warning and the next one goes on.
-    Many pictures that always fail take several passes, three at a time, until everything else is fetched.
+    Many pictures that always fail take several passes until everything else is fetched: three at a time for a word of one day, one at a
+    time for no connection or a 429, ten for `gone` or `too-large`. A library whose pictures all failed in the old app warns of nothing
+    under a filter: none of it is news. One row whose write the database always refuses ends every pass at its place (no cause that hits
+    one row alone is known).
 - **Missing files** (`/lora-viewer/missing`): the cleanup removes rows from Studio's library, never a
   file on disk and nothing in the old app. A file on a drive that is not reachable right now is
   "unknown": it is neither flagged nor removed. So is a file under a junction or symbolic link whose

@@ -78,8 +78,22 @@ public sealed class CivitaiPreviewPictures(
         }
     }
 
-    private static bool IsOnThePictureServer([NotNullWhen(true)] string? address) =>
-        CivitaiSiteClient.IsPictureAddress(address) && string.Equals(new Uri(address!).IdnHost, PictureHost, StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Never throws (review round 3): .NET does, for a host name it cannot read as an international one, and an exception from here ended every
+    /// pass at that row without a note. An address that cannot be read is no address of the picture server.
+    /// </summary>
+    private static bool IsOnThePictureServer([NotNullWhen(true)] string? address)
+    {
+        try
+        {
+            return CivitaiSiteClient.IsPictureAddress(address)
+                && string.Equals(new Uri(address!).IdnHost, PictureHost, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
+    }
 
     private async Task WaitForTheTurnAsync(CancellationToken ct)
     {

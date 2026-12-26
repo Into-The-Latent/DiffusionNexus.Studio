@@ -28,8 +28,8 @@ public enum PreviewFetchOutcome
     RateLimited,
 
     /// <summary>
-    /// There was no answer at all. The picture is noted all the same: a server may close the connection for one address alone, or send it on to a
-    /// host that cannot be reached.
+    /// No answer that can be read: none at all, or one that ends before its headers are complete. The picture is noted all the same: a server may
+    /// close the connection for one address alone, or send it on to a host that cannot be reached.
     /// </summary>
     NoConnection,
 }

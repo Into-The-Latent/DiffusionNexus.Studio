@@ -23,7 +23,7 @@ public sealed class LoraPreviewCopiesTests : IDisposable
     private const string Unreachable = "Civitai's pictures could not be reached. The LoRA Viewer's pictures are fetched later.";
     private const string AskedToWait = "Civitai asked to wait. The LoRA Viewer's pictures are fetched later.";
     private const string ThreeInARow = "Civitai did not send three pictures in a row. The LoRA Viewer's pictures are fetched later.";
-    private const string TenGone = "Civitai says ten pictures in a row are gone. The LoRA Viewer's pictures are fetched later.";
+    private const string TenGone = "Civitai says ten pictures in a row are gone or too large. The LoRA Viewer's pictures are fetched later.";
     private const string NotKept = "A LoRA picture could not be kept on this PC. Studio tries again later.";
 
     private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
@@ -362,6 +362,22 @@ public sealed class LoraPreviewCopiesTests : IDisposable
         stopped.Level.Should().Be(LineLevel.Info);
         stopped.Message.Should().Contain("(10 could not be fetched)");
         _log.NoMessageHolds("why");
+    }
+
+    // Review round 3: a picture server that sends every picture whole, not small. Up to 4 MB are read for each: ten, not the library.
+    [Fact]
+    public async Task TenTooLargeInARow_EndThePass_AsTenGoneDo()
+    {
+        int[] all = [.. Enumerable.Range(1, 30)];
+        Missing(all);
+        _pictures.Answer(PreviewFetchOutcome.TooLarge, all);
+        _pictures.Answer(PreviewFetchOutcome.Gone, 4, 7);
+
+        await _copies.RunAsync();
+
+        Fetches.Should().HaveCount(10);
+        _noted.Select(n => n.Item2).Should().OnlyContain(word => word == "too-large" || word == "gone").And.HaveCount(10);
+        Warnings.Should().ContainSingle().Which.Message.Should().Be(TenGone);
     }
 
     [Fact]

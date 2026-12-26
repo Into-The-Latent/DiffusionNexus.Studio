@@ -34,8 +34,9 @@ public interface ILoraPreviewCopies
 /// One pass at a time, and at most one after it, however many changes arrive meanwhile. A pass that sees that another one is owed ends after the
 /// picture it works on: the list is newest first, so a LoRA that has just arrived does not wait behind the hundreds of an older library.
 /// <para>
-/// <b>Nothing ends a pass without a note on its picture</b> (review round 2). What is noted is tried last the next time, so no picture can end every
-/// pass at its place and keep all those behind it from being asked for.
+/// <b>No answer of Civitai ends a pass without a note on its picture</b> (review round 2). What is noted is tried last the next time, so no picture
+/// can end every pass at its place and keep all those behind it from being asked for. The one thing that ends a pass without a note is the library
+/// refusing the write itself (a full disk, a busy database): that is about no picture, and the next pass begins where this one stood.
 /// </para>
 /// </remarks>
 public sealed class LoraPreviewCopies(
@@ -50,8 +51,8 @@ public sealed class LoraPreviewCopies(
     internal const int GiveUpAfter = 3;
 
     /// <summary>
-    /// After this many pictures that are gone, with none kept between them, a pass ends: a picture server that answers 404 to everything costs ten
-    /// pictures their next 30 days, not the library.
+    /// After this many pictures that are gone or too large, with none kept between them, a pass ends: a picture server that answers 404 to everything,
+    /// or sends every picture whole (review round 3), costs ten pictures their next 30 days, not the library.
     /// </summary>
     internal const int GoneInARow = 10;
 
@@ -211,7 +212,7 @@ public sealed class LoraPreviewCopies(
             else inARow.Clear();
 
             if (word is null) goneInARow.Clear();
-            else if (word == PictureCopyFailure.Gone) goneInARow.Add(miss);
+            else if (word is PictureCopyFailure.Gone or PictureCopyFailure.TooLarge) goneInARow.Add(miss);
 
             if (inARow.Count == GiveUpAfter)
             {
@@ -221,7 +222,7 @@ public sealed class LoraPreviewCopies(
 
             if (goneInARow.Count == GoneInARow)
             {
-                GiveUp("Civitai says ten pictures in a row are gone. The LoRA Viewer's pictures are fetched later.", goneInARow);
+                GiveUp("Civitai says ten pictures in a row are gone or too large. The LoRA Viewer's pictures are fetched later.", goneInARow);
                 return;
             }
         }

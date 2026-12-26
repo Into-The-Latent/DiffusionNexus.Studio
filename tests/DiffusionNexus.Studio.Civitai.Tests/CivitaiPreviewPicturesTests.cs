@@ -230,6 +230,20 @@ public sealed class CivitaiPreviewPicturesTests
         _calls.Should().BeEmpty();
     }
 
+    // Review round 3: .NET throws for a host name it cannot read as an international one. Thrown on, it ended every pass at that row.
+    [Theory]
+    [InlineData("https://xn--\u00e4.civitai.com/a.jpeg")]
+    [InlineData("https://image.civitai.com:99999/a.jpeg")]
+    [InlineData("not an address")]
+    [InlineData("")]
+    public async Task AnAddressThatCannotBeRead_IsNotCivitai_AndThrowsNothing(string address)
+    {
+        (await _pictures.FetchAsync(address, isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.NotCivitai);
+        (await _pictures.FetchAsync(address, isVideo: true)).Outcome.Should().Be(PreviewFetchOutcome.NotCivitai);
+
+        _calls.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(404, PreviewFetchOutcome.Gone)]
     [InlineData(410, PreviewFetchOutcome.Gone)]

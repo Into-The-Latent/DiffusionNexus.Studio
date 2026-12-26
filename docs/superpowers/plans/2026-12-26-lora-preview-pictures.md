@@ -567,3 +567,28 @@ S1 to S7 and all tests named are built. What the section left open, or where the
 - `AKeptPictureBetweenThem_…` and `TwoThatFailedBeforeAndOneNewOne_Warn` passed before the change too: there was no ending by "gone" and no
   silence to break. They hold the new rules from the other side.
 - `TwoCallsAtOnce_…` 100,000 times in one process: 55 failures before, none after.
+
+## Review round 3 (2026-12-26): nothing that stops a merge
+
+A third fresh reviewer ran HEAD `dab5ac6`: the real library on SQLite, the real service, door, pacer, cooldown and site client, loopback
+sockets, 29 kinds of answer for one bad picture on top of 100, 40 passes each. Round 2's two important findings are closed by measurement:
+after two passes the other 99 were kept for every kind of answer, each bad picture is noted, and the two test classes ran 200 times each
+(and every case 1,000 times in one process) without a failure. No important finding; five small ones.
+
+**Fixed by the planner**
+
+- An address whose host .NET cannot read as an international name (`UriFormatException` from `IdnHost`) threw out of the door before its
+  `try`, and ended every pass at that row without a note. `IsOnThePictureServer` throws nothing now: such an address is `NotCivitai`.
+  `AnAddressThatCannotBeRead_IsNotCivitai_AndThrowsNothing` failed before.
+- `too-large` counts in the row of ten with `gone`: a picture server that sends every picture whole had every picture asked for in one
+  pass, up to 4 MB read each. `TenTooLargeInARow_EndThePass_AsTenGoneDo`. The message names both.
+- Sentences in `CLAUDE.md` and the comments that said more than is so: how many pictures a pass gives up on (three, one or ten, by the
+  ending), that the library refusing a write ends a pass without a note, that the warning is once per run of Studio, and what
+  `NoConnection` covers.
+
+**Left as it is, and written down in `CLAUDE.md`**
+
+- One row whose save or note the database always refuses ends every pass at its place. No cause that hits one row alone is known; what
+  hits all rows (a full disk, a busy database) passes, and the next pass goes on.
+- A library whose pictures all failed in the old app warns of nothing under a filter: by S2 none of it is news.
+- Scattered pictures that always draw a 429 or no answer each end their pass, so the rest fills up over as many passes.
