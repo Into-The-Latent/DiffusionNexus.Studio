@@ -255,11 +255,12 @@ public sealed class CivitaiPreviewPicturesTests
     }
 
     [Fact]
-    public async Task ABrokenConnection_IsNoConnection()
+    public async Task AnAnswerThatBreaksOff_IsFailed_NotNoConnection()
     {
+        // Noted for a day and tried last: as "no connection" one such picture would end every pass at its place.
         _site.Throws = new IOException("reset");
 
-        (await _pictures.FetchAsync(Still, isVideo: false)).Should().Be(new PreviewFetch(PreviewFetchOutcome.NoConnection, null, "reset"));
+        (await _pictures.FetchAsync(Still, isVideo: false)).Should().Be(new PreviewFetch(PreviewFetchOutcome.Failed, null, "reset"));
     }
 
     [Fact]

@@ -475,5 +475,8 @@ R1 to R5, the other fixes and all tests named are built. Of the first "As built"
   API drew, and its own 429 leaves it as it was.
 - `AGonePictureBetweenTwoThatFailed_SetsTheRowBack` is a theory over the four answers that set the row back.
 - The flush to the disk has no test: a power cut cannot be played in one.
-- **Known limit:** one picture whose connection breaks off every time (an `IOException`, so `NoConnection`) ends every pass at its place and is
-  noted nowhere; what stands below it in the list is not fetched for as long as that lasts.
+- **Changed after the fix round (the planner, 2026-12-26):** an answer that breaks off (an `IOException` while the bytes come) is `Failed`,
+  not `NoConnection` as R1's table says. As `NoConnection` one picture whose connection breaks off every time ended every pass at its place
+  and was noted nowhere, so nothing below it was ever fetched: the fault of finding 2 again, smaller. `NoConnection` is now only "no answer
+  at all" (an `HttpRequestException` without a status). When the line is really down, one picture is noted `not-now` for a day and the next
+  one ends the pass.

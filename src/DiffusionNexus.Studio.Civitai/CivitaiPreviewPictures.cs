@@ -62,7 +62,10 @@ public sealed class CivitaiPreviewPictures(
         }
         catch (IOException ex)
         {
-            return new PreviewFetch(PreviewFetchOutcome.NoConnection, Reason: ex.Message);
+            // The answer had begun and broke off: that is about this picture as much as about the line. As "no connection" it would
+            // be noted nowhere and end every pass at this picture, with everything below it waiting (review round 1). When the line
+            // is really down, the next picture gets no answer at all, and that ends the pass.
+            return new PreviewFetch(PreviewFetchOutcome.Failed, Reason: ex.Message);
         }
         catch (InvalidOperationException ex)
         {

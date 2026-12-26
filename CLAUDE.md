@@ -538,7 +538,9 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     picture it works on, so a LoRA that has just arrived does not wait behind an older library's hundreds.
   - **What ends a pass:** no connection or a 429 at once, and nothing is noted; three pictures in a row noted with a word of one day,
     because then it is the surroundings. One warning for all of these until a picture comes or is really gone. The step's detail
-    says for each picture that was noted its word, address and reason.
+    says for each picture that was noted its word, address and reason. **"No connection" is no answer at all, and nothing else:** an
+    answer that breaks off is `not-now`. **Whatever ends a pass without a note must not be about one picture,** or that picture ends
+    every pass at its place and nothing below it is ever fetched.
   - **Storing a copy raises no event.** The address an open page has serves the copy too (with the old token it is only not cached
     for good), and `CardsChanged` here would start the next pass for ever.
   - **Nothing of it runs in a constructor:** only `Start()`, called by `Program.cs` alone, subscribes and asks.
