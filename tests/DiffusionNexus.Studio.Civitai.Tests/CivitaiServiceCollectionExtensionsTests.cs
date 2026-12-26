@@ -2,6 +2,7 @@ using System.Reflection;
 using DiffusionNexus.Studio.Civitai;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Civitai.Tests;
@@ -108,6 +109,24 @@ public sealed class CivitaiServiceCollectionExtensionsTests
         GetPrivateField(interactive, "_cache").Should().BeSameAs(GetPrivateField(background, "_cache"),
             "both lanes must share one cache — otherwise the same model page is fetched twice, once " +
             "per lane");
+    }
+
+    // #51: a 429 a picture draws pauses the gateway, and the pictures wait behind every other request.
+    [Fact]
+    public async Task ThePreviewPictures_ShareThePacerAndTheCooldownOfTheGateway()
+    {
+        var pacer = new Mock<ICivitaiRequestPacer>();
+        var site = new Mock<ICivitaiSiteClient>();
+        site.Setup(s => s.DownloadImageAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("too many", null, System.Net.HttpStatusCode.TooManyRequests));
+        using var provider = new ServiceCollection().AddStudioCivitai().AddSingleton(pacer.Object).AddSingleton(site.Object).BuildServiceProvider();
+
+        var pictures = provider.GetRequiredService<ICivitaiPreviewPictures>();
+        await pictures.FetchAsync("https://image.civitai.com/x/guid/original=true/1.jpeg", isVideo: false);
+
+        pictures.Should().BeSameAs(provider.GetRequiredService<ICivitaiPreviewPictures>());
+        pacer.Verify(p => p.WaitAsync(CivitaiApiGateway.BackgroundInterval, It.IsAny<CancellationToken>()), Times.Once);
+        provider.GetRequiredService<CivitaiRateLimitCooldown>().IntervalMultiplier.Should().Be(2);
     }
 
     /// <summary>
