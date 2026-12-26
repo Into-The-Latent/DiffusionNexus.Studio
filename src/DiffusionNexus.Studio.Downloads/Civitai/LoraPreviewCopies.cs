@@ -33,6 +33,10 @@ public interface ILoraPreviewCopies
 /// <remarks>
 /// One pass at a time, and at most one after it, however many changes arrive meanwhile. A pass that sees that another one is owed ends after the
 /// picture it works on: the list is newest first, so a LoRA that has just arrived does not wait behind the hundreds of an older library.
+/// <para>
+/// <b>Nothing ends a pass without a note on its picture</b> (review round 2). What is noted is tried last the next time, so no picture can end every
+/// pass at its place and keep all those behind it from being asked for.
+/// </para>
 /// </remarks>
 public sealed class LoraPreviewCopies(
     ILoraLibrary library, IStudioDatabase database, LoraFolderChanges folders, ICivitaiPreviewPictures pictures,
@@ -44,6 +48,12 @@ public sealed class LoraPreviewCopies(
     /// no better.
     /// </summary>
     internal const int GiveUpAfter = 3;
+
+    /// <summary>
+    /// After this many pictures that are gone, with none kept between them, a pass ends: a picture server that answers 404 to everything costs ten
+    /// pictures their next 30 days, not the library.
+    /// </summary>
+    internal const int GoneInARow = 10;
 
     private readonly ILogger _log = logger ?? NullLogger<LoraPreviewCopies>.Instance;
     private readonly Lock _gate = new();
@@ -163,60 +173,72 @@ public sealed class LoraPreviewCopies(
 
     private async Task FetchAsync(IReadOnlyList<PictureWithoutCopy> missing, Found found, LogStep step)
     {
-        var inARow = new List<string>();
-        foreach (var picture in missing)
+        var inARow = new List<Miss>();
+        var goneInARow = new List<Miss>();
+        for (var i = 0; i < missing.Count; i++)
         {
-            if (IsAnotherOwed())
+            // Never before the first picture: under a stream of events every pass is followed by another one, and nothing would be fetched.
+            if (i > 0 && IsAnotherOwed())
             {
                 // That one begins with a new list, in which these are again.
-                step.Stopped(found.Counts, found.Detail);
+                step.Stopped(found.Counts, found.Detail, LogLevel.Debug);
                 return;
             }
 
+            var picture = missing[i];
             var fetch = await pictures.FetchAsync(picture.Url, picture.IsVideo, _life.Token).ConfigureAwait(false);
+            var (word, reason) = await KeepAsync(picture, fetch, found).ConfigureAwait(false);
+            _keeps.Worked();
 
-            // Neither is about this picture: nothing is noted, and the next one would fare the same.
+            var miss = new Miss(IsNews: !picture.FailedBefore, reason ?? word);
             if (fetch.Outcome == PreviewFetchOutcome.NoConnection)
             {
-                GiveUp("Civitai's pictures could not be reached. The LoRA Viewer's pictures are fetched later.", fetch.Reason);
+                GiveUp("Civitai's pictures could not be reached. The LoRA Viewer's pictures are fetched later.", [miss]);
                 return;
             }
 
             if (fetch.Outcome == PreviewFetchOutcome.RateLimited)
             {
-                GiveUp("Civitai asked to wait. The LoRA Viewer's pictures are fetched later.", fetch.Reason);
+                GiveUp("Civitai asked to wait. The LoRA Viewer's pictures are fetched later.", [miss]);
                 return;
             }
-
-            var (word, reason) = await KeepAsync(picture, fetch, found).ConfigureAwait(false);
-            _keeps.Worked();
 
             // An answer about the picture itself: Civitai is there and nothing stands between.
             if (word is null or PictureCopyFailure.Gone) _answers.Worked();
 
-            if (!PictureCopyFailure.MayPass(word))
-            {
-                inARow.Clear();
-                continue;
-            }
+            if (PictureCopyFailure.MayPass(word)) inARow.Add(miss);
+            else inARow.Clear();
 
-            inARow.Add(reason ?? word!);
+            if (word is null) goneInARow.Clear();
+            else if (word == PictureCopyFailure.Gone) goneInARow.Add(miss);
+
             if (inARow.Count == GiveUpAfter)
             {
-                GiveUp("Civitai did not send three pictures in a row. The LoRA Viewer's pictures are fetched later.", LogText.List(inARow));
+                GiveUp("Civitai did not send three pictures in a row. The LoRA Viewer's pictures are fetched later.", inARow);
+                return;
+            }
+
+            if (goneInARow.Count == GoneInARow)
+            {
+                GiveUp("Civitai says ten pictures in a row are gone. The LoRA Viewer's pictures are fetched later.", goneInARow);
                 return;
             }
         }
 
         step.Done(found.Counts, found.Detail);
 
-        void GiveUp(string message, string? why)
+        void GiveUp(string message, List<Miss> because)
         {
-            var isFirst = _answers.Failed();
-            if (isFirst) _log.Warning(message, why);
-            step.Stopped(found.Counts, found.Detail, isFirst ? LogLevel.Information : LogLevel.Debug);
+            // Pictures that have failed before fail again: no news, and nothing that a later warning would repeat.
+            var isSaid = because.Any(m => m.IsNews) && _answers.Failed();
+            if (isSaid) _log.Warning(message, LogText.List(because.Select(m => m.Why).OfType<string>()));
+            step.Stopped(found.Counts, found.Detail, isSaid ? LogLevel.Information : LogLevel.Debug);
         }
     }
+
+    /// <summary>A picture that did not come.</summary>
+    /// <param name="IsNews">It had not failed before.</param>
+    private readonly record struct Miss(bool IsNews, string? Why);
 
     /// <summary>Keeps the picture, or notes on its row why there is none.</summary>
     /// <returns>The word that was noted and the reason; null when a picture came.</returns>
