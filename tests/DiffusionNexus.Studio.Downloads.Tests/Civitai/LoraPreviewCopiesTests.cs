@@ -427,13 +427,32 @@ public sealed class LoraPreviewCopiesTests : IDisposable
         _log.Log.Lines.Where(l => l.Message.Contains("stopped after")).Select(l => l.Level).Should().Equal(LineLevel.Info, LineLevel.Debug, LineLevel.Debug);
     }
 
+    // A server that answers 404 to everything ends every pass by ten "gone": said once, not at every pass.
+    [Fact]
+    public async Task TenGoneInARow_PassAfterPass_WarnOnce()
+    {
+        int[] all = [.. Enumerable.Range(1, 30)];
+        _pictures.Answer(PreviewFetchOutcome.Gone, all);
+        Missing(all);
+        await _copies.RunAsync();
+        Missing([.. all.Skip(10)]);
+        await _copies.RunAsync();
+        Missing([.. all.Skip(20)]);
+        await _copies.RunAsync();
+
+        Fetches.Should().HaveCount(30);
+        Warnings.Should().ContainSingle().Which.Message.Should().Be(TenGone);
+        _log.Log.Lines.Where(l => l.Message.Contains("stopped after")).Select(l => l.Level).Should().Equal(LineLevel.Info, LineLevel.Debug, LineLevel.Debug);
+    }
+
+    // Only a picture that came says that all is well again: "gone" is what such a server says to everything.
     [Theory]
     [InlineData(PreviewFetchOutcome.Fetched, true)]
-    [InlineData(PreviewFetchOutcome.Gone, true)]
+    [InlineData(PreviewFetchOutcome.Gone, false)]
     [InlineData(PreviewFetchOutcome.NotCivitai, false)]
     [InlineData(PreviewFetchOutcome.TooLarge, false)]
     [InlineData(PreviewFetchOutcome.Refused, false)]
-    public async Task AfterAPassThatGotAnAnswerAboutAPicture_ItWarnsAgain(PreviewFetchOutcome between, bool warnsAgain)
+    public async Task AfterAPassThatGotAPicture_ItWarnsAgain(PreviewFetchOutcome between, bool warnsAgain)
     {
         _pictures.Answer(PreviewFetchOutcome.NoConnection, 1);
         Missing(1);

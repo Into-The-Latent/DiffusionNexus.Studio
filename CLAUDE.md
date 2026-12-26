@@ -544,7 +544,8 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     surroundings; ten `gone` with no kept picture between them, because a picture server that answers 404 to everything must not cost
     the library its next 30 days.
   - **A warning is for news:** an ending warns only when one of the pictures that brought it about had not failed before
-    (`PictureWithoutCopy.FailedBefore`), and once until a picture comes or is really gone. Else its "stopped" line is at Debug, as is
+    (`PictureWithoutCopy.FailedBefore`), and once until a picture comes (not until one is "gone": a server that answers 404 to
+    everything would warn at every pass). Else its "stopped" line is at Debug, as is
     the line of a pass that gives way. The step's detail says for each picture that was noted its word, address and reason.
   - **Storing a copy raises no event.** The address an open page has serves the copy too (with the old token it is only not cached
     for good), and `CardsChanged` here would start the next pass for ever.

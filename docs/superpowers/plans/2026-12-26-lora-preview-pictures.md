@@ -557,9 +557,9 @@ S1 to S7 and all tests named are built. What the section left open, or where the
 
 - **A picture that came sets the row of "gone" back,** also when it was not kept because its row went meanwhile: the server sent it.
 - **An ending that is no news does not use up the warning:** the next one that is news is said.
-- **The ending by ten "gone" warns in every pass that has new pictures.** A `Gone` is an answer about a picture, so it sets the one
-  `FirstOfARow` back (R4), and the tenth finds it set back. Under a picture server that answers 404 to everything each pass thus writes one
-  warning, for ten other pictures each time.
+- **Changed after the fix round (the planner, 2026-12-26): only a picture that came sets the one warning back,** not a `Gone` as R4 says.
+  As built first, a `Gone` set the `FirstOfARow` back, so the tenth "gone" found it set back: under a picture server that answers 404 to
+  everything each pass wrote a warning, for ten other pictures each time. `TenGoneInARow_PassAfterPass_WarnOnce` holds it.
 - The own interval comes before the cooldown now, so `ACooldownOfTheApi_…` expects the two in that order.
 - `ThreeThatFailedBefore_…` and `OnePictureThatNeverGetsAnAnswer_…` are theories over the endings. Three tests are more than named: a failed
   picture between the "gone" ones does not set their row back, a save finds the row of a picture that failed before, and

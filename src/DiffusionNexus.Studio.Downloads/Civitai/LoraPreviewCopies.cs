@@ -203,8 +203,9 @@ public sealed class LoraPreviewCopies(
                 return;
             }
 
-            // An answer about the picture itself: Civitai is there and nothing stands between.
-            if (word is null or PictureCopyFailure.Gone) _answers.Worked();
+            // Only a picture that came says that all is well again. Not a "gone": under a picture server that answers 404 to everything,
+            // each pass ends by ten of them, and each would warn anew (review round 2).
+            if (word is null) _answers.Worked();
 
             if (PictureCopyFailure.MayPass(word)) inARow.Add(miss);
             else inARow.Clear();
