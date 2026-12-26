@@ -480,3 +480,73 @@ R1 to R5, the other fixes and all tests named are built. Of the first "As built"
   and was noted nowhere, so nothing below it was ever fetched: the fault of finding 2 again, smaller. `NoConnection` is now only "no answer
   at all" (an `HttpRequestException` without a status). When the line is really down, one picture is noted `not-now` for a day and the next
   one ends the pass.
+
+## Review round 2: what changes (decided 2026-12-26)
+
+A second fresh reviewer ran HEAD `93a1a18` with real sockets, the real site client, door, pacer and service. Round 1's findings 1, 3 and 4
+are closed by measurement (three requests per pass under a server that refuses everything; a user's call held back by its own interval
+alone; a 429 of the picture server touches nothing else). Finding 2 is only partly closed, and one new test is unsteady.
+
+**What was wrong**
+
+1. **Important.** An `HttpRequestException` without a status is not always the line: .NET throws it too when the server closes the
+   connection without an answer for one address, and when the host a picture is sent on to cannot be reached. Such a picture, and one that
+   always draws a 429, ended every pass at its place and was noted nowhere: 0 of 99 pictures below it were kept in 40 passes.
+2. **Important.** `TwoCallsAtOnce_GoOutOneAfterTheOther` records from two threads into a plain list: 182 failures in 100,000 runs. The
+   owner's build script stops at any failed test.
+3. Small: a library that is complete but for three pictures that always fail warned at every day's first start, though nothing was cut short.
+4. Small: a pass gave way before its first picture, so a steady stream of events fetched nothing, with an Info line each time.
+5. Small: the door looked at the cooldown before its own 1.5 s wait and not after it: a picture still went out into a cooldown the API drew meanwhile.
+6. Small: a noted date in the future (a PC clock that was ahead) left a picture alone until that date plus its day or 30 days.
+7. Small: two sentences (`ICivitaiPreviewPictures`: "or it broke off"; `CLAUDE.md`: the folders' change is a next try too).
+8. Not a finding, but what is left of round 1's first: a server that answers **404 to everything** has every picture asked for in one pass
+   and noted `gone` for 30 days.
+
+**S1. Nothing ends a pass without a note** (replaces "notes nothing" in R1's table and R4). `NoConnection` and `RateLimited` note `not-now`
+on the picture they came for, and then end the pass at once as before. So **every answer but a kept picture is noted on its row**, and no
+picture can stand in the way twice: it is tried last, a day later. A start without a connection costs one picture one day.
+
+**S2. A warning is for news.** `PictureWithoutCopy` gets a fourth value, `bool FailedBefore = false`: a failure was noted on the row before
+(any word, the old app's too); `PictureCopies.ListAsync` sets it. Every ending of R4 and S3 warns only when at least one of the pictures
+that brought it about has `FailedBefore` false. Otherwise the pass ends with its "stopped" line at Debug and no warning: three pictures that
+fail every day are no news. The one `FirstOfARow` stays as it is on top of that.
+
+**S3. Ten "gone" in a row end a pass too** (`LoraPreviewCopies.GoneInARow = 10`): ten answers `Gone` with no kept picture between them.
+The ten stay noted for their 30 days; the rest is not asked. The message: "Civitai says ten pictures in a row are gone. The LoRA Viewer's
+pictures are fetched later." So a picture server that answers 404 to everything (another address scheme, say) costs ten pictures per pass,
+not the library. Only a kept picture sets this row back.
+
+**S4. A pass gives way only after it asked for one picture,** and its "stopped" line for that is at Debug: under a stream of events every
+pass still gets one picture further, and the console is not filled.
+
+**S5. The door's order is: its own interval, then the cooldown, then the pacer's turn** (`WaitForTheTurnAsync`), so a cooldown the API
+drew during the 1.5 s is waited out as well. The interval is still measured from the door's own last request.
+
+**S6. A noted date in the future is due** (`PictureCopies.ListAsync`).
+
+**S7. Sentences and tests**
+- `ICivitaiPreviewPictures`: `NoConnection` is "no answer at all" and nothing else; `RateLimited` and `NoConnection` say that the picture
+  is noted. `LoraPreviewCopies.cs`: the comment "Neither is about this picture" goes. `CLAUDE.md`: the block follows S1 to S6 (the rule
+  "whatever ends a pass without a note must not be about one picture" becomes "nothing ends a pass without a note"), and a change of the
+  LoRA folders is named among the next tries.
+- `TwoCallsAtOnce_GoOutOneAfterTheOther` records under a lock (or into a concurrent collection); look at every other test of
+  `CivitaiPreviewPicturesTests` that records from more than one thread and do the same there.
+
+**Tests of this round** (each fails before its change, but the two marked "holds")
+- Civitai: `ACooldownTheApiDrewDuringItsOwnInterval_IsWaitedOutToo` (the order of the recorded steps: own delay, cooldown, pacer).
+  `ACallCancelledWhileItWaits_LeavesTheSlotFree` (holds: a second call goes through after a first one was cancelled in its own delay).
+- Data: `WithoutCopy_ListsADateInTheFutureAsDue`; `WithoutCopy_SaysWhatFailedBefore` (a row with a failure word, also one of the old
+  app's, has `FailedBefore` true; a row without has false).
+- Downloads (`LoraPreviewCopiesTests`): `WithoutAConnection_ThePictureIsNotedForADay_AndThePassEnds` and
+  `A429_ThePictureIsNotedForADay_AndThePassEnds` (in place of the two "…NotesNothing" tests).
+  `OnePictureThatNeverGetsAnAnswer_KeepsNothingBehindIt` (the small fake library that lists by what was noted: the picture at the top
+  always answers `NoConnection`; after two passes every other picture is kept). `ThreeThatFailedBefore_EndThePassWithoutAWarning`.
+  `TwoThatFailedBeforeAndOneNewOne_Warn`. `TenGoneInARow_EndThePass_WithAWarning` (30 pictures all `Gone`: ten requests, ten notes).
+  `AKeptPictureBetweenThem_SetsTheRowOfGoneBack`. `APassAsksForOnePicture_BeforeItGivesWay` (an owed pass from before the first picture:
+  one request, then it gives way; its line is at Debug). `Dispose_TakesItsHandlersOff` is **not** written: after `Dispose` nothing runs
+  whether or not the handler is still on the event, so there is nothing to see without reflection.
+
+**Left as it is**
+- Nine pictures that always fail at the top of the list need four passes until everything else is fetched (three per pass), and a pass
+  needs an event or a start. Since S2 they warn once, not daily.
+- Passes that each give way after one or two pictures never reach three in a row and never warn. Each picture is noted all the same.
