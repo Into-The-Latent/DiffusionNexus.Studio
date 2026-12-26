@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Downloads;
+using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Console;
@@ -136,6 +137,11 @@ _ = StartUp.RunAsync(app.Services, "Reading the waitlist",
 // Civitai nothing and never throws.
 _ = StartUp.RunAsync(app.Services, "Bringing over the old app's recipes",
     () => app.Services.GetRequiredService<DiffusionNexus.Studio.Downloads.Recipes.IRecipes>().StartAsync());
+
+// The LoRA Viewer's pictures (#51): the ones without a copy on this PC are fetched in the background, paced like every
+// call to Civitai. It only subscribes here; the first pass begins when the library is open.
+_ = StartUp.RunAsync(app.Services, "Starting to keep the LoRA Viewer's pictures",
+    () => { app.Services.GetRequiredService<ILoraPreviewCopies>().Start(); return Task.CompletedTask; });
 
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
 _ = StartUp.RunAsync(app.Services, "Tidying the datasets' previews", () => app.Services.GetRequiredService<DatasetPreviews>().SweepAsync());

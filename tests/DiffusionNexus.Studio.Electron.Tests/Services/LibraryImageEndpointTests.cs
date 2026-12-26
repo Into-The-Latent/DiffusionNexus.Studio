@@ -351,6 +351,42 @@ public class LibraryImageEndpointTests
         LibraryImageEndpoint.ContentTypeFor(path).Should().Be(expected);
     }
 
+    // --- the copies of the cards' pictures (#51) ---
+
+    public static TheoryData<string, byte[]> PreviewTypes => new()
+    {
+        { "jpg", [0xFF, 0xD8, 0xFF, 0xE0] },
+        { "png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] },
+        { "webp", [.. "RIFF"u8, 0, 0, 0, 0, .. "WEBP"u8] },
+        { "gif", [.. "GIF89a"u8] },
+        { "avif", [0, 0, 0, 0x20, .. "ftypavif"u8] },
+    };
+
+    [Theory]
+    [MemberData(nameof(PreviewTypes))]
+    public void EveryPreviewType_IsServedAsAPicture(string extension, byte[] start)
+    {
+        var type = PreviewPictureType.Of(start)!;
+
+        type.Extension.Should().Be(extension);
+        LibraryImageEndpoint.ContentTypeFor("x." + extension).Should().Be(type.MimeType).And.NotBe("application/octet-stream");
+    }
+
+    // Storing a copy tells no page: the address an open page has must serve it.
+    [Fact]
+    public void ACopyStoredForACard_IsServed_ForTheAddressThePageAlreadyHas()
+    {
+        const string copy = @"X:\Fixture\thumbnails\5d0c7a3e.jpg";
+        const string tokenOfTheAddress = "9b1f00c2d4e6a8b0";
+        const string tokenOfTheCopy = "5d0c7a3e";
+        var source = new PictureSource(copy, null, WebStill, IsVideo: false, tokenOfTheCopy);
+
+        LibraryImageEndpoint.Decide(source, "thumb", tokenOfTheAddress, Existing(copy))
+            .Should().Be(new FileAnswer(copy, "image/jpeg", CacheForever: false, tokenOfTheCopy));
+        LibraryImageEndpoint.Decide(source, "thumb", tokenOfTheCopy, Existing(copy))
+            .Should().Be(new FileAnswer(copy, "image/jpeg", CacheForever: true, tokenOfTheCopy));
+    }
+
     // --- the mapped route, end to end on a loopback port ---
 
     [Fact]

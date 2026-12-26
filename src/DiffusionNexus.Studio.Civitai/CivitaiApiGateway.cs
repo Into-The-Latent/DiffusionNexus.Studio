@@ -29,8 +29,10 @@ public enum CivitaiCallLane
 /// </para>
 /// <para>
 /// Two instances share one pacer, one cooldown and one cache; they differ only in lane. A
-/// background sync therefore cannot outrun a user, and a user never waits behind a sync's
-/// longer interval.
+/// background sync therefore cannot outrun a user, but it can hold one back: the wait is spent
+/// inside the pacer's one slot, so a caller with a long interval holds back whoever comes next.
+/// One that must not waits out its own interval first and asks with zero
+/// (<see cref="CivitaiPreviewPictures"/>).
 /// </para>
 /// </remarks>
 public sealed class CivitaiApiGateway : ICivitaiClient, ICivitaiApiCache

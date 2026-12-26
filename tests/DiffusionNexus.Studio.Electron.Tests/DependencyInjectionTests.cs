@@ -267,6 +267,24 @@ public class DependencyInjectionTests
         Directory.Exists(folder).Should().BeFalse();
     }
 
+    // #51: Program.cs starts it. Made by anybody else, it must not follow the library, let alone ask Civitai for pictures.
+    [Fact]
+    public void The_copies_of_the_cards_pictures_resolve_as_one_idle_singleton()
+    {
+        var library = new Support.FakeLoraLibrary();
+        using var provider = BuildAppContainer(out var folder, s => s.AddSingleton<ILoraLibrary>(library));
+
+        var copies = provider.GetRequiredService<DiffusionNexus.Studio.Downloads.Civitai.ILoraPreviewCopies>();
+
+        copies.Should().BeSameAs(provider.GetRequiredService<DiffusionNexus.Studio.Downloads.Civitai.ILoraPreviewCopies>());
+        library.CardsChangedListeners.Should().Be(0);
+        provider.GetRequiredService<StudioLog>().Lines.Should().BeEmpty();
+
+        copies.Start();
+        library.CardsChangedListeners.Should().Be(1);
+        Directory.Exists(folder).Should().BeFalse("nothing is fetched before the library is open");
+    }
+
     [Fact]
     public void The_desktop_shell_resolves_as_the_null_shell_outside_Electron()
     {
