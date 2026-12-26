@@ -62,9 +62,8 @@ public sealed class CivitaiPreviewPictures(
         }
         catch (IOException ex)
         {
-            // The answer had begun and broke off: that is about this picture as much as about the line. As "no connection" it would
-            // be noted nowhere and end every pass at this picture, with everything below it waiting (review round 1). When the line
-            // is really down, the next picture gets no answer at all, and that ends the pass.
+            // The answer had begun and broke off: that is about this picture as much as about the line. When the line is really down,
+            // the next picture gets no answer at all, and that ends the pass.
             return new PreviewFetch(PreviewFetchOutcome.Failed, Reason: ex.Message);
         }
         catch (InvalidOperationException ex)
@@ -87,14 +86,14 @@ public sealed class CivitaiPreviewPictures(
         await _turn.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            // Cooldown first, then spacing, as the gateway does it: no point pacing into a wall.
-            await cooldown.WaitAsync(ct).ConfigureAwait(false);
             if (_lastAsked is { } last)
             {
                 var remaining = CivitaiApiGateway.BackgroundInterval * cooldown.IntervalMultiplier - TimeSpan.FromMilliseconds(_clock() - last);
                 if (remaining > TimeSpan.Zero) await _delay(remaining, ct).ConfigureAwait(false);
             }
 
+            // After the door's own wait: a cooldown the API drew during it counts too (review round 2).
+            await cooldown.WaitAsync(ct).ConfigureAwait(false);
             await pacer.WaitAsync(TimeSpan.Zero, ct).ConfigureAwait(false);
             _lastAsked = _clock();
         }

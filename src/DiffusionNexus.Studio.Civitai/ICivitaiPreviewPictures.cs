@@ -21,13 +21,16 @@ public enum PreviewFetchOutcome
     /// </summary>
     Refused,
 
-    /// <summary>A fault of the server, too slow, or something nobody thought of.</summary>
+    /// <summary>A fault of the server, too slow, an answer that broke off, or something nobody thought of.</summary>
     Failed,
 
-    /// <summary>Too many requests: the picture server asks to wait.</summary>
+    /// <summary>Too many requests: the picture server asks to wait. The picture is noted all the same: it may be the only one that draws this.</summary>
     RateLimited,
 
-    /// <summary>There was no answer at all, or it broke off.</summary>
+    /// <summary>
+    /// There was no answer at all. The picture is noted all the same: a server may close the connection for one address alone, or send it on to a
+    /// host that cannot be reached.
+    /// </summary>
     NoConnection,
 }
 

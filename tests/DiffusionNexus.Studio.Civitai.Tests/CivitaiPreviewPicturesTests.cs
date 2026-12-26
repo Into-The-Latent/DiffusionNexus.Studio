@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core.Library;
@@ -16,8 +17,8 @@ public sealed class CivitaiPreviewPicturesTests
 
     private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
 
-    /// <summary>What happened, in order: "own 1500" (the door's own interval), "wait 0" (the pacer), "ask https://…".</summary>
-    private readonly List<string> _calls = [];
+    /// <summary>What happened, in order: "own 1500" (the door's own interval), "wait 0" (the pacer), "ask https://…". Two calls at once record from two threads.</summary>
+    private readonly ConcurrentQueue<string> _calls = new();
 
     private readonly FakeSite _site;
     private readonly CivitaiRateLimitCooldown _cooldown;
@@ -29,7 +30,7 @@ public sealed class CivitaiPreviewPicturesTests
         _site = new FakeSite(_calls);
         _cooldown = new CivitaiRateLimitCooldown(
             clock: () => _now,
-            delay: (d, _) => { _calls.Add($"cooldown {d.TotalMilliseconds:0}"); _now += (long)d.TotalMilliseconds; return Task.CompletedTask; });
+            delay: (d, _) => { _calls.Enqueue($"cooldown {d.TotalMilliseconds:0}"); _now += (long)d.TotalMilliseconds; return Task.CompletedTask; });
         _pictures = Door(new RecordingPacer(_calls));
     }
 
@@ -37,47 +38,49 @@ public sealed class CivitaiPreviewPicturesTests
     /// <param name="holds">When given, the door's own interval ends only with it.</param>
     private CivitaiPreviewPictures Door(ICivitaiRequestPacer pacer, ICivitaiSiteClient? site = null, Task? holds = null) => new(
         site ?? _site, pacer, _cooldown, clock: () => _now,
-        delay: async (d, _) =>
+        delay: async (d, ct) =>
         {
-            _calls.Add($"own {d.TotalMilliseconds:0}");
-            if (holds is not null) await holds;
+            _calls.Enqueue($"own {d.TotalMilliseconds:0}");
+            if (holds is not null) await holds.WaitAsync(ct);
             _now += (long)d.TotalMilliseconds;
         });
 
-    private sealed class RecordingPacer(List<string> calls) : ICivitaiRequestPacer
+    private sealed class RecordingPacer(ConcurrentQueue<string> calls) : ICivitaiRequestPacer
     {
         public Task WaitAsync(CancellationToken ct = default) => throw new NotSupportedException("a caller names its own interval");
 
         public Task WaitAsync(TimeSpan minInterval, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            calls.Add($"wait {minInterval.TotalMilliseconds:0}");
+            calls.Enqueue($"wait {minInterval.TotalMilliseconds:0}");
             return Task.CompletedTask;
         }
     }
 
-    private sealed class FakeSite(List<string> calls) : ICivitaiSiteClient
+    private sealed class FakeSite(ConcurrentQueue<string> calls) : ICivitaiSiteClient
     {
+        private long _taken;
+
         /// <summary>What the picture's file holds.</summary>
         public byte[] Bytes { get; set; } = Jpeg;
 
         /// <summary>When set, every call throws it.</summary>
         public Exception? Throws { get; set; }
 
-        /// <summary>The whole chunks that were taken.</summary>
-        public int Taken { get; private set; }
+        /// <summary>The bytes of the whole chunks that were taken.</summary>
+        public long Taken => Interlocked.Read(ref _taken);
 
         public Task<string?> GetGenerationDataJsonAsync(long imageId, string apiKey, CancellationToken ct = default) => throw new NotSupportedException();
 
         public async Task DownloadImageAsync(string url, Stream destination, CancellationToken ct = default)
         {
-            calls.Add($"ask {url}");
+            calls.Enqueue($"ask {url}");
             if (Throws is not null) throw Throws;
 
             foreach (var chunk in Bytes.Chunk(81920))
             {
                 await destination.WriteAsync(chunk, ct);
-                Taken += chunk.Length;
+                Interlocked.Add(ref _taken, chunk.Length);
             }
         }
     }
@@ -157,15 +160,49 @@ public sealed class CivitaiPreviewPicturesTests
     }
 
     [Fact]
-    public async Task ACooldownOfTheApi_IsWaitedFor_AndWidensTheInterval()
+    public async Task ACooldownOfTheApi_WidensTheInterval_AndWhatIsLeftOfItIsWaitedFor()
     {
         await _pictures.FetchAsync(Still, isVideo: false);
-        _cooldown.OnRateLimited(TimeSpan.FromSeconds(1));
+        _cooldown.OnRateLimited(TimeSpan.FromSeconds(5));
         _calls.Clear();
 
         await _pictures.FetchAsync(Still, isVideo: false);
 
-        _calls.Take(3).Should().Equal("cooldown 1000", "own 2000", "wait 0");
+        _calls.Take(3).Should().Equal("own 3000", "cooldown 2000", "wait 0");
+    }
+
+    // A search draws a 429 while the next picture waits out its 1.5 s: the picture must not go out into it (review round 2).
+    [Fact]
+    public async Task ACooldownTheApiDrewDuringItsOwnInterval_IsWaitedOutToo()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var door = Door(new RecordingPacer(_calls), holds: gate.Task);
+        await door.FetchAsync(Still, isVideo: false);
+        _calls.Clear();
+        var next = door.FetchAsync(Still, isVideo: false);
+
+        _cooldown.OnRateLimited(TimeSpan.FromSeconds(10));
+        gate.SetResult();
+        await next;
+
+        _calls.Should().Equal("own 1500", "cooldown 8500", "wait 0", "ask https://image.civitai.com/x/guid/width=450/1.jpeg");
+    }
+
+    [Fact]
+    public async Task ACallCancelledWhileItWaits_LeavesTheSlotFree()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var door = Door(new RecordingPacer(_calls), holds: gate.Task);
+        await door.FetchAsync(Still, isVideo: false);
+        using var stop = new CancellationTokenSource();
+        var waiting = door.FetchAsync(Still, isVideo: false, stop.Token);
+        _calls.Should().EndWith("own 1500");
+
+        await stop.CancelAsync();
+        await waiting.Invoking(w => w).Should().ThrowAsync<OperationCanceledException>();
+        gate.SetResult();
+
+        (await door.FetchAsync(Still, isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.Fetched);
     }
 
     [Theory]
@@ -235,7 +272,7 @@ public sealed class CivitaiPreviewPicturesTests
 
         fetch.Outcome.Should().Be(PreviewFetchOutcome.TooLarge);
         fetch.Bytes.Should().BeNull();
-        _site.Taken.Should().BeLessThanOrEqualTo((int)CivitaiPreviewPictures.MaxBytes);
+        _site.Taken.Should().BeLessThanOrEqualTo(CivitaiPreviewPictures.MaxBytes);
     }
 
     [Fact]
