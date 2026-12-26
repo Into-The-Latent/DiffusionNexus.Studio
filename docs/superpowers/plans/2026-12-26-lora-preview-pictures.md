@@ -1,0 +1,328 @@
+# LoRA preview pictures on this PC (#51) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** The pictures the LoRA Viewer's cards show are kept as small files on this PC, also for LoRAs that Studio downloaded, so a card shows its picture without an internet connection.
+
+**Architecture:** A background service in the Downloads project asks the library which card pictures have no copy yet, fetches each one from Civitai's picture server through a new paced door in the Civitai project, and hands the bytes to the library, which writes the file into the thumbnail folder and names it on the picture's row. The picture endpoint is not changed: it already serves a row's thumbnail file before it redirects to Civitai.
+
+**Tech Stack:** .NET 10, EF Core on SQLite, xUnit 2.9.3, Moq 4.21.0, FluentAssertions 7.2.2. No new package.
+
+**Spec:** GitHub issue #51 of `Into-The-Latent/DiffusionNexus.Studio` ("Downloaded LoRAs: keep their preview pictures on this PC"). Its text, in full:
+
+> After a LoRA has arrived, Studio fetches small copies of its preview pictures into the thumbnail folder, the way the import stores them. This never holds up or fails a download: it runs afterwards, and a picture that cannot be fetched keeps working as it does today. LoRAs that were downloaded before this exists get their copies the next time Studio starts, a few at a time.
+> Rules: All requests go through the Civitai gateway, so they are paced with everything else. SFW mode decides what is shown, not what is fetched. Videos: the still picture Civitai offers, as the LoRA Viewer uses it today.
+> Done when: A LoRA downloaded with Studio shows its picture in the LoRA Viewer with the network cable pulled.
+
+Read before starting: `CLAUDE.md` sections "The log (Unified Console)", "Library data" and "Downloads".
+
+## Decisions (all final; the reason in one sentence each)
+
+1. **Which pictures get a copy: the ones a card shows.** For every card of `ILoraLibrary.GetCardsAsync`, its `PictureId` and its `SafePictureId`, both, whatever the content mode is. Not the other pictures of a version's strip. Reason: that is what the import brings (the old app kept a copy of the one picture it showed), it is what "Done when" asks for, and the first run after the update costs at most two requests per card. Cards of imported LoRAs whose shown picture has no copy get one too; that is wanted.
+2. **What is fetched is the address the picture endpoint redirects to today:** `CivitaiImageUrls.ToThumbnailUrl(url)` for a still, `CivitaiImageUrls.ToVideoPosterUrl(url)` for a video. The bytes are stored as they come: no re-encoding, no SkiaSharp. Measured 2026-12-26: such an address answers 301 to `blobs-b2.civitai.com` and then a JPEG of about 46 KB.
+3. **Only Civitai's own picture addresses** (`CivitaiSiteClient.IsPictureAddress`). Any other host keeps the redirect it has today and is noted as "not Civitai".
+4. **Paced with everything else:** before every picture request, `CivitaiRateLimitCooldown.WaitAsync`, then `ICivitaiRequestPacer.WaitAsync(CivitaiApiGateway.BackgroundInterval * cooldown.IntervalMultiplier)`. One request at a time. A 429 is reported to the cooldown.
+5. **At most 4 MB per picture** (`CivitaiPreviewPictures.MaxBytes = 4 * 1024 * 1024`), because the answer is held in memory.
+6. **What a file is, is read from its first bytes, never from a header or a name:** JPEG, PNG, WebP, GIF, AVIF (the types `LibraryImageEndpoint.ContentTypeFor` serves). Anything else is not stored.
+7. **The file's name is `{Guid:N}.{extension}`** in `StudioDataOptions.ThumbnailFolder`, as the import names its files; it goes into `ModelImage.ThumbnailFile`. No migration: the columns exist (`ThumbnailFile`, `ThumbnailMimeType`, `ThumbnailAttemptedAt`, `ThumbnailFailure`). `ThumbnailWidth` / `ThumbnailHeight` stay null (nobody reads them).
+8. **A failure for good is noted on the row and tried again after 30 days** (`PictureCopies.RetryAfter`): `ThumbnailAttemptedAt` = now, `ThumbnailFailure` = one of `gone`, `not-civitai`, `too-large`, `not-a-picture` (the column holds 30 characters). The rule looks at the date and at "a failure is noted", never at the word, so a failure the old app noted long ago is tried once.
+9. **A failure that may pass (no connection, a timeout, 429, 5xx) is noted nowhere.** After three of them in a row the pass ends; the next pass tries again.
+10. **When a pass runs:** once at the start of Studio, when the library becomes `Ready`, and on `ILoraLibrary.CardsChanged` (a download that arrived raises it). One pass at a time and at most one after it, the pattern of `StillLook` (`src/DiffusionNexus.Studio.Electron/Services/Gallery/Tagging/StillLook.cs`, `Ask` / `RunAsync`). No timer.
+11. **Newest first, and a running pass gives way:** the list is ordered by picture id, highest first, and a pass that sees another one is owed stops after the picture it works on. So a LoRA that has just arrived gets its picture before the hundreds of an older library.
+12. **Storing a copy raises no event.** The card keeps its address: the endpoint serves the file for the old address too (`Decide` looks for the thumbnail file first; with the old token it is just not cached for good). `CardsChanged` here would also start the next pass for ever.
+13. **Where the code lives:** the paced picture door in `DiffusionNexus.Studio.Civitai` (only that project talks to Civitai), the three library calls in `DiffusionNexus.Studio.Data` (no database context outside it), the service in `DiffusionNexus.Studio.Downloads/Civitai/` (it references both).
+
+## Global Constraints
+
+- Build with 0 warnings: `dotnet build DiffusionNexus.Studio.slnx`. Then the tests of the touched project.
+- No new package, no change to `PACKAGE-INVENTORY.md` or the licence data.
+- No test makes a request to Civitai, except the one opt-in test of task 2 (`STUDIO_TESTS_ONLINE=1`).
+- Tests work on temp folders and temp databases only (`TempDir`, `StudioTestDb`). Never on `%LocalAppData%\DiffusionNexus.Studio`.
+- Do not start the app, Electron or a browser. Nothing in this plan needs a window.
+- Log through `Core/Logging/LoggerNotes.cs` only (`Step`, `Info`, `Warning`, `Debug`). A message is fixed words and numbers; addresses go into the detail, without their query (`DownloadLog.WithoutQuery`). Never a line per picture at Info.
+- An `ILogger<T>` is an optional last constructor argument with the null logger as default.
+- Async all the way, `CancellationToken` passed through, `ConfigureAwait(false)` where the neighbouring code of the project uses it.
+- Match the style of the neighbouring files (comments say why, in plain sentences).
+- Stage files by name (`git add <path>`), never `git add -A`. Commit and push after each task. Before every push: `gh auth switch --user Into-The-Latent`, in the same command.
+- A new `ILoraLibrary` member gets no default implementation: `LoraLibrary` and `tests/DiffusionNexus.Studio.Electron.Tests/Support/FakeLoraLibrary.cs` implement it.
+
+## Review Focus
+
+1. **No connection at the start of Studio:** nothing is noted as failed, the pictures are tried by the next pass, one warning in all. (Task 4, `APassWithoutAConnection_EndsAfterThree_AndNotesNothing`.)
+2. **The picture's row went, or got another address, while its picture was fetched** (a cleanup, a library started over): no row names a file that is not its picture, and no file is left behind. (Task 3, `Save_ForARowThatChangedMeanwhile_StoresNothing_AndLeavesNoFile`.)
+3. **Civitai answers 200 with something that is no picture** (an error page): it is never stored and never served as a picture. (Task 1, `Of_AnHtmlPage_IsNull`; task 4, `AnAnswerThatIsNoPicture_IsNotedAndNotStored`.)
+4. **A LoRA arrives while hundreds of older pictures are being fetched:** its picture is fetched next, not after them. (Task 3, `WithoutCopy_AreNewestFirst`; task 4, `APassGivesWayToTheOneThatIsOwed`.)
+5. **A picture Civitai no longer has:** it is not asked for at every start. (Task 3, `WithoutCopy_LeavesOutAFailureOfTheLast30Days`.)
+6. **The thumbnail folder cannot be written** (disk full, no rights): the pass ends with one warning, nothing is noted as failed, Studio goes on. (Task 4, `ASaveThatThrows_EndsThePass_WithOneWarning`.)
+
+---
+
+### Task 1: What a fetched file is (Core)
+
+**Files:**
+- Create: `src/DiffusionNexus.Studio.Core/Library/PreviewPictureType.cs`
+- Create: `src/DiffusionNexus.Studio.Core/Library/PictureWithoutCopy.cs`
+- Test: `tests/DiffusionNexus.Studio.Core.Tests/Library/PreviewPictureTypeTests.cs`
+
+**Interfaces (Produces):**
+
+```csharp
+namespace DiffusionNexus.Studio.Core.Library;
+
+/// What a fetched preview is, by its first bytes.
+public sealed record PreviewPictureType(string Extension, string MimeType)
+{
+    /// Null for anything that is not a JPEG, PNG, WebP, GIF or AVIF.
+    public static PreviewPictureType? Of(ReadOnlySpan<byte> bytes);
+}
+
+/// A picture a LoRA card shows that has no copy on this PC.
+public sealed record PictureWithoutCopy(int PictureId, string Url, bool IsVideo);
+
+/// The words noted in ModelImage.ThumbnailFailure (30 characters at most).
+public static class PictureCopyFailure
+{
+    public const string Gone = "gone";
+    public const string NotCivitai = "not-civitai";
+    public const string TooLarge = "too-large";
+    public const string NotAPicture = "not-a-picture";
+}
+```
+
+Signatures: JPEG `FF D8 FF` → (`jpg`, `image/jpeg`); PNG `89 50 4E 47 0D 0A 1A 0A` → (`png`, `image/png`); `RIFF` at 0 and `WEBP` at 8 → (`webp`, `image/webp`); `GIF87a` or `GIF89a` → (`gif`, `image/gif`); `ftyp` at 4 and `avif` or `avis` at 8 → (`avif`, `image/avif`).
+
+- [ ] **Step 1: Write the failing tests** in `PreviewPictureTypeTests`: one `[Theory]` `Of_KnowsTheFiveTypes` with the five byte starts above (each padded to 16 bytes) and the expected extension and MIME type; `Of_AnHtmlPage_IsNull` (`"<!DOCTYPE html><html>"u8`); `Of_AnMp4_IsNull` (`ftyp` at 4, `isom` at 8); `Of_TooFewBytes_IsNull` (empty, and `FF D8` alone); `EveryExtension_IsOneThePictureEndpointServes` is NOT written here (Core cannot see the endpoint; task 5 has it).
+- [ ] **Step 2:** `dotnet test tests/DiffusionNexus.Studio.Core.Tests --filter "FullyQualifiedName~PreviewPictureTypeTests"` → fails to compile.
+- [ ] **Step 3:** Implement the two files.
+- [ ] **Step 4:** `dotnet build DiffusionNexus.Studio.slnx` (0 warnings), then the filter of step 2 → all pass.
+- [ ] **Step 5:** Commit `feat: #51: what a fetched preview picture is, by its first bytes` and push.
+
+---
+
+### Task 2: The paced door to Civitai's preview pictures (Civitai)
+
+**Files:**
+- Create: `src/DiffusionNexus.Studio.Civitai/ICivitaiPreviewPictures.cs` (interface, outcome enum, result record)
+- Create: `src/DiffusionNexus.Studio.Civitai/CivitaiPreviewPictures.cs`
+- Modify: `src/DiffusionNexus.Studio.Civitai/CivitaiServiceCollectionExtensions.cs` (register it after `ICivitaiSiteClient`)
+- Test: `tests/DiffusionNexus.Studio.Civitai.Tests/CivitaiPreviewPicturesTests.cs`
+- Modify: `tests/DiffusionNexus.Studio.Civitai.Tests/CivitaiServiceCollectionExtensionsTests.cs` (it resolves, and shares the one pacer and cooldown)
+
+**Interfaces:**
+- Consumes: `ICivitaiSiteClient.DownloadImageAsync(string url, Stream destination, CancellationToken ct)`, `CivitaiSiteClient.IsPictureAddress` (internal static, same assembly), `ICivitaiRequestPacer`, `CivitaiRateLimitCooldown`, `CivitaiApiGateway.BackgroundInterval`, Core's `CivitaiImageUrls`.
+- Produces:
+
+```csharp
+namespace DiffusionNexus.Studio.Civitai;
+
+public enum PreviewFetchOutcome { Fetched, Gone, NotCivitai, TooLarge, NotReachable }
+
+/// Bytes only for Fetched. Reason: one sentence for the log's detail, never for a page.
+public sealed record PreviewFetch(PreviewFetchOutcome Outcome, byte[]? Bytes = null, string? Reason = null);
+
+public interface ICivitaiPreviewPictures
+{
+    /// The small still of a picture (or of a video) as the LoRA Viewer shows it. Waits its turn first.
+    /// Throws nothing but the caller's cancel.
+    Task<PreviewFetch> FetchAsync(string pictureUrl, bool isVideo, CancellationToken ct = default);
+}
+
+public sealed class CivitaiPreviewPictures(ICivitaiSiteClient site, ICivitaiRequestPacer pacer, CivitaiRateLimitCooldown cooldown)
+    : ICivitaiPreviewPictures
+{
+    public const long MaxBytes = 4 * 1024 * 1024;
+}
+```
+
+Rules of `FetchAsync`, in this order:
+1. The address: `ToVideoPosterUrl` for a video, `ToThumbnailUrl` otherwise. Null, or refused by `IsPictureAddress` → `NotCivitai`, **without waiting and without a request**.
+2. `await cooldown.WaitAsync(ct)`, then `await pacer.WaitAsync(CivitaiApiGateway.BackgroundInterval * cooldown.IntervalMultiplier, ct)`.
+3. `site.DownloadImageAsync` into a memory stream behind a write-only stream that throws its own private exception at the first byte past `MaxBytes` → `TooLarge`.
+4. `HttpRequestException` with status 429 → `cooldown.OnRateLimited(null)` and `NotReachable`; with 408, a 5xx or no status → `NotReachable`; with any other status → `Gone`. `TimeoutException`, `IOException` → `NotReachable`. `InvalidOperationException` of the site client (sent to another site, too many redirects) → `Gone`. `OperationCanceledException` while `ct` is cancelled goes on to the caller; one while it is not → `NotReachable`.
+5. No bytes at all (an empty 200) → `Gone`.
+
+- [ ] **Step 1: Write the failing tests** with a hand-written fake `ICivitaiSiteClient` in the test file (records the addresses, writes given bytes or throws a given exception) and a recording pacer (see how `CivitaiApiGatewayTests` and `CivitaiRequestPacerTests` build theirs; the cooldown is the real class):
+  - `AStill_IsAskedForAt450Px`: for `https://image.civitai.com/x/guid/original=true/1.jpeg` the fake is asked for `https://image.civitai.com/x/guid/width=450/1.jpeg`, the result is `Fetched` with the fake's bytes.
+  - `AVideo_IsAskedForItsPoster`: for `…/original=true/clip.mp4` the address is `…/width=450,anim=false,transcode=true/clip.jpeg`.
+  - `EveryRequest_WaitsForThePacer_WithTheBackgroundInterval`: the pacer was asked once with `CivitaiApiGateway.BackgroundInterval` before the site client was called (order recorded).
+  - `AnAddressOfAnotherHost_IsNotCivitai_WithoutARequest`: `https://example.com/a.jpg` and `http://image.civitai.com/a/b/c.jpeg` → `NotCivitai`; the fake and the pacer were not called.
+  - `Statuses`: a `[Theory]` over 404 → `Gone`, 403 → `Gone`, 410 → `Gone`, 408 → `NotReachable`, 500 → `NotReachable`, 503 → `NotReachable`, no status → `NotReachable`.
+  - `A429_TellsTheCooldown`: `NotReachable`, and `cooldown.IntervalMultiplier` is above 1 afterwards.
+  - `MoreThan4Mb_IsTooLarge`: the fake writes `MaxBytes + 1` bytes in chunks → `TooLarge`, no bytes in the result.
+  - `ATimeout_IsNotReachable` (`TimeoutException`), `SentToAnotherSite_IsGone` (`InvalidOperationException`), `AnEmptyAnswer_IsGone`.
+  - `TheCallersCancel_GoesOn`: a cancelled token → `OperationCanceledException`.
+  - `TheRealServer_SendsASmallJpeg`: opt-in, runs only when the environment variable `STUDIO_TESTS_ONLINE` is `1` (make it opt-in the way the tagger's `TheRealModel` tests in `tests/DiffusionNexus.Studio.Electron.Tests` are made opt-in by `STUDIO_TESTS_TAGGER`): the real `CivitaiSiteClient` built as `AddStudioCivitai` builds it, a real pacer, for `https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/217179cb-87a0-4e96-8d77-e410f757aba0/original=true/1917130.jpeg` → `Fetched`, fewer than 1,000,000 bytes, and `PreviewPictureType.Of(bytes)` is a JPEG.
+- [ ] **Step 2:** `dotnet test tests/DiffusionNexus.Studio.Civitai.Tests --filter "FullyQualifiedName~CivitaiPreviewPicturesTests"` → fails to compile.
+- [ ] **Step 3:** Implement the two files and the registration (`services.AddSingleton<ICivitaiPreviewPictures>(…)` from the registered site client, pacer and cooldown).
+- [ ] **Step 4:** Build (0 warnings); `dotnet test tests/DiffusionNexus.Studio.Civitai.Tests --no-build` → all pass (the opt-in test reports as skipped or passes empty, as the tagger's do).
+- [ ] **Step 5:** Commit `feat: #51: a paced door to Civitai's preview pictures` and push.
+
+---
+
+### Task 3: The library says which pictures lack a copy, and keeps one (Data)
+
+**Files:**
+- Create: `src/DiffusionNexus.Studio.Data/Library/PictureCopies.cs` (internal static, like `LoraLibraryWriter`)
+- Modify: `src/DiffusionNexus.Studio.Data/Library/LoraLibrary.cs` (three members on `ILoraLibrary` and `LoraLibrary`)
+- Modify: `tests/DiffusionNexus.Studio.Electron.Tests/Support/FakeLoraLibrary.cs` (the three members: an empty list, `true`, a completed task)
+- Test: `tests/DiffusionNexus.Studio.Data.Tests/Library/LoraLibraryPictureCopyTests.cs` (set up like `LoraLibraryDownloadTests`: `StudioTestDb`, `TempDir`, LoRAs added with `AddDownloadedAsync` into an enabled LoRA folder)
+
+**Interfaces:**
+- Consumes: task 1's `PictureWithoutCopy`, `PreviewPictureType`.
+- Produces, on `ILoraLibrary`:
+
+```csharp
+/// The pictures the cards show (each card's PictureId and SafePictureId) that have no copy on this PC
+/// and a web address, newest row first. Left out: one whose copy failed for good in the last 30 days.
+Task<IReadOnlyList<PictureWithoutCopy>> GetCardPicturesWithoutCopyAsync(CancellationToken ct = default);
+
+/// Writes the bytes into the thumbnail folder and names the file on the picture's row. False, and no
+/// file left, when the row is gone, has another address by now, or has a copy already.
+Task<bool> SavePictureCopyAsync(PictureWithoutCopy picture, ReadOnlyMemory<byte> bytes, PreviewPictureType type, CancellationToken ct = default);
+
+/// Notes that the copy failed for good (a word of PictureCopyFailure), on the same conditions.
+Task NotePictureCopyFailedAsync(PictureWithoutCopy picture, string failure, CancellationToken ct = default);
+```
+
+All three call `LibraryNotOpenException.ThrowUnlessReady(database)` first. None raises `CardsChanged` (decision 12).
+
+`PictureCopies` holds the work; `internal static readonly TimeSpan RetryAfter = TimeSpan.FromDays(30);`
+- **The list:** the ids come from `GetCardsAsync` (the card rules are not repeated). One query on `ModelImages` for those ids with `ThumbnailFile == null`, ordered by `Id` descending; in memory: keep `LoraNsfwRules.IsWebImage(url)`, drop a row with `ThumbnailFailure != null` and `ThumbnailAttemptedAt` later than now minus `RetryAfter`. `IsVideo` is `MediaKinds.IsVideoLike(row.MediaType, row.Url)`. A picture that is both a card's `PictureId` and a `SafePictureId` is listed once.
+- **The save:** `Directory.CreateDirectory(options.ThumbnailFolder)`; write `{Guid.NewGuid():N}.{type.Extension}` there; then one `ExecuteUpdateAsync` on the row with `Id == picture.PictureId && Url == picture.Url && ThumbnailFile == null` that sets `ThumbnailFile`, `ThumbnailMimeType = type.MimeType`, `ThumbnailAttemptedAt = now`, `ThumbnailFailure = null`. No row changed, or any exception: delete the file (an `IOException` or `UnauthorizedAccessException` of that delete is swallowed, as `MissingLoraFiles.DeleteThumbnails` does), then return false or rethrow.
+- **The note:** one `ExecuteUpdateAsync` on the same condition: `ThumbnailAttemptedAt = now`, `ThumbnailFailure = failure` (cut to 30 characters).
+
+- [ ] **Step 1: Write the failing tests:**
+  - `WithoutCopy_ListsTheCardsPictureAndItsSafePicture`: a LoRA whose first picture is NSFW and second is safe → both ids are listed; a LoRA whose shown picture is safe → listed once.
+  - `WithoutCopy_LeavesOutOtherPicturesOfTheVersion`: a version with five pictures → only the card's one or two.
+  - `WithoutCopy_LeavesOutAPictureThatHasACopy` (after `SavePictureCopyAsync`).
+  - `WithoutCopy_LeavesOutALoraOutsideTheEnabledFolders` (no card, so no picture).
+  - `WithoutCopy_AreNewestFirst`: two LoRAs added one after the other → the later one's picture is first.
+  - `WithoutCopy_LeavesOutAFailureOfTheLast30Days`, `WithoutCopy_ListsAFailureOlderThan30DaysAgain` (the second sets `ThumbnailAttemptedAt` 31 days back directly in the database), `WithoutCopy_SaysWhatIsAVideo`.
+  - `Save_WritesTheFile_AndThePictureSourceNamesIt`: after the save, `GetPictureSourceAsync(id).ThumbnailFilePath` is a file in the thumbnail folder with exactly the saved bytes, named `<32 hex>.jpg`; the card's `PictureVersion` is that name without its extension; the row has `image/jpeg`, a date and no failure.
+  - `Save_ForARowThatChangedMeanwhile_StoresNothing_AndLeavesNoFile`: three cases, each returns false with an empty thumbnail folder: an unknown picture id; a `PictureWithoutCopy` with another `Url` than the row's; a row that has a copy already (and that first copy's file is still there).
+  - `Save_ClearsAFailureNotedBefore`.
+  - `NoteFailed_SetsTheWordAndTheDate`, `NoteFailed_OnARowWithACopy_ChangesNothing`.
+  - `Save_RaisesNoCardsChanged`, `NoteFailed_RaisesNoCardsChanged`.
+  - `WhileTheLibraryOpens_AllThreeThrowLibraryNotOpen` (as `Add_WhileTheLibraryOpens_Throws_AndWritesNothing` does it).
+  - `Removing a LoRA's files removes its copy too`: after a save, `RemoveMissingFilesAsync` of that LoRA's (deleted) file leaves no file in the thumbnail folder. Name: `ACopy_GoesWithItsPicture_InTheMissingFilesCleanup`. (Existing behaviour; this pins that the new files are covered by it.)
+- [ ] **Step 2:** `dotnet test tests/DiffusionNexus.Studio.Data.Tests --filter "FullyQualifiedName~LoraLibraryPictureCopyTests"` → fails to compile.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Build (0 warnings); `dotnet test tests/DiffusionNexus.Studio.Data.Tests --no-build` → all pass, `SchemaTests.Model_HasNoPendingChanges` included (no entity changed).
+- [ ] **Step 5:** Commit `feat: #51: the library lists the cards' pictures without a copy and keeps one` and push.
+
+---
+
+### Task 4: The service that fetches them (Downloads)
+
+**Files:**
+- Create: `src/DiffusionNexus.Studio.Downloads/Civitai/LoraPreviewCopies.cs`
+- Modify: `src/DiffusionNexus.Studio.Downloads/DownloadsServiceCollectionExtensions.cs` (one singleton)
+- Test: `tests/DiffusionNexus.Studio.Downloads.Tests/Civitai/LoraPreviewCopiesTests.cs` (`Mock<ILoraLibrary>`, `Mock<IStudioDatabase>` or the tests' existing fake of it, a hand-written fake `ICivitaiPreviewPictures`, `TestLog` for the lines)
+
+**Interfaces:**
+- Consumes: task 2's `ICivitaiPreviewPictures`, `PreviewFetch`, `PreviewFetchOutcome`; task 3's three `ILoraLibrary` members; task 1's `PreviewPictureType.Of`, `PictureCopyFailure`; `IStudioDatabase.Status` / `Changed`; `ILoraLibrary.CardsChanged`.
+- Produces:
+
+```csharp
+namespace DiffusionNexus.Studio.Downloads.Civitai;
+
+public interface ILoraPreviewCopies
+{
+    /// From now on it follows the library by itself: one pass now, one when the library opens, one after
+    /// every change of the cards. Only subscribes and asks; never throws; a second call does nothing.
+    void Start();
+
+    /// Ends with the pass that begins after this call (StillLook.Ask's rule). For tests and for whoever
+    /// wants to wait. Never throws for a picture, Civitai or the library.
+    Task RunAsync(CancellationToken ct = default);
+}
+
+public sealed class LoraPreviewCopies(
+    ILoraLibrary library, IStudioDatabase database, ICivitaiPreviewPictures pictures,
+    ILogger<LoraPreviewCopies>? logger = null) : ILoraPreviewCopies, IDisposable
+{
+    internal const int GiveUpAfter = 3;
+}
+```
+
+The constructor subscribes to nothing and starts nothing (resolving a service must do nothing: `DependencyInjectionTests`). `Dispose` unsubscribes and cancels what runs.
+
+**One pass:**
+1. `database.Status != DatabaseStatus.Ready` → end, no line.
+2. `GetCardPicturesWithoutCopyAsync`. Empty → end, no line at Info.
+3. A step in the log: `logger.Step("Keeping the LoRA Viewer's pictures on this PC")`.
+4. For each picture, in the list's order: if another pass is owed, stop here (the owed one starts with a fresh list). `FetchAsync(picture.Url, picture.IsVideo, life)`, then:
+   - `Fetched`: `PreviewPictureType.Of(bytes)` null → `NotePictureCopyFailedAsync(picture, PictureCopyFailure.NotAPicture)`, counted as refused. Else `SavePictureCopyAsync` → true counts as kept; false counts as nothing.
+   - `Gone` / `NotCivitai` / `TooLarge` → `NotePictureCopyFailedAsync` with the word of that name, counted as refused.
+   - `NotReachable` → nothing is noted. The third in a row (any other answer sets the row back to zero) ends the pass.
+5. The end of the step:
+   - all done: `step.Done("12 kept, 2 could not be fetched")` (only the parts that are not zero; `LogText.Count` for the plural), detail: `LogText.List` of the refused addresses, each as `"{word}: {address without query}"`.
+   - gave way to an owed pass: `step.Stopped` with the same counts.
+   - not reachable: `step.Stopped` with the counts, and **once per row of such passes** (`FirstOfARow`) `logger.Warning("Civitai's pictures could not be reached. The LoRA Viewer's pictures are fetched later.", detail: last reason)`. A pass that reached Civitai calls `Worked()`.
+6. `LibraryNotOpenException` anywhere, or the service's own cancel → the pass ends quietly. Any other exception of a library call → the pass ends, and once per row (`FirstOfARow`, a second one) `logger.Warning("A LoRA picture could not be kept on this PC. Studio tries again later.", exception: ex)`. Nothing is noted as failed for it.
+
+**Registration:** `services.AddSingleton<ILoraPreviewCopies>(sp => new LoraPreviewCopies(…, sp.GetService<ILogger<LoraPreviewCopies>>()))`, placed after the LoRA handler's line.
+
+- [ ] **Step 1: Write the failing tests** (each awaits `RunAsync()`; the fake `ICivitaiPreviewPictures` answers per address and records its calls):
+  - `APass_KeepsEveryPictureTheLibraryLists`: two pictures, both `Fetched` with JPEG bytes → `SavePictureCopyAsync` once each with type `jpg`; the log has one "… started" and one "… done" line whose message holds "2 kept".
+  - `NothingToDo_WritesNoLineAtInfo`.
+  - `WhileTheLibraryOpens_APassDoesNothing`: status `Opening` → the library was not asked.
+  - `AGonePicture_IsNoted_AndThePassGoesOn`: outcomes `Gone`, `NotCivitai`, `TooLarge` → `NotePictureCopyFailedAsync` with `"gone"`, `"not-civitai"`, `"too-large"`; a fourth picture is still kept; the message holds "1 kept, 3 could not be fetched"; the addresses are in the detail and `TestLog.NoMessageHolds` them.
+  - `AnAnswerThatIsNoPicture_IsNotedAndNotStored`: `Fetched` with `"<html>"u8` → noted `"not-a-picture"`, `SavePictureCopyAsync` never called.
+  - `APassWithoutAConnection_EndsAfterThree_AndNotesNothing`: five pictures, all `NotReachable` → exactly three fetches, `NotePictureCopyFailedAsync` never, one warning.
+  - `ASecondPassWithoutAConnection_WarnsNotAgain`, and `AfterAPassThatReachedCivitai_ItWarnsAgain`.
+  - `TwoUnreachable_ThenOneFetched_ThenTwoUnreachable_GoesOn`: the row of three is not reached, all five are asked.
+  - `APassGivesWayToTheOneThatIsOwed`: the fake's first fetch waits on a gate; while it waits the library raises `CardsChanged` (after `Start()`); the gate opens → the first pass asked for one picture only, and a second pass ran with a list read after the first.
+  - `ASaveThatThrows_EndsThePass_WithOneWarning`: `SavePictureCopyAsync` throws `IOException` → no further fetch, one warning, `NotePictureCopyFailedAsync` never.
+  - `ASaveThatSaysFalse_IsNotCounted_AndThePassGoesOn`.
+  - `Start_RunsAPassNow_AndOneWhenTheLibraryOpens`: status `Opening` at `Start()` (nothing fetched), then `Ready` and `Changed` raised → the picture is kept.
+  - `Start_Twice_SubscribesOnce`; `WithoutStart_AChangeOfTheCards_RunsNothing`.
+  - `AfterDispose_NothingRuns`.
+  - `TheLibraryClosingDuringAPass_EndsItQuietly`: `SavePictureCopyAsync` throws `LibraryNotOpenException` → no warning.
+- [ ] **Step 2:** `dotnet test tests/DiffusionNexus.Studio.Downloads.Tests --filter "FullyQualifiedName~LoraPreviewCopiesTests"` → fails to compile.
+- [ ] **Step 3:** Implement, following `StillLook`'s `Ask` / `RunAsync` / `NewPass` for "one pass and one more".
+- [ ] **Step 4:** Build (0 warnings); `dotnet test tests/DiffusionNexus.Studio.Downloads.Tests --no-build --filter "FullyQualifiedName~LoraPreviewCopiesTests|FullyQualifiedName~LoraDownloadHandlerTests"` → all pass.
+- [ ] **Step 5:** Commit `feat: #51: the cards' pictures are fetched in the background, newest first` and push.
+
+---
+
+### Task 5: Started with Studio, and written down (Electron, docs)
+
+**Files:**
+- Modify: `src/DiffusionNexus.Studio.Electron/Program.cs` (one start line after the recipes' line)
+- Modify: `tests/DiffusionNexus.Studio.Electron.Tests/` — the existing `DependencyInjectionTests` (the service resolves; resolving it starts nothing) and a new test in the file that holds `LibraryImageEndpoint`'s tests
+- Modify: `CLAUDE.md` (section "Library data", a new bullet block after "Pictures")
+- Modify: `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md` (the bullet "Thumbnails of downloaded LoRAs are left for their own issue": add that #51 built it, with this plan's path)
+- Modify: this plan (a section "As built" at its end: what differs from the plan, known limits)
+
+**Interfaces:** Consumes task 4's `ILoraPreviewCopies.Start()`.
+
+- [ ] **Step 1:** In `Program.cs`, after the "Bringing over the old app's recipes" line:
+
+```csharp
+// The LoRA Viewer's pictures (#51): the ones without a copy on this PC are fetched in the background, paced like every
+// call to Civitai. It only subscribes here; the first pass begins when the library is open.
+_ = StartUp.RunAsync(app.Services, "Starting to keep the LoRA Viewer's pictures",
+    () => { app.Services.GetRequiredService<ILoraPreviewCopies>().Start(); return Task.CompletedTask; });
+```
+
+- [ ] **Step 2: Tests.** In `DependencyInjectionTests`: `ILoraPreviewCopies` resolves from the app's services (follow how the neighbouring singletons are checked there). Beside the endpoint's tests: `EveryPreviewType_IsServedAsAPicture`: for each of `jpg`, `png`, `webp`, `gif`, `avif`, `LibraryImageEndpoint.ContentTypeFor("x." + extension)` equals the MIME type `PreviewPictureType.Of` gives for that type's first bytes, and is not `application/octet-stream`. And `ACopyStoredForACard_IsServed_ForTheAddressThePageAlreadyHas`: `LibraryImageEndpoint.Decide` with a `PictureSource` that has a thumbnail file path and a web address, size `thumb`, and the **old** version token (the address hash) → a `FileAnswer` for that path with `CacheForever` false; with the new token → `CacheForever` true.
+- [ ] **Step 3:** `CLAUDE.md`, section "Library data", after the "Pictures" bullet block, a block "**Copies of the cards' pictures** (#51, plan `docs/superpowers/plans/2026-12-26-lora-preview-pictures.md`)" that says, in the file's own style: which pictures (decision 1); the one door `ICivitaiPreviewPictures` and that it is paced and holds a picture in memory, 4 MB at most; that the type is read from the bytes; the three library calls and their condition (row, address, no copy yet), file first, then the row; the failure words and the 30 days; that a failure that may pass is noted nowhere and three in a row end a pass; when a pass runs, newest first, giving way; **that storing a copy raises no event, and why** (decision 12); that nothing here may run in a constructor; the known limits below.
+- [ ] **Step 4:** The design's bullet and the plan's "As built".
+- [ ] **Step 5: The whole check.** `dotnet build DiffusionNexus.Studio.slnx -c Release` (0 warnings), `dotnet test DiffusionNexus.Studio.slnx -c Release --no-build`, the script tests (`foreach ($t in Get-ChildItem Scripts/Tests -Filter *.Tests.ps1) { pwsh -NoProfile -File $t.FullName }`), `pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check`. All green. A test that fails and is not of this plan: run it once more alone, and report it with its output either way.
+- [ ] **Step 6:** Commit `feat: #51: Studio keeps the LoRA Viewer's pictures from its start on` (code and tests) and `docs: #51: copies of the cards' pictures` (CLAUDE.md, design, plan), push.
+
+## Known limits (go into "As built" and CLAUDE.md)
+
+- Only the pictures a card shows get a copy. The other pictures of a version's strip in the detail panel still come from Civitai, as for imported LoRAs.
+- Without a connection at the start, the next try is the next change of the cards (a download that arrives, a missing-files check) or the next start. There is no timer.
+- Cards an import adds while Studio runs are looked at with the next change of the cards or the next start (the import raises `BatchCommitted`, not `CardsChanged`).
+- A copy is the picture as Civitai sent it on that day. A picture Civitai changes later under the same address is not fetched again.
+- Studio is killed when its window closes: a file written a moment before its row is saved stays in the thumbnail folder without a row. It costs its bytes and nothing else.
+
+## Out of scope
+
+- Any change to `LibraryImageEndpoint`, to the cards' rules or to the LoRA Viewer's components.
+- Copies of the strip's other pictures, of Browse Civitai's cards, of recipes or of the waitlist.
+- A settings switch, a progress display, a page note. The log's step is all there is to see.
+- A migration.
