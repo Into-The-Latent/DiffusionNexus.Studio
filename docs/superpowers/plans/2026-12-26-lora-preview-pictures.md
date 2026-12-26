@@ -326,3 +326,21 @@ _ = StartUp.RunAsync(app.Services, "Starting to keep the LoRA Viewer's pictures"
 - Copies of the strip's other pictures, of Browse Civitai's cards, of recipes or of the waitlist.
 - A settings switch, a progress display, a page note. The log's step is all there is to see.
 - A migration.
+
+## As built
+
+What differs from the plan, or was left open by it:
+
+- **`WithoutCopy_ListsTheCardsPictureAndItsSafePicture` uses an NSFW still and a safe video.** With two stills the card's picture is the safe
+  one already (`LoraNsfwRules.PrimaryPictureIndex` takes the first safe still), so the two ids differ within one version only when the safe
+  picture is a video. A second test holds the other case: the shown version has NSFW pictures only and an older one has a safe picture.
+- **The log's counts have a third part, "2 could not be reached".** One or two pictures that cannot be reached do not end a pass and are
+  noted nowhere: without it a pass that got none of them would only say "done".
+- **What ends a pass the same way again and again** (no connection, a full disk) writes its "stopped" line at Debug after the first time, as
+  `StillLook` does.
+- **An address of another host does not count as having reached Civitai:** nothing was asked. It does set the row of three back.
+- **The write of the row cannot be cancelled:** a cancel that came back after it would delete the file the row names.
+- An exception nobody thought of in `CivitaiPreviewPictures` is `NotReachable`, never `Gone`: it throws nothing but the caller's cancel.
+- The registration stands after the line of the Civitai offers, whose comment covers the LoRA handler's line too.
+
+The known limits are those above. Not checked: the running app, and Civitai's real server (the opt-in test was not run in this work).
