@@ -253,7 +253,7 @@ public partial class GalleryPageTests : BunitContext
         _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root, gone);
         var cut = RenderPage();
         Eventually(cut, () => cut.Find(".ga-empty").TextContent.Should().Be("No pictures or videos in the folders that could be read."));
-        cut.Find(".ga-missing").TextContent.Should().EndWith(gone);
+        cut.Find(".ga-missing").TextContent.Should().Be(MissingText(1));
 
         _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
         await Refreshed(cut);
@@ -310,19 +310,50 @@ public partial class GalleryPageTests : BunitContext
         if (button is not null) GalleryPage.BlurButtonText(pictures + videos, blurred > 0).Should().Be(button);
     }
 
-    [Fact]
-    public void AMissingFolder_IsNamedAboveTheOthersPictures()
+    /// <summary>The whole note: its sentence and its button.</summary>
+    private static string MissingText(int folders) => $"{folders} of your gallery folders could not be read right now. Gallery folders…";
+
+    // #107: with 13 folders the paths took five lines, and pushed the pictures down. The Console has them.
+    [Theory]
+    [InlineData(ContentMode.Nsfw)]
+    [InlineData(ContentMode.Sfw)]
+    public void MissingFolders_AreCountedAboveTheOthersPictures_NeverNamed(ContentMode mode)
     {
+        _mode.Mode = mode;
         _fixture.Picture("a.png");
         var (one, two) = (_fixture.PathOf("one"), _fixture.PathOf("two"));
         _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root);
         var cut = RenderWithTiles(1);
-        cut.Find(".ga-missing").TextContent.Should().Be($"1 of your gallery folders could not be read right now: {one}");
+        cut.Find(".ga-missing").TextContent.Should().Be(MissingText(1));
+        cut.Markup.Should().NotContain(one);
 
         _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root, two);
         Press(cut, ".ga-refresh");
 
-        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be($"2 of your gallery folders could not be read right now: {one}, {two}"));
+        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be(MissingText(2)));
+        cut.Markup.Should().NotContainAny(one, two);
+
+        var many = Enumerable.Range(1, 13).Select(i => _fixture.PathOf($"gone {i}")).ToList();
+        _settings.Settings = GalleryFixture.SettingsWith([_fixture.Root, .. many]);
+        Eventually(cut, () => cut.Find(".ga-refresh").HasAttribute("disabled").Should().BeFalse());
+        Press(cut, ".ga-refresh");
+
+        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be(MissingText(13)));
+        cut.Markup.Should().NotContainAny(many);
+    }
+
+    [Fact]
+    public void TheNotesButton_OpensTheGalleryFoldersInSettings()
+    {
+        _fixture.Picture("a.png");
+        _settings.Settings = GalleryFixture.SettingsWith(_fixture.PathOf("gone"), _fixture.Root);
+        var cut = RenderWithTiles(1);
+        var button = cut.Find(".ga-missing .ga-folders");
+        (button.LocalName, button.GetAttribute("type")).Should().Be(("button", "button"));
+
+        Press(cut, ".ga-folders");
+
+        Eventually(cut, () => Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/settings#gf-heading"));
     }
 
     [Fact]
@@ -345,7 +376,7 @@ public partial class GalleryPageTests : BunitContext
 
         _settings.Settings = GalleryFixture.SettingsWith(one, _fixture.Root);
         await Refreshed(cut);
-        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be($"1 of your gallery folders could not be read right now: {one}"));
+        Eventually(cut, () => cut.Find(".ga-missing").TextContent.Should().Be(MissingText(1)));
         cut.Find(".ga-not-read").TextContent.Should().StartWith("1 folder ");
 
         _settings.Settings = GalleryFixture.SettingsWith(one);

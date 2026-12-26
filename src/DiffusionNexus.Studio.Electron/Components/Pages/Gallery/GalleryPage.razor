@@ -172,6 +172,9 @@
     internal const string BothHideText = "SFW mode and your filters hide everything else.";
     internal const string OpeningText = "Studio's library is still opening: NSFW marks are not shown yet.";
 
+    /// <summary>The heading of the section "Gallery folders" (<c>GalleryFoldersSection</c>), which may lie below the window's edge.</summary>
+    internal const string GalleryFoldersAddress = "settings#gf-heading";
+
     private static readonly Func<GalleryItem, string> TitleOf = item => item.Title;
     private static readonly Func<GalleryItem, double> RatioOf = item => item.AspectRatio;
 
@@ -305,9 +308,10 @@
                 <p class="ga-add-problem" role="alert">@notDone</p>
             }
         }
+        @* One line however many they are (#107): their names are in the Console and in Settings. *@
         @if (state.Status == GalleryStatus.Ready && state.NotReachable.Count > 0)
         {
-            <p class="ga-missing">@GalleryWords.NotReachableText(state.NotReachable.Count) right now: @string.Join(", ", state.NotReachable)</p>
+            <p class="ga-missing">@GalleryWords.NotReachableText(state.NotReachable.Count) right now. <button type="button" class="ga-folders" @onclick="() => Navigation.NavigateTo(GalleryFoldersAddress)">Gallery folders…</button></p>
         }
         @if (state.FoldersNotRead > 0)
         {
