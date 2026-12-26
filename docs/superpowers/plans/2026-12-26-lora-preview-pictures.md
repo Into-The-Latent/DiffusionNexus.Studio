@@ -344,3 +344,119 @@ What differs from the plan, or was left open by it:
 - The registration stands after the line of the Civitai offers, whose comment covers the LoRA handler's line too.
 
 The known limits are those above. Not checked: the running app, and Civitai's real server (the opt-in test was not run in this work).
+
+## Review round 1: what changes (decided 2026-12-26)
+
+A fresh reviewer ran the built code against a fake server. Four findings are important, and all four come from this plan's decisions 4, 8,
+9 and 11, not from how they were built. They are replaced by R1 to R5 below. Afterwards the opt-in test against Civitai's real server was
+run once by the planner and passed (a small JPEG).
+
+**What was wrong**
+
+1. Every answer but 408, 429 and 5xx was "gone for 30 days", and "gone" never ended a pass: one start behind a filter that answers 403 (or
+   a block page, or a proxy's 407) marked every picture for a month, with a request every 1.5 s.
+2. A failure that may pass was noted nowhere, the list is newest first, and three in a row end a pass: three pictures that always answer
+   5xx at the top of the list kept everything below them from ever being fetched.
+3. The pacer waits **inside** its one slot. A pass asked for 1.5 s each time, so a call the user waits for (a search in Browse Civitai) was
+   held back by what was left of that, then by its own 750 ms: 2.2 s measured instead of 0.75 s at most, for as long as a pass runs.
+4. A 429 of the picture server was reported to the cooldown all Civitai calls share: user calls stood still for 30 s at a time, and the
+   pass drew two more 429s before it ended.
+
+**R1. What a fetch can come to** (replaces the mapping of task 2). `PreviewFetchOutcome` is:
+
+| Outcome | When | The service |
+|---|---|---|
+| `Fetched` | bytes came | keeps them, or notes `not-a-picture` when they are no picture |
+| `Gone` | status 404 or 410, and nothing else | notes `gone` |
+| `NotCivitai` | after the rewrite the address is not https on the host `image.civitai.com` (asked of `IsPictureAddress` and of the host itself): nothing is asked | notes `not-civitai` |
+| `TooLarge` | more than 4 MB | notes `too-large` |
+| `Refused` | any other 4xx (401, 403, 407, …), the site client's `InvalidOperationException` (sent on to another site, too many redirects), an empty answer | notes `refused` |
+| `Failed` | 408, a 5xx, `TimeoutException`, and any exception nobody thought of | notes `not-now` |
+| `RateLimited` | 429 | notes nothing, the pass ends at once |
+| `NoConnection` | an `HttpRequestException` without a status, an `IOException` | notes nothing, the pass ends at once |
+
+`NotReachable` is gone. **A 429 of the picture server is not reported to the shared cooldown** (`OnRateLimited` is not called): it is
+another server than the API's, and the pass ending is answer enough. The door still waits for a cooldown the API drew.
+
+**R2. Two kinds of noted failure** (replaces decision 8 and 9). `PictureCopyFailure` gets `Refused = "refused"` and `NotNow = "not-now"`,
+and `public static TimeSpan RetryAfter(string? word)`: one day for `not-a-picture`, `refused` and `not-now` (it may be the surroundings: a
+filter, a block page, a server that is ill); 30 days for every other word, the old app's too. `PictureCopies.RetryAfter` goes. So nothing
+about the surroundings costs more than a day, and nothing is asked for at every pass.
+
+**R3. The list's order** (replaces "highest id first" of decision 11): first the pictures without a noted failure, highest id first; after
+them the ones whose noted failure is due again, the oldest try first. A picture that keeps failing is thus tried last and can keep nothing
+behind it. Due: no date, or the date is `RetryAfter(word)` or longer ago.
+
+**R4. What ends a pass** (replaces "three unreachable in a row"):
+- `RateLimited` and `NoConnection`: at once. Nothing is noted.
+- Three pictures in a row that were noted with a word of one day (`refused`, `not-now`, `not-a-picture`): the surroundings look broken.
+  `Fetched` (a picture that is one) and `Gone` set the row back: both are an answer about the picture. `NotCivitai` and `TooLarge` set it
+  back too.
+- One `FirstOfARow` for these three endings: a warning the first time, the step's "stopped" line at Debug after that, until a pass gets a
+  `Fetched` picture or a `Gone`. The messages, fixed words:
+  - "Civitai's pictures could not be reached. The LoRA Viewer's pictures are fetched later."
+  - "Civitai asked to wait. The LoRA Viewer's pictures are fetched later."
+  - "Civitai did not send three pictures in a row. The LoRA Viewer's pictures are fetched later."
+  Each with the last reason, or the three reasons, as the detail.
+- The counts are "N kept, N could not be fetched" (what was noted). The part "could not be reached" goes: such a pass ends at the first.
+- The detail of a noted picture is `"{word}: {address without query} ({reason})"`, so a log tells a 403 from a 404 (finding 5).
+
+**R5. Pacing without holding anybody back** (replaces decision 4). In `CivitaiPreviewPictures.FetchAsync`, after the address check:
+1. One request at a time through the door (a `SemaphoreSlim(1, 1)` over steps 2 to 4, not over the download).
+2. `cooldown.WaitAsync(ct)`.
+3. Its own interval, waited **outside the pacer**: what is left of `CivitaiApiGateway.BackgroundInterval * cooldown.IntervalMultiplier`
+   since the door's own last request. Clock and delay are constructor seams exactly as `CivitaiRequestPacer` has them
+   (`Func<long>? clock`, `Func<TimeSpan, CancellationToken, Task>? delay`).
+4. `pacer.WaitAsync(TimeSpan.Zero, ct)`: a turn in the one slot and its time stamp, with no wait inside the slot. Then the door notes its
+   own time.
+So pictures keep 1.5 s from each other, every API call keeps its interval from the last picture, and a call the user waits for is held
+back by its own interval at most.
+
+**Also fixed in this round**
+
+- The service follows `LoraFolderChanges.Changed` (Core, a registered singleton; a new constructor argument) besides the two it follows:
+  switching on a LoRA folder makes new cards (finding 8).
+- `PictureCopies.SaveAsync` writes through a `FileStream` and flushes it to the disk (`Flush(flushToDisk: true)`) before the row is
+  written: after a power cut no row names an empty file (finding 11).
+- Comments that say what is not so: the class remark of `CivitaiApiGateway` ("a user never waits behind a sync's longer interval"), the
+  remark on `ICivitaiRequestPacer.WaitAsync(TimeSpan, …)` ("spaces itself behind interactive work"), and the comment of the test
+  `ThePreviewPictures_ShareThePacerAndTheCooldownOfTheGateway`. Each gets the true sentence: the wait is spent inside the slot, so a caller
+  with a long interval holds back whoever comes next; one that must not waits out its own interval first and asks with zero
+  (`CivitaiPreviewPictures`). Comments only: no change to the pacer or the gateway.
+- `CLAUDE.md`: the block "Copies of the cards' pictures" follows R1 to R5; the sentence that `ILoraCardList` is "the only caller of
+  `ILoraLibrary.GetCardsAsync`" and that cards are read "never at startup" names the second caller (finding 10).
+
+**Tests of this round** (each fails before its change)
+
+- Core: `RetryAfter_IsADayForWhatMayPass_And30DaysForEveryOtherWord` (the three words, `gone`, `too-large`, `not-civitai`, a word of the
+  old app, null).
+- Civitai (`CivitaiPreviewPicturesTests`): the `Statuses` theory with 404 and 410 → `Gone`; 401, 403, 407 → `Refused`; 408, 500, 503 →
+  `Failed`; 429 → `RateLimited`; no status → `NoConnection`. `A429_DoesNotTellTheSharedCooldown` (the multiplier stays 1).
+  `SentToAnotherSite_IsRefused`, `AnEmptyAnswer_IsRefused`, `ATimeout_IsFailed`, `AnExceptionNobodyThoughtOf_IsFailed`,
+  `ABrokenConnection_IsNoConnection` (`IOException`). `AnAddressOnCivitaisDomainsThatIsNotThePictureServer_IsNotCivitai`
+  (`https://civitai.com/a/b/c.jpeg`: no request). `ItsOwnInterval_IsWaitedOutsideThePacer`: the recording pacer is asked with
+  `TimeSpan.Zero` every time; the delay seam gets nothing for the first request and what is left of 1.5 s for the second.
+  `ACallTheUserWaitsFor_IsHeldBackByItsOwnIntervalAtMost`: the real `CivitaiRequestPacer` on a clock and a delay the test owns; a picture
+  goes out, then `pacer.WaitAsync(CivitaiApiGateway.InteractiveInterval)` is asked for a delay of 750 ms at most.
+  `TwoCallsAtOnce_GoOutOneAfterTheOther`. `OverTheRealSiteClient…`: three tests with the real `CivitaiSiteClient` on a fake
+  `HttpMessageHandler`: a 301 to `https://blobs-b2.civitai.com/…` and then a JPEG → `Fetched`; a 403 → `Refused`; a 301 to
+  `https://example.com/…` → `Refused`.
+- Data (`LoraLibraryPictureCopyTests`): `WithoutCopy_ListsAFailureThatMayPassAgainAfterADay_NotBefore`,
+  `WithoutCopy_PutsTheOnesThatFailedLast_TheOldestTryFirst`; the two 30-day tests use the word `gone`.
+- Downloads (`LoraPreviewCopiesTests`): `ALibraryThatIsRefusedEverywhere_NotesThree_AndEndsThePass` (200 pictures, all `Refused`: three
+  requests, three notes `refused`, one warning). `ThreePicturesThatAlwaysFail_KeepNothingBehindThem` (two passes on a small fake library
+  that lists by what was noted, as R3 says: the second pass keeps the rest). `A429_EndsThePassAtOnce_AndNotesNothing`,
+  `WithoutAConnection_ThePassEndsAtOnce_AndNotesNothing` (in place of `APassWithoutAConnection_EndsAfterThree…`).
+  `AGonePictureBetweenTwoThatFailed_SetsTheRowBack`. `TheDetail_SaysWhyAPictureWasNotKept`. `AChangeOfTheLoraFolders_RunsAPass`.
+  `Dispose_WhileAnotherPassIsOwed_EndsBoth`. Tests of the old counting go or are rewritten.
+
+**Known limits added by this round** (CLAUDE.md and here)
+
+- A copy whose file was deleted from the thumbnail folder is not fetched again: the row still names it. With a connection the card shows
+  Civitai's picture as before; without one it shows none (finding 6; the import's own thumbnails have always been so).
+- A LoRA that is downloaded again, or whose version the library had already, keeps its old picture rows and is not at the top of the list
+  (finding 7).
+- While an import runs, a save may be refused by the database: the pass ends with one warning and the next one goes on.
+
+**Not taken from the review:** a still on one of Civitai's domains other than `image.civitai.com` is now `not-civitai` (R1), so finding 12
+needs nothing more.
