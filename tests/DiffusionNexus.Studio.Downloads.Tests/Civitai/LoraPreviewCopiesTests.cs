@@ -200,7 +200,7 @@ public sealed class LoraPreviewCopiesTests : IDisposable
     public async Task APassWithoutAConnection_EndsAfterThree_AndNotesNothing()
     {
         Missing(5, 4, 3, 2, 1);
-        _pictures.Answer(PreviewFetchOutcome.NotReachable, 5, 4, 3, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.NoConnection, 5, 4, 3, 2, 1);
 
         await _copies.RunAsync();
 
@@ -215,7 +215,7 @@ public sealed class LoraPreviewCopiesTests : IDisposable
     public async Task ASecondPassWithoutAConnection_WarnsNotAgain()
     {
         Missing(3, 2, 1);
-        _pictures.Answer(PreviewFetchOutcome.NotReachable, 3, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.NoConnection, 3, 2, 1);
 
         await _copies.RunAsync();
         await _copies.RunAsync();
@@ -228,7 +228,7 @@ public sealed class LoraPreviewCopiesTests : IDisposable
     public async Task AfterAPassThatReachedCivitai_ItWarnsAgain()
     {
         Missing(3, 2, 1);
-        _pictures.Answer(PreviewFetchOutcome.NotReachable, 3, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.NoConnection, 3, 2, 1);
         await _copies.RunAsync();
 
         Missing(4);
@@ -245,7 +245,7 @@ public sealed class LoraPreviewCopiesTests : IDisposable
     public async Task TwoUnreachable_ThenOneFetched_ThenTwoUnreachable_GoesOn()
     {
         Missing(5, 4, 3, 2, 1);
-        _pictures.Answer(PreviewFetchOutcome.NotReachable, 5, 4, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.NoConnection, 5, 4, 2, 1);
 
         await _copies.RunAsync();
 

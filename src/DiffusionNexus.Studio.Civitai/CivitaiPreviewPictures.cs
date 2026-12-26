@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using DiffusionNexus.Studio.Core.Library;
 
@@ -6,31 +7,50 @@ namespace DiffusionNexus.Studio.Civitai;
 /// <inheritdoc cref="ICivitaiPreviewPictures" />
 /// <remarks>
 /// It asks for the address the picture endpoint sends a browser to, over the site client's download (no key, Civitai's own domains only, at every
-/// redirect). The pacer and the cooldown are the gateway's: a 429 drawn here pauses the gateway too, and the other way round.
+/// redirect). It waits for a cooldown the API drew, but draws none itself: a 429 of the picture server is no reason to stop a search.
+/// <para>
+/// <b>Its interval is waited outside the pacer</b> (review round 1). The pacer waits inside its one slot, so a picture that spent its 1.5 s there
+/// would hold back the call a user waits for. It takes its turn in the slot with no wait, and leaves its time there: every API call keeps its own
+/// interval from the last picture.
+/// </para>
 /// </remarks>
-public sealed class CivitaiPreviewPictures(ICivitaiSiteClient site, ICivitaiRequestPacer pacer, CivitaiRateLimitCooldown cooldown)
+/// <param name="clock">Monotonic millisecond clock. Test seam, as <see cref="CivitaiRequestPacer"/>'s.</param>
+/// <param name="delay">How to wait. Test seam, as <see cref="CivitaiRequestPacer"/>'s.</param>
+public sealed class CivitaiPreviewPictures(
+    ICivitaiSiteClient site, ICivitaiRequestPacer pacer, CivitaiRateLimitCooldown cooldown,
+    Func<long>? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
     : ICivitaiPreviewPictures
 {
     /// <summary>The largest picture taken: the answer is held in memory. A small still has about 50 KB.</summary>
     public const long MaxBytes = 4 * 1024 * 1024;
 
+    /// <summary>The one host that makes the small picture. Another of Civitai's own would send the whole file.</summary>
+    private const string PictureHost = "image.civitai.com";
+
+    private readonly Func<long> _clock = clock ?? (() => Environment.TickCount64);
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
+
+    // One picture at a time waits for its turn; the download itself is not in it.
+    private readonly SemaphoreSlim _turn = new(1, 1);
+
+    /// <summary>Milliseconds at which the last picture was asked for; null before the first. In the turn.</summary>
+    private long? _lastAsked;
+
     public async Task<PreviewFetch> FetchAsync(string pictureUrl, bool isVideo, CancellationToken ct = default)
     {
         var address = isVideo ? CivitaiImageUrls.ToVideoPosterUrl(pictureUrl) : CivitaiImageUrls.ToThumbnailUrl(pictureUrl);
-        if (address is null || !CivitaiSiteClient.IsPictureAddress(address))
+        if (!IsOnThePictureServer(address))
             return new PreviewFetch(PreviewFetchOutcome.NotCivitai, Reason: CivitaiSiteClient.NotAPictureAddressText);
 
         try
         {
-            // Cooldown first, then spacing, as the gateway does it: no point pacing into a wall.
-            await cooldown.WaitAsync(ct).ConfigureAwait(false);
-            await pacer.WaitAsync(CivitaiApiGateway.BackgroundInterval * cooldown.IntervalMultiplier, ct).ConfigureAwait(false);
+            await WaitForTheTurnAsync(ct).ConfigureAwait(false);
 
             await using var buffer = new LimitedBuffer();
             await site.DownloadImageAsync(address, buffer, ct).ConfigureAwait(false);
             return buffer.Length > 0
                 ? new PreviewFetch(PreviewFetchOutcome.Fetched, buffer.ToArray())
-                : new PreviewFetch(PreviewFetchOutcome.Gone, Reason: "Civitai answered with an empty file.");
+                : new PreviewFetch(PreviewFetchOutcome.Refused, Reason: "Civitai answered with an empty file.");
         }
         catch (TooLargeException)
         {
@@ -38,24 +58,59 @@ public sealed class CivitaiPreviewPictures(ICivitaiSiteClient site, ICivitaiRequ
         }
         catch (HttpRequestException ex)
         {
-            if (ex.StatusCode == HttpStatusCode.TooManyRequests) cooldown.OnRateLimited(null);
-            return new PreviewFetch(MayPass(ex.StatusCode) ? PreviewFetchOutcome.NotReachable : PreviewFetchOutcome.Gone, Reason: ex.Message);
+            return new PreviewFetch(OutcomeOf(ex.StatusCode), Reason: ex.Message);
+        }
+        catch (IOException ex)
+        {
+            return new PreviewFetch(PreviewFetchOutcome.NoConnection, Reason: ex.Message);
         }
         catch (InvalidOperationException ex)
         {
             // The site client's own refusals: sent on to another site, or too many times.
-            return new PreviewFetch(PreviewFetchOutcome.Gone, Reason: ex.Message);
+            return new PreviewFetch(PreviewFetchOutcome.Refused, Reason: ex.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // Too slow, broken off, or anything nobody thought of: never said to be gone for good.
-            return new PreviewFetch(PreviewFetchOutcome.NotReachable, Reason: ex.Message);
+            // Too slow, or anything nobody thought of: never said to be gone.
+            return new PreviewFetch(PreviewFetchOutcome.Failed, Reason: ex.Message);
         }
     }
 
-    /// <summary>No status: there was no answer at all.</summary>
-    private static bool MayPass(HttpStatusCode? status) =>
-        status is null or HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError;
+    private static bool IsOnThePictureServer([NotNullWhen(true)] string? address) =>
+        CivitaiSiteClient.IsPictureAddress(address) && string.Equals(new Uri(address!).IdnHost, PictureHost, StringComparison.OrdinalIgnoreCase);
+
+    private async Task WaitForTheTurnAsync(CancellationToken ct)
+    {
+        await _turn.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            // Cooldown first, then spacing, as the gateway does it: no point pacing into a wall.
+            await cooldown.WaitAsync(ct).ConfigureAwait(false);
+            if (_lastAsked is { } last)
+            {
+                var remaining = CivitaiApiGateway.BackgroundInterval * cooldown.IntervalMultiplier - TimeSpan.FromMilliseconds(_clock() - last);
+                if (remaining > TimeSpan.Zero) await _delay(remaining, ct).ConfigureAwait(false);
+            }
+
+            await pacer.WaitAsync(TimeSpan.Zero, ct).ConfigureAwait(false);
+            _lastAsked = _clock();
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
+
+    /// <param name="status">Null: there was no answer at all.</param>
+    private static PreviewFetchOutcome OutcomeOf(HttpStatusCode? status) => status switch
+    {
+        null => PreviewFetchOutcome.NoConnection,
+        HttpStatusCode.NotFound or HttpStatusCode.Gone => PreviewFetchOutcome.Gone,
+        HttpStatusCode.TooManyRequests => PreviewFetchOutcome.RateLimited,
+        HttpStatusCode.RequestTimeout => PreviewFetchOutcome.Failed,
+        >= HttpStatusCode.BadRequest and < HttpStatusCode.InternalServerError => PreviewFetchOutcome.Refused,
+        _ => PreviewFetchOutcome.Failed,
+    };
 
     /// <summary>A type of its own, so that no refusal of the site client is taken for it.</summary>
     private sealed class TooLargeException : Exception;

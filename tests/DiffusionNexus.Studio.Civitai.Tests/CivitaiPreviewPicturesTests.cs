@@ -8,7 +8,7 @@ namespace DiffusionNexus.Studio.Civitai.Tests;
 
 /// <summary>
 /// The paced door to Civitai's preview pictures (#51): which address is asked for, that every request waits its turn, and what each answer means.
-/// A fake client answers; only the opt-in test at the end reaches the real server.
+/// A fake client or a fake server answers; only the opt-in test at the end reaches the real one.
 /// </summary>
 public sealed class CivitaiPreviewPicturesTests
 {
@@ -16,7 +16,7 @@ public sealed class CivitaiPreviewPicturesTests
 
     private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
 
-    /// <summary>What happened, in order: "wait 1500", "ask https://…".</summary>
+    /// <summary>What happened, in order: "own 1500" (the door's own interval), "wait 0" (the pacer), "ask https://…".</summary>
     private readonly List<string> _calls = [];
 
     private readonly FakeSite _site;
@@ -30,8 +30,19 @@ public sealed class CivitaiPreviewPicturesTests
         _cooldown = new CivitaiRateLimitCooldown(
             clock: () => _now,
             delay: (d, _) => { _calls.Add($"cooldown {d.TotalMilliseconds:0}"); _now += (long)d.TotalMilliseconds; return Task.CompletedTask; });
-        _pictures = new CivitaiPreviewPictures(_site, new RecordingPacer(_calls), _cooldown);
+        _pictures = Door(new RecordingPacer(_calls));
     }
+
+    /// <summary>The door on the test's clock. Its own interval takes no time but on that clock.</summary>
+    /// <param name="holds">When given, the door's own interval ends only with it.</param>
+    private CivitaiPreviewPictures Door(ICivitaiRequestPacer pacer, ICivitaiSiteClient? site = null, Task? holds = null) => new(
+        site ?? _site, pacer, _cooldown, clock: () => _now,
+        delay: async (d, _) =>
+        {
+            _calls.Add($"own {d.TotalMilliseconds:0}");
+            if (holds is not null) await holds;
+            _now += (long)d.TotalMilliseconds;
+        });
 
     private sealed class RecordingPacer(List<string> calls) : ICivitaiRequestPacer
     {
@@ -91,13 +102,70 @@ public sealed class CivitaiPreviewPicturesTests
         _calls.Should().Contain("ask https://image.civitai.com/x/guid/width=450,anim=false,transcode=true/clip.jpeg");
     }
 
+    // What is waited inside the pacer's one slot holds back whoever comes next (review round 1).
     [Fact]
-    public async Task EveryRequest_WaitsForThePacer_WithTheBackgroundInterval()
+    public async Task ItsOwnInterval_IsWaitedOutsideThePacer()
     {
         await _pictures.FetchAsync(Still, isVideo: false);
+        _now += 400;
+        await _pictures.FetchAsync(Still, isVideo: false);
+        _now += 5000;
+        await _pictures.FetchAsync(Still, isVideo: false);
 
-        _calls.Should().Equal(
-            $"wait {CivitaiApiGateway.BackgroundInterval.TotalMilliseconds:0}", "ask https://image.civitai.com/x/guid/width=450/1.jpeg");
+        const string ask = "ask https://image.civitai.com/x/guid/width=450/1.jpeg";
+        _calls.Should().Equal("wait 0", ask, "own 1100", "wait 0", ask, "wait 0", ask);
+    }
+
+    // A search in Browse Civitai while a pass runs: the next picture waits already.
+    [Fact]
+    public async Task ACallTheUserWaitsFor_IsHeldBackByItsOwnIntervalAtMost()
+    {
+        var delays = new List<TimeSpan>();
+        var pacer = new CivitaiRequestPacer(
+            clock: () => _now, delay: (d, _) => { delays.Add(d); _now += (long)d.TotalMilliseconds; return Task.CompletedTask; });
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var door = Door(pacer, holds: gate.Task);
+        await door.FetchAsync(Still, isVideo: false);
+        var next = door.FetchAsync(Still, isVideo: false);
+        _calls.Should().EndWith("own 1500");
+
+        var search = pacer.WaitAsync(CivitaiApiGateway.InteractiveInterval);
+
+        search.IsCompletedSuccessfully.Should().BeTrue("the picture that waits is not in the slot");
+        delays.Should().Equal(CivitaiApiGateway.InteractiveInterval);
+        gate.SetResult();
+        await next;
+    }
+
+    [Fact]
+    public async Task TwoCallsAtOnce_GoOutOneAfterTheOther()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var door = Door(new RecordingPacer(_calls), holds: gate.Task);
+        await door.FetchAsync(Still, isVideo: false);
+        _calls.Clear();
+
+        var first = door.FetchAsync(Still, isVideo: false);
+        var second = door.FetchAsync(Still, isVideo: false);
+        _calls.Should().Equal("own 1500");
+        gate.SetResult();
+        await Task.WhenAll(first, second);
+
+        // The download is not in the slot: the first one's may end after the second one's wait has begun.
+        _calls.Where(c => !c.StartsWith("ask")).Should().Equal("own 1500", "wait 0", "own 1500", "wait 0");
+        _calls.Where(c => c.StartsWith("ask")).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task ACooldownOfTheApi_IsWaitedFor_AndWidensTheInterval()
+    {
+        await _pictures.FetchAsync(Still, isVideo: false);
+        _cooldown.OnRateLimited(TimeSpan.FromSeconds(1));
+        _calls.Clear();
+
+        await _pictures.FetchAsync(Still, isVideo: false);
+
+        _calls.Take(3).Should().Equal("cooldown 1000", "own 2000", "wait 0");
     }
 
     [Theory]
@@ -114,41 +182,48 @@ public sealed class CivitaiPreviewPicturesTests
         _calls.Should().BeEmpty();
     }
 
+    // One of Civitai's own, but not where its pictures are: the small one can only be asked for there.
+    [Fact]
+    public async Task AnAddressOnCivitaisDomainsThatIsNotThePictureServer_IsNotCivitai()
+    {
+        (await _pictures.FetchAsync("https://civitai.com/a/b/c.jpeg", isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.NotCivitai);
+        (await _pictures.FetchAsync("https://image.civitai.com.example.com/a/b/c.jpeg", isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.NotCivitai);
+        (await _pictures.FetchAsync("https://civitai.com/image.civitai.com/b/c.mp4", isVideo: true)).Outcome.Should().Be(PreviewFetchOutcome.NotCivitai);
+
+        _calls.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(404, PreviewFetchOutcome.Gone)]
-    [InlineData(403, PreviewFetchOutcome.Gone)]
     [InlineData(410, PreviewFetchOutcome.Gone)]
-    [InlineData(408, PreviewFetchOutcome.NotReachable)]
-    [InlineData(500, PreviewFetchOutcome.NotReachable)]
-    [InlineData(503, PreviewFetchOutcome.NotReachable)]
-    [InlineData(null, PreviewFetchOutcome.NotReachable)]
+    [InlineData(401, PreviewFetchOutcome.Refused)]
+    [InlineData(403, PreviewFetchOutcome.Refused)]
+    [InlineData(407, PreviewFetchOutcome.Refused)]
+    [InlineData(408, PreviewFetchOutcome.Failed)]
+    [InlineData(500, PreviewFetchOutcome.Failed)]
+    [InlineData(503, PreviewFetchOutcome.Failed)]
+    [InlineData(429, PreviewFetchOutcome.RateLimited)]
+    [InlineData(null, PreviewFetchOutcome.NoConnection)]
     public async Task Statuses(int? status, PreviewFetchOutcome outcome)
     {
         _site.Throws = new HttpRequestException("as the server says it", null, (HttpStatusCode?)status);
 
         var fetch = await _pictures.FetchAsync(Still, isVideo: false);
 
-        fetch.Outcome.Should().Be(outcome);
-        fetch.Bytes.Should().BeNull();
-        fetch.Reason.Should().Be("as the server says it");
-        _cooldown.IntervalMultiplier.Should().Be(1);
+        fetch.Should().Be(new PreviewFetch(outcome, null, "as the server says it"));
     }
 
+    // The picture server is not the API: its "wait" must not stop a search.
     [Fact]
-    public async Task A429_TellsTheCooldown()
+    public async Task A429_DoesNotTellTheSharedCooldown()
     {
         _site.Throws = new HttpRequestException("too many", null, HttpStatusCode.TooManyRequests);
 
-        (await _pictures.FetchAsync(Still, isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.NotReachable);
+        await _pictures.FetchAsync(Still, isVideo: false);
 
-        _cooldown.IntervalMultiplier.Should().BeGreaterThan(1);
-
-        // The next one waits for the cooldown first, and then with the wider spacing.
-        _site.Throws = null;
-        _calls.Clear();
-        (await _pictures.FetchAsync(Still, isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.Fetched);
-        _calls.Take(2).Should().Equal(
-            $"cooldown {CivitaiRateLimitCooldown.DefaultCooldown.TotalMilliseconds:0}", $"wait {CivitaiApiGateway.BackgroundInterval.TotalMilliseconds * 2:0}");
+        _cooldown.IntervalMultiplier.Should().Be(1);
+        await _cooldown.WaitAsync();
+        _calls.Should().NotContain(c => c.StartsWith("cooldown"));
     }
 
     [Fact]
@@ -172,47 +247,100 @@ public sealed class CivitaiPreviewPicturesTests
     }
 
     [Fact]
-    public async Task ATimeout_IsNotReachable()
+    public async Task ATimeout_IsFailed()
     {
         _site.Throws = new TimeoutException("too slow");
 
-        (await _pictures.FetchAsync(Still, isVideo: false)).Should().Be(new PreviewFetch(PreviewFetchOutcome.NotReachable, null, "too slow"));
+        (await _pictures.FetchAsync(Still, isVideo: false)).Should().Be(new PreviewFetch(PreviewFetchOutcome.Failed, null, "too slow"));
     }
 
     [Fact]
-    public async Task AConnectionThatBreaksOff_IsNotReachable()
+    public async Task ABrokenConnection_IsNoConnection()
     {
         _site.Throws = new IOException("reset");
 
-        (await _pictures.FetchAsync(Still, isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.NotReachable);
+        (await _pictures.FetchAsync(Still, isVideo: false)).Should().Be(new PreviewFetch(PreviewFetchOutcome.NoConnection, null, "reset"));
     }
 
-    // A client's own limit ends a request with a cancel nobody here asked for.
     [Fact]
-    public async Task ACancelThatIsNotTheCallers_IsNotReachable()
+    public async Task AnExceptionNobodyThoughtOf_IsFailed()
     {
-        _site.Throws = new TaskCanceledException();
+        _site.Throws = new NotSupportedException("what is this");
+        (await _pictures.FetchAsync(Still, isVideo: false)).Should().Be(new PreviewFetch(PreviewFetchOutcome.Failed, null, "what is this"));
 
-        (await _pictures.FetchAsync(Still, isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.NotReachable);
+        // A client's own limit ends a request with a cancel nobody here asked for.
+        _site.Throws = new TaskCanceledException();
+        (await _pictures.FetchAsync(Still, isVideo: false)).Outcome.Should().Be(PreviewFetchOutcome.Failed);
     }
 
     [Fact]
-    public async Task SentToAnotherSite_IsGone()
+    public async Task SentToAnotherSite_IsRefused()
     {
         _site.Throws = new InvalidOperationException(CivitaiSiteClient.OtherSiteText);
 
-        (await _pictures.FetchAsync(Still, isVideo: false)).Should().Be(new PreviewFetch(PreviewFetchOutcome.Gone, null, CivitaiSiteClient.OtherSiteText));
+        (await _pictures.FetchAsync(Still, isVideo: false)).Should().Be(new PreviewFetch(PreviewFetchOutcome.Refused, null, CivitaiSiteClient.OtherSiteText));
     }
 
     [Fact]
-    public async Task AnEmptyAnswer_IsGone()
+    public async Task AnEmptyAnswer_IsRefused()
     {
         _site.Bytes = [];
 
         var fetch = await _pictures.FetchAsync(Still, isVideo: false);
 
-        fetch.Outcome.Should().Be(PreviewFetchOutcome.Gone);
+        fetch.Outcome.Should().Be(PreviewFetchOutcome.Refused);
         fetch.Bytes.Should().BeNull();
+    }
+
+    // ---------- over the real site client, on a fake server ----------
+
+    private sealed class Server(Func<Uri, HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        public List<string> Asked { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Asked.Add(request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(answer(request.RequestUri));
+        }
+    }
+
+    private async Task<PreviewFetch> FetchFromAsync(Server server)
+    {
+        using var http = new HttpClient(server);
+        return await Door(new RecordingPacer(_calls), new CivitaiSiteClient(http)).FetchAsync(Still, isVideo: false);
+    }
+
+    private static HttpResponseMessage SentOnTo(string address) =>
+        new(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri(address) } };
+
+    [Fact]
+    public async Task OverTheRealSiteClient_APictureInTheFileStore_IsFetched()
+    {
+        const string stored = "https://blobs-b2.civitai.com/file/1.jpeg";
+        var server = new Server(uri => uri.AbsoluteUri == stored
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) }
+            : SentOnTo(stored));
+
+        var fetch = await FetchFromAsync(server);
+
+        fetch.Outcome.Should().Be(PreviewFetchOutcome.Fetched);
+        fetch.Bytes.Should().Equal(Jpeg);
+        server.Asked.Should().Equal("https://image.civitai.com/x/guid/width=450/1.jpeg", stored);
+    }
+
+    [Fact]
+    public async Task OverTheRealSiteClient_A403_IsRefused() =>
+        (await FetchFromAsync(new Server(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)))).Outcome.Should().Be(PreviewFetchOutcome.Refused);
+
+    [Fact]
+    public async Task OverTheRealSiteClient_SentToAnotherSite_IsRefused_WithoutAskingIt()
+    {
+        var server = new Server(_ => SentOnTo("https://example.com/1.jpeg"));
+
+        (await FetchFromAsync(server)).Outcome.Should().Be(PreviewFetchOutcome.Refused);
+
+        server.Asked.Should().ContainSingle();
     }
 
     [Fact]

@@ -6,17 +6,29 @@ public enum PreviewFetchOutcome
     /// <summary>The bytes are there. What they are is for the caller to look at.</summary>
     Fetched,
 
-    /// <summary>Civitai does not have it, or does not hand it out: asking again soon is of no use.</summary>
+    /// <summary>Civitai does not have it any more (404, 410), and nothing else is said to be so.</summary>
     Gone,
 
-    /// <summary>The address is not one of Civitai's: nothing was asked.</summary>
+    /// <summary>The small picture's address is not one of Civitai's picture server: nothing was asked.</summary>
     NotCivitai,
 
     /// <summary>More than <see cref="CivitaiPreviewPictures.MaxBytes"/>.</summary>
     TooLarge,
 
-    /// <summary>No connection, too slow, too many requests, or a fault of the server: it may work the next time.</summary>
-    NotReachable,
+    /// <summary>
+    /// An answer, but no picture: any other 4xx, sent on to another site, an empty file. It may be about the picture, or about what stands between
+    /// this PC and Civitai (a filter, a proxy, a block page).
+    /// </summary>
+    Refused,
+
+    /// <summary>A fault of the server, too slow, or something nobody thought of.</summary>
+    Failed,
+
+    /// <summary>Too many requests: the picture server asks to wait.</summary>
+    RateLimited,
+
+    /// <summary>There was no answer at all, or it broke off.</summary>
+    NoConnection,
 }
 
 /// <summary>A preview picture, or why there is none.</summary>

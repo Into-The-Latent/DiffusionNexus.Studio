@@ -111,7 +111,8 @@ public sealed class CivitaiServiceCollectionExtensionsTests
             "per lane");
     }
 
-    // #51: a 429 a picture draws pauses the gateway, and the pictures wait behind every other request.
+    // #51: a picture takes its turn in the gateway's one slot, but waits for nothing inside it: whoever waits there holds back who comes next.
+    // The cooldown the API drew is waited for, and a 429 of the picture server does not touch it.
     [Fact]
     public async Task ThePreviewPictures_ShareThePacerAndTheCooldownOfTheGateway()
     {
@@ -119,14 +120,22 @@ public sealed class CivitaiServiceCollectionExtensionsTests
         var site = new Mock<ICivitaiSiteClient>();
         site.Setup(s => s.DownloadImageAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("too many", null, System.Net.HttpStatusCode.TooManyRequests));
-        using var provider = new ServiceCollection().AddStudioCivitai().AddSingleton(pacer.Object).AddSingleton(site.Object).BuildServiceProvider();
+        var waited = new List<TimeSpan>();
+        var now = 0L;
+        var cooldown = new CivitaiRateLimitCooldown(
+            clock: () => now, delay: (d, _) => { waited.Add(d); now += (long)d.TotalMilliseconds; return Task.CompletedTask; });
+        cooldown.OnRateLimited(TimeSpan.FromSeconds(5));
+        using var provider = new ServiceCollection().AddStudioCivitai()
+            .AddSingleton(pacer.Object).AddSingleton(site.Object).AddSingleton(cooldown).BuildServiceProvider();
 
         var pictures = provider.GetRequiredService<ICivitaiPreviewPictures>();
         await pictures.FetchAsync("https://image.civitai.com/x/guid/original=true/1.jpeg", isVideo: false);
 
         pictures.Should().BeSameAs(provider.GetRequiredService<ICivitaiPreviewPictures>());
-        pacer.Verify(p => p.WaitAsync(CivitaiApiGateway.BackgroundInterval, It.IsAny<CancellationToken>()), Times.Once);
-        provider.GetRequiredService<CivitaiRateLimitCooldown>().IntervalMultiplier.Should().Be(2);
+        pacer.Verify(p => p.WaitAsync(TimeSpan.Zero, It.IsAny<CancellationToken>()), Times.Once);
+        pacer.VerifyNoOtherCalls();
+        waited.Should().Equal(TimeSpan.FromSeconds(5));
+        cooldown.IntervalMultiplier.Should().Be(2, "as the API's 429 left it");
     }
 
     /// <summary>

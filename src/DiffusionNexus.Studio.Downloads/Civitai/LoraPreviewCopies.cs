@@ -168,7 +168,7 @@ public sealed class LoraPreviewCopies(
             }
 
             var fetch = await pictures.FetchAsync(picture.Url, picture.IsVideo, _life.Token).ConfigureAwait(false);
-            if (fetch.Outcome == PreviewFetchOutcome.NotReachable)
+            if (fetch.Outcome is PreviewFetchOutcome.Refused or PreviewFetchOutcome.Failed or PreviewFetchOutcome.RateLimited or PreviewFetchOutcome.NoConnection)
             {
                 // Noted nowhere: it may work the next time.
                 found.NotReached++;

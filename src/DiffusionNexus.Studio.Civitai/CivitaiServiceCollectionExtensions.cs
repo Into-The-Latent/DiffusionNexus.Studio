@@ -68,7 +68,7 @@ public static class CivitaiServiceCollectionExtensions
             new HttpClient(CivitaiSiteClient.NewSiteHandler()),
             new HttpClient(CivitaiSiteClient.NewPictureHandler()) { Timeout = Timeout.InfiniteTimeSpan }));
 
-        // The LoRA cards' pictures for this PC (#51): the same picture client, behind the one pacer and the one cooldown.
+        // The LoRA cards' pictures for this PC (#51): the same picture client, with a turn in the one pacer and behind the one cooldown.
         services.AddSingleton<ICivitaiPreviewPictures>(sp => new CivitaiPreviewPictures(
             sp.GetRequiredService<ICivitaiSiteClient>(),
             sp.GetRequiredService<ICivitaiRequestPacer>(),
