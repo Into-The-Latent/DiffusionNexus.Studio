@@ -61,8 +61,9 @@ public interface ILoraLibrary
 
     /// <summary>
     /// The pictures the cards show (each card's <see cref="LoraCard.PictureId"/> and <see cref="LoraCard.SafePictureId"/>)
-    /// that have no copy on this PC and a web address, newest row first (#51). Left out: one whose copy failed for good in
-    /// the last 30 days. Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
+    /// that have no copy on this PC and a web address, newest row first (#51). One whose copy failed is left out for as long
+    /// as <see cref="PictureCopyFailure.RetryAfter"/> says, and comes after all the others then, the oldest try first.
+    /// Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
     /// </summary>
     Task<IReadOnlyList<PictureWithoutCopy>> GetCardPicturesWithoutCopyAsync(CancellationToken ct = default);
 
@@ -75,7 +76,7 @@ public interface ILoraLibrary
     Task<bool> SavePictureCopyAsync(PictureWithoutCopy picture, ReadOnlyMemory<byte> bytes, PreviewPictureType type, CancellationToken ct = default);
 
     /// <summary>
-    /// Notes that the copy failed for good (a word of <see cref="PictureCopyFailure"/>), on the same conditions as
+    /// Notes that the copy failed (a word of <see cref="PictureCopyFailure"/>), on the same conditions as
     /// <see cref="SavePictureCopyAsync"/>, and as silently.
     /// </summary>
     Task NotePictureCopyFailedAsync(PictureWithoutCopy picture, string failure, CancellationToken ct = default);

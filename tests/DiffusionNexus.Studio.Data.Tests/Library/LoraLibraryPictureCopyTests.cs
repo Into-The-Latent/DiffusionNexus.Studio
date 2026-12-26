@@ -201,6 +201,49 @@ public class LoraLibraryPictureCopyTests : IAsyncLifetime
         (await library.GetCardPicturesWithoutCopyAsync()).Should().Equal(picture);
     }
 
+    // It may have been the surroundings: a filter, a block page, a server that is ill.
+    [Theory]
+    [InlineData(PictureCopyFailure.Refused)]
+    [InlineData(PictureCopyFailure.NotNow)]
+    [InlineData(PictureCopyFailure.NotAPicture)]
+    public async Task WithoutCopy_ListsAFailureThatMayPassAgainAfterADay_NotBefore(string word)
+    {
+        var library = Library();
+        await library.AddDownloadedAsync(Lora(100, Loras, Picture("a.jpeg")));
+        var picture = (await library.GetCardPicturesWithoutCopyAsync()).Single();
+        await library.NotePictureCopyFailedAsync(picture, word);
+
+        await SetAttemptedAsync(DateTimeOffset.UtcNow.AddHours(-23));
+        (await library.GetCardPicturesWithoutCopyAsync()).Should().BeEmpty();
+
+        await SetAttemptedAsync(DateTimeOffset.UtcNow.AddHours(-25));
+        (await library.GetCardPicturesWithoutCopyAsync()).Should().Equal(picture);
+    }
+
+    // A picture that fails every time is tried after all the others, so it keeps nothing behind it.
+    [Fact]
+    public async Task WithoutCopy_PutsTheOnesThatFailedLast_TheOldestTryFirst()
+    {
+        var library = Library();
+        foreach (var page in new[] { 1, 2, 3, 4, 5, 6 }) await library.AddDownloadedAsync(Lora(page, Loras, Picture($"{page}.jpeg")));
+        var now = DateTimeOffset.UtcNow;
+        await SetFailedAsync("6.jpeg", PictureCopyFailure.Refused, now.AddDays(-2));
+        await SetFailedAsync("5.jpeg", PictureCopyFailure.Gone, now.AddDays(-40));
+        await SetFailedAsync("4.jpeg", PictureCopyFailure.NotNow, now.AddDays(-3));
+        await SetFailedAsync("2.jpeg", "a word of the old app", null);
+
+        (await library.GetCardPicturesWithoutCopyAsync()).Select(p => Path.GetFileName(p.Url)).Should().Equal(
+            "3.jpeg", "1.jpeg", "2.jpeg", "5.jpeg", "4.jpeg", "6.jpeg");
+    }
+
+    private async Task SetFailedAsync(string name, string word, DateTimeOffset? at)
+    {
+        await using var ctx = _studio.CreateDbContext();
+        var row = await ctx.ModelImages.SingleAsync(i => i.Url == $"https://image.civitai.com/x/{name}");
+        (row.ThumbnailFailure, row.ThumbnailAttemptedAt) = (word, at);
+        await ctx.SaveChangesAsync();
+    }
+
     private async Task SetAttemptedAsync(DateTimeOffset? at)
     {
         await using var ctx = _studio.CreateDbContext();

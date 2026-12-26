@@ -15,13 +15,14 @@ namespace DiffusionNexus.Studio.Data.Library;
 /// </remarks>
 internal static class PictureCopies
 {
-    /// <summary>How long a failure for good is left alone before the picture is asked for once more.</summary>
-    internal static readonly TimeSpan RetryAfter = TimeSpan.FromDays(30);
-
     /// <summary>What the column of the failure holds.</summary>
     private const int FailureLength = 30;
 
-    /// <summary>Of the given pictures the ones to fetch, newest row first: no copy, a web address, no failure of late.</summary>
+    /// <summary>
+    /// Of the given pictures the ones to fetch: no copy, a web address, and no noted failure that is still to be left alone
+    /// (<see cref="PictureCopyFailure.RetryAfter"/>). First the ones without a noted failure, newest row first; after them the ones that are due
+    /// again, the oldest try first. So a picture that fails every time keeps nothing behind it.
+    /// </summary>
     /// <param name="pictureIds">The pictures the cards show; one that is named twice is listed once.</param>
     public static async Task<IReadOnlyList<PictureWithoutCopy>> ListAsync(
         IDbContextFactory<StudioDbContext> factory, IEnumerable<int> pictureIds, CancellationToken ct)
@@ -34,14 +35,16 @@ internal static class PictureCopies
         var rows = await context.ModelImages
             .AsNoTracking()
             .Where(i => EF.Parameter(ids).Contains(i.Id) && i.ThumbnailFile == null)
-            .OrderByDescending(i => i.Id)
             .Select(i => new { i.Id, i.Url, i.MediaType, i.ThumbnailFailure, i.ThumbnailAttemptedAt })
             .ToListAsync(ct);
 
-        // Whatever the word is: the old app noted its failures in the same columns, with words of its own.
-        var since = DateTimeOffset.UtcNow - RetryAfter;
+        var now = DateTimeOffset.UtcNow;
         return rows
-            .Where(r => LoraNsfwRules.IsWebImage(r.Url) && !(r.ThumbnailFailure is not null && r.ThumbnailAttemptedAt > since))
+            .Where(r => LoraNsfwRules.IsWebImage(r.Url)
+                && (r.ThumbnailFailure is null || r.ThumbnailAttemptedAt is not { } tried || now - tried >= PictureCopyFailure.RetryAfter(r.ThumbnailFailure)))
+            .OrderBy(r => r.ThumbnailFailure is not null)
+            .ThenBy(r => r.ThumbnailFailure is null ? DateTimeOffset.MinValue : r.ThumbnailAttemptedAt ?? DateTimeOffset.MinValue)
+            .ThenByDescending(r => r.Id)
             .Select(r => new PictureWithoutCopy(r.Id, r.Url, MediaKinds.IsVideoLike(r.MediaType, r.Url)))
             .ToList();
     }
@@ -57,7 +60,13 @@ internal static class PictureCopies
         var isNamed = false;
         try
         {
-            await File.WriteAllBytesAsync(path, bytes, ct);
+            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0, useAsync: true))
+            {
+                await file.WriteAsync(bytes, ct);
+
+                // On the disk before the row is: after a power cut no row names an empty file.
+                file.Flush(flushToDisk: true);
+            }
 
             await using var context = await factory.CreateDbContextAsync(ct);
 

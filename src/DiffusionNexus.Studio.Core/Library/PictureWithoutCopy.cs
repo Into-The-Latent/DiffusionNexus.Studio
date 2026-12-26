@@ -7,17 +7,32 @@ namespace DiffusionNexus.Studio.Core.Library;
 /// </param>
 public sealed record PictureWithoutCopy(int PictureId, string Url, bool IsVideo);
 
-/// <summary>Why a picture has no copy for good: the words noted on its row (30 characters at most).</summary>
+/// <summary>Why a picture has no copy: the words noted on its row (30 characters at most), and how long each keeps it from being asked for again.</summary>
 public static class PictureCopyFailure
 {
-    /// <summary>Civitai does not have it any more, or does not hand it out.</summary>
+    /// <summary>Civitai does not have it any more.</summary>
     public const string Gone = "gone";
 
-    /// <summary>Its address is not one of Civitai's.</summary>
+    /// <summary>Its address is not one of Civitai's picture server.</summary>
     public const string NotCivitai = "not-civitai";
 
     public const string TooLarge = "too-large";
 
     /// <summary>What came is no picture Studio can serve.</summary>
     public const string NotAPicture = "not-a-picture";
+
+    /// <summary>There was an answer, but not this picture: not allowed, sent elsewhere, an empty file.</summary>
+    public const string Refused = "refused";
+
+    /// <summary>A fault of the server, or it took too long.</summary>
+    public const string NotNow = "not-now";
+
+    /// <summary>It may be the surroundings and not the picture: a filter, a block page, a server that is ill.</summary>
+    public static bool MayPass(string? word) => word is NotAPicture or Refused or NotNow;
+
+    /// <summary>
+    /// A day for what may pass, so that the surroundings cost no more than that; 30 days for every other word, the ones of the old app too, which
+    /// noted its failures in the same column.
+    /// </summary>
+    public static TimeSpan RetryAfter(string? word) => TimeSpan.FromDays(MayPass(word) ? 1 : 30);
 }
