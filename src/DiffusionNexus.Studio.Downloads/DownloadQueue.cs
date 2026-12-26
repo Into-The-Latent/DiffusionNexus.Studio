@@ -678,10 +678,11 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// is (gone), or not there because its drive is not. Whichever look misses the file asks all three.
     /// </summary>
     /// <remarks>
-    /// The file is asked for once more after its drive said it is there (review round 1 of #109): a share that wakes up may
-    /// answer "no such file" and a moment later "the drive is there", and the file with it. Only "not there, drive there, still
-    /// not there" is gone. A file that is there by then is answered like a held one, which <see cref="CheckFileAsync(string, long?, string?, CancellationToken)"/>
-    /// reads again.
+    /// The file is asked for once more after its drive said it is there (review round 1 of #109): a drive that comes back between
+    /// the two questions said "not there" and then "the drive is there". Only "not there, drive there, still not there" is gone. A
+    /// file that is there by then is answered like a held one, which <see cref="CheckFileAsync(string, long?, string?, CancellationToken)"/>
+    /// reads again. It narrows the gap and does not close it: a drive that drops out once more before the last question is still
+    /// "gone" (review round 2), and no number of looks would change that.
     /// </remarks>
     private (FileCheck Check, string? Sentence) NotRead(string path)
     {
