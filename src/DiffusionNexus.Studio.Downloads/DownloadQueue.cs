@@ -656,12 +656,7 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     {
         Disk("the job's file");
         if (SizeOf(path) is not { } size)
-        {
-            if (FileExists(path))
-                return (FileCheck.NotNow, InUse(path));
-
-            return Reachable(path) ? (FileCheck.NotOwn, null) : (FileCheck.NotNow, DriveMissing(path));
-        }
+            return NotRead(path);
 
         if (expectedSize is { } left && left != size)
             return (FileCheck.NotOwn, null);
@@ -669,11 +664,25 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
         if (string.IsNullOrWhiteSpace(expectedSha256))
             return (FileCheck.Own, null);
 
+        // The same answer as for the size (#109): the hash of a large file takes seconds to read, and a drive that drops out
+        // meanwhile leaves no file to find. Called gone here, the done job was forgotten and the file fetched again.
         Disk("a file's hash");
         if (await CollisionPolicy.HashOfAsync(path, ct).ConfigureAwait(false) is not { } hash)
-            return FileExists(path) ? (FileCheck.NotNow, InUse(path)) : (FileCheck.NotOwn, null);
+            return NotRead(path);
 
         return string.Equals(hash, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase) ? (FileCheck.Own, null) : (FileCheck.NotOwn, null);
+    }
+
+    /// <summary>
+    /// The answer for a file whose size or hash could not be read: there but held by another program, not there on a drive that
+    /// is (gone), or not there because its drive is not. Whichever look misses the file asks all three.
+    /// </summary>
+    private (FileCheck Check, string? Sentence) NotRead(string path)
+    {
+        if (FileExists(path))
+            return (FileCheck.NotNow, InUse(path));
+
+        return Reachable(path) ? (FileCheck.NotOwn, null) : (FileCheck.NotNow, DriveMissing(path));
     }
 
     /// <summary>A lone <c>.part.json</c> beside a file that is complete and the job's own: the transport's delete takes it.</summary>

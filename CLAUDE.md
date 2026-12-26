@@ -1067,6 +1067,9 @@ subfolder ticks, the model folders' `isDefault` mark) through the same store cal
     checks a file under the job's stored name with no part beside it by the same rule (its hash, else its size) before the
     collision rule. "Not right now" never closes a hand-over or forgets a done job, at the start, on a retry or on an add.
     The add compares the recorded hash too when the size matches (two versions of a LoRA often have one size).
+    **Whichever look misses the file gives the same three answers** (#109, `NotRead`): the hash of a large file takes seconds
+    to read, and a drive that dropped out after the size was read was "gone", so the done job was forgotten and the file
+    fetched again. A new look at a job's file ends in `NotRead` too, never in "not its own" by itself.
   - #53: the start's check of a file a kill left under the job's name has the same three answers: "not right now" fails the
     job with that sentence and keeps its name ("Try again" and the next start look again); it is never taken for a stranger's
     file. The collision rule looks at the job's own stored name first and never passes it over for a new one when its file
