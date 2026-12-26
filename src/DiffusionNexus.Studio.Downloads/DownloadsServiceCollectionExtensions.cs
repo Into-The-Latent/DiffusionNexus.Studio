@@ -30,6 +30,7 @@ public static class DownloadsServiceCollectionExtensions
         services.AddSingleton<ILoraPreviewCopies>(sp => new LoraPreviewCopies(
             sp.GetRequiredService<DiffusionNexus.Studio.Data.Library.ILoraLibrary>(),
             sp.GetRequiredService<DiffusionNexus.Studio.Data.Store.IStudioDatabase>(),
+            sp.GetRequiredService<LoraFolderChanges>(),
             sp.GetRequiredService<DiffusionNexus.Studio.Civitai.ICivitaiPreviewPictures>(),
             sp.GetService<ILogger<LoraPreviewCopies>>()));
 

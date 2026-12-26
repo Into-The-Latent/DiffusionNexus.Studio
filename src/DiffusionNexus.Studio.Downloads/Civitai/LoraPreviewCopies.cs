@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using Microsoft.Extensions.Logging;
@@ -15,8 +16,8 @@ namespace DiffusionNexus.Studio.Downloads.Civitai;
 public interface ILoraPreviewCopies
 {
     /// <summary>
-    /// From now on it follows the library by itself: one pass now, one when the library opens, one after every change of the cards. Only subscribes
-    /// and asks; never throws; a second call does nothing.
+    /// From now on it follows the library by itself: one pass now, one when the library opens, one after every change of the cards or of the LoRA
+    /// folders, which decide what cards there are. Only subscribes and asks; never throws; a second call does nothing.
     /// </summary>
     void Start();
 
@@ -34,10 +35,14 @@ public interface ILoraPreviewCopies
 /// picture it works on: the list is newest first, so a LoRA that has just arrived does not wait behind the hundreds of an older library.
 /// </remarks>
 public sealed class LoraPreviewCopies(
-    ILoraLibrary library, IStudioDatabase database, ICivitaiPreviewPictures pictures, ILogger<LoraPreviewCopies>? logger = null)
+    ILoraLibrary library, IStudioDatabase database, LoraFolderChanges folders, ICivitaiPreviewPictures pictures,
+    ILogger<LoraPreviewCopies>? logger = null)
     : ILoraPreviewCopies, IDisposable
 {
-    /// <summary>After this many pictures in a row that could not be reached a pass ends: the rest would fare no better.</summary>
+    /// <summary>
+    /// After this many pictures in a row that did not come for a reason that may pass, a pass ends: it is the surroundings, and the rest would fare
+    /// no better.
+    /// </summary>
     internal const int GiveUpAfter = 3;
 
     private readonly ILogger _log = logger ?? NullLogger<LoraPreviewCopies>.Instance;
@@ -53,7 +58,7 @@ public sealed class LoraPreviewCopies(
     private bool _isDisposed;
 
     // Without a connection, or with a full disk, every pass ends the same way: only the first one is said.
-    private readonly FirstOfARow _reaches = new();
+    private readonly FirstOfARow _answers = new();
     private readonly FirstOfARow _keeps = new();
 
     public void Start()
@@ -65,6 +70,7 @@ public sealed class LoraPreviewCopies(
             _isStarted = true;
             library.CardsChanged += Follow;
             database.Changed += Follow;
+            folders.Changed += Follow;
         }
 
         // A library that is open already announces nothing.
@@ -157,7 +163,7 @@ public sealed class LoraPreviewCopies(
 
     private async Task FetchAsync(IReadOnlyList<PictureWithoutCopy> missing, Found found, LogStep step)
     {
-        var inARow = 0;
+        var inARow = new List<string>();
         foreach (var picture in missing)
         {
             if (IsAnotherOwed())
@@ -168,49 +174,74 @@ public sealed class LoraPreviewCopies(
             }
 
             var fetch = await pictures.FetchAsync(picture.Url, picture.IsVideo, _life.Token).ConfigureAwait(false);
-            if (fetch.Outcome is PreviewFetchOutcome.Refused or PreviewFetchOutcome.Failed or PreviewFetchOutcome.RateLimited or PreviewFetchOutcome.NoConnection)
-            {
-                // Noted nowhere: it may work the next time.
-                found.NotReached++;
-                if (++inARow < GiveUpAfter) continue;
 
-                var isFirst = _reaches.Failed();
-                if (isFirst) _log.Warning("Civitai's pictures could not be reached. The LoRA Viewer's pictures are fetched later.", fetch.Reason);
-                step.Stopped(found.Counts, found.Detail, isFirst ? LogLevel.Information : LogLevel.Debug);
+            // Neither is about this picture: nothing is noted, and the next one would fare the same.
+            if (fetch.Outcome == PreviewFetchOutcome.NoConnection)
+            {
+                GiveUp("Civitai's pictures could not be reached. The LoRA Viewer's pictures are fetched later.", fetch.Reason);
                 return;
             }
 
-            inARow = 0;
+            if (fetch.Outcome == PreviewFetchOutcome.RateLimited)
+            {
+                GiveUp("Civitai asked to wait. The LoRA Viewer's pictures are fetched later.", fetch.Reason);
+                return;
+            }
 
-            // An address of another host was answered here, without asking anybody.
-            if (fetch.Outcome != PreviewFetchOutcome.NotCivitai) _reaches.Worked();
-
-            await KeepAsync(picture, fetch, found).ConfigureAwait(false);
+            var (word, reason) = await KeepAsync(picture, fetch, found).ConfigureAwait(false);
             _keeps.Worked();
+
+            // An answer about the picture itself: Civitai is there and nothing stands between.
+            if (word is null or PictureCopyFailure.Gone) _answers.Worked();
+
+            if (!PictureCopyFailure.MayPass(word))
+            {
+                inARow.Clear();
+                continue;
+            }
+
+            inARow.Add(reason ?? word!);
+            if (inARow.Count == GiveUpAfter)
+            {
+                GiveUp("Civitai did not send three pictures in a row. The LoRA Viewer's pictures are fetched later.", LogText.List(inARow));
+                return;
+            }
         }
 
         step.Done(found.Counts, found.Detail);
+
+        void GiveUp(string message, string? why)
+        {
+            var isFirst = _answers.Failed();
+            if (isFirst) _log.Warning(message, why);
+            step.Stopped(found.Counts, found.Detail, isFirst ? LogLevel.Information : LogLevel.Debug);
+        }
     }
 
-    private async Task KeepAsync(PictureWithoutCopy picture, PreviewFetch fetch, Found found)
+    /// <summary>Keeps the picture, or notes on its row why there is none.</summary>
+    /// <returns>The word that was noted and the reason; null when a picture came.</returns>
+    private async Task<(string? Word, string? Reason)> KeepAsync(PictureWithoutCopy picture, PreviewFetch fetch, Found found)
     {
         var type = fetch.Bytes is { } bytes ? PreviewPictureType.Of(bytes) : null;
         if (fetch.Outcome == PreviewFetchOutcome.Fetched && type is not null)
         {
             // False: the picture went, or has a copy by now. Nothing to say.
             if (await library.SavePictureCopyAsync(picture, fetch.Bytes, type, _life.Token).ConfigureAwait(false)) found.Kept++;
-            return;
+            return default;
         }
 
-        var word = fetch.Outcome switch
+        var (word, reason) = fetch.Outcome switch
         {
-            PreviewFetchOutcome.Fetched => PictureCopyFailure.NotAPicture,
-            PreviewFetchOutcome.NotCivitai => PictureCopyFailure.NotCivitai,
-            PreviewFetchOutcome.TooLarge => PictureCopyFailure.TooLarge,
-            _ => PictureCopyFailure.Gone,
+            PreviewFetchOutcome.Fetched => (PictureCopyFailure.NotAPicture, "What came is not a picture."),
+            PreviewFetchOutcome.Gone => (PictureCopyFailure.Gone, fetch.Reason),
+            PreviewFetchOutcome.NotCivitai => (PictureCopyFailure.NotCivitai, fetch.Reason),
+            PreviewFetchOutcome.TooLarge => (PictureCopyFailure.TooLarge, fetch.Reason),
+            PreviewFetchOutcome.Refused => (PictureCopyFailure.Refused, fetch.Reason),
+            _ => (PictureCopyFailure.NotNow, fetch.Reason),
         };
         await library.NotePictureCopyFailedAsync(picture, word, _life.Token).ConfigureAwait(false);
-        found.Refused.Add($"{word}: {DownloadLog.WithoutQuery(picture.Url)}");
+        found.Refused.Add($"{word}: {DownloadLog.WithoutQuery(picture.Url)}{(reason is null ? null : $" ({reason})")}");
+        return (word, reason);
     }
 
     /// <summary>The library closed, or Studio ends: nothing went wrong.</summary>
@@ -230,9 +261,7 @@ public sealed class LoraPreviewCopies(
     {
         public int Kept { get; set; }
 
-        public int NotReached { get; set; }
-
-        /// <summary>"gone: https://…", one per picture that was noted as failed.</summary>
+        /// <summary>"gone: https://… (why)", one per picture that was noted as failed.</summary>
         public List<string> Refused { get; } = [];
 
         /// <summary>"12 kept, 2 could not be fetched": only what there is.</summary>
@@ -243,7 +272,6 @@ public sealed class LoraPreviewCopies(
                 var parts = new List<string>();
                 if (Kept > 0) parts.Add(LogText.Count(Kept, "kept", "kept"));
                 if (Refused.Count > 0) parts.Add(LogText.Count(Refused.Count, "could not be fetched", "could not be fetched"));
-                if (NotReached > 0) parts.Add(LogText.Count(NotReached, "could not be reached", "could not be reached"));
                 return parts.Count == 0 ? null : string.Join(", ", parts);
             }
         }
@@ -263,6 +291,7 @@ public sealed class LoraPreviewCopies(
             {
                 library.CardsChanged -= Follow;
                 database.Changed -= Follow;
+                folders.Changed -= Follow;
             }
         }
 

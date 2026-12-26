@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using DiffusionNexus.Studio.Civitai;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Data.Library;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Downloads.Civitai;
@@ -20,12 +21,15 @@ namespace DiffusionNexus.Studio.Downloads.Tests.Civitai;
 public sealed class LoraPreviewCopiesTests : IDisposable
 {
     private const string Unreachable = "Civitai's pictures could not be reached. The LoRA Viewer's pictures are fetched later.";
+    private const string AskedToWait = "Civitai asked to wait. The LoRA Viewer's pictures are fetched later.";
+    private const string ThreeInARow = "Civitai did not send three pictures in a row. The LoRA Viewer's pictures are fetched later.";
     private const string NotKept = "A LoRA picture could not be kept on this PC. Studio tries again later.";
 
     private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
 
     private readonly Mock<ILoraLibrary> _library = new();
     private readonly Mock<IStudioDatabase> _database = new();
+    private readonly LoraFolderChanges _folders = new();
     private readonly FakePictures _pictures;
     private readonly TestLog _log = new();
     private readonly LoraPreviewCopies _copies;
@@ -36,6 +40,9 @@ public sealed class LoraPreviewCopiesTests : IDisposable
 
     /// <summary>What the library lists; a picture that is kept or noted goes from it, as in the real one.</summary>
     private volatile PictureWithoutCopy[] _missing = [];
+
+    /// <summary>What was noted is due again at once: the library lists it after all the others.</summary>
+    private bool _isNotedDue;
 
     private readonly ConcurrentQueue<(int Id, byte[] Bytes, PreviewPictureType Type)> _saved = new();
     private readonly ConcurrentQueue<(int Id, string Word)> _noted = new();
@@ -60,11 +67,11 @@ public sealed class LoraPreviewCopiesTests : IDisposable
             .Returns((PictureWithoutCopy picture, string word, CancellationToken _) =>
             {
                 _noted.Enqueue((picture.PictureId, word));
-                _missing = [.. _missing.Where(m => m != picture)];
+                _missing = [.. _missing.Where(m => m != picture), .. _isNotedDue ? [picture] : Array.Empty<PictureWithoutCopy>()];
                 return Task.CompletedTask;
             });
 
-        _copies = new LoraPreviewCopies(_library.Object, _database.Object, _pictures, _log.For<LoraPreviewCopies>());
+        _copies = new LoraPreviewCopies(_library.Object, _database.Object, _folders, _pictures, _log.For<LoraPreviewCopies>());
     }
 
     public void Dispose() => _copies.Dispose();
@@ -159,9 +166,9 @@ public sealed class LoraPreviewCopiesTests : IDisposable
         var done = _log.Line("*: done in *");
         done.Message.Should().Contain("1 kept, 3 could not be fetched");
         done.Detail!.Split('\n').Should().Equal(
-            "gone: https://image.civitai.com/x/original=true/4.jpeg",
-            "not-civitai: https://image.civitai.com/x/original=true/3.jpeg",
-            "too-large: https://image.civitai.com/x/original=true/2.jpeg");
+            "gone: https://image.civitai.com/x/original=true/4.jpeg (why 4)",
+            "not-civitai: https://image.civitai.com/x/original=true/3.jpeg (why 3)",
+            "too-large: https://image.civitai.com/x/original=true/2.jpeg (why 2)");
         _log.NoMessageHolds("image.civitai.com", "4.jpeg", "3.jpeg", "2.jpeg");
         _log.Log.Lines.Should().NotContain(l => l.Detail != null && l.Detail.Contains("secret"));
         Warnings.Should().BeEmpty();
@@ -181,6 +188,28 @@ public sealed class LoraPreviewCopiesTests : IDisposable
         _log.Line("*: done in *").Message.Should().Contain("1 could not be fetched");
     }
 
+    // A log must tell a 403 from a 404, and a filter's page from a server that is ill.
+    [Fact]
+    public async Task TheDetail_SaysWhyAPictureWasNotKept()
+    {
+        Missing(4, 3, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.Refused, 4);
+        _pictures.Answer(PreviewFetchOutcome.Failed, 3);
+        _pictures.Answers[1] = new PreviewFetch(PreviewFetchOutcome.Fetched, "<html>"u8.ToArray());
+
+        await _copies.RunAsync();
+
+        _noted.Should().Equal((4, "refused"), (3, "not-now"), (1, "not-a-picture"));
+        var done = _log.Line("*: done in *");
+        done.Message.Should().Contain("(1 kept, 3 could not be fetched)");
+        done.Detail!.Split('\n').Should().Equal(
+            "refused: https://image.civitai.com/x/original=true/4.jpeg (why 4)",
+            "not-now: https://image.civitai.com/x/original=true/3.jpeg (why 3)",
+            "not-a-picture: https://image.civitai.com/x/original=true/1.jpeg (What came is not a picture.)");
+        _log.NoMessageHolds("why", "refused");
+        Warnings.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ASaveThatSaysFalse_IsNotCounted_AndThePassGoesOn()
     {
@@ -194,66 +223,123 @@ public sealed class LoraPreviewCopiesTests : IDisposable
         _log.Line("*: done in *").Message.Should().Contain("(1 kept)");
     }
 
-    // ---------- no connection ----------
+    // ---------- what ends a pass ----------
 
     [Fact]
-    public async Task APassWithoutAConnection_EndsAfterThree_AndNotesNothing()
+    public async Task WithoutAConnection_ThePassEndsAtOnce_AndNotesNothing()
     {
-        Missing(5, 4, 3, 2, 1);
-        _pictures.Answer(PreviewFetchOutcome.NoConnection, 5, 4, 3, 2, 1);
+        Missing(3, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.NoConnection, 3, 2, 1);
 
         await _copies.RunAsync();
 
-        Fetches.Should().Equal("fetch 5", "fetch 4", "fetch 3");
+        Fetches.Should().Equal("fetch 3");
         _noted.Should().BeEmpty();
         Warnings.Should().ContainSingle().Which.Should().Match<LogLine>(l => l.Message == Unreachable && l.Detail == "why 3");
-        _log.Line("*: stopped after *");
+        _log.Line("*: stopped after *").Level.Should().Be(LineLevel.Info);
         _log.NoMessageHolds("image.civitai.com", "why");
     }
 
     [Fact]
-    public async Task ASecondPassWithoutAConnection_WarnsNotAgain()
+    public async Task A429_EndsThePassAtOnce_AndNotesNothing()
     {
         Missing(3, 2, 1);
-        _pictures.Answer(PreviewFetchOutcome.NoConnection, 3, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.RateLimited, 2);
 
         await _copies.RunAsync();
+
+        Fetches.Should().Equal("fetch 3", "fetch 2");
+        _saved.Select(s => s.Id).Should().Equal(3);
+        _noted.Should().BeEmpty();
+        Warnings.Should().ContainSingle().Which.Should().Match<LogLine>(l => l.Message == AskedToWait && l.Detail == "why 2");
+        _log.Line("*: stopped after *").Message.Should().Contain("(1 kept)");
+    }
+
+    // A filter that answers 403 to everything must not cost the whole library, nor a request for each of its pictures.
+    [Fact]
+    public async Task ALibraryThatIsRefusedEverywhere_NotesThree_AndEndsThePass()
+    {
+        int[] all = [.. Enumerable.Range(1, 200).Reverse()];
+        Missing(all);
+        _pictures.Answer(PreviewFetchOutcome.Refused, all);
+
         await _copies.RunAsync();
 
-        Fetches.Should().HaveCount(6);
-        Warnings.Should().ContainSingle();
+        Fetches.Should().Equal("fetch 200", "fetch 199", "fetch 198");
+        _noted.Should().Equal((200, "refused"), (199, "refused"), (198, "refused"));
+        Warnings.Should().ContainSingle().Which.Should().Match<LogLine>(l => l.Message == ThreeInARow && l.Detail == "why 200\nwhy 199\nwhy 198");
+        _log.Line("*: stopped after *").Message.Should().Contain("(3 could not be fetched)");
     }
 
     [Fact]
-    public async Task AfterAPassThatReachedCivitai_ItWarnsAgain()
+    public async Task ThreePicturesThatAlwaysFail_KeepNothingBehindThem()
     {
-        Missing(3, 2, 1);
-        _pictures.Answer(PreviewFetchOutcome.NoConnection, 3, 2, 1);
+        _isNotedDue = true;
+        Missing(5, 4, 3, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.Failed, 5, 4, 3);
+
+        await _copies.RunAsync();
+        _saved.Should().BeEmpty();
         await _copies.RunAsync();
 
-        Missing(4);
-        await _copies.RunAsync();
-        _saved.Select(s => s.Id).Should().Equal(4);
-
-        Missing(3, 2, 1);
-        await _copies.RunAsync();
-
-        Warnings.Should().HaveCount(2).And.OnlyContain(l => l.Message == Unreachable);
+        _saved.Select(s => s.Id).Should().Equal(2, 1);
+        Fetches.Should().Equal("fetch 5", "fetch 4", "fetch 3", "fetch 2", "fetch 1", "fetch 5", "fetch 4", "fetch 3");
     }
 
-    [Fact]
-    public async Task TwoUnreachable_ThenOneFetched_ThenTwoUnreachable_GoesOn()
+    // Each of these says something about the picture alone, or about nothing outside this PC.
+    [Theory]
+    [InlineData(PreviewFetchOutcome.Gone)]
+    [InlineData(PreviewFetchOutcome.TooLarge)]
+    [InlineData(PreviewFetchOutcome.NotCivitai)]
+    [InlineData(PreviewFetchOutcome.Fetched)]
+    public async Task AGonePictureBetweenTwoThatFailed_SetsTheRowBack(PreviewFetchOutcome between)
     {
         Missing(5, 4, 3, 2, 1);
-        _pictures.Answer(PreviewFetchOutcome.NoConnection, 5, 4, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.Failed, 5, 4, 2, 1);
+        if (between != PreviewFetchOutcome.Fetched) _pictures.Answer(between, 3);
 
         await _copies.RunAsync();
 
         Fetches.Should().HaveCount(5);
-        _saved.Select(s => s.Id).Should().Equal(3);
-        _noted.Should().BeEmpty();
+        _log.Line("*: done in *");
         Warnings.Should().BeEmpty();
-        _log.Line("*: done in *").Message.Should().Contain("1 kept, 4 could not be reached");
+    }
+
+    [Fact]
+    public async Task ASecondPassThatEndsSo_WarnsNotAgain_WhateverEndsIt()
+    {
+        Missing(4, 3, 2, 1);
+        _pictures.Answer(PreviewFetchOutcome.NoConnection, 4);
+        await _copies.RunAsync();
+        _pictures.Answer(PreviewFetchOutcome.RateLimited, 4);
+        await _copies.RunAsync();
+        _pictures.Answer(PreviewFetchOutcome.Refused, 4, 3, 2);
+        await _copies.RunAsync();
+
+        Warnings.Should().ContainSingle().Which.Message.Should().Be(Unreachable);
+        _log.Log.Lines.Where(l => l.Message.Contains("stopped after")).Select(l => l.Level).Should().Equal(LineLevel.Info, LineLevel.Debug, LineLevel.Debug);
+    }
+
+    [Theory]
+    [InlineData(PreviewFetchOutcome.Fetched, true)]
+    [InlineData(PreviewFetchOutcome.Gone, true)]
+    [InlineData(PreviewFetchOutcome.NotCivitai, false)]
+    [InlineData(PreviewFetchOutcome.TooLarge, false)]
+    [InlineData(PreviewFetchOutcome.Refused, false)]
+    public async Task AfterAPassThatGotAnAnswerAboutAPicture_ItWarnsAgain(PreviewFetchOutcome between, bool warnsAgain)
+    {
+        _pictures.Answer(PreviewFetchOutcome.NoConnection, 1);
+        Missing(1);
+        await _copies.RunAsync();
+
+        if (between != PreviewFetchOutcome.Fetched) _pictures.Answer(between, 4);
+        Missing(4);
+        await _copies.RunAsync();
+
+        Missing(1);
+        await _copies.RunAsync();
+
+        Warnings.Should().HaveCount(warnsAgain ? 2 : 1).And.OnlyContain(l => l.Message == Unreachable);
     }
 
     // ---------- the library ----------
@@ -351,6 +437,20 @@ public sealed class LoraPreviewCopiesTests : IDisposable
         await Wait.Until(() => !_saved.IsEmpty, "the picture to be kept");
     }
 
+    // Switching on a LoRA folder makes new cards.
+    [Fact]
+    public async Task AChangeOfTheLoraFolders_RunsAPass()
+    {
+        _copies.Start();
+        await _copies.RunAsync();
+        _calls.Should().NotContain(c => c.StartsWith("fetch"));
+
+        Missing(1);
+        _folders.Raise();
+
+        await Wait.Until(() => !_saved.IsEmpty, "the picture of the folder that was switched on");
+    }
+
     [Fact]
     public async Task Start_Twice_SubscribesOnce()
     {
@@ -370,6 +470,7 @@ public sealed class LoraPreviewCopiesTests : IDisposable
         _library.VerifyAdd(l => l.CardsChanged += It.IsAny<Action>(), Times.Never);
         _database.VerifyAdd(d => d.Changed += It.IsAny<Action>(), Times.Never);
         _library.Raise(l => l.CardsChanged += null);
+        _folders.Raise();
         _calls.Should().BeEmpty();
 
         // Only who asks gets a pass, and it is the first one.
@@ -389,6 +490,7 @@ public sealed class LoraPreviewCopiesTests : IDisposable
         _status = DatabaseStatus.Ready;
         _database.Raise(d => d.Changed += null);
         _library.Raise(l => l.CardsChanged += null);
+        _folders.Raise();
         _copies.Start();
         await _copies.RunAsync();
 
@@ -410,6 +512,23 @@ public sealed class LoraPreviewCopiesTests : IDisposable
 
         Fetches.Should().Equal("fetch 2");
         _saved.Should().BeEmpty();
+        _noted.Should().BeEmpty();
+        Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Dispose_WhileAnotherPassIsOwed_EndsBoth()
+    {
+        _pictures.Gate = new TaskCompletionSource().Task;
+        Missing(2, 1);
+        var pass = _copies.RunAsync();
+        await _pictures.Asked;
+        var owed = _copies.RunAsync();
+
+        _copies.Dispose();
+        await Task.WhenAll(pass, owed).WaitAsync(Wait.Limit);
+
+        _calls.Should().Equal("list", "fetch 2");
         _noted.Should().BeEmpty();
         Warnings.Should().BeEmpty();
     }
