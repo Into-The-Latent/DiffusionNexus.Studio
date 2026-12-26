@@ -460,3 +460,20 @@ back by its own interval at most.
 
 **Not taken from the review:** a still on one of Civitai's domains other than `image.civitai.com` is now `not-civitai` (R1), so finding 12
 needs nothing more.
+
+### Review round 1 as built
+
+R1 to R5, the other fixes and all tests named are built. Of the first "As built", the points about "could not be reached", about
+`NotReachable` and about an address of another host are replaced by R1 and R4. What the section left open, or where the code says more:
+
+- `PictureCopyFailure.MayPass(word)` is the one place that knows the three words of one day: `RetryAfter` and the service's row of three both
+  ask it.
+- A status below 400 that is no success (a redirect without an address, say) is `Failed`, as anything nobody thought of. The site client's
+  refusal of a file that declares more than 200 MB is an `InvalidOperationException` too, so it is `Refused`.
+- The reason of `not-a-picture` is the service's own sentence, "What came is not a picture.": the door says nothing about the bytes.
+- `ThePreviewPictures_ShareThePacerAndTheCooldownOfTheGateway` now holds the cooldown the other way round: the door waits for the one the
+  API drew, and its own 429 leaves it as it was.
+- `AGonePictureBetweenTwoThatFailed_SetsTheRowBack` is a theory over the four answers that set the row back.
+- The flush to the disk has no test: a power cut cannot be played in one.
+- **Known limit:** one picture whose connection breaks off every time (an `IOException`, so `NoConnection`) ends every pass at its place and is
+  noted nowhere; what stands below it in the list is not fetched for as long as that lasts.

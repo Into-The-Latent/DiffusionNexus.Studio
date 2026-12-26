@@ -483,8 +483,10 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     counts, so it stays "not checked".
   - Every call throws `LibraryNotOpenException` while the library is not ready. "Nothing is known" would be the wrong answer.
 - **One list of cards** (`ILoraCardList`, singleton, `Services/Library/`, #29): the only caller of
-  `ILoraLibrary.GetCardsAsync`. The LoRA Viewer and the search both read it, unfiltered; each applies the content mode.
-  - Read on demand (the viewer opens, the search box gets the focus), never at startup, on the thread pool, one read at
+  `ILoraLibrary.GetCardsAsync` for a page. The LoRA Viewer and the search both read it, unfiltered; each applies the content mode.
+  The second caller is the library itself (`GetCardPicturesWithoutCopyAsync`, #51): it reads the cards in the background as soon as
+  the library is open, and after every change of them.
+  - The list is read on demand (the viewer opens, the search box gets the focus), never at startup, on the thread pool, one read at
     a time with at most one more after it.
   - Out of date after an import batch, a run's end and `ILoraLibrary.CardsChanged` (a missing-files check or cleanup).
     **Whoever adds another way to change cards raises `CardsChanged`** (a change of the LoRA folders raises `LoraFolderChanges`, #42). `GetAsync` never answers with cards from before
@@ -514,20 +516,29 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
   - **Only what a card shows gets a copy:** each card's `PictureId` and `SafePictureId`, both, whatever the content mode is. Which
     these are is asked of the cards, never decided a second time.
   - **The one door is `ICivitaiPreviewPictures`** (Civitai project): the address the endpoint redirects to (450 px, a video's
-    poster), on Civitai's own domains only, behind the gateway's cooldown and pacer with the background interval. The picture is
-    held in memory, so 4 MB at most. No test asks the real server but `TheRealServer_SendsASmallJpeg` (`STUDIO_TESTS_ONLINE=1`).
+    poster), on the host `image.civitai.com` only (redirects go to Civitai's own domains). The picture is held in memory, so 4 MB at
+    most. No test asks the real server but `TheRealServer_SendsASmallJpeg` (`STUDIO_TESTS_ONLINE=1`).
+  - **Whoever waits inside the pacer holds back the next caller** (review round 1): it waits in its one slot. So the door waits out its
+    own 1.5 s between two pictures first and then takes its turn with `TimeSpan.Zero`; a search is held back by its own interval at
+    most. Background work that is new does the same. The door waits for a cooldown the API drew, but **a 429 of the picture server is
+    not reported to it:** that is another server.
   - **What a file is, is read from its first bytes** (`PreviewPictureType`), never from a header or a name: an error page answered
     with 200 is no picture. A new type there needs its extension in `LibraryImageEndpoint.ContentTypeFor`.
   - **Three calls of `ILoraLibrary`** (`PictureCopies`): the list, `SavePictureCopyAsync`, `NotePictureCopyFailedAsync`. Both writes
     name the row by its id **and** its address, and only while it has no copy: it may have gone, or its id be another picture's.
-    The file is written first, then the row names it; when no row does, the file goes again.
-  - **A failure for good is noted on the row** (`PictureCopyFailure`: `gone`, `not-civitai`, `too-large`, `not-a-picture`) and the
-    picture asked for again after 30 days. The rule looks at the date and at "a failure is noted", never at the word: the old
-    app's words are in the same column. **One that may pass** (no connection, too slow, 429, 5xx) **is noted nowhere;** three in a
-    row end the pass.
-  - **`LoraPreviewCopies` (Downloads project) runs a pass** when Studio starts, when the library is `Ready`, and on `CardsChanged`. One
-    at a time and at most one after it, as `StillLook`. Newest row first, and a pass that sees another one owed ends after the
+    The file is written and flushed to the disk first, then the row names it; when no row does, the file goes again.
+  - **"Gone" is a 404 or a 410 and nothing else.** A failure is noted on the row (`PictureCopyFailure`) and the picture left alone for
+    as long as `RetryAfter` says: **a day** for what may be the surroundings (`refused`: any other 4xx, sent elsewhere, an empty file;
+    `not-now`: 408, 5xx, too slow; `not-a-picture`: a block page), **30 days** for every other word (`gone`, `not-civitai`,
+    `too-large`, and the old app's, which are in the same column).
+  - **The list's order:** pictures without a noted failure first, newest row first; then the ones that are due again, the oldest try
+    first. A picture that fails every time keeps nothing behind it.
+  - **`LoraPreviewCopies` (Downloads project) runs a pass** when Studio starts, when the library is `Ready`, on `CardsChanged` and on
+    `LoraFolderChanges`. One at a time and at most one after it, as `StillLook`; a pass that sees another one owed ends after the
     picture it works on, so a LoRA that has just arrived does not wait behind an older library's hundreds.
+  - **What ends a pass:** no connection or a 429 at once, and nothing is noted; three pictures in a row noted with a word of one day,
+    because then it is the surroundings. One warning for all of these until a picture comes or is really gone. The step's detail
+    says for each picture that was noted its word, address and reason.
   - **Storing a copy raises no event.** The address an open page has serves the copy too (with the old token it is only not cached
     for good), and `CardsChanged` here would start the next pass for ever.
   - **Nothing of it runs in a constructor:** only `Start()`, called by `Program.cs` alone, subscribes and asks.
@@ -535,6 +546,9 @@ thumbnails as files in `…\cache\thumbnails`. It never shares a database file w
     try is the next change of the cards or the next start: there is no timer. Cards an import adds while Studio runs are looked
     at then too (it raises `BatchCommitted`, not `CardsChanged`). A picture Civitai changes later under the same address is not
     fetched again. Studio is killed when its window closes: a file written a moment before its row stays without one.
+    A copy whose file was deleted from the thumbnail folder is not fetched again, as the import's thumbnails: the row still names it, and
+    without a connection the card shows none. A LoRA that is downloaded again keeps its old picture rows and is not at the top of the
+    list. While an import runs, a save may be refused by the database: the pass ends with one warning and the next one goes on.
 - **Missing files** (`/lora-viewer/missing`): the cleanup removes rows from Studio's library, never a
   file on disk and nothing in the old app. A file on a drive that is not reachable right now is
   "unknown": it is neither flagged nor removed. So is a file under a junction or symbolic link whose
