@@ -677,12 +677,21 @@ internal sealed class DownloadQueue : IDownloads, IDisposable
     /// The answer for a file whose size or hash could not be read: there but held by another program, not there on a drive that
     /// is (gone), or not there because its drive is not. Whichever look misses the file asks all three.
     /// </summary>
+    /// <remarks>
+    /// The file is asked for once more after its drive said it is there (review round 1 of #109): a share that wakes up may
+    /// answer "no such file" and a moment later "the drive is there", and the file with it. Only "not there, drive there, still
+    /// not there" is gone. A file that is there by then is answered like a held one, which <see cref="CheckFileAsync(string, long?, string?, CancellationToken)"/>
+    /// reads again.
+    /// </remarks>
     private (FileCheck Check, string? Sentence) NotRead(string path)
     {
         if (FileExists(path))
             return (FileCheck.NotNow, InUse(path));
 
-        return Reachable(path) ? (FileCheck.NotOwn, null) : (FileCheck.NotNow, DriveMissing(path));
+        if (!Reachable(path))
+            return (FileCheck.NotNow, DriveMissing(path));
+
+        return FileExists(path) ? (FileCheck.NotNow, InUse(path)) : (FileCheck.NotOwn, null);
     }
 
     /// <summary>A lone <c>.part.json</c> beside a file that is complete and the job's own: the transport's delete takes it.</summary>
