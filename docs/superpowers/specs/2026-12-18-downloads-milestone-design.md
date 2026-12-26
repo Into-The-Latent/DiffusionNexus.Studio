@@ -158,7 +158,8 @@ Class layout inside the two new projects, the persistence format of the queue, t
 - "Not enough room on D: …": the drive's colon is the sentence's own.
 - The "New" mark follows the queue (a LoRA job done in this session without a handler sentence), not a call from the handler.
 - **Thumbnails of downloaded LoRAs are left for their own issue:** none is fetched; the pictures show through the picture
-  endpoint's redirect to Civitai.
+  endpoint's redirect to Civitai. (Built since, with #51: the pictures the cards show are kept on this PC, fetched in the
+  background after the download. Plan: `docs/superpowers/plans/2026-12-26-lora-preview-pictures.md`.)
 - The layout's notice ("N downloads added") sits above a page's own (`Toast Class="shell"`), so both can show at once.
 - Status mapping, checked with real SDK results: 401/403 without a key → NeedsKey, with one → Refused; 404/410 → Gone;
   5xx and 429 with the part kept → Connection; no status, part kept → Connection (or NoSpace / FolderUnusable when the drive is

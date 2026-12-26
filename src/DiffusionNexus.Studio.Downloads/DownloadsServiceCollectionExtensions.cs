@@ -26,6 +26,14 @@ public static class DownloadsServiceCollectionExtensions
         services.AddSingleton<IDownloadKindHandler, LoraDownloadHandler>();
         services.AddSingleton<ICivitaiOffers, CivitaiOffers>();
 
+        // The pictures the LoRA Viewer's cards show, kept on this PC (#51). Resolving it does nothing; Program.cs starts it.
+        services.AddSingleton<ILoraPreviewCopies>(sp => new LoraPreviewCopies(
+            sp.GetRequiredService<DiffusionNexus.Studio.Data.Library.ILoraLibrary>(),
+            sp.GetRequiredService<DiffusionNexus.Studio.Data.Store.IStudioDatabase>(),
+            sp.GetRequiredService<LoraFolderChanges>(),
+            sp.GetRequiredService<DiffusionNexus.Studio.Civitai.ICivitaiPreviewPictures>(),
+            sp.GetService<ILogger<LoraPreviewCopies>>()));
+
         // A model's file (#46) needs nothing once it has arrived: no library entry. One handler per model kind.
         foreach (var kind in ModelKinds.All)
             services.AddSingleton<IDownloadKindHandler>(new ModelFileHandler(kind));

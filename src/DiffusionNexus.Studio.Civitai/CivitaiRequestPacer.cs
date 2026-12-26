@@ -21,8 +21,9 @@ public interface ICivitaiRequestPacer
     /// <summary>
     /// As <see cref="WaitAsync(CancellationToken)"/>, but with the caller's own minimum spacing.
     /// The timestamp is shared: a background caller asking for 1.5 s and an interactive caller
-    /// asking for 750 ms both measure from whichever request went out last, so background work
-    /// spaces itself behind interactive work rather than alongside it.
+    /// asking for 750 ms both measure from whichever request went out last. The wait is spent inside
+    /// the one slot, so a caller with a long interval holds back whoever comes next. One that must
+    /// not waits out its own interval first and asks with zero (<see cref="CivitaiPreviewPictures"/>).
     /// </summary>
     Task WaitAsync(TimeSpan minInterval, CancellationToken ct = default);
 }

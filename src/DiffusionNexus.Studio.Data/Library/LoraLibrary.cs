@@ -58,12 +58,34 @@ public interface ILoraLibrary
     /// verified missing, in an enabled LoRA folder. Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
     /// </summary>
     Task<InstalledLoras> GetInstalledAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// The pictures the cards show (each card's <see cref="LoraCard.PictureId"/> and <see cref="LoraCard.SafePictureId"/>)
+    /// that have no copy on this PC and a web address, newest row first (#51). One whose copy failed is left out for as long
+    /// as <see cref="PictureCopyFailure.RetryAfter"/> says, and comes after all the others then, the oldest try first.
+    /// Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
+    /// </summary>
+    Task<IReadOnlyList<PictureWithoutCopy>> GetCardPicturesWithoutCopyAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Writes the bytes into the thumbnail folder and names the file on the picture's row. False, and no file left, when
+    /// the row is gone, has another address by now, or has a copy already. It raises no <see cref="CardsChanged"/>: the
+    /// address a page has for the picture serves the copy as well. Throws like <see cref="AddDownloadedAsync"/> while the
+    /// library is not open.
+    /// </summary>
+    Task<bool> SavePictureCopyAsync(PictureWithoutCopy picture, ReadOnlyMemory<byte> bytes, PreviewPictureType type, CancellationToken ct = default);
+
+    /// <summary>
+    /// Notes that the copy failed (a word of <see cref="PictureCopyFailure"/>), on the same conditions as
+    /// <see cref="SavePictureCopyAsync"/>, and as silently.
+    /// </summary>
+    Task NotePictureCopyFailedAsync(PictureWithoutCopy picture, string failure, CancellationToken ct = default);
 }
 
 /// <inheritdoc />
 /// <remarks>
-/// The card rules live in <see cref="LoraCards"/>, the missing-files operations in <see cref="MissingLoraFiles"/>. Neither
-/// keeps a context or data between calls.
+/// The card rules live in <see cref="LoraCards"/>, the missing-files operations in <see cref="MissingLoraFiles"/>, the copies
+/// of the cards' pictures in <see cref="PictureCopies"/>. None keeps a context or data between calls.
 /// </remarks>
 internal sealed class LoraLibrary(
     IDbContextFactory<StudioDbContext> factory,
@@ -247,6 +269,34 @@ internal sealed class LoraLibrary(
         {
             CardsChanged?.Invoke();
         }
+    }
+
+    public async Task<IReadOnlyList<PictureWithoutCopy>> GetCardPicturesWithoutCopyAsync(CancellationToken ct = default)
+    {
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        // Asked of the cards themselves, so what a card shows is decided in one place.
+        var cards = await GetCardsAsync(ct);
+        return await PictureCopies.ListAsync(factory, cards.SelectMany(c => new[] { c.PictureId, c.SafePictureId }).OfType<int>(), ct);
+    }
+
+    public async Task<bool> SavePictureCopyAsync(
+        PictureWithoutCopy picture, ReadOnlyMemory<byte> bytes, PreviewPictureType type, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(picture);
+        ArgumentNullException.ThrowIfNull(type);
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        return await PictureCopies.SaveAsync(factory, options.ThumbnailFolder, picture, bytes, type, ct);
+    }
+
+    public async Task NotePictureCopyFailedAsync(PictureWithoutCopy picture, string failure, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(picture);
+        ArgumentNullException.ThrowIfNull(failure);
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        await PictureCopies.NoteFailedAsync(factory, picture, failure, ct);
     }
 
     private async Task<LoraFolderMatcher> FoldersAsync(CancellationToken ct) =>

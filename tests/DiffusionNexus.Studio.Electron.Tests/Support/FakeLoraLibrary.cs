@@ -144,6 +144,16 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
         return InstalledError is { } error ? throw error : Installed;
     }
 
+    // ---------- the copies of the cards' pictures (#51): every picture has one ----------
+
+    public Task<IReadOnlyList<PictureWithoutCopy>> GetCardPicturesWithoutCopyAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PictureWithoutCopy>>([]);
+
+    public Task<bool> SavePictureCopyAsync(
+        PictureWithoutCopy picture, ReadOnlyMemory<byte> bytes, PreviewPictureType type, CancellationToken ct = default) => Task.FromResult(true);
+
+    public Task NotePictureCopyFailedAsync(PictureWithoutCopy picture, string failure, CancellationToken ct = default) => Task.CompletedTask;
+
     // ---------- the missing-files list (both pages) and the missing-files page ----------
 
     /// <summary>What the missing-files list answers; the LoRA Viewer's note counts it too.</summary>
