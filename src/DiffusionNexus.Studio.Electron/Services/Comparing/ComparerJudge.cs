@@ -19,7 +19,8 @@ internal enum ComparerVerdict
 
 /// <summary>
 /// Whether a picture is NSFW, by the rules that exist (#113): a dataset's picture follows the mark of its version, any other the Gallery's
-/// rule. A file below the folder of an NSFW version is NSFW, however it got into the comparer. Remembers folders: one thread at a time.
+/// rule. A file below the folder of an NSFW version is NSFW, however it got into the comparer, and stays so when the dataset is deleted or renamed
+/// while its pictures are open. Remembers folders: one thread at a time.
 /// </summary>
 internal sealed class ComparerJudge
 {
@@ -29,12 +30,15 @@ internal sealed class ComparerJudge
 
     private readonly record struct Folder(string Place, bool IsNsfw, bool IsSafeVersion);
 
-    public ComparerJudge(IReadOnlyList<Dataset> datasets)
+    /// <param name="earlier">What was known before these datasets: an NSFW folder that none of them has any more is still one.</param>
+    public ComparerJudge(IReadOnlyList<Dataset> datasets, ComparerJudge? earlier = null)
     {
         ArgumentNullException.ThrowIfNull(datasets);
 
+        var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var dataset in datasets)
         {
+            listed.Add(Clean(dataset.Folder));
             foreach (var version in dataset.Versions)
             {
                 _versions[Clean(version.Folder)] = (dataset.Name, version);
@@ -44,6 +48,8 @@ internal sealed class ComparerJudge
             // Its versions cannot be read: its settings decide about everything in it.
             if (dataset.Versions.Count == 0 && dataset.IsNsfw) _nsfwFolders.Add(Clean(dataset.Folder));
         }
+
+        if (earlier is not null) _nsfwFolders.UnionWith(earlier._nsfwFolders.Where(f => !_versions.ContainsKey(f) && !listed.Contains(f)));
     }
 
     /// <summary>The folder, or one it is in, belongs to an NSFW version: SFW mode may not name it.</summary>

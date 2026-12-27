@@ -183,6 +183,77 @@ public sealed class ComparerSessionTests : IDisposable
         State.Before!.Source.Should().Be(new FolderSource(fast));
     }
 
+    // The user chose something for either side: the slow one is not lost, whether it is there first or last.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AChoiceForEachSide_BothCount_WhateverIsReadFirst(bool isEmpty, bool isFirstSlow)
+    {
+        var (a, b, c) = (_bench.Folder("a", "x"), _bench.Folder("b", "x"), _bench.Folder("c", "x"));
+        if (!isEmpty) await Session.ChooseFolderAsync(Before, a);
+        using var gate = new ManualResetEventSlim();
+        var slow = isFirstSlow ? b : c;
+        Session.ReadFolder = folder =>
+        {
+            if (folder == slow) gate.Wait(PatientWaits.Guard);
+            return ComparerFolder.Read(folder);
+        };
+
+        var forBefore = Session.ChooseFolderAsync(Before, b);
+        var forAfter = Session.ChooseFolderAsync(After, c);
+        await (isFirstSlow ? forAfter : forBefore);
+        State.IsReading.Should().BeTrue("the other one is still being read");
+        gate.Set();
+        await Task.WhenAll(forBefore, forAfter);
+
+        _bench.Stage.Should().Be("b/x > c/x");
+        State.IsReading.Should().BeFalse();
+    }
+
+    // The first choice of an empty comparer fills both sides; the user corrects it before it is there.
+    [Fact]
+    public async Task AFirstChoice_CorrectedOnItsOwnSide_FillsBothSides()
+    {
+        var (slow, right) = (_bench.Folder("slow", "x"), _bench.Folder("right", "y", "y_upscaled"));
+        using var gate = new ManualResetEventSlim();
+        Session.ReadFolder = folder =>
+        {
+            if (folder == slow) gate.Wait(PatientWaits.Guard);
+            return ComparerFolder.Read(folder);
+        };
+
+        var wrong = Session.ChooseFolderAsync(After, slow);
+        await Session.ChooseFolderAsync(After, right);
+        gate.Set();
+        await wrong;
+
+        (State.Before!.Source, State.After!.Source).Should().Be((new FolderSource(right), new FolderSource(right)));
+        _bench.Pairs.Should().Be("y>y_upscaled");
+    }
+
+    [Fact]
+    public async Task ASwapWhileASideIsRead_TakesTheChoiceAlong()
+    {
+        var (a, b, c) = (_bench.Folder("a", "x"), _bench.Folder("b", "x"), _bench.Folder("c", "x"));
+        await Session.ChooseFolderAsync(Before, a);
+        await Session.ChooseFolderAsync(After, b);
+        using var gate = new ManualResetEventSlim();
+        Session.ReadFolder = folder =>
+        {
+            gate.Wait(PatientWaits.Guard);
+            return ComparerFolder.Read(folder);
+        };
+
+        var late = Session.ChooseFolderAsync(Before, c);
+        Session.Swap();
+        gate.Set();
+        await late;
+
+        _bench.Stage.Should().Be("b/x > c/x");
+    }
+
     [Fact]
     public async Task Clear_EmptiesEverything_AlsoWhatIsStillBeingRead()
     {
@@ -233,6 +304,25 @@ public sealed class ComparerSessionTests : IDisposable
         _bench.Pairs.Should().Be("x_upscaled>x, y_upscaled>y");
         _bench.Stage.Should().Be("one/y_upscaled > one/y");
         State.Index.Should().Be(1);
+    }
+
+    // Which pictures belong together is not asked again: the pairs are only turned.
+    [Fact]
+    public async Task Swap_OfTwoPlaces_KeepsEveryPair_AndTheirOrder()
+    {
+        var (one, two) = (_bench.Folder("one", "x", "y", "z_upscaled"), _bench.Folder("two", "x", "a_upscaled", "z"));
+        ComparerBench.Picture(Path.Combine(two, "x.webp"));
+        await Session.ChooseFolderAsync(Before, one);
+        await Session.ChooseFolderAsync(After, two);
+        _bench.Pairs.Should().Be("x>x, x>x, z_upscaled>z");
+        Session.Step(CompareStep.Next);
+
+        Session.Swap();
+
+        _bench.Pairs.Should().Be("x>x, x>x, z>z_upscaled");
+        (State.IsPair, State.Index, State.ShownBefore!.Media.Name).Should().Be((true, 1, "x.webp"));
+        (_bench.BeforeRow, _bench.AfterRow).Should().Be(("a_upscaled?, x, x, z", "y?, x, z_upscaled"));
+        State.Unpaired.Should().Be(2);
     }
 
     [Fact]
@@ -383,6 +473,42 @@ public sealed class ComparerSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task APairByHand_ThatCorrectedAnother_StaysCorrectedAfterASwap()
+    {
+        _bench.Version("P", 1, "a", "b", "left").Version("P", 2, "a", "b");
+        await Session.ChooseDatasetAsync(Before, "P");
+        Session.Pick(Before, State.BeforePictures.Single(p => p.Media.Name == "left.png"));
+        Session.AddPair();
+        _bench.Pairs.Should().Be("left>a, b>b");
+
+        Session.Swap();
+        _bench.Pairs.Should().Be("a>left, b>b");
+        await Session.RefreshAsync();
+        _bench.Pairs.Should().Be("a>left, b>b");
+
+        Session.Swap();
+        _bench.Pairs.Should().Be("left>a, b>b");
+    }
+
+    // One result has one original, whichever side it is on.
+    [Fact]
+    public async Task APairByHand_MadeAfterASwap_ReplacesTheOneItsResultWasIn()
+    {
+        _bench.Version("P", 1, "a", "b", "left").Version("P", 2, "a", "b");
+        await Session.ChooseDatasetAsync(Before, "P");
+        Session.Swap();
+        Session.Pick(After, State.AfterPictures.Single(p => p.Media.Name == "left.png"));
+        _bench.Stage.Should().Be("P V2/a > P V1/left");
+
+        Session.AddPair();
+        _bench.Pairs.Should().Be("a>left, b>b");
+        (State.IsPair, State.Index).Should().Be((true, 0));
+
+        Session.Swap();
+        _bench.Pairs.Should().Be("left>a, b>b");
+    }
+
+    [Fact]
     public async Task Step_FromTwoByHand_GoesBackToTheLastPair()
     {
         _bench.Version("P", 1, "a", "b", "c").Version("P", 2, "a", "b", "c");
@@ -467,6 +593,17 @@ public sealed class ComparerSessionTests : IDisposable
 
         await Session.DropAsync(After, [Path.Combine(folder, "y.png")]);
         _bench.Pairs.Should().Be("x>y");
+    }
+
+    [Fact]
+    public async Task VideosDroppedBesideOnePicture_AreCounted()
+    {
+        var folder = _bench.Folder("one", "x");
+        File.WriteAllText(Path.Combine(folder, "clip.mp4"), "video");
+
+        await Session.DropAsync(Before, [Path.Combine(folder, "x.png"), Path.Combine(folder, "clip.mp4")]);
+
+        (_bench.Stage, State.Videos).Should().Be(("one/x > -", 1));
     }
 
     [Fact]

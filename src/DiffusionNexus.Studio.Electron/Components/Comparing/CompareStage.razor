@@ -167,10 +167,6 @@
 
     private Layer? _shown;
     private Layer? _waiting;
-
-    // What was here is gone: the zoom on it goes too.
-    private bool _isEmptied;
-
     private ElementReference _root;
     private DotNetObjectReference<CompareStage>? _self;
 
@@ -190,7 +186,6 @@
     {
         if (!RendererInfo.IsInteractive || (Before is null && After is null))
         {
-            _isEmptied |= Layers.Any();
             (_shown, _waiting) = (null, null);
             return;
         }
@@ -214,12 +209,13 @@
             _self = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("dnShell.compareStage", _root, _self);
         }
-
-        if (!_isEmptied) return;
-
-        _isEmptied = false;
-        await JS.InvokeVoidAsync("dnShell.compareReset", _root);
     }
+
+    /// <summary>
+    /// What the window remembers under this name (<see cref="KeepAs"/>) starts anew: for the owner of the stage, when what was zoomed is gone. By the name,
+    /// not by a stage: the one that is there by then may be another one.
+    /// </summary>
+    public static ValueTask ForgetAsync(IJSRuntime js, string keepAs) => js.InvokeVoidAsync("dnShell.compareForget", keepAs);
 
     /// <summary>Called by shell.js, which hears the keys wherever the focus is on the page. The zoom's keys and Space stay there.</summary>
     [JSInvokable]

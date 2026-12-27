@@ -26,8 +26,11 @@ internal sealed class ComparerSet
 
     /// <param name="before">Empty for a side without a source.</param>
     /// <param name="isOnePlace">Both sides show the same place: only a result and its original belong together.</param>
-    /// <param name="isTurned">One place, and the user swapped: the result is Before.</param>
-    /// <param name="kept">The pairs the user made. Those whose pictures are not there now are left out.</param>
+    /// <param name="isTurned">
+    /// The user swapped. Which pictures belong together is asked as if he had not, and the answer is turned: a swap changes no pair and moves nothing
+    /// in the strip.
+    /// </param>
+    /// <param name="kept">The pairs the user made, as they were before any swap. Those whose pictures are not there now are left out.</param>
     /// <param name="isAlwaysAPair">Two pictures were sent or dropped together: they are a pair whatever their names.</param>
     public ComparerSet(
         IReadOnlyList<DatasetMedia> before, IReadOnlyList<DatasetMedia> after, bool isOnePlace, bool isTurned, IReadOnlyList<ComparerPlace> kept, bool isAlwaysAPair)
@@ -35,22 +38,21 @@ internal sealed class ComparerSet
         _before = ByPath(before);
         _after = isOnePlace ? _before : ByPath(after);
 
-        var found = Found(before, after, isOnePlace, isAlwaysAPair);
+        var found = isTurned ? Found(after, before, isOnePlace, isAlwaysAPair) : Found(before, after, isOnePlace, isAlwaysAPair);
         var byHand = new List<PicturePair>();
         foreach (var place in kept)
         {
-            if (Now(place) is { Before: { } one, After: { } other }) byHand.Add(new PicturePair(one, other));
+            if (Turn(Now(Turn(place))) is { Before: { } one, After: { } other }) byHand.Add(new PicturePair(one, other));
         }
 
-        // Sorted the way they were before the user turned them, so that a swap moves nothing in the strip.
-        var turned = isOnePlace && isTurned;
         var handmade = byHand.Select(p => p.After.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Pairs =
         [
-            .. found.Select(p => turned ? new PicturePair(p.After, p.Before) : p).Where(p => !handmade.Contains(p.After.Path)).Select(p => (Pair: p, IsByHand: false))
+            .. found.Where(p => !handmade.Contains(p.After.Path)).Select(p => (Pair: p, IsByHand: false))
                 .Concat(byHand.Select(p => (Pair: p, IsByHand: true)))
-                .OrderBy(p => (turned ? p.Pair.Before : p.Pair.After).Name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(p => (turned ? p.Pair.After : p.Pair.Before).Name, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(p => p.Pair.After.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(p => p.Pair.Before.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(p => isTurned ? (new PicturePair(p.Pair.After, p.Pair.Before), p.IsByHand) : p)
         ];
 
         foreach (var (pair, _) in Pairs)
@@ -61,9 +63,11 @@ internal sealed class ComparerSet
 
         Before = Row(before, _before);
         After = isOnePlace ? Before : Row(after, _after);
+
+        ComparerPlace Turn(ComparerPlace place) => isTurned ? place.Turned : place;
     }
 
-    /// <summary>By After's name, then Before's.</summary>
+    /// <summary>By After's name, then Before's; after a swap the other way round.</summary>
     public IReadOnlyList<(PicturePair Pair, bool IsByHand)> Pairs { get; }
 
     /// <summary>All pictures of the side: those without a partner first, the others in the order of the pairs.</summary>

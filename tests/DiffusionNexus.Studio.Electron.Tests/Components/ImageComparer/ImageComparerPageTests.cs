@@ -8,6 +8,7 @@ using DiffusionNexus.Studio.Electron.Components.Pages.ImageComparer;
 using DiffusionNexus.Studio.Electron.Components.Shared;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Comparing;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
 using DiffusionNexus.Studio.Electron.Tests.Services.Comparing;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -199,6 +200,43 @@ public class ImageComparerPageTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.FindAll(".cmp-empty").Should().ContainSingle());
         cut.FindAll(".cmp-strip, .cmp-tools").Should().BeEmpty();
         cut.Find(".cmp-side.before select").GetAttribute("value").Should().BeNullOrEmpty();
+    }
+
+    // The zoom stays for the next pair of a set, not for what is opened after the comparer was cleared. In SFW mode with something hidden the stage
+    // is another one after it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Clear_TakesTheZoomBack(bool isSomethingHidden)
+    {
+        Mode.Mode = ContentMode.Sfw;
+        Version("P", 1, "a");
+        Version("P", 2, "a");
+        Version("S", 1, "h");
+        Fixture.Settings("S", """{ "VersionNsfwFlags": { "1": true } }""");
+        var cut = RenderPage();
+        await cut.InvokeAsync(() => Session.ChooseDatasetAsync(ComparerSide.Before, "P"));
+        string[] paths = [Fixture.PathOf("P", "V1", "a.png"), .. isSomethingHidden ? (string[])[Fixture.PathOf("S", "V1", "h.png")] : []];
+        await cut.InvokeAsync(() => Session.DropAsync(ComparerSide.Before, paths));
+        Session.State.HiddenPictures.Should().Be(isSomethingHidden ? 1 : 0);
+        JSInterop.VerifyNotInvoke("dnShell.compareForget");
+
+        Do(cut, () => Button(cut, "Clear").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-empty").Should().ContainSingle());
+        cut.WaitForAssertion(() => JSInterop.VerifyInvoke("dnShell.compareForget", 1)[0].Arguments.Should().Equal("comparer"));
+        cut.FindComponent<CompareStage>().Instance.KeepAs.Should().Be("comparer");
+    }
+
+    [Fact]
+    public async Task FilesThatCannotBeRead_AreCounted_AndNotNamed()
+    {
+        var folder = Folder("one", "x", "x_upscaled");
+        var cut = RenderPage();
+
+        await cut.InvokeAsync(() => Session.DropAsync(ComparerSide.Before, [.. Directory.GetFiles(folder), Path.Combine(folder, "gone.png")]));
+
+        cut.WaitForAssertion(() => cut.Find(".cmp-notes").TextContent.Should().Contain("1 file cannot be found or read").And.NotContain("gone"));
     }
 
     [Fact]
@@ -492,10 +530,17 @@ public class ImageComparerPageTests : DatasetPagesContext
         Mode.Listeners.Should().Be(0);
         Marks.Listeners.Should().Be(0);
         Database.ChangedSubscribers.Should().Be(0);
+        Subscribers(Session, nameof(ComparerSession.Changed)).Should().Be(0);
+        Subscribers(Services.GetRequiredService<IDatasetList>(), nameof(IDatasetList.Changed)).Should().Be(0);
+        Subscribers(Services.GetRequiredService<WindowFocus>(), nameof(WindowFocus.Returned)).Should().Be(0);
 
         await Renderer.Dispatcher.InvokeAsync(Search.Clear);
         var again = RenderPage();
         again.WaitForAssertion(() => Position(again).Should().Be("Pair 2 of 2"));
         Tiles(again).Should().HaveCount(2);
     }
+
+    private static int Subscribers(object publisher, string name) =>
+        ((Delegate?)publisher.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(publisher))
+        ?.GetInvocationList().Length ?? 0;
 }

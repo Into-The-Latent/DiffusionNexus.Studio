@@ -49,6 +49,12 @@ public class ComparerWordsTests
     public void PositionText(int index, int listed, int pairs, bool isPair, string text) =>
         ComparerWords.PositionText(index, listed, pairs, isPair, isOnStage: true).Should().Be(text);
 
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(1, "1 file cannot be found or read")]
+    [InlineData(1200, "1,200 files cannot be found or read")]
+    public void NotReadText(int files, string? text) => ComparerWords.NotReadText(files).Should().Be(text);
+
     [Fact]
     public void PositionText_WithNothingOnTheStage() => ComparerWords.PositionText(-1, 0, 0, false, isOnStage: false).Should().Be("No pair");
 }

@@ -216,6 +216,26 @@ public sealed class ComparerSessionSendTests : IDisposable
     }
 
     [Fact]
+    public async Task OneThatIsGone_IsCountedBesideTheOthers_AndNamedInTheLogOnly()
+    {
+        var folder = _bench.Folder("one", "x", "x_upscaled", "y");
+        var sent = Directory.GetFiles(folder).Order().Select(p => new SentPicture(ComparerBench.Media(p), false)).ToList();
+        File.Delete(Path.Combine(folder, "y.png"));
+
+        await Session.SendAsync(sent, 0);
+        (_bench.Pairs, State.NotRead).Should().Be(("x>x_upscaled", 1));
+        _bench.Log.Log.Lines.Should().ContainSingle(e => e.Message == "Image Comparer: 1 file cannot be found or read").Which.Detail.Should().Contain("y.png");
+
+        // It is said once, and it counts as long as it is so.
+        await Session.RefreshAsync();
+        State.NotRead.Should().Be(1);
+        _bench.Log.Log.Lines.Count(e => e.Message.EndsWith("cannot be found or read", StringComparison.Ordinal)).Should().Be(1);
+        ComparerBench.Picture(Path.Combine(folder, "y.png"));
+        await Session.RefreshAsync();
+        (State.NotRead, State.Pictures).Should().Be((0, 3));
+    }
+
+    [Fact]
     public async Task WhatTheUserUnblurredInTheGallery_IsNotBlurredHere()
     {
         _bench.Mode.Mode = ContentMode.Sfw;

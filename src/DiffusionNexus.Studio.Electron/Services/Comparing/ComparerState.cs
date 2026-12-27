@@ -87,6 +87,9 @@ public sealed record ComparerState
     /// <summary>How many videos were left out.</summary>
     public required int Videos { get; init; }
 
+    /// <summary>How many of the files that were dropped or sent are gone, or cannot be read.</summary>
+    public required int NotRead { get; init; }
+
     /// <summary>How many pairs SFW mode hides.</summary>
     public required int HiddenPairs { get; init; }
 

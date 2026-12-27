@@ -276,11 +276,11 @@ window.dnShell = (() => {
     const between = (value, low, high) => Math.max(low, Math.min(high, value));
     const isDrawn = img => img && img.naturalWidth > 0;
 
-    // Everything there is to know of a layer to place it; null while none of its pictures is loaded.
+    // Everything there is to know of a layer to place it; null while none of its pictures is loaded, or the stage has no room.
     const measureLayer = (state, layer) => {
         const imgs = ['before', 'after'].map(side => layer.querySelector(`.cmp-half.${side} img`));
         const [before, after] = imgs.map(img => (isDrawn(img) ? img : null));
-        if (!before && !after) return null;
+        if ((!before && !after) || !state.stage.clientWidth || !state.stage.clientHeight) return null;
 
         // The picture with more pixels is the frame; After when they are equal.
         const pixels = img => (img ? img.naturalWidth * img.naturalHeight : 0);
@@ -370,6 +370,13 @@ window.dnShell = (() => {
         return m && !m.isBlurred ? m : null;
     };
 
+    // After the user moved it: what is remembered is where the picture lies, not how far beyond the edge he went.
+    const moveStage = (state, x, y) => {
+        Object.assign(state.kept, { x, y });
+        const m = placeStage(state);
+        if (m) Object.assign(state.kept, { x: m.x / m.w, y: m.y / m.h });
+    };
+
     // The point (x, y) of the stage stays where it is. Without one, the middle.
     const zoomStage = (state, factor, x, y) => {
         const m = movable(state);
@@ -379,9 +386,7 @@ window.dnShell = (() => {
         const dx = (x === undefined ? m.width / 2 : x % m.width) - m.width / 2 - m.x;
         const dy = (y === undefined ? m.height / 2 : y) - m.height / 2 - m.y;
         state.kept.zoom = scale / m.start;
-        state.kept.x = (m.x - dx * (by - 1)) / (m.w * by);
-        state.kept.y = (m.y - dy * (by - 1)) / (m.h * by);
-        placeStage(state);
+        moveStage(state, (m.x - dx * (by - 1)) / (m.w * by), (m.y - dy * (by - 1)) / (m.h * by));
     };
 
     const resetStage = state => {
@@ -435,9 +440,7 @@ window.dnShell = (() => {
             const m = drag.moved && movable(state);
             if (!m) return;
             mark(stage, 'is-panning', true);
-            state.kept.x = (drag.px + dx) / m.w;
-            state.kept.y = (drag.py + dy) / m.h;
-            placeStage(state);
+            moveStage(state, (drag.px + dx) / m.w, (drag.py + dy) / m.h);
         });
         const endDrag = e => {
             if (!drag || e.pointerId !== drag.id) return;
@@ -822,6 +825,14 @@ window.dnShell = (() => {
             for (const undo of state.undo) undo();
         },
 
+        // The same for whatever is kept under this name, by whoever put it on the stage and took it away again: the stage may be another one by now.
+        compareForget(key) {
+            const kept = compared.get(key);
+            if (!kept) return;
+            Object.assign(kept, startOfStage());
+            for (const state of stages.values()) if (state.kept === kept) placeStage(state);
+        },
+
         compareReset(root) {
             const state = stages.get(root);
             if (state) resetStage(state);
@@ -842,7 +853,7 @@ window.dnShell = (() => {
                 if (first >= 0 && nowCount <= count && Math.abs(nowFirst - first) * 2 <= count) return;
                 first = nowFirst;
                 count = nowCount;
-                dotNetRef.invokeMethodAsync('Near', first, count);
+                dotNetRef.invokeMethodAsync('Near', first, count).catch(() => { });
             };
             const ask = () => { if (!frame) frame = requestAnimationFrame(check); };
             const wheel = e => {

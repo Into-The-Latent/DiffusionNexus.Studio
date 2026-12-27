@@ -1004,23 +1004,29 @@ index file, and reading writes nothing into them.
   `ComparerState`, one value that is worked out under the lock and replaced as a whole**, and works nothing out itself: the header, the line under
   the sources and the strip can only agree. What is open stays while the user visits other pages; nothing but `comparerView` (Slider or Side by side) is saved.
   - The first choice of an empty comparer fills both sides. Another source keeps the picture on the stage when it is there too (`ComparerSet.StayAt`).
-  - A choice made later drops the answer of an older one (`_choice`), and so does Clear.
+  - **Each side has its own last choice** (`_beforeChoice`, `_afterChoice`): a later one for the same side drops the answer of the older one, and so does Clear; one for the
+    other side drops nothing, and Swap takes both along.
+  - **Swap turns the pairs and never works them out anew** (`_isTurned`; `ComparerSet` matches as if nobody had swapped, and turns the answer). The pairs by hand (`_kept`)
+    are stored unturned, the result as After.
   - **On `WindowFocus.Returned` both sources are read again.** Pictures that are all gone at once are kept: their drive is off, as far as anyone can tell.
 - **SFW mode** (`ComparerJudge`): no rule of its own. A dataset's picture follows the mark of its version, any other the Gallery's rule, asked through
-  `GalleryKnowledgeReader`, which both pages share. **A file below the folder of an NSFW version is NSFW, however it got here. A pair is judged as one:** the
+  `GalleryKnowledgeReader`, which both pages share. **A file below the folder of an NSFW version is NSFW, however it got here,** also after the dataset was deleted or renamed
+  while its pictures were open (each judge takes over what the one before knew). **A pair is judged as one:** the
   worse of the two decides for both. Hidden ones are counted and never named, a source too ("Hidden by SFW mode"); unchecked ones are blurred until "Show".
   While the library cannot be asked, nothing that needs its answer is shown. The stage is keyed by the mode and by what it hides, so a hidden pair
-  does not stay until the next one has loaded.
+  does not stay until the next one has loaded. What the user was at stays remembered while it is hidden (`At()`), through a reread and a swap.
 - **`CompareStage` knows two pictures and nothing of where they come from,** for the pages that will need it later. A pair is a layer: the next one is drawn unseen
   and takes its place, names included, once both pictures are loaded. **Where the pictures lie is written by `shell.js` alone** (`compareStage`), without a round trip per mouse
   move; C# writes no style and no number there. Both are drawn in the size of the larger one, so an upscale lies exactly over its original.
-  - **Zoom, place and slider stay for the next pair**, and when the page is left; "Reset" and Clear take them back.
+  - **Zoom, place and slider stay for the next pair**, and when the page is left; "Reset" and Clear take them back. **They belong to the name in
+    `KeepAs`, not to a stage,** because SFW mode puts another stage there: whoever empties it calls `CompareStage.ForgetAsync`.
   - **The keys (← → Home End + − 0 X Space) are heard by `shell.js` wherever the focus has no use for them:** nothing focused, the comparer's own controls, and the shell's
     menu, its fold button and the mode switch, which keep the focus after a click. Never a text box. Space stays a button's own when it was reached with Tab.
 - **The strip** (`ComparerRow`) draws only the tiles near the view: 2,000 pairs cost what 40 do. It is no `SelectableGrid`, because it has a current pair and no selection. Its
   tiles have one width, which stands in app.css (`.cmp-tile`) **and** in `ComparerStrip` (`PairPitch`, `PicturePitch`): change both.
 - **Sent here:** "Send To… → Comparer" in the bars of the Gallery and of a dataset's Images step, and in the viewer of both (`Destinations.ToComparer`). One picture is enough:
-  its partner is looked for in the version its own was made from, then in its own folder. Videos are left out and counted.
+  its partner is looked for in the version its own was made from, then in its own folder. Videos are left out and counted, and so are files that
+  are gone or cannot be read; their names go to the Console.
 
 ## Settings: folders and keys
 

@@ -37,6 +37,9 @@ internal static class ComparerWords
     /// <summary>"2 videos left out"; null when there are none.</summary>
     public static string? VideosText(int videos) => videos == 0 ? null : $"{LibraryText.Count(videos, "video", "videos")} left out";
 
+    /// <summary>"2 files cannot be found or read"; null when all were.</summary>
+    public static string? NotReadText(int files) => files == 0 ? null : $"{LibraryText.Count(files, "file", "files")} cannot be found or read";
+
     /// <summary>Why pictures are missing while the library has not answered.</summary>
     public static string NotAnsweredText(GalleryKnowledgeState knowledge)
     {
@@ -63,7 +66,7 @@ internal static class ComparerWords
         if ((state.ShownBefore ?? state.ShownAfter) is null)
         {
             return state.NotAnswered > 0 ? NotAnsweredText(state.Knowledge)
-                : state.HiddenPairs + state.HiddenPictures > 0 ? "SFW mode hides all of these pictures."
+                : state.HiddenPairs + state.HiddenPictures > 0 ? HiddenStageText(state)
                 : isOneOpen ? OtherPlaceText
                 : "There are no pictures here any more.";
         }
@@ -73,6 +76,12 @@ internal static class ComparerWords
             : state.ShowsAll ? "Choose the other picture in the row below."
             : "Choose the other picture under \"All pictures\".";
     }
+
+    // Pictures without a partner may be left while every pair is hidden.
+    private static string HiddenStageText(ComparerState state) =>
+        state.Pictures == 0 ? "SFW mode hides all of these pictures."
+        : state.ShowsAll ? "SFW mode hides all of these pairs. Choose from the pictures below."
+        : "SFW mode hides all of these pairs. The other pictures are under \"All pictures\".";
 
     /// <summary>Why "All pictures" is open by itself; null when it is not, or when there are no two pictures to choose.</summary>
     public static string? NoPairsText(ComparerState state)

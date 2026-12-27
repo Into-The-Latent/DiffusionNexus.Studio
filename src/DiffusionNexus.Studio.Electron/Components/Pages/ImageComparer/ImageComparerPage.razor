@@ -17,6 +17,7 @@
 @inject IDesktopShell Desktop
 @inject DatasetMediaKeys Keys
 @inject DatasetPreviews Previews
+@inject IJSRuntime JS
 
 @* The Image Comparer (#113): two pictures over each other, pair by pair. What is open, which pictures belong together and what SFW mode does with them is
    ComparerSession's; the page draws its State and hands over what the user does. CompareStage draws the pair. Nothing is read in the static prerender. *@
@@ -41,12 +42,12 @@
                         @* Seen only when it takes long. *@
                         <span class="cmp-reading" role="status">Reading…</span>
                     }
-                    <button type="button" class="cmp-button" title="Empties the comparer. No file is touched." disabled="@(state.IsEmpty && !state.IsReading)" @onclick="Session.Clear">Clear</button>
+                    <button type="button" class="cmp-button" title="Empties the comparer. No file is touched." disabled="@(state.IsEmpty && !state.IsReading)" @onclick="ClearAsync">Clear</button>
                 </span>
             </div>
             @Notes(state)
             @* Keyed by what SFW mode hides: the pair that was on the stage must not stay there while the next one loads. The window keeps zoom and slider. *@
-            <CompareStage @key="(state.Mode, state.HiddenPairs, state.HiddenPictures)" KeepAs="comparer" Before="OnStage(state.ShownBefore)" After="OnStage(state.ShownAfter)"
+            <CompareStage @key="(state.Mode, state.HiddenPairs, state.HiddenPictures)" KeepAs="@KeepAs" Before="OnStage(state.ShownBefore)" After="OnStage(state.ShownAfter)"
                           Layout="Session.Layout" Fit="Session.Fit" FitChanged="fit => Session.Fit = fit"
                           IsBlurred="@(state.ShownBefore?.IsBlurred == true || state.ShownAfter?.IsBlurred == true)" OnUnblur="Session.Unblur" OnKey="OnKey" Ahead="Neighbours(state)"
                           Start="@(state.IsEmpty ? null : PairTools(state))" End="@(state.IsEmpty ? null : ViewTools(state))">
@@ -73,6 +74,8 @@
 </div>
 
 @code {
+    private const string KeepAs = "comparer";
+
     private RenderFragment? _header;
     private IDisposable? _narrowing;
     private string? _path;
@@ -120,6 +123,10 @@
         @if (ComparerWords.VideosText(state.Videos) is { } videos)
         {
             <p>@videos</p>
+        }
+        @if (ComparerWords.NotReadText(state.NotRead) is { } notRead)
+        {
+            <p>@notRead</p>
         }
         @if (ComparerWords.HiddenText(state.HiddenPairs, state.HiddenPictures) is { } hidden)
         {
@@ -233,6 +240,13 @@
         var opened = side == ComparerSide.Before ? Session.State.Before : Session.State.After;
         var start = opened is { IsHidden: false, Source: FolderSource source } ? source.Folder : null;
         if (await Desktop.PickFolderAsync($"Choose a folder of pictures for {side}", start) is { } folder) await Session.ChooseFolderAsync(side, folder);
+    }
+
+    // The zoom is for the next pair of a set, not for what is opened next.
+    private async Task ClearAsync()
+    {
+        Session.Clear();
+        await CompareStage.ForgetAsync(JS, KeepAs);
     }
 
     private void OnKey(string key)

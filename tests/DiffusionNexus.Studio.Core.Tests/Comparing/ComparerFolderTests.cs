@@ -45,6 +45,7 @@ public class ComparerFolderTests : IDisposable
 
         read.Pictures.Select(p => p.Name).Should().Equal("a.png", "b.png", "one.png");
         read.Videos.Should().Be(1);
+        read.NotRead.Should().Equal(_folder.PathOf("gone.png"));
     }
 
     [Fact]

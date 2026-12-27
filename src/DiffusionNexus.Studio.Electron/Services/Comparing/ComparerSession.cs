@@ -27,14 +27,22 @@ public sealed class ComparerSession(
     /// <summary>What is open on a side. Both sides hold the same one when they show the same place.</summary>
     /// <param name="Folder">Where a dataset's version or a folder is; null for pictures that were dropped or sent.</param>
     /// <param name="IsUnread">It could not be read at the last look: the pictures are those of the look before.</param>
-    /// <param name="SentVideos">How many videos were sent beside the pictures: no later look finds them.</param>
-    private sealed record Side(ComparerSource Source, string? Folder, ComparerRead Read, bool IsUnread = false, int SentVideos = 0)
+    /// <param name="Beside">What was sent or dropped beside the pictures: no later look finds it.</param>
+    private sealed record Side(ComparerSource Source, string? Folder, ComparerRead Read, bool IsUnread = false, LeftOut Beside = default)
     {
-        public int Videos => Read.Videos + SentVideos;
+        public int Videos => Read.Videos + Beside.Videos;
+
+        public int NotRead => Read.NotRead.Count + Beside.NotRead;
 
         public bool IsPlaceOf(Side other) =>
             Source == other.Source || (Folder is not null && string.Equals(Folder, other.Folder, StringComparison.OrdinalIgnoreCase));
     }
+
+    private readonly record struct LeftOut(int Videos, int NotRead);
+
+    /// <summary>What is being read for a side.</summary>
+    /// <param name="IsOwn">The user chose it for this side. Else it is the first choice of an empty comparer, made for the other one.</param>
+    private readonly record struct Choice(int Number, bool IsOwn);
 
     /// <summary>Everything the content mode decides, before the search and the stage.</summary>
     private sealed record Judged(
@@ -49,10 +57,10 @@ public sealed class ComparerSession(
     private Side? _before;
     private Side? _after;
 
-    // Both sides are one place, and the user swapped: a result is Before.
+    // The user swapped since the sources were chosen: a result is Before.
     private bool _isTurned;
 
-    // The pairs the user made, until a source is another one.
+    // The pairs the user made, until a source is another one. As they are without a swap: the result is After.
     private List<ComparerPlace> _kept = [];
 
     private ComparerSet _set = ComparerSet.Empty;
@@ -68,9 +76,10 @@ public sealed class ComparerSession(
     private string _search = "";
     private string? _notice;
 
-    // The choice made last; the answer of an older one is dropped.
-    private int _choice;
-    private bool _isReading;
+    // The last choice of each side, until it is there; the answer of an older one is dropped. A choice for one side takes nothing from the other's.
+    private int _choices;
+    private Choice? _beforeChoice;
+    private Choice? _afterChoice;
 
     private IReadOnlyList<Dataset> _datasets = [];
     private ComparerJudge _judge = new([]);
@@ -222,7 +231,7 @@ public sealed class ComparerSession(
     {
         ArgumentNullException.ThrowIfNull(dataset);
 
-        return ChooseAsync(isFirst =>
+        return ChooseAsync(side, isFirst =>
         {
             var versions = datasets.Current.Datasets?.FirstOrDefault(d => string.Equals(d.Name, dataset, StringComparison.OrdinalIgnoreCase)) is { } found
                 ? found.Versions
@@ -231,15 +240,14 @@ public sealed class ComparerSession(
             {
                 if (versions.FirstOrDefault(v => v.Number == number) is not { } chosen) return new Found(ComparerWords.VersionNotReadText);
 
-                var one = Read(chosen);
-                return isFirst ? new Found(one, one) : OnSide(side, one);
+                return new Found(Read(chosen));
             }
 
             var offered = versions.Where(v => v.Pictures > 0 && ContentRules.IsVisible(v.IsNsfw, modes.Mode)).ToList();
             if (offered.Count == 0) return new Found(ComparerWords.NothingInDatasetText);
 
             var newest = offered[^1];
-            if (!isFirst) return OnSide(side, Read(newest));
+            if (!isFirst) return new Found(Read(newest));
 
             var original = offered.FirstOrDefault(v => v.Number == newest.MadeFrom && v != newest) ?? offered.LastOrDefault(v => v != newest);
             var after = Read(newest);
@@ -254,7 +262,7 @@ public sealed class ComparerSession(
     public Task ChooseFolderAsync(ComparerSide side, string folder)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        return ChooseAsync(isFirst => Folder(side, folder, isFirst), folder);
+        return ChooseAsync(side, _ => Folder(folder), folder);
     }
 
     /// <summary>
@@ -266,15 +274,16 @@ public sealed class ComparerSession(
         ArgumentNullException.ThrowIfNull(paths);
         if (paths.Count == 0) return Task.CompletedTask;
 
-        return ChooseAsync(isFirst =>
+        return ChooseAsync(side, isFirst =>
         {
-            if (paths is [var only] && Directory.Exists(only)) return Folder(side, only, isFirst);
+            if (paths is [var only] && Directory.Exists(only)) return Folder(only);
 
-            var read = ComparerFolder.ReadPaths(paths);
+            var read = ReadPaths(paths);
             if (read.Pictures.Count == 0) return new Found(ComparerWords.NothingDroppedText);
 
-            var dropped = new Side(new PicturesSource(paths), null, read);
-            return !isFirst ? OnSide(side, dropped) : read.Pictures.Count == 1 ? WithPartner(read.Pictures[0], 0) : new Found(dropped, dropped);
+            return isFirst && read.Pictures.Count == 1
+                ? WithPartner(read.Pictures[0], new LeftOut(read.Videos, read.NotRead.Count))
+                : new Found(new Side(new PicturesSource(paths), null, read));
         }, LogText.List(paths));
     }
 
@@ -289,23 +298,36 @@ public sealed class ComparerSession(
         if (pictures.Count == 0 && videos == 0) return Task.CompletedTask;
 
         string[] paths = [.. pictures.Select(p => p.Media.Path)];
-        return ChooseAsync(_ =>
+        return ChooseAsync(side: null, _ =>
         {
             if (paths.Length == 0) return new Found(ComparerWords.OnlyPicturesText);
 
-            var read = ComparerFolder.ReadPaths(paths);
+            var read = ReadPaths(paths);
             if (read.Pictures.Count == 0) return new Found(ComparerWords.SentAreGoneText);
 
             // What he chose to see in the Gallery is not blurred again.
             lock (_gate) _unblurred.UnionWith(pictures.Where(p => p.IsUnblurred).Select(p => p.Media));
 
-            var sent = new Side(new PicturesSource(paths), null, read, SentVideos: videos);
-            if (read.Pictures.Count > 1) return new Found(sent, sent) { IsNew = true };
+            var sent = new Side(new PicturesSource(paths), null, read, Beside: new LeftOut(videos, 0));
+            if (read.Pictures.Count > 1) return new Found(sent) { IsNew = true };
 
             return Waiting() is { } side && !PicturePairs.IsSame(read.Pictures[0], side.Read.Pictures[0])
                 ? new Found(side, sent) { IsNew = true }
-                : WithPartner(read.Pictures[0], videos);
+                : WithPartner(read.Pictures[0], new LeftOut(videos, read.NotRead.Count));
         }, LogText.List(paths));
+    }
+
+    /// <summary>What was dropped or sent. The page counts what is not there any more; which files these are says the Console.</summary>
+    private ComparerRead ReadPaths(IReadOnlyList<string> paths)
+    {
+        var read = ComparerFolder.ReadPaths(paths);
+        SayWhatIsNotRead(read);
+        return read;
+    }
+
+    private void SayWhatIsNotRead(ComparerRead read)
+    {
+        if (ComparerWords.NotReadText(read.NotRead.Count) is { } text) logger.Warning($"Image Comparer: {text}", LogText.List(read.NotRead));
     }
 
     /// <summary>The one picture that waits for another; null when anything else is open.</summary>
@@ -321,7 +343,7 @@ public sealed class ComparerSession(
     /// One picture and what it belongs to: in a dataset the version its own was made from, else the one before, else the one after; then its own folder. Both
     /// versions are open then, so that the user can go on from there.
     /// </summary>
-    private Found WithPartner(DatasetMedia picture, int videos)
+    private Found WithPartner(DatasetMedia picture, LeftOut beside)
     {
         if (VersionOf(picture) is var (dataset, own))
         {
@@ -336,7 +358,7 @@ public sealed class ComparerSession(
                 var isBefore = other.Number == own.MadeFrom || other.Number < own.Number;
                 var (before, after) = isBefore ? (theirs, mine) : (mine, theirs);
                 if (PairOf(picture, PicturePairs.Between(before.Read.Pictures, after.Read.Pictures).Pairs) is { } pair)
-                    return new Found(before with { SentVideos = videos }, after) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After) };
+                    return new Found(before with { Beside = beside }, after) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After) };
             }
         }
 
@@ -347,12 +369,12 @@ public sealed class ComparerSession(
             if (PairOf(picture, pairs) is { } pair)
             {
                 string[] paths = [.. pairs.SelectMany(p => (string[])[p.Before.Path, p.After.Path]).Distinct(StringComparer.OrdinalIgnoreCase)];
-                var family = new Side(new PicturesSource(paths), null, ComparerFolder.ReadPaths(paths), SentVideos: videos);
-                return new Found(family, family) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After) };
+                var family = new Side(new PicturesSource(paths), null, ComparerFolder.ReadPaths(paths), Beside: beside);
+                return new Found(family) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After) };
             }
         }
 
-        var alone = new Side(new PicturesSource([picture.Path]), null, new ComparerRead([picture], 0), SentVideos: videos);
+        var alone = new Side(new PicturesSource([picture.Path]), null, new ComparerRead([picture], 0), Beside: beside);
         return new Found(alone, null) { IsNew = true };
 
         Side? Open(Dataset dataset, DatasetVersion version) =>
@@ -391,17 +413,18 @@ public sealed class ComparerSession(
         }
     }
 
-    private Found Folder(ComparerSide side, string folder, bool isFirst)
-    {
-        var read = new Side(new FolderSource(folder), Path.TrimEndingDirectorySeparator(folder),
-            ReadOrSay(folder, ComparerWords.NothingInFolderText, ComparerWords.FolderNotReadText));
-        return isFirst ? new Found(read, read) : OnSide(side, read);
-    }
+    private Found Folder(string folder) => new(new Side(new FolderSource(folder), Path.TrimEndingDirectorySeparator(folder),
+        ReadOrSay(folder, ComparerWords.NothingInFolderText, ComparerWords.FolderNotReadText)));
 
-    /// <summary>What a choice found: both sides, or one of them, or why there is nothing.</summary>
-    private sealed record Found(Side? Before, Side? After, ComparerSide? Only = null, string? Notice = null)
+    /// <summary>What a choice found for the sides it was made for, or why there is nothing.</summary>
+    private sealed record Found(Side? Before, Side? After, string? Notice = null)
     {
-        public Found(string notice) : this(null, null, null, notice)
+        public Found(string notice) : this(null, null, notice)
+        {
+        }
+
+        /// <summary>The same place for whichever side it is for, or for both.</summary>
+        public Found(Side one) : this(one, one)
         {
         }
 
@@ -411,8 +434,6 @@ public sealed class ComparerSession(
         /// <summary>What comes on the stage of a new start; the first pair when it is empty.</summary>
         public ComparerPlace Stage { get; init; }
     }
-
-    private static Found OnSide(ComparerSide side, Side found) => side == ComparerSide.Before ? new Found(found, null, side) : new Found(null, found, side);
 
     /// <summary>There is nothing to open, and the page says why.</summary>
     private sealed class NothingFoundException(string notice, Exception? inner = null) : Exception(notice, inner);
@@ -432,9 +453,13 @@ public sealed class ComparerSession(
         return read.Pictures.Count == 0 ? throw new NothingFoundException(nothingText) : read;
     }
 
-    /// <summary>Reads what was chosen, off the window's thread. Another choice meanwhile, or Clear, and what was found is dropped.</summary>
-    /// <param name="find">Gets whether this is the first choice of an empty comparer.</param>
-    private async Task ChooseAsync(Func<bool, Found> find, string? detail)
+    /// <summary>
+    /// Reads what was chosen, off the window's thread. Another choice for the same side meanwhile, or Clear, and what was found is dropped; one for the
+    /// other side leaves it.
+    /// </summary>
+    /// <param name="side">Null: it is for both, whatever is open or being read.</param>
+    /// <param name="find">Gets whether this is the first choice of an empty comparer: that one is for both sides, until the user chooses for the other.</param>
+    private async Task ChooseAsync(ComparerSide? side, Func<bool, Found> find, string? detail)
     {
         int number;
         bool isFirst;
@@ -442,9 +467,17 @@ public sealed class ComparerSession(
         {
             if (_disposed) return;
 
-            number = ++_choice;
-            isFirst = _before is null && _after is null;
-            (_isReading, _notice) = (true, null);
+            number = ++_choices;
+            var other = side switch
+            {
+                ComparerSide.Before => _afterChoice,
+                ComparerSide.After => _beforeChoice,
+                _ => null
+            };
+            isFirst = _before is null && _after is null && other is not { IsOwn: true };
+            if (side != ComparerSide.After || isFirst) _beforeChoice = new Choice(number, side != ComparerSide.After);
+            if (side != ComparerSide.Before || isFirst) _afterChoice = new Choice(number, side != ComparerSide.Before);
+            _notice = null;
             Compose();
         }
 
@@ -468,10 +501,12 @@ public sealed class ComparerSession(
 
             lock (_gate)
             {
-                if (_disposed || number != _choice) return;
+                var (isForBefore, isForAfter) = (_beforeChoice?.Number == number, _afterChoice?.Number == number);
+                if (_disposed || (!isForBefore && !isForAfter)) return;
 
                 if (TakeDatasets()) Judge();
-                _isReading = false;
+                if (isForBefore) _beforeChoice = null;
+                if (isForAfter) _afterChoice = null;
                 if (found.Notice is { } notice)
                 {
                     _notice = notice;
@@ -479,7 +514,7 @@ public sealed class ComparerSession(
                 }
                 else
                 {
-                    Open(found);
+                    Open(found, isForBefore, isForAfter);
                 }
             }
 
@@ -488,17 +523,18 @@ public sealed class ComparerSession(
     }
 
     /// <summary>Under the lock.</summary>
-    private void Open(Found found)
+    private void Open(Found found, bool isForBefore, bool isForAfter)
     {
-        var (before, after) = found.Only switch
+        // A single picture without a partner is found for Before, whichever side it was dropped on.
+        var (before, after) = (isForBefore, isForAfter) switch
         {
-            ComparerSide.Before => (found.Before, _after),
-            ComparerSide.After => (_before, found.After),
-            _ => (found.Before, found.After)
+            (true, true) => (found.Before, found.After),
+            (true, false) => (found.Before ?? found.After, _after),
+            _ => (_before, found.After ?? found.Before)
         };
 
         // The same place on both sides is one thing, read just now.
-        if (before is not null && after is not null && before.IsPlaceOf(after)) (before, after) = found.Before is null ? (after, after) : (before, before);
+        if (before is not null && after is not null && before.IsPlaceOf(after)) (before, after) = isForBefore ? (before, before) : (after, after);
 
         var isAnother = before?.Source != _before?.Source || after?.Source != _after?.Source;
         (_before, _after) = (before, after);
@@ -513,10 +549,10 @@ public sealed class ComparerSession(
     {
         lock (_gate)
         {
-            _choice++;
+            (_beforeChoice, _afterChoice) = (null, null);
             (_before, _after, _isTurned, _kept) = (null, null, false, []);
             (_at, _lastPair) = (default, default);
-            (_wantsAll, _isReading, _notice) = (false, false, null);
+            (_wantsAll, _notice) = (false, null);
             _set = ComparerSet.Empty;
             Judge();
         }
@@ -524,7 +560,7 @@ public sealed class ComparerSession(
         Raise();
     }
 
-    /// <summary>Before becomes After: the sources, the pairs and what is on the stage.</summary>
+    /// <summary>Before becomes After: the sources, the pairs, what is on the stage, and what is still being read for a side.</summary>
     public void Swap()
     {
         lock (_gate)
@@ -532,11 +568,11 @@ public sealed class ComparerSession(
             if (_before is null && _after is null) return;
 
             _notice = null;
-            var (stage, _) = OnStage();
-            if (ReferenceEquals(_before, _after)) _isTurned = !_isTurned;
+            var (stage, byUser) = At();
+            _isTurned = !_isTurned;
             (_before, _after) = (_after, _before);
-            _kept = [.. _kept.Select(p => p.Turned)];
-            _at = (stage.Turned, _at.ByUser);
+            if (_beforeChoice?.Number != _afterChoice?.Number) (_beforeChoice, _afterChoice) = (_afterChoice, _beforeChoice);
+            _at = (stage.Turned, byUser);
             _lastPair = _lastPair.Turned;
             _set = MakeSet();
             Judge();
@@ -613,6 +649,7 @@ public sealed class ComparerSession(
             return side with { IsUnread = true };
         }
 
+        if (!side.Read.NotRead.SequenceEqual(read.NotRead)) SayWhatIsNotRead(read);
         var now = side with { Folder = folder, Read = read, IsUnread = false };
         return !side.IsUnread && folder == side.Folder && SamePictures(side, now) ? side : now;
     }
@@ -627,7 +664,8 @@ public sealed class ComparerSession(
     }
 
     private static bool SamePictures(Side? a, Side? b) =>
-        ReferenceEquals(a?.Read, b?.Read) || (a is not null && b is not null && a.Read.Videos == b.Read.Videos && a.Read.Pictures.SequenceEqual(b.Read.Pictures));
+        ReferenceEquals(a?.Read, b?.Read)
+        || (a is not null && b is not null && a.Read.Videos == b.Read.Videos && a.Read.NotRead.SequenceEqual(b.Read.NotRead) && a.Read.Pictures.SequenceEqual(b.Read.Pictures));
 
     // ---------- the stage ----------
 
@@ -691,14 +729,15 @@ public sealed class ComparerSession(
         });
     }
 
-    /// <summary>Keeps the two on the stage as a pair, in place of the one After was in, until a source is another one.</summary>
+    /// <summary>Keeps the two on the stage as a pair, in place of the one its result was in (After; Before after a swap), until a source is another one.</summary>
     public void AddPair() => Command(state =>
     {
         if (!state.CanAdd) return;
 
         var place = new ComparerPlace(state.ShownBefore!.Media, state.ShownAfter!.Media);
-        _kept.RemoveAll(p => ComparerPlace.IsSame(p.After, place.After));
-        _kept.Add(place);
+        var kept = _isTurned ? place.Turned : place;
+        _kept.RemoveAll(p => ComparerPlace.IsSame(p.After, kept.After));
+        _kept.Add(kept);
 
         // Whoever works in the two rows stays there, also when this is the first pair.
         _wantsAll = state.ShowsAll;
@@ -769,6 +808,13 @@ public sealed class ComparerSession(
             ? (new ComparerPlace(state.ShownBefore?.Media, state.ShownAfter?.Media), _at.ByUser && !state.IsPair)
             : _at;
 
+    /// <summary>What the user is at: what SFW mode hides stays it, for the way back, as long as he goes nowhere else. Else what he sees.</summary>
+    private (ComparerPlace Place, bool ByUser) At()
+    {
+        var isPair = _set.IndexOf(_at.Place) >= 0;
+        return isPair || (_at.ByUser && _set.Now(_at.Place) is { Before: not null, After: not null }) ? (_at.Place, !isPair) : OnStage();
+    }
+
     private ComparerSet MakeSet()
     {
         var isOnePlace = _before is not null && ReferenceEquals(_before, _after);
@@ -779,7 +825,7 @@ public sealed class ComparerSession(
     /// <param name="isReread">The sources are the same as before.</param>
     private void Pair(bool isReread)
     {
-        var (stage, byUser) = OnStage();
+        var (stage, byUser) = isReread ? At() : OnStage();
         var index = isReread ? _set.IndexOf(stage) : 0;
         _set = MakeSet();
         _at = (_set.StayAt(stage, index, isReread && byUser), isReread && byUser);
@@ -911,6 +957,7 @@ public sealed class ComparerSession(
             Unpaired = judged.Unpaired,
             Pictures = judged.Pictures,
             Videos = (_before?.Videos ?? 0) + (ReferenceEquals(_before, _after) ? 0 : _after?.Videos ?? 0),
+            NotRead = (_before?.NotRead ?? 0) + (ReferenceEquals(_before, _after) ? 0 : _after?.NotRead ?? 0),
             HiddenPairs = judged.HiddenPairs,
             HiddenPictures = judged.HiddenPictures,
             BlurredPairs = judged.BlurredPairs,
@@ -925,7 +972,7 @@ public sealed class ComparerSession(
             ShowsAll = _wantsAll || (_set.Pairs.Count == 0 && (_before ?? _after) is not null),
             HasPairs = _set.Pairs.Count > 0,
             Search = _search,
-            IsReading = _isReading,
+            IsReading = (_beforeChoice ?? _afterChoice) is not null,
             Notice = _notice,
             Problem = _before?.IsUnread == true || _after?.IsUnread == true ? ComparerWords.LastLookText : null
         };
@@ -1008,7 +1055,7 @@ public sealed class ComparerSession(
     {
         if (datasets.Current.Datasets is not { } now || ReferenceEquals(now, _datasets)) return false;
 
-        (_datasets, _judge) = (now, new ComparerJudge(now));
+        (_datasets, _judge) = (now, new ComparerJudge(now, _judge));
         return true;
     }
 

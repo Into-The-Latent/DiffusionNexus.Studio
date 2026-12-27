@@ -188,8 +188,15 @@ Built on 2026-12-27 as designed (#113, plan `docs/superpowers/plans/2026-12-27-i
   pressed → for nothing (seen in the real window only).
 - **Another list in the strip starts at its first tile** or at the pair on the stage, not where the last list was scrolled to.
 - A version without pictures stands in its list and cannot be chosen.
+- **Swap only turns the pairs.** They are not looked for again, so a pair corrected by hand stays corrected, and the strip keeps its order. "Add as pair" after a swap
+  replaces the pair of the result, which is Before then: one result has one original, whichever side it is on.
+- **A choice for one side leaves the other side's alone** while both are being read, whichever is there first.
+- **The pictures of an NSFW dataset stay NSFW** when the dataset is deleted or renamed while they are open. A dataset that is marked and deleted while the user is on
+  another page is not known here: its last pictures are judged like any other file then.
+- **Files that are gone or cannot be read** among those dropped or sent are counted on the page, like videos; the Console names them.
+- When SFW mode hides every pair but not every picture, the stage leads to "All pictures".
 
-Checked in headless Edge against the running app with made-up pictures, 89 points at 1,000 × 650 and 1,400 × 860: an upscale lies on its original, to within 0.2 px, in Fit, Fill,
+Checked in headless Edge against the running app with made-up pictures, 102 points at 1,000 × 650 and 1,400 × 860: an upscale lies on its original, to within 0.2 px, in Fit, Fill,
 1:1 and zoomed; the point under the pointer stays; 11 steps without one empty frame; nothing of a hidden pair after the switch to SFW mode, and no unchecked picture sharp for
 one frame; nothing overlaps. A step in a strip of 2,000 pairs took 41 to 81 ms, the check's own wait of up to 50 ms included, with fewer than 60 tiles drawn.
 Then once in the real window, on a data folder of its own: menu, dataset, steps, slider, wheel, a dropped folder, two dropped files on the right half, the folder dialog, "Send To…"

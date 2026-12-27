@@ -264,6 +264,103 @@ public sealed class ComparerSessionSfwTests : IDisposable
         (State.HiddenPairs, State.BlurredPairs).Should().Be((1, 1));
     }
 
+    // Its pictures stay as those of the last look, but nobody lists its mark any more.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnNsfwDatasetThatIsGoneWhileOpen_StaysHidden(bool isDeleted)
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        _bench.Version("Keep", 1, "k").Version("Secret", 1, "nude").Version("Secret", 2, "nude");
+        _bench.Files.Settings("Secret", """{ "VersionNsfwFlags": { "1": true, "2": true } }""");
+        await ShowAsync();
+        await Session.ChooseDatasetAsync(Before, "Secret");
+
+        if (isDeleted) Directory.Delete(_bench.Files.PathOf("Secret"), recursive: true);
+        else Directory.Move(_bench.Files.PathOf("Secret"), _bench.Files.PathOf("Other"));
+        await Session.RefreshAsync();
+        await Session.RefreshAsync();
+        _bench.Stage.Should().Be("V1/nude > V2/nude", "in NSFW mode the last look is still shown");
+
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+        (_bench.Stage, State.HiddenPairs, State.BlurredPairs).Should().Be(("- > -", 1, 0));
+        (State.Before!.IsHidden, State.After!.IsHidden).Should().Be((true, true));
+    }
+
+    [Fact]
+    public async Task AVersionWhoseMarkWasTakenAway_IsShown()
+    {
+        _bench.Version("P", 1, "a").Version("P", 2, "a");
+        _bench.Files.Settings("P", """{ "VersionNsfwFlags": { "2": true } }""");
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        await ShowAsync();
+        await Session.ChooseDatasetAsync(Before, "P");
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+        State.HiddenPairs.Should().Be(1);
+
+        _bench.Files.Settings("P", "{ }");
+        await Session.RefreshAsync();
+
+        (_bench.Stage, State.HiddenPairs).Should().Be(("P V1/a > P V2/a", 0));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AHiddenPair_IsBackWithNsfwMode_AlsoAfterALookAndASwap(bool isSwapped)
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        var folder = _bench.Folder("one", "a", "a_upscaled", "b", "b_upscaled", "c", "c_upscaled");
+        foreach (var file in Directory.GetFiles(folder)) _bench.Marks.Mark(file, isNsfw: Path.GetFileName(file)[0] == 'b');
+        await ShowAsync();
+        await Session.ChooseFolderAsync(Before, folder);
+        Session.Step(CompareStep.Next);
+        _bench.Stage.Should().Be("one/b > one/b_upscaled");
+
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+        _bench.Stage.Should().Be("one/c > one/c_upscaled");
+        ComparerBench.Picture(Path.Combine(folder, "d.png"));
+        await Session.RefreshAsync();
+        _bench.Stage.Should().Be("one/c > one/c_upscaled");
+        if (isSwapped) Session.Swap();
+
+        await _bench.Mode.SetModeAsync(ContentMode.Nsfw);
+        _bench.Stage.Should().Be(isSwapped ? "one/b_upscaled > one/b" : "one/b > one/b_upscaled");
+    }
+
+    // The way back is to what the user was at last: a step in SFW mode counts.
+    [Fact]
+    public async Task AStepInSfwMode_IsWhatTheWayBackShows()
+    {
+        var folder = _bench.Folder("one", "a", "a_upscaled", "b", "b_upscaled", "c", "c_upscaled");
+        foreach (var file in Directory.GetFiles(folder)) _bench.Marks.Mark(file, isNsfw: Path.GetFileName(file)[0] == 'a');
+        await ShowAsync();
+        await Session.ChooseFolderAsync(Before, folder);
+        Session.Step(CompareStep.Next);
+        ComparerBench.Picture(Path.Combine(folder, "d.png"));
+        await Session.RefreshAsync();
+
+        await _bench.Mode.SetModeAsync(ContentMode.Nsfw);
+
+        _bench.Stage.Should().Be("one/c > one/c_upscaled");
+    }
+
+    [Fact]
+    public async Task WhenOnlyThePairsAreHidden_TheStageLeadsToTheOthers()
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        _bench.Version("P", 1, "a", "l1", "l2").Version("P", 2, "a");
+        _bench.Files.Settings("P", """{ "VersionNsfwFlags": { "2": true } }""");
+        await ShowAsync();
+        await Session.ChooseDatasetAsync(Before, "P");
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+        (State.Pictures, State.HiddenPairs).Should().Be((2, 1));
+
+        ComparerWords.MissingText(State).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"All pictures\".");
+        Session.ShowAllPictures(true);
+        ComparerWords.MissingText(State).Should().Be("SFW mode hides all of these pairs. Choose from the pictures below.");
+    }
+
     [Fact]
     public async Task Hide_LetsGoOfEverything()
     {
