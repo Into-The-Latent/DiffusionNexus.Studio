@@ -11,6 +11,8 @@ internal static class ComparerWords
     public const string NothingInVersionText = "No pictures in this version.";
     public const string NothingInDatasetText = "No pictures in this dataset.";
     public const string NothingDroppedText = "No pictures in what was dropped.";
+    public const string OnlyPicturesText = "The comparer takes pictures only.";
+    public const string SentAreGoneText = "These pictures are not there any more.";
     public const string FolderNotReadText = "This folder cannot be read.";
     public const string VersionNotReadText = "This version cannot be read.";
     public const string LastLookText = "A folder cannot be read right now: its pictures are those of the last look.";

@@ -27,8 +27,11 @@ public sealed class ComparerSession(
     /// <summary>What is open on a side. Both sides hold the same one when they show the same place.</summary>
     /// <param name="Folder">Where a dataset's version or a folder is; null for pictures that were dropped or sent.</param>
     /// <param name="IsUnread">It could not be read at the last look: the pictures are those of the look before.</param>
-    private sealed record Side(ComparerSource Source, string? Folder, ComparerRead Read, bool IsUnread = false)
+    /// <param name="SentVideos">How many videos were sent beside the pictures: no later look finds them.</param>
+    private sealed record Side(ComparerSource Source, string? Folder, ComparerRead Read, bool IsUnread = false, int SentVideos = 0)
     {
+        public int Videos => Read.Videos + SentVideos;
+
         public bool IsPlaceOf(Side other) =>
             Source == other.Source || (Folder is not null && string.Equals(Folder, other.Folder, StringComparison.OrdinalIgnoreCase));
     }
@@ -255,7 +258,7 @@ public sealed class ComparerSession(
     }
 
     /// <summary>
-    /// What was dropped from Explorer. On an empty comparer it is one set in which pairs are looked for, and a single picture waits for another one;
+    /// What was dropped from Explorer. On an empty comparer it is as if it was sent: one set in which pairs are looked for, or one picture whose partner is;
     /// else it is the source of that side.
     /// </summary>
     public Task DropAsync(ComparerSide side, IReadOnlyList<string> paths)
@@ -271,8 +274,121 @@ public sealed class ComparerSession(
             if (read.Pictures.Count == 0) return new Found(ComparerWords.NothingDroppedText);
 
             var dropped = new Side(new PicturesSource(paths), null, read);
-            return !isFirst ? OnSide(side, dropped) : read.Pictures.Count == 1 ? new Found(dropped, null) : new Found(dropped, dropped);
+            return !isFirst ? OnSide(side, dropped) : read.Pictures.Count == 1 ? WithPartner(read.Pictures[0], 0) : new Found(dropped, dropped);
         }, LogText.List(paths));
+    }
+
+    /// <summary>
+    /// Pictures from the Gallery, a dataset or the viewer. They replace what was open. Several are one set in which pairs are looked for. For a single one
+    /// Studio looks for its partner; when there is none it is Before, and the next single one that is sent becomes After.
+    /// </summary>
+    /// <param name="videos">How many videos were among them: they are left out and counted.</param>
+    public Task SendAsync(IReadOnlyList<SentPicture> pictures, int videos)
+    {
+        ArgumentNullException.ThrowIfNull(pictures);
+        if (pictures.Count == 0 && videos == 0) return Task.CompletedTask;
+
+        string[] paths = [.. pictures.Select(p => p.Media.Path)];
+        return ChooseAsync(_ =>
+        {
+            if (paths.Length == 0) return new Found(ComparerWords.OnlyPicturesText);
+
+            var read = ComparerFolder.ReadPaths(paths);
+            if (read.Pictures.Count == 0) return new Found(ComparerWords.SentAreGoneText);
+
+            // What he chose to see in the Gallery is not blurred again.
+            lock (_gate) _unblurred.UnionWith(pictures.Where(p => p.IsUnblurred).Select(p => p.Media));
+
+            var sent = new Side(new PicturesSource(paths), null, read, SentVideos: videos);
+            if (read.Pictures.Count > 1) return new Found(sent, sent) { IsNew = true };
+
+            return Waiting() is { } side && !PicturePairs.IsSame(read.Pictures[0], side.Read.Pictures[0])
+                ? new Found(side, sent) { IsNew = true }
+                : WithPartner(read.Pictures[0], videos);
+        }, LogText.List(paths));
+    }
+
+    /// <summary>The one picture that waits for another; null when anything else is open.</summary>
+    private Side? Waiting()
+    {
+        lock (_gate)
+        {
+            return (_before is null) != (_after is null) && (_before ?? _after) is { Source: PicturesSource, Read.Pictures.Count: 1 } side ? side : null;
+        }
+    }
+
+    /// <summary>
+    /// One picture and what it belongs to: in a dataset the version its own was made from, else the one before, else the one after; then its own folder. Both
+    /// versions are open then, so that the user can go on from there.
+    /// </summary>
+    private Found WithPartner(DatasetMedia picture, int videos)
+    {
+        if (VersionOf(picture) is var (dataset, own))
+        {
+            var shown = dataset.Versions.Where(v => v != own && ContentRules.IsVisible(v.IsNsfw, modes.Mode)).ToList();
+            DatasetVersion?[] others =
+                [shown.Find(v => v.Number == own.MadeFrom), shown.FindLast(v => v.Number < own.Number), shown.Find(v => v.Number > own.Number)];
+            foreach (var other in others.OfType<DatasetVersion>().Distinct())
+            {
+                if (Open(dataset, own) is not { } mine) break;
+                if (Open(dataset, other) is not { } theirs) continue;
+
+                var isBefore = other.Number == own.MadeFrom || other.Number < own.Number;
+                var (before, after) = isBefore ? (theirs, mine) : (mine, theirs);
+                if (PairOf(picture, PicturePairs.Between(before.Read.Pictures, after.Read.Pictures).Pairs) is { } pair)
+                    return new Found(before with { SentVideos = videos }, after) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After) };
+            }
+        }
+
+        var folder = Path.GetDirectoryName(picture.Path);
+        if (folder is not null && TryRead(folder) is { } around)
+        {
+            var pairs = PicturePairs.Within(around.Pictures).Pairs.Where(p => PicturePairs.IsSame(p.Before, picture) || PicturePairs.IsSame(p.After, picture)).ToList();
+            if (PairOf(picture, pairs) is { } pair)
+            {
+                string[] paths = [.. pairs.SelectMany(p => (string[])[p.Before.Path, p.After.Path]).Distinct(StringComparer.OrdinalIgnoreCase)];
+                var family = new Side(new PicturesSource(paths), null, ComparerFolder.ReadPaths(paths), SentVideos: videos);
+                return new Found(family, family) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After) };
+            }
+        }
+
+        var alone = new Side(new PicturesSource([picture.Path]), null, new ComparerRead([picture], 0), SentVideos: videos);
+        return new Found(alone, null) { IsNew = true };
+
+        Side? Open(Dataset dataset, DatasetVersion version) =>
+            TryRead(version.Folder) is { } read ? new Side(new DatasetSource(dataset.Name, version.Number), version.Folder, read) : null;
+
+        // The picture as the result of another one first: that is what it was made for.
+        static PicturePair? PairOf(DatasetMedia picture, IReadOnlyList<PicturePair> pairs) =>
+            pairs.FirstOrDefault(p => PicturePairs.IsSame(p.After, picture)) ?? pairs.FirstOrDefault(p => PicturePairs.IsSame(p.Before, picture));
+    }
+
+    private (Dataset Dataset, DatasetVersion Version)? VersionOf(DatasetMedia picture)
+    {
+        var folder = Path.GetDirectoryName(picture.Path);
+        foreach (var dataset in datasets.Current.Datasets ?? [])
+        {
+            foreach (var version in dataset.Versions)
+            {
+                if (string.Equals(version.Folder, folder, StringComparison.OrdinalIgnoreCase)) return (dataset, version);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>A place where a partner may be; null when it cannot be read: it is looked for elsewhere.</summary>
+    private ComparerRead? TryRead(string folder)
+    {
+        try
+        {
+            return ReadFolder(folder);
+        }
+        catch (Exception ex)
+        {
+            logger.Warning("Image Comparer: a folder could not be read", folder, ex);
+            return null;
+        }
     }
 
     private Found Folder(ComparerSide side, string folder, bool isFirst)
@@ -288,6 +404,12 @@ public sealed class ComparerSession(
         public Found(string notice) : this(null, null, null, notice)
         {
         }
+
+        /// <summary>It is a new start: nothing of what was on the stage stays there.</summary>
+        public bool IsNew { get; init; }
+
+        /// <summary>What comes on the stage of a new start; the first pair when it is empty.</summary>
+        public ComparerPlace Stage { get; init; }
     }
 
     private static Found OnSide(ComparerSide side, Side found) => side == ComparerSide.Before ? new Found(found, null, side) : new Found(null, found, side);
@@ -381,7 +503,8 @@ public sealed class ComparerSession(
         var isAnother = before?.Source != _before?.Source || after?.Source != _after?.Source;
         (_before, _after) = (before, after);
         if (isAnother) (_kept, _isTurned) = ([], false);
-        Pair(isReread: !isAnother);
+        if (found.IsNew) StartWith(found.Stage);
+        else Pair(isReread: !isAnother);
         SayWhatIsOpen();
     }
 
@@ -663,6 +786,14 @@ public sealed class ComparerSession(
         Judge();
     }
 
+    private void StartWith(ComparerPlace stage)
+    {
+        _set = MakeSet();
+        _at = (_set.StayAt(stage, 0, keepsTheUsersTwo: false), false);
+        (_lastPair, _wantsAll) = (default, false);
+        Judge();
+    }
+
     private void Judge()
     {
         var mode = modes.Mode;
@@ -779,7 +910,7 @@ public sealed class ComparerSession(
             AfterPictures = Searched(judged.AfterPictures),
             Unpaired = judged.Unpaired,
             Pictures = judged.Pictures,
-            Videos = (_before?.Read.Videos ?? 0) + (ReferenceEquals(_before, _after) ? 0 : _after?.Read.Videos ?? 0),
+            Videos = (_before?.Videos ?? 0) + (ReferenceEquals(_before, _after) ? 0 : _after?.Videos ?? 0),
             HiddenPairs = judged.HiddenPairs,
             HiddenPictures = judged.HiddenPictures,
             BlurredPairs = judged.BlurredPairs,

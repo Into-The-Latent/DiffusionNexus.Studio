@@ -31,6 +31,10 @@ public sealed record FolderSource(string Folder) : ComparerSource;
 /// <param name="Paths">Files, and folders among them.</param>
 public sealed record PicturesSource(IReadOnlyList<string> Paths) : ComparerSource;
 
+/// <summary>A picture another page sends here.</summary>
+/// <param name="IsUnblurred">The user chose to see it there, though nobody has checked it.</param>
+public sealed record SentPicture(DatasetMedia Media, bool IsUnblurred);
+
 /// <summary>What a side's row says about its source.</summary>
 /// <param name="Pictures">How many pictures are in it, also those SFW mode hides.</param>
 /// <param name="IsHidden">SFW mode hides the source itself: nothing may name it.</param>
