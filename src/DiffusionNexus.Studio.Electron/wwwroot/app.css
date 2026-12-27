@@ -7407,7 +7407,8 @@ button.rp-title:hover {
     color: var(--cmp-after);
 }
 
-/* Space is held: one picture alone, and only its name. */
+/* Space is held: one picture alone, and only its name. A blurred pair has nothing to move, and its "Show" stands where the grip would be. */
+.cmp-layer[data-blurred] .cmp-line,
 .cmp-layer[data-only] .cmp-line,
 .cmp-layer[data-only="before"] .cmp-label.after,
 .cmp-layer[data-only="after"] .cmp-label.before {

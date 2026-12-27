@@ -87,9 +87,9 @@
         {
             await JS.InvokeVoidAsync("dnShell.uncompareRow", _root);
         }
-        catch (JSDisconnectedException)
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException)
         {
-            // The window is closing; the listeners go with the page.
+            // The window is closing, or its page was reloaded and nobody answers any more; the listeners go with the page.
         }
 
         _self.Dispose();

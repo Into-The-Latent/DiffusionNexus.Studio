@@ -253,6 +253,16 @@ public class CompareStageTests : BunitContext
         stage.Markup.Should().NotContain("V1.png");
     }
 
+    // The mode was switched in another window, and this one's browser side is gone without a word: the call ends after a minute, cancelled.
+    [Fact]
+    public async Task Dispose_WithoutABrowserThatAnswers_IsNoError()
+    {
+        JSInterop.SetupVoid("dnShell.uncompareStage", _ => true).SetCanceled();
+        var stage = RenderStage(Picture("V1"), Picture("V2"));
+
+        await FluentActions.Awaiting(() => stage.Instance.DisposeAsync().AsTask()).Should().NotThrowAsync();
+    }
+
     [Fact]
     public async Task Dispose_LetsGoOfTheStage()
     {

@@ -24,7 +24,7 @@
     }
     else
     {
-        <ComparerRow TItem="ComparerPair" Items="State.Listed" Current="State.Index" Pitch="PairPitch" Context="pair">
+        <ComparerRow @key="List" TItem="ComparerPair" Items="State.Listed" Current="State.Index" Pitch="PairPitch" Context="pair">
             @{
                 var isOn = State.Index >= 0 && ReferenceEquals(State.Listed[State.Index], pair);
             }
@@ -44,10 +44,13 @@
 
     [Parameter, EditorRequired] public ComparerState State { get; set; } = default!;
 
+    // Another list is another row: it starts at its beginning, or at what is on the stage, not where the last one was scrolled to.
+    private object List => (State.Search, State.Before?.Source, State.After?.Source);
+
     private RenderFragment Row(ComparerSide side, string title, IReadOnlyList<ComparerPicture> pictures, ComparerPicture? shown) =>
         @<div class="cmp-row @title.ToLowerInvariant()">
             <span class="cmp-row-name">@title</span>
-            <ComparerRow TItem="ComparerPicture" Items="pictures" Current="IndexOf(pictures, shown)" Pitch="PicturePitch" Context="picture">
+            <ComparerRow @key="List" TItem="ComparerPicture" Items="pictures" Current="IndexOf(pictures, shown)" Pitch="PicturePitch" Context="picture">
                 @{
                     var isOn = picture.Media == shown?.Media;
                 }

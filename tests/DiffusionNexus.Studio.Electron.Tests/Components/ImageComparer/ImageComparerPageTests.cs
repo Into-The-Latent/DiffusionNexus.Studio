@@ -184,6 +184,7 @@ public class ImageComparerPageTests : DatasetPagesContext
 
         Do(cut, () => cut.Find(".cmp-swap").Click());
         cut.WaitForAssertion(() => Stage(cut).Should().Be("P V2/a.png > P V1/a.png"));
+        JSInterop.Invocations["dnShell.compareRow"].Should().HaveCount(2);
         await KeyAsync(cut, "x");
         cut.WaitForAssertion(() => Stage(cut).Should().Be("P V1/a.png > P V2/a.png"));
     }
@@ -346,6 +347,7 @@ public class ImageComparerPageTests : DatasetPagesContext
         cut.WaitForAssertion(() => Tiles(cut).Should().Equal("dog_1.png"));
         cut.Find(".search-note").TextContent.Should().Contain("1 of 3 pairs matches \"dog\"");
         Position(cut).Should().Be("Not in this search");
+        JSInterop.Invocations["dnShell.compareRow"].Should().HaveCount(2, "another list is another row: it starts at its beginning");
         cut.Find(".cmp-count").TextContent.Should().Be("3 pairs");
         Stage(cut).Should().Be("P V1/cat_1.png > P V2/cat_1.png");
 

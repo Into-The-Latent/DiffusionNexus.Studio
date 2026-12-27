@@ -77,6 +77,16 @@ public class ComparerRowTests : BunitContext
         JSInterop.VerifyInvoke("dnShell.compareRowTo", 2);
     }
 
+    // The mode was switched in another window, and this one's browser side is gone without a word: the call ends after a minute, cancelled.
+    [Fact]
+    public async Task Dispose_WithoutABrowserThatAnswers_IsNoError()
+    {
+        JSInterop.SetupVoid("dnShell.uncompareRow", _ => true).SetCanceled();
+        var row = RenderRow(3);
+
+        await FluentActions.Awaiting(() => row.Instance.DisposeAsync().AsTask()).Should().NotThrowAsync();
+    }
+
     [Fact]
     public async Task Dispose_LetsGoOfTheElement()
     {
