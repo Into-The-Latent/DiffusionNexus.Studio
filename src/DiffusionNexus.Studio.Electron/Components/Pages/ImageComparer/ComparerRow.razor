@@ -1,0 +1,97 @@
+@typeparam TItem
+@implements IAsyncDisposable
+@using System.Globalization
+@inject IJSRuntime JS
+
+@* A row of tiles of one width that is scrolled sideways (#113). Only those near the view are drawn, so a row of 2,000 costs what one of 40 does. shell.js
+   (compareRow) says which are near, and only when others are needed. *@
+<div class="cmp-tiles" @ref="_root" data-pitch="@Pitch">
+    <div class="cmp-tiles-box" style="width:@(Px(Items.Count))">
+        @{
+            var (from, to) = Drawn;
+        }
+        @for (var index = from; index < to; index++)
+        {
+            var item = Items[index];
+            <div class="cmp-slot" @key="item" style="left:@(Px(index))">@ChildContent(item)</div>
+        }
+    </div>
+</div>
+
+@code {
+    // Before the browser has said how wide the row is.
+    private const int AtFirst = 30;
+
+    [Parameter, EditorRequired] public IReadOnlyList<TItem> Items { get; set; } = [];
+
+    /// <summary>The place of the item that stays in view; -1 for none.</summary>
+    [Parameter] public int Current { get; set; } = -1;
+
+    /// <summary>From one tile's left edge to the next one's, in px: the tile's width in app.css and the gap.</summary>
+    [Parameter, EditorRequired] public int Pitch { get; set; }
+
+    [Parameter, EditorRequired] public RenderFragment<TItem> ChildContent { get; set; } = default!;
+
+    private ElementReference _root;
+    private DotNetObjectReference<ComparerRow<TItem>>? _self;
+    private (int First, int Count)? _view;
+    private int _scrolledTo = -1;
+
+    /// <summary>One view's width before the view and one after it.</summary>
+    private (int From, int To) Drawn
+    {
+        get
+        {
+            if (_view is not var (first, count))
+            {
+                var start = Math.Clamp(Current - AtFirst / 2, 0, Math.Max(0, Items.Count - AtFirst));
+                return (start, Math.Min(Items.Count, start + AtFirst));
+            }
+
+            // The list is shorter now: the browser stands at its end.
+            if (first >= Items.Count) first = Math.Max(0, Items.Count - count);
+            return (Math.Max(0, first - count), Math.Min(Items.Count, first + 2 * count));
+        }
+    }
+
+    private string Px(int tiles) => string.Create(CultureInfo.InvariantCulture, $"{(long)tiles * Pitch}px");
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("dnShell.compareRow", _root, _self);
+        }
+
+        if (_scrolledTo == Current) return;
+
+        _scrolledTo = Current;
+        if (Current >= 0) await JS.InvokeVoidAsync("dnShell.compareRowTo", _root, Current);
+    }
+
+    /// <summary>Called by shell.js: the first tile in view, and how many fit into it.</summary>
+    [JSInvokable]
+    public void Near(int first, int count)
+    {
+        _view = (Math.Max(0, first), Math.Max(1, count));
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // Prerendered only: there is no browser side to let go of.
+        if (_self is null) return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.uncompareRow", _root);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window is closing; the listeners go with the page.
+        }
+
+        _self.Dispose();
+    }
+}

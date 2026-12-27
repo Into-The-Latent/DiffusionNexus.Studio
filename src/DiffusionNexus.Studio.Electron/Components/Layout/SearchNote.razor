@@ -20,6 +20,9 @@
 
     [Parameter, EditorRequired] public SearchKind Kind { get; set; }
 
+    /// <summary>What the page shows right now, when it is not what its kind is called by.</summary>
+    [Parameter] public string? Noun { get; set; }
+
     /// <summary>What the page has to add, e.g. that its own filter hides some of them.</summary>
     [Parameter] public RenderFragment? Middle { get; set; }
 
@@ -29,7 +32,7 @@
     {
         get
         {
-            var noun = SearchKinds.Noun(Kind);
+            var noun = Noun ?? SearchKinds.Noun(Kind);
             var total = LibraryText.Number(Total);
             return (Matches, Total) switch
             {

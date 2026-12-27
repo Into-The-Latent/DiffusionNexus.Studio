@@ -24,6 +24,11 @@ public abstract class DatasetPagesContext : BunitContext
 
     internal FakeDesktopShell Shell { get; } = new();
 
+    /// <summary>For the Image Comparer (#113): what the library says about pictures that are in no dataset.</summary>
+    internal FakeGalleryMarks Marks { get; } = new();
+
+    internal FakeStudioDatabase Database { get; } = new();
+
     /// <summary>Set before the first page: what the pages get instead of the list that reads the folders.</summary>
     internal IDatasetList? ListInstead { get; set; }
 
@@ -43,6 +48,9 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton(sp => ListInstead ?? ActivatorUtilities.CreateInstance<DatasetList>(sp));
         Services.AddSingleton<DatasetMediaKeys>();
         Services.AddSingleton(new DatasetPreviews(Fixture.Previews));
+        Services.AddSingleton<DiffusionNexus.Studio.Data.Library.IGalleryMarks>(Marks);
+        Services.AddSingleton<DiffusionNexus.Studio.Data.Store.IStudioDatabase>(Database);
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Comparing.ComparerSession>();
         Services.AddScoped<PageSearch>();
         Services.AddScoped<WindowFocus>();
         Services.AddScoped<DockedViewerHost>();

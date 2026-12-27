@@ -1,0 +1,293 @@
+@page "/image-comparer"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Comparing
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Comparing
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Comparing
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using Microsoft.AspNetCore.Components.Sections
+@inject ComparerSession Session
+@inject IDatasetList Datasets
+@inject IContentModeService ContentModes
+@inject PageSearch Search
+@inject WindowFocus Focus
+@inject IDesktopShell Desktop
+@inject DatasetMediaKeys Keys
+@inject DatasetPreviews Previews
+
+@* The Image Comparer (#113): two pictures over each other, pair by pair. What is open, which pictures belong together and what SFW mode does with them is
+   ComparerSession's; the page draws its State and hands over what the user does. CompareStage draws the pair. Nothing is read in the static prerender. *@
+
+<PageTitle>DiffusionNexus Studio</PageTitle>
+
+<SectionContent SectionName="@MainLayout.HeaderSection" ChildContent="Header" />
+
+<div class="cmp-page">
+    @if (RendererInfo.IsInteractive)
+    {
+        var state = Session.State;
+        <DropArea Class="cmp-content" Text="@(state.IsEmpty ? "Drop to compare" : "Use as Before")" RightText="@(state.IsEmpty ? null : "Use as After")"
+                  OnPaths="paths => Session.DropAsync(ComparerSide.Before, paths)" OnRightPaths="paths => Session.DropAsync(ComparerSide.After, paths)">
+            <div class="cmp-sources">
+                <ComparerSourcePicker Side="ComparerSide.Before" Opened="state.Before" Datasets="Datasets.Current" Mode="state.Mode" OnFolder="() => ChooseFolderAsync(ComparerSide.Before)" />
+                <button type="button" class="cmp-button cmp-swap" title="Before becomes After (X)" disabled="@state.IsEmpty" @onclick="Session.Swap">⇄ Swap</button>
+                <ComparerSourcePicker Side="ComparerSide.After" Opened="state.After" Datasets="Datasets.Current" Mode="state.Mode" OnFolder="() => ChooseFolderAsync(ComparerSide.After)" />
+                <span class="cmp-sources-end">
+                    @if (state.IsReading)
+                    {
+                        @* Seen only when it takes long. *@
+                        <span class="cmp-reading" role="status">Reading…</span>
+                    }
+                    <button type="button" class="cmp-button" title="Empties the comparer. No file is touched." disabled="@(state.IsEmpty && !state.IsReading)" @onclick="Session.Clear">Clear</button>
+                </span>
+            </div>
+            @Notes(state)
+            @* Keyed by what SFW mode hides: the pair that was on the stage must not stay there while the next one loads. The window keeps zoom and slider. *@
+            <CompareStage @key="(state.Mode, state.HiddenPairs, state.HiddenPictures)" KeepAs="comparer" Before="OnStage(state.ShownBefore)" After="OnStage(state.ShownAfter)"
+                          Layout="Session.Layout" Fit="Session.Fit" FitChanged="fit => Session.Fit = fit"
+                          IsBlurred="@(state.ShownBefore?.IsBlurred == true || state.ShownAfter?.IsBlurred == true)" OnUnblur="Session.Unblur" OnKey="OnKey" Ahead="Neighbours(state)"
+                          Start="@(state.IsEmpty ? null : PairTools(state))" End="@(state.IsEmpty ? null : ViewTools(state))">
+                @if (state.IsEmpty)
+                {
+                    <div class="cmp-empty">
+                        <h2>Compare two pictures, or whole sets of them</h2>
+                        <p>Drop pictures or a folder here, or choose a dataset above.</p>
+                        <button type="button" class="cmp-button primary" @onclick="() => ChooseFolderAsync(ComparerSide.Before)">Choose a folder…</button>
+                        <p>From the Gallery or a dataset: select pictures, then "Send To…" and "Comparer".</p>
+                    </div>
+                }
+                else
+                {
+                    <p>@ComparerWords.MissingText(state)</p>
+                }
+            </CompareStage>
+            @if (!state.IsEmpty)
+            {
+                <ComparerStrip State="state" />
+            }
+        </DropArea>
+    }
+</div>
+
+@code {
+    private RenderFragment? _header;
+    private IDisposable? _narrowing;
+    private string? _path;
+    private bool _disposed;
+
+    // The sizes of what was on the stage, by the very file. Null: it is being read, or the file is no picture.
+    private readonly Dictionary<DatasetMedia, (int Width, int Height)?> _sizes = [];
+
+    /// <summary>One fragment for the page's life: the section outlet keys the header by it (CLAUDE.md, "The shell").</summary>
+    private RenderFragment Header => _header ??= @<text>
+        <span class="crumb"><b>Image Comparer</b></span>
+        @if (RendererInfo.IsInteractive)
+        {
+            <div class="cmp-head">
+                <div class="seg">
+                    <button type="button" class="@(Session.Layout == CompareLayout.Slider ? "on" : null)" title="One over the other, with a line to drag" @onclick="() => Session.SetLayoutAsync(CompareLayout.Slider)">Slider</button>
+                    <button type="button" class="@(Session.Layout == CompareLayout.SideBySide ? "on" : null)" title="Both whole, zoomed and moved together" @onclick="() => Session.SetLayoutAsync(CompareLayout.SideBySide)">Side by side</button>
+                </div>
+                @if (Session.State is { IsEmpty: false } state)
+                {
+                    <span class="ga-count cmp-count gives-way">@ComparerWords.CountText(state.Pairs.Count)</span>
+                }
+            </div>
+        }
+    </text>;
+
+    // Only when there is something to say.
+    private RenderFragment Notes(ComparerState state) => @<div class="cmp-notes">
+        @if (state.Notice is { } notice)
+        {
+            <p class="cmp-notice" role="status">@notice</p>
+        }
+        @if (state.Problem is { } problem)
+        {
+            <p class="cmp-problem" role="alert">@problem</p>
+        }
+        @if (Session.LayoutProblem is { } notSaved)
+        {
+            <p class="cmp-problem" role="alert">@notSaved</p>
+        }
+        @if (ComparerWords.NoPairsText(state) is { } noPairs)
+        {
+            <p>@noPairs</p>
+        }
+        @if (ComparerWords.VideosText(state.Videos) is { } videos)
+        {
+            <p>@videos</p>
+        }
+        @if (ComparerWords.HiddenText(state.HiddenPairs, state.HiddenPictures) is { } hidden)
+        {
+            <p>@hidden</p>
+        }
+        @if (ComparerWords.BlurredText(state.BlurredPairs, state.BlurredPictures) is { } blurred)
+        {
+            <p>
+                @blurred
+                <button type="button" class="cmp-button" @onclick="Session.UnblurAll">Show them</button>
+            </p>
+        }
+        @* With nothing on the stage, the stage says it. *@
+        @if (state.NotAnswered > 0 && (state.ShownBefore ?? state.ShownAfter) is not null)
+        {
+            <p>@ComparerWords.NotAnsweredText(state.Knowledge)</p>
+        }
+    </div>;
+
+    private RenderFragment PairTools(ComparerState state) => @<text>
+        <button type="button" class="cmp-button cmp-previous" title="Previous pair (←)" aria-label="Previous pair" disabled="@(state.Listed.Count == 0 || state.Index == 0)" @onclick="() => Session.Step(CompareStep.Previous)">‹</button>
+        <span class="cmp-pos">@ComparerWords.PositionText(state.Index, state.Listed.Count, state.Pairs.Count, state.IsPair, (state.ShownBefore ?? state.ShownAfter) is not null)</span>
+        <button type="button" class="cmp-button cmp-next" title="Next pair (→)" aria-label="Next pair" disabled="@(state.Index == state.Listed.Count - 1)" @onclick="() => Session.Step(CompareStep.Next)">›</button>
+        @if (state.CanAdd)
+        {
+            <button type="button" class="cmp-button primary cmp-add" title="Keeps the two in the list of pairs until you open something else" @onclick="Session.AddPair">Add as pair</button>
+        }
+    </text>;
+
+    private RenderFragment ViewTools(ComparerState state) => @<div class="seg">
+        <button type="button" class="@(state.ShowsAll ? null : "on")" title="Pictures that belong together by their names" disabled="@(!state.HasPairs)" @onclick="() => Session.ShowAllPictures(false)">Pairs @LibraryText.Number(state.Pairs.Count)</button>
+        <button type="button" class="@(state.ShowsAll ? "on" : null)" title="Choose Before and After by hand" @onclick="() => Session.ShowAllPictures(true)">All pictures@(state.Unpaired > 0 ? $" · {LibraryText.Number(state.Unpaired)} unpaired" : null)</button>
+    </div>;
+
+    // ---------- the page comes and goes ----------
+
+    protected override void OnInitialized()
+    {
+        // The static prerender reads nothing: neither the settings nor the folders.
+        if (!RendererInfo.IsInteractive) return;
+
+        ContentModes.Changed += Redraw;
+        Datasets.Changed += Redraw;
+        Session.Changed += Redraw;
+        Focus.Returned += OnReturned;
+
+        // Before the first render: the box says "Search these pictures…".
+        _narrowing = Search.Register(SearchKind.Comparer);
+        _path = Search.Path;
+        Search.Changed += OnSearchChanged;
+        Session.SearchFor(Search.Text);
+        _ = Session.ShowAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!RendererInfo.IsInteractive || _disposed) return;
+
+        var state = Session.State;
+        foreach (var picture in Around(state).Prepend(state.ShownAfter).Prepend(state.ShownBefore).OfType<ComparerPicture>())
+        {
+            if (_sizes.TryAdd(picture.Media, null)) _ = ReadSizeAsync(picture.Media);
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ContentModes.Changed -= Redraw;
+        Datasets.Changed -= Redraw;
+        Session.Changed -= Redraw;
+        Focus.Returned -= OnReturned;
+        if (_narrowing is null) return;
+
+        Search.Changed -= OnSearchChanged;
+        _narrowing.Dispose();
+        Session.Hide();
+    }
+
+    // An upscale may have ended meanwhile. The page draws on the session's Changed.
+    private void OnReturned() => _ = Session.RefreshAsync();
+
+    private void OnSearchChanged()
+    {
+        if (Search.Path == _path) Session.SearchFor(Search.Text);
+    }
+
+    /// <summary>Raised on any thread.</summary>
+    private void Redraw()
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (!_disposed) StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The window closed at this very moment.
+        }
+    }
+
+    // ---------- what the user does ----------
+
+    private async Task ChooseFolderAsync(ComparerSide side)
+    {
+        // The dialog starts where the side is. Not for one SFW mode hides: its name would stand in the dialog.
+        var opened = side == ComparerSide.Before ? Session.State.Before : Session.State.After;
+        var start = opened is { IsHidden: false, Source: FolderSource source } ? source.Folder : null;
+        if (await Desktop.PickFolderAsync($"Choose a folder of pictures for {side}", start) is { } folder) await Session.ChooseFolderAsync(side, folder);
+    }
+
+    private void OnKey(string key)
+    {
+        switch (key)
+        {
+            case "ArrowLeft":
+                Session.Step(CompareStep.Previous);
+                break;
+            case "ArrowRight":
+                Session.Step(CompareStep.Next);
+                break;
+            case "Home":
+                Session.Step(CompareStep.First);
+                break;
+            case "End":
+                Session.Step(CompareStep.Last);
+                break;
+            case "x":
+                Session.Swap();
+                break;
+        }
+    }
+
+    // ---------- the stage's pictures ----------
+
+    private StagePicture? OnStage(ComparerPicture? picture) =>
+        picture is null ? null : new StagePicture(Keys.Url(picture.Media, MediaSize.Full), picture.Media.Name, picture.Place, _sizes.GetValueOrDefault(picture.Media));
+
+    /// <summary>The pictures of the pair before and the one after, the next one first. None that is blurred: whoever has not asked for it does not load it.</summary>
+    private static IEnumerable<ComparerPicture> Around(ComparerState state)
+    {
+        if (state.Index < 0) yield break;
+
+        foreach (var index in (int[])[state.Index + 1, state.Index - 1])
+        {
+            if (index < 0 || index >= state.Listed.Count || state.Listed[index] is not { IsBlurred: false } pair) continue;
+
+            yield return pair.Before;
+            yield return pair.After;
+        }
+    }
+
+    private IReadOnlyList<string> Neighbours(ComparerState state) => [.. Around(state).Select(p => Keys.Url(p.Media, MediaSize.Full))];
+
+    private async Task ReadSizeAsync(DatasetMedia media)
+    {
+        var size = await Task.Run(() => Previews.ReadDimensions(media));
+
+        // Another program is writing it: asked again when it is on the stage the next time.
+        if (!size.WasRead) _sizes.Remove(media);
+        else if (size.Size is not null)
+        {
+            _sizes[media] = size.Size;
+            if (!_disposed) StateHasChanged();
+        }
+    }
+}

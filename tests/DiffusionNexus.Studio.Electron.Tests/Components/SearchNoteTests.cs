@@ -36,6 +36,15 @@ public class SearchNoteTests : BunitContext
     }
 
     [Fact]
+    public void APageThatShowsSomethingElse_SaysItsOwnNoun()
+    {
+        var cut = Render<SearchNote>(p => p.Add(n => n.Text, "cyber").Add(n => n.Matches, 7).Add(n => n.Total, 9)
+            .Add(n => n.Kind, SearchKind.Comparer).Add(n => n.Noun, "pictures"));
+
+        cut.Find(".search-note").TextContent.Trim().Should().Be("7 of 9 pictures match \"cyber\" · Clear search");
+    }
+
+    [Fact]
     public void ThePagesOwnPart_StandsBeforeClearSearch()
     {
         var cut = Render<SearchNote>(p => p.Add(n => n.Text, "cyber").Add(n => n.Matches, 7).Add(n => n.Total, 9)

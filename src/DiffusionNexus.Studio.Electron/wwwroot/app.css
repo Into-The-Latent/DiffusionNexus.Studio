@@ -3413,6 +3413,36 @@ html, body {
     pointer-events: none;
 }
 
+/* An area of two halves (#113): both say what they do, and the one under the files is the bright one. */
+.drop-area[data-drop-right].drag-over::before,
+.drop-area[data-drop-right].drag-over::after {
+    content: attr(data-drop);
+    position: absolute;
+    inset: 6px calc(50% + 3px) 6px 6px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px dashed #5a5a5a;
+    border-radius: 10px;
+    background: rgba(20, 20, 20, .82);
+    color: var(--muted);
+    font-size: 16px;
+    pointer-events: none;
+}
+
+.drop-area[data-drop-right].drag-over::after {
+    content: attr(data-drop-right);
+    inset: 6px 6px 6px calc(50% + 3px);
+}
+
+.drop-area[data-drop-right].drag-left::before,
+.drop-area[data-drop-right].drag-right::after {
+    border-color: var(--accent);
+    background: rgba(13, 40, 37, .82);
+    color: #fff;
+}
+
 /* ---------------------------------------------------------------------------
    Datasets (Components/Pages/Datasets, #36)
    --------------------------------------------------------------------------- */
@@ -7204,9 +7234,13 @@ button.rp-title:hover {
    The Image Comparer's stage (Components/Comparing, #113). Left, top, width and height of the halves, the pictures and the slider are
    written by shell.js (compareStage).
    --------------------------------------------------------------------------- */
-.cmp {
+.cmp,
+.cmp-page {
     --cmp-before: #8fb8ff;
     --cmp-after: #ffbe85;
+}
+
+.cmp {
     flex: 1 1 auto;
     min-height: 0;
     min-width: 0;
@@ -7514,4 +7548,287 @@ button.rp-title:hover {
     background: var(--accent);
     color: #05221f;
     font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+   The Image Comparer's page (Components/Pages/ImageComparer, #113)
+   --------------------------------------------------------------------------- */
+.cmp-page {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+}
+
+.cmp-content {
+    flex-direction: column;
+}
+
+.cmp-head {
+    display: flex;
+    align-items: center;
+    align-self: center;
+    min-width: 0;
+}
+
+.cmp-sources {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.cmp-sources-end {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+}
+
+.cmp-reading {
+    color: var(--muted);
+    animation: cmp-loading 0s .6s both;
+}
+
+.cmp-side {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.cmp-side > b {
+    font-weight: 600;
+}
+
+.cmp-side.before > b,
+.cmp-row.before > .cmp-row-name {
+    color: var(--cmp-before);
+}
+
+.cmp-side.after > b,
+.cmp-row.after > .cmp-row-name {
+    color: var(--cmp-after);
+}
+
+.cmp-side select {
+    height: 26px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    background: #1f1f1f;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+.cmp-side select:hover:not(:disabled) {
+    border-color: #6a6a6a;
+}
+
+.cmp-side select:disabled {
+    opacity: .6;
+    cursor: default;
+}
+
+.cmp-dataset {
+    width: 168px;
+}
+
+.cmp-notes {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px 18px;
+    padding: 5px 14px;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.cmp-notes:not(:has(p)) {
+    display: none;
+}
+
+.cmp-notes p {
+    margin: 0;
+}
+
+.cmp-notes .cmp-button {
+    height: 22px;
+    margin-left: 6px;
+}
+
+.cmp-notice {
+    color: var(--text);
+}
+
+.cmp-problem {
+    color: #f3b8c2;
+}
+
+.cmp-empty {
+    position: absolute;
+    inset: 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 0 16px;
+    border: 2px dashed #444;
+    border-radius: 12px;
+}
+
+.cmp-empty h2 {
+    margin: 0;
+    color: var(--text);
+    font-size: 18px;
+    font-weight: 600;
+}
+
+.cmp-empty p,
+.cmp-rest > p {
+    margin: 0;
+}
+
+.cmp-rest > p {
+    padding: 0 24px;
+}
+
+.cmp-pos {
+    min-width: 104px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+/* The tiles' widths and the gap of 8 px are the pitches in ComparerStrip.razor: 137 px and 108 px. */
+.cmp-strip {
+    --cmp-tile: 62px;
+    flex: none;
+    padding: 8px 14px;
+    background: var(--panel);
+}
+
+.cmp-strip .search-note {
+    margin: 0 0 6px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.cmp-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.cmp-row + .cmp-row {
+    margin-top: 4px;
+}
+
+.cmp-row-name {
+    flex: none;
+    width: 46px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.cmp-tiles {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 4px;
+}
+
+.cmp-tiles-box {
+    position: relative;
+    height: calc(var(--cmp-tile) + 24px);
+}
+
+.cmp-slot {
+    position: absolute;
+    top: 0;
+}
+
+.cmp-tile {
+    display: block;
+    width: 129px;
+    box-sizing: border-box;
+    padding: 0;
+    overflow: hidden;
+    border: 2px solid transparent;
+    border-radius: 7px;
+    background: #242424;
+    color: var(--muted);
+    font: inherit;
+    font-size: 11px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cmp-row .cmp-tile {
+    width: 100px;
+}
+
+.cmp-tile:hover {
+    border-color: #5a5a5a;
+}
+
+.cmp-tile.lone {
+    border-color: #6b5a2b;
+}
+
+.cmp-tile.on,
+.cmp-tile.lone.on {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.cmp-two {
+    display: flex;
+    gap: 1px;
+}
+
+.cmp-pic {
+    display: block;
+    flex: 1 1 0;
+    height: var(--cmp-tile);
+}
+
+.cmp-pic .ds-thumb {
+    border-radius: 0;
+}
+
+.cmp-pic .ds-nopic {
+    font-size: 10px;
+    text-align: center;
+}
+
+.cmp-tile em {
+    display: block;
+    height: 20px;
+    box-sizing: border-box;
+    padding: 2px 6px 0;
+    overflow: hidden;
+    font-style: normal;
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* A low window: the pictures on the stage need the room more. */
+@media (max-height: 760px) {
+    .cmp-strip {
+        --cmp-tile: 40px;
+        padding: 6px 14px;
+    }
 }

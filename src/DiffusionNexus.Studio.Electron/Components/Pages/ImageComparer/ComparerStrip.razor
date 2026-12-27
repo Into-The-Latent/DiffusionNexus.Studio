@@ -1,0 +1,78 @@
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Comparing
+@inject ComparerSession Session
+
+@* What can be put on the stage (#113): the pairs, or under "All pictures" one row per side, those without a partner first. *@
+<div class="cmp-strip">
+    @if (State.Search.Length > 0)
+    {
+        if (State.ShowsAll)
+        {
+            <SearchNote Text="@State.Search" Matches="FoundPictures()" Total="State.Pictures" Kind="SearchKind.Comparer" Noun="pictures" />
+        }
+        else
+        {
+            <SearchNote Text="@State.Search" Matches="State.Listed.Count" Total="State.Pairs.Count" Kind="SearchKind.Comparer" />
+        }
+    }
+    @if (State.ShowsAll)
+    {
+        @Row(ComparerSide.Before, "Before", State.BeforePictures, State.ShownBefore)
+        @Row(ComparerSide.After, "After", State.AfterPictures, State.ShownAfter)
+    }
+    else
+    {
+        <ComparerRow TItem="ComparerPair" Items="State.Listed" Current="State.Index" Pitch="PairPitch" Context="pair">
+            @{
+                var isOn = State.Index >= 0 && ReferenceEquals(State.Listed[State.Index], pair);
+            }
+            <button type="button" class="cmp-tile @(isOn ? "on" : null)" aria-current="@(isOn ? "true" : null)" title="@($"{pair.Before.Media.Name}  ↔  {pair.After.Media.Name}")"
+                    @onclick="() => Session.Open(pair)">
+                <span class="cmp-two">@Picture(pair.Before)@Picture(pair.After)</span>
+                <em>@pair.After.Media.Name</em>
+            </button>
+        </ComparerRow>
+    }
+</div>
+
+@code {
+    // A tile and the gap after it. The tiles' widths are in app.css (.cmp-tile).
+    private const int PairPitch = 137;
+    private const int PicturePitch = 108;
+
+    [Parameter, EditorRequired] public ComparerState State { get; set; } = default!;
+
+    private RenderFragment Row(ComparerSide side, string title, IReadOnlyList<ComparerPicture> pictures, ComparerPicture? shown) =>
+        @<div class="cmp-row @title.ToLowerInvariant()">
+            <span class="cmp-row-name">@title</span>
+            <ComparerRow TItem="ComparerPicture" Items="pictures" Current="IndexOf(pictures, shown)" Pitch="PicturePitch" Context="picture">
+                @{
+                    var isOn = picture.Media == shown?.Media;
+                }
+                <button type="button" class="cmp-tile @(isOn ? "on" : null) @(picture.IsUnpaired ? "lone" : null)" aria-current="@(isOn ? "true" : null)"
+                        title="@(picture.IsUnpaired ? $"{picture.Media.Name} (no partner)" : picture.Media.Name)" @onclick="() => Session.Pick(side, picture)">
+                    @Picture(picture)
+                    <em>@picture.Media.Name</em>
+                </button>
+            </ComparerRow>
+        </div>;
+
+    private static RenderFragment Picture(ComparerPicture picture) =>
+        @<span class="cmp-pic @(picture.IsBlurred ? "ga-blur" : null)"><DatasetThumb Media="picture.Media" /></span>;
+
+    private static int IndexOf(IReadOnlyList<ComparerPicture> pictures, ComparerPicture? shown)
+    {
+        for (var index = 0; index < pictures.Count && shown is not null; index++)
+        {
+            if (pictures[index].Media == shown.Media) return index;
+        }
+
+        return -1;
+    }
+
+    // One that is in both rows counts once, as in State.Pictures.
+    private int FoundPictures() =>
+        State.BeforePictures.Concat(State.AfterPictures).Select(p => p.Media.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+}

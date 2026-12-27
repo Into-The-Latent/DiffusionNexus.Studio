@@ -12,6 +12,9 @@ window.dnShell = (() => {
     let handler = null;
     let focusHandler = null;
 
+    // The Image Comparer's rows of tiles (compareRow): what lets go of each.
+    const compareRows = new Map();
+
     // Where kept lists were scrolled to, by their key (keepScroll).
     const places = new Map();
 
@@ -524,15 +527,27 @@ window.dnShell = (() => {
 
     return {
         // Files dropped on the element go to the component's Dropped(paths). The class "drag-over" marks the element while
-        // files are over it; counted, because every child sends its own enter and leave.
+        // files are over it; counted, because every child sends its own enter and leave. An area with data-drop-right has two
+        // halves (#113): "drag-left" and "drag-right" say which one the files are over, and the drop says it too.
         registerDrop(element, dotNetRef) {
             if (!element) return;
-            let depth = 0;
-            const mark = () => element.classList.toggle('drag-over', depth > 0);
+            let depth = 0, right = false;
+            const isRight = e => {
+                if (!element.hasAttribute('data-drop-right')) return false;
+                const { left, width } = element.getBoundingClientRect();
+                return e.clientX > left + width / 2;
+            };
+            const mark = () => {
+                element.classList.toggle('drag-over', depth > 0);
+                element.classList.toggle('drag-left', depth > 0 && !right);
+                element.classList.toggle('drag-right', depth > 0 && right);
+            };
             const listeners = {
-                dragenter: e => { if (hasFiles(e)) { depth++; mark(); } },
+                dragenter: e => { if (hasFiles(e)) { depth++; right = isRight(e); mark(); } },
+                dragover: e => { if (hasFiles(e) && isRight(e) !== right) { right = !right; mark(); } },
                 dragleave: e => { if (hasFiles(e)) { depth = Math.max(0, depth - 1); mark(); } },
                 drop: async e => {
+                    const onRight = isRight(e);
                     depth = 0;
                     mark();
                     if (!hasFiles(e)) return;
@@ -543,14 +558,14 @@ window.dnShell = (() => {
                     let part = [], size = 0;
                     for (const path of paths) {
                         if (size + path.length > 6000 && part.length > 0) {
-                            await dotNetRef.invokeMethodAsync('Dropped', part, false);
+                            await dotNetRef.invokeMethodAsync('Dropped', part, false, onRight);
                             part = [];
                             size = 0;
                         }
                         part.push(path);
                         size += path.length;
                     }
-                    await dotNetRef.invokeMethodAsync('Dropped', part, true);
+                    await dotNetRef.invokeMethodAsync('Dropped', part, true, onRight);
                 }
             };
             for (const [name, listener] of Object.entries(listeners)) element.addEventListener(name, listener);
@@ -803,6 +818,57 @@ window.dnShell = (() => {
         compareReset(root) {
             const state = stages.get(root);
             if (state) resetStage(state);
+        },
+
+        // A row of tiles of one width (#113): C# draws those near the view and hears of the view only when others are near. A row has
+        // nowhere to go but sideways, so the mouse wheel does that.
+        compareRow(root, dotNetRef) {
+            if (!root || compareRows.has(root)) return;
+            const pitch = Number(root.dataset.pitch);
+            let first = -1, count = 0, frame = 0;
+            const check = () => {
+                frame = 0;
+                if (!compareRows.has(root) || root.clientWidth === 0) return;
+                const nowFirst = Math.floor(root.scrollLeft / pitch), nowCount = Math.ceil(root.clientWidth / pitch) + 1;
+
+                // One view's width is drawn on either side: half of it may go by.
+                if (first >= 0 && nowCount <= count && Math.abs(nowFirst - first) * 2 <= count) return;
+                first = nowFirst;
+                count = nowCount;
+                dotNetRef.invokeMethodAsync('Near', first, count);
+            };
+            const ask = () => { if (!frame) frame = requestAnimationFrame(check); };
+            const wheel = e => {
+                if (!e.deltaY || e.ctrlKey || root.scrollWidth <= root.clientWidth) return;
+                e.preventDefault();
+                root.scrollLeft += e.deltaY;
+            };
+            const observer = new ResizeObserver(ask);
+            root.addEventListener('scroll', ask);
+            root.addEventListener('wheel', wheel, { passive: false });
+            observer.observe(root);
+            compareRows.set(root, () => {
+                root.removeEventListener('scroll', ask);
+                root.removeEventListener('wheel', wheel);
+                observer.disconnect();
+                cancelAnimationFrame(frame);
+            });
+            check();
+        },
+
+        uncompareRow(root) {
+            const undo = compareRows.get(root);
+            if (!undo) return;
+            compareRows.delete(root);
+            undo();
+        },
+
+        // The tile comes into view, and the one beside it, so that it is seen that the row goes on.
+        compareRowTo(root, index) {
+            if (!root) return;
+            const pitch = Number(root.dataset.pitch), left = (index - 1) * pitch, right = (index + 2) * pitch;
+            if (left < root.scrollLeft) root.scrollLeft = left;
+            else if (right > root.scrollLeft + root.clientWidth) root.scrollLeft = right - root.clientWidth;
         },
 
         // A list that keeps its place when its page is left and opened again in the same window (Browse Civitai, #44):

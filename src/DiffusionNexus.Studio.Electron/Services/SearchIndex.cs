@@ -21,6 +21,9 @@ public enum SearchKind
     /// <summary>The gallery's files (#76): on the Gallery page by name; elsewhere one row that opens the Gallery with the text.</summary>
     Gallery,
 
+    /// <summary>What is open in the Image Comparer (#113): only that page narrows it; no source lists it in the box.</summary>
+    Comparer,
+
     /// <summary>Civitai itself (#44): Browse Civitai searches it; last, because it asks the internet, not the library.</summary>
     Civitai
 }
@@ -38,6 +41,7 @@ public static class SearchKinds
         SearchKind.Civitai => "Civitai",
         SearchKind.Recipes => "Recipes",
         SearchKind.Gallery => "Gallery",
+        SearchKind.Comparer => "Pairs",
         _ => "LoRAs",
     };
 
@@ -51,6 +55,7 @@ public static class SearchKinds
         SearchKind.Recipes => "recipes",
         // Pictures and videos.
         SearchKind.Gallery => "files",
+        SearchKind.Comparer => "pairs",
         _ => "LoRAs",
     };
 
@@ -61,6 +66,7 @@ public static class SearchKinds
             SearchKind.Civitai => "Search Civitai, or paste a link…",
             SearchKind.Recipes => "Search recipes, or paste a link…",
             SearchKind.Gallery => "Search your gallery…",
+            SearchKind.Comparer => "Search these pictures…",
             _ => $"Search {Noun(kind)}…",
         };
 }

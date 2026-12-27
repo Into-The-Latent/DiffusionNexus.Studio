@@ -15,6 +15,7 @@ internal static class ComparerWords
     public const string SentAreGoneText = "These pictures are not there any more.";
     public const string FolderNotReadText = "This folder cannot be read.";
     public const string VersionNotReadText = "This version cannot be read.";
+    private const string OtherPlaceText = "Choose where the other picture comes from.";
     public const string LastLookText = "A folder cannot be read right now: its pictures are those of the last look.";
 
     /// <summary>"48 pairs", "No pairs".</summary>
@@ -50,6 +51,35 @@ internal static class ComparerWords
             GalleryKnowledgeStatus.Unreadable => $"Studio's library could not be read, {so}{why}",
             _ => $"Studio's library is being read. {until}"
         };
+    }
+
+    /// <summary>What the stage says in the place of a picture it does not have.</summary>
+    public static string MissingText(ComparerState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+
+        var isOneOpen = state.Before is null || state.After is null;
+        if ((state.ShownBefore ?? state.ShownAfter) is null)
+        {
+            return state.NotAnswered > 0 ? NotAnsweredText(state.Knowledge)
+                : state.HiddenPairs + state.HiddenPictures > 0 ? "SFW mode hides all of these pictures."
+                : isOneOpen ? OtherPlaceText
+                : "There are no pictures here any more.";
+        }
+
+        return isOneOpen ? OtherPlaceText
+            : state.Pictures == 1 ? "This is the only picture here. Choose another place for Before or After."
+            : state.ShowsAll ? "Choose the other picture in the row below."
+            : "Choose the other picture under \"All pictures\".";
+    }
+
+    /// <summary>Why "All pictures" is open by itself; null when it is not, or when there are no two pictures to choose.</summary>
+    public static string? NoPairsText(ComparerState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return state is { HasPairs: false, Before: not null, After: not null, Pictures: > 1 }
+            ? "No two names belong together: click a picture in each row to compare the two."
+            : null;
     }
 
     /// <summary>What stands between the two arrows: "Pair 12 of 48".</summary>
