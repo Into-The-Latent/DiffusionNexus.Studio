@@ -33,7 +33,8 @@ public class ChannelSwitchSequenceTests : IDisposable
         try { Directory.Delete(_dir, true); } catch (IOException) { }
     }
 
-    private AppUpdateChecker Create() => new(_channels, _shell, _log, new NoFeed(), Path.Combine(_dir, "pinned.yml"), TimeSpan.FromSeconds(5));
+    private AppUpdateChecker Create(TimeSpan? answerLimit = null) =>
+        new(_channels, _shell, _log, new NoFeed(), Path.Combine(_dir, "pinned.yml"), answerLimit ?? TimeSpan.FromSeconds(5));
 
     private async Task CheckOn(AppUpdateChecker checker, UpdateChannel channel, Action answer)
     {
@@ -99,6 +100,30 @@ public class ChannelSwitchSequenceTests : IDisposable
         _log.UpdateReady.Should().BeFalse("Lines: " + string.Join(" | ", _log.Lines));
     }
 
+    // #116: the Preview check gets no answer in time and runs on in electron-updater, which hands it to the check after the switch
+    // without a "checking" of its own. The late answer is Preview's.
+    [Fact]
+    public async Task A_late_preview_answer_after_the_switch_to_stable_is_not_offered()
+    {
+        var checker = Create(answerLimit: TimeSpan.FromMilliseconds(100));
+        _shell.Running = new TaskCompletionSource().Task;
+        await CheckOn(checker, UpdateChannel.Preview, () => _log.MarkChecking());
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+
+        await CheckOn(checker, UpdateChannel.Stable, () => _log.MarkAvailable("0.5.0"));
+        _log.MarkProgress(50);
+        _log.MarkUpdateReady("0.5.0");
+
+        _log.UpdateAvailable.Should().BeFalse("0.5.0 is Preview's answer; the user is on Stable. Lines: " + string.Join(" | ", _log.Lines));
+
+        // The next check is Stable's own.
+        await CheckOn(checker, UpdateChannel.Stable, () => { _log.MarkChecking(); _log.MarkAvailable("0.4.1"); });
+        _log.MarkUpdateReady("0.4.1");
+
+        _log.UpdateReady.Should().BeTrue();
+        _log.Version.Should().Be("0.4.1");
+    }
+
     // ---- What must keep working ----
 
     [Fact]
@@ -134,6 +159,19 @@ public class ChannelSwitchSequenceTests : IDisposable
         _log.UpdateReady.Should().BeTrue();
     }
 
+    // #112: both channels offer the version that is on disk already, and "downloaded" is handled before "available".
+    [Fact]
+    public async Task Switch_with_the_update_on_disk_offers_it_when_downloaded_is_handled_first()
+    {
+        var checker = Create();
+        await CheckOn(checker, UpdateChannel.Preview, () => { _log.MarkChecking(); _log.MarkAvailable("0.5.0"); _log.MarkUpdateReady("0.5.0"); });
+
+        await CheckOn(checker, UpdateChannel.Stable, () => { _log.MarkChecking(); _log.MarkUpdateReady("0.5.0"); _log.MarkAvailable("0.5.0"); });
+
+        _log.UpdateReady.Should().BeTrue("Lines: " + string.Join(" | ", _log.Lines));
+        _log.Version.Should().Be("0.5.0");
+    }
+
     [Fact]
     public async Task Check_failed_by_limit_then_switch()
     {
@@ -166,6 +204,9 @@ public class ChannelSwitchSequenceTests : IDisposable
     private sealed class ScriptedShell : IAppUpdaterShell
     {
         public Action? Next { get; set; }
+
+        /// <summary>What the check returns; a task that never ends is a check only an event can answer.</summary>
+        public Task Running { get; set; } = Task.CompletedTask;
         public bool IsAvailable => true;
         public string? UpdateConfigPath { get; set; }
         public void SetAllowPrerelease(bool allow) { }
@@ -177,7 +218,7 @@ public class ChannelSwitchSequenceTests : IDisposable
             var answer = Next;
             Next = null;
             answer?.Invoke();
-            return Task.CompletedTask;
+            return Running;
         }
     }
 }
