@@ -67,7 +67,7 @@ public sealed record ComparerState
 
     public required ComparerOpened? After { get; init; }
 
-    /// <summary>What the content mode shows, by After's name.</summary>
+    /// <summary>What the content mode shows, by After's name, after a swap by Before's.</summary>
     public required IReadOnlyList<ComparerPair> Pairs { get; init; }
 
     /// <summary>What the search leaves of <see cref="Pairs"/>: the strip.</summary>

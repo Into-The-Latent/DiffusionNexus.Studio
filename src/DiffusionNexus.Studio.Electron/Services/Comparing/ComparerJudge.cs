@@ -26,6 +26,9 @@ internal sealed class ComparerJudge
 {
     private readonly Dictionary<string, (string Dataset, DatasetVersion Version)> _versions = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _nsfwFolders = new(StringComparer.OrdinalIgnoreCase);
+
+    // Only what lies directly in them: a version below has a mark of its own.
+    private readonly HashSet<string> _nsfwRoots = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Folder> _folders = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly record struct Folder(string Place, bool IsNsfw, bool IsSafeVersion);
@@ -47,6 +50,9 @@ internal sealed class ComparerJudge
 
             // Its versions cannot be read: its settings decide about everything in it.
             if (dataset.Versions.Count == 0 && dataset.IsNsfw) _nsfwFolders.Add(Clean(dataset.Folder));
+
+            // It is called like the dataset, and before there were versions the pictures lay here.
+            else if (dataset.IsNsfw && !_versions.ContainsKey(Clean(dataset.Folder))) _nsfwRoots.Add(Clean(dataset.Folder));
         }
 
         if (earlier is not null) _nsfwFolders.UnionWith(earlier._nsfwFolders.Where(f => !_versions.ContainsKey(f) && !listed.Contains(f)));
@@ -78,7 +84,7 @@ internal sealed class ComparerJudge
         if (_folders.TryGetValue(folder, out var known)) return known;
 
         var clean = Clean(folder);
-        var isNsfw = false;
+        var isNsfw = _nsfwRoots.Contains(clean);
         for (var above = clean; above is not null && !isNsfw; above = Path.GetDirectoryName(above)) isNsfw = _nsfwFolders.Contains(above);
 
         var found = _versions.TryGetValue(clean, out var version)

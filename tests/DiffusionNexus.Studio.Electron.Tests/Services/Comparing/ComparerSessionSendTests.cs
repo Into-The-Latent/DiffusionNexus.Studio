@@ -112,6 +112,33 @@ public sealed class ComparerSessionSendTests : IDisposable
         _bench.Stage.Should().Be("one/z > -");
     }
 
+    // It waits on the side the user put it on.
+    [Fact]
+    public async Task OneThatWaitsAsAfter_StaysThere_AndTheNextOneIsBefore()
+    {
+        var folder = _bench.Folder("one", "x", "y");
+        await SendAsync(Path.Combine(folder, "x.png"));
+        Session.Swap();
+        _bench.Stage.Should().Be("- > one/x");
+
+        await SendAsync(Path.Combine(folder, "y.png"));
+
+        _bench.Stage.Should().Be("one/y > one/x");
+    }
+
+    [Fact]
+    public async Task ASetThatIsSentAfterASwap_IsNotTurned()
+    {
+        await Session.ChooseFolderAsync(ComparerSide.Before, _bench.Folder("one", "x", "x_upscaled"));
+        Session.Swap();
+        _bench.Pairs.Should().Be("x_upscaled>x");
+
+        var folder = _bench.Folder("two", "y", "y_upscaled");
+        await SendAsync([.. Directory.GetFiles(folder)]);
+
+        _bench.Pairs.Should().Be("y>y_upscaled");
+    }
+
     [Fact]
     public async Task TheSameOneTwice_StillWaits()
     {

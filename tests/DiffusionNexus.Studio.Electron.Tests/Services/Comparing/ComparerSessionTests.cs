@@ -595,6 +595,30 @@ public sealed class ComparerSessionTests : IDisposable
         _bench.Pairs.Should().Be("x>y");
     }
 
+    // Its partner is looked for on both sides. When the user takes one of them for something else, the dropped picture is what is left.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task OnePictureDroppedOnASide_IsThatSide_WhenTheOtherIsChosenMeanwhile(int version)
+    {
+        _bench.Version("P", 1, "a").Version("P", 2, "a");
+        var other = _bench.Folder("other", "a");
+        await Session.ShowAsync();
+        using var gate = new ManualResetEventSlim();
+        Session.ReadFolder = folder =>
+        {
+            if (folder != other) gate.Wait(PatientWaits.Guard);
+            return ComparerFolder.Read(folder);
+        };
+
+        var drop = Session.DropAsync(After, [_bench.Files.PathOf("P", $"V{version}", "a.png")]);
+        await Session.ChooseFolderAsync(Before, other);
+        gate.Set();
+        await drop;
+
+        _bench.Stage.Should().Be($"other/a > P V{version}/a");
+    }
+
     [Fact]
     public async Task VideosDroppedBesideOnePicture_AreCounted()
     {

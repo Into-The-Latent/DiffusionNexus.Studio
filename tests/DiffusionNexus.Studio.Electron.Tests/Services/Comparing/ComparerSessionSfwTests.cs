@@ -346,6 +346,153 @@ public sealed class ComparerSessionSfwTests : IDisposable
     }
 
     [Fact]
+    public async Task TwoByHandThatAreHidden_AreBackWithNsfwMode_AlsoAfterALookAndASwap()
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        var folder = Marked("one", isNsfw: n => n == "m", "a", "a_upscaled", "m", "n");
+        await ShowAsync();
+        await Session.ChooseFolderAsync(Before, folder);
+        Session.Pick(Before, State.BeforePictures.Single(p => p.Media.Name == "m.png"));
+        Session.Pick(After, State.AfterPictures.Single(p => p.Media.Name == "n.png"));
+
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+        _bench.Stage.Should().Be("one/a > one/a_upscaled");
+        ComparerBench.Picture(Path.Combine(folder, "o.png"));
+        await Session.RefreshAsync();
+        Session.Swap();
+
+        await _bench.Mode.SetModeAsync(ContentMode.Nsfw);
+        _bench.Stage.Should().Be("one/n > one/m");
+    }
+
+    // What the user sees stays, although it is only the neighbour of what he is at.
+    [Theory]
+    [InlineData("b", "b_x")]
+    [InlineData("d", "e")]
+    public async Task ALookInSfwMode_KeepsWhatTheUserSees(string hidden, string arrives)
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        string[] names = ["a", hidden, "c"];
+        var folder = Marked("one", isNsfw: n => n[0] == hidden[0], [.. names.SelectMany(n => (string[])[n, n + "_upscaled"])]);
+        await ShowAsync();
+        await Session.ChooseFolderAsync(Before, folder);
+        Session.Open(State.Pairs.Single(p => p.Before.Media.Name == hidden + ".png"));
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+        _bench.Stage.Should().Be("one/c > one/c_upscaled");
+
+        foreach (var name in (string[])[arrives, arrives + "_upscaled"]) _bench.Marks.Mark(ComparerBench.Picture(Path.Combine(folder, name + ".png")), isNsfw: false);
+        await Session.RefreshAsync();
+        await Known();
+        (_bench.Stage, State.Pairs.Count).Should().Be(("one/c > one/c_upscaled", 3));
+
+        // The hidden one goes: he stays where he is.
+        File.Delete(Path.Combine(folder, hidden + ".png"));
+        await Session.RefreshAsync();
+        _bench.Stage.Should().Be("one/c > one/c_upscaled");
+        await _bench.Mode.SetModeAsync(ContentMode.Nsfw);
+        _bench.Stage.Should().Be("one/c > one/c_upscaled");
+    }
+
+    [Fact]
+    public async Task ALookInSfwMode_KeepsWhatTheUserSees_AlsoWhenTheFirstPairWasNeverShown()
+    {
+        var folder = Marked("one", isNsfw: n => n[0] == 'a', "a", "a_upscaled", "c", "c_upscaled");
+        await ShowAsync();
+        await Session.ChooseFolderAsync(Before, folder);
+        _bench.Stage.Should().Be("one/c > one/c_upscaled");
+
+        foreach (var name in (string[])["b", "b_upscaled"]) ComparerBench.Picture(Path.Combine(folder, name + ".png"));
+        await Session.RefreshAsync();
+
+        (_bench.Stage, State.Pairs.Count).Should().Be(("one/c > one/c_upscaled", 2));
+    }
+
+    // Nothing is on the stage, and the page says "Choose from the pictures below": what is clicked is shown.
+    [Fact]
+    public async Task WhileEveryPairIsHidden_APictureThatIsPicked_IsShown()
+    {
+        var folder = Marked("one", isNsfw: n => n[0] == 'a', "a", "a_upscaled", "m", "n");
+        await ShowAsync();
+        await Session.ChooseFolderAsync(Before, folder);
+        Session.ShowAllPictures(true);
+        _bench.Stage.Should().Be("- > -");
+
+        Session.Pick(After, State.AfterPictures.Single(p => p.Media.Name == "m.png"));
+        _bench.Stage.Should().Be("- > one/m");
+        Session.Pick(Before, State.BeforePictures.Single(p => p.Media.Name == "n.png"));
+        (_bench.Stage, State.CanAdd).Should().Be(("one/n > one/m", true));
+    }
+
+    [Fact]
+    public async Task WhileAWholeSideIsHidden_APictureThatIsPicked_IsShown()
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        _bench.Version("P", 1, "a", "l1", "l2").Version("P", 2, "a");
+        _bench.Files.Settings("P", """{ "VersionNsfwFlags": { "2": true } }""");
+        await ShowAsync();
+        await Session.ChooseDatasetAsync(Before, "P");
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+
+        foreach (var name in (string[])["l1", "l2"])
+        {
+            Session.Pick(Before, State.BeforePictures.Single(p => p.Media.Name == name + ".png"));
+            _bench.Stage.Should().Be($"P V1/{name} > -");
+        }
+    }
+
+    // Its pictures lie in its own folder; the old app moves them into V1 while they are open, and their folder is no version any more.
+    [Fact]
+    public async Task TheOwnFolderOfAnNsfwDataset_IsNsfw_AlsoWhenItIsNoVersion()
+    {
+        Flat("Old");
+        await ShowAsync();
+        await Session.DropAsync(Before, [_bench.Files.PathOf("Old", "nude.png"), _bench.Files.PathOf("Old", "nude_upscaled.png")]);
+        (State.HiddenPairs, State.BlurredPairs).Should().Be((1, 0));
+
+        MoveIntoV1("Old");
+        await Session.RefreshAsync();
+
+        (_bench.Stage, State.HiddenPairs, State.BlurredPairs).Should().Be(("- > -", 1, 0));
+    }
+
+    // What its folder was before says nothing about the version that lies in it now.
+    [Fact]
+    public async Task ADatasetThatGotVersions_AndIsNotNsfwAnyMore_IsShown()
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        Flat("Old");
+        await ShowAsync();
+        await Session.ChooseDatasetAsync(Before, "Old");
+
+        MoveIntoV1("Old");
+        _bench.Files.Settings("Old", "{ }");
+        await Session.RefreshAsync();
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+
+        (_bench.Stage, State.HiddenPairs).Should().Be(("Old V1/nude > Old V1/nude_upscaled", 0));
+    }
+
+    /// <summary>An NSFW dataset of the old app that has no version folders.</summary>
+    private void Flat(string dataset)
+    {
+        foreach (var name in (string[])["nude", "nude_upscaled"]) _bench.Files.Picture(Path.Combine(dataset, name + ".png"));
+        _bench.Files.Settings(dataset, """{ "IsNsfw": true, "VersionNsfwFlags": { "1": true } }""");
+    }
+
+    private void MoveIntoV1(string dataset)
+    {
+        Directory.CreateDirectory(_bench.Files.PathOf(dataset, "V1"));
+        foreach (var name in (string[])["nude.png", "nude_upscaled.png"]) File.Move(_bench.Files.PathOf(dataset, name), _bench.Files.PathOf(dataset, "V1", name));
+    }
+
+    private string Marked(string name, Func<string, bool> isNsfw, params string[] names)
+    {
+        var folder = _bench.Folder(name, names);
+        foreach (var file in Directory.GetFiles(folder)) _bench.Marks.Mark(file, isNsfw(Path.GetFileNameWithoutExtension(file)));
+        return folder;
+    }
+
+    [Fact]
     public async Task WhenOnlyThePairsAreHidden_TheStageLeadsToTheOthers()
     {
         _bench.Mode.Mode = ContentMode.Nsfw;

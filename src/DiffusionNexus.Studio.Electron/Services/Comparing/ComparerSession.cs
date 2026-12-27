@@ -311,8 +311,8 @@ public sealed class ComparerSession(
             var sent = new Side(new PicturesSource(paths), null, read, Beside: new LeftOut(videos, 0));
             if (read.Pictures.Count > 1) return new Found(sent) { IsNew = true };
 
-            return Waiting() is { } side && !PicturePairs.IsSame(read.Pictures[0], side.Read.Pictures[0])
-                ? new Found(side, sent) { IsNew = true }
+            return Waiting() is var (waiting, isBefore) && !PicturePairs.IsSame(read.Pictures[0], waiting.Read.Pictures[0])
+                ? (isBefore ? new Found(waiting, sent) : new Found(sent, waiting)) with { IsNew = true }
                 : WithPartner(read.Pictures[0], new LeftOut(videos, read.NotRead.Count));
         }, LogText.List(paths));
     }
@@ -330,12 +330,14 @@ public sealed class ComparerSession(
         if (ComparerWords.NotReadText(read.NotRead.Count) is { } text) logger.Warning($"Image Comparer: {text}", LogText.List(read.NotRead));
     }
 
-    /// <summary>The one picture that waits for another; null when anything else is open.</summary>
-    private Side? Waiting()
+    /// <summary>The one picture that waits for another, and on which side; null when anything else is open.</summary>
+    private (Side Side, bool IsBefore)? Waiting()
     {
         lock (_gate)
         {
-            return (_before is null) != (_after is null) && (_before ?? _after) is { Source: PicturesSource, Read.Pictures.Count: 1 } side ? side : null;
+            return (_before is null) != (_after is null) && (_before ?? _after) is { Source: PicturesSource, Read.Pictures.Count: 1 } side
+                ? (side, _before is not null)
+                : null;
         }
     }
 
@@ -358,7 +360,12 @@ public sealed class ComparerSession(
                 var isBefore = other.Number == own.MadeFrom || other.Number < own.Number;
                 var (before, after) = isBefore ? (theirs, mine) : (mine, theirs);
                 if (PairOf(picture, PicturePairs.Between(before.Read.Pictures, after.Read.Pictures).Pairs) is { } pair)
-                    return new Found(before with { Beside = beside }, after) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After) };
+                {
+                    return new Found(before with { Beside = beside }, after)
+                    {
+                        IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After), Own = mine with { Beside = beside }
+                    };
+                }
             }
         }
 
@@ -427,6 +434,9 @@ public sealed class ComparerSession(
         public Found(Side one) : this(one, one)
         {
         }
+
+        /// <summary>What the user gave, when the other one is a partner that was looked for: it is what a single side gets.</summary>
+        public Side? Own { get; init; }
 
         /// <summary>It is a new start: nothing of what was on the stage stays there.</summary>
         public bool IsNew { get; init; }
@@ -525,12 +535,12 @@ public sealed class ComparerSession(
     /// <summary>Under the lock.</summary>
     private void Open(Found found, bool isForBefore, bool isForAfter)
     {
-        // A single picture without a partner is found for Before, whichever side it was dropped on.
+        // For one side alone it is what the user gave; a single picture without a partner is found for Before, whichever side it was dropped on.
         var (before, after) = (isForBefore, isForAfter) switch
         {
             (true, true) => (found.Before, found.After),
-            (true, false) => (found.Before ?? found.After, _after),
-            _ => (_before, found.After ?? found.Before)
+            (true, false) => (found.Own ?? found.Before ?? found.After, _after),
+            _ => (_before, found.Own ?? found.After ?? found.Before)
         };
 
         // The same place on both sides is one thing, read just now.
@@ -571,7 +581,7 @@ public sealed class ComparerSession(
             var (stage, byUser) = At();
             _isTurned = !_isTurned;
             (_before, _after) = (_after, _before);
-            if (_beforeChoice?.Number != _afterChoice?.Number) (_beforeChoice, _afterChoice) = (_afterChoice, _beforeChoice);
+            (_beforeChoice, _afterChoice) = (_afterChoice, _beforeChoice);
             _at = (stage.Turned, byUser);
             _lastPair = _lastPair.Turned;
             _set = MakeSet();
@@ -721,9 +731,10 @@ public sealed class ComparerSession(
     {
         ArgumentNullException.ThrowIfNull(picture);
 
-        Command(_ =>
+        Command(state =>
         {
-            var (stage, _) = OnStage();
+            // With nothing on the stage he starts anew: what SFW mode hides is no other half for it.
+            var stage = (state.ShownBefore ?? state.ShownAfter) is null ? default : OnStage().Place;
             var place = _set.Now(side == ComparerSide.Before ? stage with { Before = picture.Media } : stage with { After = picture.Media });
             if ((side == ComparerSide.Before ? place.Before : place.After) is not null) _at = (place, true);
         });
@@ -825,9 +836,11 @@ public sealed class ComparerSession(
     /// <param name="isReread">The sources are the same as before.</param>
     private void Pair(bool isReread)
     {
-        var (stage, byUser) = isReread ? At() : OnStage();
+        var now = MakeSet();
+        var (stage, byUser) = At();
+        if (!isReread || now.Now(stage) is not { Before: not null, After: not null }) (stage, byUser) = OnStage();
         var index = isReread ? _set.IndexOf(stage) : 0;
-        _set = MakeSet();
+        _set = now;
         _at = (_set.StayAt(stage, index, isReread && byUser), isReread && byUser);
         Judge();
     }
@@ -1013,6 +1026,9 @@ public sealed class ComparerSession(
         }
 
         if (judged.Pairs.Count == 0) return (null, null, false);
+
+        // The next one is chosen once: he keeps seeing it, whatever comes between the two.
+        if (!judged.Places.Contains(place) && IndexIn(judged.Pairs, _lastPair) is >= 0 and var seen) return (judged.Pairs[seen].Before, judged.Pairs[seen].After, true);
 
         var next = judged.Places.TakeWhile(p => p < place).Count();
         var pair = judged.Pairs[Math.Min(next, judged.Pairs.Count - 1)];

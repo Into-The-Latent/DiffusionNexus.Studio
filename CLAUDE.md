@@ -1014,7 +1014,8 @@ index file, and reading writes nothing into them.
   while its pictures were open (each judge takes over what the one before knew). **A pair is judged as one:** the
   worse of the two decides for both. Hidden ones are counted and never named, a source too ("Hidden by SFW mode"); unchecked ones are blurred until "Show".
   While the library cannot be asked, nothing that needs its answer is shown. The stage is keyed by the mode and by what it hides, so a hidden pair
-  does not stay until the next one has loaded. What the user was at stays remembered while it is hidden (`At()`), through a reread and a swap.
+  does not stay until the next one has loaded. What the user was at stays remembered while it is hidden (`At()`), through a reread and a swap;
+  what he sees instead stays on the stage too (`_lastPair`), whatever a reread puts between the two.
 - **`CompareStage` knows two pictures and nothing of where they come from,** for the pages that will need it later. A pair is a layer: the next one is drawn unseen
   and takes its place, names included, once both pictures are loaded. **Where the pictures lie is written by `shell.js` alone** (`compareStage`), without a round trip per mouse
   move; C# writes no style and no number there. Both are drawn in the size of the larger one, so an upscale lies exactly over its original.

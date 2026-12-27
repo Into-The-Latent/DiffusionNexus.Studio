@@ -194,7 +194,9 @@ Built on 2026-12-27 as designed (#113, plan `docs/superpowers/plans/2026-12-27-i
 - **The pictures of an NSFW dataset stay NSFW** when the dataset is deleted or renamed while they are open. A dataset that is marked and deleted while the user is on
   another page is not known here: its last pictures are judged like any other file then.
 - **Files that are gone or cannot be read** among those dropped or sent are counted on the page, like videos; the Console names them.
-- When SFW mode hides every pair but not every picture, the stage leads to "All pictures".
+- When SFW mode hides every pair but not every picture, the stage leads to "All pictures", and what is clicked there is shown.
+- **What lies directly in the folder of an NSFW dataset is NSFW,** also when it is no version of it.
+- **A single picture that waits keeps its side:** after a swap it is After, and the next one that is sent becomes Before.
 
 Checked in headless Edge against the running app with made-up pictures, 102 points at 1,000 × 650 and 1,400 × 860: an upscale lies on its original, to within 0.2 px, in Fit, Fill,
 1:1 and zoomed; the point under the pointer stays; 11 steps without one empty frame; nothing of a hidden pair after the switch to SFW mode, and no unchecked picture sharp for
