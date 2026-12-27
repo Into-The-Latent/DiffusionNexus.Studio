@@ -426,7 +426,7 @@ public class UpdaterLogTests
     }
 
     [Fact]
-    public void Forget_download_with_nothing_downloaded_changes_nothing()
+    public void Forget_download_with_nothing_downloaded_writes_no_line()
     {
         _log.MarkChecking();
         _log.MarkUpToDate();
@@ -434,8 +434,37 @@ public class UpdaterLogTests
 
         _log.ForgetDownload();
 
-        _log.Status.Should().Be(AppUpdateStatus.UpToDate);
         _log.Lines.Should().HaveCount(lines);
+    }
+
+    // #116: "up to date" and "the check failed" are what the old channel's check came to. The new channel was not asked yet.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_switch_does_not_keep_the_old_channels_result(bool upToDate)
+    {
+        _log.MarkChecking();
+        if (upToDate) _log.MarkUpToDate(); else _log.MarkCheckFailed("offline");
+        AppUpdateStatus? shown = null;
+        _log.Changed += () => shown = _log.Status;
+
+        _log.ForgetDownload();
+
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked);
+        shown.Should().Be(AppUpdateStatus.NotChecked, "the page renders on Changed");
+    }
+
+    // That is about the build, not about a channel.
+    [Fact]
+    public void A_switch_in_a_build_that_is_not_installed_says_so_only_once()
+    {
+        _log.MarkNotInstalledBuild();
+
+        _log.ForgetDownload();
+        _log.Status.Should().Be(AppUpdateStatus.NotInstalledBuild);
+        _log.MarkNotInstalledBuild();
+
+        _log.Lines.Should().ContainSingle();
     }
 
     // Review of PR #2: electron-updater does not start a second download while one runs; a check on
@@ -715,7 +744,7 @@ public class UpdaterLogTests
         _log.MarkUpToDate();
 
         answered.Should().Be(1, "the turn of the check after the switch must still end");
-        _log.Status.Should().NotBe(AppUpdateStatus.UpToDate);
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked);
         _log.Lines.Should().NotContain(l => l.StartsWith("No update available"));
         _log.Lines.Should().Contain(l => l.Contains("A check from the previous channel answered") && l.Contains("Check for updates again"));
     }

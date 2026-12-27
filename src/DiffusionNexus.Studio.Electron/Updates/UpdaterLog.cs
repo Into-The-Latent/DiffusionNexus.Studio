@@ -141,7 +141,8 @@ public sealed class UpdaterLog
     /// <summary>
     /// The channel changed. From now on only a version a check on the new channel finds is offered
     /// (<see cref="MarkAvailable"/> records it); a download from the old channel that finishes later is
-    /// ignored by <see cref="MarkUpdateReady"/>. An update already found is no longer offered.
+    /// ignored by <see cref="MarkUpdateReady"/>. An update already found is no longer offered, and what the
+    /// old channel's check came to is no longer shown.
     /// </summary>
     public void ForgetDownload()
     {
@@ -156,15 +157,17 @@ public sealed class UpdaterLog
             // Whenever an update was found, not only while Downloading or Ready: an overlapping check that
             // failed sets Failed while the download runs on.
             dropped = Version;
-            if (dropped is not null)
-            {
-                Status = AppUpdateStatus.NotChecked;
-                Version = null;
-                DownloadPercent = null;
-            }
+            Version = null;
+            DownloadPercent = null;
+
+            // "Up to date" and "failed" too are the old channel's (#116): should this channel's check be handed
+            // the old one, its answer is refused and would leave them standing. A build without an updater is
+            // that on every channel.
+            if (Status is not (AppUpdateStatus.Unavailable or AppUpdateStatus.NotInstalledBuild)) Status = AppUpdateStatus.NotChecked;
         }
 
         if (dropped is not null) Append($"Channel switched: the {dropped} update is no longer offered.");
+        else Changed?.Invoke();
     }
 
     private enum LineKind
@@ -442,10 +445,11 @@ public sealed class UpdaterLog
     /// <summary>Sets the status unless a download is on offer. Only under the state lock.</summary>
     private void KeepOrSet(AppUpdateStatus status)
     {
-        // A download on disk, or still running, stays on offer whatever a later check says:
-        // re-checking (a channel switch does it by itself) fires "checking" and "not available"
-        // while the update found earlier is still there, and neither the restart button nor
-        // "Update Available" may disappear under the user.
+        // A download on disk, or still running, stays on offer whatever a later check on the same
+        // channel says: re-checking fires "checking" and "not available" while the update found
+        // earlier is still there, and neither the restart button nor "Update Available" may
+        // disappear under the user. A channel switch is different: the old channel's update is not
+        // the new one's to offer, and ForgetDownload drops it before the switch's check runs.
         if (Status is not (AppUpdateStatus.Ready or AppUpdateStatus.Downloading)) Status = status;
     }
 }

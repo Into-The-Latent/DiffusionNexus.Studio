@@ -1862,12 +1862,13 @@ Copied from the installer on 2026-12-07 (`DiffusionNexus.Installer.Electron/Serv
 **The order of the updater's events is not kept** (#112): ElectronNET runs each handler in a `Task.Run` of its own, and with the
 version on disk already, `update-available` and `update-downloaded` are sent almost at once. `UpdaterLog` therefore changes its
 state under one lock and remembers a version reported finished since the last "checking"; found after that, it is `Ready` at once.
-Events that are a network round trip apart ("checking" and its answer) are taken to come in order. A progress tick handled after the
-error that ended its download still brings "Downloading" back; the next check ends that.
+Known and left: "checking" and its answer are taken to come in order, because a network round trip lies between them. A check that fails
+offline can answer faster; handled before its "checking", it leaves "Checking" on the page until the next press. A progress tick handled
+after the error that ended its download brings "Downloading" back until a check finds the update again.
 
 **After a channel switch an answer counts only once "checking" came since the switch** (#116, the installer's PR #85): a check given up on
 after 90 s runs on in electron-updater, which hands it to the next check without a "checking". Its answer is the old channel's; it ends the
-waiting check's turn and nothing more.
+waiting check's turn and nothing more. The page then says "Not checked yet.": a switch drops the old channel's result.
 
 Rules: no update deadlock (a check never blocks startup or the page), no downgrade.
 
