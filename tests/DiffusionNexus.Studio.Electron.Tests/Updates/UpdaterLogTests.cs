@@ -176,6 +176,18 @@ public class UpdaterLogTests
     }
 
     [Fact]
+    public void An_up_to_date_answer_has_its_state_before_it_ends_the_checks_turn()
+    {
+        _log.MarkChecking();
+        AppUpdateStatus? seen = null;
+        _log.CheckAnswered += () => seen = _log.Status;
+
+        _log.MarkUpToDate();
+
+        seen.Should().Be(AppUpdateStatus.UpToDate);
+    }
+
+    [Fact]
     public void A_refreshed_entry_still_raises_changed()
     {
         _log.MarkChecking();
@@ -569,14 +581,45 @@ public class UpdaterLogTests
         _log.Version.Should().Be("0.4.1");
     }
 
+    // Once the answer is in, no check is under way to leave the decision to: the page would say "Checking" for ever.
     [Fact]
-    public void A_stale_download_that_finishes_after_the_check_failed_is_refused_at_once()
+    public void A_stale_download_that_finishes_after_the_check_found_another_version_is_refused_at_once()
     {
         _log.MarkAvailable("0.5.0");
         _log.ForgetDownload();
 
         _log.MarkChecking();
-        _log.MarkCheckFailed("offline");
+        _log.MarkAvailable("0.4.1");
+        _log.MarkUpdateReady("0.5.0");
+
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked);
+        _log.Lines.Should().EndWith("A download from the previous channel finished (0.5.0); it is not offered. Check for updates again to download 0.4.1.");
+    }
+
+    // The switch ends the old channel's check too: its answer decides nothing here.
+    [Fact]
+    public void A_stale_download_that_finishes_between_the_switch_and_its_check_is_refused_at_once()
+    {
+        _log.MarkAvailable("0.5.0");
+        _log.MarkChecking();
+        _log.ForgetDownload();
+
+        _log.MarkUpdateReady("0.5.0");
+
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked);
+        _log.Lines.Should().EndWith("A download from the previous channel finished (0.5.0); it is not offered.");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_stale_download_that_finishes_after_the_check_failed_is_refused_at_once(bool byAnErrorEvent)
+    {
+        _log.MarkAvailable("0.5.0");
+        _log.ForgetDownload();
+
+        _log.MarkChecking();
+        if (byAnErrorEvent) _log.MarkFailed("offline"); else _log.MarkCheckFailed("offline");
         _log.MarkUpdateReady("0.5.0");
 
         _log.Status.Should().Be(AppUpdateStatus.Failed);

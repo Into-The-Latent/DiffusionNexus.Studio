@@ -75,6 +75,8 @@ public sealed class UpdaterLog
 
     // "Checking" came and its answer has not. Until it does, a finished download this channel has not
     // found may be the very one the answer names, so MarkUpdateReady leaves the decision to the answer.
+    // This trusts "checking" to be handled before the answer of the same check. ElectronNET does not promise
+    // that either, but the two are a network round trip apart.
     private bool _awaitingAnswer;
 
     /// <summary>Raised after every mutation. Handlers must marshal to their own sync context.</summary>
@@ -217,13 +219,14 @@ public sealed class UpdaterLog
 
     public void MarkUpToDate()
     {
-        CheckAnswered?.Invoke();
         lock (_state)
         {
             _awaitingAnswer = false;
             KeepOrSet(AppUpdateStatus.UpToDate);
         }
 
+        // After the state: it ends the check's turn, and a check waiting for that turn must not have its own state overwritten.
+        CheckAnswered?.Invoke();
         Changed?.Invoke();
 
         // The time is what shows a repeated press did something, now that it writes no new line.
