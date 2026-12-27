@@ -1,0 +1,292 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Engine.Captions
+@inject ICaptionWriter Writer
+@inject IStudioSettingsStore Settings
+@inject ILogger<WriteCaptionsDialog> Logger
+
+@* "Write captions…" (#117): which pictures, how the captions are to be, and a try on one picture that saves nothing. It opens as it was left, in every
+   dataset; only the trigger word comes from the captions of this version. *@
+<Dialog Title="Write captions" ConfirmLabel="@(_chosen.Count == 0 ? "Write captions" : $"Write {LibraryText.Count(_chosen.Count, "caption", "captions")}")"
+        ConfirmDisabled="@(_chosen.Count == 0 || !HasInstruction)" Summary="@Sum" OnConfirm="WriteAsync" OnCancel="OnClose">
+    <div class="cw-cols">
+        <div class="cw-form">
+            <h4>Which pictures</h4>
+            @foreach (var (pick, name) in Picks)
+            {
+                var count = Of(pick).Count;
+                <label class="dlg-check @(count == 0 && pick != _pick ? "off" : null)">
+                    <input type="radio" name="@_group" checked="@(pick == _pick)" disabled="@(count == 0 && pick != _pick)" @onchange="() => Pick(pick)" />
+                    <span>@name</span>
+                    <span class="dlg-count">@LibraryText.Number(count)</span>
+                </label>
+            }
+            @if (_chosen.Count(i => i.HasCaption) is > 0 and var replaced)
+            {
+                <p class="cw-warn">Replaces @LibraryText.Count(replaced, "caption", "captions")</p>
+            }
+            @if (Items.Count(i => i.Media.IsVideo && IsPicked(i, _pick)) is > 0 and var videos)
+            {
+                <p class="cw-quiet cw-videos">@(videos == 1 ? "1 video is" : $"{LibraryText.Number(videos)} videos are") left out: the engine looks at pictures only.</p>
+            }
+            <h4>How</h4>
+            <label class="dlg-field">Style
+                <select class="cw-style" @onchange="PickStyle">
+                    @for (var i = 0; i < CaptionStyles.All.Count; i++)
+                    {
+                        <option value="@i" selected="@(CaptionStyles.All[i].Name == Style)">@CaptionStyles.All[i].Name</option>
+                    }
+                    @if (_own is not null)
+                    {
+                        <option value="@OwnValue" selected="@(Style == CaptionStyles.Own)">@CaptionStyles.Own</option>
+                    }
+                </select>
+            </label>
+            <label class="dlg-field">What the engine is told
+                <textarea class="cw-instruction" rows="5" maxlength="@CaptionText.MostInstruction" value="@_instruction" @oninput="TellIt"></textarea>
+            </label>
+            @if (_instruction.Length >= CaptionText.MostInstruction)
+            {
+                <p class="cw-quiet">@LibraryText.Number(CaptionText.MostInstruction) characters are the most the engine can take.</p>
+            }
+            <div class="dlg-cols">
+                <label class="dlg-field">Trigger word, comes first
+                    <input type="text" class="cw-trigger" value="@_trigger" @onchange="@(e => _trigger = Text(e).Trim())" />
+                </label>
+                <label class="dlg-field">At most … words
+                    <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" value="@_mostWords" @onchange="Limit" />
+                </label>
+            </div>
+            <label class="dlg-field">Words to leave out, with commas
+                <input type="text" class="cw-out" placeholder="text, watermark" value="@_leaveOut" @onchange="@(e => _leaveOut = Text(e).Trim())" />
+            </label>
+        </div>
+        <div class="cw-try">
+            @if (_picture is { } picture)
+            {
+                <div class="cw-picture" title="@picture.Media.Name"><DatasetThumb Media="picture.Media" /></div>
+                <div class="acts">
+                    <button type="button" class="eng-btn" disabled="@(_try is not null || !HasInstruction)" @onclick="() => TryAsync(anyway: false)">@(_try is null ? "Try it on this one" : "Writing…")</button>
+                    <button type="button" class="eng-btn" disabled="@(Pictures.Count < 2)" @onclick="NextPicture">Another picture</button>
+                </div>
+                @if (_full is { } full)
+                {
+                    <div class="out" role="alert">
+                        <p>The graphics card is nearly full: @SizeText.Of(full.Memory.FreeBytes) are free, about @SizeText.Of(full.NeededBytes) are needed. It would work, but take minutes.</p>
+                        <button type="button" class="eng-btn" @onclick="() => TryAsync(anyway: true)">Try it anyway</button>
+                    </div>
+                }
+                else if (_tryProblem is { } problem)
+                {
+                    <div class="out bad" role="alert">@problem</div>
+                }
+                else
+                {
+                    <div class="out cw-out-text @(_tryText is null ? "empty" : null)" role="status">@(_tryText
+                        ?? (_try is null ? "What the engine writes with these settings comes here. It is not saved."
+                            : "The engine looks at the picture. When it was off, it starts first: about 20 seconds more."))</div>
+                }
+            }
+        </div>
+    </div>
+</Dialog>
+
+@code {
+    private enum Choice
+    {
+        WithoutCaption,
+        Selected,
+        All
+    }
+
+    private const string OwnValue = "own";
+
+    private static readonly (Choice Pick, string Name)[] Picks =
+        [(Choice.WithoutCaption, "Without a caption"), (Choice.Selected, "Selected in the Images step"), (Choice.All, "All pictures")];
+
+    /// <summary>What the open version holds.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    /// <summary>What is selected in the Images step.</summary>
+    [Parameter, EditorRequired] public IReadOnlyCollection<DatasetPictureItem> Selected { get; set; } = [];
+
+    /// <summary>What the dialog was left at.</summary>
+    [Parameter, EditorRequired] public CaptionDialogSetting Setting { get; set; } = CaptionDialogSetting.Default;
+
+    [Parameter, EditorRequired] public EventCallback<CaptionChoice> OnWrite { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+
+    private readonly string _group = $"cw-{Guid.NewGuid():N}";
+    private Choice _pick;
+    private IReadOnlyList<DatasetPictureItem> _chosen = [];
+    private string _instruction = "";
+    private string _trigger = "";
+    private int? _mostWords;
+    private string _leaveOut = "";
+
+    // The user's own text, kept while they look at the styles.
+    private string? _own;
+
+    private DatasetPictureItem? _picture;
+    private CancellationTokenSource? _try;
+    private string? _tryText;
+    private string? _tryProblem;
+    private CardIsFull? _full;
+    private bool _hasTried;
+    private bool _isWritten;
+
+    private string Style => CaptionStyles.NameOf(_instruction);
+
+    private bool HasInstruction => !string.IsNullOrWhiteSpace(_instruction);
+
+    private CaptionWish Wish => new(_instruction.Trim(), _trigger, _mostWords, _leaveOut);
+
+    // What a try can be made on: what will be written, or any picture when nothing will.
+    private IReadOnlyList<DatasetPictureItem> Pictures => _chosen.Count > 0 ? _chosen : Of(Choice.All);
+
+    private string Sum => _chosen.Count > 0 ? $"{LibraryText.Number(_chosen.Count)} of {LibraryText.Count(Of(Choice.All).Count, "picture", "pictures")}"
+        : _pick == Choice.WithoutCaption ? "Every picture has a caption" : "No picture to write for";
+
+    protected override void OnInitialized()
+    {
+        (_instruction, _mostWords, _leaveOut) = (Setting.Instruction, Setting.MostWords, Setting.LeaveOut);
+        if (Style == CaptionStyles.Own) _own = _instruction;
+        _trigger = CaptionChoice.TriggerOf(Items);
+    }
+
+    protected override void OnParametersSet() => Look();
+
+    private void Look()
+    {
+        _chosen = Of(_pick);
+        if (_picture is null || !Pictures.Contains(_picture)) Show(Pictures.FirstOrDefault());
+    }
+
+    private IReadOnlyList<DatasetPictureItem> Of(Choice pick) => CaptionChoice.Writable(Items.Where(i => IsPicked(i, pick)));
+
+    private bool IsPicked(DatasetPictureItem item, Choice pick) => pick switch
+    {
+        Choice.WithoutCaption => !item.HasCaption,
+        Choice.Selected => Selected.Contains(item),
+        _ => true,
+    };
+
+    private void Pick(Choice pick)
+    {
+        _pick = pick;
+        Look();
+    }
+
+    private void PickStyle(ChangeEventArgs e)
+    {
+        var value = Text(e);
+        if (value == OwnValue) _instruction = _own ?? _instruction;
+        else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < CaptionStyles.All.Count) _instruction = CaptionStyles.All[i].Instruction;
+    }
+
+    private void TellIt(ChangeEventArgs e)
+    {
+        _instruction = Text(e);
+        if (Style == CaptionStyles.Own) _own = _instruction;
+    }
+
+    private void Limit(ChangeEventArgs e) =>
+        _mostWords = int.TryParse(Text(e), NumberStyles.None, CultureInfo.InvariantCulture, out var most) && most > 0 ? most : null;
+
+    private static string Text(ChangeEventArgs e) => e.Value?.ToString() ?? "";
+
+    private async Task WriteAsync()
+    {
+        _isWritten = true;
+        EndTry();
+        await KeepAsync();
+        await OnWrite.InvokeAsync(new CaptionChoice(_chosen, Wish));
+    }
+
+    // For the next time the dialog opens. Not being able to keep it is no reason to write nothing.
+    private async Task KeepAsync()
+    {
+        var setting = new CaptionDialogSetting(_instruction.Trim(), _mostWords, _leaveOut);
+        try
+        {
+            await Settings.SaveCaptionDialogAsync(setting);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Logger.Warning("The settings of the caption dialog could not be saved", exception: ex);
+        }
+    }
+
+    // ---------- a try ----------
+
+    private void NextPicture()
+    {
+        var all = Pictures;
+        var at = _picture is null ? -1 : all.ToList().IndexOf(_picture);
+        Show(all[(at + 1) % all.Count]);
+    }
+
+    private void Show(DatasetPictureItem? picture)
+    {
+        EndTry();
+        _picture = picture;
+        (_tryText, _tryProblem, _full) = (null, null, null);
+    }
+
+    private void EndTry()
+    {
+        _ = _try?.CancelAsync();
+        _try = null;
+    }
+
+    private async Task TryAsync(bool anyway)
+    {
+        if (_picture is not { } picture || _try is not null) return;
+
+        var mine = _try = new CancellationTokenSource();
+        (_tryText, _tryProblem, _full) = (null, null, null);
+        try
+        {
+            await KeepAsync();
+            if (anyway) Writer.WriteAnyway();
+            else if (await Writer.TooFullAsync(mine.Token) is { } full)
+            {
+                if (_try == mine) _full = full;
+                return;
+            }
+
+            // Another picture, or closed, while the card was asked.
+            mine.Token.ThrowIfCancellationRequested();
+            _hasTried = true;
+            var text = await Writer.TryAsync(picture.Media, Wish, mine.Token);
+            if (_try == mine) _tryText = text;
+        }
+        catch (OperationCanceledException) when (mine.IsCancellationRequested)
+        {
+            // Its answer is not wanted any more.
+        }
+        catch (CaptionException ex)
+        {
+            if (_try == mine) _tryProblem = ex.Message;
+        }
+        finally
+        {
+            if (_try == mine) _try = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        EndTry();
+
+        // The model stays in the card's memory from one try to the next; a run that follows needs it too.
+        if (_hasTried && !_isWritten) Writer.DoneTrying();
+    }
+}

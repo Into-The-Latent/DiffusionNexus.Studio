@@ -33,6 +33,9 @@ internal sealed class FakeCaptionWriter : ICaptionWriter
 
     public (int Back, int Kept) TakenBack { get; set; }
 
+    /// <summary>What the run is after "take them back".</summary>
+    public Func<CaptionRun, CaptionRun>? TakingBack { get; set; }
+
     /// <summary>The pictures whose caption has the cursor right now.</summary>
     public List<string> TypingIn { get; } = [];
 
@@ -49,6 +52,7 @@ internal sealed class FakeCaptionWriter : ICaptionWriter
         Calls.Add("start");
         if (IsRunning || order.Targets.Count == 0) return false;
         Orders.Add(order);
+        Current = EngineStates.Run(order, CaptionRunEnd.None) with { Id = Orders.Count };
         return true;
     }
 
@@ -65,6 +69,7 @@ internal sealed class FakeCaptionWriter : ICaptionWriter
     public Task<(int Back, int Kept)> TakeBackAsync(CancellationToken ct = default)
     {
         Calls.Add("take back");
+        if (_current is { } run && TakingBack is not null) Current = TakingBack(run);
         return Task.FromResult(TakenBack);
     }
 

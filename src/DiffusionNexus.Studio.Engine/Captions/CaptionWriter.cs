@@ -12,6 +12,7 @@ namespace DiffusionNexus.Studio.Engine.Captions;
 /// <inheritdoc cref="ICaptionWriter" />
 internal sealed class CaptionWriter : ICaptionWriter, IDisposable
 {
+    internal const string LoadingText = "The model is loaded first.";
     internal const string TypedText = "You changed its caption meanwhile.";
     internal const string TypingText = "You were writing in its box.";
     internal const string TwinText = "It shares its caption with another picture.";
@@ -298,7 +299,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
                 continue;
             }
 
-            run.Set(i, CaptionStep.Writing);
+            run.Set(i, CaptionStep.Writing, why: IsLoaded ? null : LoadingText);
             Publish(run);
             var answer = await AskAsync(media).ConfigureAwait(false);
             if (answer.Text is not { } text)
@@ -707,7 +708,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         {
             lock (_gate)
             {
-                _entries[i] = _entries[i] with { Step = CaptionStep.Written, Text = text };
+                _entries[i] = _entries[i] with { Step = CaptionStep.Written, Text = text, Why = null };
                 _times.Add(took);
             }
         }
@@ -721,7 +722,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
                 (_end, _problem) = (end, problem);
                 for (var i = 0; i < _entries.Length; i++)
                 {
-                    if (_entries[i].Step == CaptionStep.Writing) _entries[i] = _entries[i] with { Step = CaptionStep.Waiting };
+                    if (_entries[i].Step == CaptionStep.Writing) _entries[i] = _entries[i] with { Step = CaptionStep.Waiting, Why = null };
                 }
             }
         }

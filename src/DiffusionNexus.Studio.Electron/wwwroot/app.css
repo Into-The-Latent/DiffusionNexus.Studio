@@ -8258,3 +8258,220 @@ button.rp-title:hover {
         transition: none;
     }
 }
+
+/* ---------- Captions written by the engine (#117): the block in the side panel, the bar above the rows, the marks in a box and the dialog. ---------- */
+.cap-main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.cw-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: eng-blink 1s infinite alternate;
+}
+
+.cw-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cw-block p {
+    margin: 0;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.cw-block a {
+    color: var(--accent);
+}
+
+.cw-title {
+    font-weight: 600;
+    color: #fff;
+}
+
+.cw-block .cw-quiet,
+.dlg-body p.cw-quiet {
+    color: var(--muted);
+}
+
+.eng-btn.wide {
+    width: 100%;
+}
+
+.cw-run {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin: 12px 14px 0;
+    padding: 8px 12px;
+    border: 1px solid #1d6a61;
+    border-radius: 8px;
+    background: rgba(31, 184, 166, .1);
+    color: #dff7f3;
+    font-size: 12.5px;
+}
+
+.cw-run .txt {
+    font-variant-numeric: tabular-nums;
+}
+
+.cw-run .eng-bar {
+    flex: 1;
+    min-width: 60px;
+}
+
+.cw-run .push {
+    margin-left: auto;
+}
+
+.cw-run .bad {
+    color: #ffb38a;
+}
+
+.cw-run .kept {
+    color: var(--muted);
+}
+
+.cw-run .eng-btn {
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+.cap-row.now,
+.cap-row.now textarea {
+    border-color: var(--accent);
+}
+
+.cap-row.queue .cap-pic {
+    opacity: .6;
+}
+
+.cap-note.new {
+    color: #7fd6c8;
+}
+
+.cap-foot button.cap-write {
+    margin-left: 6px;
+    padding: 1px 10px;
+    border: 1px solid #2c6e65;
+    color: #9fe3d9;
+}
+
+.cap-foot button.cap-write:hover:not(:disabled) {
+    border-color: var(--accent);
+}
+
+/* The dialog: the form, and beside it a picture to try it on. */
+.dlg:has(.cw-cols) {
+    width: 860px;
+}
+
+.cw-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+    gap: 0 24px;
+}
+
+.cw-form h4:first-child {
+    margin-top: 2px;
+}
+
+.cw-form textarea,
+.cw-form input[type=number] {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 4px;
+    padding: 6px 8px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #1a1a1b;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+    resize: vertical;
+}
+
+.dlg-body p.cw-warn {
+    margin: 2px 0 0;
+    padding-left: 22px;
+    color: #f0b35e;
+    font-size: 12px;
+}
+
+.dlg-body p.cw-quiet {
+    font-size: 12px;
+}
+
+.cw-try {
+    align-self: start;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #1d1d1e;
+}
+
+.cw-picture {
+    height: 190px;
+    border-radius: 6px;
+    background: #161617;
+    overflow: hidden;
+}
+
+.cw-picture .ds-thumb img {
+    object-fit: contain;
+}
+
+.cw-try .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 9px 0;
+}
+
+.cw-try .out {
+    min-height: 110px;
+    max-height: 210px;
+    overflow: auto;
+    padding: 7px 9px;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    background: #161617;
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.cw-try .out.empty {
+    color: var(--muted);
+}
+
+.cw-try .out.bad {
+    color: #ffb38a;
+}
+
+@media (max-width: 760px) {
+    .cw-cols {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cw-dot {
+        animation: none;
+    }
+}

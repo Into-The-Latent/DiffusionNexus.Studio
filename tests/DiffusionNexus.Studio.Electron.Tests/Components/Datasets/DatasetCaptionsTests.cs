@@ -1,0 +1,440 @@
+using AngleSharp.Dom;
+using Bunit;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
+using DiffusionNexus.Studio.Electron.Components.Viewer;
+using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Engine;
+using DiffusionNexus.Studio.Engine.Captions;
+using DiffusionNexus.Studio.Engine.Running;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
+
+/// <summary>The engine writes the captions of the open version (#117): the page around a run, on real files, with a writer the test plays.</summary>
+public class DatasetCaptionsTests : DatasetPagesContext
+{
+    public DatasetCaptionsTests()
+    {
+        TheEngine.Current = EngineStates.Ready(EnginePower.On);
+        Fixture.Picture(@"Robot\V1\old.png");
+        Fixture.Picture(@"Robot\V2\a.png");
+        Fixture.Write(@"Robot\V2\a.txt", "caption a");
+        Fixture.Picture(@"Robot\V2\b.png");
+        Fixture.Picture(@"Robot\V2\c.png");
+        Fixture.Write(@"Robot\V2\clip.mp4");
+    }
+
+    private IRenderedComponent<IComponent> Page(string address = "datasets/Robot?step=captions")
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo(address);
+        var cut = RenderWithHeader<PageForAddress>();
+        cut.WaitForAssertion(() => cut.FindAll(".cap-row, .sgrid-tile").Should().NotBeEmpty());
+        return cut;
+    }
+
+    private void GoTo(IRenderedComponent<IComponent> cut, string address) =>
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo(address));
+
+    private static IElement Row(IRenderedComponent<IComponent> cut, string name) =>
+        cut.FindAll(".cap-row").Single(r => r.QuerySelector(".cap-name")!.TextContent == name);
+
+    private static string Box(IRenderedComponent<IComponent> cut, string name) => Row(cut, name).QuerySelector("textarea")!.GetAttribute("value") ?? "";
+
+    private static string? Note(IRenderedComponent<IComponent> cut, string name) => Row(cut, name).QuerySelector(".cap-note")?.TextContent.Trim();
+
+    private static void Press(IRenderedComponent<IComponent> cut, string text) =>
+        Do(cut, () => cut.FindAll("button").Single(b => b.TextContent.Trim() == text).Click());
+
+    private string OnDisk(string name) => Fixture.Content("Robot", 2).Items.Single(i => i.Media.Name == name).Caption;
+
+    /// <summary>Asks for the captions of b and c, as a user does.</summary>
+    private CaptionOrder Write(IRenderedComponent<IComponent> cut)
+    {
+        Press(cut, "Write captions…");
+        cut.WaitForAssertion(() => cut.FindComponents<WriteCaptionsDialog>().Should().ContainSingle());
+        Press(cut, "Write 2 captions");
+        cut.WaitForAssertion(() => Writer.Orders.Should().NotBeEmpty());
+        return Writer.Orders[^1];
+    }
+
+    /// <summary>The writer has saved a text and tells of it.</summary>
+    private void Wrote(CaptionOrder order, CaptionRunEnd end, params (CaptionStep Step, string? Say)[] entries)
+    {
+        for (var i = 0; i < entries.Length; i++)
+        {
+            if (entries[i].Step == CaptionStep.Written) File.WriteAllText(Path.ChangeExtension(order.Targets[i].Media.Path, ".txt"), entries[i].Say);
+        }
+
+        Writer.Current = EngineStates.Run(order, end, entries) with { Id = Writer.Orders.Count };
+    }
+
+    [Fact]
+    public void Write_HandsOverThePictures_WithWhatTheirFilesHold()
+    {
+        var cut = Page();
+
+        var order = Write(cut);
+
+        (order.Dataset, order.Version.Number).Should().Be(("Robot", 2));
+        order.Targets.Select(t => (t.Media.Name, t.Text)).Should().Equal(("b.png", ""), ("c.png", ""));
+        cut.FindAll(".dlg").Should().BeEmpty();
+        Writer.Calls.Should().Equal("too full", "start");
+    }
+
+    // Leaving the box and pressing the button are one click: until the text is on the disk, the dialog would count without that picture.
+    [Fact]
+    public void WhatTheUserTypedLast_IsSavedBeforeTheDialogCounts()
+    {
+        var cut = Page();
+        Do(cut, () =>
+        {
+            Row(cut, "a.png").QuerySelector("textarea")!.Change("typed just now");
+            cut.FindAll("button").Single(b => b.TextContent.Trim() == "Write captions…").Click();
+            cut.FindAll(".dlg").Should().BeEmpty("the save has only begun");
+        });
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().ContainSingle());
+        Do(cut, () => cut.FindAll(".dlg-check input")[2].Change(true));
+        Press(cut, "Write 3 captions");
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle());
+        Writer.Orders[0].Targets.Single(t => t.Media.Name == "a.png").Text.Should().Be("typed just now");
+        OnDisk("a.png").Should().Be("typed just now");
+    }
+
+    [Fact]
+    public void WhatTheUserTypedInTheBox_IsSavedBeforeItIsWrittenAgain()
+    {
+        var cut = Page();
+
+        Do(cut, () =>
+        {
+            Row(cut, "a.png").QuerySelector("textarea")!.Change("typed just now");
+            Row(cut, "a.png").QuerySelector(".cap-write")!.Click();
+        });
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle());
+        Writer.Orders[0].Targets.Select(t => t.Text).Should().Equal("typed just now");
+        OnDisk("a.png").Should().Be("typed just now");
+    }
+
+    [Fact]
+    public void WhileItWrites_ThePageShowsWhichPictureIsNext()
+    {
+        var cut = Page();
+        var order = Write(cut);
+
+        Wrote(order, CaptionRunEnd.None, (CaptionStep.Writing, null));
+
+        cut.WaitForAssertion(() => cut.Find(".cw-run .txt").TextContent.Trim().Should().Be("Writing 1 of 2"));
+        Note(cut, "b.png").Should().Be("Writing…");
+        Row(cut, "b.png").QuerySelector("textarea")!.HasAttribute("readonly").Should().BeTrue();
+        Row(cut, "b.png").ClassList.Should().Contain("now");
+        Note(cut, "c.png").Should().Be("Waits its turn");
+        Row(cut, "c.png").QuerySelector("textarea")!.HasAttribute("readonly").Should().BeFalse();
+        Note(cut, "a.png").Should().BeNull();
+        cut.FindAll(".cap-write").Should().BeEmpty("one run at a time");
+        cut.Find(".cw-block button").TextContent.Trim().Should().Be("Writing…");
+
+        Press(cut, "Stop");
+        Writer.Calls.Should().EndWith("stop");
+    }
+
+    [Fact]
+    public void ThePictureTheModelIsLoadedFor_SaysWhyItTakesLonger()
+    {
+        var cut = Page();
+
+        Wrote(Write(cut), CaptionRunEnd.None, (CaptionStep.Writing, "The model is loaded first."));
+
+        cut.WaitForAssertion(() => Note(cut, "b.png").Should().Be("Writing… The model is loaded first."));
+    }
+
+    [Fact]
+    public void APictureThatSharesTheCaptionFile_IsWrittenAlong()
+    {
+        Fixture.Picture(@"Robot\V2\b.webp");
+        var cut = Page();
+        var order = Write(cut);
+        order.Targets.Select(t => t.Media.Name).Should().Equal("b.png", "c.png");
+
+        Wrote(order, CaptionRunEnd.None, (CaptionStep.Writing, null));
+        cut.WaitForAssertion(() => Note(cut, "b.webp").Should().Be("Writing…"));
+        Row(cut, "b.webp").QuerySelector("textarea")!.HasAttribute("readonly").Should().BeTrue("it is the same file");
+
+        Wrote(order, CaptionRunEnd.None, (CaptionStep.Written, "a red robot"));
+        cut.WaitForAssertion(() => Box(cut, "b.webp").Should().Be("a red robot"));
+        Note(cut, "b.webp").Should().Be("New · saved");
+    }
+
+    [Fact]
+    public void ANewText_ShowsAtOnce_AndIsOneUndoStep()
+    {
+        var cut = Page();
+        cut.WaitForAssertion(() => cut.Find("[data-side='no-caption'] .n").TextContent.Should().Be("3"));
+        var order = Write(cut);
+
+        Wrote(order, CaptionRunEnd.None, (CaptionStep.Written, "a red robot"), (CaptionStep.Writing, null));
+
+        cut.WaitForAssertion(() => Box(cut, "b.png").Should().Be("a red robot"));
+        Note(cut, "b.png").Should().Be("New · saved");
+        cut.Find("[data-side='no-caption'] .n").TextContent.Should().Be("2");
+
+        Do(cut, () => Row(cut, "b.png").QuerySelector(".cap-undo")!.Click());
+        cut.WaitForAssertion(() => OnDisk("b.png").Should().BeEmpty());
+        Row(cut, "b.png").QuerySelector(".cap-undo")!.HasAttribute("disabled").Should().BeTrue("it was one step");
+        Note(cut, "b.png").Should().BeNull("it is not the new text any more");
+    }
+
+    // The user's own text that could not be saved stays on the screen, whatever the engine wrote into the file.
+    [Fact]
+    public void ANewText_DoesNotTakeWhatTheUserTyped()
+    {
+        var cut = Page();
+        var order = Write(cut);
+        using (File.Create(Fixture.PathOf("Robot", "V2", "b.txt")))
+        {
+            Do(cut, () => Row(cut, "b.png").QuerySelector("textarea")!.Change("mine"));
+            cut.WaitForAssertion(() => Note(cut, "b.png").Should().Contain("could not be saved"));
+        }
+
+        Wrote(order, CaptionRunEnd.Done, (CaptionStep.Written, "a red robot"), (CaptionStep.Written, "a blue one"));
+
+        cut.WaitForAssertion(() => Box(cut, "c.png").Should().Be("a blue one"));
+        Box(cut, "b.png").Should().Be("mine");
+    }
+
+    [Fact]
+    public void AfterTheRun_ShowLeadsToWhatFailed_AndItCanBeTriedAgain()
+    {
+        var cut = Page();
+        var order = Write(cut);
+        Wrote(order, CaptionRunEnd.Done, (CaptionStep.Written, "a red robot"), (CaptionStep.Failed, "The engine gave no text for this picture."));
+        cut.WaitForAssertion(() => cut.Find(".cw-run .bad").TextContent.Trim().Should().Be("1 did not work"));
+        Note(cut, "c.png").Should().Be("The engine gave no text for this picture.");
+
+        Press(cut, "Show");
+        JSInterop.VerifyFocusAsyncInvoke();
+
+        Do(cut, () => Row(cut, "c.png").QuerySelector(".cap-write")!.Click());
+        cut.WaitForAssertion(() => Writer.Orders.Should().HaveCount(2));
+        Writer.Orders[1].Targets.Single().Media.Name.Should().Be("c.png");
+        Writer.Orders[1].Wish.Should().Be(order.Wish);
+    }
+
+    [Fact]
+    public void TakeThemAllBack_BringsTheTextsFromBefore()
+    {
+        var cut = Page();
+        var order = Write(cut);
+        Wrote(order, CaptionRunEnd.Done, (CaptionStep.Written, "a red robot"), (CaptionStep.Written, "a blue one"));
+        cut.WaitForAssertion(() => Box(cut, "c.png").Should().Be("a blue one"));
+        Writer.TakenBack = (1, 1);
+        Writer.TakingBack = run =>
+        {
+            File.WriteAllText(Fixture.PathOf("Robot", "V2", "b.txt"), "");
+            return run with { Entries = [run.Entries[0] with { IsTakenBack = true }, run.Entries[1]] };
+        };
+
+        Press(cut, "Take them all back");
+
+        cut.WaitForAssertion(() => cut.FindAll(".cw-run").Should().BeEmpty());
+        Box(cut, "b.png").Should().BeEmpty();
+        Box(cut, "c.png").Should().Be("a blue one");
+        cut.Find(".toast").TextContent.Should().Contain("1 caption taken back").And.Contain("1 was changed since and stays");
+        Writer.Calls.Should().EndWith("dismiss");
+    }
+
+    [Fact]
+    public void AnotherVersionsRun_ShowsNoBar_AndTheButtonSaysWhy()
+    {
+        Writer.Current = EngineStates.Run(done: 2, count: 14);
+
+        var cut = Page();
+
+        cut.FindAll(".cw-run").Should().BeEmpty();
+        cut.Find(".cw-block button").HasAttribute("disabled").Should().BeTrue();
+        cut.Markup.Should().Contain("for another dataset").And.NotContain("Secret");
+        cut.FindAll(".cap-write").Should().BeEmpty();
+    }
+
+    // The run is over, the user has changed the text since, and opens the page once more.
+    [Fact]
+    public void ComingBackToThePage_ShowsWhatIsInTheFiles_NotWhatWasWrittenOnce()
+    {
+        var cut = Page();
+        var order = Write(cut);
+        Wrote(order, CaptionRunEnd.Done, (CaptionStep.Written, "a red robot"), (CaptionStep.Written, "a blue one"));
+        File.WriteAllText(Fixture.PathOf("Robot", "V2", "b.txt"), "mine since");
+
+        GoTo(cut, "datasets/Robot?v=1&step=captions");
+        cut.WaitForAssertion(() => Row(cut, "old.png").Should().NotBeNull());
+        cut.FindAll(".cw-run").Should().BeEmpty("it is the other version's");
+        GoTo(cut, "datasets/Robot?v=2&step=captions");
+
+        cut.WaitForAssertion(() => Box(cut, "b.png").Should().Be("mine since"));
+        Note(cut, "b.png").Should().BeNull();
+        Note(cut, "c.png").Should().Be("New · saved");
+        cut.FindAll(".cw-run").Should().ContainSingle("it can still be taken back");
+    }
+
+    // ---------- one box ----------
+
+    [Fact]
+    public void WriteOnABox_WritesThatCaption_AsTheDialogWasLeft()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting("Say it.", 40, "blurry") };
+        Fixture.Write(@"Robot\V2\c.txt", "sks, blue");
+        Fixture.Write(@"Robot\V2\a.txt", "sks, red");
+        var cut = Page();
+        Row(cut, "a.png").QuerySelector(".cap-write")!.TextContent.Trim().Should().Be("Write again");
+        Row(cut, "b.png").QuerySelector(".cap-write")!.TextContent.Trim().Should().Be("Write");
+        Row(cut, "clip.mp4").QuerySelector(".cap-write").Should().BeNull("the engine looks at pictures");
+
+        Do(cut, () => Row(cut, "a.png").QuerySelector(".cap-write")!.Click());
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle());
+        var order = Writer.Orders[0];
+        order.Targets.Select(t => (t.Media.Name, t.Text)).Should().Equal(("a.png", "sks, red"));
+        order.Wish.Should().Be(new CaptionWish("Say it.", "sks", 40, "blurry"));
+        Settings.SavedCaptionDialogs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void OnePictureThatIsDone_NeedsNoBar()
+    {
+        var cut = Page();
+        Do(cut, () => Row(cut, "b.png").QuerySelector(".cap-write")!.Click());
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle());
+
+        Wrote(Writer.Orders[0], CaptionRunEnd.Done, (CaptionStep.Written, "a red robot"));
+
+        cut.WaitForAssertion(() => Note(cut, "b.png").Should().Be("New · saved"));
+        cut.FindAll(".cw-run").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WithoutAnEngineThatCan_NoBoxOffersIt(bool isInstalled)
+    {
+        TheEngine.Current = isInstalled ? EngineStates.Ready(modelIsThere: false) : EngineStates.None;
+
+        Page().FindAll(".cap-write").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WhenTheEngineIsReady_TheBoxesOfferIt()
+    {
+        TheEngine.Current = EngineStates.Installing(7);
+        var cut = Page();
+        cut.FindAll(".cap-write").Should().BeEmpty();
+
+        TheEngine.Current = EngineStates.Ready(EnginePower.On);
+
+        cut.WaitForAssertion(() => cut.FindAll(".cap-write").Should().HaveCount(3));
+    }
+
+    // ---------- the cursor ----------
+
+    [Fact]
+    public void TheCursorInABox_IsToldToTheWriter_UntilItsTextIsSaved()
+    {
+        var cut = Page();
+        Do(cut, () => Row(cut, "a.png").QuerySelector("textarea")!.Focus());
+        Writer.TypingIn.Should().Equal(Fixture.PathOf("Robot", "V2", "a.png"));
+
+        Do(cut, () =>
+        {
+            Row(cut, "a.png").QuerySelector("textarea")!.Change("typed");
+            Row(cut, "a.png").QuerySelector("textarea")!.Blur();
+        });
+
+        cut.WaitForAssertion(() => Writer.TypingIn.Should().BeEmpty());
+        OnDisk("a.png").Should().Be("typed");
+    }
+
+    [Fact]
+    public void TheViewersBox_TellsOfItsCursorToo_AndDoesNotWrite()
+    {
+        var cut = Page("datasets/Robot?step=images");
+        Do(cut, () => cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == "b.png").DoubleClick());
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, Services.GetRequiredService<DockedViewerHost>().Session!));
+
+        viewer.FindAll(".cap-write").Should().BeEmpty();
+        Do(viewer, () => viewer.Find("textarea").Focus());
+
+        Writer.TypingIn.Should().Equal(Fixture.PathOf("Robot", "V2", "b.png"));
+    }
+
+    // ---------- the card ----------
+
+    [Fact]
+    public void ACardThatIsNearlyFull_IsAskedAbout_WithWhatHoldsIt()
+    {
+        Writer.TooFull = () => Task.FromResult<CardIsFull?>(new CardIsFull(11 * EngineStates.GB,
+            new CardMemory(3 * EngineStates.GB, [new MemoryUser("Game.exe", 14 * EngineStates.GB)])));
+        var cut = Page();
+        Press(cut, "Write captions…");
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().ContainSingle());
+        Press(cut, "Write 2 captions");
+
+        cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("The graphics card is nearly full"));
+        cut.Find(".dlg").TextContent.Should().Contain("about 11.0 GB").And.Contain("3.0 GB are free").And.Contain("Game.exe").And.Contain("about 14.0 GB");
+        Writer.Orders.Should().BeEmpty();
+
+        Press(cut, "Write anyway");
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle());
+        Writer.Orders[0].Targets.Should().HaveCount(2);
+        Writer.Calls.Should().Equal("too full", "anyway", "start");
+        cut.FindAll(".dlg").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ACardThatIsNearlyFull_CanBeLeftAlone()
+    {
+        Writer.TooFull = () => Task.FromResult<CardIsFull?>(new CardIsFull(11 * EngineStates.GB, new CardMemory(3 * EngineStates.GB, [])));
+        var cut = Page();
+        Do(cut, () => Row(cut, "b.png").QuerySelector(".cap-write")!.Click());
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().ContainSingle());
+
+        Press(cut, "Cancel");
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+        Writer.Orders.Should().BeEmpty();
+    }
+
+    // ---------- elsewhere ----------
+
+    [Fact]
+    public void TheBlock_BelongsToTheCaptionsStep()
+    {
+        var cut = Page("datasets/Robot?step=images");
+        cut.FindAll(".cw-block").Should().BeEmpty();
+
+        GoTo(cut, "datasets/Robot?step=captions");
+
+        cut.WaitForAssertion(() => cut.FindAll(".cw-block").Should().ContainSingle());
+    }
+
+    [Fact]
+    public async Task InSfwMode_NothingOfAnNsfwVersionsRunIsLeft()
+    {
+        Fixture.Settings("Robot", """{ "VersionNsfwFlags": { "2": true } }""");
+        var cut = Page("datasets/Robot?v=2&step=captions");
+        var order = Write(cut);
+        Wrote(order, CaptionRunEnd.None, (CaptionStep.Written, "a red robot"), (CaptionStep.Writing, null));
+        cut.WaitForAssertion(() => cut.FindAll(".cw-run").Should().ContainSingle());
+
+        await cut.InvokeAsync(() => Mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.Markup.Should().NotContain("a red robot"));
+        cut.FindAll(".cw-run").Should().BeEmpty();
+        cut.Markup.Should().NotContain("b.png");
+    }
+}

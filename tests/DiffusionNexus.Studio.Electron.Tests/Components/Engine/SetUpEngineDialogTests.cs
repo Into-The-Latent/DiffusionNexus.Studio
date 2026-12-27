@@ -147,7 +147,7 @@ public class SetUpEngineDialogTests : EngineContext
     }
 
     [Fact]
-    public void WhileAFolderIsChecked_NothingCanBeInstalled_AndAnOldAnswerIsDropped()
+    public async Task WhileAFolderIsChecked_NothingCanBeInstalled_AndAnOldAnswerIsDropped()
     {
         var cut = Open(Offer());
         var (slow, quick) = (new TaskCompletionSource<EngineOffer>(), new TaskCompletionSource<EngineOffer>());
@@ -158,8 +158,10 @@ public class SetUpEngineDialogTests : EngineContext
         Shell.PickedFolder = @"Z:\Quick";
         Click(cut, "Change…");
 
-        cut.WaitForAssertion(() => TheEngine.Calls.Should().BeEquivalentTo("offer", @"offer Y:\Slow", @"offer Z:\Quick"));
-        cut.InvokeAsync(() => quick.SetResult(Offer(@"Z:\Quick")));
+        // Asked away from the window's thread, and nothing is drawn when that has happened.
+        await Wait.Until(() => TheEngine.Calls.Count == 3, "both questions");
+        TheEngine.Calls.Should().BeEquivalentTo("offer", @"offer Y:\Slow", @"offer Z:\Quick");
+        await cut.InvokeAsync(() => quick.SetResult(Offer(@"Z:\Quick")));
         cut.WaitForAssertion(() => IsInstallOff(cut).Should().BeFalse());
         var before = cut.RenderCount;
         slow.SetResult(Offer(@"Y:\Slow"));

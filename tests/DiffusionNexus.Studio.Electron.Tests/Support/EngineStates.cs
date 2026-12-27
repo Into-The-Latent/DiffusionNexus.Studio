@@ -48,6 +48,13 @@ internal static class EngineStates
             end, isStopping, took, left, null);
     }
 
+    /// <summary>A run of <paramref name="order"/>: what became of its pictures so far, in order; the rest waits.</summary>
+    /// <param name="entries">With the text for a written one, and the reason for one that was skipped or failed.</param>
+    public static CaptionRun Run(CaptionOrder order, CaptionRunEnd end, params (CaptionStep Step, string? Say)[] entries) =>
+        new(1, order, [.. order.Targets.Select((t, i) => i >= entries.Length ? new CaptionEntry(t, CaptionStep.Waiting, null, null, false)
+            : entries[i].Step == CaptionStep.Written ? new CaptionEntry(t, CaptionStep.Written, entries[i].Say, null, false)
+            : new CaptionEntry(t, entries[i].Step, null, entries[i].Say, false))], end, false, TimeSpan.FromSeconds(56), null, null);
+
     private static TimeSpan?[] Took(int[] seconds) =>
         [.. Enumerable.Range(0, InstallState.Steps).Select(i => i < seconds.Length ? TimeSpan.FromSeconds(seconds[i]) : (TimeSpan?)null)];
 }

@@ -28,7 +28,7 @@ public enum CaptionStep
 
 /// <summary>A picture of a run.</summary>
 /// <param name="Text">What was written, and saved.</param>
-/// <param name="Why">Why it was skipped or did not work, in a sentence.</param>
+/// <param name="Why">Why it was skipped, did not work or takes longer than the others, in a sentence.</param>
 public sealed record CaptionEntry(CaptionTarget Target, CaptionStep Step, string? Text, string? Why, bool IsTakenBack);
 
 public enum CaptionRunEnd

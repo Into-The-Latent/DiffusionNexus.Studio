@@ -77,6 +77,10 @@ internal static class EngineWords
     public static string Since(TimeSpan passed) =>
         passed.TotalSeconds < 60 ? $"{((int)Math.Max(0, passed.TotalSeconds)).ToString(CultureInfo.InvariantCulture)} s" : DurationText.Of(passed);
 
+    /// <summary>How much of the whole installation is done, in steps: only the model's download can be measured.</summary>
+    public static double StepsDone(InstallState install) =>
+        install.Step - 1 + (install.BytesOfAll > 0 ? Math.Clamp((double)install.BytesDone / install.BytesOfAll, 0, 1) : 0);
+
     /// <summary>"3.0 GB of 6.0 GB".</summary>
     public static string Loaded(InstallState install) => $"{SizeText.Of(install.BytesDone)} of {SizeText.Of(install.BytesOfAll)}";
 

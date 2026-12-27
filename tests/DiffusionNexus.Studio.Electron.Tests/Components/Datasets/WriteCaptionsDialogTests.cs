@@ -1,0 +1,306 @@
+using AngleSharp.Dom;
+using Bunit;
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Engine;
+using DiffusionNexus.Studio.Engine.Captions;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
+
+/// <summary>"Write captions…" (#117): which pictures, how, and a try on one of them.</summary>
+public class WriteCaptionsDialogTests : DatasetPagesContext
+{
+    private readonly List<CaptionChoice> _written = [];
+    private int _closed;
+
+    /// <param name="pictures">A name, and its caption or null.</param>
+    private List<DatasetPictureItem> Items(params (string Name, string? Caption)[] pictures)
+    {
+        foreach (var (name, caption) in pictures)
+        {
+            if (name.EndsWith(".mp4", StringComparison.Ordinal)) Fixture.Write($@"Robot\V1\{name}");
+            else Fixture.Picture($@"Robot\V1\{name}");
+            if (caption is not null) Fixture.Write($@"Robot\V1\{Path.ChangeExtension(name, ".txt")}", caption);
+        }
+
+        var (keys, previews) = (Services.GetRequiredService<DatasetMediaKeys>(), Services.GetRequiredService<DatasetPreviews>());
+        return [.. Fixture.Content("Robot", 1).Items.Select(i => new DatasetPictureItem(i, keys, previews))];
+    }
+
+    private IRenderedComponent<WriteCaptionsDialog> Open(
+        IReadOnlyList<DatasetPictureItem> items, IReadOnlyCollection<DatasetPictureItem>? selected = null, CaptionDialogSetting? setting = null) =>
+        Render<WriteCaptionsDialog>(p => p
+            .Add(d => d.Items, items).Add(d => d.Selected, selected ?? []).Add(d => d.Setting, setting ?? CaptionDialogSetting.Default)
+            .Add(d => d.OnWrite, choice => _written.Add(choice)).Add(d => d.OnClose, () => _closed++));
+
+    private static IReadOnlyList<string> Picks(IRenderedComponent<WriteCaptionsDialog> cut) =>
+        [.. cut.FindAll(".dlg-check").Select(l => string.Join(' ', l.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))];
+
+    private static void Pick(IRenderedComponent<WriteCaptionsDialog> cut, int which) => Do(cut, () => cut.FindAll(".dlg-check input")[which].Change(true));
+
+    private static IElement Go(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".dlg-go");
+
+    private static void Press(IRenderedComponent<WriteCaptionsDialog> cut, string text) =>
+        Do(cut, () => cut.FindAll("button").Single(b => b.TextContent.Trim() == text).Click());
+
+    private static string Instruction(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-instruction").GetAttribute("value")!;
+
+    private static string Style(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-style option[selected]").TextContent;
+
+    [Fact]
+    public void ThePicturesWithoutACaption_ArePreset()
+    {
+        var items = Items(("a.png", "a robot"), ("b.png", null), ("c.png", null), ("d.png", "another"));
+
+        var cut = Open(items, [items[0]]);
+
+        Picks(cut).Should().Equal("Without a caption 2", "Selected in the Images step 1", "All pictures 4");
+        cut.FindAll(".dlg-check input")[0].HasAttribute("checked").Should().BeTrue();
+        Go(cut).TextContent.Trim().Should().Be("Write 2 captions");
+        cut.FindAll(".cw-warn").Should().BeEmpty();
+
+        Press(cut, "Write 2 captions");
+        _written.Single().Items.Select(i => i.Key).Should().Equal("b.png", "c.png");
+    }
+
+    [Fact]
+    public void CaptionsThatGetReplaced_AreCounted()
+    {
+        var items = Items(("a.png", "a robot"), ("b.png", null), ("d.png", "another"));
+        var cut = Open(items, [items[0]]);
+
+        Pick(cut, 1);
+        cut.Find(".cw-warn").TextContent.Trim().Should().Be("Replaces 1 caption");
+        Go(cut).TextContent.Trim().Should().Be("Write 1 caption");
+
+        Pick(cut, 2);
+        cut.Find(".cw-warn").TextContent.Trim().Should().Be("Replaces 2 captions");
+        Press(cut, "Write 3 captions");
+        _written.Single().Items.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public void Videos_AreLeftOut_AndSaid()
+    {
+        var cut = Open(Items(("a.png", null), ("clip.mp4", null), ("clip2.mp4", null)));
+
+        Picks(cut)[0].Should().Be("Without a caption 1");
+        cut.Find(".cw-videos").TextContent.Should().Contain("2 videos are left out");
+    }
+
+    [Fact]
+    public void TwoPicturesWithOneCaptionFile_AreOneCaption()
+    {
+        var cut = Open(Items(("a.png", null), ("a.webp", null), ("b.png", null)));
+
+        Press(cut, "Write 2 captions");
+
+        _written.Single().Items.Select(i => i.Key).Should().Equal("a.png", "b.png");
+    }
+
+    [Fact]
+    public void NothingToWrite_TurnsTheButtonOff()
+    {
+        var cut = Open(Items(("a.png", "a robot")));
+
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".dlg-sum").TextContent.Should().Be("Every picture has a caption");
+        cut.FindAll(".dlg-check input")[1].HasAttribute("disabled").Should().BeTrue("none is selected");
+    }
+
+    [Fact]
+    public void ACaptionTypedAndNotSaved_IsNotWrittenOver()
+    {
+        var items = Items(("a.png", null), ("b.png", null));
+        items[0].Caption.Commit("mine");
+
+        var cut = Open(items);
+
+        Press(cut, "Write 1 caption");
+        _written.Single().Items.Single().Key.Should().Be("b.png");
+    }
+
+    [Fact]
+    public void AStyle_BringsItsText_AndAChangedTextIsAnOwnInstruction()
+    {
+        var cut = Open(Items(("a.png", null)));
+        Style(cut).Should().Be(CaptionStyles.All[0].Name);
+        cut.FindAll(".cw-style option").Should().HaveCount(7);
+
+        Do(cut, () => cut.Find(".cw-style").Change("1"));
+        Instruction(cut).Should().Be(CaptionStyles.All[1].Instruction);
+
+        Do(cut, () => cut.Find(".cw-instruction").Input("Say what you see."));
+        Style(cut).Should().Be("Own instruction");
+
+        // Looking at another style does not throw the own text away.
+        Do(cut, () => cut.Find(".cw-style").Change("2"));
+        Instruction(cut).Should().Be(CaptionStyles.All[2].Instruction);
+        Do(cut, () => cut.Find(".cw-style").Change("own"));
+        Instruction(cut).Should().Be("Say what you see.");
+    }
+
+    [Fact]
+    public void WithoutAnInstruction_NothingIsWritten()
+    {
+        var cut = Open(Items(("a.png", null)));
+        cut.Find(".cw-instruction").GetAttribute("maxlength").Should().Be("4000");
+
+        Do(cut, () => cut.Find(".cw-instruction").Input("  "));
+
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Try it on this one").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("sks_robot, red", "sks_robot, blue", "sks_robot")]
+    [InlineData("sks_robot, red", "a blue robot", "")]
+    public void TheTriggerWord_IsTheOneTheCaptionsBeginWith(string first, string second, string trigger)
+    {
+        var cut = Open(Items(("a.png", first), ("b.png", second), ("c.png", null)));
+
+        (cut.Find(".cw-trigger").GetAttribute("value") ?? "").Should().Be(trigger);
+    }
+
+    [Fact]
+    public void Write_HandsOverHowTheyAreToBe_AndKeepsItForTheNextTime()
+    {
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting("Say it.", 40, "blurry"));
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("40");
+        cut.Find(".cw-out").GetAttribute("value").Should().Be("blurry");
+        Do(cut, () => cut.Find(".cw-trigger").Change(" sks "));
+        Do(cut, () => cut.Find(".cw-most").Change("60"));
+        Do(cut, () => cut.Find(".cw-out").Change("text, watermark"));
+
+        Press(cut, "Write 1 caption");
+
+        _written.Single().Wish.Should().Be(new CaptionWish("Say it.", "sks", 60, "text, watermark"));
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Say it.", 60, "text, watermark"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData("-3")]
+    [InlineData("many")]
+    public void NoUsableNumberOfWords_IsNoLimit(string typed)
+    {
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting("Say it.", 40, ""));
+
+        Do(cut, () => cut.Find(".cw-most").Change(typed));
+        Press(cut, "Write 1 caption");
+
+        _written.Single().Wish.MostWords.Should().BeNull();
+    }
+
+    [Fact]
+    public void SettingsThatCannotBeSaved_DoNotStopTheWriting()
+    {
+        Settings.SaveError = new IOException("read-only");
+        var cut = Open(Items(("a.png", null)));
+
+        Press(cut, "Write 1 caption");
+
+        _written.Should().ContainSingle();
+    }
+
+    // ---------- a try ----------
+
+    [Fact]
+    public void ATry_ShowsTheText_AndSavesNoCaption()
+    {
+        Writer.Try = (media, wish, _) => Task.FromResult($"{media.Name}: {wish.Instruction}");
+        var cut = Open(Items(("a.png", "old"), ("b.png", null), ("c.png", null)), setting: new CaptionDialogSetting("Say it.", null, ""));
+        cut.Find(".cw-out-text").TextContent.Should().Contain("It is not saved");
+
+        Press(cut, "Try it on this one");
+
+        cut.WaitForAssertion(() => cut.Find(".cw-out-text").TextContent.Trim().Should().Be("b.png: Say it."));
+        Fixture.Content("Robot", 1).Items.Select(i => i.Caption).Should().Equal("old", "", "");
+        Settings.SavedCaptionDialogs.Should().ContainSingle();
+
+        Press(cut, "Another picture");
+        cut.Find(".cw-out-text").TextContent.Should().Contain("It is not saved", "that text was about the picture before");
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => cut.Find(".cw-out-text").TextContent.Trim().Should().Be("c.png: Say it."));
+    }
+
+    [Fact]
+    public void ATryThatDoesNotWork_SaysWhy()
+    {
+        Writer.Try = (_, _, _) => Task.FromException<string>(new CaptionException("The engine did not answer."));
+        var cut = Open(Items(("a.png", null)));
+
+        Press(cut, "Try it on this one");
+
+        cut.WaitForAssertion(() => cut.Find(".cw-try [role=alert]").TextContent.Should().Contain("The engine did not answer."));
+    }
+
+    [Fact]
+    public async Task ClosingTheDialog_EndsTheTry_AndFreesTheCard()
+    {
+        CancellationToken asked = default;
+        Writer.Try = (_, _, ct) =>
+        {
+            asked = ct;
+            return new TaskCompletionSource<string>().Task.WaitAsync(ct);
+        };
+        var cut = Open(Items(("a.png", null)));
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => Writer.Calls.Should().Contain("try"));
+        cut.FindAll(".cw-try button")[0].TextContent.Trim().Should().Be("Writing…");
+
+        Press(cut, "Cancel");
+        await DisposeComponentsAsync();
+
+        _closed.Should().Be(1);
+        asked.IsCancellationRequested.Should().BeTrue();
+        Writer.Calls.Should().EndWith("done trying");
+    }
+
+    // The run needs the model right away.
+    [Fact]
+    public async Task WritingAfterATry_LeavesTheModelLoaded()
+    {
+        var cut = Open(Items(("a.png", null)));
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => cut.Find(".cw-out-text").TextContent.Should().Contain("a sample text"));
+
+        Press(cut, "Write 1 caption");
+        await DisposeComponentsAsync();
+
+        Writer.Calls.Should().NotContain("done trying");
+    }
+
+    [Fact]
+    public async Task WithoutATry_NothingHasToBeFreed()
+    {
+        var cut = Open(Items(("a.png", null)));
+
+        Press(cut, "Cancel");
+        await DisposeComponentsAsync();
+
+        Writer.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ACardThatIsNearlyFull_IsSaidBeforeTheTry()
+    {
+        Writer.TooFull = () => Task.FromResult<CardIsFull?>(new CardIsFull(11 * EngineStates.GB, new CardMemory(3 * EngineStates.GB, [])));
+        var cut = Open(Items(("a.png", null)));
+
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => cut.Find(".cw-try").TextContent.Should().Contain("3.0 GB").And.Contain("11.0 GB"));
+        Writer.Calls.Should().NotContain("try");
+
+        Press(cut, "Try it anyway");
+        cut.WaitForAssertion(() => cut.Find(".cw-out-text").TextContent.Should().Contain("a sample text"));
+        Writer.Calls.Should().Equal("too full", "anyway", "try");
+    }
+}

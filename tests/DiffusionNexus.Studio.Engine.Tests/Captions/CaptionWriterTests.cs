@@ -40,10 +40,24 @@ public sealed class CaptionWriterTests : IDisposable
 
         var run = _bench.Writer.Current!;
         run.Entries.Select(e => e.Step).Should().Equal(CaptionStep.Written, CaptionStep.Writing, CaptionStep.Waiting);
+        run.Entries[1].Why.Should().BeNull("the model is there since the first picture");
         (run.End, run.IsStopping, _bench.Writer.IsRunning).Should().Be((CaptionRunEnd.None, false, true));
         _bench.Caption("a.png").Should().Be("One.");
         _bench.Answer = _ => new ComfyAnswer("Two.", null);
         await _bench.EndedAsync();
+    }
+
+    [Fact]
+    public async Task The_picture_the_model_is_loaded_for_says_so()
+    {
+        _bench.Answer = _ => null;
+        _bench.Writer.Start(_bench.Order(_bench.Pictures3()));
+
+        await _bench.Pass(() => _bench.Writer.Current!.Entries[0].Step == CaptionStep.Writing, "the first picture");
+
+        _bench.Writer.Current!.Entries[0].Why.Should().Be("The model is loaded first.");
+        _bench.Answer = _ => new ComfyAnswer("One.", null);
+        (await _bench.EndedAsync()).Entries.Should().OnlyContain(e => e.Why == null);
     }
 
     [Theory]
