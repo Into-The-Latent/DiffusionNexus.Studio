@@ -19,6 +19,11 @@ The Updates page has two choices:
 A downloaded update installs only when you click **Restart and install**. Switching back from Preview to
 Stable keeps the newer Preview build until Stable catches up.
 
+## The engine
+
+Studio can write the captions of a dataset by itself. For that it sets up its own ComfyUI in a folder of its own, when you ask for it. It needs an
+NVIDIA graphics card with at least 8 GB of memory, and up to 15 GB on the disk. A ComfyUI you already have is not touched. The Engine page shows it and removes it again.
+
 ## Licences
 
 Studio uses only open-source software that is free for commercial use. Every package is listed in
