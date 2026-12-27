@@ -118,6 +118,9 @@ public static class HostServiceCollectionExtensions
         // The Gallery (#74): this window's layout, toolbar, selection and items. The files are the one list's.
         services.AddScoped<GallerySession>();
 
+        // The Image Comparer (#113): what is open in this window, and what is on its stage.
+        services.AddScoped<Comparing.ComparerSession>();
+
         services.AddSingleton<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog>(_ =>
             new DiffusionNexus.Studio.Civitai.CivitaiBaseModelCatalog(httpClient: null, cacheDirectory: StudioPaths.CivitaiCacheFolder));
 

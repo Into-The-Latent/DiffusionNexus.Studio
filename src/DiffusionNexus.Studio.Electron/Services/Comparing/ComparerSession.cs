@@ -1,0 +1,951 @@
+using DiffusionNexus.Studio.Core.Comparing;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Gallery;
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Data.Library;
+using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Gallery;
+
+namespace DiffusionNexus.Studio.Electron.Services.Comparing;
+
+/// <summary>
+/// The Image Comparer in one window (#113, scoped): its two sources, the pairs in them, what is on the stage, and what SFW mode leaves of all
+/// that. It lives as long as the window, so leaving the page and coming back finds everything as it was. It reads files and changes none.
+/// <para>
+/// Commands come on the window's thread. Files are read off it, and everything is worked out under one lock and replaced as one value.
+/// </para>
+/// </summary>
+public sealed class ComparerSession(
+    IDatasetList datasets, IStudioSettingsStore settings, IGalleryMarks marks, IStudioDatabase database, IContentModeService modes,
+    ILogger<ComparerSession> logger) : IDisposable
+{
+    private static readonly GalleryKnowledgeState NotAsked = new(GalleryKnowledgeStatus.NotRead);
+
+    /// <summary>What is open on a side. Both sides hold the same one when they show the same place.</summary>
+    /// <param name="Folder">Where a dataset's version or a folder is; null for pictures that were dropped or sent.</param>
+    /// <param name="IsUnread">It could not be read at the last look: the pictures are those of the look before.</param>
+    private sealed record Side(ComparerSource Source, string? Folder, ComparerRead Read, bool IsUnread = false)
+    {
+        public bool IsPlaceOf(Side other) =>
+            Source == other.Source || (Folder is not null && string.Equals(Folder, other.Folder, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Everything the content mode decides, before the search and the stage.</summary>
+    private sealed record Judged(
+        ContentMode Mode, ComparerOpened? Before, ComparerOpened? After, IReadOnlyList<ComparerPair> Pairs, IReadOnlyList<int> Places,
+        IReadOnlyList<ComparerPicture> BeforePictures, IReadOnlyList<ComparerPicture> AfterPictures,
+        int Unpaired, int Pictures, int HiddenPairs, int HiddenPictures, int BlurredPairs, int BlurredPictures, int NotAnswered);
+
+    private readonly Lock _gate = new();
+
+    // ---------- under the lock ----------
+
+    private Side? _before;
+    private Side? _after;
+
+    // Both sides are one place, and the user swapped: a result is Before.
+    private bool _isTurned;
+
+    // The pairs the user made, until a source is another one.
+    private List<ComparerPlace> _kept = [];
+
+    private ComparerSet _set = ComparerSet.Empty;
+    private Judged? _judged;
+    private ComparerState? _state;
+
+    // What is on the stage, also while SFW mode hides it; the way back to NSFW finds it. ByUser: he put the two there himself.
+    private (ComparerPlace Place, bool ByUser) _at;
+    private ComparerPlace _lastPair;
+
+    // Null: "All pictures" is open while there is no pair.
+    private bool _wantsAll;
+    private string _search = "";
+    private string? _notice;
+
+    // The choice made last; the answer of an older one is dropped.
+    private int _choice;
+    private bool _isReading;
+
+    private IReadOnlyList<Dataset> _datasets = [];
+    private ComparerJudge _judge = new([]);
+
+    // What the user chose to see in SFW mode though nobody has checked it: this window's, never saved. A file that changed is another one.
+    private readonly HashSet<DatasetMedia> _unblurred = [];
+
+    private GalleryKnowledge? _known;
+    private GalleryKnowledgeState _knowledge = NotAsked;
+
+    // One question at a time, and at most one after it. A new number with every visit of the page: what was asked before says nothing.
+    private int _visit;
+    private bool _isShown;
+    private bool _asking;
+    private bool _askAgain;
+    private bool _disposed;
+
+    // ---------- the window's thread ----------
+
+    private bool _settingsRead;
+    private bool _layoutChosen;
+    private int _layoutSaves;
+
+    private readonly CancellationTokenSource _life = new();
+
+    /// <summary>How a folder is read. Tests count the reads, or hold them.</summary>
+    internal Func<string, ComparerRead> ReadFolder { get; set; } = ComparerFolder.Read;
+
+    /// <summary>The wait before a failed read of the library is tried again. Tests replace it so they never sleep.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> RetryWait { get; set; } = Task.Delay;
+
+    /// <summary>Something the page shows changed. Raised on any thread.</summary>
+    public event Action? Changed;
+
+    /// <summary>What the page shows, always of the content mode as it is now.</summary>
+    public ComparerState State
+    {
+        get
+        {
+            if (Volatile.Read(ref _state) is { } state && state.Mode == modes.Mode) return state;
+
+            lock (_gate) return Compose();
+        }
+    }
+
+    public CompareLayout Layout { get; private set; }
+
+    /// <summary>Why the layout chosen last could not be saved; null when it was.</summary>
+    public string? LayoutProblem { get; private set; }
+
+    /// <summary>How large the pictures are before anybody zooms: this window's, never saved.</summary>
+    public CompareFit Fit { get; set; }
+
+    // ---------- the page comes and goes ----------
+
+    /// <summary>The page is there: the library is asked, and what is open is looked at again.</summary>
+    public async Task ShowAsync()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _isShown) return;
+
+            _isShown = true;
+            _visit++;
+            _knowledge = GalleryKnowledgeReader.WithoutAnAnswer(database);
+            TakeDatasets();
+            Judge();
+        }
+
+        datasets.Changed += OnDatasetsChanged;
+        marks.Changed += AskTheLibrary;
+        database.Changed += AskTheLibrary;
+        AskTheLibrary();
+
+        if (!_settingsRead) await ReadSettingsAsync();
+        await RefreshAsync();
+    }
+
+    /// <summary>
+    /// The page is gone. What is open stays. What the library said is forgotten: nobody tells of a mark that is made meanwhile in the Gallery, and
+    /// it has to count from the first moment on the way back.
+    /// </summary>
+    public void Hide()
+    {
+        datasets.Changed -= OnDatasetsChanged;
+        marks.Changed -= AskTheLibrary;
+        database.Changed -= AskTheLibrary;
+        lock (_gate)
+        {
+            if (!_isShown) return;
+
+            _isShown = false;
+            _visit++;
+            (_knowledge, _known) = (NotAsked, null);
+            (_asking, _askAgain) = (false, false);
+            _notice = null;
+            Judge();
+        }
+    }
+
+    private async Task ReadSettingsAsync()
+    {
+        _settingsRead = true;
+        try
+        {
+            var saved = (await settings.LoadAsync()).Settings;
+            if (_layoutChosen || Layout == saved.ComparerView) return;
+
+            Layout = saved.ComparerView;
+            Raise();
+        }
+        catch (Exception)
+        {
+            // The slider. What is wrong with the settings is said where they are shown.
+        }
+    }
+
+    public async Task SetLayoutAsync(CompareLayout layout)
+    {
+        _layoutChosen = true;
+        if (Layout == layout) return;
+
+        Layout = layout;
+        var save = ++_layoutSaves;
+        string? problem = null;
+        try
+        {
+            await settings.SaveComparerViewAsync(layout, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            problem = $"The view could not be saved: {ex.Message}";
+        }
+
+        // The last choice is the one that counts.
+        if (save != _layoutSaves || problem == LayoutProblem) return;
+
+        LayoutProblem = problem;
+        Raise();
+    }
+
+    // ---------- the sources ----------
+
+    /// <summary>
+    /// A version of a dataset for one side; the newest one with pictures without a number. The first choice fills both sides: After is the newest version,
+    /// Before the one it was made from.
+    /// </summary>
+    public Task ChooseDatasetAsync(ComparerSide side, string dataset, int? version = null)
+    {
+        ArgumentNullException.ThrowIfNull(dataset);
+
+        return ChooseAsync(isFirst =>
+        {
+            var versions = datasets.Current.Datasets?.FirstOrDefault(d => string.Equals(d.Name, dataset, StringComparison.OrdinalIgnoreCase)) is { } found
+                ? found.Versions
+                : [];
+            if (version is { } number)
+            {
+                if (versions.FirstOrDefault(v => v.Number == number) is not { } chosen) return new Found(ComparerWords.VersionNotReadText);
+
+                var one = Read(chosen);
+                return isFirst ? new Found(one, one) : OnSide(side, one);
+            }
+
+            var offered = versions.Where(v => v.Pictures > 0 && ContentRules.IsVisible(v.IsNsfw, modes.Mode)).ToList();
+            if (offered.Count == 0) return new Found(ComparerWords.NothingInDatasetText);
+
+            var newest = offered[^1];
+            if (!isFirst) return OnSide(side, Read(newest));
+
+            var original = offered.FirstOrDefault(v => v.Number == newest.MadeFrom && v != newest) ?? offered.LastOrDefault(v => v != newest);
+            var after = Read(newest);
+            return new Found(original is null ? after : Read(original), after);
+        }, dataset);
+
+        Side Read(DatasetVersion version) => new(new DatasetSource(dataset, version.Number), version.Folder, ReadOrSay(version.Folder,
+            ComparerWords.NothingInVersionText, ComparerWords.VersionNotReadText));
+    }
+
+    /// <summary>The pictures directly in a folder. The first choice fills both sides with it.</summary>
+    public Task ChooseFolderAsync(ComparerSide side, string folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        return ChooseAsync(isFirst => Folder(side, folder, isFirst), folder);
+    }
+
+    /// <summary>
+    /// What was dropped from Explorer. On an empty comparer it is one set in which pairs are looked for, and a single picture waits for another one;
+    /// else it is the source of that side.
+    /// </summary>
+    public Task DropAsync(ComparerSide side, IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0) return Task.CompletedTask;
+
+        return ChooseAsync(isFirst =>
+        {
+            if (paths is [var only] && Directory.Exists(only)) return Folder(side, only, isFirst);
+
+            var read = ComparerFolder.ReadPaths(paths);
+            if (read.Pictures.Count == 0) return new Found(ComparerWords.NothingDroppedText);
+
+            var dropped = new Side(new PicturesSource(paths), null, read);
+            return !isFirst ? OnSide(side, dropped) : read.Pictures.Count == 1 ? new Found(dropped, null) : new Found(dropped, dropped);
+        }, LogText.List(paths));
+    }
+
+    private Found Folder(ComparerSide side, string folder, bool isFirst)
+    {
+        var read = new Side(new FolderSource(folder), Path.TrimEndingDirectorySeparator(folder),
+            ReadOrSay(folder, ComparerWords.NothingInFolderText, ComparerWords.FolderNotReadText));
+        return isFirst ? new Found(read, read) : OnSide(side, read);
+    }
+
+    /// <summary>What a choice found: both sides, or one of them, or why there is nothing.</summary>
+    private sealed record Found(Side? Before, Side? After, ComparerSide? Only = null, string? Notice = null)
+    {
+        public Found(string notice) : this(null, null, null, notice)
+        {
+        }
+    }
+
+    private static Found OnSide(ComparerSide side, Side found) => side == ComparerSide.Before ? new Found(found, null, side) : new Found(null, found, side);
+
+    /// <summary>There is nothing to open, and the page says why.</summary>
+    private sealed class NothingFoundException(string notice, Exception? inner = null) : Exception(notice, inner);
+
+    private ComparerRead ReadOrSay(string folder, string nothingText, string notReadText)
+    {
+        ComparerRead read;
+        try
+        {
+            read = ReadFolder(folder);
+        }
+        catch (Exception ex)
+        {
+            throw new NothingFoundException(notReadText, ex);
+        }
+
+        return read.Pictures.Count == 0 ? throw new NothingFoundException(nothingText) : read;
+    }
+
+    /// <summary>Reads what was chosen, off the window's thread. Another choice meanwhile, or Clear, and what was found is dropped.</summary>
+    /// <param name="find">Gets whether this is the first choice of an empty comparer.</param>
+    private async Task ChooseAsync(Func<bool, Found> find, string? detail)
+    {
+        int number;
+        bool isFirst;
+        lock (_gate)
+        {
+            if (_disposed) return;
+
+            number = ++_choice;
+            isFirst = _before is null && _after is null;
+            (_isReading, _notice) = (true, null);
+            Compose();
+        }
+
+        Raise();
+
+        // Which folders are NSFW is known before anything of a folder is shown.
+        if (!datasets.Current.IsKnown) await datasets.RefreshAsync();
+
+        await Task.Run(() =>
+        {
+            Found found;
+            try
+            {
+                found = find(isFirst);
+            }
+            catch (NothingFoundException ex)
+            {
+                found = new Found(ex.Message);
+                if (ex.InnerException is { } error) logger.Warning("Image Comparer: a folder could not be read", detail, error);
+            }
+
+            lock (_gate)
+            {
+                if (_disposed || number != _choice) return;
+
+                if (TakeDatasets()) Judge();
+                _isReading = false;
+                if (found.Notice is { } notice)
+                {
+                    _notice = notice;
+                    Compose();
+                }
+                else
+                {
+                    Open(found);
+                }
+            }
+
+            Raise();
+        });
+    }
+
+    /// <summary>Under the lock.</summary>
+    private void Open(Found found)
+    {
+        var (before, after) = found.Only switch
+        {
+            ComparerSide.Before => (found.Before, _after),
+            ComparerSide.After => (_before, found.After),
+            _ => (found.Before, found.After)
+        };
+
+        // The same place on both sides is one thing, read just now.
+        if (before is not null && after is not null && before.IsPlaceOf(after)) (before, after) = found.Before is null ? (after, after) : (before, before);
+
+        var isAnother = before?.Source != _before?.Source || after?.Source != _after?.Source;
+        (_before, _after) = (before, after);
+        if (isAnother) (_kept, _isTurned) = ([], false);
+        Pair(isReread: !isAnother);
+        SayWhatIsOpen();
+    }
+
+    /// <summary>Empties the comparer. No file is touched.</summary>
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _choice++;
+            (_before, _after, _isTurned, _kept) = (null, null, false, []);
+            (_at, _lastPair) = (default, default);
+            (_wantsAll, _isReading, _notice) = (false, false, null);
+            _set = ComparerSet.Empty;
+            Judge();
+        }
+
+        Raise();
+    }
+
+    /// <summary>Before becomes After: the sources, the pairs and what is on the stage.</summary>
+    public void Swap()
+    {
+        lock (_gate)
+        {
+            if (_before is null && _after is null) return;
+
+            _notice = null;
+            var (stage, _) = OnStage();
+            if (ReferenceEquals(_before, _after)) _isTurned = !_isTurned;
+            (_before, _after) = (_after, _before);
+            _kept = [.. _kept.Select(p => p.Turned)];
+            _at = (stage.Turned, _at.ByUser);
+            _lastPair = _lastPair.Turned;
+            _set = MakeSet();
+            Judge();
+        }
+
+        Raise();
+    }
+
+    /// <summary>
+    /// Looks at everything again: the window has the focus back, and an upscale may have ended meanwhile. What is on the stage stays. A look that finds nothing
+    /// new changes nothing.
+    /// </summary>
+    public async Task RefreshAsync()
+    {
+        await datasets.RefreshAsync();
+
+        Side? before, after;
+        lock (_gate)
+        {
+            if (_disposed) return;
+
+            if (TakeDatasets()) Judge();
+            (before, after) = (_before, _after);
+            if (_isShown && _knowledge.Status == GalleryKnowledgeStatus.Unreadable) AskTheLibrary();
+        }
+
+        if (before is null && after is null) return;
+
+        await Task.Run(() =>
+        {
+            var newBefore = Again(before);
+            var newAfter = ReferenceEquals(before, after) ? newBefore : Again(after);
+            lock (_gate)
+            {
+                // Something else was opened meanwhile, or the user swapped: the next look finds what is new.
+                if (_disposed || !ReferenceEquals(_before, before) || !ReferenceEquals(_after, after)) return;
+                if (ReferenceEquals(newBefore, before) && ReferenceEquals(newAfter, after)) return;
+
+                var isFound = !SamePictures(before, newBefore) || !SamePictures(after, newAfter);
+                (_before, _after) = (newBefore, newAfter);
+                Pair(isReread: true);
+                if (isFound) SayWhatIsOpen();
+            }
+
+            Raise();
+        });
+    }
+
+    /// <summary>The side as it is now: the same instance when nothing is new, with the old pictures when it cannot be read.</summary>
+    private Side? Again(Side? side)
+    {
+        if (side is null) return null;
+
+        // A version may lie in another folder by now.
+        var folder = side.Source is DatasetSource source ? FolderOf(source) ?? side.Folder : side.Folder;
+        ComparerRead read;
+        Exception? error = null;
+        try
+        {
+            read = side.Source is PicturesSource pictures ? ComparerFolder.ReadPaths(pictures.Paths) : ReadFolder(folder!);
+        }
+        catch (Exception ex)
+        {
+            (read, error) = (side.Read, ex);
+        }
+
+        // Pictures that are all gone at once: their drive is off, as far as anyone can tell.
+        var isUnread = error is not null || (side.Source is PicturesSource && read.Pictures.Count == 0);
+        if (isUnread)
+        {
+            if (side.IsUnread) return side;
+
+            logger.Warning("Image Comparer: a folder could not be read", folder ?? LogText.List(((PicturesSource)side.Source).Paths), error);
+            return side with { IsUnread = true };
+        }
+
+        var now = side with { Folder = folder, Read = read, IsUnread = false };
+        return !side.IsUnread && folder == side.Folder && SamePictures(side, now) ? side : now;
+    }
+
+    private string? FolderOf(DatasetSource source)
+    {
+        lock (_gate)
+        {
+            return _datasets.FirstOrDefault(d => string.Equals(d.Name, source.Dataset, StringComparison.OrdinalIgnoreCase))
+                ?.Versions.FirstOrDefault(v => v.Number == source.Version)?.Folder;
+        }
+    }
+
+    private static bool SamePictures(Side? a, Side? b) =>
+        ReferenceEquals(a?.Read, b?.Read) || (a is not null && b is not null && a.Read.Videos == b.Read.Videos && a.Read.Pictures.SequenceEqual(b.Read.Pictures));
+
+    // ---------- the stage ----------
+
+    /// <summary>One pair on or back, or to the first or last, among those the search leaves. It stops at the ends.</summary>
+    public void Step(CompareStep step) => Command(state =>
+    {
+        var listed = state.Listed;
+        if (listed.Count == 0) return;
+
+        var next = step switch
+        {
+            CompareStep.First => 0,
+            CompareStep.Last => listed.Count - 1,
+            _ when state.Index >= 0 => Math.Clamp(state.Index + (step == CompareStep.Next ? 1 : -1), 0, listed.Count - 1),
+            _ => Nearest(state, step)
+        };
+        PutOnStage(listed[next]);
+    });
+
+    /// <summary>
+    /// Where to go on when the strip does not hold what is on the stage: after two the user chose himself to the pair he was at, from a pair the search hides
+    /// to the next one it leaves.
+    /// </summary>
+    private int Nearest(ComparerState state, CompareStep step)
+    {
+        var listed = state.Listed;
+        if (!state.IsPair && IndexIn(listed, _lastPair) is >= 0 and var last) return last;
+
+        // The strip holds the very pairs of the whole list, in its order.
+        var at = IndexIn(state.Pairs, _lastPair);
+        var before = 0;
+        for (var place = 0; place < at && before < listed.Count; place++)
+        {
+            if (ReferenceEquals(listed[before], state.Pairs[place])) before++;
+        }
+
+        return step == CompareStep.Next ? Math.Min(before, listed.Count - 1) : Math.Max(0, before - 1);
+    }
+
+    /// <summary>A pair of the strip.</summary>
+    public void Open(ComparerPair pair)
+    {
+        ArgumentNullException.ThrowIfNull(pair);
+
+        Command(state =>
+        {
+            if (IndexIn(state.Pairs, PlaceOf(pair)) >= 0) PutOnStage(pair);
+        });
+    }
+
+    /// <summary>A picture of "All pictures" on this side; the other side keeps its own.</summary>
+    public void Pick(ComparerSide side, ComparerPicture picture)
+    {
+        ArgumentNullException.ThrowIfNull(picture);
+
+        Command(_ =>
+        {
+            var (stage, _) = OnStage();
+            var place = _set.Now(side == ComparerSide.Before ? stage with { Before = picture.Media } : stage with { After = picture.Media });
+            if ((side == ComparerSide.Before ? place.Before : place.After) is not null) _at = (place, true);
+        });
+    }
+
+    /// <summary>Keeps the two on the stage as a pair, in place of the one After was in, until a source is another one.</summary>
+    public void AddPair() => Command(state =>
+    {
+        if (!state.CanAdd) return;
+
+        var place = new ComparerPlace(state.ShownBefore!.Media, state.ShownAfter!.Media);
+        _kept.RemoveAll(p => ComparerPlace.IsSame(p.After, place.After));
+        _kept.Add(place);
+
+        // Whoever works in the two rows stays there, also when this is the first pair.
+        _wantsAll = state.ShowsAll;
+        _at = (place, true);
+        _set = MakeSet();
+        Judge();
+    });
+
+    /// <summary>"All pictures", or the pairs. While there is no pair, "All pictures" is open by itself.</summary>
+    public void ShowAllPictures(bool all) => Command(_ => _wantsAll = all);
+
+    /// <summary>Narrows the strip by a file name. What is on the stage stays.</summary>
+    public void SearchFor(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        text = text.Trim();
+        lock (_gate)
+        {
+            if (_search == text) return;
+
+            _search = text;
+            Compose();
+        }
+
+        Raise();
+    }
+
+    /// <summary>The user wants to see the two on the stage, though nobody has checked them. Never saved.</summary>
+    public void Unblur() => Command(state =>
+    {
+        if (state.ShownBefore is { } before) _unblurred.Add(before.Media);
+        if (state.ShownAfter is { } after) _unblurred.Add(after.Media);
+        Judge();
+    });
+
+    /// <summary>The same for everything that is blurred now.</summary>
+    public void UnblurAll() => Command(_ =>
+    {
+        foreach (var picture in _judged!.BeforePictures.Concat(_judged.AfterPictures).Where(p => p.IsBlurred)) _unblurred.Add(picture.Media);
+        foreach (var pair in _judged.Pairs.Where(p => p.IsBlurred)) _unblurred.UnionWith([pair.Before.Media, pair.After.Media]);
+        Judge();
+    });
+
+    private void Command(Action<ComparerState> command)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+
+            _notice = null;
+            command(Compose());
+            Compose();
+        }
+
+        Raise();
+    }
+
+    // ---------- working it out, under the lock ----------
+
+    private void PutOnStage(ComparerPair pair) => _at = (PlaceOf(pair), false);
+
+    private static ComparerPlace PlaceOf(ComparerPair pair) => new(pair.Before.Media, pair.After.Media);
+
+    /// <summary>What the user sees, else what SFW mode hides from him.</summary>
+    private (ComparerPlace Place, bool ByUser) OnStage() =>
+        _state is { } state && (state.ShownBefore ?? state.ShownAfter) is not null
+            ? (new ComparerPlace(state.ShownBefore?.Media, state.ShownAfter?.Media), _at.ByUser && !state.IsPair)
+            : _at;
+
+    private ComparerSet MakeSet()
+    {
+        var isOnePlace = _before is not null && ReferenceEquals(_before, _after);
+        return new ComparerSet(_before?.Read.Pictures ?? [], _after?.Read.Pictures ?? [], isOnePlace, _isTurned, _kept, _before?.Source is PicturesSource);
+    }
+
+    /// <summary>The pairs of what is open now, and what of them stays on the stage.</summary>
+    /// <param name="isReread">The sources are the same as before.</param>
+    private void Pair(bool isReread)
+    {
+        var (stage, byUser) = OnStage();
+        var index = isReread ? _set.IndexOf(stage) : 0;
+        _set = MakeSet();
+        _at = (_set.StayAt(stage, index, isReread && byUser), isReread && byUser);
+        Judge();
+    }
+
+    private void Judge()
+    {
+        var mode = modes.Mode;
+        var verdicts = new Dictionary<string, ComparerVerdict>(StringComparer.OrdinalIgnoreCase);
+
+        // A picture in pairs is judged by the best of them: the others are hidden, and it is not.
+        var inPairs = new Dictionary<string, ComparerVerdict>(StringComparer.OrdinalIgnoreCase);
+        var pairs = new List<ComparerPair>(_set.Pairs.Count);
+        var places = new List<int>(_set.Pairs.Count);
+        int hiddenPairs = 0, blurredPairs = 0, notAnswered = 0;
+        for (var place = 0; place < _set.Pairs.Count; place++)
+        {
+            var (pair, isByHand) = _set.Pairs[place];
+            var verdict = Worse(VerdictOf(pair.Before), VerdictOf(pair.After));
+            Note(pair.Before, verdict);
+            Note(pair.After, verdict);
+            if (verdict == ComparerVerdict.Nsfw) hiddenPairs++;
+            else if (verdict == ComparerVerdict.NotAnswered) notAnswered++;
+            else
+            {
+                var isBlurred = verdict == ComparerVerdict.NotChecked;
+                if (isBlurred) blurredPairs++;
+                pairs.Add(new ComparerPair(Picture(pair.Before, isBlurred), Picture(pair.After, isBlurred), isByHand));
+                places.Add(place);
+            }
+        }
+
+        var counted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int unpaired = 0, pictures = 0, hiddenPictures = 0, blurredPictures = 0;
+        var before = Row(_set.Before);
+        var after = ReferenceEquals(_set.After, _set.Before) ? before : Row(_set.After);
+
+        _judged = new Judged(
+            mode, Opened(_before), Opened(_after), pairs, places, before, after,
+            unpaired, pictures, hiddenPairs, hiddenPictures, blurredPairs, blurredPictures, notAnswered);
+        Compose();
+
+        List<ComparerPicture> Row(IReadOnlyList<DatasetMedia> all)
+        {
+            var row = new List<ComparerPicture>(all.Count);
+            foreach (var media in all)
+            {
+                var isPaired = _set.IsPaired(media);
+                var verdict = VerdictOf(media);
+                if (isPaired) verdict = Worse(verdict, inPairs[media.Path]);
+                var isShown = verdict is ComparerVerdict.Safe or ComparerVerdict.NotChecked;
+                var isBlurred = verdict == ComparerVerdict.NotChecked;
+                if (isShown) row.Add(Picture(media, isBlurred));
+
+                // One that is on both sides counts once.
+                if (!counted.Add(media.Path)) continue;
+                if (isShown) pictures++;
+                if (isPaired) continue;
+
+                if (verdict == ComparerVerdict.Nsfw) hiddenPictures++;
+                else if (verdict == ComparerVerdict.NotAnswered) notAnswered++;
+                else
+                {
+                    unpaired++;
+                    if (isBlurred) blurredPictures++;
+                }
+            }
+
+            return row;
+        }
+
+        ComparerPicture Picture(DatasetMedia media, bool isBlurred) => new(media, _judge.PlaceOf(media), isBlurred, !_set.IsPaired(media));
+
+        ComparerOpened? Opened(Side? side) => side is null
+            ? null
+            : new ComparerOpened(side.Source, side.Read.Pictures.Count, mode == ContentMode.Sfw && side.Folder is { } folder && _judge.IsNsfw(folder));
+
+        void Note(DatasetMedia media, ComparerVerdict verdict) =>
+            inPairs[media.Path] = inPairs.TryGetValue(media.Path, out var other) && other < verdict ? other : verdict;
+
+        ComparerVerdict VerdictOf(DatasetMedia media)
+        {
+            if (mode == ContentMode.Nsfw) return ComparerVerdict.Safe;
+            if (verdicts.TryGetValue(media.Path, out var known)) return known;
+
+            var verdict = _judge.Judge(media, _known);
+            if (verdict == ComparerVerdict.NotChecked && _unblurred.Contains(media)) verdict = ComparerVerdict.Safe;
+            verdicts.Add(media.Path, verdict);
+            return verdict;
+        }
+    }
+
+    private static ComparerVerdict Worse(ComparerVerdict a, ComparerVerdict b) => a > b ? a : b;
+
+    /// <summary>The state from what is judged, the search and the stage. Judges anew when the content mode is another one.</summary>
+    private ComparerState Compose()
+    {
+        if (_judged is null || _judged.Mode != modes.Mode)
+        {
+            Judge();
+            return _state!;
+        }
+
+        var judged = _judged;
+        IReadOnlyList<ComparerPair> listed =
+            _search.Length == 0 ? judged.Pairs : [.. judged.Pairs.Where(p => IsFound(p.Before) || IsFound(p.After))];
+        var (before, after, isPair) = Shown(judged);
+        var shown = new ComparerPlace(before?.Media, after?.Media);
+        if (isPair) _lastPair = shown;
+
+        var state = new ComparerState
+        {
+            Mode = judged.Mode,
+            Before = judged.Before,
+            After = judged.After,
+            Pairs = judged.Pairs,
+            Listed = listed,
+            BeforePictures = Searched(judged.BeforePictures),
+            AfterPictures = Searched(judged.AfterPictures),
+            Unpaired = judged.Unpaired,
+            Pictures = judged.Pictures,
+            Videos = (_before?.Read.Videos ?? 0) + (ReferenceEquals(_before, _after) ? 0 : _after?.Read.Videos ?? 0),
+            HiddenPairs = judged.HiddenPairs,
+            HiddenPictures = judged.HiddenPictures,
+            BlurredPairs = judged.BlurredPairs,
+            BlurredPictures = judged.BlurredPictures,
+            NotAnswered = judged.NotAnswered,
+            Knowledge = _knowledge,
+            ShownBefore = before,
+            ShownAfter = after,
+            Index = isPair ? IndexIn(listed, shown) : -1,
+            IsPair = isPair,
+            CanAdd = before is not null && after is not null && !isPair && !ComparerPlace.IsSame(before.Media, after.Media),
+            ShowsAll = _wantsAll || (_set.Pairs.Count == 0 && (_before ?? _after) is not null),
+            HasPairs = _set.Pairs.Count > 0,
+            Search = _search,
+            IsReading = _isReading,
+            Notice = _notice,
+            Problem = _before?.IsUnread == true || _after?.IsUnread == true ? ComparerWords.LastLookText : null
+        };
+        Volatile.Write(ref _state, state);
+        return state;
+
+        bool IsFound(ComparerPicture picture) => GalleryArrange.Matches(picture.Media.Name, _search);
+
+        IReadOnlyList<ComparerPicture> Searched(IReadOnlyList<ComparerPicture> row) => _search.Length == 0 ? row : [.. row.Where(IsFound)];
+    }
+
+    /// <summary>
+    /// What is on the stage in this mode: what the user is at; when the mode hides it, the next pair it shows; without any pair the first two pictures.
+    /// </summary>
+    private (ComparerPicture? Before, ComparerPicture? After, bool IsPair) Shown(Judged judged)
+    {
+        var at = _at.Place;
+        var place = _set.IndexOf(at);
+        if (place < 0)
+        {
+            var (before, after) = (In(judged.BeforePictures, at.Before), In(judged.AfterPictures, at.After));
+            var isAllThere = (before is not null || at.Before is null) && (after is not null || at.After is null) && (before ?? after) is not null;
+            if (_set.Pairs.Count == 0)
+            {
+                before ??= judged.BeforePictures.FirstOrDefault(p => !ComparerPlace.IsSame(p.Media, after?.Media));
+                after ??= judged.AfterPictures.FirstOrDefault(p => !ComparerPlace.IsSame(p.Media, before?.Media));
+                isAllThere = true;
+            }
+
+            if (isAllThere)
+            {
+                // Judged as one, like a pair.
+                var isBlurred = before?.IsBlurred == true || after?.IsBlurred == true;
+                return (before is null ? null : before with { IsBlurred = isBlurred }, after is null ? null : after with { IsBlurred = isBlurred }, false);
+            }
+
+            place = Math.Max(0, _set.IndexOf(_lastPair));
+        }
+
+        if (judged.Pairs.Count == 0) return (null, null, false);
+
+        var next = judged.Places.TakeWhile(p => p < place).Count();
+        var pair = judged.Pairs[Math.Min(next, judged.Pairs.Count - 1)];
+        return (pair.Before, pair.After, true);
+
+        static ComparerPicture? In(IReadOnlyList<ComparerPicture> row, DatasetMedia? media) =>
+            media is null ? null : row.FirstOrDefault(p => ComparerPlace.IsSame(p.Media, media));
+    }
+
+    private static int IndexIn(IReadOnlyList<ComparerPair> pairs, ComparerPlace place)
+    {
+        for (var index = 0; index < pairs.Count; index++)
+        {
+            if (ComparerPlace.IsSame(pairs[index].Before.Media, place.Before) && ComparerPlace.IsSame(pairs[index].After.Media, place.After)) return index;
+        }
+
+        return -1;
+    }
+
+    private void SayWhatIsOpen()
+    {
+        var alone = new HashSet<string>(_set.Before.Concat(_set.After).Where(p => !_set.IsPaired(p)).Select(p => p.Path), StringComparer.OrdinalIgnoreCase);
+        logger.Info(
+            $"Image Comparer: {LogText.Count(_set.Pairs.Count, "pair", "pairs")}, {LogText.Count(alone.Count, "picture", "pictures")} without a partner",
+            $"Before: {Name(_before)}\nAfter: {Name(_after)}");
+
+        static string Name(Side? side) => side switch
+        {
+            null => "nothing",
+            { Folder: { } folder } => folder,
+            { Source: PicturesSource pictures } => LogText.List(pictures.Paths, 10) ?? "nothing",
+            _ => "nothing"
+        };
+    }
+
+    // ---------- what the others say ----------
+
+    /// <summary>The datasets as they were read last. A dataset folder that cannot be read says nothing new. Under the lock.</summary>
+    private bool TakeDatasets()
+    {
+        if (datasets.Current.Datasets is not { } now || ReferenceEquals(now, _datasets)) return false;
+
+        (_datasets, _judge) = (now, new ComparerJudge(now));
+        return true;
+    }
+
+    private void OnDatasetsChanged()
+    {
+        lock (_gate)
+        {
+            if (!_isShown || !TakeDatasets()) return;
+
+            Judge();
+        }
+
+        Raise();
+    }
+
+    /// <summary>
+    /// The library may know something else now. It is asked for as long as the page is there, in either mode, so that a switch to SFW needs no wait.
+    /// </summary>
+    private void AskTheLibrary()
+    {
+        int visit;
+        lock (_gate)
+        {
+            if (_disposed || !_isShown) return;
+            if (_asking)
+            {
+                _askAgain = true;
+                return;
+            }
+
+            _asking = true;
+            visit = _visit;
+        }
+
+        _ = Task.Run(() => AskTheLibraryAsync(visit));
+    }
+
+    private async Task AskTheLibraryAsync(int visit)
+    {
+        while (true)
+        {
+            var (state, known) = await GalleryKnowledgeReader.AskAsync(marks, database, static () => { }, (wait, ct) => RetryWait(wait, ct), _life.Token);
+            bool again;
+            lock (_gate)
+            {
+                // The page went meanwhile, and may be back already: that visit asks for itself.
+                if (_disposed || visit != _visit) return;
+
+                (_knowledge, _known) = (state, known);
+                Judge();
+                again = _askAgain;
+                (_asking, _askAgain) = (again, false);
+            }
+
+            Raise();
+            if (!again) return;
+        }
+    }
+
+    private void Raise()
+    {
+        if (!_disposed) Changed?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        Hide();
+        lock (_gate) _disposed = true;
+        _life.Cancel();
+    }
+}

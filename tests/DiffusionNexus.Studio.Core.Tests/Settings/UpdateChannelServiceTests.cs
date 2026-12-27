@@ -210,6 +210,9 @@ public class UpdateChannelServiceTests
         public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the LoRA Viewer's sort order.");
 
+        public Task SaveComparerViewAsync(DiffusionNexus.Studio.Core.Comparing.CompareLayout layout, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the Image Comparer's view.");
+
         public Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the Gallery's layout.");
 

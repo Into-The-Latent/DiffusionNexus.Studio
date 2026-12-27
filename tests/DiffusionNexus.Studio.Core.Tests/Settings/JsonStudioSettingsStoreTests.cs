@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
@@ -1018,6 +1019,47 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         await save.Should().ThrowAsync<InvalidDataException>();
         File.ReadAllText(SettingsPath).Should().Be(content);
+    }
+
+    // ---------- the Image Comparer's view (#113) ----------
+
+    [Theory]
+    [InlineData(CompareLayout.Slider)]
+    [InlineData(CompareLayout.SideBySide)]
+    public async Task ComparerView_round_trips(CompareLayout layout)
+    {
+        WriteFile("{\"channel\":\"Nope\"}");
+
+        await Store().SaveComparerViewAsync(layout);
+
+        (await Store().LoadAsync()).Settings.ComparerView.Should().Be(layout);
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["comparerView"]!.GetValue<string>().Should().Be(layout.ToString());
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":\"Preview\"}")]
+    [InlineData("{\"channel\":\"Preview\",\"comparerView\":\"Difference\"}")]
+    [InlineData("{\"channel\":\"Preview\",\"comparerView\":1}")]
+    public async Task ComparerView_missing_or_unusable_loads_slider_without_reset(string content)
+    {
+        WriteFile(content);
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.ComparerView.Should().Be(CompareLayout.Slider);
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveComparerView_never_replaces_an_unusable_file()
+    {
+        WriteFile("[]");
+
+        await FluentActions.Awaiting(() => Store().SaveComparerViewAsync(CompareLayout.SideBySide)).Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be("[]");
     }
 
     // ---------- the Gallery's toolbar (#76) ----------

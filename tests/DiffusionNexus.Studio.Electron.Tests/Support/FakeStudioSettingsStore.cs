@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
@@ -132,6 +133,19 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
 
         SavedLayouts.Add(layout);
         Settings = Settings with { GalleryLayout = layout };
+    }
+
+    /// <summary>Every view of the Image Comparer saved, in order.</summary>
+    public List<CompareLayout> SavedComparerViews { get; } = [];
+
+    public Task SaveComparerViewAsync(CompareLayout layout, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            return Task.FromException(SaveError);
+
+        SavedComparerViews.Add(layout);
+        Settings = Settings with { ComparerView = layout };
+        return Task.CompletedTask;
     }
 
     /// <summary>What the Gallery's toolbar held at each save, in order.</summary>

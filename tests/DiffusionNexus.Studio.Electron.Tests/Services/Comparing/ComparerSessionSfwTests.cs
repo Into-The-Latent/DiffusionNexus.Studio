@@ -1,0 +1,278 @@
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Data.Store;
+using DiffusionNexus.Studio.Electron.Services.Comparing;
+using DiffusionNexus.Studio.Electron.Services.Gallery;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Services.Comparing;
+
+/// <summary>What the Image Comparer shows in SFW mode (#113): a pair is judged as one, by the rules the datasets and the Gallery have.</summary>
+public sealed class ComparerSessionSfwTests : IDisposable
+{
+    private readonly ComparerBench _bench = new(ContentMode.Sfw);
+
+    private ComparerSession Session => _bench.Session;
+
+    private ComparerState State => _bench.State;
+
+    private static ComparerSide Before => ComparerSide.Before;
+
+    private static ComparerSide After => ComparerSide.After;
+
+    public void Dispose() => _bench.Dispose();
+
+    /// <summary>The page is there, and the library has answered.</summary>
+    private async Task ShowAsync()
+    {
+        await Session.ShowAsync();
+        await Known();
+    }
+
+    private Task Known() => Wait.Until(() => State.Knowledge.IsKnown, "the library's answer");
+
+    private async Task<string> SafeFolderAsync(string name, params string[] names)
+    {
+        var folder = _bench.Folder(name, names);
+        foreach (var file in Directory.GetFiles(folder)) _bench.Marks.Mark(file, isNsfw: false);
+        await ShowAsync();
+        return folder;
+    }
+
+    // ---------- datasets ----------
+
+    [Fact]
+    public async Task ADatasetsPictures_FollowTheirVersion_AndNeedNoLibrary()
+    {
+        _bench.Database.Status = DatabaseStatus.Unavailable;
+        _bench.Version("P", 1, "a").Version("P", 2, "a");
+
+        await Session.ShowAsync();
+        await Session.ChooseDatasetAsync(Before, "P");
+
+        _bench.Pairs.Should().Be("a>a");
+        State.Pairs[0].IsBlurred.Should().BeFalse();
+        (State.HiddenPairs, State.NotAnswered, State.BlurredPairs).Should().Be((0, 0, 0));
+        _bench.Marks.Reads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task HiddenVersions_AreNeverTheFirstChoice()
+    {
+        _bench.Version("P", 1, "a").Version("P", 2, "a").Version("P", 3, "a").Version("P", 4, "a");
+        _bench.Files.Settings("P", """{ "VersionNsfwFlags": { "2": true, "4": true }, "VersionBranchedFrom": { "3": 2 } }""");
+
+        await Session.ChooseDatasetAsync(Before, "P");
+
+        State.Before!.Source.Should().Be(new DatasetSource("P", 1));
+        State.After!.Source.Should().Be(new DatasetSource("P", 3));
+    }
+
+    // Review Focus 2.
+    [Fact]
+    public async Task SwitchingToSfw_HidesAnNsfwVersion_AndTheWayBackShowsTheSamePair()
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        _bench.Version("P", 1, "a", "b", "lonely").Version("P", 2, "a", "b");
+        _bench.Files.Settings("P", """{ "VersionNsfwFlags": { "2": true } }""");
+        await Session.ShowAsync();
+        await Session.ChooseDatasetAsync(Before, "P");
+        Session.Step(CompareStep.Next);
+
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+
+        State.Pairs.Should().BeEmpty();
+        State.HiddenPairs.Should().Be(2);
+        _bench.Stage.Should().Be("- > -");
+        State.After!.IsHidden.Should().BeTrue();
+        State.Before!.IsHidden.Should().BeFalse();
+        // What is only in hidden pairs shows the same subject.
+        _bench.BeforeRow.Should().Be("lonely?");
+        _bench.AfterRow.Should().BeEmpty();
+        State.ShowsAll.Should().BeFalse();
+
+        await _bench.Mode.SetModeAsync(ContentMode.Nsfw);
+        _bench.Stage.Should().Be("P V1/b > P V2/b");
+        State.Index.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task TheFolderOfAnNsfwVersion_IsNsfw_HoweverItGotHere()
+    {
+        _bench.Version("P", 1, "a", "a_upscaled", "b");
+        _bench.Files.Settings("P", """{ "VersionNsfwFlags": { "1": true } }""");
+        var folder = _bench.Files.PathOf("P", "V1");
+        foreach (var file in Directory.GetFiles(folder)) _bench.Marks.Mark(file, isNsfw: false);
+        await ShowOnce();
+
+        await Session.ChooseFolderAsync(Before, folder);
+
+        State.Pairs.Should().BeEmpty();
+        (State.HiddenPairs, State.HiddenPictures).Should().Be((1, 1));
+        State.Before!.IsHidden.Should().BeTrue();
+        _bench.Stage.Should().Be("- > -");
+    }
+
+    private Task ShowOnce() => Session.ShowAsync();
+
+    [Fact]
+    public async Task AVersionThatIsMarkedMeanwhile_IsHidden()
+    {
+        _bench.Version("P", 1, "a").Version("P", 2, "a");
+        await Session.ShowAsync();
+        await Session.ChooseDatasetAsync(Before, "P");
+        _bench.Files.Settings("P", """{ "VersionNsfwFlags": { "1": true } }""");
+
+        await _bench.Datasets.RefreshAsync();
+
+        await Wait.Until(() => State.HiddenPairs == 1, "the list's change");
+        State.Pairs.Should().BeEmpty();
+    }
+
+    // ---------- everything else: the Gallery's rule ----------
+
+    [Fact]
+    public async Task APair_IsHiddenWhenOneIsNsfw_ByMarkOrRating()
+    {
+        var folder = await SafeFolderAsync("one", "a", "a_upscaled", "b", "b_upscaled", "c", "c_upscaled");
+        _bench.Marks.Mark(Path.Combine(folder, "a_upscaled.png"), isNsfw: true);
+        await _bench.Marks.SetMarkAsync([Path.Combine(folder, "b.png")], null);
+        _bench.Marks.Rate(Path.Combine(folder, "b.png"), "explicit");
+        _bench.Marks.RaiseChanged();
+
+        await Session.ChooseFolderAsync(Before, folder);
+        await Wait.Until(() => State.HiddenPairs == 2, "the marks");
+
+        _bench.Pairs.Should().Be("c>c_upscaled");
+        _bench.Stage.Should().Be("one/c > one/c_upscaled");
+        _bench.BeforeRow.Should().Be("c, c_upscaled");
+        State.HiddenPictures.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task APair_IsBlurredWhenOneIsNotChecked_UntilTheUserWantsToSeeIt()
+    {
+        var folder = await SafeFolderAsync("one", "a", "b", "b_upscaled", "c", "c_upscaled");
+        await _bench.Marks.SetMarkAsync([Path.Combine(folder, "a.png"), Path.Combine(folder, "b.png"), Path.Combine(folder, "c_upscaled.png")], null);
+
+        await Session.ChooseFolderAsync(Before, folder);
+        await Wait.Until(() => State.BlurredPairs == 2, "the marks");
+
+        State.BlurredPictures.Should().Be(1);
+        State.ShownBefore!.IsBlurred.Should().BeTrue();
+        State.ShownAfter!.IsBlurred.Should().BeTrue();
+        State.BeforePictures.Should().OnlyContain(p => p.IsBlurred);
+
+        Session.Unblur();
+        State.ShownBefore!.IsBlurred.Should().BeFalse();
+        State.ShownAfter!.IsBlurred.Should().BeFalse();
+        (State.BlurredPairs, State.BlurredPictures).Should().Be((1, 1));
+
+        Session.UnblurAll();
+        (State.BlurredPairs, State.BlurredPictures).Should().Be((0, 0));
+        await _bench.Mode.SetModeAsync(ContentMode.Nsfw);
+        await _bench.Mode.SetModeAsync(ContentMode.Sfw);
+        State.BlurredPairs.Should().Be(0);
+    }
+
+    // Review Focus 1, the second half.
+    [Fact]
+    public async Task AnUnblurredPictureThatIsReplaced_IsBlurredAgain()
+    {
+        await Session.ShowAsync();
+        var folder = _bench.Folder("one", "a", "a_upscaled");
+        await Session.ChooseFolderAsync(Before, folder);
+        await Known();
+        Session.UnblurAll();
+        State.Pairs[0].IsBlurred.Should().BeFalse();
+
+        File.SetLastWriteTimeUtc(Path.Combine(folder, "a_upscaled.png"), new DateTime(2026, 5, 5, 0, 0, 0, DateTimeKind.Utc));
+        await Session.RefreshAsync();
+
+        State.Pairs[0].IsBlurred.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ByHand_TwoPicturesAreJudgedAsOne()
+    {
+        var folder = await SafeFolderAsync("one", "a", "b");
+        await _bench.Marks.SetMarkAsync([Path.Combine(folder, "b.png")], null);
+
+        await Session.ChooseFolderAsync(Before, folder);
+        await Wait.Until(() => State.BlurredPictures == 1, "the marks");
+
+        _bench.Stage.Should().Be("one/a > one/b");
+        State.ShownBefore!.IsBlurred.Should().BeTrue();
+        State.ShownAfter!.IsBlurred.Should().BeTrue();
+        Session.Unblur();
+        State.ShownBefore!.IsBlurred.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WhileTheLibraryOpens_NothingThatNeedsItIsShown()
+    {
+        _bench.Database.Status = DatabaseStatus.Opening;
+        await Session.ShowAsync();
+        await Session.ChooseFolderAsync(Before, _bench.Folder("one", "a", "a_upscaled", "b"));
+
+        State.Pairs.Should().BeEmpty();
+        State.NotAnswered.Should().Be(2);
+        State.Knowledge.Status.Should().Be(GalleryKnowledgeStatus.Opening);
+        _bench.Stage.Should().Be("- > -");
+        _bench.BeforeRow.Should().BeEmpty();
+
+        _bench.Database.SetStatus(DatabaseStatus.Ready);
+        await Known();
+        _bench.Pairs.Should().Be("a>a_upscaled");
+        State.NotAnswered.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AMarkThatWasMadeWhileThePageWasAway_CountsAtOnce()
+    {
+        var folder = await SafeFolderAsync("one", "a", "a_upscaled");
+        await Session.ChooseFolderAsync(Before, folder);
+        await Wait.Until(() => State.Pairs.Count == 1, "the marks");
+
+        Session.Hide();
+        await _bench.Marks.SetMarkAsync([Path.Combine(folder, "a.png")], true);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _bench.Marks.ReadGate = gate.Task;
+        var back = Session.ShowAsync();
+
+        State.Pairs.Should().BeEmpty();
+        gate.SetResult();
+        await back;
+        await Wait.Until(() => State.HiddenPairs == 1, "the mark");
+    }
+
+    [Fact]
+    public async Task InNsfwMode_NothingIsHiddenOrBlurred_AndASwitchNeedsNoWait()
+    {
+        _bench.Mode.Mode = ContentMode.Nsfw;
+        var folder = _bench.Folder("one", "a", "a_upscaled", "b", "b_upscaled");
+        _bench.Marks.Mark(Path.Combine(folder, "a.png"), isNsfw: true);
+        await Session.ShowAsync();
+        await Session.ChooseFolderAsync(Before, folder);
+        State.Pairs.Should().HaveCount(2).And.OnlyContain(p => !p.IsBlurred);
+        await Known();
+
+        _bench.Mode.Mode = ContentMode.Sfw;
+
+        _bench.Pairs.Should().Be("b>b_upscaled");
+        (State.HiddenPairs, State.BlurredPairs).Should().Be((1, 1));
+    }
+
+    [Fact]
+    public async Task Hide_LetsGoOfEverything()
+    {
+        await Session.ShowAsync();
+        _bench.Marks.Listeners.Should().Be(1);
+
+        Session.Hide();
+
+        _bench.Marks.Listeners.Should().Be(0);
+        _bench.Database.ChangedSubscribers.Should().Be(0);
+    }
+}
