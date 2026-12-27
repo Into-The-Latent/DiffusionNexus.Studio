@@ -203,9 +203,9 @@ Built on 2026-12-27 as designed (#113, plan `docs/superpowers/plans/2026-12-27-i
   in it. A sentence that sends the user to it names the way there.
 - **Auto-hide:** a narrow edge stays below the tools. The strip slides up when the mouse has been at that edge, or at the window's footer below it, for 0.12 s, and goes 0.4 s after
   the mouse has left it and the tools, which go up with it. It lies over the pictures: they keep their size and place. A mouse that uses the tools, passes by or drags the slider
-  opens nothing. Tab reaches the edge and opens it as well.
+  opens nothing. Tab reaches the edge and opens it as well, and it goes when the keys go elsewhere. Opened by "Pairs" or "All pictures" it waits 1.5 s for the mouse.
 
-Checked in headless Edge against the running app with made-up pictures, 196 points at 1,000 × 650 and 1,400 × 860: an upscale lies on its original, to within 0.2 px, in Fit, Fill,
+Checked in headless Edge against the running app with made-up pictures, 222 points at 1,000 × 650 and 1,400 × 860: an upscale lies on its original, to within 0.2 px, in Fit, Fill,
 1:1 and zoomed; the point under the pointer stays; 11 steps without one empty frame; nothing of a hidden pair after the switch to SFW mode, and no unchecked picture sharp for
 one frame; nothing overlaps. A step in a strip of 2,000 pairs took 41 to 81 ms, the check's own wait of up to 50 ms included, with fewer than 60 tiles drawn.
 Then once in the real window, on a data folder of its own: menu, dataset, steps, slider, wheel, a dropped folder, two dropped files on the right half, the folder dialog, "Send To…"

@@ -102,7 +102,8 @@ public sealed class ComparerSession(
     private bool _settingsRead;
     private bool _layoutChosen;
     private bool _barChosen;
-    private int _saves;
+    private readonly SavedChoice _layoutSave = new();
+    private readonly SavedChoice _barSave = new();
 
     private readonly CancellationTokenSource _life = new();
 
@@ -131,8 +132,8 @@ public sealed class ComparerSession(
     /// <summary>What the bar of pictures below the stage does. Only the user changes it.</summary>
     public CompareBar Bar { get; private set; }
 
-    /// <summary>Why what was chosen last, the layout or the bar, could not be saved; null when it was.</summary>
-    public string? LayoutProblem { get; private set; }
+    /// <summary>Why the layout or the bar that was chosen could not be saved; null when both were.</summary>
+    public string? LayoutProblem => _layoutSave.Problem ?? _barSave.Problem;
 
     /// <summary>How large the pictures are before anybody zooms: this window's, never saved.</summary>
     public CompareFit Fit { get; set; }
@@ -209,7 +210,7 @@ public sealed class ComparerSession(
         if (Layout == layout) return;
 
         Layout = layout;
-        await SaveAsync(settings.SaveComparerViewAsync(layout, CancellationToken.None));
+        await SaveAsync(_layoutSave, settings.SaveComparerViewAsync(layout, CancellationToken.None));
     }
 
     /// <summary>Shows the bar of pictures below the stage, hides it, or lets it hide itself. What is on the stage stays, and the arrows go through the same pairs.</summary>
@@ -219,12 +220,12 @@ public sealed class ComparerSession(
         if (Bar == bar) return;
 
         Bar = bar;
-        await SaveAsync(settings.SaveComparerBarAsync(bar, CancellationToken.None));
+        await SaveAsync(_barSave, settings.SaveComparerBarAsync(bar, CancellationToken.None));
     }
 
-    private async Task SaveAsync(Task saving)
+    private async Task SaveAsync(SavedChoice choice, Task saving)
     {
-        var save = ++_saves;
+        var save = ++choice.Saves;
         string? problem = null;
         try
         {
@@ -236,10 +237,18 @@ public sealed class ComparerSession(
         }
 
         // The last choice is the one that counts.
-        if (save != _saves || problem == LayoutProblem) return;
+        if (save != choice.Saves || problem == choice.Problem) return;
 
-        LayoutProblem = problem;
+        choice.Problem = problem;
         Raise();
+    }
+
+    // The layout and the bar are two settings: one that was saved says nothing about the other.
+    private sealed class SavedChoice
+    {
+        public int Saves { get; set; }
+
+        public string? Problem { get; set; }
     }
 
     // ---------- the sources ----------

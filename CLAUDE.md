@@ -105,7 +105,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **`wwwroot/shell.js` is the pages' only JavaScript file** (Electron's main process has `ElectronHostHook/`, #81)**:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
   a tile into view, keeping a list's scroll place per window (`keepScroll`: Browse Civitai, Recipes, Gallery), measuring a windowed
-  grid (#74), dropped files, the Image Comparer's stage and rows (#113), a dialog's
+  grid (#74), dropped files, the Image Comparer's stage, rows and self-hiding bar (#113), a dialog's
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
@@ -1031,7 +1031,8 @@ index file, and reading writes nothing into them.
     (`ComparerWords`). A search is said also while the bar is away, because it narrows what the arrows go through.
   - **Auto-hide** (`ComparerTray`, `compareTray` in `shell.js`): the bar slides up over the stage and takes the tools with it, so **the pictures never change their size for it**.
     It opens at its edge and at the window's footer below it, where a thrown mouse ends, not at the tools, which are used all the time. The script alone writes `data-open` and
-    `--cmp-rise`, and hears no mouse while a button is held: a slider that is dragged to the edge opens nothing. Tab opens it too.
+    `--cmp-rise`, and hears no mouse while a button is held: a slider that is dragged to the edge opens nothing. Tab opens it too, and the focus closes it only while
+    the mouse is not at it: the stage takes the focus from every button that is clicked.
 - **Sent here:** "Send To… → Comparer" in the bars of the Gallery and of a dataset's Images step, and in the viewer of both (`Destinations.ToComparer`). One picture is enough:
   its partner is looked for in the version its own was made from, then in its own folder. Videos are left out and counted, and so are files that
   are gone or cannot be read; their names go to the Console.

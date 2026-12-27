@@ -808,4 +808,19 @@ public sealed class ComparerSessionTests : IDisposable
         Session.Bar.Should().Be(CompareBar.AutoHide);
         Session.LayoutProblem.Should().Be("The view could not be saved: The file is held.");
     }
+
+    // They are two settings: one that was saved says nothing about the other.
+    [Fact]
+    public async Task WhatCouldNotBeSaved_IsSaidUntilItIs()
+    {
+        _bench.Settings.SaveError = new IOException("The file is held.");
+        await Session.SetLayoutAsync(CompareLayout.SideBySide);
+        _bench.Settings.SaveError = null;
+
+        await Session.SetBarAsync(CompareBar.AutoHide);
+
+        Session.LayoutProblem.Should().Be("The view could not be saved: The file is held.", "the layout is still not saved");
+        await Session.SetLayoutAsync(CompareLayout.Slider);
+        Session.LayoutProblem.Should().BeNull();
+    }
 }

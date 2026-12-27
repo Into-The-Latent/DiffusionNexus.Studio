@@ -6,7 +6,7 @@
 //                                itself (C#) selects all its tiles;
 //   End inside a windowed grid   jumps to its last tile (windowGrid).
 // And what C# cannot do: scroll a marked row or a tile into view, keep a list's place, follow the console's end, and find out which files were
-// dropped, and lay the Image Comparer's two pictures over each other under the mouse (compareStage).
+// dropped, lay the Image Comparer's two pictures over each other under the mouse (compareStage), and let its bar hide itself (compareTray).
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
 window.dnShell = (() => {
     let handler = null;
@@ -536,7 +536,7 @@ window.dnShell = (() => {
     // It opens a moment after the mouse came to the lower edge, so that one passing by does not open it, and stays a little longer than the mouse, which may leave it
     // by mistake. data-open and --cmp-rise are written here alone.
     const trays = new Map();
-    const trayOpensAfter = 120, trayClosesAfter = 400;
+    const trayOpensAfter = 120, trayClosesAfter = 400, trayAskedForStays = 1500;
 
     const listenToTray = root => {
         const area = root.closest('.cmp-content'), strip = root.querySelector('.cmp-strip');
@@ -547,12 +547,15 @@ window.dnShell = (() => {
         };
 
         let timer = 0, wanted = false;
+        // The mouse, or the finger that tapped last, is at it. And when the user asked for it with one of the tools: 0 once the mouse or the keys have been at it since.
+        let isAtIt = false, askedAt = 0;
         const isOpen = () => root.hasAttribute('data-open');
         // How far the tools go up: they stand on the bar.
         const measure = () => area.style.setProperty('--cmp-rise', `${Math.max(0, strip.offsetHeight - root.offsetHeight)}px`);
         const set = open => {
             clearTimeout(timer);
             wanted = open;
+            askedAt = 0;
             measure();
             root.toggleAttribute('data-open', open);
         };
@@ -575,18 +578,42 @@ window.dnShell = (() => {
         };
         // Whoever came with Tab is in it without a mouse.
         const hasKeys = () => !!root.querySelector(':focus-visible');
+        // "Pairs" has one row where "All pictures" has two: the tools drop away from under the mouse that clicked, and it needs the time to follow them.
+        const leave = () => want(false, askedAt ? trayAskedForStays : trayClosesAfter);
+        const ask = () => {
+            set(true);
+            askedAt = performance.now();
+        };
 
         on(document, 'pointermove', e => {
             // Something is being dragged: the slider, the picture, the bar's scroll box.
             if (e.pointerType === 'touch' || e.buttons) return;
-            const near = isNear(e) || hasKeys();
-            want(near, near ? trayOpensAfter : trayClosesAfter);
+            isAtIt = isNear(e);
+            // Not while the tools are still on their way.
+            if (isAtIt && performance.now() - askedAt > 300) askedAt = 0;
+            if (isAtIt || hasKeys()) want(true, trayOpensAfter);
+            else leave();
         });
-        on(document.documentElement, 'pointerleave', () => { if (!hasKeys()) want(false, trayClosesAfter); });
-        on(document, 'pointerdown', e => { if (isOpen() && !isNear(e)) set(false); });
+        on(document.documentElement, 'pointerleave', e => {
+            // A finger that is lifted leaves as well; what it tapped is still meant.
+            if (e.pointerType === 'touch') return;
+            isAtIt = false;
+            if (!hasKeys()) leave();
+        });
+        on(document, 'pointerdown', e => {
+            isAtIt = isNear(e);
+            if (isOpen() && !isAtIt) set(false);
+        });
         on(root.querySelector('.cmp-grip'), 'click', () => set(true));
-        on(root, 'focusin', e => { if (e.target.matches(':focus-visible')) set(true); });
-        on(root, 'focusout', e => { if (!root.contains(e.relatedTarget)) want(false, trayClosesAfter); });
+        // The focus opens and closes it for the keys alone: the stage takes it from whatever is clicked with the mouse.
+        on(document, 'focusin', e => {
+            if (root.contains(e.target)) {
+                if (e.target.matches(':focus-visible')) set(true);
+            } else if (isOpen() && !isAtIt && !e.target.closest('.cmp-tools')) {
+                leave();
+            }
+        });
+        on(root, 'focusout', e => { if (!isAtIt && !root.contains(e.relatedTarget)) leave(); });
 
         // Two rows are higher than one.
         const sizes = new ResizeObserver(measure);
@@ -596,7 +623,7 @@ window.dnShell = (() => {
             sizes.disconnect();
             area.style.removeProperty('--cmp-rise');
         });
-        return { set, undo };
+        return { ask, undo };
     };
 
     const dropAreas = new Map();
@@ -913,7 +940,7 @@ window.dnShell = (() => {
         // The user asked for what is in it.
         compareTrayOpen(root) {
             const tray = trays.get(root);
-            if (tray) tray.set(true);
+            if (tray) tray.ask();
         },
 
         uncompareTray(root) {
