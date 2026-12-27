@@ -1865,6 +1865,10 @@ state under one lock and remembers a version reported finished since the last "c
 Events that are a network round trip apart ("checking" and its answer) are taken to come in order. A progress tick handled after the
 error that ended its download still brings "Downloading" back; the next check ends that.
 
+**After a channel switch an answer counts only once "checking" came since the switch** (#116, the installer's PR #85): a check given up on
+after 90 s runs on in electron-updater, which hands it to the next check without a "checking". Its answer is the old channel's; it ends the
+waiting check's turn and nothing more.
+
 Rules: no update deadlock (a check never blocks startup or the page), no downgrade.
 
 ## Licences
