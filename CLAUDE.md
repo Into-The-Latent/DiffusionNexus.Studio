@@ -1052,13 +1052,15 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   (`Assets/Catalog`, embedded): `Scripts/Update-CatalogSeed.ps1` replaces it, `Test-CatalogSeed.ps1` stops a release whose catalog lacks the entry.
   `DIFFUSIONNEXUS_CATALOG_PATH` names a checkout for a try; `tests/DiffusionNexus.Studio.Engine.Tests/TestData/Catalog` is a complete small one.
 - **The installation is the Installer SDK's** (`IEngineSdk`), in seven steps the user sees (`EngineInstaller.StepNames`). The caption model is fetched by Studio's
-  own queue, like every other file. The step under way is written into `studio-engine.json` in the engine's folder **before** it begins: whatever
+  own queue, like every other file; its key names the engine's folder, because the queue has one job for a key and that one keeps its folder, and a removal
+  takes the jobs out of the list first (`ICaptionModel.ForgetAsync`). The step under way is written into `studio-engine.json` in the engine's folder **before** it begins: whatever
   ends Studio, the next start knows where it was. An engine counts as installed only after it has written a test caption.
 - **Who may delete:** `EngineRemoval` alone, and only a folder with Studio's note in it, never a drive. It renames first, so Windows refuses all or
-  nothing. Links are never followed. This is the one place that deletes for good without the recycle bin: gigabytes of packages, after a dialog that names them.
+  nothing. Links are never followed: a link in the folder, or a part of the engine that is one, is removed itself. This is the one place that deletes for good without the recycle bin: gigabytes of packages, after a dialog that names them.
 - **Processes:** every program Studio starts for it is in `ChildProcesses` (a job object): it ends with Studio, also after a crash. Exceptions are the setup
   programs of Git and of Microsoft's runtime, which must not be killed halfway. The engine starts when something needs it (`IEngineProcess.NeedAsync`), listens on
-  127.0.0.1 on a free port that is never 8188, and is stopped after 10 minutes without work. One the user stopped is not started again by a run.
+  127.0.0.1 on a free port that is never 8188, and is stopped after 10 minutes without work. One the user stopped is not started again by a run, nor by
+  anything that only cleans up (`IEngineProcess.Running` instead of `NeedAsync`). Waiting counts by steps with an upper limit each: a PC that slept has not waited.
 - **Resolving a service starts nothing.** `StartAsync` in `Program.cs` only looks whether there is an engine.
 - **Captions:** one run in the whole app, one picture one job.
   - **What the user typed wins, always:** a text is saved with `DatasetEditor.SaveCaptionIfStillAsync`, which writes only when the file still holds what it

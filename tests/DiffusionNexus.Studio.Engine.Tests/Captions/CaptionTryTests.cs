@@ -128,6 +128,71 @@ public sealed class CaptionTryTests : IDisposable
         (await _bench.Writer.TooFullAsync()).Should().BeNull();
     }
 
+    // "Write captions" closes the dialog, and this asks for the model to be taken out: the card is about to be free.
+    [Fact]
+    public async Task A_model_that_is_just_leaving_the_card_is_no_reason_to_ask_either()
+    {
+        await TryAsync(_bench.Picture("a.png"), CaptionBench.Wish);
+        _bench.HoldsTheModel = true;
+        _bench.Memory.Answer = new CardMemory(Gigabyte, []);
+        _bench.Writer.DoneTrying();
+        await _bench.Pass(() => _bench.Process.Comfy.Queued.Count == 2, "the model to be taken out");
+
+        var asking = _bench.Writer.TooFullAsync();
+        asking.IsCompleted.Should().BeFalse();
+        _bench.Memory.Answer = new CardMemory(12 * Gigabyte, []);
+        _bench.HoldsTheModel = false;
+        await _bench.Pass(() => asking.IsCompleted, "the answer");
+
+        (await asking).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_model_that_does_not_leave_the_card_keeps_nobody_waiting()
+    {
+        await TryAsync(_bench.Picture("a.png"), CaptionBench.Wish);
+        _bench.HoldsTheModel = true;
+        _bench.Memory.Answer = new CardMemory(Gigabyte, []);
+        _bench.Writer.DoneTrying();
+        await _bench.Pass(() => _bench.Process.Comfy.Queued.Count == 2, "the model to be taken out");
+        var since = _bench.Clock.GetUtcNow();
+
+        var asking = _bench.Writer.TooFullAsync();
+        await _bench.Pass(() => asking.IsCompleted, "the answer");
+
+        (await asking).Should().NotBeNull();
+        (_bench.Clock.GetUtcNow() - since).Should().BeLessThan(TimeSpan.FromSeconds(20));
+        _bench.HoldsTheModel = false;
+        await _bench.Pass(() => _bench.Process.Works == 0, "the end");
+    }
+
+    [Fact]
+    public async Task A_try_that_cannot_hand_its_picture_over_says_so_and_is_an_error()
+    {
+        _bench.Pictures.Fails = new EngineProblemException("The pictures cannot be handed to the engine.", "The disk is full.");
+
+        var trying = () => TryAsync(_bench.Picture("a.png"), CaptionBench.Wish);
+
+        (await trying.Should().ThrowAsync<CaptionException>()).WithMessage("The pictures cannot be handed to the engine.");
+        var line = _bench.Log.Line("Trying a caption on one picture: failed after *");
+        line.Level.Should().Be(LineLevel.Error);
+        line.Detail.Should().Contain("The disk is full.");
+    }
+
+    [Fact]
+    public async Task A_try_with_an_engine_that_is_gone_says_that()
+    {
+        Directory.Delete(_bench.Engine.Current.Folder!, true);
+        _bench.Engine.OnLook = () => _bench.Engine.Current = _bench.Engine.Current with
+        {
+            Stage = EngineStage.FolderGone, Installed = null, Problem = "The engine's folder cannot be found.",
+        };
+
+        var trying = () => TryAsync(_bench.Picture("a.png"), CaptionBench.Wish);
+
+        (await trying.Should().ThrowAsync<CaptionException>()).WithMessage("The engine's folder cannot be found.");
+    }
+
     [Fact]
     public async Task What_the_engine_holds_itself_after_a_try_is_no_reason_to_ask()
     {

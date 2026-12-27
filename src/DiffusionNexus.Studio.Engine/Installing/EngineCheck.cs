@@ -109,15 +109,19 @@ internal sealed class EngineCheck
         if (chosen is null)
         {
             if (_preset is null) return NewIn(BestDrive());
-            return EngineFolder.HoldsSomething(_preset) ? NewIn(Path.GetDirectoryName(_preset)!) : _preset;
+            return IsNoRoom(_preset) ? NewIn(Path.GetDirectoryName(_preset)!) : _preset;
         }
 
         chosen = chosen.Trim();
         if (ProblemOf(chosen) == NotAFolder) return chosen;
 
         var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(chosen));
-        return Path.GetPathRoot(folder) == folder || EngineFolder.HoldsSomething(folder) ? NewIn(folder) : folder;
+        return Path.GetPathRoot(folder) == folder || IsNoRoom(folder) ? NewIn(folder) : folder;
     }
+
+    // The SDK takes a folder named ComfyUI for ComfyUI's own and installs beside it.
+    private static bool IsNoRoom(string folder) =>
+        EngineFolder.HoldsSomething(folder) || Path.GetFileName(folder).Equals("ComfyUI", StringComparison.OrdinalIgnoreCase);
 
     private static string NewIn(string parent)
     {

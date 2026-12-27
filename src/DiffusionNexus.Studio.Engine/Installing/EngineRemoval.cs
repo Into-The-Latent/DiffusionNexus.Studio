@@ -12,7 +12,7 @@ namespace DiffusionNexus.Studio.Engine.Installing;
 /// Deletes an engine's folder. Only one with Studio's note in it, and never a drive. It is renamed first: Windows refuses that when a program has a file in
 /// it open, and then nothing is deleted at all.
 /// </summary>
-internal sealed partial class EngineRemoval(IEngineSdk sdk, TimeProvider clock, ILogger<EngineRemoval>? logger = null)
+internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model, TimeProvider clock, ILogger<EngineRemoval>? logger = null)
 {
     internal const string NotStudios = "This folder is not one of Studio's. Nothing was deleted.";
     internal const string IsHeld = "Another program uses a file in the engine's folder. Nothing was deleted; the Console says which file.";
@@ -28,13 +28,17 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, TimeProvider clock, 
         return await Task.Run(() =>
         {
             var packs = entry is null ? null : EngineFolder.NodePacksOf(entry).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var models = EngineFolder.Models(folder) + Path.DirectorySeparatorChar;
+            var models = EngineFolder.Models(folder);
+            List<string> fetched = entry is null ? [] : [.. CaptionModel.FileNames(entry)];
+
+            // An older entry may have had another model.
+            if (EngineNote.Read(folder)?.ModelFiles is { } known) fetched.AddRange([Path.GetFileName(known.Model), Path.GetFileName(known.Projector)]);
             long parts = 0, model = 0, others = 0;
             var count = 0;
             foreach (var file in EngineFolder.Files(folder))
             {
                 ct.ThrowIfCancellationRequested();
-                if (file.FullName.StartsWith(models, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(file.DirectoryName, models, StringComparison.OrdinalIgnoreCase) && CaptionModel.IsFetched(file.Name, fetched))
                 {
                     model += file.Length;
                 }
@@ -93,6 +97,8 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, TimeProvider clock, 
         var step = _log.Step("Uninstalling the engine", folder, clock);
         try
         {
+            // A download that runs has its file open, and one that waits would fill the folder again.
+            await model.ForgetAsync(folder, ct).ConfigureAwait(false);
             var bytes = await Task.Run(() => EngineFolder.Measure(folder, ct), ct).ConfigureAwait(false);
             var away = AwayOf(folder);
             try

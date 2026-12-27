@@ -543,12 +543,14 @@ else
 
     private async Task TakeBackAsync()
     {
-        var (back, kept) = await Writer.TakeBackAsync();
-        Say(CaptionWords.TakenBack(back, kept));
+        var done = await Writer.TakeBackAsync();
+        Say(CaptionWords.TakenBack(done));
 
         // The texts from before must be in the boxes before the run is forgotten.
         if (!_disposed) TakeRun();
-        Writer.Dismiss();
+
+        // What did not work can be tried again, when the other program has let go of the file.
+        if (done.Failed == 0) Writer.Dismiss();
     }
 
     // ---------- adding, replacing, exporting ----------

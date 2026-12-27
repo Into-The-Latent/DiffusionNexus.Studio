@@ -87,7 +87,7 @@ internal sealed class EngineInstaller(
             await process.StopAsync(StopReason.NotGood).ConfigureAwait(false);
             TryWrite(run, run.Note with
             {
-                End = NoteEnd.Failed, Reason = problem?.Message ?? SentenceOf(run.Note.Step), FailedTests = run.Note.FailedTests + (run.Note.Step == 7 ? 1 : 0),
+                End = NoteEnd.Failed, Reason = problem?.Message ?? SentenceOf(run.Note.Step), FailedTests = run.Note.FailedTests + (run.HasBegun(7) ? 1 : 0),
             });
 
             all ??= _log.Step("Installing the engine", folder, clock, LogLevel.Information);
@@ -264,6 +264,7 @@ internal sealed class EngineInstaller(
         private readonly TimeSpan?[] _took = new TimeSpan?[InstallState.Steps];
         private DateTimeOffset _since = clock.GetUtcNow();
         private long _began = clock.GetTimestamp();
+        private int _step;
 
         public string Folder { get; } = folder;
 
@@ -279,8 +280,12 @@ internal sealed class EngineInstaller(
             next.Write(Folder);
         }
 
+        /// <summary>In this run; the note may name a step of an earlier one.</summary>
+        public bool HasBegun(int step) => _step == step;
+
         public void Begin(int step)
         {
+            _step = step;
             Write(Note with { Step = step, End = NoteEnd.Running, Reason = null });
             (_since, _began) = (clock.GetUtcNow(), clock.GetTimestamp());
             Log = log.Step(StepNames[step - 1], clock: clock, startLevel: LogLevel.Information);

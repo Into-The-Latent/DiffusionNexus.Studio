@@ -303,8 +303,33 @@ public class EnginePageTests : EngineContext
         cut.FindAll("button").Should().OnlyContain(b => b.HasAttribute("disabled"));
 
         cut.InvokeAsync(() => removing.SetResult("Windows kept two files of it."));
+        Clock.Advance(TimeSpan.FromSeconds(1));
         cut.WaitForAssertion(() => cut.Find("[role=alert]").TextContent.Should().Contain("Windows kept two files of it."));
         State(cut).Should().Be("Off");
+    }
+
+    // The user went to another page while it was removed, or has a second window.
+    [Fact]
+    public void ARemovalThatAnotherPageBegan_IsShownHereAsWell()
+    {
+        var cut = Page(EngineStates.Ready() with { IsRemoving = true });
+
+        State(cut).Should().Be("Is being removed…");
+        cut.FindAll("button").Should().NotBeEmpty().And.OnlyContain(b => b.HasAttribute("disabled"));
+
+        Becomes(EngineStates.None with { RemovalProblem = "Windows kept a part of its folder." });
+        cut.WaitForAssertion(() => cut.Find("[role=alert]").TextContent.Should().Be("Windows kept a part of its folder."));
+        State(cut).Should().Be("Not installed");
+    }
+
+    [Fact]
+    public void AnEngineWhoseCardDoesNotAnswer_SaysSo_AndIsLookedForAgain()
+    {
+        var cut = Page(EngineStates.NoCard);
+
+        cut.Find("[role=alert]").TextContent.Should().Contain("its driver does not answer");
+        TheEngine.Calls.Should().Contain("look");
+        cut.FindAll("button").Select(b => b.TextContent.Trim()).Should().Contain("Start");
     }
 
     [Fact]

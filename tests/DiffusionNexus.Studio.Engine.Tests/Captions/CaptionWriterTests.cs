@@ -323,6 +323,86 @@ public sealed class CaptionWriterTests : IDisposable
         _bench.Engine.Calls.Should().Contain("look");
     }
 
+    // Its drive was switched off after Studio had looked.
+    [Fact]
+    public async Task An_engine_whose_folder_is_gone_is_the_reason_and_not_its_model()
+    {
+        Directory.Delete(_bench.Engine.Current.Folder!, true);
+        _bench.Engine.OnLook = () => _bench.Engine.Current = _bench.Engine.Current with
+        {
+            Stage = EngineStage.FolderGone, Installed = null, Problem = "The engine's folder cannot be found.",
+        };
+
+        var run = await _bench.RunAsync(_bench.Pictures3());
+
+        (run.End, run.Problem).Should().Be((CaptionRunEnd.Failed, "The engine's folder cannot be found."));
+        _bench.Process.Starts.Should().Be(0);
+        _bench.Log.Line("Writing 3 captions: failed after * (the engine is not there)").Level.Should().Be(LineLevel.Error);
+    }
+
+    [Fact]
+    public async Task A_card_that_did_not_answer_when_Studio_looked_is_asked_again()
+    {
+        var card = _bench.Engine.Current.Card;
+        _bench.Engine.Current = _bench.Engine.Current with { Card = new CardVerdict(null, "Its driver does not answer.", "x") };
+
+        var run = await _bench.RunAsync(_bench.Pictures3());
+        (run.End, run.Problem).Should().Be((CaptionRunEnd.Failed, "Its driver does not answer."));
+
+        _bench.Engine.OnLook = () => _bench.Engine.Current = _bench.Engine.Current with { Card = card };
+        (await _bench.RunAsync(_bench.Order(run.Order.Targets.Select(t => t.Media).ToArray()))).End.Should().Be(CaptionRunEnd.Done);
+    }
+
+    [Fact]
+    public async Task An_engine_that_is_being_removed_writes_nothing()
+    {
+        _bench.Engine.Current = _bench.Engine.Current with { IsRemoving = true };
+
+        var run = await _bench.RunAsync(_bench.Pictures3());
+
+        (run.End, run.Problem, _bench.Process.Starts).Should().Be((CaptionRunEnd.Failed, "The engine is being removed.", 0));
+    }
+
+    // The drive of the copies is full: no picture is at fault, and the next one would not work either.
+    [Fact]
+    public async Task When_no_copy_can_be_written_the_run_ends_and_says_so()
+    {
+        _bench.Pictures.Fails = new EngineProblemException("The pictures cannot be handed to the engine.", "There is not enough space on the disk.");
+
+        var run = await _bench.RunAsync(_bench.Pictures3());
+
+        (run.End, run.Problem).Should().Be((CaptionRunEnd.Failed, "The pictures cannot be handed to the engine."));
+        run.Entries.Should().OnlyContain(e => e.Step == CaptionStep.Waiting);
+        var line = _bench.Log.Line("Writing 3 captions: failed after *");
+        (line.Level, line.Detail).Should().Be((LineLevel.Error, "The pictures cannot be handed to the engine.\nThere is not enough space on the disk."));
+    }
+
+    [Fact]
+    public async Task Names_with_an_emoji_are_names_like_any_other()
+    {
+        var run = await _bench.RunAsync(_bench.Picture("Kätzchen 🐱 1.png"), _bench.Picture("👩‍🚀.jpg"));
+
+        run.End.Should().Be(CaptionRunEnd.Done);
+        (_bench.Caption("Kätzchen 🐱 1.png"), _bench.Caption("👩‍🚀.jpg")).Should().Be(("Text 1.", "Text 2."));
+        _bench.Jobs.Should().OnlyContain(j => j.Picture.All(char.IsAscii) && j.WasThere);
+    }
+
+    // The memory is asked about before the model is taken out of it. In this moment the user stops the engine on its page.
+    [Fact]
+    public async Task An_engine_that_was_stopped_is_not_started_to_take_its_model_out()
+    {
+        var looks = 0;
+        _bench.Memory.OnLook = () =>
+        {
+            if (Interlocked.Increment(ref looks) == 1) _ = _bench.Process.StopAsync(StopReason.ByUser);
+        };
+
+        (await _bench.RunAsync(_bench.Pictures3())).End.Should().Be(CaptionRunEnd.Done);
+
+        (_bench.Process.Starts, _bench.Process.Power).Should().Be((1, EnginePower.Off));
+        _bench.Log.Log.Lines.Should().NotContain(l => l.Level >= LineLevel.Warning);
+    }
+
     [Fact]
     public async Task One_run_at_a_time_and_none_for_nothing()
     {
@@ -377,13 +457,42 @@ public sealed class CaptionWriterTests : IDisposable
         await _bench.RunAsync(pictures);
         _bench.SetCaption("b.png", "typed since");
 
-        (await _bench.Writer.TakeBackAsync()).Should().Be((2, 1));
+        (await _bench.Writer.TakeBackAsync()).Should().Be(new TakenBack(2, 1, 0));
 
         (_bench.Caption("a.png"), _bench.Caption("b.png"), _bench.Caption("c.png")).Should().Be(("old a", "typed since", ""));
         _bench.Writer.Current!.Entries.Select(e => e.IsTakenBack).Should().Equal(true, false, true);
         var line = _bench.Log.Line("2 captions taken back, 1 changed since and left as it is");
         (line.Level, line.Detail).Should().Be((LineLevel.Info, "a.png\nc.png"));
-        (await _bench.Writer.TakeBackAsync()).Should().Be((0, 1), "each only once");
+        (await _bench.Writer.TakeBackAsync()).Should().Be(new TakenBack(0, 1, 0), "each only once");
+    }
+
+    [Fact]
+    public async Task One_that_another_program_holds_can_be_taken_back_later()
+    {
+        var pictures = _bench.Pictures3();
+        _bench.SetCaption("b.png", "old b");
+        await _bench.RunAsync(pictures);
+
+        using (new FileStream(Path.ChangeExtension(pictures[1].Path, ".txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            (await _bench.Writer.TakeBackAsync()).Should().Be(new TakenBack(2, 0, 1));
+
+        _bench.Writer.Current!.Entries.Select(e => e.IsTakenBack).Should().Equal(true, false, true);
+        _bench.Log.Line("1 caption could not be taken back").Level.Should().Be(LineLevel.Warning);
+
+        (await _bench.Writer.TakeBackAsync()).Should().Be(new TakenBack(1, 0, 0));
+        _bench.Caption("b.png").Should().Be("old b");
+    }
+
+    // Pressed twice, or in two windows.
+    [Fact]
+    public async Task Asked_for_twice_at_once_they_are_taken_back_once()
+    {
+        await _bench.RunAsync(_bench.Pictures3());
+
+        var both = await Task.WhenAll(_bench.Writer.TakeBackAsync(), _bench.Writer.TakeBackAsync());
+
+        both.Should().Equal(new TakenBack(3, 0, 0), new TakenBack(3, 0, 0));
+        _bench.Log.Line("3 captions taken back");
     }
 
     [Fact]

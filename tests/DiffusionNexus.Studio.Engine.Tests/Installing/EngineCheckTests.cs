@@ -124,6 +124,18 @@ public sealed class EngineCheckTests : IDisposable
     public async Task A_drive_itself_is_never_the_folder(string chosen, string folder) =>
         (await _bench.Host.OfferAsync(chosen)).Folder.Should().Be(folder);
 
+    // The SDK takes a folder of this name for ComfyUI's own and installs beside it.
+    [Theory]
+    [InlineData("ComfyUI")]
+    [InlineData("comfyui")]
+    public async Task An_empty_folder_named_ComfyUI_gets_one_of_its_own_inside(string name)
+    {
+        var chosen = _bench.Folder.Folder(name);
+
+        (await _bench.Host.OfferAsync(chosen)).Folder.Should().Be(Path.Combine(chosen, "DiffusionNexusEngine"));
+        (await _bench.Host.OfferAsync(Path.Combine(chosen, "Mine"))).Folder.Should().Be(Path.Combine(chosen, "Mine"));
+    }
+
     [Fact]
     public async Task A_path_Pythons_packages_would_not_fit_in_is_refused()
     {

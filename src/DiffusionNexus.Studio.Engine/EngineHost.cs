@@ -17,6 +17,7 @@ internal sealed class EngineHost : IEngine, IDisposable
     internal const string AtWorkText = "The engine is at work. Wait for it, or stop that first.";
     internal const string FolderTakenText = "There is something in this folder now. Choose another one.";
     internal const string FolderNotMadeText = "The folder for the engine could not be made. The Console says why.";
+    internal const string NotRemovedText = "The engine could not be removed. The Console says why.";
 
     private readonly EngineCheck _check;
     private readonly EngineInstaller _installer;
@@ -34,7 +35,9 @@ internal sealed class EngineHost : IEngine, IDisposable
     private CancellationTokenSource? _run;
     private Task _running = Task.CompletedTask;
     private EngineNote? _note;
-    private bool _isRemoving;
+
+    // How many installations have begun.
+    private int _runs;
     private volatile bool _isEnding;
 
     public EngineHost(
@@ -50,15 +53,26 @@ internal sealed class EngineHost : IEngine, IDisposable
 
     public event Action? Changed;
 
-    private void Set(Func<EngineState, EngineState> change)
+    /// <param name="change">Under the lock. Null: nothing changes, and nobody is told.</param>
+    /// <returns>Whether it is another one now.</returns>
+    private bool Set(Func<EngineState, EngineState?> change)
     {
-        lock (_gate) Volatile.Write(ref _current, change(_current));
+        lock (_gate)
+        {
+            if (change(_current) is not { } next) return false;
+            Volatile.Write(ref _current, next);
+        }
+
         Changed?.Invoke();
+        return true;
     }
 
     // In an installation its steps are the news, and a start that fails there is told as the reason of its end.
-    private void PowerChanged() =>
-        Set(s => s with { Power = _process.Power, Problem = s.Stage == EngineStage.Ready ? _process.Problem : s.Problem });
+    private void PowerChanged() => Set(s => s with
+    {
+        Power = _process.Power, Problem = s.Stage == EngineStage.Ready ? _process.Problem : s.Problem,
+        RemovalProblem = _process.Power == EnginePower.Starting ? null : s.RemovalProblem,
+    });
 
     public Task StartAsync(CancellationToken ct = default) => LookAsync(goesOn: true, ct);
 
@@ -69,7 +83,12 @@ internal sealed class EngineHost : IEngine, IDisposable
         await _looking.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (IsInstalling) return;
+            int runs;
+            lock (_gate)
+            {
+                if (_run is not null) return;
+                runs = _runs;
+            }
 
             var folder = (await _settings.LoadAsync(ct).ConfigureAwait(false)).Settings.EngineFolder;
             var (card, count) = await _check.CardAsync(ct).ConfigureAwait(false);
@@ -105,18 +124,20 @@ internal sealed class EngineHost : IEngine, IDisposable
             {
                 if (card.Card is { } it)
                     _process.Use(new EngineStart(EngineFolder.Python(folder), EngineFolder.Comfy(folder), _inputFolder, it.Index, count));
-                Show(EngineStage.Ready, folder, note, _process.Problem);
+                Show(EngineStage.Ready, folder, note, _process.Problem ?? (card.Card is null ? card.Problem : null));
                 return;
             }
 
             Show(EngineStage.Stopped, folder, note, note.End == NoteEnd.Running ? ClosedText : note.Reason);
             if (goesOn && note is { End: NoteEnd.Running, Step: 6 }) TryAgain();
 
-            void Show(EngineStage stage, string? at, EngineNote? note, string? problem)
+            // Nothing of it holds any more when an installation began meanwhile: the card's driver may take seconds to answer.
+            void Show(EngineStage stage, string? at, EngineNote? note, string? problem) => Set(s =>
             {
-                lock (_gate) _note = note;
-                Set(s => StateOf(s, stage, at, note, problem) with { Card = card });
-            }
+                if (_runs != runs) return null;
+                _note = note;
+                return StateOf(s, stage, at, note, problem) with { Card = card };
+            });
         }
         finally
         {
@@ -137,14 +158,6 @@ internal sealed class EngineHost : IEngine, IDisposable
     };
 
     public Task<EngineOffer> OfferAsync(string? folder, CancellationToken ct = default) => _check.OfferAsync(folder, ct);
-
-    private bool IsInstalling
-    {
-        get
-        {
-            lock (_gate) return _run is not null;
-        }
-    }
 
     public void Install(EngineOffer offer)
     {
@@ -181,9 +194,10 @@ internal sealed class EngineHost : IEngine, IDisposable
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)
         {
-            if (_run is not null || _isRemoving || _isEnding) return;
+            if (_run is not null || _current.IsRemoving || _isEnding) return;
 
             _run = new CancellationTokenSource();
+            _runs++;
             var ct = _run.Token;
             _running = Task.Run(async () =>
             {
@@ -195,7 +209,7 @@ internal sealed class EngineHost : IEngine, IDisposable
         // On the caller's thread, so the page shows it at once; and before the first report of the installation.
         Set(s => s with
         {
-            Stage = EngineStage.Installing, Folder = folder, Problem = null, Installed = null,
+            Stage = EngineStage.Installing, Folder = folder, Problem = null, Installed = null, RemovalProblem = null,
             Install = new InstallState(plan.FromStep <= 2 ? 1 : plan.FromStep, new TimeSpan?[InstallState.Steps], _clock.GetUtcNow(), 0, 0, IsStopping: false),
         });
         started.SetResult();
@@ -260,39 +274,65 @@ internal sealed class EngineHost : IEngine, IDisposable
     public async Task<string?> RemoveAsync(CancellationToken ct = default)
     {
         await _looking.WaitAsync(ct).ConfigureAwait(false);
+        string? problem = null;
         try
         {
-            lock (_gate)
+            Set(s =>
             {
-                if (_run is not null) return InstallingText;
-                if (_process.HasWork) return AtWorkText;
-                _isRemoving = true;
-            }
-
-            if (Current.Folder is not { } folder) return null;
-            var note = _note;
-            if (!EngineRemoval.IsStudios(folder, note)) return EngineRemoval.NotStudios;
-
-            await _process.StopAsync(StopReason.Uninstall).ConfigureAwait(false);
-            var (problem, isStillThere) = await _removal.RemoveAsync(folder, note, ct).ConfigureAwait(false);
-            if (isStillThere) return problem;
-
-            _process.Use(null);
-            lock (_gate) _note = null;
-            await _settings.SaveEngineFolderAsync(null, CancellationToken.None).ConfigureAwait(false);
-            Set(s => StateOf(s, EngineStage.None, null, null, null));
-            return problem;
+                problem = _run is not null ? InstallingText : _process.HasWork ? AtWorkText : null;
+                return s with { IsRemoving = problem is null, RemovalProblem = null };
+            });
+            return problem ??= await RemoveItAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Error("The engine could not be removed.", ex, Current.Folder);
+            return problem = NotRemovedText;
         }
         finally
         {
-            lock (_gate) _isRemoving = false;
+            Set(s => s with { IsRemoving = false, RemovalProblem = problem });
             _looking.Release();
         }
     }
 
+    private async Task<string?> RemoveItAsync(CancellationToken ct)
+    {
+        if (Current.Folder is not { } folder) return null;
+        var note = _note;
+        if (!EngineRemoval.IsStudios(folder, note)) return EngineRemoval.NotStudios;
+
+        await _process.StopAsync(StopReason.Uninstall).ConfigureAwait(false);
+        var (problem, isStillThere) = await _removal.RemoveAsync(folder, note, ct).ConfigureAwait(false);
+        if (isStillThere) return problem;
+
+        _process.Use(null);
+        Set(s =>
+        {
+            _note = null;
+            return StateOf(s, EngineStage.None, null, null, null);
+        });
+        try
+        {
+            await _settings.SaveEngineFolderAsync(null, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // It is gone all the same. The next start says that its folder cannot be found, and offers to set up a new one.
+            _log.Warning("The settings still name the engine that was removed.", folder, ex);
+        }
+
+        return problem;
+    }
+
     public async Task TurnOnAsync()
     {
-        if (Current.Stage != EngineStage.Ready) return;
+        if (Current is not { Stage: EngineStage.Ready, IsRemoving: false }) return;
+
+        // The card's driver did not answer when Studio looked: without it nobody knows which card to use.
+        if (Current.Card?.Card is null) await LookAgainAsync().ConfigureAwait(false);
+        if (Current is not { Stage: EngineStage.Ready, IsRemoving: false, Card.Card: not null }) return;
+
         try
         {
             await _process.NeedAsync(CancellationToken.None).ConfigureAwait(false);

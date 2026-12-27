@@ -31,7 +31,7 @@ internal sealed class FakeCaptionWriter : ICaptionWriter
 
     public Func<DatasetMedia, CaptionWish, CancellationToken, Task<string>> Try { get; set; } = (_, _, _) => Task.FromResult("a sample text");
 
-    public (int Back, int Kept) TakenBack { get; set; }
+    public TakenBack TakenBack { get; set; } = new(0, 0, 0);
 
     /// <summary>What the run is after "take them back".</summary>
     public Func<CaptionRun, CaptionRun>? TakingBack { get; set; }
@@ -66,7 +66,7 @@ internal sealed class FakeCaptionWriter : ICaptionWriter
 
     public void DoneTrying() => Calls.Add("done trying");
 
-    public Task<(int Back, int Kept)> TakeBackAsync(CancellationToken ct = default)
+    public Task<TakenBack> TakeBackAsync(CancellationToken ct = default)
     {
         Calls.Add("take back");
         if (_current is { } run && TakingBack is not null) Current = TakingBack(run);

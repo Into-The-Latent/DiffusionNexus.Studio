@@ -27,6 +27,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     internal const string VersionGoneText = "This version of the dataset is not there any more.";
     internal const string ModelGoneText = "The caption model is not there any more. The Engine page can fetch it again.";
     internal const string BusyText = "Studio is writing captions now. Try it when it is done.";
+    internal const string RemovingText = "The engine is being removed.";
     internal const string BrokeOffText = "Something went wrong. The Console says what.";
 
     // The longer side of the copy: at most 1,600 tokens of the engine's room.
@@ -56,6 +57,8 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     private CaptionRun? _current;
     private int _ids, _copies;
     private volatile bool _anyway;
+    private volatile Task _leaving = Task.CompletedTask;
+    private Task<TakenBack>? _takingBack;
 
     // The engine's process that has the model in the card's memory.
     private int? _loadedIn;
@@ -82,6 +85,15 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
 
     public async Task<CardIsFull?> TooFullAsync(CancellationToken ct = default)
     {
+        // Studio's own model may just be on its way out of the memory: the dialog that tried it out has closed a moment ago.
+        if (!_anyway && _leaving is { IsCompleted: false } leaving)
+        {
+            using var enough = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            await Task.WhenAny(leaving, Task.Delay(MostToLetGo, _clock, enough.Token)).ConfigureAwait(false);
+            await enough.CancelAsync().ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+        }
+
         var state = _engine.Current;
         if (_anyway || IsLoaded || state.Installed is not { } installed || state.Card?.Card is not { } card) return null;
 
@@ -132,10 +144,13 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
 
         Run run;
         Task tried;
+        IDisposable work;
         lock (_gate)
         {
             if (_run is not null) return false;
 
+            // From now on, not only when the run begins: an engine that has work is not removed, nor stopped for having none.
+            work = _process.Work();
             _run = run = new Run(++_ids, order, _clock);
             Volatile.Write(ref _current, run.Snapshot());
 
@@ -148,7 +163,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         _ = Task.Run(async () =>
         {
             await tried.ConfigureAwait(false);
-            await RunAsync(run).ConfigureAwait(false);
+            await RunAsync(run, work).ConfigureAwait(false);
         });
         return true;
     }
@@ -177,16 +192,22 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
 
     private void Publish(Run run)
     {
-        Volatile.Write(ref _current, run.Snapshot());
+        lock (_gate)
+        {
+            // It has ended meanwhile, and its end is what the pages show, or not even that any more.
+            if (_run != run) return;
+            Volatile.Write(ref _current, run.Snapshot());
+        }
+
         Changed?.Invoke();
     }
 
-    private async Task RunAsync(Run run)
+    private async Task RunAsync(Run run, IDisposable work)
     {
         var order = run.Order;
         var step = _log.Step($"Writing {LogText.Count(order.Targets.Count, "caption", "captions")}", About(order), _clock, LogLevel.Information);
         var (end, problem) = (CaptionRunEnd.Done, (string?)null);
-        using (_process.Work())
+        using (work)
         {
             try
             {
@@ -247,13 +268,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     private async Task WriteAllAsync(Run run)
     {
         var (order, ct) = (run.Order, run.Stop.Token);
-        if (_engine.Current.Installed?.Model is not { } model || !File.Exists(model.Model) || !File.Exists(model.Projector))
-        {
-            // So that every page knows it from now on.
-            await _engine.LookAgainAsync(CancellationToken.None).ConfigureAwait(false);
-            throw new RunEndedException(ModelGoneText, "the caption model is gone");
-        }
-
+        var model = await ReadyAsync().ConfigureAwait(false);
         var queue = new Queue<int>(Enumerable.Range(0, order.Targets.Count));
         var putOff = new HashSet<int>();
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -363,6 +378,28 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
 
             Publish(run);
         }
+    }
+
+    /// <summary>
+    /// The model of an engine that can begin. Throws <see cref="RunEndedException"/> when something is missing. Then the engine is looked at once more first:
+    /// the drive may be back or the card's driver awake, and if not, every page knows it from now on.
+    /// </summary>
+    private async Task<ModelFiles> ReadyAsync()
+    {
+        if (Missing() is not null) await _engine.LookAgainAsync(CancellationToken.None).ConfigureAwait(false);
+        if (Missing() is { } missing) throw missing;
+        return _engine.Current.Installed!.Model;
+
+        RunEndedException? Missing() => _engine.Current switch
+        {
+            { IsRemoving: true } => new RunEndedException(RemovingText, "the engine is being removed"),
+            { Installed: null, Problem: var why } => new RunEndedException(why ?? EngineProcess.NotInstalled, "the engine is not there"),
+            { Installed.Folder: var folder } when !Directory.Exists(folder) => new RunEndedException(EngineProcess.FolderGone, "the engine is not there"),
+            { Installed.Model: var model } when !File.Exists(model.Model) || !File.Exists(model.Projector) =>
+                new RunEndedException(ModelGoneText, "the caption model is gone"),
+            { Card: { Card: null, Problem: { } why } } => new RunEndedException(why, "the graphics card does not answer"),
+            _ => null,
+        };
     }
 
     /// <summary>The user stopped it on its page, or Studio is closing: it must not be started again.</summary>
@@ -486,7 +523,9 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         try
         {
             var before = await FreeAsync().ConfigureAwait(false);
-            var client = await _process.NeedAsync(CancellationToken.None).ConfigureAwait(false);
+
+            // Stopped meanwhile: its memory is free, and it must not be started for this.
+            if (_process.Running is not { } client) return;
             await ComfyJobs.RunAsync(client, CaptionJob.Unload(), _clock, CancellationToken.None).ConfigureAwait(false);
             var back = await FreeAsync().ConfigureAwait(false) - before;
             _log.Info($"The graphics card has its memory back{(back > 0 ? $" ({SizeText.Of(back)})" : null)}");
@@ -534,12 +573,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         try
         {
             using var work = _process.Work();
-            if (_engine.Current.Installed?.Model is not { } model || !File.Exists(model.Model) || !File.Exists(model.Projector))
-            {
-                await _engine.LookAgainAsync(CancellationToken.None).ConfigureAwait(false);
-                throw new CaptionException(ModelGoneText);
-            }
-
+            var model = await ReadyAsync().ConfigureAwait(false);
             var client = await _process.NeedAsync(stop.Token).ConfigureAwait(false);
             var answer = await DescribeAsync(client, media, wish, model, stop.Token).ConfigureAwait(false);
             if (answer.Text is not { } text)
@@ -553,7 +587,13 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         }
         catch (EngineProblemException ex)
         {
-            step.Stopped("the engine did not start", ex.Message, LogLevel.Warning);
+            if (ex.IsInLog) step.Stopped("the engine did not start", ex.Message, LogLevel.Warning);
+            else step.Failed(detail: string.Join('\n', new[] { media.Name, ex.Message, ex.Detail }.OfType<string>()));
+            throw new CaptionException(ex.Message);
+        }
+        catch (RunEndedException ex)
+        {
+            step.Failed(detail: ex.Message, result: ex.InShort);
             throw new CaptionException(ex.Message);
         }
         catch (EngineEndedException)
@@ -588,7 +628,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
             _ = _trying?.Stop.CancelAsync();
         }
 
-        _ = Task.Run(async () =>
+        _leaving = Task.Run(async () =>
         {
             using var work = _process.Work();
             await tried.ConfigureAwait(false);
@@ -598,10 +638,20 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
 
     // ---------- after a run ----------
 
-    public async Task<(int Back, int Kept)> TakeBackAsync(CancellationToken ct = default)
+    public Task<TakenBack> TakeBackAsync(CancellationToken ct = default)
     {
-        if (IsRunning || Current is not { } run) return (0, 0);
+        lock (_gate)
+        {
+            if (_run is not null || _current is not { } run) return Task.FromResult(new TakenBack(0, 0, 0));
 
+            // Asked for twice, by two clicks or in two windows: one answer for both.
+            if (_takingBack is { IsCompleted: false } going) return going;
+            return _takingBack = Task.Run(() => TakeBackAsync(run, ct), CancellationToken.None);
+        }
+    }
+
+    private async Task<TakenBack> TakeBackAsync(CaptionRun run, CancellationToken ct)
+    {
         var entries = run.Entries.ToArray();
         List<string> back = [], kept = [], failed = [];
         for (var i = 0; i < entries.Length; i++)
@@ -622,13 +672,12 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
             }
             catch (DatasetFileException ex)
             {
-                kept.Add(target.Media.Name);
                 failed.Add($"{target.Media.Name}: {ex.Message}");
             }
         }
 
         if (failed.Count > 0) _log.Warning($"{LogText.Count(failed.Count, "caption", "captions")} could not be taken back", LogText.List(failed));
-        var changed = kept.Count - failed.Count;
+        var changed = kept.Count;
         _log.Info(
             $"{LogText.Count(back.Count, "caption", "captions")} taken back"
             + (changed == 0 ? null : changed == 1 ? ", 1 changed since and left as it is" : $", {changed} changed since and left as they are"),
@@ -640,7 +689,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         }
 
         Changed?.Invoke();
-        return (back.Count, kept.Count);
+        return new TakenBack(back.Count, kept.Count, failed.Count);
     }
 
     public void Dispose()

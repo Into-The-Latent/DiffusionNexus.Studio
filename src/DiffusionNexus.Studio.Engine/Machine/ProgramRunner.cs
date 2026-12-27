@@ -47,11 +47,14 @@ internal sealed class ProgramRunner(ChildProcesses children) : IProcessRunner
             try
             {
                 await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
-                await reading.ConfigureAwait(false);
+
+                // Something it started may hold its output for as long as it likes.
+                await reading.WaitAsync(limit.Token).ConfigureAwait(false);
                 return new ProcessResult { ExitCode = process.ExitCode, StandardOutput = TextOf(output), StandardError = TextOf(errors) };
             }
             catch (OperationCanceledException)
             {
+                int? code = process.HasExited ? process.ExitCode : null;
                 if (!isSetup)
                 {
                     End(process);
@@ -61,6 +64,7 @@ internal sealed class ProgramRunner(ChildProcesses children) : IProcessRunner
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
+                if (code is { } itsOwn) return new ProcessResult { ExitCode = itsOwn, StandardOutput = TextOf(output), StandardError = TextOf(errors) };
 
                 // Too slow is a failure, never a stop: the SDK would take the one for the other.
                 return new ProcessResult

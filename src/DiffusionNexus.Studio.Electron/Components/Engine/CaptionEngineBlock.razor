@@ -13,6 +13,10 @@
 <div class="cw-block">
     @switch (state.Stage)
     {
+        case var _ when state.IsRemoving:
+            <p>The engine is being removed.</p>
+            <a href="engine">Show the engine</a>
+            break;
         case EngineStage.Installing when state.Install is { } install:
             <p>Step @install.Step of @InstallState.Steps: @EngineWords.Steps[install.Step - 1].Name</p>
             <span class="eng-bar"><i style="@EngineWords.Width(EngineWords.StepsDone(install), InstallState.Steps)"></i></span>
@@ -41,6 +45,10 @@
             break;
         default:
             <button type="button" class="eng-btn go wide" disabled="@(!HasPictures || Writer.IsRunning || state.Stage == EngineStage.NotLooked)" @onclick="AskAsync">@(Writer.IsRunning && IsWritingHere ? "Writing…" : "Write captions…")</button>
+            @if (state is { Stage: EngineStage.None, Problem: { } problem })
+            {
+                <p class="cw-problem" role="alert">@problem</p>
+            }
             @if (Writer.IsRunning && !IsWritingHere)
             {
                 <p class="cw-quiet">Studio is writing captions for another dataset.</p>

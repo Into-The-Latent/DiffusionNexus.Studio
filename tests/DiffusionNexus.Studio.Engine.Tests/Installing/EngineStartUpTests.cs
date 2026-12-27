@@ -140,6 +140,48 @@ public sealed class EngineStartUpTests : IDisposable
         (_bench.Host.Current.Power, _bench.Host.Current.Problem).Should().Be((EnginePower.Off, "The engine did not start: it ended by itself."));
     }
 
+    // Windows is updating the driver, or it is slow after the PC was switched on.
+    [Fact]
+    public async Task A_card_that_does_not_answer_when_Studio_starts_is_asked_again_at_Start()
+    {
+        await _bench.InstalledAsync();
+        await _bench.Process.StopAsync(StopReason.AppEnd);
+        _bench.Process.Use(null);
+        _bench.Cards.Answer = new([], [], true);
+        await _bench.Restart().StartAsync();
+
+        var state = _bench.Host.Current;
+        (state.Stage, state.Problem).Should().Be((EngineStage.Ready, state.Card!.Problem));
+        state.Problem.Should().Contain("its driver does not answer");
+
+        await _bench.Host.TurnOnAsync();
+        (_bench.Host.Current.Power, _bench.Host.Current.Problem).Should().Be((EnginePower.Off, state.Problem));
+
+        _bench.Cards.Answer = new([FakeCards.Rtx5090], [], false);
+        await _bench.Host.TurnOnAsync();
+        (_bench.Host.Current.Power, _bench.Host.Current.Problem).Should().Be((EnginePower.On, null));
+    }
+
+    [Fact]
+    public async Task A_look_that_was_under_way_does_not_hide_an_installation_that_began()
+    {
+        var offer = await _bench.Host.OfferAsync(null);
+        _bench.Cards.Gate = new TaskCompletionSource();
+        var looking = _bench.Host.LookAgainAsync();
+        await Wait.Until(() => _bench.Cards.Looks == 2, "the look");
+
+        _bench.Host.Install(offer);
+        await Wait.Until(() => _bench.Settings.Settings.EngineFolder is not null, "the installation");
+        var at = new TaskCompletionSource();
+        _bench.Sdk.At = (_, _, _) => at.Task;
+        _bench.Cards.Gate.SetResult();
+        await looking.WaitAsync(Wait.Guard);
+
+        _bench.Host.Current.Stage.Should().Be(EngineStage.Installing);
+        at.SetResult();
+        (await _bench.EndedAsync()).Stage.Should().Be(EngineStage.Ready);
+    }
+
     [Fact]
     public async Task Closing_Studio_ends_the_engine()
     {

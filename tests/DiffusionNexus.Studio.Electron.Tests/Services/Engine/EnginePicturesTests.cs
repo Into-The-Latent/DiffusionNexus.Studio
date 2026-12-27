@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Engine;
+using DiffusionNexus.Studio.Engine;
 using FluentAssertions;
 using SkiaSharp;
 using Xunit;
@@ -67,6 +68,29 @@ public sealed class EnginePicturesTests : IDisposable
 
         (await CopyAsync(Media(path))).Should().BeNull();
         File.Exists(Path.Combine(_folder, "copy.png")).Should().BeFalse();
+    }
+
+    // A full disk says the same: the picture is fine, and every other one would fail as well.
+    [Fact]
+    public async Task A_copy_that_cannot_be_written_is_no_fault_of_the_picture()
+    {
+        var copying = () => _pictures.CopyAsync(Jpeg(64, 40), Path.Combine(_folder, "not there", "copy.png"), 1280, default);
+
+        var thrown = (await copying.Should().ThrowAsync<EngineProblemException>()).Which;
+        thrown.Message.Should().Be("Studio cannot write into its own folder for the engine's pictures. Is the disk full?");
+        thrown.Detail.Should().Contain("not there");
+    }
+
+    [Fact]
+    public async Task A_name_with_an_emoji_is_no_problem()
+    {
+        var media = Jpeg(64, 40);
+        var path = Path.Combine(_folder, "Kätzchen 🐱 👩‍🚀.jpg");
+        File.Move(media.Path, path);
+
+        using var copy = await CopyAsync(Media(path));
+
+        copy.Should().NotBeNull();
     }
 
     [Fact]

@@ -8299,6 +8299,10 @@ button.rp-title:hover {
     color: #fff;
 }
 
+.cw-problem {
+    color: #ffb38a;
+}
+
 .cw-block .cw-quiet,
 .dlg-body p.cw-quiet {
     color: var(--muted);

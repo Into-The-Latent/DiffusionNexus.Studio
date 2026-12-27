@@ -87,7 +87,7 @@ public sealed class CaptionModelTests : IDisposable
         request.Auth.Should().Be(DownloadAuth.HuggingFace);
         request.SizeBytes.Should().Be(8000);
         request.Sha256.Should().Be(new string('a', 64));
-        request.Key.Should().Be($"engine:hf:mradermacher/{Name.ToLowerInvariant()}-gguf@main:{FileName("Q8_0")}");
+        request.Key.Should().Be($"engine:{Target}:hf:mradermacher/{Name.ToLowerInvariant()}-gguf@main:{FileName("Q8_0")}");
         request.Title.Should().Be("Qwen3-VL 8B caption model");
         (await LookAsync(24)).ToFetch[1].Title.Should().Be("Qwen3-VL 8B caption model, the part that sees");
     }
@@ -193,6 +193,45 @@ public sealed class CaptionModelTests : IDisposable
         var projector = _folder.File($@"Engine\ComfyUI\models\LLM\{FileName("mmproj-f16")}", 1100);
 
         (await LookAsync()).There.Should().Be(new ModelFiles(model, projector));
+    }
+
+    [Fact]
+    public async Task A_file_with_an_ending_of_the_users_own_is_not_the_model()
+    {
+        _folder.File($@"Engine\ComfyUI\models\LLM\{Name}.Q8_0_mine.gguf", 8000);
+
+        (await LookAsync()).Model.Should().BeNull();
+    }
+
+    // The queue answers with the job it has for a key, and that one goes on into the old folder.
+    [Fact]
+    public async Task The_same_file_for_an_engine_elsewhere_is_another_download()
+    {
+        var here = await LookAsync();
+        var there = await _model.LookAsync(Entry, 32 * Gigabyte, _folder.At("Another"), default);
+
+        here.FetchModel!.Key.Should().NotBe(there.FetchModel!.Key);
+        (await LookAsync()).FetchModel!.Key.Should().Be(here.FetchModel.Key, "a download that was stopped goes on");
+    }
+
+    [Fact]
+    public async Task What_was_fetched_for_an_engine_that_goes_leaves_the_list_and_nothing_else_does()
+    {
+        var answer = await LookAsync();
+        var elsewhere = await _model.LookAsync(Entry, 32 * Gigabyte, _folder.At("Engine2"), default);
+        _downloads.Current = _downloads.Current with
+        {
+            Jobs =
+            [
+                FakeDownloads.Job(answer.FetchModel!, DownloadState.Paused), FakeDownloads.Job(answer.FetchProjector!, DownloadState.Done),
+                FakeDownloads.Job(elsewhere.FetchModel!), FakeDownloads.Job(FakeDownloads.Request(folder: Target)),
+            ],
+        };
+
+        await _model.ForgetAsync(Engine, default);
+
+        _downloads.Calls.Should().Equal(("Remove", _downloads.Current.Jobs[0].Id), ("Remove", _downloads.Current.Jobs[1].Id));
+        _downloads.Starts.Should().Be(1, "after a restart the list has to be read first");
     }
 
     [Fact]

@@ -63,6 +63,87 @@ public sealed class EngineRemovalTests : IDisposable
         (contents.OtherFiles, contents.OtherBytes).Should().Be((4, 1111));
     }
 
+    // Other node packs look for their models in the same folder.
+    [Fact]
+    public async Task A_model_of_the_users_beside_the_caption_model_is_counted_as_theirs()
+    {
+        await _bench.InstalledAsync();
+        _bench.Folder.File(@"DiffusionNexusEngine\ComfyUI\models\LLM\another.gguf", 1000);
+        _bench.Folder.File(@"DiffusionNexusEngine\ComfyUI\models\LLM\Mine\model.gguf", 100);
+
+        var contents = await _bench.Host.LookAtContentsAsync();
+
+        (contents.OtherFiles, contents.OtherBytes).Should().Be((2, 1100));
+        contents.Parts.Single(p => p.Part.StartsWith("Caption model")).Bytes.Should().Be("model".Length + "projector".Length);
+    }
+
+    // The note does not know the files before both are there.
+    [Fact]
+    public async Task What_is_there_of_the_caption_model_is_Studios_also_half_of_it()
+    {
+        _bench.Sdk.Entry = _bench.Sdk.Entry! with { Sizes = [new(8, new Uri("https://huggingface.co/a/b/resolve/main/Qwen.gguf"), new Uri("https://huggingface.co/a/b/resolve/main/sees.gguf"))] };
+        _bench.Sdk.Fails = (InstallationStep.InstallTorch, "x");
+        await _bench.InstalledAsync();
+        foreach (var file in new[] { "Qwen.gguf.part", "Qwen.gguf.part.json", "sees_2.gguf" }) _bench.Folder.File($@"DiffusionNexusEngine\ComfyUI\models\LLM\{file}", 10);
+
+        var contents = await _bench.Host.LookAtContentsAsync();
+
+        (contents.OtherFiles, contents.Parts.Single(p => p.Part.StartsWith("Caption model")).Bytes).Should().Be((0, 30L));
+    }
+
+    // A download that runs has its file open, and one that waits would fill the folder again.
+    [Fact]
+    public async Task What_is_still_being_fetched_into_it_leaves_the_list_of_downloads_first()
+    {
+        await _bench.InstalledAsync();
+
+        await _bench.Host.RemoveAsync();
+
+        _bench.Model.Forgotten.Should().Equal((_bench.Engine, true));
+    }
+
+    [Fact]
+    public async Task Every_page_knows_of_the_removal_and_of_what_came_of_it()
+    {
+        await _bench.InstalledAsync();
+        var during = new List<bool>();
+        _bench.Sdk.WhileForgetting = () => during.Add(_bench.Host.Current.IsRemoving);
+        using (_bench.Process.Work()) await _bench.Host.RemoveAsync();
+        (_bench.Host.Current.IsRemoving, _bench.Host.Current.RemovalProblem).Should().Be((false, "The engine is at work. Wait for it, or stop that first."));
+
+        await _bench.Host.RemoveAsync();
+
+        during.Should().Equal(true);
+        (_bench.Host.Current.IsRemoving, _bench.Host.Current.RemovalProblem).Should().Be((false, null));
+    }
+
+    [Fact]
+    public async Task Why_it_could_not_be_removed_is_said_until_something_else_begins()
+    {
+        await _bench.InstalledAsync();
+        await _bench.Host.TurnOffAsync();
+        using (_bench.Process.Work()) await _bench.Host.RemoveAsync();
+
+        await _bench.Host.LookAgainAsync();
+        _bench.Host.Current.RemovalProblem.Should().NotBeNull("another page may be the one that shows it");
+
+        await _bench.Host.TurnOnAsync();
+        _bench.Host.Current.RemovalProblem.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task While_it_is_removed_it_is_not_started()
+    {
+        await _bench.InstalledAsync();
+        await _bench.Host.TurnOffAsync();
+        var starts = _bench.Process.Starts;
+        _bench.Sdk.WhileForgetting = () => _ = _bench.Host.TurnOnAsync();
+
+        await _bench.Host.RemoveAsync();
+
+        _bench.Process.Starts.Should().Be(starts);
+    }
+
     [Fact]
     public async Task What_a_stopped_installation_left_can_be_removed_as_well()
     {
@@ -97,7 +178,7 @@ public sealed class EngineRemovalTests : IDisposable
     [Fact]
     public async Task A_drive_is_never_deleted_whatever_lies_on_it()
     {
-        var removal = new EngineRemoval(_bench.Sdk, _bench.Clock);
+        var removal = new EngineRemoval(_bench.Sdk, _bench.Model, _bench.Clock);
 
         (await removal.RemoveAsync(@"Q:\", new EngineNote(), default)).Should().Be(("This folder is not one of Studio's. Nothing was deleted.", true));
     }
@@ -160,9 +241,7 @@ public sealed class EngineRemovalTests : IDisposable
         var mine = _bench.Folder.File(@"Models\big.safetensors");
         await _bench.InstalledAsync();
         var link = Path.Combine(_bench.Comfy, "models", "checkpoints");
-        var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, Path.GetDirectoryName(mine)!]) { CreateNoWindow = true })!;
-        await made.WaitForExitAsync();
-        Directory.Exists(link).Should().BeTrue();
+        await Links.MakeAsync(link, Path.GetDirectoryName(mine)!);
 
         (await _bench.Host.LookAtContentsAsync()).OtherFiles.Should().Be(0);
         (await _bench.Host.RemoveAsync()).Should().BeNull();

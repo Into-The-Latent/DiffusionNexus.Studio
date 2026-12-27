@@ -24,6 +24,16 @@ internal static class EngineStates
     public static EngineState Gone { get; } =
         new(EngineStage.FolderGone, EnginePower.Off, Card(), null, null, "The engine's folder cannot be found.", Folder);
 
+    /// <summary>Installed, and the card's driver does not answer.</summary>
+    public static EngineState NoCard
+    {
+        get
+        {
+            var card = CardVerdict.Of(new CardAnswer([], [], DriverMissing: true));
+            return Ready(problem: card.Problem) with { Card = card };
+        }
+    }
+
     /// <param name="took">What the steps before this one took; the rest was done before Studio was started.</param>
     public static EngineState Installing(int step, DateTimeOffset since = default, long done = 0, long all = 0, bool isStopping = false, params int[] took) =>
         new(EngineStage.Installing, EnginePower.Off, Card(), new InstallState(step, Took(took), since, done, all, isStopping), null, null, Folder);

@@ -133,6 +133,27 @@ public sealed class EngineProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task A_PC_that_slept_while_it_was_starting_has_not_waited_for_it()
+    {
+        _comfy.IsReady = false;
+        var need = _engine.NeedAsync(default);
+        await Wait.Until(() => _programs.Count == 1, "the program");
+        for (var i = 0; i < 5; i++)
+        {
+            _clock.Advance(TimeSpan.FromHours(1));
+            await Task.Delay(20);
+        }
+
+        (_engine.Power, _programs[0].WasEnded).Should().Be((EnginePower.Starting, false));
+        _engine.Running.Should().BeNull();
+
+        _comfy.IsReady = true;
+        await Pass(() => need.IsCompleted, "the answer");
+        (await need).Should().Be(_comfy);
+        _engine.Running.Should().Be(_comfy);
+    }
+
+    [Fact]
     public async Task No_answer_for_two_minutes_is_a_failure_with_what_it_printed_last()
     {
         _comfy.IsReady = false;

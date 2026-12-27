@@ -27,6 +27,9 @@ public class EngineFooterCellTests : EngineContext
         { "stopping", "wait", "Engine: stops…" },
         { "did not start", "bad", "Engine: it did not start" },
         { "no model", "bad", "Engine: its model is not there" },
+        { "no card", "bad", "Engine: the graphics card does not answer" },
+        { "removing", "wait", "Engine: is being removed…" },
+        { "removing a stopped one", "wait", "Engine: is being removed…" },
     };
 
     private static EngineState StateOf(string name) => name switch
@@ -44,6 +47,9 @@ public class EngineFooterCellTests : EngineContext
         "stopping" => EngineStates.Ready(EnginePower.Stopping),
         "did not start" => EngineStates.Ready(problem: "It did not answer."),
         "no model" => EngineStates.Ready(modelIsThere: false),
+        "no card" => EngineStates.NoCard,
+        "removing" => EngineStates.Ready() with { IsRemoving = true },
+        "removing a stopped one" => EngineStates.Stopped(4, "It failed.") with { IsRemoving = true },
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
 

@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using DiffusionNexus.Studio.Core.Logging;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
 
 namespace DiffusionNexus.Studio.Engine.Machine;
@@ -14,9 +17,13 @@ internal sealed partial class ChildProcesses : IDisposable
     private const int BasicAccountingInformation = 1, ExtendedLimitInformation = 9;
 
     private readonly SafeFileHandle _job;
+    private readonly ILogger _log;
+    private int _isTold;
 
-    public ChildProcesses()
+    public ChildProcesses(ILogger<ChildProcesses>? logger = null)
     {
+        _log = logger ?? NullLogger<ChildProcesses>.Instance;
+
         // Without a name: a second Studio must get a job of its own.
         _job = CreateJobObject(0, null);
         if (_job.IsInvalid) throw new InvalidOperationException($"Windows gave no job object (error {Marshal.GetLastPInvokeError()}).");
@@ -33,7 +40,13 @@ internal sealed partial class ChildProcesses : IDisposable
 
         try
         {
-            return !_job.IsClosed && AssignProcessToJobObject(_job, process.SafeHandle);
+            if (!_job.IsClosed && AssignProcessToJobObject(_job, process.SafeHandle)) return true;
+
+            // Once: pip starts many, and what Windows does not allow for one it allows for none.
+            var error = Marshal.GetLastPInvokeError();
+            if (!process.HasExited && Interlocked.Exchange(ref _isTold, 1) == 0)
+                _log.Warning("Windows does not end a program of Studio's when Studio is ended", $"{process.ProcessName}, process {process.Id}, error {error}");
+            return false;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
         {

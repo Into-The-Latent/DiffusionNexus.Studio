@@ -234,7 +234,7 @@ public class DatasetCaptionsTests : DatasetPagesContext
         var order = Write(cut);
         Wrote(order, CaptionRunEnd.Done, (CaptionStep.Written, "a red robot"), (CaptionStep.Written, "a blue one"));
         cut.WaitForAssertion(() => Box(cut, "c.png").Should().Be("a blue one"));
-        Writer.TakenBack = (1, 1);
+        Writer.TakenBack = new TakenBack(1, 1, 0);
         Writer.TakingBack = run =>
         {
             File.WriteAllText(Fixture.PathOf("Robot", "V2", "b.txt"), "");
@@ -248,6 +248,24 @@ public class DatasetCaptionsTests : DatasetPagesContext
         Box(cut, "c.png").Should().Be("a blue one");
         cut.Find(".toast").TextContent.Should().Contain("1 caption taken back").And.Contain("1 was changed since and stays");
         Writer.Calls.Should().EndWith("dismiss");
+    }
+
+    [Fact]
+    public void ACaptionThatCouldNotBeTakenBack_CanBeTriedAgain()
+    {
+        var cut = Page();
+        var order = Write(cut);
+        Wrote(order, CaptionRunEnd.Done, (CaptionStep.Written, "a red robot"), (CaptionStep.Written, "a blue one"));
+        cut.WaitForAssertion(() => Box(cut, "c.png").Should().Be("a blue one"));
+        Writer.TakenBack = new TakenBack(1, 0, 1);
+        Writer.TakingBack = run => run with { Entries = [run.Entries[0] with { IsTakenBack = true }, run.Entries[1]] };
+
+        Press(cut, "Take them all back");
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should()
+            .Contain("1 caption taken back").And.Contain("1 could not be taken back. The Console says why."));
+        Writer.Calls.Should().NotContain("dismiss");
+        cut.FindAll(".cw-run button").Select(b => b.TextContent.Trim()).Should().Contain("Take them all back");
     }
 
     [Fact]

@@ -46,6 +46,9 @@ internal interface IEngineProcess
 
     int? ProcessId { get; }
 
+    /// <summary>The engine that answers now; null: it is not on. Unlike <see cref="NeedAsync"/> this never starts it.</summary>
+    IComfyClient? Running { get; }
+
     /// <summary>Why it was stopped last; null: it was not since its last start, or it ended by itself.</summary>
     StopReason? StoppedFor { get; }
 
@@ -85,6 +88,9 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
     private static readonly TimeSpan MostToStart = TimeSpan.FromMinutes(2), BetweenLooks = TimeSpan.FromSeconds(0.5), Idle = TimeSpan.FromMinutes(10),
         MostToStop = TimeSpan.FromSeconds(10);
 
+    // One look and one wait count this much at most: a PC that slept meanwhile has not waited for the engine.
+    private static readonly TimeSpan MostOfOneLook = TimeSpan.FromSeconds(30), MostOfOneWait = TimeSpan.FromSeconds(2);
+
     private readonly Func<ProcessStartInfo, Action<string>, IRunningProgram> _startProgram;
     private readonly Func<int, IComfyClient> _clientFor;
     private readonly Func<int> _freePort;
@@ -119,6 +125,14 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
         get
         {
             lock (_gate) return _run?.Program?.Id;
+        }
+    }
+
+    public IComfyClient? Running
+    {
+        get
+        {
+            lock (_gate) return Power == EnginePower.On ? _run?.Client : null;
         }
     }
 
@@ -206,9 +220,10 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
             lock (_gate) run.Program = program;
             var client = _clientFor(port);
 
-            var since = _clock.GetTimestamp();
+            var (waited, since) = (TimeSpan.Zero, _clock.GetTimestamp());
             while (!await client.IsReadyAsync(stop).ConfigureAwait(false))
             {
+                Count(MostOfOneLook);
                 if (program.Exited.IsCompleted)
                 {
                     var code = await program.Exited.ConfigureAwait(false);
@@ -217,7 +232,7 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
                     return;
                 }
 
-                if (_clock.GetElapsedTime(since) >= MostToStart)
+                if (waited >= MostToStart)
                 {
                     program.End();
                     Fail(run, "The engine did not start: it gave no answer for 2 minutes.");
@@ -229,11 +244,20 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
                 await Task.WhenAny(program.Exited, Task.Delay(BetweenLooks, _clock, next.Token)).ConfigureAwait(false);
                 next.Cancel();
                 stop.ThrowIfCancellationRequested();
+                Count(MostOfOneWait);
+            }
+
+            void Count(TimeSpan most)
+            {
+                var now = _clock.GetTimestamp();
+                var took = _clock.GetElapsedTime(since, now);
+                (waited, since) = (waited + (took < most ? took : most), now);
             }
 
             lock (_gate)
             {
                 stop.ThrowIfCancellationRequested();
+                run.Client = client;
                 Power = EnginePower.On;
                 StartIdling();
             }
@@ -460,6 +484,9 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
         public Task Starting { get; set; } = Task.CompletedTask;
 
         public IRunningProgram? Program { get; set; }
+
+        /// <summary>From when it answers.</summary>
+        public IComfyClient? Client { get; set; }
 
         public EngineOutput? Output { get; set; }
 

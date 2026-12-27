@@ -36,13 +36,17 @@ internal sealed class CaptionBench : IDisposable
 
     public int Unloads { get; private set; }
 
+    /// <summary>The model does not leave the card's memory yet.</summary>
+    public volatile bool HoldsTheModel;
+
     public CaptionBench()
     {
         Version = new DatasetVersion(1, Folder.Folder(@"Datasets\Progress Bar\V1"), false, "", false, null, 0, 0, 0, 0, null);
         var model = new ModelFiles(Folder.File(@"Models\model.gguf", 1000), Folder.File(@"Models\mmproj.gguf", 100));
         Engine.Current = new EngineState(EngineStage.Ready, EnginePower.Off, new CardVerdict(FakeCards.Rtx5090, null, null), null,
-            new EngineInstalled(Folder.At("Engine"), 1, "0.42.0", model, "Qwen", true), null, Folder.At("Engine"));
+            new EngineInstalled(Folder.Folder("Engine"), 1, "0.42.0", model, "Qwen", true), null, Folder.At("Engine"));
         Directory.CreateDirectory(Input);
+        Process.Use(new EngineStart(Folder.At("python.exe"), Folder.At("Engine", "ComfyUI"), Input, 0, 1));
         Process.Comfy.Answer = Answered;
         Writer = new CaptionWriter(Engine, Process, Memory, Editor, Pictures, Input, Clock, Log.For<CaptionWriter>());
     }
@@ -56,6 +60,7 @@ internal sealed class CaptionBench : IDisposable
         {
             if (workflow.Any(n => (string?)n.Value!["class_type"] == "SimpleQwenUnload"))
             {
+                if (HoldsTheModel) return null;
                 Unloads++;
                 return new ComfyAnswer("", null);
             }
@@ -127,10 +132,14 @@ internal sealed class FakePictures : IEnginePictures
 {
     public HashSet<string> Unreadable { get; } = [];
 
+    /// <summary>Why no copy can be written.</summary>
+    public Exception? Fails { get; set; }
+
     public List<(string Name, int LongSide)> Copied { get; } = [];
 
     public Task<bool> CopyAsync(DatasetMedia media, string target, int longSide, CancellationToken ct)
     {
+        if (Fails is { } why) return Task.FromException<bool>(why);
         if (Unreadable.Contains(media.Name)) return Task.FromResult(false);
         lock (Copied) Copied.Add((media.Name, longSide));
         File.Copy(media.Path, target);
@@ -145,5 +154,12 @@ internal sealed class FakeMemory : IGraphicsMemory
     /// <summary>What it answers before <see cref="Answer"/>, one after the other.</summary>
     public Queue<CardMemory?> Next { get; } = [];
 
-    public Task<CardMemory?> LookAsync(GraphicsCard card, CancellationToken ct) => Task.FromResult(Next.TryDequeue(out var next) ? next : Answer);
+    /// <summary>What happens while the driver is asked.</summary>
+    public Action? OnLook { get; set; }
+
+    public Task<CardMemory?> LookAsync(GraphicsCard card, CancellationToken ct)
+    {
+        OnLook?.Invoke();
+        return Task.FromResult(Next.TryDequeue(out var next) ? next : Answer);
+    }
 }

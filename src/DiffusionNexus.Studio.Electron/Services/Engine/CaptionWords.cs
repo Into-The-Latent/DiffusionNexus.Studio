@@ -34,9 +34,10 @@ internal static class CaptionWords
     public static bool CanTakeBack(CaptionRun run) => run.Entries.Any(e => e is { Step: CaptionStep.Written, IsTakenBack: false });
 
     /// <summary>"12 captions taken back. 1 was changed since and stays."</summary>
-    public static string TakenBack(int back, int kept) =>
-        $"{LibraryText.Count(back, "caption", "captions")} taken back."
-        + (kept == 0 ? null : kept == 1 ? " 1 was changed since and stays." : $" {LibraryText.Number(kept)} were changed since and stay.");
+    public static string TakenBack(TakenBack done) =>
+        $"{LibraryText.Count(done.Back, "caption", "captions")} taken back."
+        + (done.Kept == 0 ? null : done.Kept == 1 ? " 1 was changed since and stays." : $" {LibraryText.Number(done.Kept)} were changed since and stay.")
+        + (done.Failed == 0 ? null : $" {LibraryText.Number(done.Failed)} could not be taken back. The Console says why.");
 
     /// <summary>What a picture's box says about its place in a run; null: nothing.</summary>
     /// <param name="text">What the box holds now. Once the user has another text there, the run's is history.</param>

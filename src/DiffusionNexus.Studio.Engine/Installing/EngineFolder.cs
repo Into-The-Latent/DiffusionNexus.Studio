@@ -57,12 +57,22 @@ internal static partial class EngineFolder
     public static bool HoldsSomething(string folder) => Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any();
 
     /// <summary>Deletes a folder for good, also Git's read-only files. A link in it is removed, and what it leads to stays.</summary>
-    /// <param name="last">A file at its top that goes when all the rest is gone.</param>
+    /// <param name="last">
+    /// A file at its top that goes when all the rest is gone: the note, which says that all of it is Studio's, also behind a link. Without one a folder that
+    /// is a link itself is somebody's own, and only the link goes.
+    /// </param>
     /// <returns>What Windows did not let go, each with its reason.</returns>
     public static IReadOnlyList<string> Delete(string folder, string? last = null)
     {
         var kept = new List<string>();
-        Empty(new DirectoryInfo(folder), last);
+        var root = new DirectoryInfo(folder);
+        if (last is null && IsLink(root))
+        {
+            Try(folder, Directory.Delete);
+            return kept;
+        }
+
+        Try(folder, _ => Empty(root, last));
         if (last is not null && kept.Count == 0) Try(Path.Combine(folder, last), File.Delete);
         if (kept.Count == 0) Try(folder, Directory.Delete);
         return kept;
@@ -75,9 +85,13 @@ internal static partial class EngineFolder
 
                 if (entry is DirectoryInfo sub)
                 {
-                    var isLink = sub.Attributes.HasFlag(FileAttributes.ReparsePoint);
-                    if (!isLink) Try(sub.FullName, _ => Empty(sub, null));
-                    if (isLink || !HoldsSomething(sub.FullName)) Try(sub.FullName, Directory.Delete);
+                    Try(sub.FullName, path =>
+                    {
+                        if (!IsLink(sub)) Empty(sub, null);
+
+                        // What is still in it has been told by its own name.
+                        if (IsLink(sub) || !HoldsSomething(path)) Directory.Delete(path);
+                    });
                 }
                 else
                 {
@@ -89,6 +103,8 @@ internal static partial class EngineFolder
                 }
             }
         }
+
+        static bool IsLink(DirectoryInfo directory) => directory.Attributes.HasFlag(FileAttributes.ReparsePoint);
 
         void Try(string path, Action<string> delete)
         {

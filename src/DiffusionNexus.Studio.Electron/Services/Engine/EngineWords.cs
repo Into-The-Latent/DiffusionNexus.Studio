@@ -33,6 +33,7 @@ internal static class EngineWords
     /// <returns>The lamp's class ("on", "off", "wait", "bad") and the words.</returns>
     public static (string Lamp, string Text) Head(EngineState state, CaptionRun? run) => state.Stage switch
     {
+        _ when state.IsRemoving => ("wait", "Is being removed…"),
         EngineStage.NotLooked => ("off", ""),
         EngineStage.None => ("off", CannotRun(state) ? "Not possible on this PC" : "Not installed"),
         EngineStage.Installing => ("wait", "Is being installed"),
@@ -50,6 +51,7 @@ internal static class EngineWords
     /// <summary>The footer's cell, on every page.</summary>
     public static (string Lamp, string Text) Cell(EngineState state, CaptionRun? run) => state switch
     {
+        { IsRemoving: true } => ("wait", "Engine: is being removed…"),
         { Stage: EngineStage.NotLooked } => ("off", "Engine"),
         { Stage: EngineStage.None } => ("off", CannotRun(state) ? "Engine: not possible on this PC" : "Engine: not installed"),
         { Stage: EngineStage.Installing, Install.IsStopping: true } => ("wait", "Engine: the installation stops…"),
@@ -59,6 +61,7 @@ internal static class EngineWords
         { Power: EnginePower.Starting } => ("wait", "Engine: starts…"),
         { Power: EnginePower.Stopping } => ("wait", "Engine: stops…"),
         { Power: EnginePower.On } => ("on", At(run) is { } at ? $"Engine: writing captions, {at.Number} of {at.Of}" : "Engine: on"),
+        { Card.Card: null } => ("bad", "Engine: the graphics card does not answer"),
         { Problem: not null } => ("bad", "Engine: it did not start"),
         { Installed.ModelIsThere: false } => ("bad", "Engine: its model is not there"),
         _ => ("off", "Engine: off"),

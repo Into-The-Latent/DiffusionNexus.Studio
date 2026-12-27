@@ -24,7 +24,14 @@ public enum EngineStage
 /// <param name="Problem">In a sentence: why the installation stopped, or why the engine did not start.</param>
 /// <param name="Folder">Where it is, or is being installed. Null: nowhere.</param>
 public sealed record EngineState(
-    EngineStage Stage, EnginePower Power, CardVerdict? Card, InstallState? Install, EngineInstalled? Installed, string? Problem, string? Folder);
+    EngineStage Stage, EnginePower Power, CardVerdict? Card, InstallState? Install, EngineInstalled? Installed, string? Problem, string? Folder)
+{
+    /// <summary>Its folder is being deleted, whichever page asked for it.</summary>
+    public bool IsRemoving { get; init; }
+
+    /// <summary>In a sentence: why the last removal did not work, or what Windows kept. Until something else begins.</summary>
+    public string? RemovalProblem { get; init; }
+}
 
 /// <summary>How far an installation is.</summary>
 /// <param name="Step">The one under way, from 1 to <see cref="Steps"/>.</param>

@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Text;
 using DiffusionNexus.Installer.SDK.Services;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Engine.Machine;
 using DiffusionNexus.Studio.Engine.Tests.Support;
+using DiffusionNexus.Studio.Tests.Support;
 using FluentAssertions;
 using Xunit;
 
@@ -119,6 +121,68 @@ public sealed class ProgramRunnerTests : IDisposable
 
         await FluentActions.Awaiting(() => run).Should().ThrowAsync<OperationCanceledException>();
         await Wait.Until(() => _children.Running == 0, "cmd and its ping to end");
+    }
+
+    // It has ended, and something it started holds its output: that is not waited for longer than the user or the SDK allows.
+    [Fact]
+    public async Task Stopping_ends_the_wait_for_what_an_ended_program_started()
+    {
+        using var stop = new CancellationTokenSource();
+        var run = Runner().RunWithOutputAsync(Cmd("start /b ping -n 60 127.0.0.1& echo begun"), line =>
+        {
+            if (line.Trim() == "begun") stop.CancelAfter(500);
+        }, null, stop.Token);
+
+        await FluentActions.Awaiting(() => run.WaitAsync(TimeSpan.FromSeconds(30))).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task A_program_that_ended_in_time_keeps_its_code_when_its_output_does_not_end()
+    {
+        var result = await Runner().RunAsync(Cmd("start /b ping -n 60 127.0.0.1& echo begun& exit 3") with { Timeout = TimeSpan.FromSeconds(2) })
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        result.ExitCode.Should().Be(3);
+        result.StandardOutput.Should().Contain("begun");
+    }
+
+    [Fact]
+    public async Task A_folder_with_an_emoji_is_one_like_any_other()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_folder, "Kätzchen 🐱")).FullName;
+
+        var result = await Runner().RunAsync(Cmd("echo x>made.txt") with { WorkingDirectory = folder });
+
+        result.ExitCode.Should().Be(0);
+        File.Exists(Path.Combine(folder, "made.txt")).Should().BeTrue();
+    }
+
+    // Windows would leave it running when Studio crashes: nobody else would ever say so.
+    [Fact]
+    public async Task A_program_that_would_outlive_studio_is_told_once_and_one_that_has_ended_is_not()
+    {
+        var log = new TestLog();
+        var children = new ChildProcesses(log.For<ChildProcesses>());
+        children.Dispose();
+        using var over = Process.Start(new ProcessStartInfo("cmd.exe", "/c exit") { CreateNoWindow = true, UseShellExecute = false })!;
+        await over.WaitForExitAsync();
+        children.Add(over).Should().BeFalse();
+        log.Log.Lines.Should().BeEmpty();
+
+        using var going = Process.Start(new ProcessStartInfo("ping.exe", "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+        try
+        {
+            children.Add(going).Should().BeFalse();
+            children.Add(going).Should().BeFalse();
+        }
+        finally
+        {
+            going.Kill();
+        }
+
+        var line = log.Log.Lines.Should().ContainSingle().Subject;
+        (line.Level, line.Message).Should().Be((LineLevel.Warning, "Windows does not end a program of Studio's when Studio is ended"));
+        line.Detail.Should().Contain("PING", AtLeast.Once()).And.Contain(going.Id.ToString());
     }
 
     [Fact]

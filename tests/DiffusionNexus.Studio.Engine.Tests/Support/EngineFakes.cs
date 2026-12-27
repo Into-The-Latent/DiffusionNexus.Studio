@@ -134,11 +134,14 @@ internal sealed class FakeEngineProcess : IEngineProcess
 
     public event Action? Changed;
 
+    public IComfyClient? Running => Power == EnginePower.On ? Comfy : null;
+
     public void Use(EngineStart? start) => Start = start;
 
     public async Task<IComfyClient> NeedAsync(CancellationToken ct)
     {
         if (Power == EnginePower.On) return Comfy;
+        if (Start is null) throw new EngineProblemException(EngineProcess.NotInstalled);
         Starts++;
         StoppedFor = null;
         Set(EnginePower.Starting, null);
@@ -198,10 +201,14 @@ internal sealed class FakeCards : IGraphicsCards
 
     public int Looks { get; private set; }
 
-    public Task<CardAnswer> LookAsync(CancellationToken ct)
+    /// <summary>The driver takes its time: an answer waits for it.</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
+    public async Task<CardAnswer> LookAsync(CancellationToken ct)
     {
         Looks++;
-        return Task.FromResult(Answer);
+        if (Gate is { } gate) await gate.Task.WaitAsync(ct);
+        return Answer;
     }
 }
 
@@ -219,6 +226,15 @@ internal sealed class FakeModel : ICaptionModel
 
     /// <summary>What happens while it is fetched.</summary>
     public Func<Action<long, long>, CancellationToken, Task>? While { get; set; }
+
+    /// <summary>The engines whose downloads were taken out of the list, and whether their folder was still there then.</summary>
+    public List<(string Folder, bool WasThere)> Forgotten { get; } = [];
+
+    public Task ForgetAsync(string engineFolder, CancellationToken ct)
+    {
+        Forgotten.Add((engineFolder, Directory.Exists(engineFolder)));
+        return Task.CompletedTask;
+    }
 
     public Task<ModelAnswer> LookAsync(EngineEntry entry, long cardBytes, string engineFolder, CancellationToken ct)
     {

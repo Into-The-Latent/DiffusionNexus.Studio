@@ -107,6 +107,27 @@ public sealed class TryAgainTests : IDisposable
         _bench.Note.FailedTests.Should().Be(0);
     }
 
+    // The card's driver is silent, twice. That says nothing about PyTorch, and the third time must not load all of it again.
+    [Fact]
+    public async Task Only_a_test_caption_that_was_tried_counts_as_failed()
+    {
+        await _bench.InstalledAsync();
+        File.Delete(_bench.Host.Current.Installed!.Model.Model);
+        _bench.Model.There = null;
+        _bench.Cards.Answer = new([], [], true);
+
+        _bench.Host.FetchModel();
+        (await _bench.EndedAsync()).Problem.Should().Contain("does not answer");
+        _bench.Host.TryAgain();
+        await _bench.EndedAsync();
+        _bench.Note.FailedTests.Should().Be(0);
+
+        _bench.Cards.Answer = new([FakeCards.Rtx5090], [], false);
+        await TryAgainAsync();
+        _bench.Host.Current.Stage.Should().Be(EngineStage.Ready);
+        _bench.Sdk.Installs.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task What_an_earlier_try_left_does_not_count_as_missing_space()
     {

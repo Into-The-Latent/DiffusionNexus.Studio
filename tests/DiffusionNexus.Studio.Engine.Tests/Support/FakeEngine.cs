@@ -33,7 +33,15 @@ internal sealed class FakeEngine : IEngine
 
     public Task StartAsync(CancellationToken ct = default) => Called("start");
 
-    public Task LookAgainAsync(CancellationToken ct = default) => Called("look");
+    /// <summary>What it finds when it looks once more.</summary>
+    public Action? OnLook { get; set; }
+
+    public Task LookAgainAsync(CancellationToken ct = default)
+    {
+        var called = Called("look");
+        OnLook?.Invoke();
+        return called;
+    }
 
     public Task<EngineOffer> OfferAsync(string? folder, CancellationToken ct = default)
     {
@@ -55,10 +63,13 @@ internal sealed class FakeEngine : IEngine
 
     public Task<EngineContents> LookAtContentsAsync(CancellationToken ct = default) => Task.FromResult(Contents);
 
-    public Task<string?> RemoveAsync(CancellationToken ct = default)
+    public async Task<string?> RemoveAsync(CancellationToken ct = default)
     {
         _ = Called("remove");
-        return Removing();
+        Current = Current with { IsRemoving = true, RemovalProblem = null };
+        var problem = await Removing();
+        Current = Current with { IsRemoving = false, RemovalProblem = problem };
+        return problem;
     }
 
     public Task TurnOnAsync() => Called("on");

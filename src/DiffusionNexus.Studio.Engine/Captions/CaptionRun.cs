@@ -47,6 +47,11 @@ public enum CaptionRunEnd
 public sealed record CaptionRun(
     int Id, CaptionOrder Order, IReadOnlyList<CaptionEntry> Entries, CaptionRunEnd End, bool IsStopping, TimeSpan Took, TimeSpan? Left, string? Problem);
 
+/// <summary>What became of taking a run's captions back.</summary>
+/// <param name="Kept">Changed since: they stay as they are.</param>
+/// <param name="Failed">Could not be written, because another program uses them, say. They can be taken back later.</param>
+public sealed record TakenBack(int Back, int Kept, int Failed);
+
 /// <summary>The card has less memory free than the captions need.</summary>
 public sealed record CardIsFull(long NeededBytes, CardMemory Memory);
 

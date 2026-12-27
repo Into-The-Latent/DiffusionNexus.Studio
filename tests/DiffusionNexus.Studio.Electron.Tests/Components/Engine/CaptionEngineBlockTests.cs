@@ -100,6 +100,25 @@ public class CaptionEngineBlockTests : EngineContext
         cut.Markup.Should().NotContain("Secret");
     }
 
+    // Something lay in the folder, or it could not be made: the dialog has closed long ago.
+    [Fact]
+    public void AnInstallationThatCouldNotBegin_SaysWhy()
+    {
+        var cut = Block(EngineStates.None with { Problem = "There is something in this folder now. Choose another one." });
+
+        cut.Find("[role=alert]").TextContent.Should().Be("There is something in this folder now. Choose another one.");
+        cut.Find("button").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void AnEngineThatIsBeingRemoved_WritesNothing()
+    {
+        var cut = Block(EngineStates.Ready() with { IsRemoving = true });
+
+        cut.FindAll("button").Should().BeEmpty();
+        cut.Markup.Should().Contain("The engine is being removed");
+    }
+
     [Fact]
     public void AModelThatIsGone_CanBeFetched()
     {

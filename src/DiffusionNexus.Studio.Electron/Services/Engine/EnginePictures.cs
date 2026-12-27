@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Engine;
 using DiffusionNexus.Studio.Engine.Captions;
 using SkiaSharp;
 
@@ -46,8 +47,16 @@ internal sealed class EnginePictures : IEnginePictures
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         if (data is null) return false;
 
-        using var file = File.Create(target);
-        data.SaveTo(file);
-        return true;
+        try
+        {
+            using var file = File.Create(target);
+            data.SaveTo(file);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Not the picture's fault, and the next one would not get further.
+            throw new EngineProblemException("Studio cannot write into its own folder for the engine's pictures. Is the disk full?", ex.Message);
+        }
     }
 }

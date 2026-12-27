@@ -22,7 +22,7 @@
 
 @{
     var state = Engine.Current;
-    var (lamp, text) = _isRemoving ? ("wait", "Is being removed…") : EngineWords.Head(state, Writer.Current);
+    var (lamp, text) = EngineWords.Head(state, Writer.Current);
 }
 <div class="eng-page">
     <section class="li-section" aria-label="What the engine does">
@@ -37,7 +37,7 @@
                 <span class="state" role="status">@text</span>
                 <span class="push">@Buttons(state)</span>
             </div>
-            @if ((_removeProblem ?? state.Problem) is { } problem)
+            @if ((state.RemovalProblem ?? state.Problem) is { } problem)
             {
                 <p class="eng-problem" role="alert">@problem</p>
             }
@@ -85,7 +85,7 @@
                 else
                 {
                     <span class="chip bad">Its model is missing</span>
-                    <button type="button" class="eng-btn go" disabled="@_isRemoving" @onclick="Engine.FetchModel">Fetch it</button>
+                    <button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="Engine.FetchModel">Fetch it</button>
                 }
                 <span class="eng-model">@engine.ModelName<small>@(engine.ModelIsThere ? ModelFolder(engine) : $"It is not there any more: {ModelFolder(engine)}")</small></span>
             </div>
@@ -105,8 +105,8 @@
                 </dl>
             </div>
             <div class="li-actions">
-                <button type="button" disabled="@_isRemoving" @onclick="() => Desktop.OpenFolderAsync(engine.Folder)">Open folder</button>
-                <button type="button" disabled="@(_isRemoving || Writer.IsRunning)" @onclick="() => _asks = Question.Remove">Uninstall…</button>
+                <button type="button" disabled="@state.IsRemoving" @onclick="() => Desktop.OpenFolderAsync(engine.Folder)">Open folder</button>
+                <button type="button" disabled="@(state.IsRemoving || Writer.IsRunning)" @onclick="() => _asks = Question.Remove">Uninstall…</button>
             </div>
             @if (Writer.IsRunning)
             {
@@ -135,40 +135,38 @@ else if (_asks == Question.Remove)
 
     private RedrawLimit? _redraw;
     private Question _asks;
-    private bool _isRemoving;
-    private string? _removeProblem;
     private bool _isDisposed;
 
     // What there is to press in each state, the likely one first.
     private RenderFragment Buttons(EngineState state) => state.Stage switch
     {
         EngineStage.None when EngineWords.CannotRun(state) => @<button type="button" class="eng-btn" @onclick="LookAgainAsync">Look again</button>,
-        EngineStage.None => @<button type="button" class="eng-btn go" disabled="@_isRemoving" @onclick="() => _asks = Question.SetUp">Set up the engine…</button>,
+        EngineStage.None => @<button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="() => _asks = Question.SetUp">Set up the engine…</button>,
         EngineStage.Installing => @<button type="button" class="eng-btn" disabled="@(state.Install?.IsStopping == true)" @onclick="Engine.StopInstalling">@(state.Install?.IsStopping == true ? "Stopping…" : "Stop")</button>,
         EngineStage.Stopped =>
             @<text>
-                <button type="button" class="eng-btn go" disabled="@_isRemoving" @onclick="TryAgain">Try again</button>
-                <button type="button" class="eng-btn" disabled="@_isRemoving" @onclick="ShowErrors">Show in the Console</button>
-                <button type="button" class="eng-btn" disabled="@_isRemoving" @onclick="() => _asks = Question.Remove">Remove what is there…</button>
+                <button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="Engine.TryAgain">Try again</button>
+                <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="ShowErrors">Show in the Console</button>
+                <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="() => _asks = Question.Remove">Remove what is there…</button>
             </text>,
         EngineStage.FolderGone =>
             @<text>
-                <button type="button" class="eng-btn go" @onclick="LookAgainAsync">Look again</button>
-                <button type="button" class="eng-btn" @onclick="() => _asks = Question.SetUp">Set up a new one…</button>
+                <button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="LookAgainAsync">Look again</button>
+                <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="() => _asks = Question.SetUp">Set up a new one…</button>
             </text>,
         _ =>
             @<text>
                 @if (state.Problem is not null)
                 {
-                    <button type="button" class="eng-btn" disabled="@_isRemoving" @onclick="ShowErrors">Show in the Console</button>
+                    <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="ShowErrors">Show in the Console</button>
                 }
                 @if (state.Power == EnginePower.Off)
                 {
-                    <button type="button" class="eng-btn" disabled="@_isRemoving" @onclick="Engine.TurnOnAsync">Start</button>
+                    <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="Engine.TurnOnAsync">Start</button>
                 }
                 else
                 {
-                    <button type="button" class="eng-btn" disabled="@(_isRemoving || state.Power == EnginePower.Stopping)" @onclick="Engine.TurnOffAsync">@(state.Power == EnginePower.Stopping ? "Stopping…" : "Stop")</button>
+                    <button type="button" class="eng-btn" disabled="@(state.IsRemoving || state.Power == EnginePower.Stopping)" @onclick="Engine.TurnOffAsync">@(state.Power == EnginePower.Stopping ? "Stopping…" : "Stop")</button>
                 }
             </text>,
     };
@@ -183,17 +181,12 @@ else if (_asks == Question.Remove)
         Engine.Changed += _redraw.Ask;
         Writer.Changed += _redraw.Ask;
 
-        // The drive may be back, the driver new, or the settings readable again.
-        if (Engine.Current.Stage is EngineStage.NotLooked or EngineStage.None or EngineStage.FolderGone) _ = LookAgainAsync();
+        // The drive may be back, the driver new or awake, or the settings readable again.
+        if (Engine.Current is { Stage: EngineStage.NotLooked or EngineStage.None or EngineStage.FolderGone } or { Stage: EngineStage.Ready, Card.Card: null })
+            _ = LookAgainAsync();
     }
 
     private Task LookAgainAsync() => Engine.LookAgainAsync();
-
-    private void TryAgain()
-    {
-        _removeProblem = null;
-        Engine.TryAgain();
-    }
 
     private void ShowErrors() => Console.OpenFrom(LineLevel.Error);
 
@@ -201,16 +194,9 @@ else if (_asks == Question.Remove)
 
     private async Task RemoveAsync()
     {
-        (_asks, _isRemoving, _removeProblem) = (Question.None, true, null);
-        StateHasChanged();
-        try
-        {
-            _removeProblem = await Engine.RemoveAsync();
-        }
-        finally
-        {
-            _isRemoving = false;
-        }
+        // The state says how it goes: also to who opens this page meanwhile.
+        _asks = Question.None;
+        await Engine.RemoveAsync();
     }
 
     private void Redraw()

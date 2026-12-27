@@ -2,6 +2,7 @@ using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Downloads.HuggingFace;
+using DiffusionNexus.Studio.Engine.Installing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -37,6 +38,9 @@ internal interface ICaptionModel
     /// </summary>
     /// <param name="progress">Bytes that are there, and all of them.</param>
     Task<ModelFiles> FetchAsync(ModelAnswer answer, Action<long, long> progress, CancellationToken ct);
+
+    /// <summary>Takes every download into an engine's folder out of the list, because the folder is about to be deleted.</summary>
+    Task ForgetAsync(string engineFolder, CancellationToken ct);
 }
 
 /// <inheritdoc />
@@ -47,7 +51,7 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
     internal const string AllPaused = "All downloads are paused. Continue them, then try again.";
     internal const string Failed = "The caption model could not be downloaded. The Downloads panel says why.";
 
-    private const string Title = "Qwen3-VL 8B caption model";
+    private const string Title = "Qwen3-VL 8B caption model", Mine = "engine:";
 
     private readonly ILogger _log = logger ?? NullLogger<CaptionModel>.Instance;
 
@@ -59,7 +63,7 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
         var sizes = entry.Sizes.Where(s => s.CardGigabytes <= gigabytes).OrderByDescending(s => s.CardGigabytes).ToList();
         if (sizes.Count == 0) return new ModelAnswer(null, null, null, null, 0, "", "The caption model does not fit on this graphics card.");
 
-        var target = Path.Combine(engineFolder, "ComfyUI", "models", "LLM");
+        var target = EngineFolder.Models(engineFolder);
         var folders = ((await settings.LoadAsync(ct).ConfigureAwait(false)).Settings.Imported.BaseModelFolders ?? []).Where(f => f.Enabled).Select(f => f.Path);
         var names = sizes.SelectMany(s => new[] { FileName(s.Model), FileName(s.Projector) }).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var places = await Task.Run(() => Places(names, target, folders, ct), ct).ConfigureAwait(false);
@@ -112,8 +116,8 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
 
     private DownloadRequest Request(HuggingFaceOffer offer, string title, string target) => new()
     {
-        // A key of its own: the same file the user fetched as a model lies in another folder.
-        Key = $"engine:{offers.KeyOf(offer.File)}",
+        // The queue has one job for a key, and that one keeps its folder: the same file as a model of the user's, or for an engine elsewhere, is another one.
+        Key = $"{Mine}{target}:{offers.KeyOf(offer.File)}",
         Title = title,
         Detail = $"{offer.File.Repository} · Hugging Face",
         Kind = DownloadKind.StudioTool,
@@ -158,10 +162,41 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
         }
     }
 
-    private static bool IsNameOrSuffixed(string file, string name) =>
-        file.Equals(name, StringComparison.OrdinalIgnoreCase)
-        || (file.StartsWith($"{Path.GetFileNameWithoutExtension(name)}_", StringComparison.OrdinalIgnoreCase)
-            && Path.GetExtension(file).Equals(Path.GetExtension(name), StringComparison.OrdinalIgnoreCase));
+    // "model_2.gguf" is the queue's; "model_mine.gguf" is not.
+    private static bool IsNameOrSuffixed(string file, string name)
+    {
+        if (file.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+
+        var (start, end) = ($"{Path.GetFileNameWithoutExtension(name)}_", Path.GetExtension(name));
+        return file.Length > start.Length + end.Length && file.StartsWith(start, StringComparison.OrdinalIgnoreCase)
+            && file.EndsWith(end, StringComparison.OrdinalIgnoreCase) && file.AsSpan(start.Length..^end.Length).IndexOfAnyExceptInRange('0', '9') < 0;
+    }
+
+    /// <summary>What the two files are called in every size the entry has.</summary>
+    internal static IEnumerable<string> FileNames(EngineEntry entry) => entry.Sizes.SelectMany(s => new[] { FileName(s.Model), FileName(s.Projector) }).Distinct();
+
+    /// <summary>Whether a file of the engine's model folder is one Studio fetched, or what has arrived of it so far.</summary>
+    internal static bool IsFetched(string file, IEnumerable<string> names)
+    {
+        foreach (var ending in new[] { ".json", ".part" })
+        {
+            if (file.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) file = file[..^ending.Length];
+        }
+
+        return names.Any(name => IsNameOrSuffixed(file, name));
+    }
+
+    public async Task ForgetAsync(string engineFolder, CancellationToken ct)
+    {
+        // The list of downloads knows what went on after a restart.
+        await downloads.StartAsync(ct).ConfigureAwait(false);
+        var target = EngineFolder.Models(engineFolder);
+        foreach (var job in downloads.Current.Jobs.Where(j =>
+            j.Request.Key.StartsWith(Mine, StringComparison.Ordinal) && j.Request.TargetDirectory.Equals(target, StringComparison.OrdinalIgnoreCase)))
+        {
+            await downloads.RemoveAsync(job.Id, ct).ConfigureAwait(false);
+        }
+    }
 
     public async Task<ModelFiles> FetchAsync(ModelAnswer answer, Action<long, long> progress, CancellationToken ct)
     {

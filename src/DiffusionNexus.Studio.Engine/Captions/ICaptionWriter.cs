@@ -34,9 +34,11 @@ public interface ICaptionWriter
     /// <summary>No more tries: the card gets its memory back. Not needed before <see cref="Start"/>.</summary>
     void DoneTrying();
 
-    /// <summary>Puts back what each caption of the last run was before, unless it was changed since.</summary>
-    /// <returns>How many, and how many were left as they are.</returns>
-    Task<(int Back, int Kept)> TakeBackAsync(CancellationToken ct = default);
+    /// <summary>
+    /// Puts back what each caption of the last run was before, unless it was changed since. What could not be written now can be taken back by another call,
+    /// until <see cref="Dismiss"/>.
+    /// </summary>
+    Task<TakenBack> TakeBackAsync(CancellationToken ct = default);
 
     /// <summary>Forgets a run that has ended.</summary>
     void Dismiss();
@@ -49,6 +51,8 @@ public interface ICaptionWriter
 public interface IEnginePictures
 {
     /// <summary>Saves a copy as PNG, the right way up, its longer side <paramref name="longSide"/> pixels at most.</summary>
-    /// <returns>False: it cannot be read as a picture.</returns>
+    /// <returns>
+    /// False: it cannot be read as a picture. Throws <see cref="EngineProblemException"/> when the copy cannot be written: that is not the picture's fault.
+    /// </returns>
     Task<bool> CopyAsync(DatasetMedia media, string target, int longSide, CancellationToken ct);
 }
