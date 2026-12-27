@@ -597,9 +597,11 @@ public sealed class ComparerSessionTests : IDisposable
 
     // Its partner is looked for on both sides. When the user takes one of them for something else, the dropped picture is what is left.
     [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task OnePictureDroppedOnASide_IsThatSide_WhenTheOtherIsChosenMeanwhile(int version)
+    [InlineData(ComparerSide.After, 1)]
+    [InlineData(ComparerSide.After, 2)]
+    [InlineData(ComparerSide.Before, 1)]
+    [InlineData(ComparerSide.Before, 2)]
+    public async Task OnePictureDroppedOnASide_IsThatSide_WhenTheOtherIsChosenMeanwhile(ComparerSide side, int version)
     {
         _bench.Version("P", 1, "a").Version("P", 2, "a");
         var other = _bench.Folder("other", "a");
@@ -611,12 +613,31 @@ public sealed class ComparerSessionTests : IDisposable
             return ComparerFolder.Read(folder);
         };
 
-        var drop = Session.DropAsync(After, [_bench.Files.PathOf("P", $"V{version}", "a.png")]);
+        var drop = Session.DropAsync(side, [_bench.Files.PathOf("P", $"V{version}", "a.png")]);
+        await Session.ChooseFolderAsync(side == After ? Before : After, other);
+        gate.Set();
+        await drop;
+
+        _bench.Stage.Should().Be(side == After ? $"other/a > P V{version}/a" : $"P V{version}/a > other/a");
+    }
+
+    [Fact]
+    public async Task OnePictureDroppedOnASide_IsThatSide_AlsoWhenItsPartnerLiesBesideIt()
+    {
+        var (one, other) = (_bench.Folder("one", "x", "x_upscaled"), _bench.Folder("other", "x"));
+        using var gate = new ManualResetEventSlim();
+        Session.ReadFolder = folder =>
+        {
+            if (folder != other) gate.Wait(PatientWaits.Guard);
+            return ComparerFolder.Read(folder);
+        };
+
+        var drop = Session.DropAsync(After, [Path.Combine(one, "x.png")]);
         await Session.ChooseFolderAsync(Before, other);
         gate.Set();
         await drop;
 
-        _bench.Stage.Should().Be($"other/a > P V{version}/a");
+        (_bench.Stage, State.AfterPictures.Count).Should().Be(("other/x > one/x", 1));
     }
 
     [Fact]

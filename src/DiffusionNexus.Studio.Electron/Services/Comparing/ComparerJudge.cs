@@ -55,7 +55,12 @@ internal sealed class ComparerJudge
             else if (dataset.IsNsfw && !_versions.ContainsKey(Clean(dataset.Folder))) _nsfwRoots.Add(Clean(dataset.Folder));
         }
 
-        if (earlier is not null) _nsfwFolders.UnionWith(earlier._nsfwFolders.Where(f => !_versions.ContainsKey(f) && !listed.Contains(f)));
+        if (earlier is null) return;
+
+        _nsfwFolders.UnionWith(earlier._nsfwFolders.Where(IsGone));
+        _nsfwRoots.UnionWith(earlier._nsfwRoots.Where(IsGone));
+
+        bool IsGone(string folder) => !_versions.ContainsKey(folder) && !listed.Contains(folder);
     }
 
     /// <summary>The folder, or one it is in, belongs to an NSFW version: SFW mode may not name it.</summary>

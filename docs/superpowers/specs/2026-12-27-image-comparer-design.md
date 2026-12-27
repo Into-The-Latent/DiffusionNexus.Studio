@@ -195,7 +195,8 @@ Built on 2026-12-27 as designed (#113, plan `docs/superpowers/plans/2026-12-27-i
   another page is not known here: its last pictures are judged like any other file then.
 - **Files that are gone or cannot be read** among those dropped or sent are counted on the page, like videos; the Console names them.
 - When SFW mode hides every pair but not every picture, the stage leads to "All pictures", and what is clicked there is shown.
-- **What lies directly in the folder of an NSFW dataset is NSFW,** also when it is no version of it.
+- **What lies directly in the folder of an NSFW dataset is NSFW,** also when it is no version of it. NSFW is a dataset whose versions all are: with one that is not, the Gallery's
+  rule decides about such files.
 - **A single picture that waits keeps its side:** after a swap it is After, and the next one that is sent becomes Before.
 
 Checked in headless Edge against the running app with made-up pictures, 102 points at 1,000 × 650 and 1,400 × 860: an upscale lies on its original, to within 0.2 px, in Fit, Fill,

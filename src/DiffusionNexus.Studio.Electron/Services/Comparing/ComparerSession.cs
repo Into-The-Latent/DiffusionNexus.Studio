@@ -347,6 +347,7 @@ public sealed class ComparerSession(
     /// </summary>
     private Found WithPartner(DatasetMedia picture, LeftOut beside)
     {
+        var alone = new Side(new PicturesSource([picture.Path]), null, new ComparerRead([picture], 0), Beside: beside);
         if (VersionOf(picture) is var (dataset, own))
         {
             var shown = dataset.Versions.Where(v => v != own && ContentRules.IsVisible(v.IsNsfw, modes.Mode)).ToList();
@@ -377,11 +378,10 @@ public sealed class ComparerSession(
             {
                 string[] paths = [.. pairs.SelectMany(p => (string[])[p.Before.Path, p.After.Path]).Distinct(StringComparer.OrdinalIgnoreCase)];
                 var family = new Side(new PicturesSource(paths), null, ComparerFolder.ReadPaths(paths), Beside: beside);
-                return new Found(family) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After) };
+                return new Found(family) { IsNew = true, Stage = new ComparerPlace(pair.Before, pair.After), Own = alone };
             }
         }
 
-        var alone = new Side(new PicturesSource([picture.Path]), null, new ComparerRead([picture], 0), Beside: beside);
         return new Found(alone, null) { IsNew = true };
 
         Side? Open(Dataset dataset, DatasetVersion version) =>

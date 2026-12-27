@@ -394,6 +394,20 @@ public sealed class ComparerSessionSfwTests : IDisposable
     }
 
     [Fact]
+    public async Task ASwapInSfwMode_KeepsWhatTheUserSees()
+    {
+        var folder = Marked("one", isNsfw: n => n[0] == 'a', "a", "a_upscaled", "c", "c_upscaled");
+        await ShowAsync();
+        await Session.ChooseFolderAsync(Before, folder);
+        foreach (var name in (string[])["b", "b_upscaled"]) ComparerBench.Picture(Path.Combine(folder, name + ".png"));
+        await Session.RefreshAsync();
+
+        Session.Swap();
+
+        _bench.Stage.Should().Be("one/c_upscaled > one/c");
+    }
+
+    [Fact]
     public async Task ALookInSfwMode_KeepsWhatTheUserSees_AlsoWhenTheFirstPairWasNeverShown()
     {
         var folder = Marked("one", isNsfw: n => n[0] == 'a', "a", "a_upscaled", "c", "c_upscaled");
@@ -451,8 +465,27 @@ public sealed class ComparerSessionSfwTests : IDisposable
 
         MoveIntoV1("Old");
         await Session.RefreshAsync();
-
         (_bench.Stage, State.HiddenPairs, State.BlurredPairs).Should().Be(("- > -", 1, 0));
+
+        Directory.Move(_bench.Files.PathOf("Old"), _bench.Files.PathOf("New"));
+        await Session.RefreshAsync();
+        (_bench.Stage, State.HiddenPairs, State.BlurredPairs).Should().Be(("- > -", 1, 0));
+    }
+
+    [Fact]
+    public async Task TheOwnFolderOfAnNsfwDataset_IsNotNamed_AlsoWhenItIsRenamed()
+    {
+        _bench.Version("P", 1, "v");
+        foreach (var name in (string[])["loose", "loose_upscaled"]) _bench.Files.Picture(Path.Combine("P", name + ".png"));
+        _bench.Files.Settings("P", """{ "VersionNsfwFlags": { "1": true } }""");
+        await ShowAsync();
+        await Session.ChooseFolderAsync(Before, _bench.Files.PathOf("P"));
+        (State.Before!.IsHidden, State.HiddenPairs).Should().Be((true, 1));
+
+        Directory.Move(_bench.Files.PathOf("P"), _bench.Files.PathOf("Q"));
+        await Session.RefreshAsync();
+
+        (State.Before!.IsHidden, State.HiddenPairs, State.BlurredPairs).Should().Be((true, 1, 0));
     }
 
     // What its folder was before says nothing about the version that lies in it now.
