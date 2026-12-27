@@ -1,6 +1,6 @@
 # The engine, and captions for datasets: design
 
-Date: 2026-12-27. Status: waiting for the owner's approval. One issue, one PR.
+Date: 2026-12-27. Status: approved by the owner on 2026-12-27. One issue, one PR. Plan: `docs/superpowers/plans/2026-12-27-engine-captions.md`.
 
 The owner's order: "build in the app-managed Diffusion Nexus backend engine. First task is supposed to be the captioning for the datasets.
 So build in the ComfyUI engine, including the installation." What is marked "owner" is a decision of the owner; everything else is Claude's call
@@ -106,7 +106,7 @@ The viewer uses the same box and does not get the button.
 
 ## The installation
 
-Seven steps for the user. Steps 2 to 5 are one call of the SDK (`IInstallationCoordinator.InstallAsync`); its own steps are mapped to these.
+Seven steps for the user. Steps 2 to 5 are one call of the SDK (`IInstallationOrchestrator.InstallAsync`, as in the installer); its own steps are mapped to these.
 
 | Step | What happens |
 |---|---|
@@ -121,6 +121,7 @@ Seven steps for the user. Steps 2 to 5 are one call of the SDK (`IInstallationCo
 - The SDK runs its steps in its own order (Git, Python, ComfyUI, environment, …). Studio shows a step as done when all its parts are, and as the current one the first that is not.
 - **The SDK's "success" is not enough.** It goes on after a failed llama.cpp wheel and reports success, and it calls a node pack installed before the pack's own packages are. So step 5 ends with a proof, before the
   large model is downloaded: the engine starts, and `/object_info/{node}` answers for the four nodes Studio uses (`LoadImage`, `SimpleQwenVLggufV2`, `PreviewAny`, `SimpleQwenUnload`). If not, step 5 has failed; the reason is what the engine printed.
+  The pack loads llama.cpp only when it writes, so knowing its nodes says nothing about the wheel: a failed row for the wheel or for the pack in the SDK's own report is a failure of step 5 as well.
 - **Triton, SageAttention and the Visual C++ runtime** are no reason to stop, as for the SDK: captions do not use the first two, and the test caption shows whether the third is missed. Each that failed is a warning in the log.
 - **Options:** every model and workflow of the entry excluded, no shortcuts, no `extra_model_paths.yaml`, the wheel's address resolved from the catalog by the entry's `selectedLamaCppWheelId`.
   `RunPreChecksAsync` is not called: on a second attempt it finds ComfyUI's folder and asks whether to switch to another kind of installation.
