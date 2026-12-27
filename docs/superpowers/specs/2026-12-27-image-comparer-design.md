@@ -175,3 +175,22 @@ view opens by itself with the first two pictures on the stage, as the old app sh
 ## Left to the builder
 
 Class and CSS names, how the strip draws only what is near, how the script keeps the zoom between pairs, the exact wording of tooltips.
+
+## As built
+
+Built on 2026-12-27 as designed (#113, plan `docs/superpowers/plans/2026-12-27-image-comparer.md`). What the design left open or what differs:
+
+- **One picture dropped on an empty comparer** is treated like one that was sent: its partner is looked for, and without one it is Before and waits for the other.
+- **"Add as pair"** also replaces an earlier pair by hand of the same After picture. "All pictures" stays open after it.
+- **A pair that SFW mode hides** leaves the stage at once for the next pair it shows, and comes back with NSFW mode.
+- **Clear takes the zoom, the place and the slider back,** like "Reset". Fit, Fill or 1:1 stays as it was chosen.
+- **The keys also work after a click on the menu, on the button that folds it and on the mode switch.** These keep the focus, and whoever came back by the menu
+  pressed → for nothing (seen in the real window only).
+- **Another list in the strip starts at its first tile** or at the pair on the stage, not where the last list was scrolled to.
+- A version without pictures stands in its list and cannot be chosen.
+
+Checked in headless Edge against the running app with made-up pictures, 89 points at 1,000 × 650 and 1,400 × 860: an upscale lies on its original, to within 0.2 px, in Fit, Fill,
+1:1 and zoomed; the point under the pointer stays; 11 steps without one empty frame; nothing of a hidden pair after the switch to SFW mode, and no unchecked picture sharp for
+one frame; nothing overlaps. A step in a strip of 2,000 pairs took 41 to 81 ms, the check's own wait of up to 50 ms included, with fewer than 60 tiles drawn.
+Then once in the real window, on a data folder of its own: menu, dataset, steps, slider, wheel, a dropped folder, two dropped files on the right half, the folder dialog, "Send To…"
+from the Gallery.

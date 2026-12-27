@@ -98,13 +98,14 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - **The Gallery** (#76, `SearchKind.Gallery`) narrows by file name on its own page. Other pages' lists get one row, "Search your
     gallery for …" (`GallerySearchSource`, a hand-over like "Search Civitai for …" and just before it), never a row per file: there
     are tens of thousands, their names are machine-made, and only the window's session knows which are NSFW.
+  - **The Image Comparer** (#113, `SearchKind.Comparer`) narrows its strip by file name. It has no group in the list: its pairs are only on its page.
   - The input uses `@bind:get` / `@bind:set`, never `value` + `@oninput`: only a bind tells the renderer what the
     browser shows, so a late answer cannot put an older text back. A key renders the box alone. The prerendered box is
     disabled: the circuit's first render replaces it, and what was typed into it would be lost.
 - **`wwwroot/shell.js` is the pages' only JavaScript file** (Electron's main process has `ElectronHostHook/`, #81)**:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
   a tile into view, keeping a list's scroll place per window (`keepScroll`: Browse Civitai, Recipes, Gallery), measuring a windowed
-  grid (#74), dropped files, a dialog's
+  grid (#74), dropped files, the Image Comparer's stage and rows (#113), a dialog's
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
@@ -130,7 +131,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     means for its items. SFW **hides** what is NSFW (never blurs it), so hidden items cannot be selected or sent.
   - **The one thing it blurs that is not known to be NSFW: a gallery file nobody has checked** (#89, the owner on 2026-12-22: "In SFW
     Mode blurr unrated Images with the options to unblur and a hint why they are blurred"). It counts as a shown picture everywhere;
-    only how it is drawn changes, and the user can unblur it ("Gallery" below). The guards against dragging hold for it too.
+    only how it is drawn changes, and the user can unblur it ("Gallery" below). The guards against dragging hold for it too. The Image Comparer
+    does the same, and blurs both pictures of a pair when nobody has checked one (#113).
   - **The exceptions: what the user asked for himself is shown** (the owner on 2026-12-21: "The user should be in
     control of the app… definitely show it"). The four below; only the first two blur, the last two mask, and no other place does either. Their blurred
     picture is never sharp in SFW mode **and never draggable** (a drag picture is the image's own bitmap without the CSS
@@ -319,7 +321,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
   that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
-  `DropArea` (files from Explorer), `CaptionBox`, `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
+  `DropArea` (files from Explorer; with `OnRightPaths` it takes them in two halves, #113), `CaptionBox`, `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
   `WindowFocus.Returned`.
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
   "Mockup: sample data", and every mock button says "Mockup: this would …".
@@ -989,6 +991,36 @@ index file, and reading writes nothing into them.
   - The page's note goes when the user changes something (the mode, the toolbar, the search, the selection), **not with another list of files:** a
     look follows every move, and the note may say what went wrong. The viewer says where a moved picture went (`MovedTo`, asked by `WhyGone`),
     but no dataset that SFW mode hides.
+
+## Image Comparer
+
+#113 (design `docs/superpowers/specs/2026-12-27-image-comparer-design.md`, with "As built" and the old app's comparer point by point; plan
+`docs/superpowers/plans/2026-12-27-image-comparer.md`). For upscales and edits beside their originals, pair by pair. It reads files and changes none.
+
+- **`PicturePairs` (Core) is the one place that says which pictures belong together:** the same name in two places, or a result's name
+  (`x_upscaled`, `x_edited_001`) beside its original. **A bare number is no pair** (`x_2`): ComfyUI numbers everything it makes. In one place only the result's name
+  counts. Both names are always on screen, because a pair is a guess.
+- `ComparerSession` (scoped, one per window) holds the two sources, the pairs, what is on the stage and what SFW mode leaves of that. **The page draws
+  `ComparerState`, one value that is worked out under the lock and replaced as a whole**, and works nothing out itself: the header, the line under
+  the sources and the strip can only agree. What is open stays while the user visits other pages; nothing but `comparerView` (Slider or Side by side) is saved.
+  - The first choice of an empty comparer fills both sides. Another source keeps the picture on the stage when it is there too (`ComparerSet.StayAt`).
+  - A choice made later drops the answer of an older one (`_choice`), and so does Clear.
+  - **On `WindowFocus.Returned` both sources are read again.** Pictures that are all gone at once are kept: their drive is off, as far as anyone can tell.
+- **SFW mode** (`ComparerJudge`): no rule of its own. A dataset's picture follows the mark of its version, any other the Gallery's rule, asked through
+  `GalleryKnowledgeReader`, which both pages share. **A file below the folder of an NSFW version is NSFW, however it got here. A pair is judged as one:** the
+  worse of the two decides for both. Hidden ones are counted and never named, a source too ("Hidden by SFW mode"); unchecked ones are blurred until "Show".
+  While the library cannot be asked, nothing that needs its answer is shown. The stage is keyed by the mode and by what it hides, so a hidden pair
+  does not stay until the next one has loaded.
+- **`CompareStage` knows two pictures and nothing of where they come from,** for the pages that will need it later. A pair is a layer: the next one is drawn unseen
+  and takes its place, names included, once both pictures are loaded. **Where the pictures lie is written by `shell.js` alone** (`compareStage`), without a round trip per mouse
+  move; C# writes no style and no number there. Both are drawn in the size of the larger one, so an upscale lies exactly over its original.
+  - **Zoom, place and slider stay for the next pair**, and when the page is left; "Reset" and Clear take them back.
+  - **The keys (← → Home End + − 0 X Space) are heard by `shell.js` wherever the focus has no use for them:** nothing focused, the comparer's own controls, and the shell's
+    menu, its fold button and the mode switch, which keep the focus after a click. Never a text box. Space stays a button's own when it was reached with Tab.
+- **The strip** (`ComparerRow`) draws only the tiles near the view: 2,000 pairs cost what 40 do. It is no `SelectableGrid`, because it has a current pair and no selection. Its
+  tiles have one width, which stands in app.css (`.cmp-tile`) **and** in `ComparerStrip` (`PairPitch`, `PicturePitch`): change both.
+- **Sent here:** "Send To… → Comparer" in the bars of the Gallery and of a dataset's Images step, and in the viewer of both (`Destinations.ToComparer`). One picture is enough:
+  its partner is looked for in the version its own was made from, then in its own folder. Videos are left out and counted.
 
 ## Settings: folders and keys
 
