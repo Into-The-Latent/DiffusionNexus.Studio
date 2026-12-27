@@ -85,11 +85,13 @@ internal sealed class EngineCheck
     {
         var (engineDrive, pipDrive) = (DriveSpace.RootOf(Path.Combine(folder, "x")), DriveSpace.RootOf(Path.Combine(_pipFolder, "x")));
         var needed = EngineBytes + modelBytes;
-        if (engineDrive.Equals(pipDrive, StringComparison.OrdinalIgnoreCase)) return Compare(engineDrive, needed + PipBytes, free);
-        return Compare(engineDrive, needed, free) ?? Compare(pipDrive, PipBytes, _space.FreeBytes(_pipFolder));
+        const string ForPip = "for what Python downloads first";
+        if (engineDrive.Equals(pipDrive, StringComparison.OrdinalIgnoreCase))
+            return Compare(engineDrive, needed + PipBytes, free, $", {SizeText.Of(PipBytes)} of them {ForPip};");
+        return Compare(engineDrive, needed, free, ",") ?? Compare(pipDrive, PipBytes, _space.FreeBytes(_pipFolder), $" there {ForPip},");
 
-        static string? Compare(string drive, long needed, long? free) =>
-            free < needed ? $"There is not enough space on {drive.TrimEnd('\\')}. {SizeText.Of(needed)} are needed, {SizeText.Of(free)} are free." : null;
+        static string? Compare(string drive, long needed, long? free, string what) =>
+            free < needed ? $"There is not enough space on {drive.TrimEnd('\\')}. {SizeText.Of(needed)} are needed{what} {SizeText.Of(free)} are free." : null;
     }
 
     private static string? ProblemOf(string folder)

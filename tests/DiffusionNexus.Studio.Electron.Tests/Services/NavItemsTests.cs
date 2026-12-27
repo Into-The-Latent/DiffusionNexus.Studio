@@ -20,6 +20,7 @@ public class NavItemsTests
             ("Recipes", "recipes", NavGroup.Create),
             ("Image Editor", "image-editor", NavGroup.Create),
             ("Workflows", "workflows", NavGroup.Create),
+            ("Engine", "engine", NavGroup.Bottom),
             ("Installer Manager", "installer-manager", NavGroup.Bottom),
             ("Updates", "updates", NavGroup.Bottom),
             ("Settings", "settings", NavGroup.Bottom));

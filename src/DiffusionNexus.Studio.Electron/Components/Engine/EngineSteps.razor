@@ -1,0 +1,51 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Engine
+@inject TimeProvider Clock
+
+@* The seven steps of an installation (#117). The one under way counts its seconds: it can take minutes without another word. *@
+<ol class="eng-steps">
+    @for (var i = 0; i < EngineWords.Steps.Count; i++)
+    {
+        var (name, about) = EngineWords.Steps[i];
+        var isHere = i + 1 == Install.Step;
+        var isDone = i + 1 < Install.Step;
+        <li class="@(isDone ? "done" : !isHere ? "" : HasStopped ? "bad" : "now")" aria-current="@(isHere ? "step" : null)">
+            <span class="mark" aria-hidden="true">@(isDone ? "✓" : !isHere ? "·" : HasStopped ? "✕" : "▸")</span>
+            <b>@name</b>
+            <span class="took">@(isDone ? Took(i) : isHere && !HasStopped ? Now : null)</span>
+            <small>@about</small>
+            @if (isHere && IsLoading)
+            {
+                <span class="eng-bar"><i style="@EngineWords.Width(Install.BytesDone, Install.BytesOfAll)"></i></span>
+            }
+        </li>
+    }
+</ol>
+
+@code {
+    [Parameter, EditorRequired] public InstallState Install { get; set; } = null!;
+
+    /// <summary>It ended at its step, and nothing goes on.</summary>
+    [Parameter] public bool HasStopped { get; set; }
+
+    private ITimer? _tick;
+
+    private bool IsLoading => !HasStopped && Install.BytesOfAll > 0;
+
+    private string Now => IsLoading ? EngineWords.Loaded(Install) : EngineWords.Since(Clock.GetUtcNow() - Install.StepSince);
+
+    // None for a step that was done before Studio was started.
+    private string? Took(int step) => Install.Took[step] is { } took ? DurationText.Of(took) : null;
+
+    protected override void OnInitialized() => _tick = Clock.CreateTimer(_ => Redraw(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+
+    private void Redraw()
+    {
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose() => _tick?.Dispose();
+}

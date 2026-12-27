@@ -44,6 +44,7 @@ public static class NavItems
         new("Image Editor", "image-editor", NavGroup.Create, """<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>"""),
         new("Workflows", "workflows", NavGroup.Create, """<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v3a3 3 0 0 0 3 3h6"/>"""),
 
+        new("Engine", "engine", NavGroup.Bottom, """<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 7V3m4 4V3m-4 18v-4m4 4v-4M7 10H3m4 4H3m18-4h-4m4 4h-4"/>"""),
         new("Installer Manager", "installer-manager", NavGroup.Bottom, """<path d="M21 15V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9"/><path d="M2 19h20M12 7v6m-3-3h6"/>"""),
         new("Updates", "updates", NavGroup.Bottom, """<path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/>"""),
         new("Settings", "settings", NavGroup.Bottom, """<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>"""),

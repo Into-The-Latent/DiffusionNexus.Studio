@@ -41,6 +41,8 @@ public class ShellTests : BunitContext
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
         Services.AddSingleton<StudioLog>();
+        Services.AddSingleton<DiffusionNexus.Studio.Engine.IEngine>(new DiffusionNexus.Studio.Engine.Tests.Support.FakeEngine());
+        Services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.ICaptionWriter>(new FakeCaptionWriter());
         Services.AddSingleton(sp => new LogFile(sp.GetRequiredService<StudioLog>(), new LogSecrets(), @"X:\Fixture\logs", TimeProvider.System));
         Services.AddSingleton<LoraFolderChanges>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.WindowFocus>();
@@ -73,7 +75,7 @@ public class ShellTests : BunitContext
         cut.Find(".grp").ClassList.Should().Contain("first");
         cut.FindAll(".mod .lbl").Select(e => e.TextContent.Trim()).Should().Equal(
             "Datasets", "Training", "LoRA Viewer", "Browse Civitai", "Gallery", "Image Comparer",
-            "Recipes", "Image Editor", "Workflows", "Installer Manager", "Updates", "Settings");
+            "Recipes", "Image Editor", "Workflows", "Engine", "Installer Manager", "Updates", "Settings");
     }
 
     [Fact]
@@ -83,7 +85,7 @@ public class ShellTests : BunitContext
 
         var gallery = cut.Find("a.mod[href='gallery']");
         gallery.GetAttribute("title").Should().Be("Gallery");
-        cut.FindAll("a.mod").Should().HaveCount(11);
+        cut.FindAll("a.mod").Should().HaveCount(12);
     }
 
     [Fact]
@@ -515,7 +517,7 @@ public class ShellTests : BunitContext
     {
         var cut = Render<ShellFooter>();
 
-        cut.Markup.Should().Contain("Ready");
+        cut.Find(".footer > :first-child").TextContent.Trim().Should().Be("Engine: not installed");
         cut.Markup.Should().Contain("v" + AppVersion.Display);
     }
 }

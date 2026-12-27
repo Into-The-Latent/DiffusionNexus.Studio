@@ -78,7 +78,7 @@ public sealed class EngineCheckTests : IDisposable
     [Theory]
     [InlineData(20, 5, null)]
     [InlineData(14, 5, "There is not enough space on {0}. 14.1 GB are needed, 14.0 GB are free.")]
-    [InlineData(20, 3, "There is not enough space on C:. 4.0 GB are needed, 3.0 GB are free.")]
+    [InlineData(20, 3, "There is not enough space on C:. 4.0 GB are needed there for what Python downloads first, 3.0 GB are free.")]
     public async Task Each_drive_has_to_have_its_share(int engineDrive, int windows, string? problem)
     {
         _bench.Space.Answer = f => (f.StartsWith(@"C:\Windows-Test", StringComparison.Ordinal) ? windows : engineDrive) * Gigabyte;
@@ -92,7 +92,7 @@ public sealed class EngineCheckTests : IDisposable
     {
         _bench.Space.Answer = _ => 16 * Gigabyte;
 
-        (await _bench.Host.OfferAsync(@"C:\DiffusionNexusEngine")).Problem.Should().Be("There is not enough space on C:. 18.1 GB are needed, 16.0 GB are free.");
+        (await _bench.Host.OfferAsync(@"C:\DiffusionNexusEngine")).Problem.Should().Be("There is not enough space on C:. 18.1 GB are needed, 4.0 GB of them for what Python downloads first; 16.0 GB are free.");
     }
 
     [Fact]
