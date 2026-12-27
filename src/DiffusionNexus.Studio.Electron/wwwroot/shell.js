@@ -459,9 +459,16 @@ window.dnShell = (() => {
 
         // ---------- the keys ----------
         // They step through the pairs wherever the user clicked last on the page: a button that is clicked does not keep the focus, and neither does a list
-        // that was opened with the mouse. One that was reached with Tab does.
+        // that was opened with the mouse. One that was reached with Tab does. The shell's own controls keep it, and have no use for these keys: the menu's
+        // link that led here, the button that folds the menu, the content mode.
+        const shellPart = element => element.closest('nav.pane, .lead, .mode-wrap');
         on(document, 'mousedown', e => {
-            if (!comparerPart(e.target)) return;
+            if (!comparerPart(e.target)) {
+                const button = e.target.closest && e.target.closest('button');
+                if (button) button.dnByMouse = true;
+                return;
+            }
+
             const list = e.target.closest('select');
             if (list) list.dnByMouse = true;
             if (list || !e.target.closest('button')) return;
@@ -482,7 +489,7 @@ window.dnShell = (() => {
             if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
             const focused = document.activeElement;
             const isFree = !focused || focused === document.body;
-            if (!isFree && !comparerPart(focused)) return;
+            if (!isFree && !comparerPart(focused) && !shellPart(focused)) return;
             if (!isFree && focused.matches('input, textarea, [contenteditable]')) return;
             if (!isFree && focused.tagName === 'SELECT') {
                 // Its list was closed without another choice: the arrows would change the source.
@@ -498,7 +505,7 @@ window.dnShell = (() => {
                 case '0': resetStage(state); tell('0'); break;
                 case ' ':
                     // On a button that was reached with Tab it is that button's.
-                    if (!isFree && focused.matches('button, a')) return;
+                    if (!isFree && focused.matches('button') && !focused.dnByMouse) return;
                     other(true);
                     break;
                 default: return;

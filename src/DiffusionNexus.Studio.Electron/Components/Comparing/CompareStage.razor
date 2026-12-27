@@ -167,6 +167,10 @@
 
     private Layer? _shown;
     private Layer? _waiting;
+
+    // What was here is gone: the zoom on it goes too.
+    private bool _isEmptied;
+
     private ElementReference _root;
     private DotNetObjectReference<CompareStage>? _self;
 
@@ -186,6 +190,7 @@
     {
         if (!RendererInfo.IsInteractive || (Before is null && After is null))
         {
+            _isEmptied |= Layers.Any();
             (_shown, _waiting) = (null, null);
             return;
         }
@@ -204,10 +209,16 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("dnShell.compareStage", _root, _self);
+        }
 
-        _self = DotNetObjectReference.Create(this);
-        await JS.InvokeVoidAsync("dnShell.compareStage", _root, _self);
+        if (!_isEmptied) return;
+
+        _isEmptied = false;
+        await JS.InvokeVoidAsync("dnShell.compareReset", _root);
     }
 
     /// <summary>Called by shell.js, which hears the keys wherever the focus is on the page. The zoom's keys and Space stay there.</summary>

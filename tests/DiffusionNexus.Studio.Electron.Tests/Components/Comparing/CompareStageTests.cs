@@ -242,6 +242,23 @@ public class CompareStageTests : BunitContext
         stage.FindAll(".start, .end").Should().HaveCount(2);
     }
 
+    // The zoom stays for the next pair of a set, not for what is opened after the comparer was cleared.
+    [Fact]
+    public void Emptied_ItStartsWithoutTheOldZoom()
+    {
+        var stage = RenderStage(Picture("V1"), Picture("V2"));
+        Load(stage);
+        stage.Render(p => p.Add(s => s.Before, Picture("V3")).Add(s => s.After, Picture("V4")));
+        Load(stage);
+        JSInterop.VerifyNotInvoke("dnShell.compareReset");
+
+        stage.Render(p => p.Add(s => s.Before, null).Add(s => s.After, null));
+        stage.Render();
+
+        JSInterop.VerifyInvoke("dnShell.compareReset", 1);
+        _fits.Should().BeEmpty("the fit is a choice of its own");
+    }
+
     [Fact]
     public void InTheStaticPrerender_NothingIsDrawn()
     {
